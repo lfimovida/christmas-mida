@@ -382,6 +382,8 @@ class RgpdRetentionInventoryTest extends TestCase
         'portal_robot_sessions.reason' => 'linha apagada (deletePortalRobotRuns)',
         'portal_robot_sessions.tab_key_hash' => 'linha apagada (deletePortalRobotRuns)',
         'portal_robot_sessions.consent_version' => 'linha apagada (deletePortalRobotRuns)',
+        // LF-1628 — o que o serviço disse do fim da sessão no portal (ok | failed | none)
+        'portal_robot_sessions.logout_status' => 'linha apagada (deletePortalRobotRuns)',
         'fine_extractions.original_filename' => 'expurgada (purgeFines)',
         'fine_extractions.stored_path' => 'expurgada (purgeFines)',
         'fine_extractions.bank_name' => 'mantida: de que banco era a FINE',

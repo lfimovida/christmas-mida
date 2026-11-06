@@ -6,7 +6,10 @@ use App\Models\AccountHolder;
 use App\Models\Document;
 use App\Models\PortalRobotRun;
 use App\Models\PortalRobotSession;
+use App\Models\EmailNotificationSetting;
+use App\Models\EmailNotificationType;
 use App\Models\Proposal;
+use App\Models\ProposalStatusHistory;
 use App\Notifications\FundingPortalDocumentsClientNotification;
 use App\Notifications\FundingPortalDocumentsObtainedNotification;
 use App\Services\PortalRobot\PortalRobotSessionService;
@@ -156,6 +159,33 @@ class PortalRobotSessionTest extends TestCase
         $this->start($proposal, 'at', $docs)->assertCreated();
 
         return PortalRobotSession::latest('id')->firstOrFail();
+    }
+
+    /** LF-1628: the service's last callback, once the session browser is destroyed. */
+    private function closedCallback(PortalRobotSession $session, string $logout = 'ok', bool $entered = true, string $state = 'done', ?string $reason = null)
+    {
+        return $this->serviceCallback($session->uuid, 'closed', ['state' => $state, 'reason' => $reason, 'entered' => $entered, 'logout' => $logout]);
+    }
+
+    /** LF-1628: what the robot wrote to the process history (rows with no user), oldest first. */
+    private function robotHistory(Proposal $proposal): array
+    {
+        return ProposalStatusHistory::where('proposal_id', $proposal->id)->whereNull('user_id')->orderBy('id')->pluck('description')->all();
+    }
+
+    /** The one client closure email: its data, rendered HTML and subject. */
+    private function closureEmail(): array
+    {
+        Notification::assertSentOnDemandTimes(FundingPortalDocumentsClientNotification::class, 1);
+        $got = null;
+        Notification::assertSentOnDemand(FundingPortalDocumentsClientNotification::class, function ($n, $channels, $notifiable) use (&$got) {
+            $mail = $n->toMail($notifiable);
+            $got = ['data' => $n->toArray($notifiable)['data'], 'html' => (string) $mail->render(), 'subject' => $mail->subject, 'to' => $notifiable->routes['mail'] ?? null];
+
+            return true;
+        });
+
+        return $got;
     }
 
     // -- the page -------------------------------------------------------------
@@ -327,13 +357,17 @@ class PortalRobotSessionTest extends TestCase
         // the temporary folder is gone
         $this->assertDirectoryDoesNotExist(storage_path('app/private/portal-robot-tmp/' . $session->uuid));
 
+        // LF-1628: the client email waits for the service's `closed` (it confirms the access was closed)
+        Notification::assertSentOnDemandTimes(FundingPortalDocumentsClientNotification::class, 0);
+        $this->closedCallback($session)->assertOk();
         Notification::assertSentOnDemand(FundingPortalDocumentsClientNotification::class, function ($n, $channels, $notifiable) use ($holder) {
             $this->assertSame($holder->email, $notifiable->routes['mail']);
             $data = $n->toArray($notifiable)['data'];
             $this->assertSame(['Comprovativo de entrega do IRS'], $data['obtained_documents']);
             $this->assertSame(['Certidão de domicílio fiscal — não está disponível no portal'], $data['failed_documents']);
+            $this->assertSame('partial', $data['outcome']);
             $html = (string) $n->toMail($notifiable)->render();
-            $this->assertStringContainsString('carrega-o à mão', $html);
+            $this->assertStringContainsString('solicitamos que carregue na página do pedido de documentos', $html);
             $this->assertStringContainsString('/docs/', $html);
 
             return true;
@@ -403,8 +437,9 @@ class PortalRobotSessionTest extends TestCase
         $run = PortalRobotRun::where('proposal_id', $other->id)->firstOrFail();
         $this->assertSame('failed', $run->status);
         $this->assertSame(['error', 'error'], array_column($run->documents, 'outcome'));
-        Notification::assertSentOnDemand(FundingPortalDocumentsClientNotification::class);
         Notification::assertSentTo($this->creditManager, FundingPortalDocumentsObtainedNotification::class);
+        $this->closedCallback($s2, 'ok', true, 'failed', 'collect_timeout')->assertOk();
+        Notification::assertSentOnDemand(FundingPortalDocumentsClientNotification::class);
         // a callback after the end is refused
         $this->serviceCallback($s2->uuid, 'result', self::resultPayload(['at_irs' => 'ok']))->assertStatus(409);
     }
@@ -423,6 +458,256 @@ class PortalRobotSessionTest extends TestCase
         $this->assertSame(0, Document::where('origin', 'portal')->count());
         // and a new one can be opened
         $this->start($proposal)->assertCreated();
+    }
+
+    // -- LF-1628: entry and exit in the process history, the closure email -----
+
+    public function test_lf1628_entry_and_exit_go_to_the_process_history_with_seconds_and_one_closure_email_follows(): void
+    {
+        Notification::fake();
+        $proposal = $this->process();
+        $holder = $this->holder($proposal);
+        $session = $this->openSession($proposal);
+
+        $this->travelTo(now()->setDate(2026, 11, 6)->setTime(14, 3, 27));
+        $this->serviceCallback($session->uuid, 'authenticated', ['how' => 'detected'])->assertOk();
+        $this->assertSame(["Robô entrou no Portal das Finanças (titular {$holder->name}) às 06-11-2026 14:03:27."], $this->robotHistory($proposal));
+        $entry = ProposalStatusHistory::where('proposal_id', $proposal->id)->whereNull('user_id')->firstOrFail();
+        $this->assertSame($proposal->fresh()->proposal_status_id, $entry->proposal_status_id, 'the process keeps its status');
+        // a repeated callback writes nothing new
+        $this->serviceCallback($session->uuid, 'authenticated', ['how' => 'detected'])->assertStatus(200);
+        $this->assertCount(1, $this->robotHistory($proposal));
+
+        $this->travelTo(now()->setTime(14, 5, 9));
+        $this->serviceCallback($session->uuid, 'result', self::resultPayload(['at_irs' => 'ok', 'at_domicilio' => 'ok']))->assertOk();
+        $this->travelTo(now()->setTime(14, 5, 12));
+        $this->closedCallback($session)->assertOk();
+
+        $this->assertSame('Robô saiu do Portal das Finanças às 06-11-2026 14:05:12 — sessão no portal terminada: sim; documentos obtidos: 2 de 2.', $this->robotHistory($proposal)[1]);
+        $email = $this->closureEmail();
+        $this->assertSame($holder->email, $email['to']);
+        $this->assertSame('done', $email['data']['outcome']);
+        $this->assertTrue($email['data']['access_closed']);
+        $this->assertSame('06-11-2026 às 14:03:27', $email['data']['entered_at']);
+        $this->assertSame('14:05:12', $email['data']['closed_at']);
+        $this->assertSame('Documentos do Portal das Finanças: acesso encerrado — Processo ' . $proposal->number, $email['subject']);
+        $this->assertStringContainsString('Entrada no portal: 06-11-2026 às 14:03:27. Saída do portal: 14:05:12.', preg_replace('/\s+/', ' ', $email['html']));
+        $this->assertStringContainsString('Confirmamos que o acesso ao portal foi encerrado', $email['html']);
+
+        // the service retries `closed`: still OK, nothing written or sent twice
+        $this->closedCallback($session)->assertOk();
+        $this->assertCount(2, $this->robotHistory($proposal));
+        Notification::assertSentOnDemandTimes(FundingPortalDocumentsClientNotification::class, 1);
+    }
+
+    public function test_lf1628_the_email_is_formal_and_never_claims_a_closure_the_service_did_not_confirm(): void
+    {
+        Notification::fake();
+        $proposal = $this->process();
+        $session = $this->openSession($proposal);
+        $this->serviceCallback($session->uuid, 'authenticated', [])->assertOk();
+        $this->serviceCallback($session->uuid, 'result', self::resultPayload(['at_irs' => 'ok', 'at_domicilio' => 'error']))->assertOk();
+        $this->closedCallback($session, 'failed')->assertOk();
+
+        $this->assertStringContainsString('sessão no portal terminada: não confirmada; documentos obtidos: 1 de 2.', $this->robotHistory($proposal)[1]);
+        $email = $this->closureEmail();
+        $this->assertFalse($email['data']['access_closed']);
+        $this->assertStringContainsString('sessão terminada', $email['subject']);
+        $this->assertStringNotContainsString('acesso encerrado', $email['subject']);
+        $this->assertStringNotContainsString('Confirmamos que o acesso ao portal foi encerrado', $email['html']);
+        $this->assertStringContainsString('recomendamos que termine a sessão no portal', $email['html']);
+        $this->assertStringContainsString('Exmo.(a) Senhor(a)', $email['html']);
+        foreach (['pediste', 'carrega-o', 'carrega-os', 'tens de', 'foste tu', 'Olá'] as $informal) {
+            $this->assertStringNotContainsString($informal, $email['html'], "informal «{$informal}» in the client email");
+        }
+        $this->assertStringContainsString('Carregar os documentos em falta', $email['html']);
+    }
+
+    public function test_lf1628_a_session_cancelled_or_timed_out_before_the_login_still_tells_the_client_but_one_never_opened_does_not(): void
+    {
+        Notification::fake();
+        // cancelled by the client while on the login page
+        $proposal = $this->process();
+        $session = $this->openSession($proposal);
+        $this->serviceCallback($session->uuid, 'streaming', [])->assertOk();
+        $this->postJson(route('public.docs.portal.cancel', ['token' => $proposal->docs_request_token, 'uuid' => $session->uuid]), [], $this->tab())->assertOk();
+        Notification::assertSentOnDemandTimes(FundingPortalDocumentsClientNotification::class, 0);
+        $this->closedCallback($session, 'none', false, 'failed', 'cancelled')->assertOk();
+        $this->assertStringContainsString('sem entrada do robô (cancelada pelo cliente).', $this->robotHistory($proposal)[0]);
+        $email = $this->closureEmail();
+        $this->assertSame('cancelled', $email['data']['outcome']);
+        $this->assertTrue($email['data']['access_closed'], 'nobody was logged in: nothing left open');
+        $this->assertNull($email['data']['entered_at']);
+        $this->assertStringContainsString('A sessão foi cancelada a seu pedido', $email['html']);
+
+        // the client got in, but the login time ran out before the robot started: the service logged out first
+        $other = $this->process();
+        $s2 = $this->openSession($other);
+        $this->serviceCallback($s2->uuid, 'failed', ['reason' => 'login_timeout', 'phase' => 'login'])->assertOk();
+        $this->closedCallback($s2, 'ok', false, 'failed', 'login_timeout')->assertOk();
+        $this->assertSame([sprintf('Ligação ao Portal das Finanças terminada às %s sem entrada do robô (o tempo para entrar no portal terminou); sessão no portal terminada: sim.', now()->format('d-m-Y H:i:s'))], $this->robotHistory($other));
+        Notification::assertSentOnDemandTimes(FundingPortalDocumentsClientNotification::class, 2);
+
+        // the client's page never connected (André Q2 a: no access opened → history only)
+        $third = $this->process();
+        $s3 = $this->openSession($third);
+        $this->serviceCallback($s3->uuid, 'failed', ['reason' => 'client_never_connected', 'phase' => 'waiting'])->assertOk();
+        $this->closedCallback($s3, 'none', false, 'failed', 'client_never_connected')->assertOk();
+        $this->assertStringContainsString('sem entrada do robô (a ligação ao portal não chegou a abrir)', $this->robotHistory($third)[0]);
+        Notification::assertSentOnDemandTimes(FundingPortalDocumentsClientNotification::class, 2);
+    }
+
+    public function test_lf1628_a_service_that_is_busy_or_down_writes_the_history_and_sends_nothing(): void
+    {
+        Notification::fake();
+        $proposal = $this->process();
+        $this->streamDown = true;
+        $this->start($proposal)->assertStatus(422);
+        $this->assertSame('service_unavailable', PortalRobotSession::latest('id')->first()->reason);
+        $this->assertCount(1, $this->robotHistory($proposal));
+        $this->assertStringContainsString('sem entrada do robô (o serviço de ligação aos portais não estava disponível).', $this->robotHistory($proposal)[0]);
+        Notification::assertNothingSent();
+
+        // a late sweep does not touch it: its exit is already written
+        $this->travel(30)->minutes();
+        $this->assertSame(0, PortalRobotSessionService::sweep());
+        $this->assertCount(1, $this->robotHistory($proposal));
+    }
+
+    public function test_lf1628_a_refused_run_is_in_the_history_and_the_client_is_still_told(): void
+    {
+        Notification::fake();
+        $proposal = $this->process();
+        $session = $this->openSession($proposal);
+        $this->serviceCallback($session->uuid, 'authenticated', [])->assertOk();
+        // the process closed while the robot was in the portal
+        $proposal->forceFill(['stage' => Proposal::COMPLETED_STAGES[0]])->save();
+        $this->serviceCallback($session->uuid, 'result', self::resultPayload(['at_irs' => 'ok', 'at_domicilio' => 'ok']))->assertOk();
+        $this->assertSame('refused', PortalRobotRun::firstOrFail()->status);
+        $this->closedCallback($session)->assertOk();
+
+        $rows = $this->robotHistory($proposal);
+        $this->assertCount(3, $rows);
+        $this->assertMatchesRegularExpression('/^Corrida do robô no Portal das Finanças recusada às [\d-]+ [\d:]+: o processo está fechado\.$/u', $rows[1]);
+        $email = $this->closureEmail();
+        $this->assertSame('refused', $email['data']['outcome']);
+        $this->assertStringContainsString('Os documentos não foram integrados no processo: o processo está fechado', preg_replace('/\s+/', ' ', $email['html']));
+        $this->assertStringNotContainsString('Carregar os documentos em falta', $email['html'], 'a closed process takes no upload');
+    }
+
+    public function test_lf1628_a_session_the_service_never_reports_on_is_closed_by_the_sweep_with_the_honest_wording(): void
+    {
+        Notification::fake();
+        $proposal = $this->process();
+        $session = $this->openSession($proposal);
+        $this->serviceCallback($session->uuid, 'authenticated', [])->assertOk();
+
+        // inside the ceiling: nothing to do
+        $this->travel(10)->minutes();
+        $this->artisan('portal-robot:sweep')->assertSuccessful();
+        $this->assertCount(1, $this->robotHistory($proposal));
+
+        Http::fake(['stream.test/*' => Http::response('', 204)]);
+        $this->travel(11)->minutes();
+        $this->artisan('portal-robot:sweep')->assertSuccessful();
+        $session->refresh();
+        $this->assertSame('expired', $session->status);
+        $this->assertMatchesRegularExpression('/^Sessão no Portal das Finanças expirada às [\d-]+ [\d:]+ \(limite da plataforma\); saída do robô não confirmada pelo serviço\.$/u', $this->robotHistory($proposal)[1]);
+        Http::assertSent(fn (HttpRequest $r) => $r->method() === 'DELETE' && str_ends_with($r->url(), "/sessions/{$session->uuid}"));
+        $email = $this->closureEmail();
+        $this->assertSame('expired', $email['data']['outcome']);
+        $this->assertFalse($email['data']['access_closed']);
+        $this->assertStringContainsString('recomendamos que termine a sessão no portal', $email['html']);
+
+        // a late `closed` and a second sweep add nothing
+        $this->closedCallback($session)->assertOk();
+        $this->artisan('portal-robot:sweep')->assertSuccessful();
+        $this->assertCount(2, $this->robotHistory($proposal));
+        Notification::assertSentOnDemandTimes(FundingPortalDocumentsClientNotification::class, 1);
+    }
+
+    public function test_lf1628_a_finished_session_whose_closed_never_comes_gets_one_email_after_the_grace(): void
+    {
+        Notification::fake();
+        $proposal = $this->process();
+        $session = $this->openSession($proposal);
+        $this->serviceCallback($session->uuid, 'authenticated', [])->assertOk();
+        $this->serviceCallback($session->uuid, 'result', self::resultPayload(['at_irs' => 'ok', 'at_domicilio' => 'ok']))->assertOk();
+        // the result alone does not email the client (it waits for the exit); the team is told at once
+        Notification::assertSentOnDemandTimes(FundingPortalDocumentsClientNotification::class, 0);
+        Notification::assertSentTo($this->creditManager, FundingPortalDocumentsObtainedNotification::class);
+
+        $this->travel(PortalRobotSessionService::CLOSED_GRACE_MINUTES - 1)->minutes();
+        $this->assertSame(0, PortalRobotSessionService::sweep());
+        $this->travel(2)->minutes();
+        $this->assertSame(1, PortalRobotSessionService::sweep());
+        $this->assertStringContainsString('saída do robô não confirmada pelo serviço', $this->robotHistory($proposal)[1]);
+        $email = $this->closureEmail();
+        $this->assertSame('done', $email['data']['outcome']);
+        $this->assertFalse($email['data']['access_closed']);
+        $this->assertSame(0, PortalRobotSessionService::sweep());
+    }
+
+    public function test_lf1628_a_lost_failed_callback_is_applied_when_closed_arrives(): void
+    {
+        Notification::fake();
+        $proposal = $this->process();
+        $session = $this->openSession($proposal);
+        $this->serviceCallback($session->uuid, 'authenticated', [])->assertOk();
+        // `failed` (collect timeout) never reached the platform; `closed` does
+        $this->closedCallback($session, 'ok', true, 'failed', 'collect_timeout')->assertOk();
+        $session->refresh();
+        $this->assertSame('failed', $session->status);
+        $this->assertSame('collect_timeout', $session->reason);
+        $this->assertSame(['error', 'error'], array_column(PortalRobotRun::firstOrFail()->documents, 'outcome'));
+        $this->assertStringContainsString('documentos obtidos: 0 de 2', $this->robotHistory($proposal)[1]);
+        $this->assertSame('none', $this->closureEmail()['data']['outcome']);
+    }
+
+    public function test_lf1628_with_the_email_off_in_email_settings_nothing_is_sent_but_the_history_is_written(): void
+    {
+        Notification::fake();
+        $type = EmailNotificationType::where('key', 'funding_portal_documents_client')->firstOrFail();
+        EmailNotificationSetting::where('email_notification_type_id', $type->id)->update(['is_enabled' => false]);
+        $proposal = $this->process();
+        $session = $this->openSession($proposal);
+        $this->serviceCallback($session->uuid, 'authenticated', [])->assertOk();
+        $this->serviceCallback($session->uuid, 'result', self::resultPayload(['at_irs' => 'ok', 'at_domicilio' => 'ok']))->assertOk();
+        $this->closedCallback($session)->assertOk();
+        Notification::assertSentOnDemandTimes(FundingPortalDocumentsClientNotification::class, 0);
+        $this->assertCount(2, $this->robotHistory($proposal));
+        $this->assertNotNull($session->fresh()->client_notified_at, 'not retried by the sweep either');
+    }
+
+    public function test_lf1628_closed_needs_the_signature_like_every_callback(): void
+    {
+        $proposal = $this->process();
+        $session = $this->openSession($proposal);
+        $this->serviceCallback($session->uuid, 'closed', ['logout' => 'ok'], 't=1,v1=' . str_repeat('0', 64))->assertStatus(401);
+        $this->assertNull($session->fresh()->exit_logged_at);
+    }
+
+    public function test_lf1628_the_sweep_runs_every_minute_and_sessions_ended_before_the_deploy_are_never_emailed(): void
+    {
+        $event = collect(app(\Illuminate\Console\Scheduling\Schedule::class)->events())->first(fn ($e) => str_contains($e->command ?? '', 'portal-robot:sweep'));
+        $this->assertNotNull($event, 'portal-robot:sweep is scheduled');
+        $this->assertSame('* * * * *', $event->expression);
+
+        // a session that ended before this deploy (no exit/notification stamps), and a live one
+        Notification::fake();
+        $proposal = $this->process();
+        $old = $this->openSession($proposal);
+        $old->forceFill(['status' => 'done', 'finished_at' => now()->subDays(2), 'exit_logged_at' => null, 'client_notified_at' => null])->save();
+        $other = $this->process();
+        $live = $this->openSession($other);
+        (require database_path('migrations/2026_11_06_140000_add_portal_robot_session_closure.php'))->up();
+
+        $this->assertNotNull($old->fresh()->exit_logged_at);
+        $this->assertNotNull($old->fresh()->client_notified_at);
+        $this->assertNull($live->fresh()->exit_logged_at, 'a live session keeps the new behaviour');
+        $this->assertSame(0, PortalRobotSessionService::sweep());
+        Notification::assertNothingSent();
+        $this->assertSame([], $this->robotHistory($proposal));
     }
 
     public function test_a_slot_shared_by_two_portal_documents_keeps_offering_the_other_one(): void
@@ -538,6 +823,7 @@ class PortalRobotSessionTest extends TestCase
         $this->assertStringNotContainsString('123456789', json_encode($run->documents));
 
         $label = 'a conta do portal não corresponde ao titular';
+        $this->closedCallback($session)->assertOk();
         Notification::assertSentOnDemand(FundingPortalDocumentsClientNotification::class, function ($n, $channels, $notifiable) use ($label) {
             $data = $n->toArray($notifiable)['data'];
             $this->assertSame([], $data['obtained_documents']);
