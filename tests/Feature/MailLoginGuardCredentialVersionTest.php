@@ -24,6 +24,7 @@ use Tests\TestCase;
  */
 class MailLoginGuardCredentialVersionTest extends TestCase
 {
+    use \Tests\Concerns\PinsStrictMailLoginLimits;
     use MakesProcessEmailFixtures;
     use RefreshDatabase;
 
@@ -74,6 +75,8 @@ class MailLoginGuardCredentialVersionTest extends TestCase
      */
     public function test_retyping_a_wrong_password_in_ligar_caixa_costs_one_slot_not_two(): void
     {
+        // The message carries the HH:MM of the next attempt (the date too on another day).
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2026-11-02 10:00:00', 'Europe/Lisbon'));
         $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
         $other = $this->staff('CreditManager', 'gc.outra@lfimovida.pt');
         $this->imap->account($gc->email, 'certa');
@@ -84,10 +87,11 @@ class MailLoginGuardCredentialVersionTest extends TestCase
             ->assertSessionHasErrors(['password' => 'O servidor de email recusou a palavra-passe de gc.teste@lfimovida.pt.']);
         $this->assertSame(1, $this->imap->opens);
 
-        // The same wrong password again: not tried, and she is told why.
-        $this->actingAs($gc)->post(route('process-email.connect'), ['password' => 'errada'])->assertSessionHasErrors('password');
-        $this->assertStringContainsString('A palavra-passe não foi testada', (string) session('errors')->first('password'));
-        $this->assertStringContainsString('próxima tentativa às', (string) session('errors')->first('password'));
+        // The same wrong password again: not tried, and she is told why: the
+        // SERVER refused her password first (02/11), then when she may retry.
+        $until = now()->addSeconds(MailLoginGuard::windowSeconds())->timezone('Europe/Lisbon')->format('H:i');
+        $this->actingAs($gc)->post(route('process-email.connect'), ['password' => 'errada'])
+            ->assertSessionHasErrors(['password' => 'As últimas tentativas foram recusadas pelo servidor de email. Por segurança, a próxima tentativa só é possível às ' . $until . '.']);
         $this->assertSame(1, $this->imap->opens, 'twice the same wrong password = 1 refusal');
         $this->assertCount(1, MailLoginGuard::failuresWithin(self::HOST, null, 'mailboxes'));
 

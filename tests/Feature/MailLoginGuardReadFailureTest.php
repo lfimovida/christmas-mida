@@ -53,6 +53,7 @@ class FlakyMailGuardStore extends ArrayStore
  */
 class MailLoginGuardReadFailureTest extends TestCase
 {
+    use \Tests\Concerns\PinsStrictMailLoginLimits;
     private const HOST = 'mail.example.invalid';
 
     public function test_a_transient_read_error_never_loses_a_refusal_nor_blocks_the_hour(): void
@@ -79,7 +80,7 @@ class MailLoginGuardReadFailureTest extends TestCase
         $server[] = now()->getTimestamp();
 
         // The fakes expire one hour after the release; B's refusal is 5 s younger.
-        $this->travel(MailLoginGuard::WINDOW_SECONDS - 5 + 1)->seconds();
+        $this->travel(MailLoginGuard::windowSeconds() - 5 + 1)->seconds();
         foreach ([['imap', 'c@example.invalid'], ['imap', 'd@example.invalid'], ['smtp:default', 'noreply@example.invalid']] as [$path, $user]) {
             Sleep::fake();
             $id = MailLoginGuard::reserve(self::HOST, $path, $user);
