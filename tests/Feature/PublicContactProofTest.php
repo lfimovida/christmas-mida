@@ -595,6 +595,25 @@ class PublicContactProofTest extends TestCase
         $this->assertSame(2, $entries());
     }
 
+    public function test_repeating_the_same_contacts_after_the_lead_closed_is_a_new_request(): void
+    {
+        Notification::fake();
+        $lead = $this->ownerLead();
+        $simulation = $this->simulation(['email' => null, 'phone' => null]);
+        $contacts = ['email' => 'cliente@example.test', 'phone' => '922222222'];
+
+        $this->askContact($simulation, $contacts);
+        $this->assertSame($lead->id, $simulation->fresh()->unconfirmed_lead_id);
+        $lead->update(['status' => 'perdido']);
+
+        $this->askContact($simulation, $contacts);
+
+        // Like any request that matches only a closed lead: a lead of its own.
+        $new = Lead::where('id', '!=', $lead->id)->sole();
+        $this->assertSame($new->id, $simulation->fresh()->lead_id);
+        $this->assertNull($simulation->fresh()->unconfirmed_lead_id);
+    }
+
     public function test_proving_the_lead_later_moves_the_simulation_onto_it(): void
     {
         Notification::fake();

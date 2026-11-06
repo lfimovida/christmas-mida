@@ -2889,8 +2889,10 @@ class SimulateController extends Controller
             $lead = DB::transaction(function () use ($simulation, $email, $phone, $data) {
                 $fresh = Simulation::whereKey($simulation->id)->lockForUpdate()->firstOrFail();
                 // LF-100637 — repetir o pedido com os mesmos contactos não acrescenta
-                // uma segunda entrada à cronologia da lead.
+                // uma segunda entrada à cronologia da lead, enquanto ela estiver
+                // aberta; fechada (ou convertida), o pedido segue a captura normal.
                 $repeated = $fresh->unconfirmed_lead_id !== null
+                    && Lead::whereKey($fresh->unconfirmed_lead_id)->whereNotIn('status', ['ganho', 'perdido'])->whereNull('proposal_id')->exists()
                     && Str::lower((string) ($email ?? $fresh->email)) === Str::lower((string) $fresh->email)
                     && Lead::normalisePhone($phone ?? $fresh->phone) === Lead::normalisePhone($fresh->phone);
                 $fresh->forceFill([
