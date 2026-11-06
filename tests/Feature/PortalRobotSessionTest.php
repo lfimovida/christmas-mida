@@ -1005,4 +1005,84 @@ class PortalRobotSessionTest extends TestCase
         $this->assertSame(0, Document::count());
         $this->assertSame(['identity_mismatch', 'identity_mismatch'], array_column(PortalRobotRun::where('proposal_id', $other->id)->firstOrFail()->documents, 'outcome'));
     }
+
+    /**
+     * LF-1628 validation (F2): the service's `authenticated` callback is lost
+     * (a deploy, ~4 s of network) while the robot gets in. The legal record
+     * must not read «sem entrada do robô» with the documents filed: the entry
+     * is recorded without a made-up time, and the exit reads as an exit.
+     */
+    public function test_lf1628_a_lost_authenticated_callback_still_records_the_entry_without_a_made_up_time(): void
+    {
+        Notification::fake();
+        $proposal = $this->process();
+        $holder = $this->holder($proposal);
+        $session = $this->openSession($proposal);
+        $this->serviceCallback($session->uuid, 'streaming', [])->assertOk();
+        // no `authenticated`: every retry was lost
+        $this->serviceCallback($session->uuid, 'result', self::resultPayload(['at_irs' => 'ok', 'at_domicilio' => 'ok']))->assertOk();
+        $this->closedCallback($session)->assertOk();
+
+        $rows = $this->robotHistory($proposal);
+        $this->assertCount(2, $rows);
+        $this->assertSame("Robô dos portais: entrou no Portal das Finanças (titular {$holder->name}); hora de entrada não registada pela plataforma.", $rows[0]);
+        $this->assertStringStartsWith('Robô dos portais: saiu do Portal das Finanças às ', $rows[1]);
+        $this->assertStringEndsWith('— sessão no portal terminada: sim; documentos obtidos: 2 de 2.', $rows[1]);
+        $email = $this->closureEmail();
+        $this->assertSame('done', $email['data']['outcome']);
+        $this->assertSame('não registada', $email['data']['entered_at']);
+        $this->assertStringContainsString('Entrada no portal: não registada. Saída do portal: ', preg_replace('/\s+/', ' ', $email['html']));
+
+        // a failed collect with the entry lost: `closed` says the robot entered
+        Notification::fake();
+        $other = $this->process();
+        $s2 = $this->openSession($other);
+        $this->serviceCallback($s2->uuid, 'streaming', [])->assertOk();
+        $this->closedCallback($s2, 'ok', true, 'failed', 'collect_timeout')->assertOk();
+        $rows = $this->robotHistory($other);
+        $this->assertCount(2, $rows);
+        $this->assertStringEndsWith('hora de entrada não registada pela plataforma.', $rows[0]);
+        $this->assertStringContainsString('saiu do Portal das Finanças às ', $rows[1]);
+        $this->assertSame('não registada', $this->closureEmail()['data']['entered_at']);
+    }
+
+    /**
+     * LF-1628 validation (F1): removing a 2nd holder takes his name out of the
+     * history lines written about him (LF-100488); the robot's entry row names
+     * the holder whose portal account it used, so it is one of them. The 1st
+     * holder's row is untouched.
+     */
+    public function test_lf1628_removing_the_second_holder_takes_his_name_out_of_the_robot_entry_row(): void
+    {
+        Notification::fake();
+        $proposal = $this->process();
+        $first = $this->holder($proposal);
+        $second = $first->replicate();
+        $second->forceFill(['name' => 'Zacarias Segundo Titular', 'email' => 'zacarias.segundo@example.test', 'nif' => '123456789', 'first_holder' => false, 'added_at' => now()->subDay()])->save();
+        foreach ($proposal->proposalRgpdConsents()->where('account_holder_id', $first->id)->get() as $consent) {
+            $copy = $consent->replicate();
+            $copy->forceFill(['account_holder_id' => $second->id, 'client_name' => $second->name, 'client_email' => $second->email, 'client_nif' => '123456789', 'token' => 'rgpd' . bin2hex(random_bytes(12))])->save();
+        }
+
+        $s1 = $this->openSession($proposal);
+        $this->serviceCallback($s1->uuid, 'authenticated', ['how' => 'detected'])->assertOk();
+        $this->closedCallback($s1, 'ok', true, 'failed', 'collect_timeout')->assertOk();
+        $docs = PortalRobotSessionService::offer($proposal->fresh())[$second->id]['at'] ?? [];
+        $this->assertNotSame([], $docs);
+        [$s2] = PortalRobotSessionService::start($proposal->fresh(), $second->fresh(), 'at', $docs);
+        $this->assertNotNull($s2);
+        $this->serviceCallback($s2->uuid, 'authenticated', ['how' => 'detected'])->assertOk();
+        $this->closedCallback($s2, 'ok', true, 'failed', 'collect_timeout')->assertOk();
+        $this->assertCount(1, array_filter($this->robotHistory($proposal), fn ($d) => str_contains($d, '(titular Zacarias Segundo Titular)')));
+
+        \App\Services\SecondHolderService::remove($proposal->fresh(), $second->fresh(), \App\Models\User::factory()->create());
+
+        $all = ProposalStatusHistory::where('proposal_id', $proposal->id)->pluck('description')->all();
+        foreach ($all as $description) {
+            $this->assertStringNotContainsString('Zacarias Segundo Titular', (string) $description);
+        }
+        $placeholder = \App\Services\RgpdConsentWithdrawalService::PURGED_PLACEHOLDER;
+        $this->assertCount(1, array_filter($all, fn ($d) => str_starts_with((string) $d, "Robô dos portais: entrou no Portal das Finanças (titular {$placeholder}) às ")));
+        $this->assertCount(1, array_filter($all, fn ($d) => str_contains((string) $d, "(titular {$first->name}) às ")), 'the 1st holder keeps hers');
+    }
 }

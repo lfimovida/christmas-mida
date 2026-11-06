@@ -109,9 +109,30 @@ final class PortalRobotHistory
     /** E1 — the client got in and the robot started working inside the portal. */
     public static function entry(PortalRobotSession $session, CarbonInterface $at): void
     {
+        self::write($session, self::PREFIX . 'entrou ' . self::in($session) . self::who($session) . ' às ' . self::stamp($at) . '.');
+    }
+
+    /**
+     * E1 when the service's `authenticated` callback never reached the platform
+     * but the robot evidently got in (a result came, or `closed` says so). The
+     * time is not known here and is never made up.
+     */
+    public static function entryUnrecorded(PortalRobotSession $session): void
+    {
+        self::write($session, self::PREFIX . 'entrou ' . self::in($session) . self::who($session) . '; hora de entrada não registada pela plataforma.');
+    }
+
+    /** The robot was inside the portal: its entry was recorded, with or without the time. */
+    public static function entered(PortalRobotSession $session): bool
+    {
+        return $session->authenticated_at !== null || $session->entry_logged_at !== null;
+    }
+
+    private static function who(PortalRobotSession $session): string
+    {
         $holder = AccountHolder::find($session->account_holder_id);
-        $who = $holder && trim((string) $holder->name) !== '' ? ' (titular ' . trim($holder->name) . ')' : '';
-        self::write($session, self::PREFIX . 'entrou ' . self::in($session) . $who . ' às ' . self::stamp($at) . '.');
+
+        return $holder && trim((string) $holder->name) !== '' ? ' (titular ' . trim($holder->name) . ')' : '';
     }
 
     /**
@@ -126,7 +147,7 @@ final class PortalRobotHistory
             'failed' => 'sessão no portal terminada: não confirmada',
             default => null,
         };
-        if ($session->authenticated_at !== null) {
+        if (self::entered($session)) {
             [$obtained, $total] = self::counts($session);
             self::write($session, self::PREFIX . 'saiu ' . self::of($session) . ' às ' . self::stamp($at)
                 . ' — ' . ($logout ?? 'sessão no portal terminada: não confirmada')
@@ -155,7 +176,7 @@ final class PortalRobotHistory
     /** E5 — the session ended ($at) and the service never reported the exit. */
     public static function unconfirmed(PortalRobotSession $session, CarbonInterface $at): void
     {
-        $entered = $session->authenticated_at !== null;
+        $entered = self::entered($session);
         $what = match (true) {
             $session->reason === 'expired' => self::PREFIX . 'sessão ' . self::in($session) . ' expirada às ' . self::stamp($at) . ' (limite da plataforma)',
             $entered => self::PREFIX . 'sessão ' . self::in($session) . ' terminada às ' . self::stamp($at),
