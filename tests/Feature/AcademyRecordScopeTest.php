@@ -250,7 +250,8 @@ class AcademyRecordScopeTest extends TestCase
 
     public function test_a_trainer_sees_the_directors_quiz_without_the_answer_key(): void
     {
-        $directorQuiz = $this->quiz(null);
+        // Com secção: a chave vem nas duas árvores (questions e sections.questions).
+        $directorQuiz = $this->quiz(null, withSection: true);
 
         $response = $this->actingAs($this->trainerA->user)->get(route('academy.trainer.quizzes.show', $directorQuiz->id))->assertOk();
         $this->assertFalse($this->answerKeyShown($response));
@@ -260,6 +261,16 @@ class AcademyRecordScopeTest extends TestCase
     }
 
     // ------------------------------------------------ #42 rascunhos de outro formador
+
+    public function test_a_trainer_without_a_trainer_row_lists_no_quizzes(): void
+    {
+        $quizB = $this->quiz($this->trainerB->id);
+        $noRow = $this->userWithRole('Trainer');
+        AcademyTrainer::where('user_id', $noRow->id)->delete();
+
+        $this->assertSame([], $this->ids($this->actingAs($noRow)->get(route('academy.trainer.quizzes.index'))->assertOk(), 'quizzes'));
+        $this->assertContains($quizB->id, $this->ids($this->actingAs($this->director)->get(route('academy.trainer.quizzes.index'))->assertOk(), 'quizzes'));
+    }
 
     public function test_a_trainer_cannot_open_another_trainers_draft(): void
     {
@@ -376,14 +387,17 @@ class AcademyRecordScopeTest extends TestCase
         ];
     }
 
-    private function quiz(?int $formadorId): AcademyQuiz
+    private function quiz(?int $formadorId, bool $withSection = false): AcademyQuiz
     {
         $quiz = AcademyQuiz::create([
             'module_id' => $this->module->id, 'formador_id' => $formadorId,
             'titulo' => 'Teste LF-100495', 'pontuacao_maxima' => 10, 'is_active' => true,
         ]);
+        $sectionId = $withSection
+            ? \App\Models\AcademyQuizSection::create(['quiz_id' => $quiz->id, 'titulo' => 'Secção 1', 'ordem' => 0])->id
+            : null;
         $question = AcademyQuizQuestion::create([
-            'quiz_id' => $quiz->id, 'pergunta' => 'Qual a opção certa?', 'tipo' => 'multiple_choice', 'ordem' => 0, 'pontuacao' => 10,
+            'quiz_id' => $quiz->id, 'section_id' => $sectionId, 'pergunta' => 'Qual a opção certa?', 'tipo' => 'multiple_choice', 'ordem' => 0, 'pontuacao' => 10,
         ]);
         AcademyQuizQuestionOption::create(['question_id' => $question->id, 'opcao' => self::RIGHT, 'is_correct' => true, 'ordem' => 0]);
         AcademyQuizQuestionOption::create(['question_id' => $question->id, 'opcao' => 'Opção errada', 'is_correct' => false, 'ordem' => 1]);

@@ -40,6 +40,10 @@ class AcademyQuizzesController extends Controller
                         || ($trainer && $quiz->formador_id == $trainer->id);
                     return $quiz;
                 });
+        } elseif (request()->routeIs('academy.trainer.quizzes.*') && !AcademyRecordScope::manages($user)) {
+            // LF-100495 (auditoria #41): um Trainer sem ficha de formador não tem
+            // testes seus; antes caía no ramo de baixo e via todos (como nos rascunhos).
+            $quizzes = collect();
         } else {
             // AcademyDirector sees all
             $quizzes = AcademyQuiz::with(['module', 'trainer.user:id,name', 'questions'])
