@@ -132,6 +132,8 @@ stages:
                     set -euo pipefail
                     SHA="$(Build.SourceVersion)"
                     git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+                    # Drop the persisted GitHub token: later steps run downloaded scripts.
+                    git config --local --name-only --get-regexp '^http\..*\.extraheader$' | xargs -r -n1 git config --local --unset-all
                     if ! git merge-base --is-ancestor "$SHA" refs/remotes/origin/main; then
                       echo "##[error]$SHA is not on main: prod only deploys commits that are on main (LF-100639). Nothing was deployed."
                       exit 1
