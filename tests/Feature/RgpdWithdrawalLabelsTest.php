@@ -38,4 +38,27 @@ class RgpdWithdrawalLabelsTest extends TestCase
         $this->assertSame('Nome editado à mão', $exp->name);
         $this->assertStringContainsString('retirado pelo cliente', $exp->description);
     }
+
+    // LF-100600: «retirou» só para quem assinou e saiu; expirado/recusado nunca assinou.
+    public function test_closed_refusal_text_says_withdrew_only_for_a_signed_then_withdrawn_consent(): void
+    {
+        \App\Models\BusinessSector::firstOrCreate(['id' => 2], ['name' => 'Financiamentos', 'slug' => 'financiamentos']);
+        $status = new \App\Models\ProposalStatus();
+        $status->forceFill(['slug' => 'funding-pending-validation', 'name' => 'Pendente', 'business_sector_id' => 2])->save();
+        $mk = fn () => \App\Models\Proposal::create(['business_sector_id' => 2, 'proposal_status_id' => $status->id, 'stage' => 'Recusado RGPD', 'priority' => 'media']);
+        $expired = $mk();
+        $withdrawn = $mk();
+        $now = now();
+        $row = fn ($p, $tok, $signed) => DB::table('proposal_rgpd_consents')->insert([
+            'proposal_id' => $p->id, 'client_email' => 'c@x.test', 'token' => $tok,
+            'signed_at' => $signed ? $now->copy()->subHour() : null, 'rejected_at' => $now,
+            'created_at' => $now, 'updated_at' => $now,
+        ]);
+        $row($expired, 'tok-exp', false);
+        $row($withdrawn, 'tok-wd', true);
+
+        $this->assertSame(\App\Models\Proposal::RGPD_CLOSED_REFUSAL_NOT_GIVEN, \App\Models\Proposal::rgpdClosedRefusalFor($expired->id));
+        $this->assertSame(\App\Models\Proposal::RGPD_CLOSED_REFUSAL_WITHDRAWN, \App\Models\Proposal::rgpdClosedRefusalFor($withdrawn->id));
+        $this->assertStringNotContainsString('retirou', \App\Models\Proposal::RGPD_CLOSED_REFUSAL_NOT_GIVEN);
+    }
 }

@@ -100,6 +100,11 @@ class RgpdWithdrawnProcessLockTest extends TestCase
     public function test_the_refusal_says_why_instead_of_a_generic_permissions_error(): void
     {
         $proposal = $this->makeProcess('Recusado RGPD');
+        // LF-100600: «retirou» só com assinatura + retirada.
+        \Illuminate\Support\Facades\DB::table('proposal_rgpd_consents')->insert([
+            'proposal_id' => $proposal->id, 'client_email' => 'c@x.test', 'token' => 'tok-lock-1',
+            'signed_at' => now()->subHour(), 'rejected_at' => now(), 'created_at' => now(), 'updated_at' => now(),
+        ]);
         $user = $this->makeUser('CreditManager');
 
         $this->actingAs($user)

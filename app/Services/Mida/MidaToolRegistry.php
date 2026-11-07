@@ -4035,6 +4035,7 @@ class MidaToolRegistry
                 $reason = $e->getMessage();
                 if (in_array($reason, [
                     ProcessManagementController::RGPD_WITHDRAWN_REFUSAL,
+                    \App\Models\Proposal::RGPD_CLOSED_REFUSAL_NOT_GIVEN,
                     ProcessManagementController::TYPE_CHANGE_STAGE_LOCKED_REFUSAL,
                     ProcessManagementController::TYPE_CHANGE_BANK_STAGE_REFUSAL,
                     ProcessManagementController::RESEND_RETURN_BANK_STAGE_REFUSAL,

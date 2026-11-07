@@ -981,6 +981,24 @@ class Proposal extends Model
      * `withdraw()` responde `already_withdrawn` a uma segunda passagem, por isso
      * um ficheiro que entrasse agora não teria expurgo nenhum à frente.
      */
+    public const RGPD_CLOSED_REFUSAL_WITHDRAWN = 'O titular retirou o consentimento RGPD: este processo já não aceita dados novos do cliente.';
+    public const RGPD_CLOSED_REFUSAL_NOT_GIVEN = 'O consentimento RGPD deste processo expirou ou não foi dado: este processo já não aceita dados novos do cliente.';
+
+    /**
+     * LF-100600: o texto de um processo fechado pelo RGPD. «Retirou» só quando
+     * o titular assinou e depois saiu (assinada + rejeitada); uma recusa ou
+     * expiração nunca teve assinatura.
+     */
+    public static function rgpdClosedRefusalFor(int $proposalId): string
+    {
+        $withdrawn = ProposalRgpdConsent::where('proposal_id', $proposalId)
+            ->whereNotNull('signed_at')
+            ->whereNotNull('rejected_at')
+            ->exists();
+
+        return $withdrawn ? self::RGPD_CLOSED_REFUSAL_WITHDRAWN : self::RGPD_CLOSED_REFUSAL_NOT_GIVEN;
+    }
+
     public function rgpdWithdrawn(): bool
     {
         if ($this->stage === 'Recusado RGPD') {
