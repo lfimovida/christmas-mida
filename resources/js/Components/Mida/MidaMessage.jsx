@@ -14,7 +14,15 @@ export const MIDA_CLOSE_EVENT = "mida:close";
  * answer in markdown.
  */
 const markdownComponents = {
-    a: ({ node, ...props }) => {
+    // LF-100651 — nunca um <img>. A resposta leva texto de terceiros (um nome de
+    // lead do formulário público, notas de processos) e do modelo: um
+    // `![x](https://fora/…?dados)` fazia o browser de quem lê pedir esse URL
+    // sem clique nenhum (IP, user agent, e o que o URL levasse). Nenhuma
+    // funcionalidade da Mida põe imagens no texto do chat (o avatar não passa
+    // por aqui), por isso nem as do próprio site: fica só o texto alternativo.
+    // O mesmo que MeetingMinutes, MidaTicketSuggestion e Tickets/Show já fazem.
+    img: ({ alt }) => (alt ? <span>{alt}</span> : null),
+    a:({ node, ...props }) => {
         // Only links that leave the app open isolated. Mida also emits internal links
         // (e.g. /processos/detalhe/123); sending those to a new tab would drop the user
         // out of Inertia into a full page load.
