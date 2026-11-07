@@ -3,6 +3,7 @@
 namespace App\Http\Middleware;
 
 use Closure;
+use Illuminate\Auth\Recaller;
 use Illuminate\Auth\SessionGuard;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -19,7 +20,7 @@ use Symfony\Component\HttpFoundation\Response;
  * por si.
  *
  * A regra que não depende da ordem é a do AuthenticateSession do Laravel:
- * cada sessão guarda o hash da password do utilizador (password_hash_<guard>)
+ * cada sessão guarda o hash da password do utilizador (password_hash_<guard>.<id>)
  * e cada pedido compara-o com o da BD; um login pelo cookie «lembrar-me» só
  * vale se o hash que o cookie traz (id|token|hash) for o atual. Mudou a
  * password, todas as sessões abertas antes (ou pelo cookie antigo) deixam de
@@ -50,12 +51,15 @@ class EndSessionOnPasswordChange
             return $next($request);
         }
 
-        $key = 'password_hash_'.Auth::getDefaultDriver();
-        $stored = $request->session()->get($key);
+        $stored = $request->session()->get(self::key($user->getAuthIdentifier()));
         $stale = is_string($stored) && ! hash_equals($stored, $hash);
 
-        if ($guard->viaRemember()) {
-            $cookieHash = explode('|', (string) $request->cookies->get($guard->getRecallerName()))[2] ?? '';
+        // O cookie que fez este login (o guard só o aceita para o id que ele
+        // traz; um cookie de outra pessoa não autenticou este utilizador).
+        $cookie = $request->cookies->get($guard->getRecallerName());
+        if ($guard->viaRemember() && is_string($cookie)
+            && (string) (new Recaller($cookie))->id() === (string) $user->getAuthIdentifier()) {
+            $cookieHash = explode('|', $cookie)[2] ?? '';
             $stale = $stale || $cookieHash === '' || ! hash_equals($hash, $cookieHash);
         }
 
@@ -78,16 +82,28 @@ class EndSessionOnPasswordChange
                 ->withErrors(['email' => self::MESSAGE]);
         }
 
-        $request->session()->put($key, $hash);
+        $request->session()->put(self::key($user->getAuthIdentifier()), $hash);
 
         $response = $next($request);
 
         // Depois do pedido: quem acabou de mudar a password fica com o hash
-        // novo (o modelo em memória é o mesmo que o controlador atualizou).
-        if ($guard->user() !== null) {
-            $request->session()->put($key, $guard->user()->getAuthPassword());
+        // novo (o modelo em memória é o mesmo que o controlador atualizou), e
+        // quem acabou de entrar fica com o seu.
+        if (($after = $guard->user()) !== null) {
+            $request->session()->put(self::key($after->getAuthIdentifier()), $after->getAuthPassword());
         }
 
         return $response;
+    }
+
+    /**
+     * O hash guarda-se por utilizador: a sessão que passa a ser de outra
+     * pessoa (um login novo, ou actingAs nos testes) não compara o hash de
+     * uma com a password da outra. O que esta regra apanha é a MESMA pessoa
+     * com uma password diferente da que tinha quando a sessão a viu.
+     */
+    private static function key(mixed $userId): string
+    {
+        return 'password_hash_'.Auth::getDefaultDriver().'.'.$userId;
     }
 }
