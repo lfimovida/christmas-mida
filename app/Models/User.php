@@ -157,6 +157,11 @@ class User extends Authenticatable implements MustVerifyEmail
      */
     public function endAllSessions(?string $exceptSessionId = null): void
     {
+        // LF-100648 — primeiro o token: a partir daqui nenhum cookie antigo
+        // abre sessões novas, e só depois se apagam as que existem. Os pedidos
+        // que já estavam em curso ficam a cargo do EndSessionOnPasswordChange.
+        $this->forceFill(['remember_token' => \Illuminate\Support\Str::random(60)])->saveQuietly();
+
         if (config('session.driver') === 'database') {
             \Illuminate\Support\Facades\DB::connection(config('session.connection'))
                 ->table(config('session.table', 'sessions'))
@@ -164,8 +169,6 @@ class User extends Authenticatable implements MustVerifyEmail
                 ->when($exceptSessionId !== null, fn ($q) => $q->where('id', '!=', $exceptSessionId))
                 ->delete();
         }
-
-        $this->forceFill(['remember_token' => \Illuminate\Support\Str::random(60)])->saveQuietly();
     }
 
     /**
