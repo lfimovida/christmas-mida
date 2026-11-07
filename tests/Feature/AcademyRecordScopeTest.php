@@ -120,13 +120,16 @@ class AcademyRecordScopeTest extends TestCase
 
     public function test_an_academy_link_must_be_http_or_https(): void
     {
-        $this->actingAs($this->trainerA->user)
-            ->post(route('academy.trainer.documents.store'), [
-                'url' => 'javascript://example.test/%0aalert(document.domain)',
+        // A regra `url` sozinha já recusa javascript:, mas aceita data:, file:…
+        // (a lista de esquemas do Laravel); só http(s) vai para o href do formando.
+        $this->actingAs($this->trainerA->user);
+        foreach (['javascript://example.test/%0aalert(document.domain)', 'data://example.test/x', 'file://example.test/x'] as $url) {
+            $this->post(route('academy.trainer.documents.store'), [
+                'url' => $url,
                 'name' => 'Link LF-100495',
                 'category' => 'Diverso',
-            ])
-            ->assertSessionHasErrors('url');
+            ])->assertSessionHasErrors('url');
+        }
         $this->assertDatabaseMissing('documents', ['name' => 'Link LF-100495']);
 
         $this->post(route('academy.trainer.documents.store'), [
