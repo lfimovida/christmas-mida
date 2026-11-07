@@ -251,7 +251,7 @@ class AcademyRecordScopeTest extends TestCase
 
         $response = $this->actingAs($this->trainerA->user)->get(route('academy.trainer.quizzes.show', $directorQuiz->id))->assertOk();
         $this->assertFalse($this->answerKeyShown($response));
-        $this->assertStringContainsString(self::RIGHT, json_encode($response->viewData('page')['props']['quiz']));
+        $this->assertStringContainsString(self::RIGHT, json_encode($response->viewData('page')['props']['quiz'], JSON_UNESCAPED_UNICODE));
 
         $this->assertTrue($this->answerKeyShown($this->actingAs($this->director)->get(route('academy.trainer.quizzes.show', $directorQuiz->id))->assertOk()));
     }
@@ -272,6 +272,9 @@ class AcademyRecordScopeTest extends TestCase
     {
         $draftB = $this->draft($this->trainerB->id);
         $noRow = $this->userWithRole('Trainer');
+        // O papel cria a ficha; um Trainer sem ficha existe (ficha apagada, dados antigos).
+        AcademyTrainer::where('user_id', $noRow->id)->delete();
+        $this->assertNull(AcademyTrainer::where('user_id', $noRow->id)->first());
 
         $this->assertSame([], $this->ids($this->actingAs($noRow)->get(route('academy.trainer.drafts.index'))->assertOk(), 'drafts'));
         $this->assertContains($draftB->id, $this->ids($this->actingAs($this->director)->get(route('academy.trainer.drafts.index'))->assertOk(), 'drafts'));
@@ -302,7 +305,8 @@ class AcademyRecordScopeTest extends TestCase
 
     private function trainerRecord(): AcademyTrainer
     {
-        return AcademyTrainer::create(['user_id' => $this->userWithRole('Trainer')->id, 'is_active' => true]);
+        // Dar o papel Trainer já cria a ficha (observer): firstOrCreate.
+        return AcademyTrainer::firstOrCreate(['user_id' => $this->userWithRole('Trainer')->id], ['is_active' => true]);
     }
 
     private function makeClass(int $formadorId): AcademyClass
