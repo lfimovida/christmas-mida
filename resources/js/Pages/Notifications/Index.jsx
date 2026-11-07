@@ -110,6 +110,12 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
         // The backend stores the email subject in data.title (new types always
         // stay readable); the map covers existing types and old notifications,
         // which don't have a stored title.
+        // LF-1647: a retirada do consentimento reutiliza os tipos recusado/expirado;
+        // o rótulo segue o motivo, não o tipo.
+        if ((type === 'rgpd_consent_expired' || type === 'rgpd_consent_rejected')
+            && ['client_withdrew_post_acceptance', 'client_withdrew_partial'].includes(notification.data?.data?.reason)) {
+            return 'Consentimento RGPD Retirado';
+        }
         if (type === 'policy_payment_at_risk' && Number(notification.data?.data?.count ?? 1) > 1) {
             return 'Apólices em Risco';
         }
@@ -224,6 +230,9 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
                 if (data.reason === 'client_withdrew_post_acceptance') {
                     return `Cliente retirou o consentimento RGPD na proposta ${ref}${who}. Dados removidos e proposta marcada como recusada.`;
                 }
+                if (data.reason === 'client_withdrew_partial') {
+                    return `Cliente retirou o consentimento RGPD na proposta ${ref}${who}. O crédito está escriturado: marketing, WhatsApp e Mida parados.`;
+                }
                 if (data.reason === 'late_addition_explicit') {
                     return `Titular acrescentado a meio recusou o consentimento RGPD na proposta ${ref}${who}. O processo mantém-se.`;
                 }
@@ -237,6 +246,9 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
             case 'rgpd_consent_rejected': {
                 const ref = data.proposal_number || (data.proposal_id ? `#${data.proposal_id}` : '');
                 const who = data.client_name ? ` — ${data.client_name}` : '';
+                if (data.reason === 'client_withdrew_post_acceptance' || data.reason === 'client_withdrew_partial') {
+                    return `Cliente retirou o consentimento RGPD na proposta ${ref}${who}`;
+                }
                 return `Cliente recusou o consentimento RGPD na proposta ${ref}${who}`;
             }
             case 'funding_bank_selected': {
