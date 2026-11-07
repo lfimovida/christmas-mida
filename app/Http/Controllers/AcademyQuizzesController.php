@@ -222,14 +222,14 @@ class AcademyQuizzesController extends Controller
         $quiz = AcademyQuiz::with(['module', 'trainer.user:id,name', 'sections.questions.options', 'questions.options'])
             ->findOrFail($id);
 
-        // LF-100495 (auditoria #41, decisão Q9 a): o formador vê os testes dele;
-        // os do diretor da academia (formador_id null) sem a chave de respostas;
-        // os de outros formadores não.
-        if ($this->trainerScoped($request) && !AcademyRecordScope::ownsByFormador($user, $quiz->formador_id)) {
-            if ($quiz->formador_id !== null) {
-                abort(403, 'Não tem acesso a este teste de avaliação.');
-            }
-            $this->hideAnswerKey($quiz);
+        // LF-100495 (auditoria #41; decisão do André 07/11): o formador vê os
+        // testes dele e os do diretor da academia (formador_id null), com a chave:
+        // estes são atribuídos às turmas dele e é ele quem os corrige. Os de
+        // outros formadores não.
+        if ($this->trainerScoped($request)
+            && $quiz->formador_id !== null
+            && !AcademyRecordScope::ownsByFormador($user, $quiz->formador_id)) {
+            abort(403, 'Não tem acesso a este teste de avaliação.');
         }
 
         $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin']);
@@ -824,18 +824,6 @@ class AcademyQuizzesController extends Controller
     {
         if ($this->trainerScoped($request) && !AcademyRecordScope::ownsByFormador($request->user(), $quiz->formador_id)) {
             abort(403, 'Não tem acesso a este teste de avaliação.');
-        }
-    }
-
-    /** LF-100495 (decisão Q9 a): tira o is_correct das opções antes das props. */
-    private function hideAnswerKey(AcademyQuiz $quiz): void
-    {
-        // As duas árvores (questions e sections.questions) são instâncias
-        // diferentes das mesmas perguntas: esconder em ambas.
-        foreach ([$quiz->questions, $quiz->sections->flatMap->questions] as $questions) {
-            foreach ($questions as $question) {
-                $question->options->each->makeHidden('is_correct');
-            }
         }
     }
 }

@@ -29,7 +29,8 @@ use Tests\TestCase;
 
 /**
  * LF-100495 PR-2 — âmbito dos registos da Academia (auditoria run 2: #12 #13
- * #39 #41 #42; decisão Q9 a do André, 05/11).
+ * #39 #41 #42; decisão Q9 a do André, 05/11, mudada a 07/11: o formador vê
+ * a chave dos testes do diretor da academia).
  *
  * As rotas da Academia só dizem «é formador» ou «é formando». Estes testes
  * fixam o que o controlador decide por cima disso: o formador mexe nas sessões,
@@ -248,19 +249,20 @@ class AcademyRecordScopeTest extends TestCase
         $this->assertSame(1, AcademyQuizAssignment::where('class_id', $this->classA->id)->count());
     }
 
-    public function test_a_trainer_sees_the_directors_quiz_without_the_answer_key(): void
+    public function test_a_trainer_sees_the_directors_quiz_with_the_answer_key(): void
     {
-        // Com secção: a chave vem nas duas árvores (questions e sections.questions).
+        // Decisão do André (07/11): os testes do diretor são atribuídos às turmas
+        // do formador e é ele quem os corrige, por isso vê a chave. Com secção, a
+        // chave tem de vir também em sections.questions.
         $directorQuiz = $this->quiz(null, withSection: true);
 
         $response = $this->actingAs($this->trainerA->user)->get(route('academy.trainer.quizzes.show', $directorQuiz->id))->assertOk();
-        $this->assertFalse($this->answerKeyShown($response));
-        $this->assertStringContainsString(self::RIGHT, json_encode($response->viewData('page')['props']['quiz'], JSON_UNESCAPED_UNICODE));
+        $quiz = json_decode(json_encode($response->viewData('page')['props']['quiz']), true);
+        $this->assertTrue($quiz['questions'][0]['options'][0]['is_correct']);
+        $this->assertTrue($quiz['sections'][0]['questions'][0]['options'][0]['is_correct']);
 
         $this->assertTrue($this->answerKeyShown($this->actingAs($this->director)->get(route('academy.trainer.quizzes.show', $directorQuiz->id))->assertOk()));
     }
-
-    // ------------------------------------------------ #42 rascunhos de outro formador
 
     public function test_a_trainer_without_a_trainer_row_lists_no_quizzes(): void
     {
