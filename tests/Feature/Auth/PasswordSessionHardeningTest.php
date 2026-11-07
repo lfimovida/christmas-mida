@@ -5,9 +5,12 @@ namespace Tests\Feature\Auth;
 use App\Models\User;
 use App\Notifications\CustomResetPasswordNotification;
 use App\Notifications\SetPasswordNotification;
+use App\Support\ReleaseClientEarly;
+use Illuminate\Foundation\Http\Events\RequestHandled;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Facade;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
@@ -316,5 +319,40 @@ class PasswordSessionHardeningTest extends TestCase
             ->get(route('profile.edit'))
             ->assertRedirect(route('login'))
             ->assertSessionHasErrors('email');
+    }
+
+    /**
+     * Pedido de recuperação: nada do que só acontece a contas que existem
+     * (gerar o token, mandar o email) corre antes de a resposta sair, e em
+     * mod_php a resposta liberta o cliente (Content-Length + Connection:
+     * close). O tempo de resposta deixa de distinguir quem tem conta.
+     */
+    public function test_the_reset_link_is_sent_only_after_the_response(): void
+    {
+        Notification::fake();
+        $user = User::factory()->create();
+        $atResponse = null;
+        Event::listen(RequestHandled::class, function () use (&$atResponse, $user) {
+            $atResponse = [
+                'tokens' => DB::table('password_reset_tokens')->where('email', $user->email)->count(),
+                'sent' => Notification::sent($user, CustomResetPasswordNotification::class)->count(),
+            ];
+        });
+
+        ReleaseClientEarly::$sapi = 'apache2handler';
+        try {
+            $response = $this->from('/recuperar-password')->post('/recuperar-password', ['email' => $user->email]);
+        } finally {
+            ReleaseClientEarly::$sapi = null;
+        }
+
+        $response->assertRedirect('/recuperar-password')->assertSessionHas('status', __('passwords.sent'));
+        $this->assertSame(['tokens' => 0, 'sent' => 0], $atResponse);
+        $this->assertSame('close', $response->headers->get('Connection'));
+        $this->assertNotNull($response->headers->get('Content-Length'));
+
+        // Depois da resposta, o envio aconteceu (o terminate do pedido).
+        Notification::assertSentTo($user, CustomResetPasswordNotification::class);
+        $this->assertSame(1, DB::table('password_reset_tokens')->where('email', $user->email)->count());
     }
 }
