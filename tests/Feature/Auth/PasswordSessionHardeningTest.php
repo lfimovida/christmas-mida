@@ -355,4 +355,18 @@ class PasswordSessionHardeningTest extends TestCase
         Notification::assertSentTo($user, CustomResetPasswordNotification::class);
         $this->assertSame(1, DB::table('password_reset_tokens')->where('email', $user->email)->count());
     }
+
+    public function test_the_reset_submit_is_throttled_per_ip(): void
+    {
+        $payload = ['token' => 'x', 'email' => 'ninguem-3d2@invalid.example', 'password' => 'new-password', 'password_confirmation' => 'new-password'];
+
+        for ($i = 0; $i < 6; $i++) {
+            $this->from('/redefinir-password/x')->post('/redefinir-password', $payload)->assertRedirect('/redefinir-password/x');
+        }
+        $this->from('/redefinir-password/x')->post('/redefinir-password', $payload)->assertStatus(429);
+
+        // Outro IP tem o seu balde.
+        $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.9'])
+            ->from('/redefinir-password/x')->post('/redefinir-password', $payload)->assertRedirect('/redefinir-password/x');
+    }
 }
