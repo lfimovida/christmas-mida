@@ -102,7 +102,7 @@ class PdeadsRenewal
             ->where('pdeads_course_done', true)
             ->whereDoesntHave('roles', fn ($q) => $q->where('name', EnsureUserIsActive::INACTIVE_ROLE))
             ->with('roles:id,name,display_name')
-            ->get(['id', 'name', 'pdeads_course_on', 'pdeads_renewal_warned_for', 'pdeads_expiry_notified_for']);
+            ->get(['id', 'name', 'pdeads_course_on', 'pdeads_renewal_warned_expiry', 'pdeads_expiry_notified_on']);
     }
 
     private static function row(User $user, Carbon $today, int $months): array
@@ -119,8 +119,8 @@ class PdeadsRenewal
             'expires_on' => $expiresOn?->toDateString(),
             'days_left' => $expiresOn ? (int) round($today->diffInDays($expiresOn, false)) : null,
             // Só para o comando dos avisos (não vai para a página).
-            'warned_for' => $user->pdeads_renewal_warned_for?->toDateString(),
-            'expiry_notified_for' => $user->pdeads_expiry_notified_for?->toDateString(),
+            'warned_expiry' => $user->pdeads_renewal_warned_expiry?->toDateString(),
+            'expiry_notified_on' => $user->pdeads_expiry_notified_on?->toDateString(),
         ];
     }
 

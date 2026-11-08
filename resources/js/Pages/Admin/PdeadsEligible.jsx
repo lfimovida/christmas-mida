@@ -55,7 +55,7 @@ function RenewalTable({ title, description, rows, emptyText, showExpiry = true, 
                                         <td className="px-6 py-4 whitespace-nowrap text-sm text-neutral-900">{daysLeftLabel(row.days_left)}</td>
                                     )}
                                     <td className="px-6 py-4 whitespace-nowrap text-sm text-right">
-                                        {/* A data do curso edita-se na ficha da pessoa (LF-1411). */}
+                                        {/* A data do curso edita-se na ficha da pessoa (LF-1411), por quem gere a equipa. */}
                                         <Link href={route("staff.edit", row.id)} className="text-primary font-medium hover:underline">
                                             Abrir ficha
                                         </Link>
@@ -179,7 +179,7 @@ export default function PdeadsEligible({ auth, consultants, renewals }) {
                         <div id="renovacao" className="mt-12 mb-6">
                             <h2 className="text-2xl font-bold text-primary mb-1">Renovação PDEADS</h2>
                             <p className="text-neutral-600 text-sm">
-                                O curso é válido durante {validityMonths} meses a contar da data do curso. Contam as pessoas ativas marcadas com «já fez o curso» na ficha. A Diretora Financeira é avisada quando alguém entra nos últimos {warningDays} dias e quando o curso expira.
+                                O curso é válido durante {validityMonths} meses a contar da data do curso. Contam as pessoas ativas marcadas com «já fez o curso» na ficha. A Diretora Financeira é avisada quando alguém entra nos últimos {warningDays} dias e quando o curso expira. A nova data do curso é registada na ficha da pessoa por quem gere a equipa (CEO, Diretor de Operações ou coordenação); «Abrir ficha» mostra-a.
                             </p>
                         </div>
 
@@ -199,7 +199,7 @@ export default function PdeadsEligible({ auth, consultants, renewals }) {
                         />
                         <RenewalTable
                             title="Feito sem data"
-                            description="Marcados com «já fez o curso» mas sem data do curso: a validade é desconhecida. Abra a ficha para registar a data."
+                            description="Marcados com «já fez o curso» mas sem data do curso: a validade é desconhecida. A data é registada na ficha por quem gere a equipa."
                             rows={undated}
                             emptyText="Todas as pessoas com o curso feito têm data registada."
                             showExpiry={false}

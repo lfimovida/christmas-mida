@@ -15,10 +15,11 @@ use Illuminate\Support\Facades\Schema;
  * mudasse N nas Definições Gerais; e as pessoas com o curso feito são poucas
  * centenas, ordenar em PHP chega.
  *
- * As duas colunas novas são o registo do aviso já enviado: guardam a DATA DO
- * CURSO a que o aviso disse respeito. Assim o aviso sai uma vez por pessoa e
- * por data de curso, e volta a armar-se sozinho quando se grava uma data nova
- * (a data guardada deixa de coincidir) — sem ninguém ter de limpar nada.
+ * As duas colunas novas são o registo do aviso já enviado: guardam a DATA DE
+ * VALIDADE a que o aviso disse respeito (não a data do curso). Assim o aviso
+ * sai uma vez por pessoa e por validade, e volta a armar-se sozinho quando a
+ * validade muda — uma data de curso nova OU outro número de meses nas
+ * Definições Gerais — sem ninguém ter de limpar nada.
  *
  * O tipo de notificação é registado por migração e não só pelo seeder porque
  * produção já está semeada (mesmo critério do pdeads_eligible).
@@ -39,11 +40,11 @@ return new class extends Migration
     public function up(): void
     {
         Schema::table('users', function (Blueprint $table) {
-            if (!Schema::hasColumn('users', 'pdeads_renewal_warned_for')) {
-                $table->date('pdeads_renewal_warned_for')->nullable();
+            if (!Schema::hasColumn('users', 'pdeads_renewal_warned_expiry')) {
+                $table->date('pdeads_renewal_warned_expiry')->nullable();
             }
-            if (!Schema::hasColumn('users', 'pdeads_expiry_notified_for')) {
-                $table->date('pdeads_expiry_notified_for')->nullable();
+            if (!Schema::hasColumn('users', 'pdeads_expiry_notified_on')) {
+                $table->date('pdeads_expiry_notified_on')->nullable();
             }
         });
 
@@ -62,7 +63,7 @@ return new class extends Migration
             ['key' => 'pdeads_renewal'],
             [
                 'name' => 'Renovação do Curso PDEADS',
-                'description' => 'Aviso diário (só quando há novidades): quem entrou na janela de renovação do curso PDEADS e quem ficou com o curso expirado. Cada pessoa aparece uma vez por data de curso.',
+                'description' => 'Aviso diário (só quando há novidades): quem entrou na janela de renovação do curso PDEADS e quem ficou com o curso expirado. Cada pessoa aparece uma vez por data de validade.',
                 'category' => 'policy',
                 'is_active' => true,
             ]
@@ -93,7 +94,7 @@ return new class extends Migration
         DB::table('general_settings')->whereIn('key', array_keys(self::SETTINGS))->delete();
 
         Schema::table('users', function (Blueprint $table) {
-            foreach (['pdeads_renewal_warned_for', 'pdeads_expiry_notified_for'] as $column) {
+            foreach (['pdeads_renewal_warned_expiry', 'pdeads_expiry_notified_on'] as $column) {
                 if (Schema::hasColumn('users', $column)) {
                     $table->dropColumn($column);
                 }

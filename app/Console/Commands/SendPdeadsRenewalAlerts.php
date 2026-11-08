@@ -14,9 +14,10 @@ use Illuminate\Support\Facades\Log;
  * LF-1654 — avisa a Diretora Financeira de quem ENTROU na janela de renovação
  * do curso PDEADS e de quem ficou com o curso EXPIRADO.
  *
- * Uma vez por pessoa e por data de curso: o registo é a própria data do curso
- * gravada em `pdeads_renewal_warned_for` / `pdeads_expiry_notified_for`. Gravar
- * uma data nova na ficha volta a armar os dois avisos, sem mais nada.
+ * Uma vez por pessoa e por validade: o registo é a DATA DE VALIDADE avisada,
+ * gravada em `pdeads_renewal_warned_expiry` / `pdeads_expiry_notified_on`.
+ * Quando a validade muda — data de curso nova na ficha, ou outro número de
+ * meses nas Definições Gerais — os dois avisos voltam a armar-se sozinhos.
  *
  * Os destinatários, o sininho e o email são os de Admin → Definições de Email
  * (tipo `pdeads_renewal`). Desligado lá, nada sai e o registo NÃO avança: ao
@@ -39,14 +40,14 @@ class SendPdeadsRenewalAlerts extends Command
 
         $buckets = PdeadsRenewal::buckets($today);
 
-        // A data do curso guardada no registo é a de hoje? Então já foi avisado.
+        // A validade guardada no registo é a de hoje? Então já foi avisado.
         $expired = array_values(array_filter(
             $buckets['expired'],
-            fn (array $row) => $row['expiry_notified_for'] !== $row['course_on'],
+            fn (array $row) => $row['expiry_notified_on'] !== $row['expires_on'],
         ));
         $entering = array_values(array_filter(
             $buckets['expiring'],
-            fn (array $row) => $row['warned_for'] !== $row['course_on'],
+            fn (array $row) => $row['warned_expiry'] !== $row['expires_on'],
         ));
 
         if ($expired === [] && $entering === []) {
@@ -96,18 +97,18 @@ class SendPdeadsRenewalAlerts extends Command
             return self::SUCCESS;
         }
 
-        // Condicionado à data do curso que foi avisada: se alguém gravou uma
-        // data nova entretanto, o registo não a apaga como «já avisada».
+        // Condicionado à data do curso lida no início: se alguém gravou uma
+        // data nova durante a corrida, a validade nova não fica «já avisada».
         foreach ($expired as $row) {
             User::whereKey($row['id'])->whereDate('pdeads_course_on', $row['course_on'])->update([
-                'pdeads_expiry_notified_for' => $row['course_on'],
-                // Já expirado: o aviso «a aproximar-se» desta data deixou de ter sentido.
-                'pdeads_renewal_warned_for' => $row['course_on'],
+                'pdeads_expiry_notified_on' => $row['expires_on'],
+                // Já expirado: o aviso «a aproximar-se» desta validade deixou de ter sentido.
+                'pdeads_renewal_warned_expiry' => $row['expires_on'],
             ]);
         }
         foreach ($entering as $row) {
             User::whereKey($row['id'])->whereDate('pdeads_course_on', $row['course_on'])->update([
-                'pdeads_renewal_warned_for' => $row['course_on'],
+                'pdeads_renewal_warned_expiry' => $row['expires_on'],
             ]);
         }
 

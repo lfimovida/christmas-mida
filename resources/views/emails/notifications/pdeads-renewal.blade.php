@@ -71,7 +71,7 @@
 
     <tr>
         <td align="center" style="padding: 16px 32px 0;">
-            <p style="margin: 0; color: #888888; font-size: 12px; line-height: 1.5;">Cada pessoa é avisada uma vez por data de curso. Quando gravar a nova data na ficha da pessoa, os avisos voltam a contar a partir dela.</p>
+            <p style="margin: 0; color: #888888; font-size: 12px; line-height: 1.5;">Cada pessoa é avisada uma vez por data de validade. A nova data do curso é registada na ficha da pessoa por quem gere a equipa (CEO, Diretor de Operações ou coordenação); a partir daí os avisos voltam a contar.</p>
         </td>
     </tr>
 @endsection

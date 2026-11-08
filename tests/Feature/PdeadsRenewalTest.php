@@ -12,6 +12,8 @@ use Carbon\Carbon;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Testing\Fakes\NotificationFake;
+use App\Support\MailCircuitBreaker;
 use Inertia\Testing\AssertableInertia as Assert;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
@@ -19,7 +21,7 @@ use Tests\TestCase;
 /**
  * LF-1654 — validade do curso PDEADS (data do curso + N meses), a lista
  * «Renovação PDEADS» na página dos elegíveis e o aviso diário à Diretora
- * Financeira, uma vez por pessoa e por data de curso.
+ * Financeira, uma vez por pessoa e por data de validade.
  */
 class PdeadsRenewalTest extends TestCase
 {
@@ -157,7 +159,7 @@ class PdeadsRenewalTest extends TestCase
                     ->where('renewals.expiring.0.expires_on', '2026-11-20')
                     ->where('renewals.expiring.0.days_left', 12)
                     // O registo dos avisos não sai para a página.
-                    ->missing('renewals.expiring.0.warned_for')
+                    ->missing('renewals.expiring.0.warned_expiry')
                     ->has('renewals.expired', 0)
                     ->has('renewals.undated', 0));
         }
@@ -231,9 +233,9 @@ class PdeadsRenewalTest extends TestCase
                 && $data['entering'][0]['expires_on'] === '20/11/2026'
                 && $notification->logSubject() === 'Curso PDEADS: 1 curso expirado e 1 renovação a aproximar-se';
         });
-        $this->assertSame('2025-09-01', $expired->fresh()->pdeads_expiry_notified_for->toDateString());
-        $this->assertSame('2025-11-20', $soon->fresh()->pdeads_renewal_warned_for->toDateString());
-        $this->assertNull($soon->fresh()->pdeads_expiry_notified_for);
+        $this->assertSame('2026-09-01', $expired->fresh()->pdeads_expiry_notified_on->toDateString());
+        $this->assertSame('2026-11-20', $soon->fresh()->pdeads_renewal_warned_expiry->toDateString());
+        $this->assertNull($soon->fresh()->pdeads_expiry_notified_on);
 
         // Segunda corrida no mesmo dia e no dia seguinte: nada de novo.
         $this->artisan('pdeads:renewal-alerts')->assertSuccessful();
@@ -245,7 +247,7 @@ class PdeadsRenewalTest extends TestCase
         Carbon::setTestNow(Carbon::parse('2026-11-20 09:00', 'Europe/Lisbon'));
         $this->artisan('pdeads:renewal-alerts')->assertSuccessful();
         Notification::assertSentToTimes($this->director, PdeadsRenewalNotification::class, 2);
-        $this->assertSame('2025-11-20', $soon->fresh()->pdeads_expiry_notified_for->toDateString());
+        $this->assertSame('2026-11-20', $soon->fresh()->pdeads_expiry_notified_on->toDateString());
     }
 
     public function test_a_new_course_date_rearms_the_alerts(): void
@@ -265,7 +267,82 @@ class PdeadsRenewalTest extends TestCase
         $this->artisan('pdeads:renewal-alerts')->assertSuccessful();
         Notification::assertSentToTimes($this->director, PdeadsRenewalNotification::class, 2);
         Notification::assertSentTo($this->director, PdeadsRenewalNotification::class, fn ($n) => array_column($n->logData()['entering'], 'user_id') === [$person->id]);
-        $this->assertSame('2026-11-01', $person->fresh()->pdeads_renewal_warned_for->toDateString());
+        $this->assertSame('2027-11-01', $person->fresh()->pdeads_renewal_warned_expiry->toDateString());
+    }
+
+    public function test_a_validity_change_rearms_the_alerts(): void
+    {
+        Notification::fake();
+        // Curso a 01/12/2025: com 12 meses expira a 01/12/2026, dentro da janela.
+        $person = $this->withCourse('2025-12-01');
+        $this->artisan('pdeads:renewal-alerts')->assertSuccessful();
+        Notification::assertSentToTimes($this->director, PdeadsRenewalNotification::class, 1);
+        $this->assertSame('2026-12-01', $person->fresh()->pdeads_renewal_warned_expiry->toDateString());
+
+        // Passa a 24 meses: a validade é agora 01/12/2027, fora da janela.
+        GeneralSetting::setValue(PdeadsRenewal::VALIDITY_SETTING, '24');
+        $this->artisan('pdeads:renewal-alerts')->assertSuccessful();
+        Notification::assertSentToTimes($this->director, PdeadsRenewalNotification::class, 1);
+
+        // Na janela da validade NOVA o aviso volta a sair.
+        Carbon::setTestNow(Carbon::parse('2027-10-15 09:00', 'Europe/Lisbon'));
+        $this->artisan('pdeads:renewal-alerts')->assertSuccessful();
+        Notification::assertSentToTimes($this->director, PdeadsRenewalNotification::class, 2);
+        $this->assertSame('2027-12-01', $person->fresh()->pdeads_renewal_warned_expiry->toDateString());
+    }
+
+    public function test_without_a_financial_director_nobody_is_marked_as_alerted(): void
+    {
+        Notification::fake();
+        $this->director->removeRole('FinancialDirector');
+        $person = $this->withCourse('2025-09-01');
+
+        $this->artisan('pdeads:renewal-alerts')->assertSuccessful();
+
+        Notification::assertNothingSent();
+        $this->assertNull($person->fresh()->pdeads_expiry_notified_on);
+        $this->assertNull($person->fresh()->pdeads_renewal_warned_expiry);
+    }
+
+    public function test_mail_server_down_postpones_and_marks_nothing(): void
+    {
+        Notification::fake();
+        $person = $this->withCourse('2025-09-01');
+        MailCircuitBreaker::trip(new \RuntimeException('ligação recusada'));
+
+        $this->artisan('pdeads:renewal-alerts')->assertSuccessful();
+
+        Notification::assertNothingSent();
+        $this->assertNull($person->fresh()->pdeads_expiry_notified_on);
+    }
+
+    public function test_a_course_date_saved_during_the_run_is_not_marked_as_alerted(): void
+    {
+        $person = $this->withCourse('2025-09-01');
+
+        // A data nova é gravada na ficha enquanto o aviso está a sair.
+        $fake = new class extends NotificationFake {
+            public ?\Closure $onSend = null;
+
+            public function send($notifiables, $notification)
+            {
+                if ($this->onSend) {
+                    ($this->onSend)();
+                }
+                parent::send($notifiables, $notification);
+            }
+        };
+        $fake->onSend = fn () => User::whereKey($person->id)->update(['pdeads_course_on' => '2026-11-01']);
+        Notification::swap($fake);
+
+        $this->artisan('pdeads:renewal-alerts')->assertSuccessful();
+
+        Notification::assertSentToTimes($this->director, PdeadsRenewalNotification::class, 1);
+        $fresh = $person->fresh();
+        $this->assertSame('2026-11-01', $fresh->pdeads_course_on->toDateString());
+        // A validade nova (01/11/2027) não ficou «já avisada».
+        $this->assertNull($fresh->pdeads_expiry_notified_on);
+        $this->assertNull($fresh->pdeads_renewal_warned_expiry);
     }
 
     public function test_disabled_in_email_settings_sends_nothing_and_keeps_the_alert_owed(): void
@@ -277,7 +354,7 @@ class PdeadsRenewalTest extends TestCase
 
         $this->artisan('pdeads:renewal-alerts')->assertSuccessful();
         Notification::assertNothingSent();
-        $this->assertNull($person->fresh()->pdeads_expiry_notified_for);
+        $this->assertNull($person->fresh()->pdeads_expiry_notified_on);
 
         // Religado: o aviso em dívida sai.
         $setting->update(['is_enabled' => true]);
@@ -293,7 +370,7 @@ class PdeadsRenewalTest extends TestCase
         $this->artisan('pdeads:renewal-alerts')->assertSuccessful();
 
         Notification::assertNothingSent();
-        $this->assertNull($archived->fresh()->pdeads_expiry_notified_for);
+        $this->assertNull($archived->fresh()->pdeads_expiry_notified_on);
     }
 
     public function test_the_command_runs_daily_at_eight_lisbon_time(): void
