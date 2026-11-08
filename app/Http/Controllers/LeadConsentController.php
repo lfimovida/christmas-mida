@@ -118,7 +118,8 @@ class LeadConsentController extends Controller
         if ($wholeRegister) {
             $consents = $this->registerQuery($filters)->paginate(self::PER_PAGE)->withQueryString();
             $leads = $this->visibleLeadsByEmail($user, $consents->getCollection()->pluck('email'));
-            $consents->getCollection()->transform(fn (MarketingConsent $c) => $this->registerRow($c, $leads));
+            $deciding = MarketingConsent::decidingForEmails($consents->getCollection()->pluck('email'));
+            $consents->getCollection()->transform(fn (MarketingConsent $c) => $this->registerRow($c, $leads, $deciding));
         } else {
             $rows = $this->leadRows($user, $filters);
             $page = LengthAwarePaginator::resolveCurrentPage();
@@ -173,8 +174,9 @@ class LeadConsentController extends Controller
                 fputcsv($handle, CsvValue::row(['Email', 'Nome', 'Canal', 'Origem', 'Estado', 'Consentido em', 'Confirmado em', 'Retirado em', 'Lead']), ';');
                 $this->registerQuery($filters)->chunk(500, function ($consents) use ($handle, $user) {
                     $leads = $this->visibleLeadsByEmail($user, $consents->pluck('email'));
+                    $deciding = MarketingConsent::decidingForEmails($consents->pluck('email'));
                     foreach ($consents as $consent) {
-                        $row = $this->registerRow($consent, $leads);
+                        $row = $this->registerRow($consent, $leads, $deciding);
                         fputcsv($handle, CsvValue::row([
                             $row['email'],
                             $row['name'],
@@ -242,9 +244,21 @@ class LeadConsentController extends Controller
 
         // A mesma ordem de MarketingConsent::leadCentreState(): uma recusa
         // nunca conta como «Retirado».
+        // LF-1648 — uma linha pendente cujo endereço já tem um consentimento
+        // confirmado e em vigor lê-se «Confirmado» (registerRow), por isso o
+        // filtro faz o mesmo em SQL: «Confirmado» inclui-a, «Pendente» exclui-a.
+        $addressActive = fn ($q) => $q
+            ->select(\Illuminate\Support\Facades\DB::raw(1))
+            ->from('marketing_consents as active_mc')
+            ->whereColumn('active_mc.email', 'marketing_consents.email')
+            ->where('active_mc.consented', true)
+            ->whereNotNull('active_mc.confirmed_at')
+            ->whereNull('active_mc.withdrawn_at');
+
         match ($filters['state']) {
-            'confirmed' => $query->active(),
-            'pending' => $query->where('consented', true)->whereNull('confirmed_at')->whereNull('withdrawn_at'),
+            'confirmed' => $query->where(fn ($q) => $q->active()
+                ->orWhere(fn ($p) => $p->where('consented', true)->whereNull('confirmed_at')->whereNull('withdrawn_at')->whereExists($addressActive))),
+            'pending' => $query->where('consented', true)->whereNull('confirmed_at')->whereNull('withdrawn_at')->whereNotExists($addressActive),
             'withdrawn' => $query->where('consented', true)->whereNotNull('withdrawn_at'),
             'declined' => $query->where('consented', false),
             default => null,
@@ -253,10 +267,23 @@ class LeadConsentController extends Controller
         return $query;
     }
 
-    private function registerRow(MarketingConsent $c, array $leadsByEmail): array
+    /**
+     * @param  \Illuminate\Support\Collection<string, MarketingConsent>  $deciding  MarketingConsent::decidingForEmails() dos emails da página
+     */
+    private function registerRow(MarketingConsent $c, array $leadsByEmail, Collection $deciding): array
     {
         $state = $c->leadCentreState();
         $lead = $leadsByEmail[$c->email] ?? null;
+        $stateSince = $this->stateSince($c);
+        $stateHint = null;
+
+        // LF-1648 — pedido novo de um endereço que já confirmou: lê-se o estado
+        // do endereço, não o da linha (que continua por confirmar, como prova do pedido).
+        if ($state === 'pending' && ($decider = $deciding->get($c->email))?->isActive()) {
+            $state = 'confirmed';
+            $stateSince = $decider->confirmed_at;
+            $stateHint = 'Confirmado anteriormente, a ' . $decider->confirmed_at->format('d/m/Y');
+        }
 
         return [
             'id' => 'c' . $c->id,
@@ -269,7 +296,8 @@ class LeadConsentController extends Controller
             'source_label' => self::SOURCE_LABELS[$c->source] ?? (string) $c->source,
             'state' => $state,
             'state_label' => self::STATE_LABELS[$state],
-            'state_since' => $this->stateSince($c)?->toIso8601String(),
+            'state_hint' => $stateHint,
+            'state_since' => $stateSince?->toIso8601String(),
             'consented_at' => $c->consented_at?->toIso8601String(),
             'confirmed_at' => $c->confirmed_at?->toIso8601String(),
             'withdrawn_at' => $c->withdrawn_at?->toIso8601String(),

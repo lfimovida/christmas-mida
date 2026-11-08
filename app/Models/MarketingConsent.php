@@ -129,6 +129,13 @@ class MarketingConsent extends Model
                 && $consent->confirmed_at === null
                 && $consent->withdrawn_at === null
                 && !empty($consent->token)) {
+                // LF-1648 — o endereço já tem um consentimento confirmado e em
+                // vigor: o novo pedido fica registado (é a prova do pedido),
+                // mas não se pede outra confirmação a quem já confirmou.
+                if (self::hasActiveConsent($consent->email)) {
+                    return;
+                }
+
                 $consent->sendConfirmationEmail();
             }
         });
