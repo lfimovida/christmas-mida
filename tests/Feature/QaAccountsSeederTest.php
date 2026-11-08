@@ -715,6 +715,45 @@ class QaAccountsSeederTest extends TestCase
         $this->assertSame(1, \App\Models\ProposalEmailLog::where('proposal_id', $rem->id)->count());
     }
 
+    /** LF-100662 — sem override de email (fora de `testing`) nada fica armado; com override, tudo. */
+    public function test_guarda_do_email_so_arma_com_override_ou_mailer_inofensivo(): void
+    {
+        \App\Models\BankContact::create(['bank_name' => 'Banco A Real', 'email' => 'real-a@banco-real.example']);
+
+        config(['mail.override.recipient' => null, 'mail.default' => 'smtp']);
+        $seeder = new QaAccountsSeeder();
+        $seeder->enforceMailGuard = true;
+        $seeder->run();
+
+        $cs = Proposal::where('number', 'like', 'QA-CS-%')->firstOrFail();
+        $ct = Proposal::where('number', 'like', 'QA-CT-%')->firstOrFail();
+        $this->assertSame(0, \App\Models\ScheduledBankSend::where('proposal_id', $cs->id)->count());
+        $this->assertFalse((bool) $ct->banks_auto_reminders_enabled);
+        $this->assertNull($ct->banks_daily_reminder_time);
+        $this->assertSame(1, \App\Models\ProposalBankManager::where('proposal_id', $cs->id)->count(), 'o CC é semeado na mesma');
+        $this->assertStringContainsString('Não limpar nem repor o email do banco', $cs->process_notes);
+        $this->assertStringContainsString('Não limpar nem repor o email do banco', $ct->process_notes);
+
+        config(['mail.override.recipient' => 'testes@testes.example']);
+        $seeder->run();
+        $this->assertSame(1, \App\Models\ScheduledBankSend::where('proposal_id', $cs->id)->where('status', 'pending')->count());
+
+        // Processo novo com override ligado: lembretes armados.
+        \App\Models\ProposalEmailLog::where('proposal_id', $ct->id)->delete();
+        \Illuminate\Support\Facades\DB::table("proposals")->where("id", $ct->id)->delete();
+        $seeder->run();
+        $ct = Proposal::where('number', 'like', 'QA-CT-%')->firstOrFail();
+        $this->assertTrue((bool) $ct->banks_auto_reminders_enabled);
+        $this->assertSame('09:00', $ct->banks_daily_reminder_time);
+        $log = \App\Models\ProposalEmailLog::where('proposal_id', $ct->id)->firstOrFail();
+        $this->assertStringContainsString('Documentação do processo', $log->subject);
+        $this->assertNotEmpty($log->context['document_labels']);
+
+        // Mailer que não entrega também serve.
+        config(['mail.override.recipient' => null, 'mail.default' => 'log']);
+        $this->assertTrue((fn () => $this->mailIsSafe())->call($seeder));
+    }
+
     private function qa(string $key): User
     {
         return User::where('email', "qa+{$key}@invalid.example")->firstOrFail();
