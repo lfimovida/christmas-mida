@@ -668,40 +668,48 @@ class RgpdConsentController extends Controller
             abort(404);
         }
 
-        $holder = $consent->accountHolder;
-        if ($holder) {
-            $before = (bool) $holder->whatsapp_opt_in;
-            // recordWhatsAppOptIn owns the transition: it stamps the evidence on
-            // a grant and clears all five columns on a withdrawal, so a retired
-            // permission leaves nothing behind that still reads as one.
-            $holder->recordWhatsAppOptIn(
-                (bool) $validated['whatsapp_opt_in'],
-                AccountHolder::WHATSAPP_SOURCE_RGPD_PAGE,
-                AccountHolder::WHATSAPP_CONSENT_TEXT,
-                null,
-                $request->ip(),
-            );
-            // recordWhatsAppOptIn only assigns — every caller saves. accept()
-            // does it as part of saving the holder's corrected contact details;
-            // here there is nothing else to write, so it has to be explicit.
-            $holder->save();
-
-            // LF-1646: a permission given or withdrawn is evidence (Art. 7), so
-            // it leaves a line on the process in any stage — withdrawPartially
-            // only covers funded processes. Written only when the value really
-            // moved: the same value twice, or a refused grant (2nd titular),
-            // is no event. The text names the holder by position only, never
-            // name, contact or IP (LF-100375).
-            $after = (bool) $holder->whatsapp_opt_in;
-            if ($after !== $before && $consent->proposal_id) {
-                \App\Services\WhatsAppConsentHistory::byClient(
-                    (int) $consent->proposal_id,
-                    $consent->proposal?->proposal_status_id,
-                    $consent->consultant_id,
-                    (bool) $holder->first_holder,
-                    $after,
+        if ($consent->accountHolder) {
+            // One transaction with the holder row locked: a double click (two
+            // requests with the same value) reads the second before-value after
+            // the first has committed, so it writes no second line.
+            DB::transaction(function () use ($consent, $validated, $request) {
+                $holder = AccountHolder::whereKey($consent->account_holder_id)->lockForUpdate()->first();
+                if (! $holder) {
+                    return;
+                }
+                $before = (bool) $holder->whatsapp_opt_in;
+                // recordWhatsAppOptIn owns the transition: it stamps the evidence on
+                // a grant and clears all five columns on a withdrawal, so a retired
+                // permission leaves nothing behind that still reads as one.
+                $holder->recordWhatsAppOptIn(
+                    (bool) $validated['whatsapp_opt_in'],
+                    AccountHolder::WHATSAPP_SOURCE_RGPD_PAGE,
+                    AccountHolder::WHATSAPP_CONSENT_TEXT,
+                    null,
+                    $request->ip(),
                 );
-            }
+                // recordWhatsAppOptIn only assigns — every caller saves. accept()
+                // does it as part of saving the holder's corrected contact details;
+                // here there is nothing else to write, so it has to be explicit.
+                $holder->save();
+
+                // LF-1646: a permission given or withdrawn is evidence (Art. 7), so
+                // it leaves a line on the process in any stage — withdrawPartially
+                // only covers funded processes. Written only when the value really
+                // moved: the same value twice, or a refused grant (2nd titular),
+                // is no event. The text names the holder by position only, never
+                // name, contact or IP (LF-100375).
+                $after = (bool) $holder->whatsapp_opt_in;
+                if ($after !== $before && $consent->proposal_id) {
+                    \App\Services\WhatsAppConsentHistory::byClient(
+                        (int) $consent->proposal_id,
+                        $consent->proposal?->proposal_status_id,
+                        $consent->consultant_id,
+                        (bool) $holder->first_holder,
+                        $after,
+                    );
+                }
+            });
         }
 
         return redirect()->route('public.rgpd.show', ['token' => $consent->token]);

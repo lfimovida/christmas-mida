@@ -35,6 +35,39 @@ final class WhatsAppConsentHistory
             : "retirou a autorização de contacto por WhatsApp do {$holder} titular."));
     }
 
+    /**
+     * Free text a person types into the history must not be able to pass for
+     * one of these lines (the timeline, «last change» and the commission month
+     * all key on the prefix). LIKE is case-insensitive, so is this.
+     */
+    public static function neutralise(?string $text): ?string
+    {
+        if ($text !== null && stripos(ltrim($text), self::PREFIX) === 0) {
+            return 'Nota: '.$text;
+        }
+
+        return $text;
+    }
+
+    /**
+     * Leaves out the history rows whose description starts with any of the
+     * given prefixes: they are log lines, not a change of stage.
+     *
+     * @param  \Illuminate\Database\Eloquent\Builder|\Illuminate\Database\Eloquent\Relations\Relation  $q
+     * @param  array<int, string>  $prefixes
+     */
+    public static function excludePrefixes($q, array $prefixes)
+    {
+        return $q->where(function ($w) use ($prefixes) {
+            $w->whereNull('proposal_status_histories.description');
+            $w->orWhere(function ($x) use ($prefixes) {
+                foreach ($prefixes as $p) {
+                    $x->where('proposal_status_histories.description', 'not like', addcslashes($p, '\\%_').'%');
+                }
+            });
+        });
+    }
+
     private static function write(int $proposalId, ?int $statusId, ?int $userId, string $text): ProposalStatusHistory
     {
         return ProposalStatusHistory::create([

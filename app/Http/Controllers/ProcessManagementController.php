@@ -6987,7 +6987,6 @@ class ProcessManagementController extends Controller
         $holder->name = $validated['name'];
         $holder->email = $validated['email'];
         $holder->phone_number = $validated['phone'];
-        $whatsappBefore = (bool) $holder->whatsapp_opt_in;
         if (array_key_exists('whatsapp_opt_in', $validated)) {
             // The transition rule (stamp only on false→true, leave a standing
             // consent alone, clear the whole evidence set on withdrawal) lives on
@@ -7008,13 +7007,16 @@ class ProcessManagementController extends Controller
             );
         }
         $holder->birth_date = $birthDate;
-        $this->writeUnlessRgpdWithdrawn($proposal, function () use ($holder, $proposal, $whatsappBefore) {
+        $this->writeUnlessRgpdWithdrawn($proposal, function () use ($holder, $proposal) {
+            // Read under the proposal lock, from the row, so a double click
+            // (two requests with the same value) writes one line, not two.
+            $stored = (bool) \App\Models\AccountHolder::whereKey($holder->id)->lockForUpdate()->value('whatsapp_opt_in');
             $holder->save();
 
             // LF-1646: the permission moving is evidence (Art. 7) — one line in
             // the process history when the value really changed, same rule as
             // the public RGPD toggle. A refused grant (2nd titular) is no event.
-            if ((bool) $holder->whatsapp_opt_in !== $whatsappBefore) {
+            if ((bool) $holder->whatsapp_opt_in !== $stored) {
                 \App\Services\WhatsAppConsentHistory::byStaff(
                     (int) $proposal->id,
                     $proposal->proposal_status_id,
