@@ -9,6 +9,7 @@ use App\Models\User;
 use App\Notifications\PdeadsRenewalNotification;
 use App\Support\PdeadsRenewal;
 use Carbon\Carbon;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Notification;
 use Inertia\Testing\AssertableInertia as Assert;
@@ -293,6 +294,16 @@ class PdeadsRenewalTest extends TestCase
 
         Notification::assertNothingSent();
         $this->assertNull($archived->fresh()->pdeads_expiry_notified_for);
+    }
+
+    public function test_the_command_runs_daily_at_eight_lisbon_time(): void
+    {
+        $events = collect(app(Schedule::class)->events())
+            ->filter(fn ($event) => str_contains((string) $event->command, 'pdeads:renewal-alerts'));
+
+        $this->assertCount(1, $events);
+        $this->assertSame('0 8 * * *', $events->first()->expression);
+        $this->assertSame('Europe/Lisbon', $events->first()->timezone);
     }
 
     public function test_the_email_renders_both_lists(): void
