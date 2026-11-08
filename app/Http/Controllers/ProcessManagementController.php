@@ -21,6 +21,7 @@ use App\Services\FundingDocumentRequestService;
 use App\Services\MockModeService;
 use App\Services\PdfCompressionService;
 use App\Services\ProcessAssignmentService;
+use App\Support\ExecutionTime;
 use App\Support\BankEligibility;
 use App\Support\BankNameMatcher;
 use App\Support\ProcessManagementAccess;
@@ -1917,7 +1918,7 @@ class ProcessManagementController extends Controller
     {
         $this->checkAccess();
         MockModeService::ensureNotMockMode();
-        set_time_limit(300);
+        ExecutionTime::extend(300);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
 
