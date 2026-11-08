@@ -670,6 +670,7 @@ class RgpdConsentController extends Controller
 
         $holder = $consent->accountHolder;
         if ($holder) {
+            $before = (bool) $holder->whatsapp_opt_in;
             // recordWhatsAppOptIn owns the transition: it stamps the evidence on
             // a grant and clears all five columns on a withdrawal, so a retired
             // permission leaves nothing behind that still reads as one.
@@ -684,6 +685,25 @@ class RgpdConsentController extends Controller
             // does it as part of saving the holder's corrected contact details;
             // here there is nothing else to write, so it has to be explicit.
             $holder->save();
+
+            // LF-1646: a permission given or withdrawn is evidence (Art. 7), so
+            // it leaves a line on the process in any stage — withdrawPartially
+            // only covers funded processes. Written only when the value really
+            // moved: the same value twice, or a refused grant (2nd titular),
+            // is no event. The text names the holder by position only, never
+            // name, contact or IP (LF-100375).
+            $after = (bool) $holder->whatsapp_opt_in;
+            if ($after !== $before && $consent->proposal_id) {
+                $who = $holder->first_holder ? 'O 1.º titular' : 'O 2.º titular';
+                ProposalStatusHistory::create([
+                    'proposal_id' => $consent->proposal_id,
+                    'proposal_status_id' => $consent->proposal?->proposal_status_id,
+                    'user_id' => $consent->consultant_id,
+                    'description' => $who.($after
+                        ? ' autorizou o contacto por WhatsApp na página pública.'
+                        : ' retirou a autorização de contacto por WhatsApp na página pública.'),
+                ]);
+            }
         }
 
         return redirect()->route('public.rgpd.show', ['token' => $consent->token]);
