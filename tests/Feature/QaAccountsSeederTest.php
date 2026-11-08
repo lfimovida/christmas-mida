@@ -365,11 +365,11 @@ class QaAccountsSeederTest extends TestCase
     public function test_a_saida_conta_as_fichas_dos_processos_de_validacao(): void
     {
         $this->artisan('db:seed', ['--class' => QaAccountsSeeder::class, '--force' => true])
-            // 12 from the monthly production + QA-CR + QA-CD (empty database).
-            ->expectsOutputToContain(sprintf('  %-22s %d', 'fichas', 14))
+            // 12 from the monthly production + QA-CR + QA-CD + QA-CS (LF-100662) (empty database).
+            ->expectsOutputToContain(sprintf('  %-22s %d', 'fichas', 15))
             ->assertSuccessful();
 
-        $this->assertSame(14, FundingProposal::count());
+        $this->assertSame(15, FundingProposal::count());
     }
 
     public function test_nao_envia_nada_ao_semear_os_dados_de_validacao(): void
@@ -633,6 +633,48 @@ class QaAccountsSeederTest extends TestCase
         $response->assertJsonMissingValidationErrors('financing_type');
         $response->assertOk();
         $this->assertSame('Nota gravada pelo cartão (revisão #396).', $details->fresh()->notes);
+    }
+
+    /** LF-100662 — processo com envio agendado e CC, uma só vez, e inofensivo. */
+    public function test_cria_processo_com_envio_agendado_e_cc_idempotente(): void
+    {
+        (new QaAccountsSeeder())->run();
+        (new QaAccountsSeeder())->run();
+
+        $process = Proposal::where('number', 'like', 'QA-CS-%')->get();
+        $this->assertCount(1, $process);
+        $process = $process->first();
+        $this->assertStringContainsString('TESTE – envio agendado e CC', $process->process_notes);
+        $this->assertNull($process->outgoingSendRefusal());
+
+        $sends = \App\Models\ScheduledBankSend::where('proposal_id', $process->id)->get();
+        $this->assertCount(1, $sends);
+        $send = $sends->first();
+        $this->assertSame('pending', $send->status);
+        $this->assertTrue($send->scheduled_at->isFuture());
+        $this->assertFalse($send->scheduled_at->copy()->setTimezone('Europe/Lisbon')->isWeekend());
+        $this->assertSame(10, $send->scheduled_at->copy()->setTimezone('Europe/Lisbon')->hour);
+        foreach ($send->recipients as $r) {
+            $this->assertStringEndsWith('@invalid.example', $r['email']);
+        }
+
+        $rows = \App\Models\ProposalBankManager::where('proposal_id', $process->id)->get();
+        $this->assertCount(1, $rows);
+        $this->assertNotEmpty($rows->first()->cc_emails);
+        foreach ($rows->first()->cc_emails as $email) {
+            $this->assertStringEndsWith('@invalid.example', $email);
+        }
+        $this->assertSame(
+            $rows->first()->cc_emails,
+            \App\Support\BankProcessCc::for($process->id, [$send->recipients[0]['bank_name']], $send->recipients[0]['email'])
+        );
+
+        // Passou a hora e saiu: a corrida seguinte repõe-no, sem duplicar.
+        $send->update(['status' => 'sent', 'scheduled_at' => now()->subDay()]);
+        (new QaAccountsSeeder())->run();
+        $this->assertSame(1, \App\Models\ScheduledBankSend::where('proposal_id', $process->id)->count());
+        $this->assertSame('pending', $send->fresh()->status);
+        $this->assertTrue($send->fresh()->scheduled_at->isFuture());
     }
 
     private function qa(string $key): User

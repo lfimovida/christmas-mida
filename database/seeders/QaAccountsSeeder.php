@@ -19,6 +19,8 @@ use App\Models\PaymentSplitting;
 use App\Models\Policy;
 use App\Models\PolicyStatus;
 use App\Models\Policyholder;
+use App\Models\ProposalBankManager;
+use App\Models\ScheduledBankSend;
 use App\Models\Proposal;
 use App\Models\ProposalRgpdConsent;
 use App\Models\ProposalStatus;
@@ -555,7 +557,78 @@ class QaAccountsSeeder extends Seeder
         $counts['documentos'] = $this->ensureDocuments($docs, $submittedAt);
         $counts['documentos repostos'] = $this->resetDocsScenario($docs, $submittedAt);
 
+        // LF-100662: processo com envio agendado aos bancos e emails em CC.
+        $counts += $this->seedScheduledBankSend($owner, $fundingSectorId);
+
         return $counts;
+    }
+
+    /**
+     * LF-100662 — "TESTE – envio agendado e CC": um processo de crédito com um
+     * envio aos bancos agendado (scheduled_bank_sends, o que o ecrã «Agendar
+     * envio» escreve) e emails em CC (proposal_bank_managers.cc_emails, LF-1100).
+     *
+     * Nada daqui chega a um banco real: o banco é sintético ("[QA] Banco
+     * Teste", sem linha em bank_contacts — que é partilhada com a página Bancos
+     * Mutuantes) e o destinatário e os CC são @invalid.example. Quando a hora
+     * chega, `banks:send-scheduled` envia uma mensagem de texto (sem
+     * documentos) a esse endereço, que não entrega.
+     *
+     * Etapa «Documentos Aprovados»: as fases de RGPD e documental recusam o envio
+     * à hora de sair (SendScheduledBankDocuments), e este fica por enviar.
+     * Idempotente: um agendamento por processo; se já saiu (ou a hora passou)
+     * é reposto como pendente para o dia útil seguinte.
+     *
+     * @return array<string, int>
+     */
+    private function seedScheduledBankSend(User $owner, int $fundingSectorId): array
+    {
+        [$process, $created] = $this->creditProposal($owner, 1, $fundingSectorId, [
+            'stage' => 'Documentos Aprovados',
+            'created_at' => CarbonImmutable::now()->startOfMonth()->subMonths(2)->addDays(7),
+            'process_notes' => 'TESTE – envio agendado e CC. Processo sintético criado por QaAccountsSeeder (LF-100662).',
+        ], 'CS');
+
+        $bank = self::NAME_PREFIX . 'Banco Teste';
+        $recipient = 'qa+banco-teste' . self::EMAIL_DOMAIN;
+        $cc = ['qa+cc1' . self::EMAIL_DOMAIN, 'qa+cc2' . self::EMAIL_DOMAIN];
+
+        $manager = ProposalBankManager::firstOrNew(['proposal_id' => $process->id, 'bank_name' => $bank]);
+        $ccCreated = ! $manager->exists;
+        $manager->gestor_nome = self::NAME_PREFIX . 'Gestor Banco Teste';
+        $manager->email = $recipient;
+        $manager->cc_emails = $cc;
+        $manager->save();
+
+        // Próximo dia útil às 10:00 de Lisboa (o cast do modelo guarda em UTC/app tz).
+        $when = CarbonImmutable::now('Europe/Lisbon')->addDay()->setTime(10, 0);
+        while ($when->isWeekend()) {
+            $when = $when->addDay();
+        }
+
+        $send = ScheduledBankSend::where('proposal_id', $process->id)->orderBy('id')->first();
+        $sendCreated = $send === null;
+        $send ??= new ScheduledBankSend(['proposal_id' => $process->id]);
+        if ($sendCreated || $send->status !== 'pending' || $send->scheduled_at->isPast()) {
+            $send->fill([
+                'note' => 'TESTE – envio agendado e CC (LF-100662). Mensagem sintética, sem documentos.',
+                'subject' => 'TESTE – envio agendado e CC',
+                'recipients' => [['bank_name' => $bank, 'email' => $recipient]],
+                'document_ids' => [],
+                'attachments' => null,
+                'scheduled_at' => $when,
+                'status' => 'pending',
+                'sent_at' => null,
+                'error' => null,
+                'created_by' => $owner->id,
+            ])->save();
+        }
+
+        return [
+            'processos envio agendado' => $created,
+            'envios agendados' => $sendCreated ? 1 : 0,
+            'cc por banco' => $ccCreated ? 1 : 0,
+        ];
     }
 
     /**
