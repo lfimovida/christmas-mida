@@ -480,13 +480,16 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
     });
     app.use('/static', express.static(path.join(here, '..', 'public'), { maxAge: '1h', index: false }));
     app.use('/vendor/three', (req, res, next) => {
-        if (!THREE_FILES.includes(req.path.slice(1)) || !assetAvailability(config.assetsDir, threeRoot).three) return res.status(404).end();
+        if (!THREE_FILES.includes(req.path.slice(1))) return res.status(404).end();
+        if (!assetAvailability(config.assetsDir, threeRoot).three) return res.status(404).end();
         res.set('Cache-Control', 'no-store');
         next();
     }, express.static(threeRoot, { maxAge: 0, index: false }));
     app.use('/assets', (req, res, next) => {
+        // Test the path first: an unknown /assets path must not trigger any file read.
+        if (req.path !== '/mida.glb' && req.path !== '/mida-fallback.png') return res.status(404).end();
         const available = assetAvailability(config.assetsDir, threeRoot);
-        if (req.path === '/mida.glb' ? !available.three : req.path !== '/mida-fallback.png' || !available.fallback) return res.status(404).end();
+        if (req.path === '/mida.glb' ? !available.three : !available.fallback) return res.status(404).end();
         res.set('Cache-Control', 'no-store');
         next();
     }, express.static(config.assetsDir, { maxAge: 0, index: false }));
@@ -501,7 +504,10 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
     const wss = new WebSocketServer({ noServer: true, maxPayload: 8 * 1024 * 1024 });
 
     server.on('upgrade', (req, socket, head) => {
-        const url = new URL(req.url, 'http://x');
+        let url;
+        try { url = new URL(req.url, 'http://x'); } catch {
+            return socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\nCache-Control: no-store\r\n\r\n');
+        }
         const q = Object.fromEntries(url.searchParams);
         let kind = null, meeting = null;
         const signedWs = url.pathname === '/ws/recall' && recallSignatureOk({ headers: req.headers }, Buffer.alloc(0));
@@ -520,6 +526,8 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
             return socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\nCache-Control: no-store\r\n\r\n');
         }
         wss.handleUpgrade(req, socket, head, (ws) => {
+            // A malformed frame (reserved bit, oversize) emits 'error'; without a listener it kills the process.
+            ws.on('error', () => {});
             if (kind === 'recall') {
                 meeting.audioConnected(ws);
                 console.log(`[${q.sid}] recall websocket connected`);

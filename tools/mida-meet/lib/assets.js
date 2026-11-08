@@ -105,7 +105,7 @@ function dependencies(manifest, threeRoot) {
     }
 }
 
-export function assetAvailability(root, threeRoot) {
+function computeAvailability(root, threeRoot) {
     let manifest;
     try { manifest = JSON.parse(localBytes(root, 'manifest.json')); header(manifest); } catch { return { fallback: false, three: false }; }
     let fallback = false;
@@ -122,6 +122,37 @@ export function assetAvailability(root, threeRoot) {
         dependencies(manifest, threeRoot); three = fallback;
     } catch { /* Existing avatar code falls back to the independently valid portrait. */ }
     return { fallback, three };
+}
+
+// Availability is verified by hashing several MB, so it is memoised until the manifest or any file it
+// covers changes (mtime, size, inode). An unchanged tree costs a handful of stat calls per request.
+const availabilityCache = new Map();
+
+function fingerprint(root, threeRoot, manifestFiles) {
+    const names = [[root, 'manifest.json'], [threeRoot, 'package.json'], ...THREE_FILES.map((n) => [threeRoot, n]),
+        ...manifestFiles.map((n) => [root, n])];
+    return names.map(([base, name]) => {
+        try {
+            const st = fs.statSync(path.join(base, name), { bigint: true });
+            return `${st.mtimeNs}:${st.size}:${st.ino}`;
+        } catch { return 'x'; }
+    }).join('|');
+}
+
+export function assetAvailability(root, threeRoot) {
+    const key = `${root}\0${threeRoot}`;
+    const hit = availabilityCache.get(key);
+    if (hit && fingerprint(root, threeRoot, hit.files) === hit.fingerprint) return { ...hit.result };
+    // Stat before verifying: a file changed mid-verification mismatches on the next call and is re-verified.
+    let files = [];
+    try {
+        const manifest = JSON.parse(fs.readFileSync(path.join(root, 'manifest.json'), 'utf8'));
+        if (Array.isArray(manifest.assets)) files = manifest.assets.map((a) => a?.path).filter((n) => typeof n === 'string');
+    } catch { /* unreadable manifest: nothing is available */ }
+    const before = fingerprint(root, threeRoot, files);
+    const result = computeAvailability(root, threeRoot);
+    availabilityCache.set(key, { fingerprint: before, files, result });
+    return { ...result };
 }
 
 export function inventoryAssets(root, threeRoot) {
