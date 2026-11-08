@@ -3,7 +3,9 @@
 namespace Tests\Feature;
 
 use App\Models\MarketingConsent;
+use App\Models\ProposalRgpdConsent;
 use App\Models\User;
+use App\Services\ProcessErasureService;
 use App\Notifications\MarketingConsentConfirmationNotification;
 use Database\Seeders\EmailNotificationTypesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -145,5 +147,96 @@ class MarketingConsentRegisterAlreadyConfirmedTest extends TestCase
 
         $pending = $this->rows($ceo, 'pending');
         $this->assertSame(['saiu@example.test'], collect($pending)->pluck('email')->all());
+    }
+
+    public function test_register_csv_fills_the_confirming_date_for_the_inherited_row(): void
+    {
+        $when = now()->subDays(10)->startOfSecond();
+        $this->confirmed('ja@example.test', $when);
+        $this->request('ja@example.test');
+
+        $csv = $this->actingAs($this->ceo())->get(route('leads.consents.export', ['state' => 'confirmed']))->streamedContent();
+
+        $this->assertSame(3, substr_count($csv, $when->format('Y-m-d H:i:s')));
+    }
+
+    public function test_admin_page_stats_filters_and_csv_read_the_new_request_as_active(): void
+    {
+        $ceo = $this->ceo();
+        $when = now()->subDays(10)->startOfSecond();
+        $this->confirmed('ja@example.test', $when);
+        $this->request('ja@example.test');
+        $this->request('nunca@example.test');
+
+        $props = [];
+        $page = function (array $q) use ($ceo, &$props) {
+            $this->actingAs($ceo)->get(route('admin.marketing-consents.index', $q))
+                ->assertInertia(function (AssertableInertia $p) use (&$props) {
+                    $p->where('stats', function ($stats) use (&$props) {
+                        $props['stats'] = json_decode(json_encode($stats), true);
+
+                        return true;
+                    })->where('consents.data', function ($d) use (&$props) {
+                        $props['rows'] = json_decode(json_encode($d), true);
+
+                        return true;
+                    });
+                });
+        };
+
+        $page([]);
+        $this->assertSame(1, $props['stats']['pending']);
+        $new = collect($props['rows'])->first(fn ($r) => $r['email'] === 'ja@example.test' && $r['consented_at'] !== null && $r['status'] === 'active' && $r['confirmed_earlier']);
+        $this->assertNotNull($new);
+        $this->assertSame($when->format('d/m/Y H:i'), $new['confirmed_at']);
+
+        $page(['status' => 'pending']);
+        $this->assertSame(['nunca@example.test'], collect($props['rows'])->pluck('email')->all());
+        $page(['status' => 'active']);
+        $this->assertCount(2, $props['rows']);
+
+        $csv = $this->actingAs($ceo)->get(route('admin.marketing-consents.export', ['status' => 'pending']))->streamedContent();
+        $this->assertStringNotContainsString('ja@example.test', $csv);
+        $csv = $this->actingAs($ceo)->get(route('admin.marketing-consents.export'))->streamedContent();
+        $this->assertSame(3, substr_count($csv, $when->format('Y-m-d H:i:s')));
+    }
+
+    public function test_send_confirmation_email_skips_an_already_confirmed_address(): void
+    {
+        Notification::fake();
+        $this->confirmed('ja@example.test', now()->subDays(10));
+        $row = MarketingConsent::createQuietly([
+            'email' => 'ja@example.test', 'source' => MarketingConsent::SOURCE_CONTACT, 'consented' => true,
+            'consented_at' => now(), 'consent_text' => MarketingConsent::CONSENT_TEXT, 'token' => 'tok-direct',
+        ]);
+
+        $row->sendConfirmationEmail();
+
+        Notification::assertSentOnDemandTimes(MarketingConsentConfirmationNotification::class, 0);
+    }
+
+    public function test_erasing_the_confirming_credit_process_row_sends_the_held_confirmation(): void
+    {
+        Notification::fake();
+        $credit = MarketingConsent::createQuietly([
+            'email' => 'ja@example.test', 'source' => MarketingConsent::SOURCE_CREDIT_PROCESS, 'consented' => true,
+            'consented_at' => now()->subDays(90), 'confirmed_at' => now()->subDays(90),
+            'consent_text' => MarketingConsent::CONSENT_TEXT,
+            'consentable_type' => (new ProposalRgpdConsent)->getMorphClass(), 'consentable_id' => 4242,
+        ]);
+        $held = $this->request('ja@example.test');
+        Notification::assertSentOnDemandTimes(MarketingConsentConfirmationNotification::class, 0);
+
+        // O pedido tem mais de 30 dias: o prazo conta desde o envio, não desde o pedido.
+        $held->forceFill(['consented_at' => now()->subDays(60)])->saveQuietly();
+
+        ProcessErasureService::deleteRowsFor(['rows' => [], 'consent_ids' => [4242]]);
+
+        $this->assertNull(MarketingConsent::find($credit->id));
+        Notification::assertSentOnDemandTimes(MarketingConsentConfirmationNotification::class, 1);
+        $held = $held->fresh();
+        $this->assertNotNull($held->confirmation_sent_at);
+        $this->assertFalse($held->confirmTokenExpired());
+        $this->assertTrue($held->confirm());
     }
 }

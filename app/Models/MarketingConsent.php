@@ -129,13 +129,9 @@ class MarketingConsent extends Model
                 && $consent->confirmed_at === null
                 && $consent->withdrawn_at === null
                 && !empty($consent->token)) {
-                // LF-1648 — o endereço já tem um consentimento confirmado e em
-                // vigor: o novo pedido fica registado (é a prova do pedido),
-                // mas não se pede outra confirmação a quem já confirmou.
-                if (self::hasActiveConsent($consent->email)) {
-                    return;
-                }
-
+                // LF-1648 — sendConfirmationEmail() não envia a quem já tem um
+                // consentimento confirmado e em vigor: o novo pedido fica
+                // registado (é a prova do pedido), sem pedir outra confirmação.
                 $consent->sendConfirmationEmail();
             }
         });
@@ -417,6 +413,69 @@ class MarketingConsent extends Model
             ->exists();
     }
 
+    /** LF-1648 — linhas pendentes (por confirmar, não retiradas). */
+    public function scopePending(Builder $query): Builder
+    {
+        return $query->where('consented', true)
+            ->whereNull('confirmed_at')
+            ->whereNull('withdrawn_at');
+    }
+
+    /** LF-1648 — existe outra linha ativa com o mesmo email que a linha de $table. */
+    private static function addressActiveExists($q, string $table): void
+    {
+        $q->select(\Illuminate\Support\Facades\DB::raw(1))
+            ->from('marketing_consents as active_mc')
+            ->whereColumn('active_mc.email', $table . '.email')
+            ->where('active_mc.consented', true)
+            ->whereNotNull('active_mc.confirmed_at')
+            ->whereNull('active_mc.withdrawn_at');
+    }
+
+    /**
+     * LF-1648 — linhas pendentes de um endereço que JÁ tem consentimento ativo:
+     * lêem-se como confirmadas (o pedido fica como prova, sem confirmed_at).
+     */
+    public function scopePendingOfConfirmedAddress(Builder $query): Builder
+    {
+        return $query->pending()->whereExists(fn ($q) => self::addressActiveExists($q, $this->getTable()));
+    }
+
+    /** LF-1648 — pendentes de verdade: o endereço ainda não confirmou. */
+    public function scopePendingAwaitingConfirmation(Builder $query): Builder
+    {
+        return $query->pending()->whereNotExists(fn ($q) => self::addressActiveExists($q, $this->getTable()));
+    }
+
+    /** LF-1648 — ativas, ou pendentes de um endereço já ativo («Confirmado»). */
+    public function scopeActiveOrInherited(Builder $query): Builder
+    {
+        return $query->where(fn ($q) => $q->active()->orWhere(fn ($p) => $p->pendingOfConfirmedAddress()));
+    }
+
+    /**
+     * LF-1648 — o consentimento ativo que fazia de escudo desapareceu (processo
+     * apagado, retirada com apagamento): para cada email sem linha ativa que
+     * ainda tenha um pedido pendente com token, envia agora a confirmação que
+     * esse pedido nunca recebeu.
+     *
+     * @param  iterable<string|null>  $emails
+     */
+    public static function sendHeldConfirmations(iterable $emails): void
+    {
+        foreach (collect($emails)->map(fn ($e) => Str::lower(trim((string) $e)))->filter()->unique() as $email) {
+            if (self::hasActiveConsent($email)) {
+                continue;
+            }
+
+            $row = static::query()->where('email', $email)->pending()
+                ->whereNotNull('token')->whereNull('confirmation_sent_at')
+                ->latest('id')->first();
+
+            $row?->sendConfirmationEmail();
+        }
+    }
+
     /** Whether this address has been suppressed by a recent withdrawal. */
     public static function isSuppressed(string $email): bool
     {
@@ -436,7 +495,10 @@ class MarketingConsent extends Model
     /** The confirmation token has aged out and can no longer be used. */
     public function confirmTokenExpired(): bool
     {
-        $anchor = $this->consented_at ?? $this->created_at;
+        // LF-1648 — o prazo conta desde o último envio, quando o houve: uma
+        // confirmação enviada só mais tarde (o endereço já estava confirmado
+        // quando o pedido chegou) não nasce caducada.
+        $anchor = $this->confirmation_sent_at ?? $this->consented_at ?? $this->created_at;
 
         return $anchor !== null
             && $anchor->copy()->addDays(self::CONFIRM_TOKEN_TTL_DAYS)->isPast();
@@ -564,6 +626,12 @@ class MarketingConsent extends Model
         }
 
         if (self::isSuppressed($this->email)) {
+            return;
+        }
+
+        // LF-1648 — quem já confirmou não recebe outra confirmação (vale também
+        // para o marketing:backfill-consent-tokens --send e outros chamadores).
+        if (self::hasActiveConsent($this->email)) {
             return;
         }
 

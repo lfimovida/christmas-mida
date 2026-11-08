@@ -184,7 +184,7 @@ class LeadConsentController extends Controller
                             $row['source_label'],
                             $row['state_label'],
                             $consent->consented_at?->format('Y-m-d H:i:s'),
-                            $consent->confirmed_at?->format('Y-m-d H:i:s'),
+                            ($consent->confirmed_at ?? $deciding->get($consent->email)?->confirmed_at)?->format('Y-m-d H:i:s'),
                             $consent->withdrawn_at?->format('Y-m-d H:i:s'),
                             $row['lead_reference'],
                         ]), ';');
@@ -247,18 +247,9 @@ class LeadConsentController extends Controller
         // LF-1648 — uma linha pendente cujo endereço já tem um consentimento
         // confirmado e em vigor lê-se «Confirmado» (registerRow), por isso o
         // filtro faz o mesmo em SQL: «Confirmado» inclui-a, «Pendente» exclui-a.
-        $addressActive = fn ($q) => $q
-            ->select(\Illuminate\Support\Facades\DB::raw(1))
-            ->from('marketing_consents as active_mc')
-            ->whereColumn('active_mc.email', 'marketing_consents.email')
-            ->where('active_mc.consented', true)
-            ->whereNotNull('active_mc.confirmed_at')
-            ->whereNull('active_mc.withdrawn_at');
-
         match ($filters['state']) {
-            'confirmed' => $query->where(fn ($q) => $q->active()
-                ->orWhere(fn ($p) => $p->where('consented', true)->whereNull('confirmed_at')->whereNull('withdrawn_at')->whereExists($addressActive))),
-            'pending' => $query->where('consented', true)->whereNull('confirmed_at')->whereNull('withdrawn_at')->whereNotExists($addressActive),
+            'confirmed' => $query->activeOrInherited(),
+            'pending' => $query->pendingAwaitingConfirmation(),
             'withdrawn' => $query->where('consented', true)->whereNotNull('withdrawn_at'),
             'declined' => $query->where('consented', false),
             default => null,

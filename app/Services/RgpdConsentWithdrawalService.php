@@ -394,7 +394,7 @@ class RgpdConsentWithdrawalService
             return;
         }
 
-        MarketingConsent::query()
+        $doomed = MarketingConsent::query()
             ->where(function ($q) use ($emails, $proposal) {
                 if ($emails->isNotEmpty()) {
                     $q->whereIn('email', $emails->all());
@@ -419,8 +419,12 @@ class RgpdConsentWithdrawalService
                         });
                     }
                 }
-            })
-            ->delete();
+            });
+        $affectedEmails = (clone $doomed)->pluck('email')->all();
+        $doomed->delete();
+
+        // LF-1648 — ver ProcessErasureService::deleteRowsFor().
+        MarketingConsent::sendHeldConfirmations($affectedEmails);
     }
 
     /**
