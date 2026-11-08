@@ -20,8 +20,8 @@ class WhatsAppToggleHistoryTest extends TestCase
 {
     use RefreshDatabase;
 
-    private const WITHDRAWN = 'O 1.º titular retirou a autorização de contacto por WhatsApp na página pública.';
-    private const GRANTED = 'O 1.º titular autorizou o contacto por WhatsApp na página pública.';
+    private const WITHDRAWN = 'Consentimento WhatsApp: O 1.º titular retirou a autorização de contacto por WhatsApp na página pública.';
+    private const GRANTED = 'Consentimento WhatsApp: O 1.º titular autorizou o contacto por WhatsApp na página pública.';
 
     protected function setUp(): void
     {

@@ -694,15 +694,13 @@ class RgpdConsentController extends Controller
             // name, contact or IP (LF-100375).
             $after = (bool) $holder->whatsapp_opt_in;
             if ($after !== $before && $consent->proposal_id) {
-                $who = $holder->first_holder ? 'O 1.º titular' : 'O 2.º titular';
-                ProposalStatusHistory::create([
-                    'proposal_id' => $consent->proposal_id,
-                    'proposal_status_id' => $consent->proposal?->proposal_status_id,
-                    'user_id' => $consent->consultant_id,
-                    'description' => $who.($after
-                        ? ' autorizou o contacto por WhatsApp na página pública.'
-                        : ' retirou a autorização de contacto por WhatsApp na página pública.'),
-                ]);
+                \App\Services\WhatsAppConsentHistory::byClient(
+                    (int) $consent->proposal_id,
+                    $consent->proposal?->proposal_status_id,
+                    $consent->consultant_id,
+                    (bool) $holder->first_holder,
+                    $after,
+                );
             }
         }
 

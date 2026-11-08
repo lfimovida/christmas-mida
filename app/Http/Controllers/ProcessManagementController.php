@@ -3652,7 +3652,7 @@ class ProcessManagementController extends Controller
 
         $data = $request->validate([
             'sources'   => 'nullable|array|max:6',
-            'sources.*' => 'string|in:note,whatsapp,email,client_email,client_reply,platform,portal_robot',
+            'sources.*' => 'string|in:note,whatsapp,email,client_email,client_reply,platform,portal_robot,whatsapp_consent',
             'direction' => 'nullable|string|in:' . implode(',', \App\Services\ProcessTimeline\TimelineQuery::DIRECTIONS),
             'person'    => 'nullable|integer|min:1',
             'from'      => 'nullable|date_format:Y-m-d',
@@ -6987,6 +6987,7 @@ class ProcessManagementController extends Controller
         $holder->name = $validated['name'];
         $holder->email = $validated['email'];
         $holder->phone_number = $validated['phone'];
+        $whatsappBefore = (bool) $holder->whatsapp_opt_in;
         if (array_key_exists('whatsapp_opt_in', $validated)) {
             // The transition rule (stamp only on false→true, leave a standing
             // consent alone, clear the whole evidence set on withdrawal) lives on
@@ -7007,8 +7008,21 @@ class ProcessManagementController extends Controller
             );
         }
         $holder->birth_date = $birthDate;
-        $this->writeUnlessRgpdWithdrawn($proposal, function () use ($holder) {
+        $this->writeUnlessRgpdWithdrawn($proposal, function () use ($holder, $proposal, $whatsappBefore) {
             $holder->save();
+
+            // LF-1646: the permission moving is evidence (Art. 7) — one line in
+            // the process history when the value really changed, same rule as
+            // the public RGPD toggle. A refused grant (2nd titular) is no event.
+            if ((bool) $holder->whatsapp_opt_in !== $whatsappBefore) {
+                \App\Services\WhatsAppConsentHistory::byStaff(
+                    (int) $proposal->id,
+                    $proposal->proposal_status_id,
+                    Auth::id(),
+                    (bool) $holder->first_holder,
+                    (bool) $holder->whatsapp_opt_in,
+                );
+            }
         });
 
         // If the email changed AND there's a pending consent for this holder,

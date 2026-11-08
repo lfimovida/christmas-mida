@@ -615,6 +615,34 @@ class WhatsAppReviewFixesTest extends TestCase
         $this->assertNull($fresh->whatsapp_opt_in_ip);
     }
 
+    /** LF-1646: the card's toggle leaves a line in the process history, once per real change. */
+    public function test_the_staff_toggle_logs_each_real_change_and_only_those(): void
+    {
+        [$proposal, $holder, $creator] = $this->makeProcess();
+        $holder->forceFill(['whatsapp_opt_in' => false])->save();
+        $send = fn (bool $on) => $this->actingAs($creator)->patch(
+            route('process.update-holder', ['proposalId' => $proposal->id, 'holderId' => $holder->id]),
+            ['name' => $holder->name, 'email' => $holder->email, 'phone' => '912345678', 'whatsapp_opt_in' => $on]
+        );
+        $lines = fn () => \App\Models\ProposalStatusHistory::where('proposal_id', $proposal->id)->orderBy('id')->get();
+        $prefix = \App\Services\WhatsAppConsentHistory::PREFIX;
+
+        $send(true);
+        $send(true); // same value: no event
+        $this->assertSame([$prefix.'A equipa registou a autorização de contacto por WhatsApp do 1.º titular.'], $lines()->pluck('description')->all());
+        $this->assertSame($creator->id, (int) $lines()->first()->user_id);
+
+        $send(false);
+        $send(false);
+        $this->assertSame(
+            [$prefix.'A equipa registou a autorização de contacto por WhatsApp do 1.º titular.', $prefix.'A equipa retirou a autorização de contacto por WhatsApp do 1.º titular.'],
+            $lines()->pluck('description')->all()
+        );
+        foreach ($lines() as $l) {
+            $this->assertStringNotContainsString($holder->name, $l->description);
+        }
+    }
+
     /** An explicit null used to pass validation and be cast to false — a silent withdrawal. */
     public function test_an_explicit_null_is_refused_rather_than_read_as_a_withdrawal(): void
     {
