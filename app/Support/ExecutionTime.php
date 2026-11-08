@@ -3,19 +3,23 @@
 namespace App\Support;
 
 /**
- * Single place that raises PHP's max_execution_time (LF-100685).
+ * Single place that sets PHP's max_execution_time (LF-100685).
  *
- * Only a web request (Apache mod_php) has a time limit worth raising. In PHP
- * CLI the limit is 0 (none), so a set_time_limit(300) there does the opposite:
- * it starts a 300 s CPU clock that keeps running for the rest of the process.
- * Under `php artisan test` that clock killed the full suite ~300 s after a
- * test hit a controller that called set_time_limit(), in an unrelated test.
- * Queue workers and artisan commands are CLI too: their own protection is the
- * job `$timeout` / the operator, not the PHP clock.
+ * Prod's Dockerfile sets max_execution_time=0 for web too, so in a web request
+ * these calls RESTRICT the request to N seconds (they do not raise anything);
+ * that is kept exactly as before. In PHP CLI the limit is also 0, so a
+ * set_time_limit(300) there starts a 300 s CPU clock that keeps running for the
+ * rest of the process. Under `php artisan test` that clock killed the full
+ * suite ~300 s after a test hit such a controller, in an unrelated test.
+ * Hence: applied only in web requests, no-op in console and tests.
+ * There is no queue worker (QUEUE_CONNECTION=sync): jobs dispatched from a web
+ * request keep their limit; jobs run by the CLI scheduler lose it, which is
+ * safe (the limit counts CPU, never stopped an I/O hang; HTTP timeouts,
+ * withoutOverlapping and MeetingLock bound them).
  */
 class ExecutionTime
 {
-    /** Raise (or restart) the limit to $seconds; no-op outside web requests. */
+    /** Set (or restart) the limit to $seconds; no-op outside web requests. */
     public static function extend(int $seconds): void
     {
         if (! static::isWebRequest()) {
