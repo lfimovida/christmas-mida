@@ -39,3 +39,16 @@ test('a user turn stays plain text', () => {
     assert.doesNotMatch(html, /<img/i);
     assert.match(html, /!\[x\]\(https:\/\/attacker\.invalid\/p\.png\)/);
 });
+
+// O limite diário de mensagens (o outro lado do mesmo cartão) aparece nas
+// Definições Gerais com o valor em vigor, e só quando o servidor o manda.
+test('general settings shows the Mida daily message limit with the current value', async () => {
+    const { loadPage } = await import('./renderPage.mjs');
+    const GeneralSettings = await loadPage('Admin/GeneralSettings.jsx');
+    const props = { auth: { user: { id: 1, name: 'CEO', roles: ['CEO'] } }, settings: {}, roles: [] };
+    const html = renderPage(GeneralSettings, { ...props, midaDailyLimit: { current: 120, default: 750, max: 100000 } });
+    assert.match(plain(html), /Limite diário de mensagens da Mida/);
+    assert.match(html, /<input[^>]*name="mida_daily_message_limit"[^>]*value="120"/);
+    assert.match(plain(html), /0 = sem limite/);
+    assert.doesNotMatch(renderPage(GeneralSettings, props), /mida_daily_message_limit/);
+});

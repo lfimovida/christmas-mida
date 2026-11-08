@@ -538,9 +538,9 @@ export default function GeneralSettings({ auth, settings, vhEuriborVersion = nul
 
                                 {/* LF-100651 — Limite diário de mensagens da Mida */}
                                 {midaDailyLimit && (
-                                    <div className="border border-gray-200 rounded-lg p-4">
+                                    <div className="border border-neutral-100 rounded-lg p-4">
                                         <h3 className="text-lg font-semibold text-primary mb-1">Limite diário de mensagens da Mida</h3>
-                                        <p className="text-xs text-gray-500 mb-4">
+                                        <p className="text-xs text-neutral-600 mb-4">
                                             Quantas mensagens cada pessoa pode enviar à Mida por dia. A contagem recomeça
                                             à meia-noite (hora de Lisboa). Quem chega ao limite recebe da Mida o aviso
                                             «Atingiu o limite diário de mensagens da Mida. Volte a tentar amanhã.», sem
