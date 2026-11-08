@@ -4,6 +4,7 @@ import PaymentsDashboardCard from "../ResponsibilityCards/PaymentsDashboard";
 import CommissionsCard from "../ResponsibilityCards/Commissions";
 import DashboardCard from "../ResponsibilityCards/Dashboard";
 import ConsultantPaymentsCard from "../ResponsibilityCards/ConsultantPayments";
+import ConsultantContractsCard from "../ResponsibilityCards/ConsultantContracts";
 import InternalPaymentsCard from "../ResponsibilityCards/InternalPayments";
 import DocumentsCard from "../ResponsibilityCards/Documents";
 import CalendarCard from "../ResponsibilityCards/Calendar";
@@ -79,8 +80,10 @@ export default function FinancialDirectorResponsibilities() {
             <InternalPaymentsCard 
                 title={getStaffPaymentsTitle()} 
                 invertColors 
-                specificRoute="payments.internal" 
+                specificRoute="payments.internal"
             />
+            {/* LF-1653 — guarda-se sozinho (routeAccess.consultantContracts). */}
+            <ConsultantContractsCard invertColors />
             <ReviewProposalsCard invertColors />
             <RealEstateProcessesCard invertColors />
             <NationalRankingCard invertColors />

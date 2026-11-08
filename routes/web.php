@@ -560,8 +560,11 @@ Route::middleware('auth')->group(function () {
 
     // "Consulta de Contratos" — reached from the CONTRATOS dashboard cards.
     // Lists every consultant and holds one contract file per consultant.
-    // Same audience as the CONTRATOS tab: CEO and Coordenadora Administrativa.
-    Route::middleware(['role:CEO|AdministrativeCoordinator'])
+    // Audience: CEO, Coordenadora Administrativa and, since LF-1653 (André,
+    // 08/11/2026), the Diretora Financeira. This `role:` is the one rule: the
+    // homepage card and the link in her CONTRATOS tab read it through
+    // RouteRoleGate (routeAccess.consultantContracts).
+    Route::middleware(['role:CEO|AdministrativeCoordinator|FinancialDirector'])
         ->prefix('painel/consulta-contratos')
         ->group(function () {
             Route::get('/', [\App\Http\Controllers\ConsultantContractController::class, 'index'])->name('consultant-contracts.index');
