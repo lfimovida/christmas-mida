@@ -1360,6 +1360,13 @@ Route::middleware('auth')->group(function () {
         ->middleware(['role:CEO|FinancialDirector|Coordinator|NationalCoordinator|NorthCoordinator|SouthCoordinator'])
         ->name('commissions.dashboard');
 
+    // LF-1651 — comissões a guardar (em atraso + fundo dos cancelados), por
+    // pessoa e acumulado até ao mês. O `role:` é CommissionSavingsController::ROLES.
+    Route::middleware(['role:'.implode('|', \App\Http\Controllers\CommissionSavingsController::ROLES)])->group(function () {
+        Route::get('/comissoes/a-guardar', [\App\Http\Controllers\CommissionSavingsController::class, 'index'])->name('commissions.savings');
+        Route::get('/comissoes/a-guardar/exportar', [\App\Http\Controllers\CommissionSavingsController::class, 'export'])->name('commissions.savings.export');
+    });
+
     // Cancellation debt management (CEO and FinancialDirector only)
     Route::middleware(['role:CEO|FinancialDirector'])->prefix('comissoes/divida-cancelados')->group(function () {
         Route::get('/importar', [CancellationDebtController::class, 'importPage'])->name('cancellation-debt.import');

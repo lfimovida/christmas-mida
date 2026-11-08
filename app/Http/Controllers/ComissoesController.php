@@ -172,8 +172,7 @@ class ComissoesController extends Controller
         }
 
         $debtBalance = \App\Models\CancellationDebtBalance::latestBalanceFor($user->id);
-        $retentionFundTotal = (float) ($user->opening_retention_fund ?? 0)
-            + (float) Commission::where('user_id', $user->id)->sum('retention_fund');
+        $retentionFundTotal = \App\Support\RetentionFund::forUser($user);
 
         // Optional deep link used by Mida; keep the existing visibility/publication scope.
         //
@@ -207,6 +206,8 @@ class ComissoesController extends Controller
             'retentionFundTotal' => round((float) $retentionFundTotal, 2),
             // LF-1492 — a ligação ao painel de comissões, a quem a rota deixa entrar.
             'canOpenCommissionsDashboard' => CommissionsDashboardController::canOpen($user),
+            // LF-1651 — a ligação a «Comissões a guardar», a quem a rota deixa entrar.
+            'canOpenCommissionSavings' => CommissionSavingsController::canOpen($user),
         ]);
     }
 
@@ -439,6 +440,8 @@ class ComissoesController extends Controller
                 'sort' => $sort,
             ],
             'canOpenCommissionsDashboard' => CommissionsDashboardController::canOpen($user),
+            // LF-1651 — a ligação a «Comissões a guardar», a quem a rota deixa entrar.
+            'canOpenCommissionSavings' => CommissionSavingsController::canOpen($user),
         ]);
     }
 
