@@ -239,4 +239,32 @@ class MarketingConsentRegisterAlreadyConfirmedTest extends TestCase
         $this->assertFalse($held->confirmTokenExpired());
         $this->assertTrue($held->confirm());
     }
+
+    public function test_a_rolled_back_erasure_sends_no_held_confirmation(): void
+    {
+        Notification::fake();
+        MarketingConsent::createQuietly([
+            'email' => 'ja@example.test', 'source' => MarketingConsent::SOURCE_CREDIT_PROCESS, 'consented' => true,
+            'consented_at' => now()->subDays(5), 'confirmed_at' => now()->subDays(5),
+            'consent_text' => MarketingConsent::CONSENT_TEXT,
+            'consentable_type' => (new ProposalRgpdConsent)->getMorphClass(), 'consentable_id' => 4242,
+        ]);
+        $held = $this->request('ja@example.test');
+
+        \Illuminate\Support\Facades\DB::beginTransaction();
+        ProcessErasureService::deleteRowsFor(['rows' => [], 'consent_ids' => [4242]]);
+        Notification::assertNothingSent();
+        \Illuminate\Support\Facades\DB::rollBack();
+
+        Notification::assertNothingSent();
+        $this->assertNull($held->fresh()->confirmation_sent_at);
+        $this->assertSame(2, MarketingConsent::count());
+
+        // E com commit, sai uma só vez.
+        \Illuminate\Support\Facades\DB::beginTransaction();
+        ProcessErasureService::deleteRowsFor(['rows' => [], 'consent_ids' => [4242]]);
+        Notification::assertNothingSent();
+        \Illuminate\Support\Facades\DB::commit();
+        Notification::assertSentOnDemandTimes(MarketingConsentConfirmationNotification::class, 1);
+    }
 }

@@ -58,6 +58,30 @@ class RgpdMarketingConsentPurgeTest extends TestCase
         $this->assertSame(0, MarketingConsent::count(), 'Every row about the withdrawing holders must be gone.');
     }
 
+    /** LF-1648 — a retirada nunca envia a confirmação «retida» de um endereço antigo da pessoa. */
+    public function test_withdrawal_sends_no_held_confirmation_for_an_old_address(): void
+    {
+        \Illuminate\Support\Facades\Notification::fake();
+        [$proposal, $consent] = $this->makeConsentedProcess();
+
+        MarketingConsent::createQuietly([
+            'email' => 'joana@teste.pt', 'source' => MarketingConsent::SOURCE_CREDIT_PROCESS, 'consented' => true,
+            'consented_at' => now()->subDays(5), 'confirmed_at' => now()->subDays(5),
+            'consent_text' => MarketingConsent::CONSENT_TEXT,
+        ]);
+        // Pedido pendente de um endereço antigo, ligado ao processo, que ficou sem email.
+        MarketingConsent::createQuietly([
+            'email' => 'antigo@teste.pt', 'source' => MarketingConsent::SOURCE_FINANCING, 'consented' => true,
+            'consented_at' => now()->subDay(), 'consent_text' => MarketingConsent::CONSENT_TEXT, 'token' => 'tok-antigo',
+            'consentable_type' => $proposal->getMorphClass(), 'consentable_id' => $proposal->getKey(),
+        ]);
+
+        RgpdConsentWithdrawalService::withdraw($consent, '245678913', Request::create('/', 'POST'));
+
+        $this->assertSame(0, MarketingConsent::count());
+        \Illuminate\Support\Facades\Notification::assertNothingSent();
+    }
+
     public function test_withdrawal_does_not_touch_anyone_elses_marketing_consent(): void
     {
         [, $consent] = $this->makeConsentedProcess();
