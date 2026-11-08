@@ -564,44 +564,61 @@ class QaAccountsSeeder extends Seeder
     }
 
     /**
-     * LF-100662 — "TESTE – envio agendado e CC": um processo de crédito com um
-     * envio aos bancos agendado (scheduled_bank_sends, o que o ecrã «Agendar
-     * envio» escreve) e emails em CC (proposal_bank_managers.cc_emails, LF-1100).
+     * LF-100662 — dois processos de teste para a comunicação com os bancos:
      *
-     * Nada daqui chega a um banco real: o banco é sintético ("[QA] Banco
-     * Teste", sem linha em bank_contacts — que é partilhada com a página Bancos
-     * Mutuantes) e o destinatário e os CC são @invalid.example. Quando a hora
-     * chega, `banks:send-scheduled` envia uma mensagem de texto (sem
-     * documentos) a esse endereço, que não entrega.
+     *  1. «TESTE – envio agendado e CC» (QA-CS-…): etapa «Documentos Aprovados»,
+     *     um envio aos bancos agendado (scheduled_bank_sends, pendente, daqui a
+     *     30 dias, num dia útil, às 10:00 de Lisboa — longe, para o testador o ver no
+     *     painel) e dois emails em CC (proposal_bank_managers.cc_emails, LF-1100).
+     *  2. «TESTE – lembretes aos bancos» (QA-CT-…): etapa «Simulação banco», já
+     *     com um primeiro envio COM documentos (linha documents_sent_to_bank com
+     *     has_documents, banks_first_sent_at) e os lembretes automáticos ligados
+     *     com frequência — o estado LF-1098 do cartão de comunicação com bancos.
      *
-     * Etapa «Documentos Aprovados»: as fases de RGPD e documental recusam o envio
-     * à hora de sair (SendScheduledBankDocuments), e este fica por enviar.
-     * Idempotente: um agendamento por processo; se já saiu (ou a hora passou)
-     * é reposto como pendente para o dia útil seguinte.
+     * Banco: um banco REAL do cadastro (o primeiro, por nome; o segundo para o
+     * processo 2) — a grelha só lista bancos de bank_contacts. Mas o contacto
+     * que conta é o do PROCESSO (proposal_bank_managers, ganha ao cadastro em
+     * BankContactLayers), com email e CC @invalid.example. O cadastro nunca é
+     * escrito. Sem bancos no cadastro não se semeia nada (nunca se inventa um).
+     *
+     * Email: nunca para um endereço real. O envio agendado, o lembrete e os CC
+     * resolvem todos para @invalid.example. Em DEV, MAIL_OVERRIDE_RECIPIENT
+     * redirige o SMTP para testes.site, com o cabeçalho CC. Quando a hora chega,
+     * `banks:send-scheduled` envia uma mensagem de texto sem documentos e
+     * `banks:send-daily-reminders` o lembrete (cópias internas só se as Definições
+     * de Email as pedirem).
+     *
+     * Idempotente e respeitador de edições: os campos do gestor e do CC só se
+     * escrevem quando a linha é nova; um envio pendente não se toca, e só se
+     * repõe (daqui a 30 dias) se já saiu, falhou ou a hora passou. O
+     * processo 2 só ganha o histórico/lembretes quando é criado.
      *
      * @return array<string, int>
      */
     private function seedScheduledBankSend(User $owner, int $fundingSectorId): array
     {
+        $banks = \App\Models\BankContact::orderBy('bank_name')->orderBy('id')->limit(2)->get();
+        if ($banks->isEmpty()) {
+            $this->command?->warn('Sem bancos no cadastro: processos de envio agendado/lembretes não semeados.');
+
+            return [];
+        }
+        $bank1 = $banks->first();
+        $bank2 = $banks->get(1) ?? $bank1;
+        $recipient = 'qa+banco-teste' . self::EMAIL_DOMAIN;
+        $cc = ['qa+cc1' . self::EMAIL_DOMAIN, 'qa+cc2' . self::EMAIL_DOMAIN];
+        $old = CarbonImmutable::now()->startOfMonth()->subMonths(2)->addDays(7);
+
+        // ── 1. Envio agendado + CC ─────────────────────────────────────────
         [$process, $created] = $this->creditProposal($owner, 1, $fundingSectorId, [
             'stage' => 'Documentos Aprovados',
-            'created_at' => CarbonImmutable::now()->startOfMonth()->subMonths(2)->addDays(7),
+            'created_at' => $old,
             'process_notes' => 'TESTE – envio agendado e CC. Processo sintético criado por QaAccountsSeeder (LF-100662).',
         ], 'CS');
 
-        $bank = self::NAME_PREFIX . 'Banco Teste';
-        $recipient = 'qa+banco-teste' . self::EMAIL_DOMAIN;
-        $cc = ['qa+cc1' . self::EMAIL_DOMAIN, 'qa+cc2' . self::EMAIL_DOMAIN];
+        $ccCreated = $this->ensureProcessBankManager($process, $bank1, $recipient, $cc);
 
-        $manager = ProposalBankManager::firstOrNew(['proposal_id' => $process->id, 'bank_name' => $bank]);
-        $ccCreated = ! $manager->exists;
-        $manager->gestor_nome = self::NAME_PREFIX . 'Gestor Banco Teste';
-        $manager->email = $recipient;
-        $manager->cc_emails = $cc;
-        $manager->save();
-
-        // Próximo dia útil às 10:00 de Lisboa (o cast do modelo guarda em UTC/app tz).
-        $when = CarbonImmutable::now('Europe/Lisbon')->addDay()->setTime(10, 0);
+        $when = CarbonImmutable::now('Europe/Lisbon')->addDays(30)->setTime(10, 0);
         while ($when->isWeekend()) {
             $when = $when->addDay();
         }
@@ -613,7 +630,11 @@ class QaAccountsSeeder extends Seeder
             $send->fill([
                 'note' => 'TESTE – envio agendado e CC (LF-100662). Mensagem sintética, sem documentos.',
                 'subject' => 'TESTE – envio agendado e CC',
-                'recipients' => [['bank_name' => $bank, 'email' => $recipient]],
+                'recipients' => [[
+                    'bank_name' => $bank1->bank_name,
+                    'email' => $recipient,
+                    'bank_contact_id' => $bank1->id,
+                ]],
                 'document_ids' => [],
                 'attachments' => null,
                 'scheduled_at' => $when,
@@ -624,11 +645,77 @@ class QaAccountsSeeder extends Seeder
             ])->save();
         }
 
+        // ── 2. Depois do primeiro envio: lembretes ligados (LF-1098) ───────
+        [$reminders, $remindersCreated] = $this->creditProposal($owner, 1, $fundingSectorId, [
+            'stage' => 'Simulação banco',
+            'created_at' => $old,
+            'process_notes' => 'TESTE – lembretes aos bancos. Processo sintético criado por QaAccountsSeeder (LF-100662).',
+        ], 'CT');
+
+        $this->ensureProcessBankManager($reminders, $bank2, $recipient, $cc);
+
+        if ($remindersCreated) {
+            // O que um primeiro envio real escreve (dispatchBankDocuments):
+            // a linha do histórico com has_documents e a âncora do processo.
+            // Enviado há 3 dias: a regra «a partir do dia seguinte» já está cumprida.
+            $firstSent = CarbonImmutable::now('Europe/Lisbon')->subDays(3)->setTime(9, 0);
+            \App\Models\ProposalEmailLog::create([
+                'proposal_id' => $reminders->id,
+                'email_type_key' => 'documents_sent_to_bank',
+                'recipient_email' => $recipient,
+                'recipient_name' => $bank2->bank_name,
+                'bank_contact_id' => $bank2->id,
+                'subject' => 'TESTE – lembretes aos bancos',
+                'context' => [
+                    'bank_name' => $bank2->bank_name,
+                    'cc' => $cc,
+                    'body_preview' => 'Mensagem sintética do QaAccountsSeeder (LF-100662).',
+                    'has_documents' => true,
+                    'document_labels' => [],
+                    'document_categories' => [],
+                    'attachment_names' => [],
+                ],
+                'sent_at' => $firstSent,
+                'created_at' => $firstSent,
+                'updated_at' => $firstSent,
+            ]);
+            // Armar a cadência carimba o último dia com HOJE (setBanksReminder):
+            // o primeiro lembrete sai a partir de amanhã, de 2 em 2 dias úteis.
+            $reminders->forceFill([
+                'banks_first_sent_at' => $firstSent,
+                'banks_auto_reminders_enabled' => true,
+                'banks_daily_reminder_time' => '09:00',
+                'banks_reminder_interval_business_days' => 2,
+                'banks_daily_reminder_last_sent_on' => \App\Http\Controllers\ProcessManagementController::lisbonToday(),
+            ])->save();
+        }
+
         return [
             'processos envio agendado' => $created,
             'envios agendados' => $sendCreated ? 1 : 0,
             'cc por banco' => $ccCreated ? 1 : 0,
+            'processos lembretes' => $remindersCreated,
         ];
+    }
+
+    /**
+     * A linha do processo para o banco (a camada que ganha ao cadastro). Só se
+     * escreve quando é nova: o que um testador editar na grelha sobrevive.
+     *
+     * @param list<string> $cc
+     */
+    private function ensureProcessBankManager(Proposal $process, \App\Models\BankContact $bank, string $email, array $cc): bool
+    {
+        $manager = ProposalBankManager::firstOrNew(['proposal_id' => $process->id, 'bank_name' => $bank->bank_name]);
+        if ($manager->exists) {
+            return false;
+        }
+        $manager->gestor_nome = self::NAME_PREFIX . 'Gestor Teste';
+        $manager->email = $email;
+        $manager->cc_emails = $cc;
+        $manager->save();
+
+        return true;
     }
 
     /**
