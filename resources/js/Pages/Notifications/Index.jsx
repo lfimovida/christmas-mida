@@ -76,6 +76,7 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
             'post_training_followup_form_sent': 'Formulário de Acompanhamento Pós-Formação',
             'post_training_followup_form_submitted': 'Formulário de Acompanhamento Pós-Formação Submetido',
             'pdeads_eligible': 'Consultor Elegível para PDEADS',
+            'pdeads_renewal': 'Renovação do Curso PDEADS',
             'trainee_registered': 'Bem-vindo(a) à Academia',
             'trainee_reproved': 'Formando Reprovado',
             'quiz_available': 'Novo Teste de Avaliação',
@@ -213,6 +214,15 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
                 return 'Um utilizador submeteu um formulário de acompanhamento pós-formação';
             case 'pdeads_eligible':
                 return `O/A consultor(a) ${data.consultant_name || ''} atingiu ${data.active_policies_count || 5} apólices ativas e está elegível para PDEADS`;
+            case 'pdeads_renewal': {
+                // LF-1654 — resumo diário: quantos expiraram e quantos entraram na janela.
+                const expiredCount = (data.expired || []).length;
+                const enteringCount = (data.entering || []).length;
+                const parts = [];
+                if (expiredCount) parts.push(`${expiredCount} com o curso expirado`);
+                if (enteringCount) parts.push(`${enteringCount} a entrar na janela de renovação`);
+                return `Curso PDEADS: ${parts.join(' e ') || 'renovações a rever'}`;
+            }
             case 'trainee_reproved':
                 return `O/A formando(a) ${data.trainee_name || ''} foi reprovado(a) no teste "${data.quiz_name || ''}" com ${data.score || 0}/${data.max_score || 0} pontos`;
             case 'rgpd_consent_expired': {
@@ -637,6 +647,10 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
 
             case 'pdeads_eligible':
                 router.visit(route('pdeads.eligible'));
+                break;
+
+            case 'pdeads_renewal':
+                router.visit(route('pdeads.eligible') + '#renovacao');
                 break;
 
             case 'policy_status_changed': {

@@ -385,6 +385,9 @@ class User extends Authenticatable implements MustVerifyEmail
             'pdeads_course_done' => 'boolean',
             'pdeads_course_on' => 'date',
             'pdeads_course_marked_at' => 'datetime',
+            // LF-1654 — a data do curso a que o último aviso disse respeito.
+            'pdeads_renewal_warned_for' => 'date',
+            'pdeads_expiry_notified_for' => 'date',
         ];
     }
 

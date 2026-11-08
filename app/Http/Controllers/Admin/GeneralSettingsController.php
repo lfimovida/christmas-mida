@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\GeneralSetting;
 use App\Models\Role;
 use App\Support\MidaMeetingAccess;
+use App\Support\PdeadsRenewal;
 use App\Support\ProcessEmailAccess;
 use App\Support\VisibilityScope;
 use Illuminate\Http\Request;
@@ -118,6 +119,12 @@ class GeneralSettingsController extends Controller
             // LF-100309 — papel => propria_estrutura | rede_inteira.
             'visibility_scope' => 'nullable|array',
             'visibility_scope.*' => ['string', Rule::in(array_keys(VisibilityScope::VALUES))],
+            // LF-1654 — curso PDEADS: validade (meses) e antecedência do aviso (dias).
+            'pdeads_course_validity_months' => 'nullable|integer|min:1|max:' . PdeadsRenewal::MAX_VALIDITY_MONTHS,
+            'pdeads_renewal_warning_days' => 'nullable|integer|min:1|max:' . PdeadsRenewal::MAX_WARNING_DAYS,
+        ], [
+            'pdeads_course_validity_months.*' => 'Indique a validade do curso PDEADS em meses (de 1 a ' . PdeadsRenewal::MAX_VALIDITY_MONTHS . ').',
+            'pdeads_renewal_warning_days.*' => 'Indique a antecedência do aviso em dias (de 1 a ' . PdeadsRenewal::MAX_WARNING_DAYS . ').',
         ]);
 
         // Check before any other form writes: a cached form must not undo an
@@ -252,6 +259,18 @@ class GeneralSettingsController extends Controller
         ] as $creditKey) {
             if (array_key_exists($creditKey, $validated)) {
                 GeneralSetting::setValue($creditKey, (string) ($validated[$creditKey] ?? ''));
+            }
+        }
+
+        // LF-1654 — só gravados quando o pedido os traz (um separador aberto
+        // antes deste campo não os apaga); updateOrCreate porque a linha pode
+        // ainda não existir numa base de dados antiga.
+        foreach ([PdeadsRenewal::VALIDITY_SETTING, PdeadsRenewal::WARNING_SETTING] as $pdeadsKey) {
+            if (isset($validated[$pdeadsKey])) {
+                GeneralSetting::updateOrCreate(
+                    ['key' => $pdeadsKey],
+                    ['value' => (string) (int) $validated[$pdeadsKey], 'type' => 'integer']
+                );
             }
         }
 
