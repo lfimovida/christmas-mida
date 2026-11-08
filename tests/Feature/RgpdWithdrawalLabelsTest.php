@@ -61,4 +61,46 @@ class RgpdWithdrawalLabelsTest extends TestCase
         $this->assertSame(\App\Models\Proposal::RGPD_CLOSED_REFUSAL_WITHDRAWN, \App\Models\Proposal::rgpdClosedRefusalFor($withdrawn->id));
         $this->assertStringNotContainsString('retirou', \App\Models\Proposal::RGPD_CLOSED_REFUSAL_NOT_GIVEN);
     }
+
+    public function test_write_refusal_and_summary_texts_follow_the_same_rule(): void
+    {
+        \App\Models\BusinessSector::firstOrCreate(['id' => 2], ['name' => 'Financiamentos', 'slug' => 'financiamentos']);
+        $status = new \App\Models\ProposalStatus();
+        $status->forceFill(['slug' => 'funding-pending-validation', 'name' => 'Pendente', 'business_sector_id' => 2])->save();
+        $now = now();
+        $mk = function (bool $signed, string $tok) use ($status, $now) {
+            $p = \App\Models\Proposal::create(['business_sector_id' => 2, 'proposal_status_id' => $status->id, 'stage' => 'Recusado RGPD', 'priority' => 'media']);
+            DB::table('proposal_rgpd_consents')->insert(['proposal_id' => $p->id, 'client_email' => 'c@x.test', 'token' => $tok,
+                'signed_at' => $signed ? $now->copy()->subHour() : null, 'rejected_at' => $now, 'created_at' => $now, 'updated_at' => $now]);
+
+            return $p;
+        };
+        $expired = $mk(false, 'tok-a');
+        $withdrawn = $mk(true, 'tok-b');
+
+        $this->assertSame(\App\Models\Proposal::RGPD_WRITE_REFUSAL_NOT_GIVEN, $expired->rgpdRefusedWriteRefusal());
+        $this->assertSame(\App\Models\Proposal::RGPD_WRITE_REFUSAL_WITHDRAWN, $withdrawn->rgpdRefusedWriteRefusal());
+        $this->assertStringNotContainsString('retirou', \App\Services\ProcessEmail\ProcessEmailSummarizer::closedMessage($expired->id));
+        $this->assertStringContainsString('retirou', \App\Services\ProcessEmail\ProcessEmailSummarizer::closedMessage($withdrawn->id));
+    }
+
+    /** LF-1647: o motivo chega ao histórico (só nos avisos RGPD, só como código). */
+    public function test_the_email_log_keeps_the_rgpd_reason_code_only(): void
+    {
+        \App\Models\BusinessSector::firstOrCreate(['id' => 2], ['name' => 'Financiamentos', 'slug' => 'financiamentos']);
+        $status = new \App\Models\ProposalStatus();
+        $status->forceFill(['slug' => 'funding-pending-validation', 'name' => 'Pendente', 'business_sector_id' => 2])->save();
+        $p = \App\Models\Proposal::create(['business_sector_id' => 2, 'proposal_status_id' => $status->id, 'stage' => 'Recusado RGPD', 'priority' => 'media']);
+        $to = new \Illuminate\Notifications\AnonymousNotifiable();
+        $to->route('mail', 'c@x.test');
+        $listener = app(\App\Listeners\LogProposalEmail::class);
+
+        $listener->handle(new \Illuminate\Notifications\Events\NotificationSent($to,
+            new \App\Notifications\RgpdConsentRejectedNotification(['reason' => 'client_withdrew_post_acceptance'], $p), 'mail'));
+        $listener->handle(new \Illuminate\Notifications\Events\NotificationSent($to,
+            new \App\Notifications\RgpdConsentRejectedNotification(['reason' => 'Texto livre com espaços'], $p), 'mail'));
+
+        $ctx = \App\Models\ProposalEmailLog::where('proposal_id', $p->id)->orderBy('id')->get()->map(fn ($l) => $l->context['reason'] ?? null)->all();
+        $this->assertSame(['client_withdrew_post_acceptance', null], $ctx);
+    }
 }

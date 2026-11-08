@@ -4033,13 +4033,7 @@ class MidaToolRegistry
         } catch (HttpExceptionInterface $e) {
             if ($e->getStatusCode() === 403 && ($e->getHeaders()['X-Refusal-Reason'] ?? null) === '1') {
                 $reason = $e->getMessage();
-                if (in_array($reason, [
-                    ProcessManagementController::RGPD_WITHDRAWN_REFUSAL,
-                    \App\Models\Proposal::RGPD_CLOSED_REFUSAL_NOT_GIVEN,
-                    ProcessManagementController::TYPE_CHANGE_STAGE_LOCKED_REFUSAL,
-                    ProcessManagementController::TYPE_CHANGE_BANK_STAGE_REFUSAL,
-                    ProcessManagementController::RESEND_RETURN_BANK_STAGE_REFUSAL,
-                ], true)) {
+                if (self::isShareableRefusal($reason)) {
                     return $this->fail($reason);
                 }
                 if (str_starts_with($reason, 'Apenas o CEO, a Super Gestor(a) de Crédito e a Gestor(a) de Crédito podem pôr um processo em «')) {
@@ -4049,6 +4043,20 @@ class MidaToolRegistry
 
             return $this->fail('Pedido rejeitado (HTTP '.$e->getStatusCode().').');
         }
+    }
+
+    /** Refusals whose own text is safe and useful to read back to the user. */
+    public static function isShareableRefusal(string $reason): bool
+    {
+        return in_array($reason, [
+            ProcessManagementController::RGPD_WITHDRAWN_REFUSAL,
+            \App\Models\Proposal::RGPD_CLOSED_REFUSAL_NOT_GIVEN,
+            \App\Models\Proposal::RGPD_WRITE_REFUSAL_WITHDRAWN,
+            \App\Models\Proposal::RGPD_WRITE_REFUSAL_NOT_GIVEN,
+            ProcessManagementController::TYPE_CHANGE_STAGE_LOCKED_REFUSAL,
+            ProcessManagementController::TYPE_CHANGE_BANK_STAGE_REFUSAL,
+            ProcessManagementController::RESEND_RETURN_BANK_STAGE_REFUSAL,
+        ], true);
     }
 
     /** Messages currently sitting in the flashed error bag, if any. */

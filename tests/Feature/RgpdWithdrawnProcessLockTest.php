@@ -126,6 +126,33 @@ class RgpdWithdrawnProcessLockTest extends TestCase
             ->assertSee('retirou o consentimento RGPD', false);
     }
 
+    /** LF-100600: o mesmo 403 diz «expirou ou não foi dado» num processo que nunca assinou. */
+    public function test_the_refusal_for_an_expired_process_does_not_say_withdrew(): void
+    {
+        $proposal = $this->makeProcess('Recusado RGPD');
+        \Illuminate\Support\Facades\DB::table('proposal_rgpd_consents')->insert([
+            'proposal_id' => $proposal->id, 'client_email' => 'c@x.test', 'token' => 'tok-lock-2',
+            'signed_at' => null, 'rejected_at' => now(), 'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        $this->actingAs($this->makeUser('CreditManager'))
+            ->withHeader('Accept', 'application/json')
+            ->post(route('process.fines.upload', $proposal->id), [
+                'bank_name' => 'BPI',
+                'file'      => UploadedFile::fake()->create('FINE.pdf', 20, 'application/pdf'),
+            ])
+            ->assertForbidden()
+            ->assertJsonPath('message', Proposal::RGPD_CLOSED_REFUSAL_NOT_GIVEN);
+    }
+
+    public function test_the_mida_refusal_whitelist_accepts_the_not_given_and_write_texts(): void
+    {
+        foreach ([Proposal::RGPD_CLOSED_REFUSAL_NOT_GIVEN, Proposal::RGPD_CLOSED_REFUSAL_WITHDRAWN, Proposal::RGPD_WRITE_REFUSAL_WITHDRAWN, Proposal::RGPD_WRITE_REFUSAL_NOT_GIVEN] as $t) {
+            $this->assertTrue(\App\Services\Mida\MidaToolRegistry::isShareableRefusal($t), $t);
+        }
+        $this->assertFalse(\App\Services\Mida\MidaToolRegistry::isShareableRefusal('qualquer outra coisa'));
+    }
+
     /**
      * A regra, ao nível da CLASSE e não de uma exceção em particular: uma recusa
      * que NÃO adere continua a mostrar a genérica.

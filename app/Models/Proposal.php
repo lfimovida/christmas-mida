@@ -981,6 +981,8 @@ class Proposal extends Model
      * `withdraw()` responde `already_withdrawn` a uma segunda passagem, por isso
      * um ficheiro que entrasse agora não teria expurgo nenhum à frente.
      */
+    public const RGPD_WRITE_REFUSAL_WITHDRAWN = 'O titular retirou o consentimento RGPD (Recusado RGPD): o processo está fechado e já não aceita alterações nem notas.';
+    public const RGPD_WRITE_REFUSAL_NOT_GIVEN = 'O consentimento RGPD deste processo expirou ou não foi dado (Recusado RGPD): o processo está fechado e já não aceita alterações nem notas.';
     public const RGPD_CLOSED_REFUSAL_WITHDRAWN = 'O titular retirou o consentimento RGPD: este processo já não aceita dados novos do cliente.';
     public const RGPD_CLOSED_REFUSAL_NOT_GIVEN = 'O consentimento RGPD deste processo expirou ou não foi dado: este processo já não aceita dados novos do cliente.';
 
@@ -1034,9 +1036,14 @@ class Proposal extends Model
      */
     public function rgpdRefusedWriteRefusal(): ?string
     {
-        return in_array($this->stage, self::WRITE_LOCKED_STAGES, true)
-            ? 'O titular recusou o consentimento RGPD (Recusado RGPD): o processo está fechado e já não aceita alterações nem notas.'
-            : null;
+        if (! in_array($this->stage, self::WRITE_LOCKED_STAGES, true)) {
+            return null;
+        }
+
+        // LF-100600: «retirou» só se assinou e saiu; senão expirou ou não foi dado.
+        return self::rgpdClosedRefusalFor((int) $this->id) === self::RGPD_CLOSED_REFUSAL_WITHDRAWN
+            ? self::RGPD_WRITE_REFUSAL_WITHDRAWN
+            : self::RGPD_WRITE_REFUSAL_NOT_GIVEN;
     }
 
     /**

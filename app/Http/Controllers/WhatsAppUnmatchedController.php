@@ -142,6 +142,7 @@ class WhatsAppUnmatchedController extends Controller
         if ($refusal = $proposal->rgpdRefusedWriteRefusal()) {
             abort(403, $refusal, ['X-Refusal-Reason' => '1']);
         }
+        // rgpdWithdrawn() também apanha uma retirada com a etapa ainda por mudar.
         if ($proposal->rgpdWithdrawn()) {
             abort(403, Proposal::rgpdClosedRefusalFor((int) $proposal->id), ['X-Refusal-Reason' => '1']);
         }
