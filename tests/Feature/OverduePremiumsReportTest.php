@@ -42,7 +42,7 @@ class OverduePremiumsReportTest extends TestCase
             'policy_id' => $policy->id,
             'receipt_number' => $n,
             'payment_status' => $status,
-            'premium_total' => $premium,
+            'premium_total' => $premium + 7,
             'premium_commercial' => $premium,
             'period_from' => '2026-09-01',
             'period_to' => '2026-09-30',
