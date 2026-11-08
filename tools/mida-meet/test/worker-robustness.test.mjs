@@ -7,6 +7,7 @@ import net from 'node:net';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import WebSocket from 'ws';
 import { lib, startWorker } from '../test-support/harness.mjs';
 import { syntheticGlb, syntheticPng } from '../test-support/synthetic-assets.mjs';
 import { inventoryAssets } from '../lib/assets.js';
@@ -52,7 +53,7 @@ const alive = async (child) => {
 test('an upgrade request with an unparsable target gets a complete 400 and the worker keeps running', async (t) => {
     const child = await startChild(t);
     const reply = await rawExchange(child.port, 'GET // HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: c3ludGhldGljLXdzLWtleQ==\r\n\r\n');
-    assert.match(reply, /^HTTP\/1\.1 (400 Bad Request|401 Unauthorized)\r\n/);
+    assert.match(reply, /^HTTP\/1\.1 400 Bad Request\r\n/);
     assert.ok(reply.endsWith('\r\n\r\n'));
     assert.ok(await alive(child), 'worker process must stay alive and answer /healthz');
 });
@@ -102,6 +103,39 @@ test('unknown /assets paths read no files and verified availability is memoised 
     assert.equal((await fetch(w.base + '/vendor/three/build/three.module.js')).status, 200);
     assert.equal(reads, 0, 'unchanged files are not re-read or re-hashed');
 
-    fs.writeFileSync(path.join(root, 'mida.glb'), 'corrupted synthetic model');
+    const glb = path.join(root, 'mida.glb');
+    const good = fs.readFileSync(glb);
+    const stat = fs.statSync(glb);
+    const tampered = Buffer.from(good);
+    tampered[tampered.length - 1] ^= 0xff; // same size, different bytes
+    fs.writeFileSync(glb, tampered);
+    fs.utimesSync(glb, stat.atime, new Date(stat.mtimeMs + 5000));
+    assert.equal((await fetch(w.base + '/assets/mida.glb')).status, 404, 'a same-size rewrite is verified again');
+    fs.writeFileSync(glb, 'corrupted synthetic model');
     assert.equal((await fetch(w.base + '/assets/mida.glb')).status, 404, 'a changed file is verified again');
+});
+
+test('clients that reset the connection during the rejection reply do not crash the worker', async (t) => {
+    const child = await startChild(t);
+    const headers = 'Host: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: c3ludGhldGljLXdzLWtleQ==\r\n\r\n';
+    for (const target of ['//', '/ws/avatar?s=x&t=y']) {
+        for (let i = 0; i < 50; i++) {
+            await new Promise((resolve) => {
+                const socket = net.connect(child.port, '127.0.0.1');
+                socket.on('error', () => {});
+                socket.on('close', resolve);
+                socket.on('connect', () => { socket.write(`GET ${target} HTTP/1.1\r\n${headers}`); socket.resetAndDestroy(); });
+            });
+        }
+    }
+    assert.ok(await alive(child), 'worker process must stay alive and answer /healthz');
+});
+
+test('a recall websocket frame that is JSON null does not crash the worker', async (t) => {
+    const child = await startChild(t);
+    const ws = new WebSocket(`ws://127.0.0.1:${child.port}/ws/recall?sid=${new URL(child.avatarUrl).searchParams.get('s')}&generation=${child.generation}&token=${child.webhookSecret}`);
+    await new Promise((r) => { ws.on('open', r); ws.on('error', r); ws.on('unexpected-response', r); });
+    for (const frame of ['null', '1', '"x"']) if (ws.readyState === 1) ws.send(frame);
+    assert.ok(await alive(child), 'worker process must stay alive and answer /healthz');
+    ws.close();
 });

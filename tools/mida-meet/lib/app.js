@@ -504,6 +504,8 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
     const wss = new WebSocketServer({ noServer: true, maxPayload: 8 * 1024 * 1024 });
 
     server.on('upgrade', (req, socket, head) => {
+        // Node drops its socket error listener on upgrade; a client RST during our reply would crash the process.
+        socket.on('error', () => {});
         let url;
         try { url = new URL(req.url, 'http://x'); } catch {
             return socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\nCache-Control: no-store\r\n\r\n');
@@ -536,7 +538,7 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
                     try { msg = JSON.parse(raw.toString()); } catch { return; }
                     // A websocket URL identifies an expected sid, but payload bot binding is authoritative.
                     // Never let a missing/foreign bot id fall back into this meeting.
-                    const m = findByBot(msg.data?.bot?.id);
+                    const m = msg && typeof msg === 'object' ? findByBot(msg.data?.bot?.id) : null;
                     if (m && m === meeting && q.generation === m.meta.generation && mediaAuthorized(m.meta, deps)) {
                         try { m.onRecallEvent(msg); } catch { console.error('recall websocket event failed'); }
                     }

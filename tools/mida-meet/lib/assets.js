@@ -134,7 +134,7 @@ function fingerprint(root, threeRoot, manifestFiles) {
     return names.map(([base, name]) => {
         try {
             const st = fs.statSync(path.join(base, name), { bigint: true });
-            return `${st.mtimeNs}:${st.size}:${st.ino}`;
+            return `${st.mtimeNs}:${st.ctimeNs}:${st.size}:${st.ino}`;
         } catch { return 'x'; }
     }).join('|');
 }
