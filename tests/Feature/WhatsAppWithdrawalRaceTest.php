@@ -154,6 +154,78 @@ class WhatsAppWithdrawalRaceTest extends TestCase
         $this->assertSame([], $this->staffLines($proposal), 'no history line claiming the team re-enabled it');
     }
 
+    /**
+     * Runs $clientWrite at the moment the save takes its proposal lock: the
+     * save has already loaded the holder, the client's change lands before
+     * the save reads the consent under the holder lock.
+     */
+    private function duringTheSave(AccountHolder $holder, array $clientWrite): \Closure
+    {
+        $fired = false;
+        DB::listen(function ($query) use (&$fired, $holder, $clientWrite) {
+            if (! $fired && str_contains($query->sql, 'from `proposals`') && str_contains($query->sql, 'for update')) {
+                $fired = true;
+                DB::table('account_holders')->where('id', $holder->id)->update($clientWrite);
+            }
+        });
+
+        return function () use (&$fired) { return $fired; };
+    }
+
+    /**
+     * Review 26b50910f (MED): the staff member ticks a box the card showed
+     * unticked while the client authorises on the public page. The client's
+     * own record must stay (source, date), and no «a equipa registou» line:
+     * nothing changed by the staff save. Protects the re-read under the lock.
+     */
+    public function test_a_staff_tick_does_not_overwrite_a_client_grant_that_landed_during_the_save(): void
+    {
+        [$proposal, $holder, , $staff] = $this->make();
+        $holder->forceFill([
+            'whatsapp_opt_in' => false, 'whatsapp_opt_in_at' => null,
+            'whatsapp_opt_in_source' => null, 'whatsapp_opt_in_text' => null,
+        ])->save();
+        $clientAt = now()->subMinute()->startOfSecond();
+        $fired = $this->duringTheSave($holder, [
+            'whatsapp_opt_in' => true, 'whatsapp_opt_in_at' => $clientAt,
+            'whatsapp_opt_in_source' => AccountHolder::WHATSAPP_SOURCE_RGPD_PAGE,
+            'whatsapp_opt_in_text' => AccountHolder::WHATSAPP_CONSENT_TEXT,
+        ]);
+
+        $this->actingAs($staff)->patch(
+            route('process.update-holder', ['proposalId' => $proposal->id, 'holderId' => $holder->id]),
+            ['name' => 'Teste Sintético', 'email' => 'sintetico@teste.invalid', 'phone' => '912345678',
+                'whatsapp_opt_in' => true, 'whatsapp_opt_in_seen' => false]
+        )->assertSessionHasNoErrors();
+
+        $this->assertTrue($fired());
+        $fresh = $holder->fresh();
+        $this->assertTrue((bool) $fresh->whatsapp_opt_in);
+        $this->assertSame(AccountHolder::WHATSAPP_SOURCE_RGPD_PAGE, $fresh->whatsapp_opt_in_source, 'the client record is not relabelled as staff');
+        $this->assertEquals($clientAt, $fresh->whatsapp_opt_in_at, 'the client date is kept');
+        $this->assertSame([], $this->staffLines($proposal));
+    }
+
+    /** Same, the other way: staff unticks while the client withdraws. One withdrawal, not credited to the team. */
+    public function test_a_staff_untick_racing_a_client_withdrawal_writes_no_team_line(): void
+    {
+        [$proposal, $holder, , $staff] = $this->make();
+        $fired = $this->duringTheSave($holder, [
+            'whatsapp_opt_in' => false, 'whatsapp_opt_in_at' => null, 'whatsapp_opt_in_by' => null,
+            'whatsapp_opt_in_source' => null, 'whatsapp_opt_in_text' => null, 'whatsapp_opt_in_ip' => null,
+        ]);
+
+        $this->actingAs($staff)->patch(
+            route('process.update-holder', ['proposalId' => $proposal->id, 'holderId' => $holder->id]),
+            ['name' => 'Teste Sintético', 'email' => 'sintetico@teste.invalid', 'phone' => '912345678',
+                'whatsapp_opt_in' => false, 'whatsapp_opt_in_seen' => true]
+        )->assertSessionHasNoErrors();
+
+        $this->assertTrue($fired());
+        $this->assertFalse((bool) $holder->fresh()->whatsapp_opt_in);
+        $this->assertSame([], $this->staffLines($proposal), 'the withdrawal was the client\'s, not the team\'s');
+    }
+
     /** A deliberate change on the card still works: staff unticks, or ticks a box shown unticked. */
     public function test_a_real_change_on_the_card_is_still_applied(): void
     {
