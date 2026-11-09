@@ -58,17 +58,31 @@ test('a session still open has no close button', (t) => {
     assert.match(text(tree), /sessão aberta/);
 });
 
-// LF-100687: obtained, then removed by the client — the line says so instead of «obtido e enviado»
-test('a document the client removed reads as removed, never as sent', () => {
+// LF-100687: obtained, then removed — the line says so instead of «obtido e enviado», and points
+// to the offer above only when the page really offers that document again
+const removedProps = (offers) => {
     const s = session('at', 'Portal das Finanças');
     s.documents = [
         { doc: 'at_irs', label: 'Comprovativo de entrega do IRS', state: 'filed', note: null },
         { doc: 'at_domicilio', label: 'Certidão de domicílio fiscal', state: 'removed', note: null },
     ];
-    const tree = render(React.createElement(PortalAutoFetch, props([s])));
-    const page = text(tree);
+    const p = props([s]);
+    p.portalRobot.offers = offers;
+    return p;
+};
+const offer = (holderId, portal, docs) => ({ holder_id: holderId, holder_label: null, holder_name: null, portal, portal_label: 'Portal das Finanças', docs: docs.map((doc) => ({ doc, label: doc })) });
+
+test('a removed document reads as removed, never as sent, and as on offer again when it is', () => {
+    const page = text(render(React.createElement(PortalAutoFetch, removedProps([offer(1, 'at', ['at_domicilio'])]))));
     assert.match(page, /Comprovativo de entrega do IRS: obtido e enviado à nossa equipa/);
-    assert.match(page, /Certidão de domicílio fiscal: removeste este documento — podes obtê-lo outra vez acima/);
+    assert.match(page, /Certidão de domicílio fiscal: foi removido — podes obtê-lo outra vez acima/);
     assert.doesNotMatch(page, /Certidão de domicílio fiscal: obtido e enviado/);
-    assert.doesNotMatch(page, /Certidão de domicílio fiscal: a aguardar/);
+});
+
+test('a removed document that is not on offer again (uploaded by hand, other holder) points nowhere', () => {
+    for (const offers of [[], [offer(2, 'at', ['at_domicilio'])], [offer(1, 'ss', ['at_domicilio'])]]) {
+        const page = text(render(React.createElement(PortalAutoFetch, removedProps(offers))));
+        assert.match(page, /Certidão de domicílio fiscal: foi removido/);
+        assert.doesNotMatch(page, /podes obtê-lo outra vez/);
+    }
 });

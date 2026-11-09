@@ -886,6 +886,26 @@ class PortalRobotSessionTest extends TestCase
             });
         $this->assertContains('at_domicilio', $offered);
         $this->assertNotContains('at_irs', $offered);
+
+        // the client uploads his own copy by hand: the robot's line stays «removed», the certificate is no longer offered
+        $this->post(route('public.docs.upload', $token), [
+            'required_document_id' => $domicilio->funding_required_document_id,
+            'account_holder_id'    => $this->holder($proposal)->id,
+            'file'                 => \Illuminate\Http\UploadedFile::fake()->create('domicilio.pdf', 40, 'application/pdf'),
+        ])->assertSessionHasNoErrors();
+        $index = $this->getJson(route('public.docs.portal.index', ['token' => $token]))->assertOk();
+        $this->assertSame('removed', $states($index->json('sessions.0'))['at_domicilio']);
+        $this->get(route('public.docs.show', ['token' => $token]))
+            ->assertInertia(function (AssertableInertia $page) use (&$offered) {
+                $offered = collect($page->toArray()['props']['portalRobot']['offers'] ?? [])->where('portal', 'at')->flatMap(fn ($o) => array_column($o['docs'], 'doc'))->all();
+            });
+        $this->assertNotContains('at_domicilio', $offered);
+
+        // a document taken away by the platform (purged), not by the client, reads the same: no longer «obtido e enviado»
+        $irs = collect(PortalRobotRun::findOrFail($session->fresh()->portal_robot_run_id)->documents)->firstWhere('doc', 'at_irs');
+        Document::whereKey($irs['document_id'])->update(['purged_at' => now()]);
+        $index = $this->getJson(route('public.docs.portal.index', ['token' => $token]))->assertOk();
+        $this->assertSame(['at_irs' => 'removed', 'at_domicilio' => 'removed'], $states($index->json('sessions.0')));
     }
 
     public function test_a_slot_shared_by_two_portal_documents_keeps_offering_the_other_one(): void

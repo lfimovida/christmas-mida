@@ -44,12 +44,13 @@ const SHOW_DONE_BUTTON_AFTER_MS = 20000;
 const STATE_LINE = {
     filed: { icon: "✅", text: "obtido e enviado à nossa equipa" },
     failed: { icon: "⚠️", text: "não foi obtido — carrega-o à mão abaixo" },
-    // LF-100687: obtained, then removed by the client — it is on offer again above
-    removed: { icon: "✖", text: "removeste este documento — podes obtê-lo outra vez acima" },
+    // LF-100687: obtained, then removed (by the client or the team); «podes obtê-lo
+    // outra vez acima» only when the page really offers it again (see SessionResult)
+    removed: { icon: "✖", text: "foi removido" },
     pending: { icon: "⏳", text: "a aguardar" },
 };
 
-function SessionResult({ session }) {
+function SessionResult({ session, reoffered = [] }) {
     if (!session) return null;
     return (
         <ul className="mt-2 space-y-1 text-sm">
@@ -59,6 +60,7 @@ function SessionResult({ session }) {
                     <li key={d.doc} className={d.state === "failed" ? "text-amber-800" : "text-neutral-800"}>
                         <span aria-hidden="true">{line.icon}</span> <strong>{d.label}</strong>: {line.text}
                         {d.state === "failed" && d.note ? <span className="text-neutral-600"> ({d.note})</span> : null}
+                        {d.state === "removed" && reoffered.includes(d.doc) ? " — podes obtê-lo outra vez acima" : null}
                     </li>
                 );
             })}
@@ -515,7 +517,10 @@ export default function PortalAutoFetch({ token, portalRobot, disabled = false }
                                     Estamos a obter os documentos. Podes fechar esta página: o resultado aparece aqui e enviamos um email ao titular quando terminarmos.
                                 </p>
                             )}
-                            <SessionResult session={s} />
+                            <SessionResult
+                                session={s}
+                                reoffered={offers.filter((o) => o.holder_id === s.holder_id && o.portal === s.portal).flatMap((o) => o.docs.map((d) => d.doc))}
+                            />
                         </div>
                     ))}
                 </div>
