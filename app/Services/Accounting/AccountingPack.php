@@ -2,12 +2,14 @@
 
 namespace App\Services\Accounting;
 
+use App\Http\Controllers\CommissionsDashboardController;
 use App\Models\AccountingDocument;
 use App\Models\CommissionReceipt;
 use App\Services\DocumentStorageService;
 use App\Services\ProcessEmail\AttachmentStore;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 
 /**
  * LF-1656 — o pacote de um mês: os recibos dos agentes que entram sozinhos, as
@@ -120,16 +122,35 @@ class AccountingPack
             'entity_nif' => AccountingDocumentReader::nif((string) ($agent?->taxpayer_number ?? '')),
             'doc_number' => null,
             'doc_date' => $document->created_at?->format('Y-m-d'),
-            'total' => $receipt->commission?->net_amount !== null ? number_format((float) $receipt->commission->net_amount, 2, '.', '') : null,
+            // O «Total Líquido» do extrato (líquido + acertos), o mesmo do recibo
+            // PDF, da página Financeira e da Mida — não só o net_amount guardado.
+            'total' => $receipt->commission !== null
+                ? number_format(CommissionsDashboardController::statementValue($receipt->commission->loadSum('adjustments', 'amount')), 2, '.', '')
+                : null,
             'vat' => null,
         ];
+        [$mime] = $bytes === '' ? [null] : AttachmentStore::inspect($bytes, null);
+
+        // Relido com bloqueio, como em AccountingExtraction::apply: uma
+        // correção dela feita entretanto nunca é escrita por cima.
+        DB::transaction(function () use ($doc, $fields, $bytes, $mime) {
+            $fresh = AccountingDocument::whereKey($doc->id)->lockForUpdate()->first();
+            if ($fresh === null) {
+                return;
+            }
+            $this->writeReceipt($fresh, $fields, $bytes, $mime);
+            $doc->setRawAttributes($fresh->getAttributes(), true);
+        });
+    }
+
+    private function writeReceipt(AccountingDocument $doc, array $fields, string $bytes, ?string $mime): void
+    {
         $update = [];
         foreach ($fields as $field => $value) {
             if (! $doc->isReviewed($field)) {
                 $update[$field] = $value;
             }
         }
-        [$mime] = $bytes === '' ? [null] : AttachmentStore::inspect($bytes, null);
 
         $doc->update($update + [
             'size' => strlen($bytes),

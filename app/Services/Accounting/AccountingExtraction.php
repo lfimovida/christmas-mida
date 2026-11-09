@@ -6,6 +6,7 @@ use App\Models\AccountingDocument;
 use App\Services\ProcessEmail\AttachmentStore;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
 use Throwable;
@@ -115,28 +116,40 @@ class AccountingExtraction
         }
     }
 
-    /** Escreve os campos lidos, menos os que ela corrigiu. */
+    /**
+     * Escreve os campos lidos, menos os que ela corrigiu. A linha é relida
+     * com bloqueio: entre carregar o documento e a resposta da IA passam até
+     * ~280 s (OCR + modelo) e ela pode ter corrigido um campo nesse tempo —
+     * a cópia de antes não o sabe.
+     */
     public function apply(AccountingDocument $doc, array $fields): void
     {
-        $update = [
-            'read_status' => AccountingDocument::READ_DONE,
-            'read_error' => null,
-            'read_at' => now(),
-            'confidence' => $fields['confidence'] ?? null,
-        ];
-        foreach (AccountingDocument::EXTRACTED_FIELDS as $field) {
-            if ($doc->isReviewed($field)) {
-                continue;
+        DB::transaction(function () use ($doc, $fields) {
+            $fresh = AccountingDocument::whereKey($doc->id)->lockForUpdate()->first();
+            if ($fresh === null) {
+                return;
             }
-            // O sentido de um recibo de agente já vem como despesa: a IA só o
-            // muda se o leu de facto.
-            if ($field === 'direction' && ($fields[$field] ?? null) === null && $doc->direction !== null) {
-                continue;
+            $update = [
+                'read_status' => AccountingDocument::READ_DONE,
+                'read_error' => null,
+                'read_at' => now(),
+                'confidence' => $fields['confidence'] ?? null,
+            ];
+            foreach (AccountingDocument::EXTRACTED_FIELDS as $field) {
+                if ($fresh->isReviewed($field)) {
+                    continue;
+                }
+                // O sentido de um recibo de agente já vem como despesa: a IA só o
+                // muda se o leu de facto.
+                if ($field === 'direction' && ($fields[$field] ?? null) === null && $fresh->direction !== null) {
+                    continue;
+                }
+                $update[$field] = $fields[$field] ?? null;
             }
-            $update[$field] = $fields[$field] ?? null;
-        }
-        $doc->update($update);
-        self::followDate($doc);
+            $fresh->update($update);
+            self::followDate($fresh);
+            $doc->setRawAttributes($fresh->getAttributes(), true);
+        });
     }
 
     /** O mês de um documento que segue a data passa a ser o da data. */

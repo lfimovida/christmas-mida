@@ -206,8 +206,8 @@ class CommissionsDashboardController extends Controller
         ]);
     }
 
-    /** O «Total Líquido» de um extrato: líquido + acertos (como a página Financeira e o recibo). */
-    private static function statementValue(Commission $c): float
+    /** O «Total Líquido» de um extrato: líquido + acertos (como a página Financeira e o recibo). Público: o pacote da Contabilidade (LF-1656) usa-o no total do recibo do agente. */
+    public static function statementValue(Commission $c): float
     {
         return (float) $c->net_amount + (float) ($c->adjustments_sum_amount ?? 0);
     }
