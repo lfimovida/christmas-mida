@@ -10,7 +10,7 @@ import { fieldClass } from "@/lib/fieldStyles";
 import { cn } from "@/lib/utils";
 import { announceSpeechSettingsChanged } from "@/Components/Mida/speechToken";
 
-export default function GeneralSettings({ auth, settings, vhEuriborVersion = null, midaVoices = {}, roles = [], visibilityScope = null, processEmailAccess = null, midaMeetingsAccess = null }) {
+export default function GeneralSettings({ auth, settings, vhEuriborVersion = null, midaVoices = {}, roles = [], visibilityScope = null, processEmailAccess = null, midaMeetingsAccess = null, midaDailyLimit = null }) {
     const { flash } = usePage().props;
 
     const { data, setData, post, processing, errors } = useForm({
@@ -51,6 +51,9 @@ export default function GeneralSettings({ auth, settings, vhEuriborVersion = nul
         process_email_access_roles: Array.isArray(processEmailAccess?.current)
             ? processEmailAccess.current
             : ['CEO'],
+        // LF-100651 — mensagens à Mida por pessoa e por dia (0 = sem limite).
+        // Só vai no pedido quando o servidor mandou o valor em vigor.
+        ...(midaDailyLimit ? { mida_daily_message_limit: String(midaDailyLimit.current ?? midaDailyLimit.default ?? '') } : {}),
     });
 
     // Emotions are per-voice: most voices accept none, so the picker only appears when the
@@ -532,6 +535,42 @@ export default function GeneralSettings({ auth, settings, vhEuriborVersion = nul
                                         <p className="text-xs text-red-600 mt-1">{errors.mida_meetings_access_roles}</p>
                                     )}
                                 </div>
+
+                                {/* LF-100651 — Limite diário de mensagens da Mida */}
+                                {midaDailyLimit && (
+                                    <div className="border border-neutral-100 rounded-lg p-4">
+                                        <h3 className="text-lg font-semibold text-primary mb-1">Limite diário de mensagens da Mida</h3>
+                                        <p className="text-xs text-neutral-600 mb-4">
+                                            Quantas mensagens cada pessoa pode enviar à Mida por dia. A contagem recomeça
+                                            à meia-noite (hora de Lisboa). Quem chega ao limite recebe da Mida o aviso
+                                            «Atingiu o limite diário de mensagens da Mida. Volte a tentar amanhã.», sem
+                                            custo de IA. Por omissão: {midaDailyLimit.default}.
+                                            <br />
+                                            <strong>0 = sem limite.</strong>
+                                        </p>
+                                        <div className="max-w-xs">
+                                            <NumberInput
+                                                id="mida_daily_message_limit"
+                                                name="mida_daily_message_limit"
+                                                title="Mensagens por pessoa e por dia"
+                                                value={data.mida_daily_message_limit}
+                                                onChange={(e) => setData('mida_daily_message_limit', e.target.value)}
+                                                min="0"
+                                                max={midaDailyLimit.max}
+                                                step="1"
+                                                className="bg-white text-primary p-4 border border-neutral-200"
+                                            />
+                                        </div>
+                                        {String(data.mida_daily_message_limit) === '0' && (
+                                            <p className="text-xs text-amber-600 mt-2">
+                                                0: a Mida fica sem limite diário de mensagens.
+                                            </p>
+                                        )}
+                                        {errors?.mida_daily_message_limit && (
+                                            <p className="text-xs text-red-600 mt-1">{errors.mida_daily_message_limit}</p>
+                                        )}
+                                    </div>
+                                )}
 
                                 {/* Voz da Mida */}
                                 <div className="border border-neutral-100 rounded-lg p-4">

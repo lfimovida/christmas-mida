@@ -279,9 +279,18 @@ class AcademyConsultantContractController extends Controller
         return AcademyConsultantContract::where('trainee_id', $trainee->id)->firstOrFail();
     }
 
-    public function managementFile(int $id, string $kind)
+    public function managementFile(Request $request, int $id, string $kind)
     {
-        return $this->service->fileResponse($this->contractForTrainee($id), $kind);
+        $contract = $this->contractForTrainee($id);
+
+        // LF-100652 — o link da página de revisão leva o token: se a entrega
+        // mudou entretanto, não se abre outro ficheiro em nome da revisão.
+        $token = $request->query('review_token');
+        if (is_string($token) && $contract->awaitsDecision() && !hash_equals($contract->reviewToken(), $token)) {
+            abort(409, 'Os ficheiros do contrato mudaram depois da revisão; reveja de novo.');
+        }
+
+        return $this->service->fileResponse($contract, $kind);
     }
 
     public function validateContract(Request $request, int $id)
@@ -296,7 +305,9 @@ class AcademyConsultantContractController extends Controller
         $validated = $request->validate([
             'target_role' => ['required', Rule::in(AcademyTrainee::POST_TRAINEE_ROLES)],
             'agent_code'  => ['required', 'string', 'max:50', Rule::unique('users', 'agent_code')->ignore($contract->trainee->user_id)],
+            'review_token' => ['required', 'string'],
         ], [
+            'review_token.required' => 'Os ficheiros do contrato mudaram depois da revisão; reveja de novo.',
             'target_role.required' => 'Indique o cargo de destino.',
             'target_role.in' => 'Cargo de destino inválido.',
             'agent_code.required' => 'O código de agente é obrigatório.',
@@ -305,7 +316,7 @@ class AcademyConsultantContractController extends Controller
         ]);
 
         try {
-            $this->service->validateSignature($contract, $request->user(), $validated['target_role'], $validated['agent_code']);
+            $this->service->validateSignature($contract, $request->user(), $validated['target_role'], $validated['agent_code'], $validated['review_token']);
         } catch (\RuntimeException $e) {
             return redirect()->back()->withErrors(['error' => $e->getMessage()]);
         }
@@ -323,12 +334,18 @@ class AcademyConsultantContractController extends Controller
 
         $validated = $request->validate([
             'reason' => 'required|string|min:5|max:2000',
+            'review_token' => ['required', 'string'],
         ], [
+            'review_token.required' => 'Os ficheiros do contrato mudaram depois da revisão; reveja de novo.',
             'reason.required' => 'Indique o motivo da rejeição.',
             'reason.min' => 'Descreva o motivo da rejeição.',
         ]);
 
-        $this->service->reject($contract, $request->user(), $validated['reason']);
+        try {
+            $this->service->reject($contract, $request->user(), $validated['reason'], $validated['review_token']);
+        } catch (\RuntimeException $e) {
+            return redirect()->back()->withErrors(['error' => $e->getMessage()]);
+        }
 
         return redirect()->back()->with('success', 'Entrega rejeitada. O formando foi avisado e pode voltar a submeter.');
     }

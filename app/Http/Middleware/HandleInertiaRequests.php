@@ -103,6 +103,10 @@ class HandleInertiaRequests extends Middleware
                 // LF-100197 — Pagamentos Internos / Consultores (o `role:` das rotas).
                 'paymentsInternal' => RouteRoleGate::allows($user, 'payments.internal'),
                 'paymentsConsultant' => RouteRoleGate::allows($user, 'payments.consultant'),
+                // LF-1653 — «Consulta de Contratos» (o `role:` do grupo
+                // painel/consulta-contratos): o cartão da página inicial e o
+                // atalho no separador Contratos da Diretora Financeira.
+                'consultantContracts' => RouteRoleGate::allows($user, 'consultant-contracts.index'),
                 // LF-1656 — «Contabilidade» (flag + CEO/DF, a guarda das rotas).
                 'accounting' => \App\Support\AccountingAccess::allows($user),
                 // LF-100372 — o envelope do topo (caixa inteligente): a mesma

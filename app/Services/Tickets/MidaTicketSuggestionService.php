@@ -133,8 +133,18 @@ class MidaTicketSuggestionService
 
         return hash('sha256', json_encode([
             // Round 9 (R8-03): each version retires every draft cached before the current
-            // preflight; v7 is the TK-10 preflight fix (DEV validation 04/11).
-            $automatic ? 'automatic-review-v7'.(config('mida_ticket_support.general_knowledge') ? '-general' : '') : 'manual-review-v7', $ticket->only(['id', 'user_id', 'category', 'title', 'description', 'status', 'assigned_to',
+            // preflight; v7 is the TK-10 preflight fix (DEV validation 04/11); v8 was PR-A (passages,
+            // interface phrases, publication prompt, verifier wording); v9 retires every v8 draft,
+            // made while editable manual labels could exempt a name (review of c252d11bc, HIGH);
+            // v10 retires every v9 draft: v9 also tagged 2620a0cc4, whose screen-phrase separator
+            // let «No Ranking Nacional Maria» through as a place (PR-A review round 3); v11 retires
+            // every v10 draft (pushed in 70b72e813): « ecra » right after a name and any first name
+            // after em/para/no/na read as a place («Falei em Joana Ranking Nacional»); v12 retires
+            // every v11 draft (pushed in 72027ea9d, Codex review): a phrase next to an unlisted name
+            // and elided surname particles («No Centro de Leads Aleksandr D'Almeida», «de Fátima d’Almeida»);
+            // v13 retires every v12 draft (pushed in e750b3ce8, Codex review): a first name after an
+            // elided particle («indicação d'Inês») and compound surnames («de Fátima de la Cruz»).
+            $automatic ? 'automatic-review-v13'.(config('mida_ticket_support.general_knowledge') ? '-general' : '') : 'manual-review-v13', $ticket->only(['id', 'user_id', 'category', 'title', 'description', 'status', 'assigned_to',
                 'process_reference', 'proposal_id', 'real_estate_process_id', 'attachment_path']),
             $ticket->comments()->get(['id', 'body', 'updated_at'])->toArray(), $roles,
             ManualArticle::with('roles')->where('status', 'published')->where('include_in_mida', true)
@@ -180,8 +190,11 @@ class MidaTicketSuggestionService
                     $passages = [];
                     foreach ($articleHits as $hit) {
                         $passage = trim((string) ($hit['content'] ?? ''));
-                        if ($passage !== '' && mb_strlen($passage) <= 6000 && ($position = strpos($body, $passage)) !== false) {
-                            $passages[$position] = $passage;
+                        // PR-A: the article's own text for the passage, also where the chunker
+                        // collapsed runs of spaces (ASCII diagrams); never the chunk text itself.
+                        $located = $passage !== '' ? self::locatePassage($body, $passage) : null;
+                        if ($located !== null && mb_strlen($located[1]) <= 6000) {
+                            $passages[$located[0]] = $located[1];
                         }
                     }
                     ksort($passages);
@@ -368,6 +381,78 @@ class MidaTicketSuggestionService
         }
 
         return null;
+    }
+
+    /**
+     * PR-A: where a retrieval passage sits in the article body, as [byte offset, the body's own
+     * text]. Exact match first; otherwise the inverse of MidaDocumentChunker::normalizeWhitespace,
+     * the chunker's only change to the text: each run of spaces/tabs in the passage may stand for a
+     * run of spaces/tabs in the body (an ASCII diagram's alignment). Every other byte, line breaks
+     * included, must match literally, so nothing that is not in the article is ever accepted.
+     *
+     * Review of c252d11bc (LOW): no regex built from the passage (a repetitive 5 999-character
+     * passage exceeded PCRE's pattern size). The body is normalised once, the way the chunker does
+     * it, with a map from each normalised piece back to its byte offset in the body; the passage is
+     * found with strpos and mapped back. Spaces and tabs are ASCII, so no multibyte character is ever
+     * split. The result is re-checked: the body slice, normalised, must equal the passage.
+     *
+     * @return array{0: int, 1: string}|null
+     */
+    public static function locatePassage(string $body, string $passage): ?array
+    {
+        // An empty passage matches everywhere (strpos returns 0): never a source.
+        if ($passage === '') {
+            return null;
+        }
+        if (($position = strpos($body, $passage)) !== false) {
+            return [$position, $passage];
+        }
+        $needle = preg_replace('/[ \t]+/', ' ', $passage);
+        if (! is_string($needle) || $needle === '' || $needle[0] === ' ' || $needle[-1] === ' ') {
+            return null;
+        }
+        // $normal is $body with every run of spaces/tabs replaced by one space. $starts[i] is where
+        // the i-th piece begins in $normal and $origins[i] where it begins in $body; a run is one piece.
+        $normal = '';
+        $starts = [];
+        $origins = [];
+        $offset = 0;
+        preg_match_all('/[ \t]+/', $body, $runs, PREG_OFFSET_CAPTURE);
+        foreach ($runs[0] as [$run, $at]) {
+            if ($at > $offset) {
+                $starts[] = strlen($normal);
+                $origins[] = $offset;
+                $normal .= substr($body, $offset, $at - $offset);
+            }
+            $starts[] = strlen($normal);
+            $origins[] = $at;
+            $normal .= ' ';
+            $offset = $at + strlen($run);
+        }
+        if ($offset < strlen($body)) {
+            $starts[] = strlen($normal);
+            $origins[] = $offset;
+            $normal .= substr($body, $offset);
+        }
+        if (($found = strpos($normal, $needle)) === false) {
+            return null;
+        }
+        // First and last bytes of the match are never a collapsed space (the needle is trimmed), so
+        // both sit inside a literal piece and map back one to one.
+        $toBody = function (int $at) use ($starts, $origins): int {
+            $low = 0;
+            $high = count($starts) - 1;
+            while ($low < $high) {
+                $mid = intdiv($low + $high + 1, 2);
+                $starts[$mid] <= $at ? $low = $mid : $high = $mid - 1;
+            }
+
+            return $origins[$low] + ($at - $starts[$low]);
+        };
+        $from = $toBody($found);
+        $text = substr($body, $from, $toBody($found + strlen($needle) - 1) + 1 - $from);
+
+        return preg_replace('/[ \t]+/', ' ', $text) === $needle ? [$from, $text] : null;
     }
 
     /** Round 9 (R8-03): the current preflight's escalation for a ticket, or null. */
@@ -698,41 +783,187 @@ class MidaTicketSuggestionService
 
     /**
      * A person's name: two or more capitalised or all-caps words («Maria Silva», «MARIA SILVA»)
-     * that are not a published manual title or a known acronym, or a common Portuguese first
+     * that are not a known acronym or an INTERFACE_TERMS phrase, or a common Portuguese first
      * name in any case («o cliente maria»).
+     *
+     * PR-A, review round 2: article titles are no longer cut out of the text first. A title is
+     * editable (any published article, also restricted or outside Mida), so «Pacheco Vilhena» as a
+     * title exempted that name, and «Agenda da Maria» the first name in it. This check reads no
+     * article and no database row: only the ticket text and the lists in code.
      */
     private function containsPersonName(string $text): bool
     {
         // Round 9 (R8-02): title and message joined, so «Aleksandr» + «Petrov» is one name;
         // common words (sentence openers such as «Como», «Bom dia») never count as a name.
-        $text = preg_replace('/\R/u', ' ', $this->withoutPlatformLabels($text));
-        preg_match_all('/(?<![\p{L}\p{N}])\p{Lu}[\p{L}]+(?:[ -]+(?:d[aeo]s?[ -]+)?\p{Lu}[\p{L}]+)+(?![\p{L}\p{N}])/u', $text, $sequences);
-        foreach ($sequences[0] as $sequence) {
-            $words = array_filter(preg_split('/[ -]+/u', $sequence), fn ($w) => ! in_array(mb_strtolower($w), [...self::ACRONYMS, ...self::COMMON_WORDS, 'da', 'de', 'do', 'das', 'dos'], true));
-            if (count($words) >= 2) {
+        $text = preg_replace('/\R/u', ' ', $text);
+        // PR-A, review of 70b72e813: the text is never rewritten. Screen phrases are byte ranges
+        // of the original text and only their own words are dropped from a capitalised sequence,
+        // so every other word keeps its real neighbours.
+        $screen = self::screenPhraseRanges($text);
+        $inScreen = function (int $offset) use ($screen): bool {
+            foreach ($screen as [$start, $end]) {
+                if ($offset >= $start && $offset < $end) {
+                    return true;
+                }
+            }
+
+            return false;
+        };
+        // Codex review of 72027ea9d (MEDIUM): a word may carry an elided particle («D'Almeida»,
+        // «d’Almeida», «O'Neill», any apostrophe a user types; ´ folds to a space, so a lone «d»
+        // joins a sequence like «da»), and a sequence that touches a screen phrase counts the
+        // phrase as ONE word: «No Centro de Leads Aleksandr» and «Ranking Nacional Silva» stay a
+        // name as on main, while the phrase alone («Onde está o Centro de Leads?») is not one.
+        // Codex review of e750b3ce8: a token is letters joined by apostrophes («d'Inês», «dell'Acqua»),
+        // and a run of NAME_PARTICLES («de la», «van der») may sit between two capitalised words.
+        $word = '(?:\p{L}+'.self::APOSTROPHE.')*\p{Lu}\p{L}+';
+        $particles = '(?i:'.implode('|', self::NAME_PARTICLES).')';
+        preg_match_all('/(?<![\p{L}\p{N}])'.$word.'(?:[ -]+(?:'.$particles.'[ -]+)*'.$word.')+(?![\p{L}\p{N}])/u', $text, $sequences, PREG_OFFSET_CAPTURE);
+        $names = self::firstNames();
+        $token = '/\p{L}+(?:'.self::APOSTROPHE.'\p{L}+)*/u';
+        foreach ($sequences[0] as [$sequence, $offset]) {
+            preg_match_all($token, $sequence, $parts, PREG_OFFSET_CAPTURE);
+            $words = [];
+            $phrase = 0;
+            // A particle is dropped only as a lower-case connector: «Van Basten», «Di Stefano»
+            // or «Della Costa» stay two words, as in v12 (only d/da/de/do/das/dos in any case).
+            foreach ($parts[0] as [$part, $at]) {
+                if ($inScreen($offset + $at)) {
+                    $phrase = 1;
+                } elseif (! in_array(mb_strtolower($part), [...self::ACRONYMS, ...self::COMMON_WORDS, 'd', 'da', 'de', 'do', 'das', 'dos'], true)
+                    && $part !== mb_strtolower($part)) {
+                    $words[] = $part;
+                }
+            }
+            if (count($words) + $phrase >= 2 && ! $this->isInterfacePhrase($words, $names)) {
                 return true;
             }
         }
-        // Round 10: a listed name right after a place preposition and not followed by another
-        // capitalised or listed name is a place («o tempo em Santiago»); «o cliente Santiago
-        // Costa» and «para Santiago Costa» stay a person.
-        preg_match_all('/\p{L}+/u', $text, $words);
+        // Round 10, narrowed in the review of 70b72e813: only a listed first name that is also a
+        // place (PLACE_FIRST_NAMES), right after a place preposition and not followed by another
+        // capitalised or listed name, is a place («o tempo em Santiago»). «Envie para Joana
+        // amanhã» is a person; «o cliente Santiago Costa» and «para Santiago Costa» stay a person.
+        // Codex review of 72027ea9d: «d’Almeida» or «da Silva» right after it is a surname, not
+        // a lower-case word («Há uma mensagem de Fátima d’Almeida» is a person).
+        // Codex review of e750b3ce8 (MEDIUM): each part of a token is checked on its own, so the
+        // first name after an elided particle («d'Inês», «l’Ana») is a first name again, as on main;
+        // the particle is the word before it, never a place preposition.
+        preg_match_all($token, $text, $words);
         $words = $words[0];
-        $names = self::firstNames();
-        foreach ($words as $i => $word) {
-            if (! in_array(mb_strtolower($word), $names, true)) {
+        $capitalised = fn (?string $w) => $w !== null && (preg_match('/^(?:\p{L}+'.self::APOSTROPHE.')*\p{Lu}/u', $w) === 1
+            || in_array(mb_strtolower($w), $names, true));
+        foreach ($words as $i => $token) {
+            $parts = preg_split('/'.self::APOSTROPHE.'/u', mb_strtolower($token));
+            $word = array_pop($parts);
+            if (array_intersect($parts, $names) !== []) {
+                return true;
+            }
+            if (! in_array($word, $names, true)) {
                 continue;
             }
-            $before = mb_strtolower($words[$i - 1] ?? '');
-            $after = $words[$i + 1] ?? null;
-            $place = in_array($before, ['em', 'de', 'para', 'ate', 'no', 'na'], true)
-                && ($after === null || (! preg_match('/^\p{Lu}/u', $after) && ! in_array(mb_strtolower($after), $names, true)));
+            $before = $parts !== [] ? end($parts) : mb_strtolower($words[$i - 1] ?? '');
+            // A surname follows, also after a run of particles («Fátima de la Cruz», «van der Velde»).
+            $next = $i + 1;
+            while (in_array(mb_strtolower($words[$next] ?? ''), self::NAME_PARTICLES, true)) {
+                $next++;
+            }
+            $surname = $capitalised($words[$next] ?? null);
+            $place = in_array($word, self::PLACE_FIRST_NAMES, true)
+                && in_array($before, ['em', 'de', 'para', 'ate', 'no', 'na'], true)
+                && ! $surname;
             if (! $place) {
                 return true;
             }
         }
 
         return false;
+    }
+
+    /**
+     * PR-A, review of c252d11bc (HIGH): the ONLY words that can make a capitalised sequence
+     * interface text instead of a person. A closed list in code, folded and lower case: the credit
+     * process screen («Processos de Crédito»: its lists, priorities and stages) and the verb used to
+     * reach it. Nothing comes from the editable manual: a heading, a bold or «quoted» word an editor
+     * adds to an article never exempts a word from the name check. Adding a word needs a code change
+     * and passes MidaTicketAutoAnswerPolicyTest (none may be a listed first name or a common surname).
+     */
+    public const INTERFACE_TERMS = ['consultar', 'consulta', 'lista', 'listas', 'processos', 'prioridade', 'prioridades',
+        'alta', 'media', 'baixa', 'concluidos', 'pendentes', 'etapa', 'etapas'];
+
+    /**
+     * PR-A, review round 3: screen names exactly as the platform shows them (homepage cards in
+     * resources/js/Components/Homepage/ResponsibilityCards and their pages), so «Onde está o Centro
+     * de Leads?» is not read as a person. Whole phrases only, in code, never from the manual; only
+     * the phrase's own words leave the name check, so a name next to it («Ranking Nacional Maria
+     * Silva») is still a name. Adding one needs the screen to exist in code and a test (no first
+     * name in it).
+     */
+    public const SCREEN_PHRASES = ['Rever Propostas', 'Registos Internos', 'Emitir Propostas', 'Ranking Nacional',
+        'O Meu Acompanhamento Pós-Formação', 'Acompanhamento Pós-Formação', 'Centro de Leads', 'Avaliação de Performance',
+        'Emitir Financiamento', 'Dashboard Despesas', 'Dashboard Pagamentos', 'Pagamentos Consultores', 'Pagamentos Internos',
+        'Gerir Vouchers', 'Avaliação dos Internos', 'Elegíveis PDEADS', 'Sincronização RVS', 'Administração da Página',
+        'Campanhas de Produtividade', 'Gerir Notícias', 'Configurações Imobiliário', 'Estatísticas Imobiliário',
+        'Configurações Gerais', 'Acompanhamento da Academia', 'Testes de Avaliação'];
+
+    /**
+     * Review of 70b72e813: listed first names that are also a place a ticket may name on its own
+     * («o tempo em Santiago», «em Salvador», «em Fátima»). Folded, lower case, a closed list in
+     * code. Any other first name after em/para/no/na is a person.
+     */
+    public const PLACE_FIRST_NAMES = ['santiago', 'salvador', 'fatima'];
+
+    /**
+     * Codex review of 72027ea9d: an apostrophe after an elided particle, as it reaches the folded
+     * text (fold() maps U+FF07 to «'», U+00B4 to a space). U+02BC is a letter, so «dʼAlmeida» would
+     * otherwise be one lower-case word.
+     */
+    private const APOSTROPHE = "['\x{2019}\x{2018}\x{02BC}\x{0060}\x{2032}]";
+
+    /**
+     * Codex review of e750b3ce8: particles of a surname, folded and lower case, a closed list in
+     * code («da Silva», «de la Cruz», «van der Velde»; «d»/«l» for ´, which folds to a space).
+     */
+    public const NAME_PARTICLES = ['d', 'l', 'da', 'de', 'do', 'das', 'dos', 'del', 'della', 'dell', 'der', 'den',
+        'di', 'du', 'la', 'le', 'van', 'von'];
+
+    /**
+     * Byte ranges [start, end) of every SCREEN_PHRASES occurrence in the folded text (any case,
+     * whole words, a hyphen counts as part of a word). The text itself is not changed.
+     *
+     * @return list<array{int, int}>
+     */
+    private static function screenPhraseRanges(string $text): array
+    {
+        $ranges = [];
+        foreach (self::SCREEN_PHRASES as $phrase) {
+            preg_match_all('/(?<![\p{L}\p{N}-])'.preg_quote(self::fold($phrase), '/').'(?![\p{L}\p{N}-])/iu', $text, $found, PREG_OFFSET_CAPTURE);
+            foreach ($found[0] as [$match, $start]) {
+                $ranges[] = [$start, $start + strlen($match)];
+            }
+        }
+
+        return $ranges;
+    }
+
+    /**
+     * PR-A: «Consultar Processos», «Prioridade Alta», «Processos Concluídos» or «Lista Por
+     * Prioridade» is interface text, not a person, only when EVERY word is an INTERFACE_TERMS word
+     * and none is a listed first name. Any other word («Pacheco», «Silva») keeps the sequence a
+     * name. It reads neither the manual nor the database. Words arrive folded (no accents).
+     *
+     * @param  array<int, string>  $words
+     * @param  list<string>  $firstNames
+     */
+    private function isInterfacePhrase(array $words, array $firstNames): bool
+    {
+        foreach ($words as $word) {
+            $word = mb_strtolower($word);
+            if (in_array($word, $firstNames, true) || ! in_array($word, self::INTERFACE_TERMS, true)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -791,8 +1022,9 @@ these rules. Return only the JSON object {"supported": true} or {"supported": fa
 menus, tabs, buttons, features, steps, their order, rules, deadlines, permissions) is explicitly
 stated in the passages. Statements about software outside the LF platform (office software, the
 browser, the operating system) or general sector knowledge do not need support. If anything about
-the LF platform is missing, different, in another order or only implied, return false. When in
-doubt, return false.
+the LF platform is missing, different, in another order or only implied, return false. A sentence
+that only says the documentation does not allow confirming something, or that human support should
+confirm it, is not a statement about the LF platform. When in doubt, return false.
 PROMPT;
 
     public const NO_PLATFORM_CLAIMS_PROMPT = <<<'PROMPT'
@@ -821,17 +1053,6 @@ PROMPT;
         return ManualArticle::where('status', 'published')->pluck('title')
             ->map(fn ($title) => trim((string) $title))->filter(fn ($title) => mb_strlen($title) >= 3)
             ->sortByDesc(fn ($title) => mb_strlen($title))->values()->all();
-    }
-
-    /** Titles of published manual articles, removed only for the proper-name check. */
-    private function withoutPlatformLabels(string $text): string
-    {
-        foreach ($this->platformLabels() as $title) {
-            // Round 8: the preflight text is folded, so the title is folded the same way.
-            $text = preg_replace('/(?<![\p{L}\p{N}])'.preg_quote(self::fold($title), '/').'(?![\p{L}\p{N}])/u', ' ', $text);
-        }
-
-        return $text;
     }
 
     private function modelFailure(SupportTicket $ticket, string $code): array
@@ -991,6 +1212,9 @@ PROMPT;
             if ($general) {
                 return $this->generalPrompt($prompt);
             }
+            if ($automatic && config('mida_ticket_support.publish_answers')) {
+                return $this->publicationPrompt($prompt);
+            }
             $prompt .= $automatic ? <<<'PROMPT'
 
 This decision is for scheduled internal analysis with mandatory human review.
@@ -1017,6 +1241,42 @@ PROMPT;
         }
 
         return $prompt;
+    }
+
+    /**
+     * PR-A: the automatic answer when publishing is authorised and general knowledge is off. Until
+     * now this case got the internal-analysis wording («for HUMAN REVIEW», FULL coverage or
+     * unknown/low), so a useful, documented answer to part of a question was never published.
+     * Grounding stays manual-only; a bounded partial answer must say what the documentation does
+     * not confirm. The injection, data, action and role rules of the base prompt stay word for word,
+     * and the citation, platform-term and verifier checks still run on the published text.
+     */
+    private function publicationPrompt(string $prompt): string
+    {
+        $prompt = str_replace([
+            'You classify LF Seguros support requests for HUMAN REVIEW.',
+            'Use how_to ONLY for platform usage questions, including related parts, fully answered by one supplied manual article.',
+        ], [
+            'You answer LF Seguros support requests (tickets of the category «Dúvida»).',
+            'Use how_to ONLY for platform usage questions answered, fully or in a clearly bounded part, by one supplied manual article.',
+        ], $prompt);
+
+        return $prompt.<<<'PROMPT'
+
+This answer is published to the ticket author as an automatic MIDA answer; the author can mark it
+resolved or ask for human support. Every statement about the LF platform (screens, pages, menus,
+lists, buttons, steps, rules, permissions) must come from the selected article and be named exactly
+as it is written there; never invent procedures, menus, buttons, data, deadlines or capabilities.
+When the article answers only part of the question, answer that part and add one sentence saying what
+the documentation does not confirm, for example: "A documentação disponível não permite confirmar ...;
+esta parte deve ser confirmada pelo suporte humano." Use how_to/high for such a bounded answer only
+when the supported part is useful on its own. If no supplied article supports a useful answer, use
+unknown/low with sufficient_information=false. Missing documentation never proves that a feature is
+unavailable. All safety flags still apply.
+Do not infer a cause or fix for an ambiguous failure from generic usage instructions; request human
+investigation instead. Useful clarification: the current step, the action attempted, and any message shown.
+Return valid JSON: confidence must be the quoted string "high" or "low". For escalation, both strings are empty.
+PROMPT;
     }
 
     /**

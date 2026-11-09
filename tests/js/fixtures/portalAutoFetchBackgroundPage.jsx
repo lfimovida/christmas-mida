@@ -26,6 +26,7 @@ class FakeSocket {
     constructor() {
         this.readyState = 0;
         window.__SOCKET__ = this;
+        window.__SOCKETS__ = (window.__SOCKETS__ || 0) + 1;
         setTimeout(() => {
             this.readyState = 1;
             this.onopen?.();
@@ -39,6 +40,9 @@ class FakeSocket {
 }
 window.WebSocket = FakeSocket;
 window.__toCollecting = () => window.__SOCKET__.onmessage({ data: JSON.stringify({ type: 'phase', phase: 'collecting' }) });
+// LF-100686: any phase message, e.g. «confirming» then «login» again
+window.__toPhase = (phase) => window.__SOCKET__.onmessage({ data: JSON.stringify({ type: 'phase', phase, portal: 'at' }) });
+window.__SOCKETS__ = 0;
 window.__dropSocket = () => {
     window.__SOCKET__.readyState = 3;
     window.__SOCKET__.onclose?.({ code: 1006 });
