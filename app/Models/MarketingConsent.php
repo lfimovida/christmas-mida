@@ -263,13 +263,23 @@ class MarketingConsent extends Model
                 ->orderBy('id')
                 ->get()
                 ->each(function (self $row) use ($deciding) {
-                    if (self::decidesOver($deciding->get($row->email), $row)) {
-                        $deciding->put($row->email, $row);
+                    // LF-1648 (revisão): a chave é o email normalizado, como o
+                    // whereIn acima (a colação ignora maiúsculas): uma linha
+                    // antiga «Mix@Example.test» decide por «mix@example.test».
+                    $key = self::emailKey($row->email);
+                    if (self::decidesOver($deciding->get($key), $row)) {
+                        $deciding->put($key, $row);
                     }
                 });
 
             return $deciding->values();
-        })->keyBy('email');
+        })->keyBy(fn (self $row) => self::emailKey($row->email));
+    }
+
+    /** LF-1648 — a chave de decidingForEmails(): email em minúsculas, sem espaços. */
+    public static function emailKey(?string $email): string
+    {
+        return Str::lower(trim((string) $email));
     }
 
     /**

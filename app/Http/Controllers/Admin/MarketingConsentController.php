@@ -320,7 +320,7 @@ class MarketingConsentController extends Controller
             return null;
         }
 
-        $decider = $deciding->get($c->email);
+        $decider = $deciding->get(MarketingConsent::emailKey($c->email));
 
         return $decider?->isActive() ? $decider : null;
     }

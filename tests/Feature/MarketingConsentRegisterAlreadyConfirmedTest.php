@@ -267,6 +267,41 @@ class MarketingConsentRegisterAlreadyConfirmedTest extends TestCase
         $this->assertSame('', $byName['Linha Recusada'][7]);
         $this->assertSame('', $byName['Linha Retirada'][7]);
         $this->assertSame($when->format('Y-m-d H:i:s'), $byName['Pedido Novo'][7]);
+
+        // A página do Admin (coluna «Confirmado em») segue a mesma regra.
+        $rows = null;
+        $this->actingAs($ceo)->get(route('admin.marketing-consents.index'))
+            ->assertInertia(function (AssertableInertia $p) use (&$rows) {
+                $p->where('consents.data', function ($d) use (&$rows) { $rows = json_decode(json_encode($d), true); return true; });
+            });
+        $byName = collect($rows)->keyBy('name');
+        $this->assertNull($byName['Linha Recusada']['confirmed_at']);
+        $this->assertNull($byName['Linha Retirada']['confirmed_at']);
+        $this->assertSame($when->format('d/m/Y H:i'), $byName['Pedido Novo']['confirmed_at']);
+    }
+
+    /**
+     * Revisão de 77f5d6dd5 (LOW): uma linha antiga com maiúsculas no email
+     * decide pelo endereço como o SQL (colação sem maiúsculas) já fazia: o
+     * pedido novo lê-se confirmado na linha, como no filtro e no contador.
+     */
+    public function test_a_mixed_case_confirmed_row_still_decides_for_the_new_request(): void
+    {
+        $ceo = $this->ceo();
+        $old = $this->confirmed('mix@example.test', now()->subDays(10));
+        \Illuminate\Support\Facades\DB::table('marketing_consents')->where('id', $old->id)->update(['email' => 'Mix@Example.test']);
+        $new = $this->request('mix@example.test');
+
+        $row = collect($this->rows($ceo, null))->firstWhere('id', 'c' . $new->id);
+        $this->assertSame('confirmed', $row['state']);
+        $this->assertCount(2, $this->rows($ceo, 'confirmed'));
+
+        $rows = null;
+        $this->actingAs($ceo)->get(route('admin.marketing-consents.index'))
+            ->assertInertia(function (AssertableInertia $p) use (&$rows) {
+                $p->where('consents.data', function ($d) use (&$rows) { $rows = json_decode(json_encode($d), true); return true; });
+            });
+        $this->assertSame('active', collect($rows)->firstWhere('id', $new->id)['status']);
     }
 
     public function test_send_confirmation_email_skips_an_already_confirmed_address(): void
