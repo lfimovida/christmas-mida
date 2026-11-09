@@ -141,3 +141,29 @@ test('general settings shows the Mida daily message limit with the current value
     assert.match(plain(html), /0 = sem limite/);
     assert.doesNotMatch(renderPage(GeneralSettings, props), /mida_daily_message_limit/);
 });
+
+// Codex #933 — o caminho alternativo (rota normal) repete a pergunta, e cada
+// rota gasta uma mensagem do limite diário. Só cai nele quando o pedido de
+// stream não pode ter chegado ao turno: sem suporte (visto ANTES de enviar),
+// 4xx ou resposta que não é SSE. Falha de rede ou 5xx = erro, sem 2.º pedido.
+test('the stream fallback never repeats a turn the server may already have counted', async () => {
+    const { readFileSync } = await import('node:fs');
+    const widget = readFileSync(new URL('../../resources/js/Components/Mida/MidaWidget.jsx', import.meta.url), 'utf8');
+    const stream = widget.slice(widget.indexOf('const sendStreaming = useCallback'), widget.indexOf('const onTranscript = '));
+    assert.ok(stream.length > 0, 'sendStreaming não foi encontrado');
+    const fetchAt = stream.indexOf('await fetch(');
+
+    assert.match(stream.slice(0, fetchAt), /typeof ReadableStream === "undefined"\) return false;/,
+        'a falta de suporte decide-se antes do pedido');
+
+    const rejected = stream.slice(stream.indexOf('} catch', fetchAt), stream.indexOf('if (response.status >= 500)'));
+    assert.match(rejected, /if \(gen !== turnGenRef\.current\) return true;\s*throw error;/,
+        'um fetch rejeitado (rede) é um erro, não o caminho alternativo');
+    assert.doesNotMatch(rejected, /return false/);
+
+    const fiveXX = stream.indexOf('if (response.status >= 500)');
+    const fallback = stream.indexOf('if (!response.ok || !response.body');
+    assert.ok(fiveXX !== -1 && fiveXX < fallback, 'um 5xx é tratado antes da regra do caminho alternativo');
+    assert.match(stream.slice(fiveXX, fallback), /throw failure;/);
+    assert.doesNotMatch(stream.slice(fiveXX, fallback), /return false/);
+});
