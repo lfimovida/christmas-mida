@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Services\Academy\AcademyConsultantContractService;
 use App\Models\AcademyCandidate;
 use App\Models\AcademyClass;
 use App\Models\AcademyClassEnrollment;
@@ -468,13 +469,181 @@ class AcademyConsultantContractTest extends TestCase
     // 3. decisão
     // ------------------------------------------------------------------
 
-    public function test_validation_converts_the_trainee_and_grants_platform_access(): void
+    // LF-100652 — o Validar só vale para os ficheiros que o revisor viu.
+    public function test_validation_refused_when_files_were_replaced_after_review(): void
+    {
+        $trainee = $this->makeTrainee();
+        $contract = $this->makeContract($trainee, 'submitted');
+        $seen = $contract->reviewToken();
+
+        // O formando volta a entregar depois de o revisor abrir a página.
+        Storage::disk('private')->put("academy/contracts/{$trainee->id}/assinado-2.pdf", '%PDF-1.4 outro');
+        $contract->update(['signed_contract_path' => "academy/contracts/{$trainee->id}/assinado-2.pdf"]);
+
+        $this->actingAs($this->director)
+            ->post(route('academy.trainees.contract.validate', $trainee->id), ['review_token' => $seen, 'target_role' => 'Consultant', 'agent_code' => '4242'])
+            ->assertSessionHasErrors(['error' => 'Os ficheiros do contrato mudaram depois da revisão; reveja de novo.']);
+
+        $this->assertSame('submitted', $contract->fresh()->status);
+        $this->assertSame('in_training', $trainee->fresh()->status);
+        $this->assertTrue($trainee->user->fresh()->hasRole('Trainee'));
+    }
+
+    // LF-100652 (revisão do Vitor, 06/11) — duas entregas no mesmo segundo, com
+    // ficheiros diferentes nos mesmos formatos: o token da primeira não valida
+    // a segunda. E um token de outro contrato também não.
+    public function test_same_second_redelivery_with_other_files_gets_a_new_token(): void
+    {
+        $this->travelTo(now()->startOfSecond());
+        $trainee = $this->makeTrainee();
+        $this->makeContract($trainee);
+
+        $this->actingAs($trainee->user)->post(route('academy.trainee.contract.submit'), [
+            'signed_contract' => $this->pdf(),
+            'id_document' => UploadedFile::fake()->image('bi.png', 10, 10),
+        ])->assertSessionDoesntHaveErrors();
+        $first = AcademyConsultantContract::where('trainee_id', $trainee->id)->first();
+        $firstToken = $first->reviewToken();
+
+        $this->actingAs($trainee->user)->post(route('academy.trainee.contract.submit'), [
+            'signed_contract' => UploadedFile::fake()->createWithContent('outro.pdf', "%PDF-1.4\n% outra entrega\n%%EOF\n"),
+            'id_document' => UploadedFile::fake()->image('bi.png', 20, 20),
+        ])->assertSessionDoesntHaveErrors();
+        $second = $first->fresh();
+
+        $this->assertNotSame($firstToken, $second->reviewToken());
+
+        // Token de outro formando, mesmo com o mesmo conteúdo, também não serve.
+        $other = $this->makeTrainee();
+        $foreign = $this->makeContract($other, 'submitted');
+
+        foreach ([$firstToken, $foreign->reviewToken()] as $stale) {
+            $this->actingAs($this->director)
+                ->post(route('academy.trainees.contract.validate', $trainee->id), ['review_token' => $stale, 'target_role' => 'Consultant', 'agent_code' => '4242'])
+                ->assertSessionHasErrors(['error' => 'Os ficheiros do contrato mudaram depois da revisão; reveja de novo.']);
+        }
+
+        $this->assertSame('submitted', $second->fresh()->status);
+        $this->assertTrue($trainee->user->fresh()->hasRole('Trainee'));
+
+        // O token desta entrega continua a validar.
+        $this->actingAs($this->director)
+            ->post(route('academy.trainees.contract.validate', $trainee->id), ['review_token' => $second->reviewToken(), 'target_role' => 'Consultant', 'agent_code' => '4242'])
+            ->assertSessionDoesntHaveErrors();
+        $this->assertTrue($trainee->user->fresh()->hasRole('Consultant'));
+    }
+
+    // LF-100652 — a revisão dentro do bloqueio: os ficheiros mudam entre a
+    // verificação do token e o lock (apagar o recheck no serviço faz isto falhar).
+    public function test_validation_rechecks_files_inside_the_lock(): void
+    {
+        $trainee = $this->makeTrainee();
+        $contract = $this->makeContract($trainee, 'submitted');
+        $seen = $contract->reviewToken();
+
+        // Instância "velha" (o que o controlador leu) com o token ainda certo...
+        $stale = AcademyConsultantContract::find($contract->id);
+        // ...e a linha muda na BD antes de o serviço a bloquear.
+        Storage::disk('private')->put("academy/contracts/{$trainee->id}/bi-2.png", 'png2');
+        AcademyConsultantContract::whereKey($contract->id)->update(['id_document_path' => "academy/contracts/{$trainee->id}/bi-2.png"]);
+
+        $this->expectException(\RuntimeException::class);
+        try {
+            app(AcademyConsultantContractService::class)->validateSignature($stale, $this->director, 'Consultant', '4242', $seen);
+        } finally {
+            $this->assertSame('submitted', $contract->fresh()->status);
+            $this->assertTrue($trainee->user->fresh()->hasRole('Trainee'));
+        }
+    }
+
+    public function test_second_validation_after_the_first_does_not_convert_again(): void
+    {
+        $trainee = $this->makeTrainee();
+        $contract = $this->makeContract($trainee, 'submitted');
+        $stale = AcademyConsultantContract::find($contract->id);
+        $token = $stale->reviewToken();
+
+        AcademyConsultantContract::whereKey($contract->id)->update(['status' => 'validated']);
+
+        $this->expectException(\RuntimeException::class);
+        app(AcademyConsultantContractService::class)->validateSignature($stale, $this->director, 'Consultant', '4242', $token);
+    }
+
+    public function test_reject_refuses_a_contract_already_validated(): void
+    {
+        $trainee = $this->makeTrainee();
+        $contract = $this->makeContract($trainee, 'submitted');
+        $stale = AcademyConsultantContract::find($contract->id);
+
+        AcademyConsultantContract::whereKey($contract->id)->update(['status' => 'validated']);
+
+        $this->expectException(\RuntimeException::class);
+        app(AcademyConsultantContractService::class)->reject($stale, $this->director, 'Motivo qualquer');
+    }
+
+    public function test_reject_refused_when_files_were_replaced_after_review(): void
+    {
+        $trainee = $this->makeTrainee();
+        $contract = $this->makeContract($trainee, 'submitted');
+        $seen = $contract->reviewToken();
+
+        Storage::disk('private')->put("academy/contracts/{$trainee->id}/assinado-2.pdf", '%PDF-1.4 outro');
+        $contract->update(['signed_contract_path' => "academy/contracts/{$trainee->id}/assinado-2.pdf"]);
+
+        $this->actingAs($this->director)
+            ->post(route('academy.trainees.contract.reject', $trainee->id), ['review_token' => $seen, 'reason' => 'A assinatura não corresponde.'])
+            ->assertSessionHasErrors(['error' => 'Os ficheiros do contrato mudaram depois da revisão; reveja de novo.']);
+
+        $this->assertSame('submitted', $contract->fresh()->status);
+    }
+
+    public function test_review_page_sends_the_review_token(): void
+    {
+        $trainee = $this->makeTrainee();
+        $contract = $this->makeContract($trainee, 'submitted');
+
+        $this->actingAs($this->director)
+            ->get(route('academy.trainees.show', $trainee->id))
+            ->assertInertia(fn ($page) => $page->where('contract.review_token', $contract->reviewToken()));
+    }
+
+    public function test_file_link_with_a_stale_review_token_is_refused(): void
+    {
+        $trainee = $this->makeTrainee();
+        $contract = $this->makeContract($trainee, 'submitted');
+        $seen = $contract->reviewToken();
+
+        $this->actingAs($this->director)
+            ->get(route('academy.trainees.contract.file', [$trainee->id, 'assinado']) . '?review_token=' . $seen)
+            ->assertOk();
+
+        Storage::disk('private')->put("academy/contracts/{$trainee->id}/assinado-2.pdf", '%PDF-1.4 outro');
+        $contract->update(['signed_contract_path' => "academy/contracts/{$trainee->id}/assinado-2.pdf"]);
+
+        $this->actingAs($this->director)
+            ->get(route('academy.trainees.contract.file', [$trainee->id, 'assinado']) . '?review_token=' . $seen)
+            ->assertStatus(409);
+    }
+
+    public function test_validation_refused_without_review_token(): void
     {
         $trainee = $this->makeTrainee();
         $contract = $this->makeContract($trainee, 'submitted');
 
         $this->actingAs($this->director)
             ->post(route('academy.trainees.contract.validate', $trainee->id), ['target_role' => 'Consultant', 'agent_code' => '4242'])
+            ->assertSessionHasErrors('review_token');
+
+        $this->assertSame('submitted', $contract->fresh()->status);
+    }
+
+    public function test_validation_converts_the_trainee_and_grants_platform_access(): void
+    {
+        $trainee = $this->makeTrainee();
+        $contract = $this->makeContract($trainee, 'submitted');
+
+        $this->actingAs($this->director)
+            ->post(route('academy.trainees.contract.validate', $trainee->id), ['review_token' => \App\Models\AcademyConsultantContract::where('trainee_id', $trainee->id)->first()->reviewToken(), 'target_role' => 'Consultant', 'agent_code' => '4242'])
             ->assertSessionDoesntHaveErrors()
             ->assertRedirect();
 
@@ -518,7 +687,7 @@ class AcademyConsultantContractTest extends TestCase
         $contract = $this->makeContract($trainee, 'submitted');
 
         $this->actingAs($this->director)
-            ->post(route('academy.trainees.contract.reject', $trainee->id), ['reason' => 'A assinatura não corresponde ao BI.'])
+            ->post(route('academy.trainees.contract.reject', $trainee->id), ['review_token' => \App\Models\AcademyConsultantContract::where('trainee_id', $trainee->id)->first()->reviewToken(), 'reason' => 'A assinatura não corresponde ao BI.'])
             ->assertSessionDoesntHaveErrors()
             ->assertRedirect();
 
@@ -547,7 +716,7 @@ class AcademyConsultantContractTest extends TestCase
 
         // Sem motivo não há rejeição.
         $this->actingAs($this->director)
-            ->post(route('academy.trainees.contract.reject', $trainee->id), ['reason' => ''])
+            ->post(route('academy.trainees.contract.reject', $trainee->id), ['review_token' => \App\Models\AcademyConsultantContract::where('trainee_id', $trainee->id)->first()->reviewToken(), 'reason' => ''])
             ->assertSessionHasErrors(['reason']);
     }
 
@@ -557,7 +726,7 @@ class AcademyConsultantContractTest extends TestCase
         $this->makeContract($trainee, 'generated');
 
         $this->actingAs($this->director)
-            ->post(route('academy.trainees.contract.validate', $trainee->id), ['target_role' => 'Consultant', 'agent_code' => '4242'])
+            ->post(route('academy.trainees.contract.validate', $trainee->id), ['review_token' => \App\Models\AcademyConsultantContract::where('trainee_id', $trainee->id)->first()->reviewToken(), 'target_role' => 'Consultant', 'agent_code' => '4242'])
             ->assertSessionHasErrors(['error']);
 
         $this->assertSame('in_training', $trainee->fresh()->status);
@@ -577,10 +746,10 @@ class AcademyConsultantContractTest extends TestCase
         // O middleware de papel nega com redirect para a homepage (+ flash de erro), não com 403.
         foreach ([$trainer, $consultant, $trainee->user] as $user) {
             $this->actingAs($user)
-                ->post(route('academy.trainees.contract.validate', $trainee->id), ['target_role' => 'Consultant', 'agent_code' => '4242'])
+                ->post(route('academy.trainees.contract.validate', $trainee->id), ['review_token' => \App\Models\AcademyConsultantContract::where('trainee_id', $trainee->id)->first()->reviewToken(), 'target_role' => 'Consultant', 'agent_code' => '4242'])
                 ->assertRedirect(route('homepage'));
             $this->actingAs($user)
-                ->post(route('academy.trainees.contract.reject', $trainee->id), ['reason' => 'tentativa'])
+                ->post(route('academy.trainees.contract.reject', $trainee->id), ['review_token' => \App\Models\AcademyConsultantContract::where('trainee_id', $trainee->id)->first()->reviewToken(), 'reason' => 'tentativa'])
                 ->assertRedirect(route('homepage'));
         }
 
@@ -591,7 +760,7 @@ class AcademyConsultantContractTest extends TestCase
         $ceo = User::factory()->create();
         $ceo->assignRole('CEO');
         $this->actingAs($ceo)
-            ->post(route('academy.trainees.contract.validate', $trainee->id), ['target_role' => 'Consultant', 'agent_code' => '4243'])
+            ->post(route('academy.trainees.contract.validate', $trainee->id), ['review_token' => \App\Models\AcademyConsultantContract::where('trainee_id', $trainee->id)->first()->reviewToken(), 'target_role' => 'Consultant', 'agent_code' => '4243'])
             ->assertSessionDoesntHaveErrors();
         $this->assertTrue($trainee->user->fresh()->hasRole('Consultant'));
     }

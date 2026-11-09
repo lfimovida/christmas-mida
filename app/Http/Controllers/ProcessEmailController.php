@@ -470,7 +470,7 @@ class ProcessEmailController extends Controller
         ]);
 
         if ($proposal->stage === 'Recusado RGPD') {
-            abort(403, 'O titular retirou o consentimento RGPD: este processo já não aceita dados novos do cliente.', ['X-Refusal-Reason' => '1']);
+            abort(403, \App\Models\Proposal::rgpdClosedRefusalFor((int) $proposal->id), ['X-Refusal-Reason' => '1']);
         }
 
         $replyTo = null;
@@ -507,7 +507,7 @@ class ProcessEmailController extends Controller
 
         $data = $request->validate(['day' => 'required|date_format:Y-m-d']);
         if ($proposal->stage === 'Recusado RGPD') {
-            abort(403, 'O titular retirou o consentimento RGPD: este processo já não aceita dados novos do cliente.', ['X-Refusal-Reason' => '1']);
+            abort(403, \App\Models\Proposal::rgpdClosedRefusalFor((int) $proposal->id), ['X-Refusal-Reason' => '1']);
         }
 
         try {
@@ -613,7 +613,7 @@ class ProcessEmailController extends Controller
             // documento nasce antes de uma retirada e o expurgo apanha-o, ou a
             // retirada acabou primeiro e ele não nasce.
             if (Proposal::whereKey($proposal->id)->lockForUpdate()->value('stage') === 'Recusado RGPD') {
-                abort(403, 'O titular retirou o consentimento RGPD: este processo já não aceita dados novos do cliente.', ['X-Refusal-Reason' => '1']);
+                abort(403, \App\Models\Proposal::rgpdClosedRefusalFor((int) $proposal->id), ['X-Refusal-Reason' => '1']);
             }
 
             $fresh = ProcessEmailAttachment::whereKey($attachment->id)->lockForUpdate()->first();
@@ -737,7 +737,9 @@ class ProcessEmailController extends Controller
     {
         $mailbox = UserMailbox::where('user_id', $user->id)->first();
         $reason = match (true) {
-            $proposal->stage === 'Recusado RGPD' => 'O titular retirou o consentimento RGPD.',
+            $proposal->stage === 'Recusado RGPD' => Proposal::rgpdClosedRefusalFor((int) $proposal->id) === Proposal::RGPD_CLOSED_REFUSAL_WITHDRAWN
+                ? 'O titular retirou o consentimento RGPD.'
+                : 'O consentimento RGPD deste processo expirou ou não foi dado.',
             ! EmailNotificationService::isEnabled('process_email_reply') => 'O envio de emails a partir dos processos está desligado em Definições de Email.',
             ! $mailbox => 'Liga a tua caixa de email para escrever a partir do processo.',
             $mailbox->status !== UserMailbox::STATUS_ACTIVE => 'A tua caixa de email deixou de aceitar a palavra-passe. Volta a ligá-la.',

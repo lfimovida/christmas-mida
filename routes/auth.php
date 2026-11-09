@@ -27,6 +27,7 @@ Route::middleware('guest')->group(function () {
         ->name('password.reset');
 
     Route::post('redefinir-password', [NewPasswordController::class, 'store'])
+        ->middleware('throttle:password-reset-submit')
         ->name('password.store');
 });
 
