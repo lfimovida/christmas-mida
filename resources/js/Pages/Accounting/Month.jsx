@@ -40,6 +40,7 @@ const CHECK_TONES = {
     low_confidence: "warning",
     missing_recurring: "neutral",
     to_confirm: "warning",
+    email_unreadable: "neutral",
 };
 
 const FIELD_LABELS = {

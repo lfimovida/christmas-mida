@@ -126,7 +126,9 @@ class AccountingExtraction
     {
         DB::transaction(function () use ($doc, $fields) {
             $fresh = AccountingDocument::whereKey($doc->id)->lockForUpdate()->first();
-            if ($fresh === null) {
+            // LF-1657: apagado, ou um anexo do email rejeitado/descartado
+            // enquanto a IA lia — o resultado deita-se fora.
+            if ($fresh === null || in_array($fresh->email_status, [AccountingDocument::EMAIL_REJECTED, AccountingDocument::EMAIL_DISCARDED], true)) {
                 return;
             }
             $update = [

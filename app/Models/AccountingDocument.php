@@ -110,6 +110,27 @@ class AccountingDocument extends Model
         'email_decided_at' => 'datetime',
     ];
 
+    /**
+     * LF-1657 — uma marca (anexo do email rejeitado por ela ou descartado) não
+     * volta a ganhar dados: qualquer escrita Eloquent numa linha que JÁ ESTÁ
+     * na base de dados como marca é recusada. É o que protege a corrida
+     * «rejeitar enquanto a IA lê»: AccountingExtraction carregou a linha antes
+     * e escreveria por cima o sha256 e os campos lidos. Lê-se o estado da base
+     * de dados (a cópia em memória de quem escreve é a de antes). As marcas
+     * escrevem-se por query (AccountingEmailCapture::forget), sem este evento.
+     */
+    protected static function booted(): void
+    {
+        static::updating(function (self $doc) {
+            if ($doc->getOriginal('source') !== self::SOURCE_EMAIL) {
+                return null;
+            }
+            $current = static::query()->whereKey($doc->getKey())->value('email_status');
+
+            return in_array($current, [self::EMAIL_REJECTED, self::EMAIL_DISCARDED], true) ? false : null;
+        });
+    }
+
     public function commissionReceipt()
     {
         return $this->belongsTo(CommissionReceipt::class);

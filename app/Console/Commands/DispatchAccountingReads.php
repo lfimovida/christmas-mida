@@ -12,7 +12,12 @@ use Illuminate\Console\Command;
 
 /**
  * LF-1656 — quem põe os documentos da «Contabilidade» na fila de leitura, com
- * ritmo, e quem arruma os que pararam. Corre a cada minuto com a flag ligada.
+ * ritmo, e quem arruma os que pararam. Corre a cada minuto.
+ *
+ *  0. LF-1657: os anexos do email escondidos (por classificar) que não podem
+ *     ficar saem (AccountingEmailCapture::purgeHidden): todos, com a flag
+ *     desligada ou sem IA configurada; senão, os de mais de 14 dias. É por
+ *     isto que o comando corre também com a flag desligada — e só isto.
  *
  *  1. «A ler» há mais de accounting.processing_stale_minutes (worker morto, crash
  *     no OCR) → «por ler», interrompido, com o botão. Não se repete sozinho:
@@ -24,7 +29,8 @@ use Illuminate\Console\Command;
  *  3b. LF-1657: anexos do email ainda `classifying` cuja leitura já acabou (lidos,
  *     ou dados como interrompidos no passo 1) → AccountingEmailCapture::settle.
  *     O job já o faz no fim de cada leitura; isto apanha o que ele não fez.
- *  4. Despacha os documentos «na fila» cuja vez chegou (read_not_before), no
+ *  4. Despacha os documentos «na fila» cuja vez chegou (read_not_before) —
+ *     LF-1657: os carregados por ela antes dos anexos do email —, no
  *     máximo accounting.reads_per_minute em voo de cada vez: a quota do Azure é
  *     partilhada com a Mida e a FINE de produção, e um carregamento de 40
  *     documentos não pode ir todo no mesmo minuto.
@@ -37,6 +43,10 @@ class DispatchAccountingReads extends Command
 
     public function handle(AccountingEmailCapture $capture): int
     {
+        $purged = $capture->purgeHidden(! Features::accounting() || ! AccountingDocumentReader::configured());
+        if ($purged > 0) {
+            $this->info("anexos de email escondidos descartados: {$purged}");
+        }
         if (! Features::accounting()) {
             return self::SUCCESS;
         }
@@ -76,6 +86,7 @@ class DispatchAccountingReads extends Command
             $due = $room === 0 ? collect() : AccountingDocument::where('read_status', AccountingDocument::READ_PENDING)
                 ->whereNull('queued_at')
                 ->where(fn ($q) => $q->whereNull('read_not_before')->orWhere('read_not_before', '<=', now()))
+                ->orderByRaw("source = 'email'")
                 ->orderByRaw('read_not_before IS NOT NULL, read_not_before')->orderBy('id')
                 ->limit($room)
                 ->get();

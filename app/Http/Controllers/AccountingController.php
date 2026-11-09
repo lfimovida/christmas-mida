@@ -92,7 +92,7 @@ class AccountingController extends Controller
                 'next' => ['year' => $date->addMonth()->year, 'month' => $date->addMonth()->month],
             ],
             'documents' => $docs->map(fn ($d) => $this->present($d, $aiConfigured))->values(),
-            'checks' => $this->pack->checks($year, $month, $docs),
+            'checks' => [...$this->pack->checks($year, $month, $docs), ...$this->unreadableEmailCheck($year, $month)],
             'totals' => $this->pack->totals($docs),
             'types' => AccountingDocument::TYPES,
             'directions' => AccountingDocument::DIRECTIONS,
@@ -337,6 +337,32 @@ class AccountingController extends Controller
         return response()->download($path, AccountingExport::baseName($year, $month).'.xlsx', [
             'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         ])->deleteFileAfterSend(true);
+    }
+
+    /**
+     * LF-1657 — anexos do email que não puderam ser lidos (falha do serviço em
+     * todas as tentativas, ou por classificar tempo demais) e saíram: só a
+     * contagem — nunca o nome, o remetente ou o assunto (não se sabe se eram
+     * faturas).
+     *
+     * @return list<array{kind: string, message: string, document_ids: list<int>}>
+     */
+    private function unreadableEmailCheck(int $year, int $month): array
+    {
+        $count = AccountingDocument::forPeriod($year, $month)
+            ->where('email_status', AccountingDocument::EMAIL_DISCARDED)
+            ->where('read_error', AccountingEmailCapture::UNREADABLE)
+            ->count();
+        if ($count === 0) {
+            return [];
+        }
+
+        return [[
+            'kind' => 'email_unreadable',
+            'message' => ($count === 1 ? '1 anexo de email não pôde ser lido' : "{$count} anexos de email não puderam ser lidos")
+                .' e não foi guardado. Se esperava uma fatura por email, peça-a outra vez ou carregue-a aqui.',
+            'document_ids' => [],
+        ]];
     }
 
     private function assertPeriod(int $year, int $month): void

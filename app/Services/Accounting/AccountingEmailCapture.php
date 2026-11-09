@@ -12,35 +12,50 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 /**
- * LF-1657 — faturas a partir das caixas de email ligadas por quem tem a
- * «Contabilidade» (AccountingAccess: flag ACCOUNTING_PACK_ENABLED + CEO/DF).
+ * LF-1657 — faturas a partir das caixas de email que a Diretora Financeira liga.
  *
  * Exceção estreita à regra do André de 07/10 (a plataforma não é uma cópia da
  * caixa): dos emails RECEBIDOS sem processo, que continuam só como linha de
  * índice, guardam-se os anexos que são fatura, recibo ou despesa — mais nada
  * (nem o texto do email).
  *
+ * De quem: só das caixas de quem tem o cargo da Diretora Financeira
+ * (CAPTURE_ROLE, «as caixas que ela liga»), com a flag do pacote e a IA
+ * configurada — UMA regra, enabledFor(). A caixa do CEO (que também entra na
+ * Contabilidade) nunca é captada: as faturas dele podem ser pessoais e
+ * ficavam à vista de outra pessoa. Alargar é uma decisão do André.
+ *
  *  1. Filtro barato, na leitura da caixa (MailboxPoller): só PDF/JPEG/PNG pelos
  *     BYTES (AttachmentStore::inspect, as regras do upload), não vazios, as
  *     imagens pequenas (logótipos, assinaturas) ficam de fora, e no máximo
  *     MAX_PER_MESSAGE por email.
  *  2. O que passa é guardado CIFRADO (AccountingDocumentStore) como `classifying`
- *     — invisível no pacote — e vai para a MESMA fila de leitura do LF-1656
+ *     — invisível: nem na lista, nem para descarregar, nem o nome, o remetente
+ *     ou o assunto — e vai para a MESMA fila de leitura do LF-1656
  *     (accounting:dispatch-reads → ReadAccountingDocument → AccountingExtraction):
  *     texto (camada de texto ou OCR local) → IA. O ficheiro nunca vai à IA.
  *  3. settle(), quando a leitura acaba: fatura/recibo/despesa (CAPTURE_TYPES) →
- *     «por confirmar» no mês da data do documento; outra coisa, ou um ficheiro
- *     sem texto legível → o ficheiro sai do disco e fica só a marca.
- *     Uma falha do SERVIÇO (IA em baixo depois de todas as tentativas, leitura
- *     interrompida) não é «não é fatura»: fica «por confirmar» com o motivo,
- *     para ela decidir — nunca se perde uma fatura em silêncio.
+ *     «por confirmar» no mês da data do documento. Qualquer outra coisa sai do
+ *     disco e fica só a marca. Uma falha do SERVIÇO (IA em baixo, leitura
+ *     interrompida, OCR que rebenta) não mostra nada: o anexo continua
+ *     escondido e volta à fila até accounting.max_attempts tentativas; depois
+ *     sai também (ela vê só a contagem, «N anexos de email não puderam ser
+ *     lidos», sem nomes).
+ *  4. purgeHidden(): um anexo escondido há mais de HIDDEN_MAX_DAYS dias, ou com
+ *     a flag desligada / a IA por configurar, sai — bytes nunca ficam à espera
+ *     de uma leitura que não vem.
  *
- * Idempotente: a chave email_capture_key (dona | Message-ID | sha256 do anexo)
- * é única, e um ficheiro com os mesmos bytes de um documento que já está no
- * pacote não é captado outra vez (a verificação «ficheiros iguais» do pacote).
+ * Idempotente: a chave única email_capture_key (Message-ID | sha256 do anexo),
+ * gravada com createOrFirst — a mesma mensagem em duas caixas dela ou em duas
+ * leituras ao mesmo tempo dá UM documento, e a marca de um rejeitado guarda a
+ * chave (não volta a ser proposto). Um ficheiro com os mesmos bytes de um
+ * documento que já está no pacote não é captado outra vez.
  */
 class AccountingEmailCapture
 {
+    /** O cargo cujas caixas são captadas (decisão sobre o card: «as caixas que ela liga»). */
+    public const CAPTURE_ROLE = 'FinancialDirector';
+
     /** Os tipos (AccountingDocument::TYPES) que contam como fatura, recibo ou despesa. */
     public const CAPTURE_TYPES = ['fatura', 'fatura-recibo', 'recibo', 'nota-credito', 'guia-imposto', 'aviso-cobranca'];
 
@@ -50,15 +65,30 @@ class AccountingEmailCapture
     /** Abaixo disto uma imagem é decoração (logótipo, assinatura), não uma fatura fotografada. */
     public const MIN_IMAGE_BYTES = 20 * 1024;
 
+    /** Um anexo escondido (por classificar) nunca fica mais do que isto. */
+    public const HIDDEN_MAX_DAYS = 14;
+
+    /** Espera antes de uma nova tentativa depois de uma falha do serviço. */
+    public const RETRY_MINUTES = 15;
+
     /** Leituras que falharam por causa do ficheiro: não é um documento que se leia. */
-    private const DOCUMENT_FAILURES = ['empty', 'no_pages', 'no_text', 'ai_invalid', 'missing_file'];
+    public const DOCUMENT_FAILURES = ['empty', 'no_pages', 'no_text', 'ai_invalid', 'missing_file'];
+
+    /** Marca de um anexo descartado depois de todas as tentativas falharem (contagem no mês). */
+    public const UNREADABLE = 'email_unreadable';
 
     public function __construct(private readonly AccountingDocumentStore $store) {}
 
-    /** A caixa desta pessoa entra na captação? (com a flag desligada, nunca). */
+    /**
+     * A caixa desta pessoa entra na captação? Só a da Diretora Financeira, com
+     * a flag ligada e a IA configurada (sem IA nada se classificava e os
+     * ficheiros ficavam à espera).
+     */
     public static function enabledFor(?User $owner): bool
     {
-        return AccountingAccess::allows($owner);
+        return AccountingAccess::allows($owner)
+            && $owner->hasRole(self::CAPTURE_ROLE)
+            && AccountingDocumentReader::configured();
     }
 
     /**
@@ -90,8 +120,16 @@ class AccountingEmailCapture
         return $out;
     }
 
+    /** A chave única de um anexo de um email (sem a dona: o mesmo email em duas caixas é um documento). */
+    public static function captureKey(string $messageHash, string $sha256): string
+    {
+        return sha1($messageHash.'|'.$sha256);
+    }
+
     /**
-     * Guarda os candidatos de um email recebido, `classifying`.
+     * Guarda os candidatos de um email recebido, `classifying`. Uma falha de
+     * base de dados ou de disco sobe: o chamador não grava a linha de índice e
+     * a próxima leitura tenta outra vez.
      *
      * @return int quantos documentos novos
      */
@@ -107,18 +145,14 @@ class AccountingEmailCapture
             $sha = hash('sha256', $candidate['content']);
             // Já no pacote, ou a caminho dele (o mesmo ficheiro carregado por
             // ela, ou noutro email). As marcas de rejeitados/descartados não
-            // têm sha256: um ficheiro rejeitado que volte a chegar volta a ser
-            // proposto.
+            // têm sha256: um ficheiro rejeitado que chegue noutro email volta
+            // a ser proposto (o MESMO email não: a chave fica na marca).
             if (AccountingDocument::where('sha256', $sha)->whereNull('excluded_at')->exists()) {
-                continue;
-            }
-            $key = sha1($owner->id.'|'.$messageHash.'|'.$sha);
-            if (AccountingDocument::where('email_capture_key', $key)->exists()) {
                 continue;
             }
 
             [, $created] = $this->store->storeEmailAttachment($candidate['content'], $candidate['mime'], [
-                'email_capture_key' => $key,
+                'email_capture_key' => self::captureKey($messageHash, $sha),
                 'email_status' => AccountingDocument::EMAIL_CLASSIFYING,
                 'email_owner_id' => $owner->id,
                 'email_from' => $parsed->fromEmail !== null ? mb_substr($parsed->fromEmail, 0, 255) : null,
@@ -151,22 +185,65 @@ class AccountingEmailCapture
         }
 
         if ($doc->read_status === AccountingDocument::READ_DONE) {
-            $keep = in_array($doc->doc_type, self::CAPTURE_TYPES, true);
-        } elseif ($doc->read_status === AccountingDocument::READ_FAILED) {
-            $keep = ! in_array($doc->read_error, self::DOCUMENT_FAILURES, true);
-        } else {
+            if (in_array($doc->doc_type, self::CAPTURE_TYPES, true)) {
+                AccountingDocument::whereKey($doc->id)->where('email_status', AccountingDocument::EMAIL_CLASSIFYING)
+                    ->update(['email_status' => AccountingDocument::EMAIL_PENDING, 'updated_at' => now()]);
+
+                return;
+            }
+            $this->discard($doc, null);
+
+            return;
+        }
+        if ($doc->read_status !== AccountingDocument::READ_FAILED) {
             return; // ainda na fila ou a ler
         }
 
-        if ($keep) {
-            AccountingDocument::whereKey($doc->id)->where('email_status', AccountingDocument::EMAIL_CLASSIFYING)
-                ->update(['email_status' => AccountingDocument::EMAIL_PENDING, 'updated_at' => now()]);
+        if (in_array($doc->read_error, self::DOCUMENT_FAILURES, true)) {
+            $this->discard($doc, null);
 
             return;
         }
 
-        Log::info('Contabilidade: anexo de email não é fatura/recibo/despesa — ficheiro descartado', ['accounting_document_id' => $doc->id, 'code' => $doc->read_error ?? $doc->doc_type ?? 'none']);
-        $this->forget($doc, AccountingDocument::EMAIL_DISCARDED, null);
+        // Falha do serviço: continua escondido e volta à fila, até ao limite.
+        $attempts = (int) $doc->read_attempts + 1;
+        if ($attempts < (int) config('accounting.max_attempts', 4)) {
+            AccountingDocument::whereKey($doc->id)->where('email_status', AccountingDocument::EMAIL_CLASSIFYING)->update([
+                'read_status' => AccountingDocument::READ_PENDING,
+                'read_error' => null,
+                'queued_at' => null,
+                'read_not_before' => now()->addMinutes(self::RETRY_MINUTES),
+                'read_attempts' => $attempts,
+                'updated_at' => now(),
+            ]);
+
+            return;
+        }
+
+        $this->discard($doc, self::UNREADABLE);
+    }
+
+    /**
+     * Os anexos escondidos que não podem ficar: há mais de HIDDEN_MAX_DAYS
+     * dias por classificar, ou todos quando a flag está desligada ou a IA não
+     * está configurada (nenhuma leitura os vai classificar).
+     *
+     * @return int quantos saíram
+     */
+    public function purgeHidden(bool $all): int
+    {
+        $docs = AccountingDocument::where('email_status', AccountingDocument::EMAIL_CLASSIFYING)
+            ->when(! $all, fn ($q) => $q->where('created_at', '<', now()->subDays(self::HIDDEN_MAX_DAYS)))
+            // Um que está a ser lido agora acaba primeiro (o settle decide).
+            ->where('read_status', '<>', AccountingDocument::READ_PROCESSING)
+            ->limit(500)
+            ->get();
+        $purged = 0;
+        foreach ($docs as $doc) {
+            $purged += $this->discard($doc, self::UNREADABLE) ? 1 : 0;
+        }
+
+        return $purged;
     }
 
     /** Confirmado por ela: entra no pacote (totais, verificações, exportação). */
@@ -179,16 +256,25 @@ class AccountingEmailCapture
     /** Rejeitado por ela: o ficheiro sai do disco, fica a marca. */
     public function reject(AccountingDocument $doc, int $userId): bool
     {
-        return $this->forget($doc, AccountingDocument::EMAIL_REJECTED, $userId);
+        return $this->forget($doc, AccountingDocument::EMAIL_REJECTED, $userId, null);
+    }
+
+    private function discard(AccountingDocument $doc, ?string $code): bool
+    {
+        Log::info('Contabilidade: anexo de email descartado', ['accounting_document_id' => $doc->id, 'code' => $code ?? $doc->read_error ?? $doc->doc_type ?? 'none']);
+
+        return $this->forget($doc, AccountingDocument::EMAIL_DISCARDED, null, $code);
     }
 
     /**
      * Ficheiro fora do disco e a linha reduzida à marca: o estado, a chave de
-     * captação e as datas. Nada do email nem do documento (nome, remetente,
+     * captação, o mês e as datas (e, num descartado por falha, o código, para
+     * a contagem do mês). Nada do email nem do documento (nome, remetente,
      * assunto, campos lidos) fica. Se o ficheiro não sair, a linha fica como
-     * estava (e o erro em log).
+     * estava (e o erro em log). A escrita é por query, não pelo modelo: o
+     * AccountingDocument recusa escritas Eloquent numa marca (ver booted()).
      */
-    private function forget(AccountingDocument $doc, string $status, ?int $userId): bool
+    private function forget(AccountingDocument $doc, string $status, ?int $userId, ?string $code): bool
     {
         if (! $this->store->discardFile($doc)) {
             return false;
@@ -215,7 +301,7 @@ class AccountingEmailCapture
             'confidence' => null,
             'reviewed_fields' => null,
             'read_status' => AccountingDocument::READ_DONE,
-            'read_error' => null,
+            'read_error' => $code,
             'queued_at' => null,
             'read_not_before' => null,
             'updated_at' => now(),

@@ -485,9 +485,10 @@ Schedule::command('queue:work mida_tickets --queue=mida-tickets --stop-when-empt
 // ritmo (quota do Azure partilhada) e arruma os parados; o worker, como o dos
 // tickets, drena a cada minuto e sai — um documento pode levar até 280 s (OCR
 // + modelo), daí o background e o bloqueio de 10 min. Só com ACCOUNTING_PACK_ENABLED.
+// LF-1657: o dispatch-reads corre sempre — com a flag desligada só descarta os
+// anexos do email ainda escondidos (bytes que nenhuma leitura vai classificar).
 Schedule::command('accounting:dispatch-reads')
     ->everyMinute()
-    ->when(fn () => \App\Support\Features::accounting())
     ->onOneServer()
     ->withoutOverlapping(5);
 Schedule::command('queue:work accounting --queue=accounting --stop-when-empty --max-time=50 --sleep=1 --tries=1 --timeout=290')

@@ -43,6 +43,9 @@ class AccountingEmailCaptureTest extends TestCase
     /** Os pedidos que a IA falsa recebeu. */
     private array $aiRequests = [];
 
+    /** Corre enquanto a IA falsa «pensa» (a corrida rejeitar-durante-a-leitura). */
+    private ?\Closure $duringAi = null;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -94,6 +97,9 @@ class AccountingEmailCaptureTest extends TestCase
     public function fakeChat(array $messages): array
     {
         $this->aiRequests[] = $messages;
+        if ($this->duringAi !== null) {
+            ($this->duringAi)();
+        }
 
         return ['content' => json_encode($this->aiAnswer), 'tool_calls' => [], 'finish_reason' => 'stop',
             'prompt_tokens' => 1, 'completion_tokens' => 1, 'total_tokens' => 2];
@@ -230,23 +236,46 @@ class AccountingEmailCaptureTest extends TestCase
         $this->actingAs($df)->post(route('accounting.confirm', $doc->id))->assertNotFound();
     }
 
-    public function test_after_reading_a_service_failure_stays_for_her_but_an_unreadable_file_is_discarded(): void
+    public function test_a_service_failure_never_shows_the_attachment_it_is_retried_hidden_then_dropped_with_a_count_only(): void
     {
+        config(['accounting.max_attempts' => 2]);
         $df = $this->financialDirector();
         $this->connectMailbox($df);
         $this->imap->deliver($df->email, $this->invoiceEmail(AccountingPackTest::pdf('A'), ['message_id' => 'a@fornecedor.test']));
         $this->imap->deliver($df->email, $this->invoiceEmail(AccountingPackTest::pdf('B'), ['message_id' => 'b@fornecedor.test']));
         $this->poll();
         [$serviceDown, $noText] = AccountingDocument::orderBy('id')->get()->all();
+        $path = $serviceDown->path;
 
-        // Como o accounting:dispatch-reads os deixa: um sem IA depois de todas
-        // as tentativas, outro sem texto legível.
-        $serviceDown->update(['read_status' => AccountingDocument::READ_FAILED, 'read_error' => 'ai_unavailable']);
+        // Como uma leitura os deixa: um com o serviço em baixo (worker morto a
+        // meio), outro sem texto legível.
+        $serviceDown->update(['read_status' => AccountingDocument::READ_FAILED, 'read_error' => 'interrupted']);
         $noText->update(['read_status' => AccountingDocument::READ_FAILED, 'read_error' => 'no_text']);
         $this->artisan('accounting:dispatch-reads')->assertSuccessful();
 
-        $this->assertSame(AccountingDocument::EMAIL_PENDING, $serviceDown->fresh()->email_status);
+        // O do serviço continua escondido e volta à fila (mais tarde).
+        $serviceDown->refresh();
+        $this->assertSame(AccountingDocument::EMAIL_CLASSIFYING, $serviceDown->email_status);
+        $this->assertSame(AccountingDocument::READ_PENDING, $serviceDown->read_status);
+        $this->assertTrue($serviceDown->read_not_before->isFuture());
+        Storage::disk('private')->assertExists($path);
         $this->assertSame(AccountingDocument::EMAIL_DISCARDED, $noText->fresh()->email_status);
+        $this->actingAs($df)->get(route('accounting.month', [2026, 10]))
+            ->assertInertia(fn ($page) => $page->where('documents', []));
+        $this->actingAs($df)->get(route('accounting.file', $serviceDown->id))->assertNotFound();
+
+        // Falha outra vez, na última tentativa: sai, e ela vê só a contagem.
+        $serviceDown->update(['read_status' => AccountingDocument::READ_FAILED, 'read_error' => 'ai_unavailable']);
+        $this->artisan('accounting:dispatch-reads')->assertSuccessful();
+        $serviceDown->refresh();
+        $this->assertSame(AccountingDocument::EMAIL_DISCARDED, $serviceDown->email_status);
+        Storage::disk('private')->assertMissing($path);
+        $this->actingAs($df)->get(route('accounting.month', [2026, 10]))
+            ->assertInertia(fn ($page) => $page
+                ->where('documents', [])
+                ->where('checks', fn ($checks) => collect($checks)->contains(fn ($c) => $c['kind'] === 'email_unreadable'
+                    && str_starts_with($c['message'], '1 anexo de email não pôde ser lido')
+                    && ! str_contains($c['message'], 'fatura.pdf') && ! str_contains($c['message'], 'fornecedor'))));
     }
 
     public function test_re_reading_the_mailbox_never_duplicates_and_the_same_file_in_another_email_is_not_captured_again(): void
@@ -285,6 +314,33 @@ class AccountingEmailCaptureTest extends TestCase
 
         $this->assertSame(1, ProcessEmail::whereNull('proposal_id')->count());
         $this->assertSame([], $this->imap->rawFetches, 'Sem processo e com a flag desligada, o corpo nunca sai do servidor.');
+        $this->assertSame(0, AccountingDocument::count());
+    }
+
+    public function test_the_ceo_mailbox_is_never_captured_even_with_accounting_access(): void
+    {
+        $ceo = $this->staff('CEO', 'ceo.teste@lfimovida.pt');
+        $this->assertTrue(\App\Support\AccountingAccess::allows($ceo));
+        $this->connectMailbox($ceo);
+        $this->imap->deliver($ceo->email, $this->invoiceEmail(AccountingPackTest::pdf('Fatura consulta'), ['to' => $ceo->email]));
+
+        $this->poll();
+
+        $this->assertSame(1, ProcessEmail::where('user_id', $ceo->id)->whereNull('proposal_id')->whereNull('body_text')->count());
+        $this->assertSame([], $this->imap->rawFetches, 'Como na main: o corpo de um email sem processo nunca sai do servidor.');
+        $this->assertSame(0, AccountingDocument::count());
+    }
+
+    public function test_sent_mail_is_never_captured(): void
+    {
+        $df = $this->financialDirector();
+        $this->connectMailbox($df);
+        $this->imap->deliver($df->email, $this->invoiceEmail(AccountingPackTest::pdf('Enviada'), ['from' => 'df.teste@lfimovida.pt', 'to' => 'cliente@fornecedor.test']), 'Sent');
+
+        $this->poll();
+
+        $this->assertSame(1, ProcessEmail::where('direction', ProcessEmail::DIRECTION_OUT)->count());
+        $this->assertSame([], $this->imap->rawFetches);
         $this->assertSame(0, AccountingDocument::count());
     }
 
@@ -358,5 +414,210 @@ class AccountingEmailCaptureTest extends TestCase
         ]);
 
         $this->assertSame(['fatura.pdf', 'foto-fatura.jpg'], array_column($candidates, 'name'));
+    }
+
+    public function test_unconfirmed_and_hidden_email_documents_never_reach_the_zip_or_the_excel(): void
+    {
+        $df = $this->financialDirector();
+        $this->connectMailbox($df);
+        $this->imap->deliver($df->email, $this->invoiceEmail(AccountingPackTest::pdf('Pendente'), ['message_id' => 'p@fornecedor.test']));
+        $this->imap->deliver($df->email, $this->invoiceEmail(AccountingPackTest::pdf('Escondido'), ['message_id' => 'e@fornecedor.test']));
+        $this->imap->deliver($df->email, $this->invoiceEmail(AccountingPackTest::pdf('Confirmado'), ['message_id' => 'c@fornecedor.test']));
+        $this->poll();
+        [$pending, $hidden, $confirmed] = AccountingDocument::orderBy('id')->get()->all();
+        foreach ([$pending, $confirmed] as $doc) {
+            $this->app->call([new ReadAccountingDocument((int) $doc->id), 'handle']);
+        }
+        $hidden->update(['period_year' => 2026, 'period_month' => 9]);
+        $this->actingAs($df)->post(route('accounting.confirm', $confirmed->id))->assertRedirect();
+        $this->assertSame(AccountingDocument::EMAIL_PENDING, $pending->fresh()->email_status);
+        $this->assertSame(AccountingDocument::EMAIL_CLASSIFYING, $hidden->fresh()->email_status);
+
+        $export = $this->app->make(\App\Services\Accounting\AccountingExport::class);
+        $this->assertSame([(int) $confirmed->id], $export->documents(2026, 9)->pluck('id')->map(fn ($id) => (int) $id)->all());
+
+        $response = $this->actingAs($df)->get(route('accounting.export.zip', [2026, 9]))->assertOk();
+        $zip = new \ZipArchive;
+        $this->assertTrue($zip->open($response->baseResponse->getFile()->getPathname()));
+        $documents = [];
+        for ($i = 0; $i < $zip->numFiles; $i++) {
+            if (str_starts_with($zip->getNameIndex($i), 'documentos/')) {
+                $documents[] = $zip->getFromIndex($i);
+            }
+        }
+        $zip->close();
+        $this->assertSame([AccountingPackTest::pdf('Confirmado')], $documents);
+
+        $xlsx = $this->actingAs($df)->get(route('accounting.export.xlsx', [2026, 9]))->assertOk();
+        $rows = \PhpOffice\PhpSpreadsheet\IOFactory::load($xlsx->baseResponse->getFile()->getPathname())->getActiveSheet()->toArray();
+        $this->assertSame(1, substr_count(json_encode($rows, JSON_UNESCAPED_UNICODE), 'Fornecedor Sintético'), 'Só o confirmado entra no Excel.');
+    }
+
+    public function test_a_rejected_email_is_never_proposed_again_when_the_mailbox_is_re_read(): void
+    {
+        $df = $this->financialDirector();
+        $this->connectMailbox($df);
+        $this->imap->deliver($df->email, $this->invoiceEmail(AccountingPackTest::pdf('Rejeitada')));
+        $this->poll();
+        $this->readQueued();
+        $doc = AccountingDocument::sole();
+        $this->actingAs($df)->post(route('accounting.reject', $doc->id))->assertRedirect();
+
+        // A linha de índice foi limpa e os UIDs mudaram: a mensagem é relida.
+        ProcessEmail::query()->delete();
+        $this->imap->resetUidValidity($df->email, 'INBOX', 4242);
+        $this->poll();
+
+        $this->assertSame(1, ProcessEmail::count());
+        $this->assertSame(1, AccountingDocument::count(), 'A marca do rejeitado guarda a chave do email.');
+        $this->assertSame(AccountingDocument::EMAIL_REJECTED, $doc->fresh()->email_status);
+    }
+
+    public function test_the_same_email_in_two_of_her_mailboxes_gives_one_document(): void
+    {
+        $df = $this->financialDirector();
+        $df2 = $this->staff('FinancialDirector', 'df.segunda@lfimovida.pt');
+        $this->connectMailbox($df);
+        $this->connectMailbox($df2);
+        $raw = $this->invoiceEmail(AccountingPackTest::pdf('Partilhada'));
+        $this->imap->deliver($df->email, $raw);
+        $this->imap->deliver($df2->email, $raw);
+
+        $this->poll();
+
+        $this->assertSame(2, ProcessEmail::count());
+        $this->assertSame(1, AccountingDocument::count());
+    }
+
+    public function test_a_store_failure_writes_no_index_row_and_the_next_poll_captures_it(): void
+    {
+        $df = $this->financialDirector();
+        $this->connectMailbox($df);
+        $this->imap->deliver($df->email, $this->invoiceEmail(AccountingPackTest::pdf('Disco cheio')));
+        $this->app->instance(AccountingEmailCapture::class, new class($this->app->make(\App\Services\Accounting\AccountingDocumentStore::class)) extends AccountingEmailCapture
+        {
+            public int $failures = 1;
+
+            public function capture(User $owner, \App\Services\ProcessEmail\ParsedEmail $parsed, string $messageHash): int
+            {
+                if ($this->failures-- > 0) {
+                    throw new \RuntimeException('disco cheio (simulado)');
+                }
+
+                return parent::capture($owner, $parsed, $messageHash);
+            }
+        });
+
+        $this->poll();
+        $this->assertSame(0, ProcessEmail::count(), 'Sem linha de índice: a releitura não pode saltar o email.');
+        $this->assertSame(0, AccountingDocument::count());
+
+        $this->poll();
+        $this->assertSame(1, ProcessEmail::count());
+        $this->assertSame(1, AccountingDocument::count());
+    }
+
+    public function test_a_message_that_keeps_failing_ends_up_index_only_and_does_not_block_the_mailbox(): void
+    {
+        $df = $this->financialDirector();
+        $this->connectMailbox($df);
+        $this->imap->deliver($df->email, $this->invoiceEmail(AccountingPackTest::pdf('Veneno')));
+        $this->app->instance(AccountingEmailCapture::class, new class($this->app->make(\App\Services\Accounting\AccountingDocumentStore::class)) extends AccountingEmailCapture
+        {
+            public function capture(User $owner, \App\Services\ProcessEmail\ParsedEmail $parsed, string $messageHash): int
+            {
+                throw new \RuntimeException('sempre (simulado)');
+            }
+        });
+
+        for ($i = 0; $i < MailboxPoller::MAX_BODY_ATTEMPTS + 1; $i++) {
+            $this->poll();
+        }
+
+        $this->assertSame(1, ProcessEmail::count());
+        $this->assertSame(0, AccountingDocument::count());
+        $this->assertCount(MailboxPoller::MAX_BODY_ATTEMPTS, $this->imap->rawFetches);
+    }
+
+    public function test_rejecting_while_the_ai_reads_drops_the_result_and_never_restores_the_file_hash_or_fields(): void
+    {
+        $df = $this->financialDirector();
+        $this->connectMailbox($df);
+        $this->imap->deliver($df->email, $this->invoiceEmail(AccountingPackTest::pdf('Corrida')));
+        $this->poll();
+        $this->readQueued();
+        $doc = AccountingDocument::sole();
+        $this->assertTrue($doc->awaitsConfirmation());
+
+        // «Ler outra vez», e ela rejeita entre a leitura do ficheiro e a resposta da IA.
+        $this->actingAs($df)->post(route('accounting.retry', $doc->id))->assertRedirect();
+        $this->duringAi = function () use ($doc, $df) {
+            $this->duringAi = null;
+            $this->app->make(AccountingEmailCapture::class)->reject($doc, (int) $df->id);
+        };
+        $this->readQueued();
+
+        $doc->refresh();
+        $this->assertSame(AccountingDocument::EMAIL_REJECTED, $doc->email_status);
+        foreach (['sha256', 'path', 'entity_name', 'entity_nif', 'doc_number', 'doc_type', 'total', 'confidence', 'original_name'] as $field) {
+            $this->assertNull($doc->{$field}, $field);
+        }
+        $this->assertSame([], Storage::disk('private')->allFiles('accounting'));
+    }
+
+    public function test_hidden_captures_are_purged_after_the_bound_or_at_once_with_the_flag_off_or_without_ai(): void
+    {
+        $df = $this->financialDirector();
+        $this->connectMailbox($df);
+        $this->imap->deliver($df->email, $this->invoiceEmail(AccountingPackTest::pdf('Velha'), ['message_id' => 'v@fornecedor.test']));
+        $this->poll();
+        $old = AccountingDocument::sole();
+        $oldPath = $old->path;
+
+        // Dentro do prazo fica (a IA em pausa: nada é despachado).
+        Cache::put(AccountingExtraction::PAUSE_KEY, now()->addMonth()->getTimestamp(), 86400 * 40);
+        $this->artisan('accounting:dispatch-reads')->assertSuccessful();
+        $this->assertSame(AccountingDocument::EMAIL_CLASSIFYING, $old->fresh()->email_status);
+
+        $this->travel(AccountingEmailCapture::HIDDEN_MAX_DAYS + 1)->days();
+        $this->artisan('accounting:dispatch-reads')->assertSuccessful();
+        $this->assertSame(AccountingDocument::EMAIL_DISCARDED, $old->fresh()->email_status);
+        Storage::disk('private')->assertMissing($oldPath);
+
+        // Flag desligada: sai já.
+        $this->imap->deliver($df->email, $this->invoiceEmail(AccountingPackTest::pdf('Flag'), ['message_id' => 'f@fornecedor.test', 'date' => now()->format(DATE_RFC2822)]));
+        $this->poll();
+        $flag = AccountingDocument::where('email_status', AccountingDocument::EMAIL_CLASSIFYING)->sole();
+        config(['features.accounting' => false]);
+        $this->artisan('accounting:dispatch-reads')->assertSuccessful();
+        $this->assertSame(AccountingDocument::EMAIL_DISCARDED, $flag->fresh()->email_status);
+
+        // IA por configurar: sai já.
+        config(['features.accounting' => true]);
+        $this->imap->deliver($df->email, $this->invoiceEmail(AccountingPackTest::pdf('Sem IA'), ['message_id' => 's@fornecedor.test', 'date' => now()->format(DATE_RFC2822)]));
+        $this->poll();
+        $noAi = AccountingDocument::where('email_status', AccountingDocument::EMAIL_CLASSIFYING)->sole();
+        config(['services.mida.azure.api_key' => null]);
+        $this->artisan('accounting:dispatch-reads')->assertSuccessful();
+        $this->assertSame(AccountingDocument::EMAIL_DISCARDED, $noAi->fresh()->email_status);
+        $this->assertSame([], Storage::disk('private')->allFiles('accounting'));
+    }
+
+    public function test_her_uploads_are_read_before_email_captures(): void
+    {
+        \Illuminate\Support\Facades\Queue::fake();
+        config(['accounting.reads_per_minute' => 1]);
+        $df = $this->financialDirector();
+        $this->connectMailbox($df);
+        $this->imap->deliver($df->email, $this->invoiceEmail(AccountingPackTest::pdf('Do email')));
+        $this->poll();
+        $email = AccountingDocument::sole();
+        $upload = AccountingDocument::create(['period_year' => 2026, 'period_month' => 10, 'source' => AccountingDocument::SOURCE_UPLOAD,
+            'original_name' => 'carregada.pdf', 'size' => 0, 'read_status' => AccountingDocument::READ_PENDING]);
+
+        $this->artisan('accounting:dispatch-reads')->assertSuccessful();
+
+        $this->assertNotNull($upload->fresh()->queued_at);
+        $this->assertNull($email->fresh()->queued_at);
     }
 }
