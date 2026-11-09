@@ -161,11 +161,28 @@ class AccountingPackTest extends TestCase
 
     private function doc(array $attributes = []): AccountingDocument
     {
+        if (! array_key_exists('path', $attributes) && ($attributes['source'] ?? AccountingDocument::SOURCE_UPLOAD) === AccountingDocument::SOURCE_UPLOAD) {
+            Storage::disk('private')->put('accounting/default.pdf', Crypt::encrypt(self::pdf()));
+            $attributes['path'] = 'accounting/default.pdf';
+        }
+
         return AccountingDocument::create($attributes + [
             'period_year' => 2026, 'period_month' => 9, 'source' => AccountingDocument::SOURCE_UPLOAD,
             'original_name' => 'doc.pdf', 'mime' => 'application/pdf', 'size' => 100,
             'read_status' => AccountingDocument::READ_DONE, 'confidence' => 0.95,
         ]);
+    }
+
+    /** As props da página do mês (setembro de 2026). */
+    private function monthProps(User $user): array
+    {
+        $props = [];
+        $this->actingAs($user)->get(route('accounting.month', [2026, 9]))->assertOk()
+            ->assertInertia(function ($page) use (&$props) {
+                $props = $page->toArray()['props'];
+            });
+
+        return $props;
     }
 
     private function run_(AccountingDocument $doc): string
@@ -241,6 +258,10 @@ class AccountingPackTest extends TestCase
         $this->assertSame('empty', $empty->read_error);
         $this->assertSame('image/png', AccountingDocument::where('original_name', 'talao.png')->value('mime'));
 
+        // Carregar só os põe «na fila»; quem os despacha é o dispatch-reads.
+        Queue::assertNothingPushed();
+        $this->assertSame(2, AccountingDocument::where('read_status', AccountingDocument::READ_PENDING)->count());
+        $this->artisan('accounting:dispatch-reads')->assertSuccessful();
         // Só os dois com bytes vão para a leitura.
         Queue::assertPushed(ReadAccountingDocument::class, 2);
         Queue::assertPushedOn(ReadAccountingDocument::CONNECTION, ReadAccountingDocument::class);
@@ -316,13 +337,14 @@ class AccountingPackTest extends TestCase
 
     // ---- recibos dos agentes ----
 
-    private function receipt(string $uploadedAt, string $bytes = 'RECIBO'): CommissionReceipt
+    private function receipt(string $uploadedAt, string $bytes = 'RECIBO', float $net = 0, ?string $nif = null): CommissionReceipt
     {
         $status = CommissionStatus::firstWhere('slug', 'pending-payment') ?? CommissionStatus::forceCreate(['name' => 'Pendente', 'slug' => 'pending-payment']);
         $agent = User::factory()->create(['name' => 'Agente Sintético']);
+        $agent->forceFill(['taxpayer_number' => $nif])->save();
         $commission = Commission::create([
             'year' => 2026, 'month' => 8, 'user_id' => $agent->id, 'commission_status_id' => $status->id,
-            'total_api' => 0, 'gross_commission' => 0, 'retention_fund' => 0, 'net_amount' => 0,
+            'total_api' => 0, 'gross_commission' => 0, 'retention_fund' => 0, 'net_amount' => $net,
             'commission_refund_total' => 0, 'total_charged' => 0, 'cancellation_debt_created' => 0, 'cancellation_debt_deducted' => 0,
         ]);
         $path = "commissions/{$commission->id}/receipts/receipt_x.pdf";
@@ -354,7 +376,9 @@ class AccountingPackTest extends TestCase
         $this->assertSame($september->document_id, $ref->document_id);
         $this->assertNull($ref->path);
         $this->assertCount($filesBefore, Storage::disk('private')->allFiles(), 'o recibo não é copiado');
-        Queue::assertPushed(ReadAccountingDocument::class, 1);
+        // Um recibo não vai à fila da IA: os campos vêm da plataforma.
+        Queue::assertNothingPushed();
+        $this->assertSame(AccountingDocument::READ_DONE, $ref->read_status);
 
         // O ficheiro serve-se a partir do documento do agente.
         $this->assertSame(self::pdf('Recibo verde sintético'), $this->actingAs($df)->get(route('accounting.file', $ref->id))->getContent());
@@ -371,6 +395,119 @@ class AccountingPackTest extends TestCase
 
         // Outubro recebe o seu.
         $this->actingAs($df)->get(route('accounting.month', [2026, 10]))->assertInertia(fn ($page) => $page->has('documents', 1));
+    }
+
+    public function test_a_receipt_is_filled_from_the_platform_without_asking_the_ai(): void
+    {
+        $df = $this->user('FinancialDirector');
+        $receipt = $this->receipt('2026-09-15 10:00:00', self::pdf('Recibo verde sintético'), 1234.5, 'PT 123 456 789');
+
+        $this->actingAs($df)->get(route('accounting.month', [2026, 9]))->assertOk();
+
+        $ref = AccountingDocument::firstOrFail();
+        $this->assertSame(['fatura-recibo', 'despesa', 'Agente Sintético', '123456789', '2026-09-15', '1234.50', 'platform', AccountingDocument::READ_DONE],
+            [$ref->doc_type, $ref->direction, $ref->entity_name, $ref->entity_nif, $ref->doc_date->format('Y-m-d'), $ref->total, $ref->text_source, $ref->read_status]);
+        $this->assertSame(hash('sha256', self::pdf('Recibo verde sintético')), $ref->sha256);
+        $this->assertSame('application/pdf', $ref->mime);
+        $this->assertCount(0, $this->aiRequests);
+
+        // O que ela corrigiu fica quando o recibo é preenchido outra vez.
+        $this->actingAs($df)->patch(route('accounting.update', $ref->id), ['total' => '1000.00']);
+        $this->actingAs($df)->post(route('accounting.retry', $ref->id))->assertSessionHas('success');
+        $this->assertSame('1000.00', $ref->fresh()->total);
+        $this->assertSame('Agente Sintético', $ref->fresh()->entity_name);
+        $this->assertCount(0, $this->aiRequests);
+    }
+
+    public function test_a_receipt_the_agent_withdrew_leaves_the_pack_and_its_totals(): void
+    {
+        $df = $this->user('FinancialDirector');
+        $receipt = $this->receipt('2026-09-15 10:00:00', self::pdf('Recibo'), 300);
+        $this->doc(['entity_name' => 'Fornecedor', 'direction' => 'despesa', 'total' => '50.00']);
+
+        $this->assertEquals(['out' => 350, 'in' => 0, 'profit' => -350], $this->monthProps($df)['totals']);
+        $ref = AccountingDocument::whereNotNull('commission_receipt_id')->firstOrFail();
+
+        // O agente apaga o recibo.
+        $receipt->delete();
+
+        $props = $this->monthProps($df);
+        $this->assertEquals(['out' => 50, 'in' => 0, 'profit' => -50], $props['totals']);
+        $shown = collect($props['documents'])->firstWhere('id', $ref->id);
+        $this->assertTrue($shown['withdrawn']);
+        $this->assertTrue($shown['excluded']);
+        $this->assertSame('receipt_withdrawn', $ref->fresh()->read_error);
+        $this->assertNotNull($ref->fresh()->excluded_at);
+        $this->assertCount(1, app(AccountingExport::class)->documents(2026, 9));
+        $this->actingAs($df)->post(route('accounting.include', $ref->id))->assertStatus(422);
+        $this->assertNotNull($ref->fresh()->excluded_at);
+    }
+
+    public function test_the_export_syncs_receipts_first_without_opening_the_month(): void
+    {
+        $ceo = $this->user('CEO');
+        $this->receipt('2026-09-15 10:00:00', self::pdf('Recibo'), 300);
+
+        $response = $this->actingAs($ceo)->get(route('accounting.export.zip', [2026, 9]));
+        $response->assertOk();
+        $zip = new ZipArchive;
+        $zip->open($response->baseResponse->getFile()->getPathname());
+        $names = [];
+        for ($i = 0; $i < $zip->numFiles; $i++) {
+            $names[] = $zip->getNameIndex($i);
+        }
+        $zip->close();
+        $this->assertContains('documentos/2026-09-15 Agente Sintetico - fatura-recibo.pdf', $names);
+    }
+
+    public function test_receipt_sync_is_idempotent_even_when_two_requests_race(): void
+    {
+        $receipt = $this->receipt('2026-09-15 10:00:00', self::pdf('Recibo'), 300);
+        $pack = app(\App\Services\Accounting\AccountingPack::class);
+
+        // Outro pedido inseriu-o entre a nossa leitura e a nossa escrita: o
+        // createOrFirst apanha a chave única em vez de rebentar ou duplicar.
+        AccountingDocument::create(['commission_receipt_id' => $receipt->id, 'period_year' => 2026, 'period_month' => 9,
+            'source' => AccountingDocument::SOURCE_COMMISSION_RECEIPT, 'document_id' => $receipt->document_id, 'original_name' => 'recibo.pdf',
+            'read_status' => AccountingDocument::READ_DONE]);
+        $doc = AccountingDocument::createOrFirst(['commission_receipt_id' => $receipt->id], ['period_year' => 2026, 'period_month' => 9,
+            'source' => AccountingDocument::SOURCE_COMMISSION_RECEIPT, 'original_name' => 'x']);
+        $this->assertFalse($doc->wasRecentlyCreated);
+
+        $this->assertSame(0, $pack->syncReceipts(2026, 9));
+        $this->assertSame(0, $pack->syncReceipts(2026, 9));
+        $this->assertSame(1, AccountingDocument::count());
+    }
+
+    public function test_the_zip_lists_files_missing_from_the_server_and_the_month_flags_them(): void
+    {
+        $ceo = $this->user('CEO');
+        $gone = $this->doc(['path' => 'accounting/perdido.pdf', 'original_name' => 'perdido.pdf', 'entity_name' => 'Fornecedor', 'total' => '5.00', 'direction' => 'despesa']);
+
+        $checks = [];
+        $this->actingAs($ceo)->get(route('accounting.month', [2026, 9]))
+            ->assertInertia(function ($page) use (&$checks) {
+                $checks = collect($page->toArray()['props']['checks'])->keyBy('kind')->all();
+            });
+        $this->assertSame([$gone->id], $checks['missing_file']['document_ids']);
+
+        $response = $this->actingAs($ceo)->get(route('accounting.export.zip', [2026, 9]));
+        $zip = new ZipArchive;
+        $zip->open($response->baseResponse->getFile()->getPathname());
+        $list = $zip->getFromName('FICHEIROS EM FALTA.txt');
+        $zip->close();
+        $this->assertNotFalse($list);
+        $this->assertStringContainsString('perdido.pdf', $list);
+    }
+
+    public function test_the_month_list_on_the_31st_shows_the_previous_month_not_the_same_one(): void
+    {
+        CarbonImmutable::setTestNow('2026-03-31 10:00:00');
+        \Illuminate\Support\Carbon::setTestNow('2026-03-31 10:00:00');
+        $ceo = $this->user('CEO');
+
+        $this->actingAs($ceo)->get(route('accounting.index'))->assertOk()
+            ->assertInertia(fn ($page) => $page->where('months.0.label', 'Março 2026')->where('months.1.label', 'Fevereiro 2026')->has('months', 2));
     }
 
     // ---- leitura ----
@@ -427,7 +564,6 @@ class AccountingPackTest extends TestCase
         $this->assertSame('Nome Certo', $doc->entity_name);
 
         $this->actingAs($df)->post(route('accounting.retry', $doc->id))->assertRedirect();
-        Queue::assertPushed(ReadAccountingDocument::class);
         $this->assertSame(AccountingDocument::READ_PENDING, $doc->fresh()->read_status);
 
         $this->aiAnswer = ['type' => 'fatura', 'direction' => 'despesa', 'entity_name' => 'Outra Vez Mal', 'total' => 99, 'confidence' => 0.9];
@@ -439,24 +575,191 @@ class AccountingPackTest extends TestCase
         $this->assertSame('fatura', $doc->doc_type, 'os campos não revistos seguem a leitura');
     }
 
-    public function test_a_model_failure_leaves_the_document_unread_pauses_the_reading_and_logs_no_content(): void
+    public function test_a_model_failure_pauses_the_reading_and_the_document_is_read_again_by_itself_after_the_pause(): void
     {
+        Queue::fake();
         $doc = $this->doc(['read_status' => AccountingDocument::READ_PENDING, 'path' => 'accounting/f.pdf']);
         Storage::disk('private')->put('accounting/f.pdf', Crypt::encrypt(self::pdf()));
         $this->aiFails = true;
         \Illuminate\Support\Facades\Log::spy();
 
-        $this->assertSame(AccountingDocument::READ_FAILED, $this->run_($doc));
-        $this->assertSame('ai_unavailable', $doc->fresh()->read_error);
+        // Falhou: de volta «à fila», à espera do fim da pausa, uma tentativa gasta.
+        $this->assertSame(AccountingDocument::READ_PENDING, $this->run_($doc));
+        $doc->refresh();
+        $this->assertSame(['ai_waiting', 1], [$doc->read_error, $doc->read_attempts]);
+        $this->assertSame('2026-10-20 10:05:00', $doc->read_not_before->format('Y-m-d H:i:s'));
         $this->assertTrue(AccountingExtraction::paused());
+        $this->assertFalse($doc->isStale(), 'à espera da pausa não é «parado»');
 
-        // Em pausa: o documento seguinte nem chega ao modelo.
+        // Em pausa: o documento seguinte nem chega ao modelo e não gasta tentativa.
         $other = $this->doc(['read_status' => AccountingDocument::READ_PENDING, 'path' => 'accounting/f.pdf']);
-        $this->run_($other);
+        $this->assertSame(AccountingDocument::READ_PENDING, $this->run_($other));
         $this->assertCount(1, $this->aiRequests);
-        $this->assertSame('ai_unavailable', $other->fresh()->read_error);
+        $this->assertSame(['ai_waiting', 0], [$other->fresh()->read_error, $other->fresh()->read_attempts]);
+
+        // Durante a pausa o dispatch-reads não despacha nada.
+        $this->artisan('accounting:dispatch-reads')->assertSuccessful();
+        Queue::assertNothingPushed();
+        // Mesmo que a pausa se perca (cache limpa), cada um espera pela sua vez.
+        Cache::forget(AccountingExtraction::PAUSE_KEY);
+        $this->travelTo('2026-10-20 10:02:00');
+        $this->artisan('accounting:dispatch-reads')->assertSuccessful();
+        Queue::assertNothingPushed();
+
+        // Passada a pausa, volta a ser despachado e lido sozinho.
+        $this->travelTo('2026-10-20 10:06:00');
+        $this->artisan('accounting:dispatch-reads')->assertSuccessful();
+        Queue::assertPushed(ReadAccountingDocument::class, 2);
+        $this->assertNotNull($doc->fresh()->queued_at);
+        $this->aiFails = false;
+        $this->aiAnswer = ['type' => 'fatura', 'direction' => 'despesa', 'total' => 10, 'confidence' => 0.9];
+        (new ReadAccountingDocument($doc->id))->handle(app(AccountingExtraction::class));
+        $this->assertSame(AccountingDocument::READ_DONE, $doc->fresh()->read_status);
 
         \Illuminate\Support\Facades\Log::shouldNotHaveReceived('warning', [\Mockery::on(fn ($m) => str_contains((string) $m, 'SYNTHETIC'))]);
+    }
+
+    public function test_after_max_attempts_a_document_stays_unread_with_the_button(): void
+    {
+        config(['accounting.max_attempts' => 3]);
+        $doc = $this->doc(['read_status' => AccountingDocument::READ_PENDING, 'path' => 'accounting/f.pdf']);
+        Storage::disk('private')->put('accounting/f.pdf', Crypt::encrypt(self::pdf()));
+        $this->aiFails = true;
+
+        foreach (['10:00', '10:06', '10:12'] as $i => $at) {
+            $this->travelTo("2026-10-20 {$at}:00");
+            Cache::forget(AccountingExtraction::PAUSE_KEY);
+            $this->run_($doc);
+        }
+        $doc->refresh();
+        $this->assertCount(3, $this->aiRequests);
+        $this->assertSame([AccountingDocument::READ_FAILED, 'ai_unavailable', 3], [$doc->read_status, $doc->read_error, $doc->read_attempts]);
+
+        // «Ler outra vez» recomeça as tentativas.
+        $df = $this->user('FinancialDirector');
+        $this->actingAs($df)->post(route('accounting.retry', $doc->id))->assertRedirect();
+        $this->assertSame([AccountingDocument::READ_PENDING, 0, null], [$doc->fresh()->read_status, $doc->fresh()->read_attempts, $doc->fresh()->read_error]);
+    }
+
+    public function test_without_ai_configured_documents_wait_in_the_queue_with_the_reason_and_nothing_is_dispatched(): void
+    {
+        Queue::fake();
+        config(['services.mida.azure.endpoint' => null, 'services.mida.azure.api_key' => null]);
+        $doc = $this->doc(['read_status' => AccountingDocument::READ_PENDING, 'path' => 'accounting/f.pdf']);
+        Storage::disk('private')->put('accounting/f.pdf', Crypt::encrypt(self::pdf()));
+
+        $this->artisan('accounting:dispatch-reads')->assertSuccessful();
+        $this->artisan('accounting:dispatch-reads')->assertSuccessful();
+        Queue::assertNothingPushed();
+
+        // Um job que já estava na fila deixa-o «na fila» com o motivo, sem tentativa gasta.
+        $this->assertSame(AccountingDocument::READ_PENDING, $this->run_($doc));
+        $this->assertSame(['ai_not_configured', 0], [$doc->fresh()->read_error, $doc->fresh()->read_attempts]);
+        $this->assertCount(0, $this->aiRequests);
+    }
+
+    public function test_dispatch_is_paced_so_a_big_upload_does_not_hit_the_ai_all_at_once(): void
+    {
+        Queue::fake();
+        config(['accounting.reads_per_minute' => 4]);
+        foreach (range(1, 10) as $i) {
+            $this->doc(['read_status' => AccountingDocument::READ_PENDING, 'original_name' => "d{$i}.pdf"]);
+        }
+
+        $this->artisan('accounting:dispatch-reads')->assertSuccessful();
+        Queue::assertPushed(ReadAccountingDocument::class, 4);
+
+        // Os 4 ainda em voo: nada mais sai no minuto seguinte.
+        $this->travelTo('2026-10-20 10:01:00');
+        $this->artisan('accounting:dispatch-reads')->assertSuccessful();
+        Queue::assertPushed(ReadAccountingDocument::class, 4);
+
+        // Dois terminaram: entram dois, por ordem.
+        AccountingDocument::whereNotNull('queued_at')->orderBy('id')->limit(2)->get()
+            ->each(fn ($d) => $d->update(['read_status' => AccountingDocument::READ_DONE, 'queued_at' => null]));
+        $this->artisan('accounting:dispatch-reads')->assertSuccessful();
+        Queue::assertPushed(ReadAccountingDocument::class, 6);
+        $this->assertSame(4, AccountingDocument::whereNotNull('queued_at')->count());
+    }
+
+    public function test_stuck_documents_are_swept_interrupted_and_lost_jobs_are_requeued_then_given_up(): void
+    {
+        Queue::fake();
+        config(['accounting.max_attempts' => 2]);
+        $reading = $this->doc(['read_status' => AccountingDocument::READ_PROCESSING]);
+        $lost = $this->doc(['read_status' => AccountingDocument::READ_PENDING, 'queued_at' => now()]);
+
+        // Ainda dentro do prazo: nada muda e o ecrã não os mostra parados.
+        $this->travelTo('2026-10-20 10:10:00');
+        $this->artisan('accounting:dispatch-reads')->assertSuccessful();
+        $this->assertSame(AccountingDocument::READ_PROCESSING, $reading->fresh()->read_status);
+        $this->assertFalse($reading->fresh()->isStale());
+
+        // «A ler» há mais de 15 min: parado no ecrã; o sweep dá-o como interrompido.
+        $this->travelTo('2026-10-20 10:16:00');
+        $this->assertTrue($reading->fresh()->isStale());
+        $this->artisan('accounting:dispatch-reads')->assertSuccessful();
+        $this->assertSame([AccountingDocument::READ_FAILED, 'interrupted'], [$reading->fresh()->read_status, $reading->fresh()->read_error]);
+
+        // Despachado há mais de 30 min sem ser lido: volta à fila (gasta uma tentativa)…
+        $this->travelTo('2026-10-20 10:31:00');
+        $this->artisan('accounting:dispatch-reads')->assertSuccessful();
+        $lost->refresh();
+        $this->assertSame([AccountingDocument::READ_PENDING, 1], [$lost->read_status, $lost->read_attempts]);
+        $this->assertNotNull($lost->queued_at, 'despachado outra vez');
+        Queue::assertPushed(ReadAccountingDocument::class, 1);
+
+        // … e, perdido outra vez, fica «por ler», interrompido, com o botão.
+        $this->travelTo('2026-10-20 11:02:00');
+        $this->artisan('accounting:dispatch-reads')->assertSuccessful();
+        $this->assertSame([AccountingDocument::READ_FAILED, 'interrupted', 2], [$lost->fresh()->read_status, $lost->fresh()->read_error, $lost->fresh()->read_attempts]);
+    }
+
+    public function test_with_the_flag_off_a_queued_job_leaves_the_document_waiting_and_the_sweep_picks_it_up_later(): void
+    {
+        Queue::fake();
+        $doc = $this->doc(['read_status' => AccountingDocument::READ_PENDING, 'queued_at' => now()]);
+
+        config(['features.accounting' => false]);
+        (new ReadAccountingDocument($doc->id))->handle(app(AccountingExtraction::class));
+        $this->artisan('accounting:dispatch-reads')->assertSuccessful();
+        $this->assertSame(AccountingDocument::READ_PENDING, $doc->fresh()->read_status);
+        $this->assertCount(0, $this->aiRequests);
+        Queue::assertNothingPushed();
+
+        config(['features.accounting' => true]);
+        $this->travelTo('2026-10-20 10:31:00');
+        $this->artisan('accounting:dispatch-reads')->assertSuccessful();
+        Queue::assertPushed(ReadAccountingDocument::class, 1);
+        $this->assertSame(AccountingDocument::READ_PENDING, $doc->fresh()->read_status);
+    }
+
+    public function test_read_again_for_the_month_takes_the_unread_and_the_stuck_but_not_the_hopeless(): void
+    {
+        $df = $this->user('FinancialDirector');
+        $noText = $this->doc(['read_status' => AccountingDocument::READ_FAILED, 'read_error' => 'no_text']);
+        $interrupted = $this->doc(['read_status' => AccountingDocument::READ_FAILED, 'read_error' => 'interrupted']);
+        $empty = $this->doc(['read_status' => AccountingDocument::READ_FAILED, 'read_error' => 'empty', 'size' => 0]);
+        $stuck = $this->doc(['read_status' => AccountingDocument::READ_PROCESSING]);
+        $fresh = $this->doc(['read_status' => AccountingDocument::READ_PENDING]);
+        $done = $this->doc();
+        $otherMonth = $this->doc(['period_month' => 8, 'read_status' => AccountingDocument::READ_FAILED, 'read_error' => 'no_text']);
+
+        // 20 min depois: «a ler» parado (> 15), «na fila» ainda não (< 30).
+        $this->travelTo('2026-10-20 10:20:00');
+        $docs = collect($this->monthProps($df)['documents'])->keyBy('id');
+        $this->assertTrue($docs[$stuck->id]['stale']);
+        $this->assertFalse($docs[$fresh->id]['stale']);
+        $this->assertTrue($docs[$empty->id]['not_retryable']);
+
+        $this->actingAs($df)->post(route('accounting.retry-failed', [2026, 9]))->assertSessionHas('success', '3 documentos voltaram à fila de leitura.');
+
+        foreach ([$noText, $interrupted, $stuck] as $d) {
+            $this->assertSame([AccountingDocument::READ_PENDING, null], [$d->fresh()->read_status, $d->fresh()->read_error]);
+        }
+        $this->assertSame('empty', $empty->fresh()->read_error);
+        $this->assertSame(AccountingDocument::READ_DONE, $done->fresh()->read_status);
+        $this->assertSame(AccountingDocument::READ_FAILED, $otherMonth->fresh()->read_status);
     }
 
     public function test_unreadable_documents_fail_with_their_reason(): void
@@ -528,6 +831,25 @@ class AccountingPackTest extends TestCase
         // Rever o documento de confiança baixa (todos os campos) tira-o da lista.
         $low->update(['reviewed_fields' => \App\Models\AccountingDocument::EXTRACTED_FIELDS]);
         $this->assertFalse($low->fresh()->isLowConfidence());
+    }
+
+    public function test_a_plain_pair_of_probable_duplicates_is_flagged(): void
+    {
+        $ceo = $this->user('CEO');
+        $a = $this->doc(['original_name' => 'fatura-email.pdf', 'sha256' => str_repeat('1', 64), 'entity_nif' => '503333333', 'doc_number' => 'FT A/12', 'total' => '75.40']);
+        $b = $this->doc(['original_name' => 'fatura-papel.pdf', 'sha256' => str_repeat('2', 64), 'entity_nif' => '503 333 333', 'doc_number' => 'FT A/12', 'total' => '75.4']);
+        // Mesma entidade e total, outro número: não é duplicado.
+        $this->doc(['original_name' => 'outra.pdf', 'sha256' => str_repeat('3', 64), 'entity_nif' => '503333333', 'doc_number' => 'FT A/13', 'total' => '75.40']);
+
+        $checks = [];
+        $this->actingAs($ceo)->get(route('accounting.month', [2026, 9]))
+            ->assertInertia(function ($page) use (&$checks) {
+                $checks = collect($page->toArray()['props']['checks'])->groupBy('kind')->all();
+            });
+
+        $this->assertArrayNotHasKey('duplicate', $checks);
+        $this->assertCount(1, $checks['probable_duplicate']);
+        $this->assertEqualsCanonicalizing([$a->id, $b->id], $checks['probable_duplicate'][0]['document_ids']);
     }
 
     // ---- exportação ----

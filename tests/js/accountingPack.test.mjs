@@ -14,7 +14,8 @@ import { join } from 'node:path';
 import { loadPage, loadComponent, renderPage, plain } from './renderPage.mjs';
 import { bundleDir } from './bundleDir.mjs';
 import {
-    anyBusy, changedFields, dateLabel, monthInputValue, parseMonthInput, readStatus, sizeLabel,
+    anyBusy, changedFields, dateLabel, monthInputValue, nextReloadDelay, parseMonthInput, progressKey, readStatus,
+    RELOAD_MAX_MS, RELOAD_MIN_MS, retryable, sizeLabel,
 } from '../../resources/js/lib/accounting.js';
 
 const dir = bundleDir('accounting-');
@@ -48,6 +49,37 @@ test('read status: queued/reading are busy, failed is «Por ler» with the reaso
     assert.equal(readStatus(doc({ low_confidence: true })).label, 'Lido — rever');
     assert.equal(anyBusy([doc(), doc({ read_status: 'pending' })]), true);
     assert.equal(anyBusy([doc()]), false);
+});
+
+test('a stuck document is «Parado», not busy, and can be read again', () => {
+    const stuck = doc({ read_status: 'processing', stale: true });
+    assert.deepEqual(readStatus(stuck), { label: 'Parado', tone: 'warning', busy: false, detail: 'A leitura não avançou. Pode ler outra vez.' });
+    assert.equal(anyBusy([stuck]), false);
+    // Na fila com motivo (pausa da IA): continua em curso e mostra o motivo.
+    assert.equal(readStatus(doc({ read_status: 'pending', read_error: 'À espera do serviço de IA' })).detail, 'À espera do serviço de IA');
+    assert.notEqual(progressKey([doc({ read_status: 'pending' })]), progressKey([doc({ read_status: 'read' })]));
+});
+
+test('the auto-reload backs off without progress and stops when nothing is in flight', () => {
+    const queued = [doc({ read_status: 'pending' })];
+    assert.equal(nextReloadDelay(queued, null, false), RELOAD_MIN_MS);
+    assert.equal(nextReloadDelay(queued, RELOAD_MIN_MS, false), RELOAD_MIN_MS * 2);
+    assert.equal(nextReloadDelay(queued, RELOAD_MAX_MS, false), RELOAD_MAX_MS);
+    assert.equal(nextReloadDelay(queued, 60000, true), RELOAD_MIN_MS);
+    assert.equal(nextReloadDelay([doc()], RELOAD_MIN_MS, true), null);
+    assert.equal(nextReloadDelay([doc({ read_status: 'processing', stale: true })], RELOAD_MIN_MS, false), null);
+});
+
+test('«read again» for the month takes the unread and the stuck, not the hopeless nor the excluded', () => {
+    const docs = [
+        doc({ id: 1, read_status: 'failed', read_error: 'Sem texto' }),
+        doc({ id: 2, read_status: 'failed', read_error: 'O ficheiro está vazio.', not_retryable: true }),
+        doc({ id: 3, read_status: 'processing', stale: true }),
+        doc({ id: 4, read_status: 'pending' }),
+        doc({ id: 5, read_status: 'failed', excluded: true }),
+        doc({ id: 6 }),
+    ];
+    assert.deepEqual(retryable(docs).map((d) => d.id), [1, 3]);
 });
 
 test('month input, dates and sizes', () => {
@@ -102,6 +134,33 @@ test('the month page shows totals, checks, unread reasons, the agent receipt and
     assert.equal((text.match(/Apagar/g) ?? []).length, 2);
     assert.match(text, /Incluir/);
     assert.doesNotMatch(text, /não está configurada/);
+});
+
+test('the month page offers «read again» for the unread, shows the AI pause and a withdrawn receipt', () => {
+    const props = monthProps({
+        aiPaused: true,
+        documents: [
+            doc({ id: 1, read_status: 'failed', read_error: 'Sem texto' }),
+            doc({ id: 2, read_status: 'processing', stale: true }),
+            doc({ id: 3, source: 'commission_receipt', agent: 'Agente Sintético', excluded: true, withdrawn: true, not_retryable: true,
+                read_error: 'O agente retirou este recibo da plataforma.' }),
+        ],
+        checks: [{ kind: 'missing_file', message: 'Ficheiros que já não estão no servidor (o ZIP sai sem eles): «x.pdf».', document_ids: [1] }],
+    });
+    const html = renderPage(Month, props);
+    const text = plain(html);
+    assert.match(text, /Ler outra vez os por ler \(2\)/);
+    assert.match(text, /a leitura está em pausa/);
+    assert.match(text, /Parado/);
+    assert.match(text, /Recibo retirado pelo agente — fora do pacote/);
+    assert.match(text, /o ZIP sai sem eles/);
+    // O retirado não tem «Incluir» nem «Ler outra vez»: só os outros dois têm o botão.
+    assert.doesNotMatch(text, /Incluir/);
+    assert.equal((text.match(/Ler outra vez(?! os)/g) ?? []).length, 2);
+
+    const quiet = plain(renderPage(Month, monthProps({ aiPaused: false, documents: [doc()] })));
+    assert.doesNotMatch(quiet, /Ler outra vez os por ler/);
+    assert.doesNotMatch(quiet, /em pausa/);
 });
 
 test('without AI configured the page says the fields are filled by hand; an empty month says so', () => {
