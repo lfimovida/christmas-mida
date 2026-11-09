@@ -85,6 +85,7 @@ class AccountingDocumentStore
                 'path' => $path,
                 'mime' => $mime,
                 'sha256' => hash('sha256', $content),
+                'read_status' => AccountingDocument::READ_PENDING,
             ]), null];
         } catch (\Throwable $e) {
             // Sem linha, o ficheiro não seria alcançado por nenhum ecrã.

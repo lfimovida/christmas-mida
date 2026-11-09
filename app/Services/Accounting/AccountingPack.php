@@ -50,7 +50,7 @@ class AccountingPack
                 // Um recibo é a fatura-recibo do agente à L&F: uma despesa.
                 'direction' => 'despesa',
             ]);
-            ReadAccountingDocument::queue($doc);
+            ReadAccountingDocument::enqueue($doc);
         }
 
         // Recibos substituídos pelo agente depois de entrarem no pacote.
@@ -71,7 +71,7 @@ class AccountingPack
                 'read_status' => AccountingDocument::READ_PENDING,
                 'read_error' => null,
             ]);
-            ReadAccountingDocument::queue($doc);
+            ReadAccountingDocument::enqueue($doc);
         }
 
         return $receipts->count();

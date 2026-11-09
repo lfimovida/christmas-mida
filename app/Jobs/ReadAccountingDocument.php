@@ -31,7 +31,7 @@ class ReadAccountingDocument implements ShouldQueue
     public function __construct(public int $documentId) {}
 
     /** Põe o documento «por ler» e na fila (depois do commit de quem o criou). */
-    public static function queue(AccountingDocument $doc): void
+    public static function enqueue(AccountingDocument $doc): void
     {
         if ($doc->read_status !== AccountingDocument::READ_PENDING) {
             $doc->update(['read_status' => AccountingDocument::READ_PENDING, 'read_error' => null]);

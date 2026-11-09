@@ -125,7 +125,7 @@ class AccountingController extends Controller
             }
             $stored++;
             if ($doc->read_status === AccountingDocument::READ_PENDING) {
-                ReadAccountingDocument::queue($doc);
+                ReadAccountingDocument::enqueue($doc);
             }
         }
 
@@ -217,7 +217,7 @@ class AccountingController extends Controller
     /** «Ler outra vez». O que ela corrigiu fica como está. */
     public function retry(AccountingDocument $document)
     {
-        ReadAccountingDocument::queue($document);
+        ReadAccountingDocument::enqueue($document);
 
         return back()->with('success', 'O documento voltou à fila de leitura.');
     }
