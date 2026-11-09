@@ -51,7 +51,7 @@ final class PortalRobotHistory
 
     /** Why a filed run was refused (portal_robot_runs.refusal), for the history and the email. */
     public const REFUSALS = [
-        'rgpd_withdrawn'         => 'o consentimento RGPD foi retirado',
+        'rgpd_withdrawn'         => 'o consentimento RGPD foi retirado, recusado ou expirou',
         'closed'                 => 'o processo está fechado',
         'analysis_closed'        => 'a fase da análise já não aceita documentos',
         'approved'               => 'os documentos da análise já foram aprovados',

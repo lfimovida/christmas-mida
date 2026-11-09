@@ -1686,7 +1686,7 @@ class ProcessManagementController extends Controller
             // reescreveria o review_note e mandaria a nota ao titular de um
             // processo já expurgado.
             if (Proposal::whereKey($proposal->id)->lockForUpdate()->value('stage') === 'Recusado RGPD') {
-                abort(403, self::RGPD_WITHDRAWN_REFUSAL, self::REFUSAL_REASON_HEADER);
+                abort(403, Proposal::rgpdClosedRefusalFor((int) $proposal->id), self::REFUSAL_REASON_HEADER);
             }
 
             $locked = Proposal::where('business_sector_id', 2)
@@ -3717,6 +3717,8 @@ class ProcessManagementController extends Controller
                 ? \App\Services\ProcessEmail\EmailTriage::timelineCandidates($user, $proposal)
                 : [];
             $response['withdrawn'] = $proposal->stage === 'Recusado RGPD';
+            // LF-100600: «retirou» só se assinou e depois saiu; senão expirou/não foi dado.
+            $response['withdrawn_signed'] = $response['withdrawn'] && Proposal::rgpdClosedRefusalFor((int) $proposal->id) === Proposal::RGPD_CLOSED_REFUSAL_WITHDRAWN;
         }
 
         return response()->json($response);
@@ -10223,14 +10225,14 @@ class ProcessManagementController extends Controller
      * Assim, uma mensagem só chega ao utilizador quando quem a escreveu o
      * decidiu.
      */
-    public const RGPD_WITHDRAWN_REFUSAL = 'O titular retirou o consentimento RGPD: este processo já não aceita dados novos do cliente.';
+    public const RGPD_WITHDRAWN_REFUSAL = Proposal::RGPD_CLOSED_REFUSAL_WITHDRAWN;
 
     private const REFUSAL_REASON_HEADER = ['X-Refusal-Reason' => '1'];
 
     private function assertNotRgpdWithdrawn(Proposal $proposal): void
     {
         if ($proposal->stage === 'Recusado RGPD') {
-            abort(403, self::RGPD_WITHDRAWN_REFUSAL, self::REFUSAL_REASON_HEADER);
+            abort(403, Proposal::rgpdClosedRefusalFor((int) $proposal->id), self::REFUSAL_REASON_HEADER);
         }
     }
 
@@ -10336,7 +10338,7 @@ class ProcessManagementController extends Controller
     {
         return DB::transaction(function () use ($proposal, $write) {
             if (Proposal::whereKey($proposal->id)->lockForUpdate()->value('stage') === 'Recusado RGPD') {
-                abort(403, self::RGPD_WITHDRAWN_REFUSAL, self::REFUSAL_REASON_HEADER);
+                abort(403, Proposal::rgpdClosedRefusalFor((int) $proposal->id), self::REFUSAL_REASON_HEADER);
             }
 
             return $write();
@@ -12492,7 +12494,7 @@ class ProcessManagementController extends Controller
                 // mapa: o canEditProposal() acima é uma leitura feita no início do
                 // pedido e a retirada pode ter terminado entretanto (LF-100200).
                 if (Proposal::whereKey($proposal->id)->lockForUpdate()->value('stage') === 'Recusado RGPD') {
-                    abort(403, self::RGPD_WITHDRAWN_REFUSAL, self::REFUSAL_REASON_HEADER);
+                    abort(403, Proposal::rgpdClosedRefusalFor((int) $proposal->id), self::REFUSAL_REASON_HEADER);
                 }
 
                 if ($expectedVersion !== null) {
