@@ -81,6 +81,8 @@ final class CapabilityCatalogue
         'pagamentos.internos' => 'Pagamentos internos',
         'pagamentos.consultores' => 'Pagamentos a consultores',
         'contratos_consultores.gerir' => 'Consulta e gestão dos contratos dos consultores',
+        // LF-1656 — hoje AccountingAccess (flag ACCOUNTING_PACK_ENABLED + CEO/DF).
+        'contabilidade.pacote' => 'Contabilidade: pacote mensal de documentos para a contabilidade',
 
         // ------------------------------------------------- Crédito (processos)
         'processos.ver' => 'Abrir a gestão de processos de crédito',
