@@ -52,7 +52,7 @@ class ReadAccountingDocument implements ShouldQueue
         ]);
     }
 
-    public function handle(AccountingExtraction $extraction, AccountingEmailCapture $capture): void
+    public function handle(AccountingExtraction $extraction, ?AccountingEmailCapture $capture = null): void
     {
         // Flag desligada a meio: o documento fica «na fila» tal como está; o
         // dispatch-reads volta a pô-lo na fila quando a flag voltar.
@@ -66,6 +66,6 @@ class ReadAccountingDocument implements ShouldQueue
 
         $extraction->run($doc);
         // LF-1657: um anexo do email só fica se a leitura disser que é fatura/recibo/despesa.
-        $capture->settle($doc);
+        ($capture ?? app(AccountingEmailCapture::class))->settle($doc);
     }
 }
