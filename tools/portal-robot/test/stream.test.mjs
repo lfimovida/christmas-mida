@@ -457,6 +457,26 @@ describe('streamed login against the mock portal', { skip: findChrome() ? false 
         }
     });
 
+    test('LF-100686: the portal drops the session to a page that is not the login (its public home): the screen comes back', async () => {
+        const side = await sideServer(undefined, { timeouts: { ...FAST, authStable: 1_500 } });
+        try {
+            mock.state.atAfterLogin = 'dropToHome';
+            const sid = newSid();
+            assert.equal((await create({ sid, portal: 'at', docs: ['at_irs'] }, { base: side.srv.url })).status, 201);
+            const c = client(mintTicket(SECRET, sid, 60, Date.now(), TAB), { base: side.srv.url });
+            await c.phase('login');
+            await login(c);
+            await c.phase('confirming');
+            await c.until(() => c.phases.filter((p) => p.phase === 'login').length >= 2, 15_000, 'the screen back after the drop');
+            const framesBack = c.frames;
+            await c.until(() => c.frames > framesBack, 10_000, 'the public home on screen');
+            c.send({ t: 'cancel' }); // the client is in control again
+            await c.until(() => c.phases.some((p) => p.phase === 'ended' && p.reason === 'cancelled_by_client'), 15_000, 'cancelled');
+        } finally {
+            await side.close();
+        }
+    });
+
     test('LF-100686: a second step on acesso.gov.pt (a code) stays on screen and takes input', async () => {
         const side = await sideServer(undefined, { timeouts: { ...FAST, authStable: 1_500 } });
         try {

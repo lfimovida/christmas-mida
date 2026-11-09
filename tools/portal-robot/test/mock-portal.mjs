@@ -133,6 +133,7 @@ export async function startMockPortal(initial = {}) {
                 state.atLoggedIn = true;
                 if (after === 'error404') return redirect(res, `${hosts.sitfiscal}/geral/erro`);
                 if (after === 'backToLogin') return redirect(res, `${hosts.sitfiscal}/geral/sessaoPerdida`);
+                if (after === 'dropToHome') return redirect(res, `${hosts.sitfiscal}/geral/sessaoLargada`);
                 return redirect(res, `${hosts.sitfiscal}/geral/dashboard`);
             }
             // LF-100686: a second step on acesso.gov.pt itself (a code), which the client must see and answer
@@ -240,6 +241,11 @@ export async function startMockPortal(initial = {}) {
             if (u.pathname === '/geral/sessaoPerdida') {
                 state.atLoggedIn = false;
                 return send(res, 200, html('Portal das Finanças', '<p id="tick">0</p>', `${ANIMATE};setTimeout(() => { location.href = '/geral/dashboard'; }, 800);`));
+            }
+            // LF-100686: the portal drops the new session to its public home (not to the login form)
+            if (u.pathname === '/geral/sessaoLargada') {
+                state.atLoggedIn = false;
+                return send(res, 200, html('Portal das Finanças', '<p id="tick">0</p>', `${ANIMATE};setTimeout(() => { location.href = '${hosts.www}/at/html/index.html'; }, 800);`));
             }
             if (u.pathname === '/pessoal/contactos/dadosPessoais') {
                 return send(

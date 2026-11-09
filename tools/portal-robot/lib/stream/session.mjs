@@ -11,8 +11,9 @@
 // LF-100686: inside `login`, the FIRST moment the page is on the portal's
 // authenticated area the screen goes dark and input closes («confirming»),
 // before any frame of that page is sent; the stability check (authStable)
-// still decides when the robot starts. If the portal goes back to its login
-// page (and stays there), the screen and input come back. A second step on
+// still decides when the robot starts. If the page leaves the portal's area
+// again and stays off it (back to the login, or dropped to a public page),
+// the screen and input come back. A second step on
 // acesso.gov.pt (a code) is not the portal's area, so it stays on screen.
 //   collecting → done    the robot (lib/robot.mjs) fetched what it could; the
 //                        manifest + PDFs go to Laravel; the browser is destroyed
@@ -287,14 +288,12 @@ export class StreamSession {
         // only a session that went THROUGH the login page counts as logged in
         if (onLogin || this.state !== 'login' || !this.sawLogin || !looksAuthenticated(url, this.portal, this.hosts)) {
             this.offLoginSince = null;
-            // LF-100686: back on the login page for a while → the client takes over again. A short SSO
-            // bounce (checkStatus) comes back on its own and does not flash the screen; any other page
-            // off the portal's area stays covered.
-            if (this.confirming && onLogin) {
+            // LF-100686: off the portal's area for a while (back on the login, or dropped to a public
+            // page) → the client takes over again. A short SSO bounce (checkStatus) comes back on its
+            // own and does not flash the screen.
+            if (this.confirming) {
                 if (this.backSince === null) this.backSince = Date.now();
                 else if (Date.now() - this.backSince >= this.timeouts.authStable) this.resumeLogin();
-            } else {
-                this.backSince = null;
             }
             return;
         }
