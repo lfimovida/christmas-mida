@@ -167,3 +167,96 @@ test('the stream fallback never repeats a turn the server may already have count
     assert.match(stream.slice(fiveXX, fallback), /throw failure;/);
     assert.doesNotMatch(stream.slice(fiveXX, fallback), /return false/);
 });
+
+// Regressão da #933 (LF-100651): as capturas dos artigos semeados do Manual
+// estão no repositório, em public/img/manual/*.png, e os artigos citam-nas como
+// ![…](/img/manual/x.png). A lista só aceitava /storage/manual/ e a Mida passou
+// a mostrá-las como texto alternativo.
+test('every screenshot in public/img/manual, and every one the seeded articles cite, is allowed', async () => {
+    const { readdirSync, readFileSync } = await import('node:fs');
+    const root = new URL('../../', import.meta.url);
+    const files = readdirSync(new URL('public/img/manual/', root));
+    assert.equal(files.length, 60, 'as capturas do Manual no repositório');
+    for (const name of files) {
+        assert.equal(midaImageSrc(`/img/manual/${name}`, ORIGIN), `/img/manual/${name}`, name);
+        assert.equal(midaImageSrc(`${ORIGIN}/img/manual/${name}`, ORIGIN), `/img/manual/${name}`, `${name} (absoluta)`);
+    }
+    const seeded = new Set();
+    for (const md of readdirSync(new URL('database/seeders/manual/', root)).filter((f) => f.endsWith('.md'))) {
+        for (const [, src] of readFileSync(new URL(`database/seeders/manual/${md}`, root), 'utf8').matchAll(/!\[[^\]]*\]\(([^)\s]*img\/manual[^)\s]*)\)/g)) {
+            seeded.add(src);
+        }
+    }
+    assert.ok(seeded.size > 0, 'os artigos semeados citam capturas');
+    for (const src of seeded) {
+        assert.equal(midaImageSrc(src, ORIGIN), src, `citada por um artigo: ${src}`);
+        assert.ok(files.includes(src.slice('/img/manual/'.length)), `existe no repositório: ${src}`);
+    }
+});
+
+test('the /img/manual allowance is as closed as /storage/manual', () => {
+    const name = 'processos-de-credito-bancos-mutuantes.png';
+    const refused = [
+        `https://attacker.invalid/img/manual/${name}`,
+        `//attacker.invalid/img/manual/${name}`,
+        `http://lf.example.pt/img/manual/${name}`,
+        `https://lf.example.pt:8443/img/manual/${name}`,
+        `https://lf.example.pt.attacker.invalid/img/manual/${name}`,
+        `https://lf.example.pt@attacker.invalid/img/manual/${name}`,
+        `https://lf.example.pt//attacker.invalid/img/manual/${name}`,
+        '/img/manual/../../logout',
+        '/img/manual/./aniversarios.png',
+        '/img/manual/sub/aniversarios.png',
+        '/img/manual//aniversarios.png',
+        '/img/manual/%2e%2e/logout',
+        '/img/manual/aniversarios%2Epng',
+        '/img%2Fmanual/aniversarios.png',
+        '/img/manual\aniversarios.png',
+        '/img/manual/aniversarios.png?x=1',
+        '/img/manual/aniversarios.png#x',
+        '/img/manual/aniversarios.png\n',
+        ' /img/manual/aniversarios.png',
+        '/img/manual/Aniversarios.png',
+        '/img/manual/aniversarios.PNG',
+        '/img/manual/aniversarios.svg',
+        '/img/manual/aniversarios.gif',
+        '/img/manual/aniversarios.jpg',
+        '/img/manual/aniversarios.webp',
+        '/img/manual/aniversarios.png.html',
+        '/img/manual/aniversarios_2.png',
+        '/img/manual/.png',
+        '/img/logo.png',
+        '/IMG/manual/aniversarios.png',
+        'img/manual/aniversarios.png',
+    ];
+    for (const src of refused) {
+        assert.equal(midaImageSrc(src, ORIGIN), null, JSON.stringify(src));
+    }
+    // /storage/manual mantém-se igual.
+    assert.equal(midaImageSrc(`/storage/manual/12/${HASH}.png`, ORIGIN), `/storage/manual/12/${HASH}.png`);
+    assert.equal(midaImageSrc(`/storage/manual/12/${HASH}.svg`, ORIGIN), null);
+});
+
+test('a seeded manual screenshot in an answer is an image; the rest of the markdown is unchanged', () => {
+    const html = renderPage(MidaMessage, {
+        role: 'assistant',
+        content: [
+            'Veja o ecrã: ![Bancos Mutuantes](/img/manual/processos-de-credito-bancos-mutuantes.png)',
+            '',
+            '| Banco | Estado |',
+            '|---|---|',
+            '| ![fora](https://attacker.invalid/b.png) | **ativo** |',
+            '',
+            '- [Abrir processo](/processos/detalhe/1) e `codigo`',
+        ].join('\n'),
+    });
+    assert.match(html, /<img[^>]*src="\/img\/manual\/processos-de-credito-bancos-mutuantes\.png"/);
+    assert.match(html, /<img[^>]*alt="Bancos Mutuantes"/);
+    assert.equal((html.match(/<img/g) || []).length, 1);
+    assert.doesNotMatch(html, /attacker\.invalid/);
+    assert.match(html, /<table/);
+    assert.match(html, /<strong>ativo<\/strong>/);
+    assert.match(html, /href="\/processos\/detalhe\/1"/);
+    assert.match(html, /<code[^>]*>codigo<\/code>/);
+    assert.match(plain(html), /fora/);
+});
