@@ -257,8 +257,11 @@ class House extends Model
      * de aprovação de Gestão de Imóveis (LF-100348) e do processo (LF-100650).
      *
      * O formulário mostra os valores publicados, por isso um campo igual ao
-     * publicado não desfaz uma alteração pendente anterior; e uma alteração
-     * já pendente mantém o «old» original (o valor que está no site).
+     * publicado não desfaz uma alteração pendente anterior. O «old» é sempre
+     * o valor que está no site: as pendentes não lhe tocam, por isso uma
+     * segunda edição mantém o «old» original (nunca o «new» anterior); só uma
+     * edição directa da gestão pelo meio o muda, e aí o «old» passa a ser o
+     * que o site mostra agora (como antes, em Admin\HouseController::update).
      * LF-100576: a diferença só em quebras de linha ("\r\n" do browser) ou em
      * espaços nas pontas não é alteração.
      *
@@ -277,7 +280,7 @@ class House extends Model
             }
             if ($stored != $value) {
                 $pendingChanges[$key] = [
-                    'old' => $pendingChanges[$key]['old'] ?? $stored,
+                    'old' => $stored,
                     'new' => $value,
                 ];
             }

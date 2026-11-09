@@ -115,7 +115,7 @@ class HouseDeactivationSourceTest extends TestCase
 
         $ad = $this->advertising($process);
         $this->assertFalse($ad['can_resume']);
-        $this->assertTrue($ad['house_rejected']);
+        $this->assertStringContainsString('rejeitado', $ad['house_veto_reason']);
         $this->assertStringContainsString('rejeitado', $ad['resume_refusal']);
 
         $this->resume($process)->assertSessionHasErrors('reason');
@@ -162,6 +162,85 @@ class HouseDeactivationSourceTest extends TestCase
 
         $this->resume($process)->assertSessionHasErrors('reason');
         $this->assertOffTheSite($house);
+    }
+
+    /** Suspend the published house from the process (deactivated_by = process). */
+    private function suspendFromProcess(RealEstateProcess $process): void
+    {
+        $this->actingAs($this->consultant)
+            ->patch(route('real-estate.process.suspend-advertising', ['id' => $process->id]), ['reason' => 'Pausa.'])
+            ->assertSessionHasNoErrors();
+        $this->assertSame(House::DEACTIVATED_BY_PROCESS, $process->house->fresh()->deactivated_by);
+    }
+
+    /**
+     * Review MED-1: approving an agent's requested deactivation on a house the
+     * process had already suspended is management's switch-off, although
+     * `is_active` does not change.
+     */
+    public function test_approving_a_requested_deactivation_after_a_process_suspension_is_managements(): void
+    {
+        $process = $this->publishedProcess();
+        $house = $process->house;
+        $house->forceFill([
+            'status' => 'pending',
+            'pending_changes' => ['is_active' => ['old' => true, 'new' => false]],
+        ])->saveQuietly();
+        $this->suspendFromProcess($process);
+
+        $this->actingAs($this->manager)
+            ->post(route('admin.houses.approve', $house->id))
+            ->assertRedirect();
+        $house->refresh();
+        $this->assertSame('approved', $house->status);
+        $this->assertSame(House::DEACTIVATED_BY_MANAGEMENT, $house->deactivated_by);
+        $this->assertNull($house->deactivated_by_process_id);
+
+        $this->assertFalse($this->advertising($process)['can_resume']);
+        $this->resume($process)->assertSessionHasErrors('reason');
+        $this->assertOffTheSite($house);
+    }
+
+    /** Review MED-1: a manager saving the edit form with the house off on a suspended house. */
+    public function test_a_manager_saving_the_house_off_after_a_process_suspension_is_managements(): void
+    {
+        $process = $this->publishedProcess();
+        $house = $process->house;
+        $this->suspendFromProcess($process);
+        $house->refresh();
+
+        $this->actingAs($this->manager)->put(route('admin.houses.update', $house->id), [
+            'listing_type' => $house->listing_type,
+            'location' => $house->location,
+            'city' => $house->city,
+            'property_type' => $house->property_type,
+            'price' => $house->price,
+            'bedrooms' => $house->bedrooms,
+            'bathrooms' => $house->bathrooms,
+            'area' => $house->area,
+            'is_active' => false,
+        ])->assertSessionHasNoErrors();
+        $this->assertSame(House::DEACTIVATED_BY_MANAGEMENT, $house->fresh()->deactivated_by);
+
+        $this->resume($process)->assertSessionHasErrors('reason');
+        $this->assertOffTheSite($house);
+    }
+
+    /** Another process's suspension: the refusal and the stage confirmation say so. */
+    public function test_the_veto_reason_names_another_processs_suspension(): void
+    {
+        $process = $this->publishedProcess();
+        $house = $process->house;
+        $house->forceFill([
+            'is_active' => false,
+            'deactivated_by' => House::DEACTIVATED_BY_PROCESS,
+            'deactivated_by_process_id' => $process->id + 1000,
+        ])->saveQuietly();
+
+        $ad = $this->advertising($process);
+        $this->assertFalse($ad['can_resume']);
+        $this->assertStringContainsString('outro processo', $ad['resume_refusal']);
+        $this->assertStringContainsString('outro processo', $ad['house_veto_reason']);
     }
 
     /** Houses switched off before the column existed: origin unknown, not resumable. */
@@ -244,7 +323,7 @@ class HouseDeactivationSourceTest extends TestCase
         $this->assertTrue((bool) $fresh->is_active);
         $this->assertSame('pending', $fresh->status);
         $this->assertEquals(1, $fresh->pending_changes['price']['new']);
-        $this->assertEquals(500000, $fresh->pending_changes['price']['old'], 'the original «old» is kept');
+        $this->assertEquals(500000, $fresh->pending_changes['price']['old'], '«old» is the live price, never the previous pending «new» (400000)');
         $this->assertSame("Nova\r\nlinha", $fresh->pending_changes['description']['new']);
 
         // A field sent back at its live value does not undo the pending one.

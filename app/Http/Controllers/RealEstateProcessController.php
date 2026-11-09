@@ -3141,7 +3141,12 @@ class RealEstateProcessController extends Controller
             'house_vetoed' => (bool) ($house && ! $house->is_active && ! $house->awaitsFirstApproval()),
             // …and whether this process can put it back later (LF-100650).
             'house_veto_resumable' => (bool) ($house && $house->resumableByProcess($process)),
-            'house_rejected' => (bool) ($house && $house->status === 'rejected'),
+            // …and when it cannot, whose it is: the same sentence the resume
+            // refusal uses (rejected / management / another process).
+            'house_veto_reason' => $house && ! $house->is_active && ! $house->awaitsFirstApproval()
+                && ! $house->resumableByProcess($process)
+                ? $this->resumeRefusal($house, $process)
+                : null,
         ];
     }
 

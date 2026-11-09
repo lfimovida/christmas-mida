@@ -574,6 +574,12 @@ class HouseController extends Controller
             }
         } else {
             $house->update($houseData);
+            // LF-100650: a gestão a gravar a casa desligada é uma decisão da
+            // gestão, mesmo numa casa que um processo já tinha suspendido (o
+            // `is_active` não muda e o hook do modelo não a veria).
+            if ($isManager && array_key_exists('is_active', $houseData) && ! $houseData['is_active']) {
+                $house->deactivate(House::DEACTIVATED_BY_MANAGEMENT);
+            }
         }
 
         // Handle agent photo removal
@@ -801,6 +807,12 @@ class HouseController extends Controller
                 $updates[$key] = $change['new'];
             }
             $house->update($updates);
+            // LF-100650: aprovar uma desativação pedida é a gestão a desligar,
+            // mesmo que um processo a tenha suspendido entretanto (sem isto a
+            // casa ficava «suspensa pelo processo» e o consultor retomava-a).
+            if (array_key_exists('is_active', $updates) && ! $updates['is_active']) {
+                $house->deactivate(House::DEACTIVATED_BY_MANAGEMENT);
+            }
             // LF-100365: o `is_active` das pendentes (ex.: o agente pediu para
             // desactivar) já foi aplicado acima; não se força a casa de volta
             // para o ar. Só a aprovação de uma casa nova a activa.
