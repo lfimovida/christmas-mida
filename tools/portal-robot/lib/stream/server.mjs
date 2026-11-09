@@ -165,12 +165,23 @@ export async function startStreamServer(o) {
 
     const wss = new WebSocketServer({ noServer: true, maxPayload: 4096, perMessageDeflate: false });
     server.on('upgrade', (req, socket, head) => {
-        const url = new URL(req.url, 'http://localhost');
+        // LF-100690 (audit #57): anything thrown or emitted here before the ticket is
+        // checked would be uncaught and stop the whole service (every live session).
+        socket.on('error', (e) => log('upgrade_socket_error', { reason: safeErrorNote(e) }));
+        let url;
+        try {
+            url = new URL(req.url, 'http://localhost');
+        } catch {
+            socket.end('HTTP/1.1 400 Bad Request\r\n\r\n');
+            return;
+        }
         if (url.pathname !== '/ws' || (allowedOrigins.size && !allowedOrigins.has(String(req.headers.origin || '')))) {
             socket.end('HTTP/1.1 403 Forbidden\r\n\r\n');
             return;
         }
         wss.handleUpgrade(req, socket, head, (ws) => {
+            // an oversized or malformed frame before the hello: ws closes the connection itself
+            ws.on('error', (e) => log('ws_error', { reason: safeErrorNote(e) }));
             const helloTimer = setTimeout(() => ws.close(4401, 'no_ticket'), 10_000);
             ws.once('message', (data, isBinary) => {
                 clearTimeout(helloTimer);
