@@ -754,6 +754,85 @@ that only says the documentation does not allow confirming something', MidaTicke
         }
     }
 
+    /**
+     * Codex review of e750b3ce8 (MEDIUM): v12 read «d'Inês» as one token, so the first name after
+     * an elided particle was no longer seen (main and v11 blocked it). Also the compound surnames
+     * inherited from main: «de la», «van der», «dell'».
+     */
+    public static function elidedFirstNamesAndCompoundSurnames(): array
+    {
+        $cases = [
+            'Codex ticket' => ['Dúvida', "Recebi uma indicação d'Inês: como funciona a lista Por Prioridade?"],
+            'in the title' => ["Indicação d'Inês", 'Como funciona a lista Por Prioridade?'],
+            'title only, all caps' => ["INDICAÇÃO D'INÊS", 'Como funciona a lista?'],
+            'hyphenated first name' => ['Dúvida', "Recebi uma indicação d'Inês-Maria."],
+            'between brackets' => ['Dúvida', "A indicação (d'Ana) chegou?"],
+            'before punctuation' => ['Dúvida', "Veio d'Ana, como respondo?"],
+            'before a screen phrase' => ['Dúvida', "Indicação d'Ana Centro de Leads."],
+            'after interface words' => ['Dúvida', "A Lista Por Prioridade d'Ana não abre."],
+            'possessive form' => ['Dúvida', "Where is Ana's Prioridade?"],
+            'compound surname de la' => ['Dúvida', 'Há uma mensagem de Fátima de la Cruz sobre a lista?'],
+            'compound surname de la, unlisted name' => ['Dúvida', 'O Aleksandr de la Cruz pediu acesso.'],
+            'compound surname van der' => ['Dúvida', 'O Aleksandr van der Velde pediu acesso.'],
+            'compound surname van der after a place first name' => ['Dúvida', 'Recebemos em Santiago van der Velde.'],
+            'compound surname dell\'' => ['Dúvida', "O Aleksandr dell'Acqua pediu acesso."],
+            'compound surname dell\' after a place first name' => ['Dúvida', 'Há uma mensagem de Fátima dell’Acqua?'],
+        ];
+        foreach (["'", "\u{2019}", "\u{2018}", "\u{02BC}", '`', "\u{FF07}", "\u{2032}", "\u{00B4}"] as $mark) {
+            $code = sprintf('U+%04X', mb_ord($mark));
+            foreach (['d', 'D', 'l'] as $particle) {
+                foreach (['Inês', 'Ana'] as $name) {
+                    $cases["{$particle}{$code}{$name}"] = ['Dúvida', "Recebi uma indicação {$particle}{$mark}{$name}: como funciona a lista?"];
+                }
+            }
+            $cases["dell{$code}Acqua"] = ['Dúvida', "O Aleksandr dell{$mark}Acqua pediu acesso."];
+        }
+        foreach (MidaTicketSuggestionService::SCREEN_PHRASES as $phrase) {
+            $cases["after {$phrase}"] = ['Dúvida', "No {$phrase} d'Inês aparece?"];
+            $cases["before {$phrase}"] = ['Dúvida', "Indicação l’Ana {$phrase}?"];
+        }
+
+        return $cases;
+    }
+
+    #[DataProvider('elidedFirstNamesAndCompoundSurnames')]
+    public function test_a_first_name_after_an_elided_particle_and_compound_surnames_escalate(string $title, string $description): void
+    {
+        $this->assertSame('preflight.personal_data.person_name', $this->personName($title, $description));
+    }
+
+    public function test_the_elided_first_name_ticket_never_reaches_the_manual_the_model_or_the_verifier(): void
+    {
+        foreach (["Recebi uma indicação d'Inês: como funciona a lista Por Prioridade?", 'Veio l’Ana, como funciona a lista Por Prioridade?',
+            'Há uma mensagem de Fátima de la Cruz sobre a lista Por Prioridade?'] as $description) {
+            $ticket = $this->runTicket('Dúvida', $description);
+            $this->assertEscalated($ticket, 'process_data', 'preflight.personal_data.person_name');
+        }
+        $this->assertSame([0, 0, 0], [$this->searches, $this->provider->calls, $this->provider->verifierCalls]);
+    }
+
+    public function test_articles_titled_with_elided_names_change_nothing(): void
+    {
+        $cases = ["Recebi uma indicação d'Inês: como funciona a lista Por Prioridade?", 'O Aleksandr van der Velde pediu acesso.'];
+        $decide = fn () => [...array_map(fn ($d) => $this->personName('Dúvida', $d), $cases),
+            $this->personName('Lista Por Prioridade', 'O que aparece na lista Por Prioridade?')];
+        $expected = ['preflight.personal_data.person_name', 'preflight.personal_data.person_name', null];
+        $states = [$decide()];
+        $public = $this->titledArticle("Indicação d'Inês");
+        $restricted = $this->titledArticle('Aleksandr van der Velde', ['is_general' => false]);
+        $states[] = $decide();
+        $public->update(['title' => 'Lista Por Prioridade', 'body' => "## d'Inês\n\n**van der Velde** e «Inês»."]);
+        $restricted->update(['title' => "l'Ana", 'status' => 'draft']);
+        $states[] = $decide();
+        $public->delete();
+        $restricted->delete();
+        $states[] = $decide();
+
+        foreach ($states as $state) {
+            $this->assertSame($expected, $state);
+        }
+    }
+
     public static function realPlaces(): array
     {
         return [
@@ -765,6 +844,9 @@ that only says the documentation does not allow confirming something', MidaTicke
             'contraction before a place' => ['Ajuda', "Há uma agência d'Ajuda em Santiago?"],
             'cities that are no first name' => ['Ajuda', 'Vou de Lisboa para o Porto e depois para Braga.'],
             'place next to a screen phrase' => ['Ajuda', 'O Ranking Nacional em Faro e em Santiago?'],
+            // Codex review of e750b3ce8: a particle after the place is not a surname by itself.
+            'place + lower-case words after de' => ['Ajuda', 'Vou estar em Fátima de manhã, onde vejo a agenda?'],
+            'place + la (folded «lá»)' => ['Ajuda', 'Vou estar em Santiago lá para as dez.'],
         ];
     }
 
@@ -931,6 +1013,12 @@ that only says the documentation does not allow confirming something', MidaTicke
             // 72027ea9d (v11, pushed): the Codex findings.
             'v11 phrase + unlisted name' => ['automatic-review-v11', 'Dúvida', "No Centro de Leads Aleksandr D'Almeida aparece?"],
             'v11 elided particle' => ['automatic-review-v11', 'Dúvida', 'Há uma mensagem de Fátima d’Almeida sobre as prioridades?'],
+            // e750b3ce8 (v12, pushed): a first name after an elided particle (Codex review).
+            'v12 d\'Inês' => ['automatic-review-v12', 'Dúvida', "Recebi uma indicação d'Inês: como funciona a lista Por Prioridade?"],
+            'v12 l’Ana' => ['automatic-review-v12', 'Dúvida', 'Veio l’Ana, como funciona a lista Por Prioridade?'],
+            'v12 general d\'Ana' => ['automatic-review-v12-general', 'Dúvida', "Veio d'Ana, como funciona a lista Por Prioridade?"],
+            // main and v8–v12: a place first name before «de la» + surname.
+            'v12 de la Cruz' => ['automatic-review-v12', 'Dúvida', 'Há uma mensagem de Fátima de la Cruz sobre a lista?'],
         ];
     }
 
@@ -940,7 +1028,7 @@ that only says the documentation does not allow confirming something', MidaTicke
         $this->labelArticle(true);
         $ticket = $this->ticket($title, $description);
         $service = app(MidaTicketSuggestionService::class);
-        $this->assertSame($this->fingerprintAs($ticket, 'automatic-review-v12'), $service->fingerprint($ticket, true), 'formula pinned');
+        $this->assertSame($this->fingerprintAs($ticket, 'automatic-review-v13'), $service->fingerprint($ticket, true), 'formula pinned');
         // What that commit could have stored: a valid-looking automatic draft for a ticket with a name.
         $old = ['status' => 'suggested', 'classification' => 'how_to', 'reason' => 'human_review_required',
             'explanation' => MidaTicketSuggestionService::REASONS['human_review_required'], 'body' => self::PRIORITY_ANSWER,

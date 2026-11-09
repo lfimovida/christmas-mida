@@ -141,8 +141,10 @@ class MidaTicketSuggestionService
             // every v10 draft (pushed in 70b72e813): « ecra » right after a name and any first name
             // after em/para/no/na read as a place («Falei em Joana Ranking Nacional»); v12 retires
             // every v11 draft (pushed in 72027ea9d, Codex review): a phrase next to an unlisted name
-            // and elided surname particles («No Centro de Leads Aleksandr D'Almeida», «de Fátima d’Almeida»).
-            $automatic ? 'automatic-review-v12'.(config('mida_ticket_support.general_knowledge') ? '-general' : '') : 'manual-review-v12', $ticket->only(['id', 'user_id', 'category', 'title', 'description', 'status', 'assigned_to',
+            // and elided surname particles («No Centro de Leads Aleksandr D'Almeida», «de Fátima d’Almeida»);
+            // v13 retires every v12 draft (pushed in e750b3ce8, Codex review): a first name after an
+            // elided particle («indicação d'Inês») and compound surnames («de Fátima de la Cruz»).
+            $automatic ? 'automatic-review-v13'.(config('mida_ticket_support.general_knowledge') ? '-general' : '') : 'manual-review-v13', $ticket->only(['id', 'user_id', 'category', 'title', 'description', 'status', 'assigned_to',
                 'process_reference', 'proposal_id', 'real_estate_process_id', 'attachment_path']),
             $ticket->comments()->get(['id', 'body', 'updated_at'])->toArray(), $roles,
             ManualArticle::with('roles')->where('status', 'published')->where('include_in_mida', true)
@@ -812,17 +814,21 @@ class MidaTicketSuggestionService
         // joins a sequence like «da»), and a sequence that touches a screen phrase counts the
         // phrase as ONE word: «No Centro de Leads Aleksandr» and «Ranking Nacional Silva» stay a
         // name as on main, while the phrase alone («Onde está o Centro de Leads?») is not one.
-        $word = '(?:\p{L}'.self::APOSTROPHE.')?\p{Lu}\p{L}+';
-        preg_match_all('/(?<![\p{L}\p{N}])'.$word.'(?:[ -]+(?:(?i:d(?:[aeo]s?)?)[ -]+)?'.$word.')+(?![\p{L}\p{N}])/u', $text, $sequences, PREG_OFFSET_CAPTURE);
+        // Codex review of e750b3ce8: a token is letters joined by apostrophes («d'Inês», «dell'Acqua»),
+        // and a run of NAME_PARTICLES («de la», «van der») may sit between two capitalised words.
+        $word = '(?:\p{L}+'.self::APOSTROPHE.')*\p{Lu}\p{L}+';
+        $particles = '(?i:'.implode('|', self::NAME_PARTICLES).')';
+        preg_match_all('/(?<![\p{L}\p{N}])'.$word.'(?:[ -]+(?:'.$particles.'[ -]+)*'.$word.')+(?![\p{L}\p{N}])/u', $text, $sequences, PREG_OFFSET_CAPTURE);
         $names = self::firstNames();
+        $token = '/\p{L}+(?:'.self::APOSTROPHE.'\p{L}+)*/u';
         foreach ($sequences[0] as [$sequence, $offset]) {
-            preg_match_all('/(?:\p{L}'.self::APOSTROPHE.')?\p{L}+/u', $sequence, $parts, PREG_OFFSET_CAPTURE);
+            preg_match_all($token, $sequence, $parts, PREG_OFFSET_CAPTURE);
             $words = [];
             $phrase = 0;
             foreach ($parts[0] as [$part, $at]) {
                 if ($inScreen($offset + $at)) {
                     $phrase = 1;
-                } elseif (! in_array(mb_strtolower($part), [...self::ACRONYMS, ...self::COMMON_WORDS, 'd', 'da', 'de', 'do', 'das', 'dos'], true)) {
+                } elseif (! in_array(mb_strtolower($part), [...self::ACRONYMS, ...self::COMMON_WORDS, ...self::NAME_PARTICLES], true)) {
                     $words[] = $part;
                 }
             }
@@ -836,19 +842,30 @@ class MidaTicketSuggestionService
         // amanhã» is a person; «o cliente Santiago Costa» and «para Santiago Costa» stay a person.
         // Codex review of 72027ea9d: «d’Almeida» or «da Silva» right after it is a surname, not
         // a lower-case word («Há uma mensagem de Fátima d’Almeida» is a person).
-        preg_match_all('/(?:\p{L}'.self::APOSTROPHE.')?\p{L}+/u', $text, $words);
+        // Codex review of e750b3ce8 (MEDIUM): each part of a token is checked on its own, so the
+        // first name after an elided particle («d'Inês», «l’Ana») is a first name again, as on main;
+        // the particle is the word before it, never a place preposition.
+        preg_match_all($token, $text, $words);
         $words = $words[0];
-        $capitalised = fn (?string $w) => $w !== null && (preg_match('/^(?:\p{L}'.self::APOSTROPHE.')?\p{Lu}/u', $w) === 1
+        $capitalised = fn (?string $w) => $w !== null && (preg_match('/^(?:\p{L}+'.self::APOSTROPHE.')*\p{Lu}/u', $w) === 1
             || in_array(mb_strtolower($w), $names, true));
-        foreach ($words as $i => $word) {
-            if (! in_array(mb_strtolower($word), $names, true)) {
+        foreach ($words as $i => $token) {
+            $parts = preg_split('/'.self::APOSTROPHE.'/u', mb_strtolower($token));
+            $word = array_pop($parts);
+            if (array_intersect($parts, $names) !== []) {
+                return true;
+            }
+            if (! in_array($word, $names, true)) {
                 continue;
             }
-            $before = mb_strtolower($words[$i - 1] ?? '');
-            $after = $words[$i + 1] ?? null;
-            $surname = $capitalised($after) || (in_array(mb_strtolower((string) $after), ['d', 'da', 'de', 'do', 'das', 'dos'], true)
-                && $capitalised($words[$i + 2] ?? null));
-            $place = in_array(mb_strtolower($word), self::PLACE_FIRST_NAMES, true)
+            $before = $parts !== [] ? end($parts) : mb_strtolower($words[$i - 1] ?? '');
+            // A surname follows, also after a run of particles («Fátima de la Cruz», «van der Velde»).
+            $next = $i + 1;
+            while (in_array(mb_strtolower($words[$next] ?? ''), self::NAME_PARTICLES, true)) {
+                $next++;
+            }
+            $surname = $capitalised($words[$next] ?? null);
+            $place = in_array($word, self::PLACE_FIRST_NAMES, true)
                 && in_array($before, ['em', 'de', 'para', 'ate', 'no', 'na'], true)
                 && ! $surname;
             if (! $place) {
@@ -898,6 +915,13 @@ class MidaTicketSuggestionService
      * otherwise be one lower-case word.
      */
     private const APOSTROPHE = "['\x{2019}\x{2018}\x{02BC}\x{0060}\x{2032}]";
+
+    /**
+     * Codex review of e750b3ce8: particles of a surname, folded and lower case, a closed list in
+     * code («da Silva», «de la Cruz», «van der Velde»; «d»/«l» for ´, which folds to a space).
+     */
+    private const NAME_PARTICLES = ['d', 'l', 'da', 'de', 'do', 'das', 'dos', 'del', 'della', 'dell', 'der', 'den',
+        'di', 'du', 'la', 'le', 'van', 'von'];
 
     /**
      * Byte ranges [start, end) of every SCREEN_PHRASES occurrence in the folded text (any case,
