@@ -44,6 +44,8 @@ const SHOW_DONE_BUTTON_AFTER_MS = 20000;
 const STATE_LINE = {
     filed: { icon: "✅", text: "obtido e enviado à nossa equipa" },
     failed: { icon: "⚠️", text: "não foi obtido — carrega-o à mão abaixo" },
+    // LF-100687: obtained, then removed by the client — it is on offer again above
+    removed: { icon: "✖", text: "removeste este documento — podes obtê-lo outra vez acima" },
     pending: { icon: "⏳", text: "a aguardar" },
 };
 

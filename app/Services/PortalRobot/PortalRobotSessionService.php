@@ -812,11 +812,20 @@ final class PortalRobotSessionService
         $filing = $session->status === 'done' && ! $run && $session->reason === null
             && $session->finished_at !== null && $session->finished_at->gt(now()->subMinutes(2));
         $active = $session->isActive() || $filing;
+        // LF-100687: a filed line follows its document — once the client removed
+        // it (or it was purged), «obtido e enviado» would be false, and the same
+        // document is already on offer again.
+        $filedIds = collect((array) $run?->documents)
+            ->filter(fn ($r) => in_array($r['outcome'] ?? null, ['filed', 'duplicate'], true) && ! empty($r['document_id']))
+            ->pluck('document_id')->map(fn ($id) => (int) $id)->unique()->values()->all();
+        $alive = $filedIds === [] ? [] : Document::whereIn('id', $filedIds)->whereNull('purged_at')->pluck('id')->map(fn ($id) => (int) $id)->all();
         $documents = [];
         foreach ((array) $session->documents as $doc) {
             $rows = $byDoc[$doc] ?? [];
+            $filedRows = collect($rows)->filter(fn ($r) => in_array($r['outcome'], ['filed', 'duplicate'], true));
             $state = $rows === [] ? ($active ? 'pending' : 'failed')
-                : (collect($rows)->contains(fn ($r) => in_array($r['outcome'], ['filed', 'duplicate'], true)) ? 'filed' : 'failed');
+                : ($filedRows->isEmpty() ? 'failed'
+                    : ($filedRows->contains(fn ($r) => in_array((int) ($r['document_id'] ?? 0), $alive, true)) ? 'filed' : 'removed'));
             $note = $state === 'failed' && $rows !== [] ? (PortalRobotImportService::OUTCOME_LABELS[$rows[0]['outcome']] ?? null) : null;
             $documents[] = [
                 'doc'   => $doc,
