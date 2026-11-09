@@ -43,11 +43,17 @@ final class CommissionSavings
     /** Meses da evolução mensal mostrada na página e na exportação. */
     public const SERIES_MONTHS = 12;
 
-    /** @var Collection<int, object> extratos por pagar: user_id, ym, slug, value */
-    private Collection $unpaid;
+    /** @var array<int, Collection<int, object>> extratos por pagar por pessoa: ym, slug, value */
+    private array $unpaid;
 
-    /** @var Collection<int, object> lançamentos do livro: user_id, ym (null = antes da plataforma), amount, credit */
-    private Collection $ledger;
+    /** @var array<int, Collection<int, object>> lançamentos do livro por pessoa: ym (null = antes da plataforma), amount, credit */
+    private array $ledger;
+
+    /** @var array<int, array{opening: float, months: array<int, float>}> RetentionFund::timeline() */
+    private array $retention;
+
+    /** @var Collection<int, User> */
+    private Collection $users;
 
     public function __construct()
     {
@@ -64,7 +70,9 @@ final class CommissionSavings
                 'ym' => (int) $c->year * 100 + (int) $c->month,
                 'slug' => $c->status_slug,
                 'value' => CommissionsDashboardController::statementValue($c),
-            ]);
+            ])
+            ->groupBy('user_id')
+            ->all();
 
         $this->ledger = CancellationDebtBalance::query()
             ->leftJoin('commissions', 'commissions.id', '=', 'cancellation_debt_balances.commission_id')
@@ -90,7 +98,16 @@ final class CommissionSavings
                     'amount' => (float) $e->amount,
                     'credit' => $imported && (float) $e->amount < 0,
                 ];
-            });
+            })
+            ->groupBy('user_id')
+            ->all();
+
+        $this->retention = RetentionFund::timeline();
+
+        // Tudo é lido aqui, uma vez: rows() e series() só fazem contas em
+        // memória, por pessoa, sem consultas por mês (revisão do #947).
+        $ids = array_unique(array_merge(array_keys($this->unpaid), array_keys($this->ledger), array_keys($this->retention)));
+        $this->users = User::whereIn('id', $ids)->get(['id', 'name', 'agent_code'])->keyBy('id');
     }
 
     /** O último mês com extratos (AAAAMM), ou o mês corrente se não houver nenhum. */
@@ -108,29 +125,20 @@ final class CommissionSavings
      */
     public function rows(int $ym): array
     {
-        $unpaid = $this->unpaid->filter(fn ($s) => $s->ym <= $ym);
-        $credit = $this->ledger->filter(fn ($e) => $e->credit);
-        $debtEntries = $this->ledger->filter(fn ($e) => ! $e->credit && ($e->ym === null || $e->ym <= $ym));
-        $retention = RetentionFund::byUser($ym);
-
-        $ids = $unpaid->pluck('user_id')
-            ->merge($credit->pluck('user_id'))
-            ->merge($debtEntries->pluck('user_id'))
-            ->merge(array_keys($retention))
-            ->unique()->values();
-
-        $users = User::whereIn('id', $ids)->get(['id', 'name', 'agent_code'])->keyBy('id');
+        $ids = array_unique(array_merge(array_keys($this->unpaid), array_keys($this->ledger), array_keys($this->retention)));
 
         $rows = [];
         foreach ($ids as $id) {
-            $mine = $unpaid->where('user_id', $id);
+            $mine = ($this->unpaid[$id] ?? collect())->filter(fn ($s) => $s->ym <= $ym);
+            $entries = $this->ledger[$id] ?? collect();
             $pendingReceipt = round((float) $mine->where('slug', 'pending-receipt')->sum('value'), 2);
             $pendingPayment = round((float) $mine->where('slug', 'pending-payment')->sum('value'), 2);
             // O crédito está gravado negativo; aqui mostra-se como valor a pagar (positivo).
-            $openingCredit = round(-(float) $credit->where('user_id', $id)->sum('amount'), 2);
+            $openingCredit = round(-(float) $entries->where('credit', true)->sum('amount'), 2);
             $overdue = round($pendingReceipt + $pendingPayment + $openingCredit, 2);
-            $fund = round((float) ($retention[$id] ?? 0), 2);
-            $debt = round(max(0.0, (float) $debtEntries->where('user_id', $id)->sum('amount')), 2);
+            $fund = isset($this->retention[$id]) ? round(RetentionFund::accumulated($this->retention[$id], $ym), 2) : 0.0;
+            $debtSum = (float) $entries->filter(fn ($e) => ! $e->credit && ($e->ym === null || $e->ym <= $ym))->sum('amount');
+            $debt = round(max(0.0, $debtSum), 2);
 
             $values = [$pendingReceipt, $pendingPayment, $openingCredit, $fund, $debt];
             if (max(array_map('abs', $values)) < 0.005) {
@@ -142,7 +150,7 @@ final class CommissionSavings
                 ->sortKeys()
                 ->all();
 
-            $user = $users[$id] ?? null;
+            $user = $this->users[$id] ?? null;
             $rows[] = [
                 'user_id' => (int) $id,
                 'name' => $user?->name ?? '—',
@@ -183,8 +191,11 @@ final class CommissionSavings
     }
 
     /**
-     * O total acumulado em cada um dos últimos meses até ao escolhido — o
-     * valor que a Direção Financeira põe nas contas dos bancos, mês a mês.
+     * O total acumulado em cada um dos últimos meses até ao escolhido.
+     * RECALCULADO com o estado de pagamento de hoje (e com o crédito de
+     * abertura que existe hoje): o valor de um mês passado muda quando um
+     * extrato é pago ou um crédito é retirado. Não é o histórico do que
+     * estava guardado em cada mês — a página e o Excel dizem-no.
      *
      * @return array<int, array<string, mixed>>
      */

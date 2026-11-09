@@ -21,7 +21,7 @@ const COLUMNS = [
     ["to_keep", "Total a guardar"],
 ];
 
-export default function ComissoesAGuardar({ auth, month = "", rows = [], totals = {}, series = [] }) {
+export default function ComissoesAGuardar({ auth, month = "", rows = [], totals = {}, series = [], seriesCaveat = "", today = "" }) {
     const [selected, setSelected] = useState(month);
     const [open, setOpen] = useState(null);
 
@@ -52,11 +52,11 @@ export default function ComissoesAGuardar({ auth, month = "", rows = [], totals 
                 </form>
 
                 <section className="bg-white rounded-2xl p-4 space-y-4" aria-labelledby="a-guardar-totais">
-                    <h2 id="a-guardar-totais" className="text-lg font-bold text-primary">Total global</h2>
+                    <h2 id="a-guardar-totais" className="text-lg font-bold text-primary">Total global hoje{today ? ` (${today})` : ""}, acumulado até {periodLabel(month)}</h2>
                     <div className="flex flex-wrap gap-6">
                         <p><span className="text-sm text-neutral-700">Comissões em atraso</span><br /><strong className="text-xl" data-testid="total-overdue">{formatarCurrency(totals.overdue_total ?? 0)}</strong></p>
                         <p><span className="text-sm text-neutral-700">Fundo de retenção (cancelados)</span><br /><strong className="text-xl" data-testid="total-retention">{formatarCurrency(totals.retention_fund ?? 0)}</strong></p>
-                        <p><span className="text-sm text-neutral-700">Total a guardar</span><br /><strong className="text-xl" data-testid="total-to-keep">{formatarCurrency(totals.to_keep ?? 0)}</strong></p>
+                        <p><span className="text-sm text-neutral-700">Total a guardar hoje</span><br /><strong className="text-xl" data-testid="total-to-keep">{formatarCurrency(totals.to_keep ?? 0)}</strong></p>
                         <p><span className="text-sm text-neutral-700">Dívida de cancelados (deve o consultor)</span><br /><strong className="text-xl" data-testid="total-debt">{formatarCurrency(totals.cancellation_debt ?? 0)}</strong></p>
                     </div>
                     <ul className="text-xs text-neutral-700 list-disc pl-5 space-y-1">
@@ -133,6 +133,7 @@ export default function ComissoesAGuardar({ auth, month = "", rows = [], totals 
 
                 <section className="bg-white rounded-2xl p-4 space-y-4" aria-labelledby="a-guardar-meses">
                     <h2 id="a-guardar-meses" className="text-lg font-bold text-primary">Acumulado mês a mês</h2>
+                    <p className="text-sm font-semibold text-warning" data-testid="series-caveat">{seriesCaveat}</p>
                     <div className="overflow-x-auto">
                         <table className="w-full text-sm">
                             <thead>

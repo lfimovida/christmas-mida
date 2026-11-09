@@ -10,6 +10,7 @@ use App\Models\User;
 use App\Support\RetentionFund;
 use Database\Seeders\RolesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Inertia\Testing\AssertableInertia;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 use Tests\TestCase;
@@ -254,6 +255,8 @@ class CommissionSavingsTest extends TestCase
         $this->assertCount(2, $people);
 
         $series = $book->getSheetByName('Acumulado por mês')->toArray(null, false, false, false);
+        // A 1.ª linha avisa que a série é recalculada com o estado de hoje.
+        $this->assertSame(\App\Http\Controllers\CommissionSavingsController::SERIES_CAVEAT, $series[0][0]);
         $oct = collect($series)->first(fn ($r) => ($r[0] ?? null) === '2026-10');
         $this->assertEquals(798.49, (float) $oct[3]);
     }
@@ -271,5 +274,90 @@ class CommissionSavingsTest extends TestCase
 
         $this->assertSame('=1+1', $cell->getValue());
         $this->assertFalse($cell->isFormula());
+    }
+
+    public function test_the_monthly_series_says_it_is_recalculated_with_todays_status(): void
+    {
+        $this->scenario();
+
+        $this->actingAs($this->user('CEO'))
+            ->get(route('commissions.savings', ['mes' => '2026-10']))
+            ->assertInertia(fn (AssertableInertia $p) => $p
+                ->where('seriesCaveat', fn ($c) => str_contains($c, 'estado de pagamento de hoje'))
+                ->where('today', now()->format('d/m/Y')));
+    }
+
+    public function test_open_debt_never_goes_below_zero(): void
+    {
+        $u = $this->user('Consultant', ['agent_code' => '1500']);
+        $this->statement($u, (int) now()->format('Y'), (int) now()->format('n'), 'pending-receipt', 40);
+        // Abate maior do que a dívida (dados à mão): o livro corta a 0, aqui também.
+        $this->ledger($u, 'imported', 10);
+        $this->ledger($u, 'manual_recovery', -50);
+
+        $this->actingAs($this->user('CEO'))
+            ->get(route('commissions.savings', ['mes' => now()->format('Y-m')]))
+            ->assertInertia(fn (AssertableInertia $p) => $p
+                ->where('totals.cancellation_debt', 0)
+                ->where('rows', fn ($rows) => $this->rowFor(collect($rows)->all(), $u)['cancellation_debt'] == 0
+                    && $this->rowFor(collect($rows)->all(), $u)['to_keep'] == 40));
+    }
+
+    /** Insere $people pessoas com $months extratos por pagar cada (sem eventos de modelo, depressa). */
+    private function bulk(int $people, int $months): void
+    {
+        $users = User::factory()->count($people)->create(['opening_retention_fund' => 50]);
+        $rows = [];
+        foreach ($users as $u) {
+            for ($m = 1; $m <= $months; $m++) {
+                $rows[] = [
+                    'user_id' => $u->id, 'year' => 2026, 'month' => $m,
+                    'commission_status_id' => $this->status[$m % 2 ? 'pending-receipt' : 'pending-payment'],
+                    'total_api' => 0, 'gross_commission' => 10, 'retention_fund' => 1, 'net_amount' => 10,
+                    'created_at' => now(), 'updated_at' => now(),
+                ];
+            }
+            CancellationDebtBalance::create(['user_id' => $u->id, 'entry_type' => 'imported', 'amount' => -5, 'balance_after' => -5, 'description' => 'teste']);
+        }
+        foreach (array_chunk($rows, 500) as $chunk) {
+            Commission::insert($chunk);
+        }
+    }
+
+    private function queriesFor(User $viewer): int
+    {
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $this->actingAs($viewer)->get(route('commissions.savings', ['mes' => '2026-10']))->assertOk();
+        $count = count(DB::getQueryLog());
+        DB::disableQueryLog();
+
+        return $count;
+    }
+
+    public function test_query_count_and_time_do_not_grow_with_people_and_months(): void
+    {
+        $ceo = $this->user('CEO');
+        $this->bulk(2, 10);
+        // O 1.º pedido aquece caches de definições (consultas que não se repetem).
+        $this->queriesFor($ceo);
+        $small = $this->queriesFor($ceo);
+
+        $this->bulk(300, 10);
+        $start = microtime(true);
+        $large = $this->queriesFor($ceo);
+        $elapsed = microtime(true) - $start;
+
+        // Revisão do #947: antes, 300 pessoas × 10 meses levavam 6,35 s
+        // (um where por pessoa sobre todas as linhas, 13 vezes).
+        $this->assertSame($small, $large, 'o número de consultas não pode crescer com as pessoas');
+        $this->assertLessThan(3.0, $elapsed, sprintf('a página levou %.2f s', $elapsed));
+        fwrite(STDERR, sprintf("\n[LF-1651] 302 pessoas x 10 meses: %.2f s, %d consultas\n", $elapsed, $large));
+
+        $this->actingAs($ceo)->get(route('commissions.savings', ['mes' => '2026-10']))
+            ->assertInertia(fn (AssertableInertia $p) => $p
+                ->where('totals.people', 302)
+                ->where('totals.overdue_total', 302 * (100 + 5))
+                ->where('totals.retention_fund', 302 * (50 + 10)));
     }
 }

@@ -25,6 +25,9 @@ class CommissionSavingsController extends Controller
 {
     public const ROLES = ['CEO', 'FinancialDirector'];
 
+    /** O aviso da evolução mensal, na página e no Excel. */
+    public const SERIES_CAVEAT = 'Valores recalculados com o estado de pagamento de hoje; não é o histórico do que estava guardado em cada mês.';
+
     public static function canOpen(?User $user): bool
     {
         return $user !== null && $user->hasAnyRole(self::ROLES);
@@ -39,6 +42,8 @@ class CommissionSavingsController extends Controller
             'rows' => $data['rows'],
             'totals' => $data['totals'],
             'series' => $data['series'],
+            'seriesCaveat' => self::SERIES_CAVEAT,
+            'today' => now()->format('d/m/Y'),
         ]);
     }
 
@@ -52,7 +57,7 @@ class CommissionSavingsController extends Controller
         // ---------------------------------------------- folha 1: por pessoa
         $sheet = $book->getActiveSheet();
         $sheet->setTitle('Por pessoa');
-        $sheet->fromArray([['Comissões a guardar — acumulado até ' . $month]], null, 'A1');
+        $sheet->fromArray([['Comissões a guardar hoje (' . now()->format('d/m/Y') . ') — acumulado até ' . $month]], null, 'A1');
         $header = ['Código', 'Nome', 'Falta recibo', 'Recibo entregue, por pagar', 'Saldo anterior (crédito)',
             'Total em atraso', 'Fundo de retenção', 'Total a guardar', 'Dívida de cancelados (deve o consultor)'];
         $keys = ['pending_receipt', 'pending_payment', 'opening_credit', 'overdue_total', 'retention_fund', 'to_keep', 'cancellation_debt'];
@@ -85,13 +90,17 @@ class CommissionSavingsController extends Controller
         // ------------------------------------- folha 3: acumulado mês a mês
         $series = $book->createSheet();
         $series->setTitle('Acumulado por mês');
-        $series->fromArray(['Mês', 'Total em atraso', 'Fundo de retenção', 'Total a guardar', 'Dívida de cancelados'], null, 'A1');
-        $r = 2;
+        // A série é recalculada com o estado de hoje: o aviso vai na 1.ª linha,
+        // para ninguém a ler como o saldo histórico de cada mês.
+        $series->fromArray([[self::SERIES_CAVEAT]], null, 'A1');
+        $series->fromArray(['Até ao mês', 'Total em atraso', 'Fundo de retenção', 'Total a guardar', 'Dívida de cancelados'], null, 'A2');
+        $r = 3;
         foreach ($data['series'] as $s) {
             $series->fromArray([$s['period'], $s['overdue_total'], $s['retention_fund'], $s['to_keep'], $s['cancellation_debt']], null, 'A' . $r, true);
             $r++;
         }
-        $series->getStyle('1:1')->getFont()->setBold(true);
+        $series->getStyle('A1')->getFont()->setItalic(true);
+        $series->getStyle('2:2')->getFont()->setBold(true);
 
         $book->setActiveSheetIndex(0);
         $filename = 'comissoes-a-guardar-' . $month . '.xlsx';

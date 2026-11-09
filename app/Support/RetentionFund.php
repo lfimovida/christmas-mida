@@ -31,19 +31,47 @@ final class RetentionFund
      */
     public static function byUser(?int $upToYm = null): array
     {
-        $funds = [];
+        return array_map(fn (array $t) => self::accumulated($t, $upToYm), self::timeline());
+    }
+
+    /**
+     * Os dados do fundo de todas as pessoas, lidos uma vez (duas consultas):
+     * o saldo de abertura e o retido em cada mês. A página «Comissões a
+     * guardar» acumula daqui os 12 meses sem voltar à base de dados.
+     *
+     * @return array<int, array{opening: float, months: array<int, float>}> user_id => dados
+     */
+    public static function timeline(): array
+    {
+        $timeline = [];
 
         foreach (User::query()->whereNotNull('opening_retention_fund')->where('opening_retention_fund', '<>', 0)
             ->pluck('opening_retention_fund', 'id') as $id => $opening) {
-            $funds[(int) $id] = (float) $opening;
+            $timeline[(int) $id] = ['opening' => (float) $opening, 'months' => []];
         }
 
-        foreach (self::retained($upToYm)->groupBy('user_id')->selectRaw('user_id, SUM(retention_fund) AS total')
+        foreach (Commission::query()->groupBy('user_id', 'year', 'month')
+            ->selectRaw('user_id, year * 100 + month AS ym, SUM(retention_fund) AS total')
             ->toBase()->get() as $row) {
-            $funds[(int) $row->user_id] = ($funds[(int) $row->user_id] ?? 0.0) + (float) $row->total;
+            $id = (int) $row->user_id;
+            $timeline[$id] ??= ['opening' => 0.0, 'months' => []];
+            $timeline[$id]['months'][(int) $row->ym] = (float) $row->total;
         }
 
-        return $funds;
+        return $timeline;
+    }
+
+    /** O fundo de uma entrada da timeline até ao mês (AAAAMM), inclusive; null = tudo. */
+    public static function accumulated(array $entry, ?int $upToYm = null): float
+    {
+        $sum = $entry['opening'];
+        foreach ($entry['months'] as $ym => $total) {
+            if ($upToYm === null || $ym <= $upToYm) {
+                $sum += $total;
+            }
+        }
+
+        return $sum;
     }
 
     private static function retained(?int $upToYm): Builder
