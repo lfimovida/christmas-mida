@@ -69,8 +69,8 @@ export default function OverdueReport({ auth, report, totals, filters }) {
             </div>
 
             <div className="bg-white rounded-lg p-4 mb-6 shadow-sm">
-                <p className="text-sm text-neutral-700 mb-1">Total de pr&eacute;mios em atraso: <span className="font-bold text-lg">{formatCurrency(totals?.total_amount)}</span></p>
-                <p className="text-sm text-neutral-600">{totals?.agents_affected || 0} agentes com pr&eacute;mios em atraso</p>
+                <p className="text-sm text-neutral-700 mb-1">Total de pr&eacute;mios dos estados apresentados: <span className="font-bold text-lg">{formatCurrency(totals?.total_amount)}</span></p>
+                <p className="text-sm text-neutral-600">{totals?.agents_affected || 0} agentes nos estados apresentados</p>
             </div>
 
             {/* Filters */}
