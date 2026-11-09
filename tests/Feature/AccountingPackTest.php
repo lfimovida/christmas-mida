@@ -44,6 +44,9 @@ class AccountingPackTest extends TestCase
 
     private bool $aiFails = false;
 
+    /** Corre enquanto o modelo falso «pensa» (uma correção dela a meio da leitura). */
+    private ?\Closure $duringAi = null;
+
     /** O texto que o leitor falso devolve. */
     private array $textRead = ['text' => 'FATURA FT 2026/1 sintética', 'source' => 'ocr', 'pages' => 1];
 
@@ -94,6 +97,9 @@ class AccountingPackTest extends TestCase
     public function fakeChat(array $messages): array
     {
         $this->aiRequests[] = $messages;
+        if ($this->duringAi !== null) {
+            ($this->duringAi)();
+        }
         if ($this->aiFails) {
             throw new RuntimeException('provider down: SYNTHETIC SECRET TEXT');
         }
@@ -401,11 +407,16 @@ class AccountingPackTest extends TestCase
     {
         $df = $this->user('FinancialDirector');
         $receipt = $this->receipt('2026-09-15 10:00:00', self::pdf('Recibo verde sintético'), 1234.5, 'PT 123 456 789');
+        // Um acerto da Financeira: o recibo é do «Total Líquido» (líquido + acertos).
+        \App\Models\CommissionAdjustment::create(['commission_id' => $receipt->commission_id, 'description' => 'Acerto sintético',
+            'amount' => -34.50, 'category' => 'correction', 'created_by' => $df->id]);
+        \App\Models\CommissionAdjustment::create(['commission_id' => $receipt->commission_id, 'description' => 'Bónus sintético',
+            'amount' => 10.00, 'category' => 'bonus', 'created_by' => $df->id]);
 
         $this->actingAs($df)->get(route('accounting.month', [2026, 9]))->assertOk();
 
         $ref = AccountingDocument::firstOrFail();
-        $this->assertSame(['fatura-recibo', 'despesa', 'Agente Sintético', '123456789', '2026-09-15', '1234.50', 'platform', AccountingDocument::READ_DONE],
+        $this->assertSame(['fatura-recibo', 'despesa', 'Agente Sintético', '123456789', '2026-09-15', '1210.00', 'platform', AccountingDocument::READ_DONE],
             [$ref->doc_type, $ref->direction, $ref->entity_name, $ref->entity_nif, $ref->doc_date->format('Y-m-d'), $ref->total, $ref->text_source, $ref->read_status]);
         $this->assertSame(hash('sha256', self::pdf('Recibo verde sintético')), $ref->sha256);
         $this->assertSame('application/pdf', $ref->mime);
@@ -573,6 +584,26 @@ class AccountingPackTest extends TestCase
         $this->assertSame('Nome Certo', $doc->entity_name);
         $this->assertSame('12.50', $doc->total);
         $this->assertSame('fatura', $doc->doc_type, 'os campos não revistos seguem a leitura');
+    }
+
+    public function test_a_correction_made_while_the_ai_is_reading_survives_the_read(): void
+    {
+        $df = $this->user('FinancialDirector');
+        $doc = $this->doc(['read_status' => AccountingDocument::READ_PENDING, 'entity_name' => null, 'confidence' => null]);
+        $this->aiAnswer = ['type' => 'fatura', 'direction' => 'despesa', 'entity_name' => 'IA Errada', 'total' => 40, 'confidence' => 0.9];
+        // Ela corrige o nome pelo ecrã enquanto o OCR + modelo correm.
+        $this->duringAi = function () use ($df, $doc) {
+            $this->duringAi = null;
+            $this->actingAs($df)->patch(route('accounting.update', $doc->id), ['entity_name' => 'Nome Dela'])->assertSessionHas('success');
+        };
+
+        (new ReadAccountingDocument($doc->id))->handle(app(AccountingExtraction::class));
+
+        $doc->refresh();
+        $this->assertCount(1, $this->aiRequests);
+        $this->assertSame('Nome Dela', $doc->entity_name);
+        $this->assertSame(['entity_name'], $doc->reviewed_fields);
+        $this->assertSame([AccountingDocument::READ_DONE, '40.00', 'fatura'], [$doc->read_status, $doc->total, $doc->doc_type]);
     }
 
     public function test_a_model_failure_pauses_the_reading_and_the_document_is_read_again_by_itself_after_the_pause(): void
