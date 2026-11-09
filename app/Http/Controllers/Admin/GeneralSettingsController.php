@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\GeneralSetting;
 use App\Models\Role;
+use App\Support\MidaDailyLimit;
 use App\Support\MidaMeetingAccess;
 use App\Support\ProcessEmailAccess;
 use App\Support\VisibilityScope;
@@ -70,6 +71,12 @@ class GeneralSettingsController extends Controller
             'midaMeetingsAccess' => [
                 'current' => MidaMeetingAccess::roles(),
             ],
+            // LF-100651 — limite diário de mensagens da Mida por pessoa (0 = sem limite).
+            'midaDailyLimit' => [
+                'current' => MidaDailyLimit::limit(),
+                'default' => MidaDailyLimit::DEFAULT_LIMIT,
+                'max' => MidaDailyLimit::MAX_LIMIT,
+            ],
             'visibilityScope' => [
                 'roles' => collect(VisibilityScope::ROLES)
                     ->map(fn ($label, $name) => ['name' => $name, 'label' => $label])
@@ -115,6 +122,9 @@ class GeneralSettingsController extends Controller
             // LF-100512 — quem abre «Reuniões da Mida».
             'mida_meetings_access_roles' => 'nullable|array',
             'mida_meetings_access_roles.*' => 'string|max:120',
+            // LF-100651 — mensagens por pessoa e por dia; 0 = sem limite. Vazio é
+            // recusado (não quer dizer «sem limite» por engano).
+            'mida_daily_message_limit' => 'sometimes|required|integer|min:0|max:'.MidaDailyLimit::MAX_LIMIT,
             // LF-100309 — papel => propria_estrutura | rede_inteira.
             'visibility_scope' => 'nullable|array',
             'visibility_scope.*' => ['string', Rule::in(array_keys(VisibilityScope::VALUES))],
@@ -223,6 +233,15 @@ class GeneralSettingsController extends Controller
             GeneralSetting::updateOrCreate(
                 ['key' => \App\Support\MidaMeetingAccess::SETTING_KEY],
                 ['value' => json_encode($meetingRoles), 'type' => 'json']
+            );
+        }
+
+        // LF-100651 — só gravado quando o pedido o traz: um formulário aberto antes
+        // deste campo não repõe nem tira o limite.
+        if (array_key_exists('mida_daily_message_limit', $validated)) {
+            GeneralSetting::updateOrCreate(
+                ['key' => MidaDailyLimit::SETTING_KEY],
+                ['value' => (string) (int) $validated['mida_daily_message_limit'], 'type' => 'integer']
             );
         }
 

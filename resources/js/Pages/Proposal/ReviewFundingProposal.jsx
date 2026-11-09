@@ -219,7 +219,8 @@ export default function ReviewFundingProposal({
                                         title="Notas"
                                         optional
                                         placeholder={
-                                            (statusHistory && statusHistory[0]?.description) ??
+                                            // LF-1628: the last note a person wrote, not a platform row (portal robot)
+                                            (statusHistory && statusHistory.find((h) => h.user)?.description) ??
                                             "SE TENS ALGO A ACRESCENTAR, FÁ-LO AQUI..."
                                         }
                                         className="mt-2 rounded-lg bg-neutral-50 "
