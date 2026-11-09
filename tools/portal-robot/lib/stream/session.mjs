@@ -194,14 +194,13 @@ export class StreamSession {
         const first = this.state === 'waiting';
         this.state = 'login';
         this.send({ type: 'viewport', width: VIEWPORT.width, height: VIEWPORT.height });
-        this.send({ type: 'phase', phase: 'login', portal: this.portal });
+        // LF-100686: a client coming back while the login is being confirmed gets no screen
+        this.send(this.confirming ? { type: 'phase', phase: 'confirming' } : { type: 'phase', phase: 'login', portal: this.portal });
         ws.on('message', (data, isBinary) => this.onMessage(data, isBinary));
         ws.on('close', () => this.onSocketClose(ws));
         ws.on('error', () => {});
         this.touch();
-        // LF-100686: a client coming back while the login is being confirmed gets no screen
-        if (this.confirming) this.send({ type: 'phase', phase: 'confirming' });
-        else this.startScreencast();
+        if (!this.confirming) this.startScreencast();
         if (first) this.notify('streaming', {}).catch(() => {});
         this.log('client_attached', { sid: this.sid });
         return true;
@@ -288,11 +287,14 @@ export class StreamSession {
         // only a session that went THROUGH the login page counts as logged in
         if (onLogin || this.state !== 'login' || !this.sawLogin || !looksAuthenticated(url, this.portal, this.hosts)) {
             this.offLoginSince = null;
-            // LF-100686: back on the login (or off the portal's area) for a while → the client takes over again.
-            // A short SSO bounce (checkStatus) comes back on its own and does not flash the screen.
-            if (this.confirming) {
+            // LF-100686: back on the login page for a while → the client takes over again. A short SSO
+            // bounce (checkStatus) comes back on its own and does not flash the screen; any other page
+            // off the portal's area stays covered.
+            if (this.confirming && onLogin) {
                 if (this.backSince === null) this.backSince = Date.now();
                 else if (Date.now() - this.backSince >= this.timeouts.authStable) this.resumeLogin();
+            } else {
+                this.backSince = null;
             }
             return;
         }
@@ -326,8 +328,10 @@ export class StreamSession {
     }
 
     /**
-     * LF-100686: the pages the portal lands on after the login form (the AT's own error page
-     * included), host + path + HTTP status, never the query string (safePath). Capped.
+     * LF-100686: the pages the portal lands on after the login (the AT's own error page included):
+     * a page on the portal's area, or any page that answered with an error status. Host + path +
+     * HTTP status, never the query string (safePath). Pages the client walks through before the
+     * login (other ways in, redirect hops) are not logged, so they cannot use up the cap.
      */
     logPostLoginPage(resp) {
         if (!this.sawLogin || this.postLoginPages >= 5 || (this.state !== 'waiting' && this.state !== 'login')) return;
@@ -336,6 +340,7 @@ export class StreamSession {
             if (!req.isNavigationRequest() || req.frame() !== this.page.mainFrame()) return;
             const url = resp.url();
             if (isLoginUrl(url, this.portal, this.hosts)) return;
+            if (!looksAuthenticated(url, this.portal, this.hosts) && resp.status() < 400) return;
             this.postLoginPages += 1;
             this.log('post_login_page', { sid: this.sid, path: url, status: resp.status() });
         } catch {

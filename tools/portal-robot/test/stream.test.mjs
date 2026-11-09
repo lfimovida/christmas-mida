@@ -191,6 +191,7 @@ describe('streamed login against the mock portal', { skip: findChrome() ? false 
         let frames = 0;
         let firstFrame = null;
         const frameTimes = []; // LF-100686: when each frame arrived
+        const phaseTimes = []; // LF-100686: when each phase arrived, and how many frames had arrived by then
         const waiters = [];
         const check = () => {
             for (const w of [...waiters]) if (w.pred()) {
@@ -207,7 +208,10 @@ describe('streamed login against the mock portal', { skip: findChrome() ? false 
                 firstFrame = firstFrame || data;
             } else {
                 const m = JSON.parse(String(data));
-                if (m.type === 'phase') phases.push(m);
+                if (m.type === 'phase') {
+                    phases.push(m);
+                    phaseTimes.push({ phase: m.phase, at: Date.now(), frames }); // LF-100686
+                }
             }
             check();
         });
@@ -231,7 +235,7 @@ describe('streamed login against the mock portal', { skip: findChrome() ? false 
             send({ t: 'm', a: 'up', x: nx, y: ny, b: 'left', c: 1 });
         };
         return {
-            ws, phases, send, click, until, frameTimes,
+            ws, phases, send, click, until, frameTimes, phaseTimes,
             get frames() { return frames; },
             get firstFrame() { return firstFrame; },
             get closed() { return closed; },
@@ -416,6 +420,10 @@ describe('streamed login against the mock portal', { skip: findChrome() ? false 
             assert.ok(mock.state.errorPageServedAt, 'the mock showed its error page');
             const late = c.frameTimes.filter((t) => t > mock.state.errorPageServedAt + 200).length;
             assert.equal(late, 0, `frames of the portal reached the client after the login: ${late}`);
+            // the screen goes dark as the error page arrives, and not one frame follows it
+            const confirming = c.phaseTimes.find((p) => p.phase === 'confirming');
+            assert.ok(confirming.at <= mock.state.errorPageServedAt + 200, `covered ${confirming.at - mock.state.errorPageServedAt} ms after the error page`);
+            assert.equal(c.frames, confirming.frames, 'no frame after the screen was covered');
             const names = c.phases.map((p) => p.phase);
             assert.ok(names.includes('confirming') && names.indexOf('confirming') < names.indexOf('collecting'), names.join(','));
             const pages = lines.map((l) => JSON.parse(l)).filter((l) => l.event === 'post_login_page');
