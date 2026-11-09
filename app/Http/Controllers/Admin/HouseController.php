@@ -556,34 +556,12 @@ class HouseController extends Controller
         }
 
         $sentForApproval = false;
-        $needsApproval = ! $isManager
-            && ($house->status === 'approved' || $house->is_active || $house->hasPendingChanges());
+        // LF-100650: a regra e a junção vivem no modelo (House::editsNeedApproval
+        // e House::mergePendingChanges), as mesmas que o processo usa.
+        $needsApproval = ! $isManager && $house->editsNeedApproval();
 
         if ($needsApproval) {
-            // Junta às pendentes que já existam: o formulário mostra os valores
-            // publicados, por isso um campo igual ao publicado não desfaz uma
-            // alteração pendente anterior.
-            $pendingChanges = $house->pending_changes ?: [];
-            foreach ($houseData as $key => $value) {
-                // LF-100576: the request arrives trimmed (TrimStrings) and the
-                // browser posts textareas with "\r\n"; the stored text may not
-                // match (reject() joins notes with "\n\n", and rows rejected
-                // before this change start with it). A difference only in
-                // line-break style or leading/trailing whitespace is no change.
-                $stored = $house->$key;
-                if (is_string($stored) && is_string($value)) {
-                    $normalise = fn (string $text) => trim(str_replace(["\r\n", "\r"], "\n", $text));
-                    if ($normalise($stored) === $normalise($value)) {
-                        continue;
-                    }
-                }
-                if ($stored != $value) {
-                    $pendingChanges[$key] = [
-                        'old' => $house->$key,
-                        'new' => $value
-                    ];
-                }
-            }
+            $pendingChanges = $house->mergePendingChanges($houseData);
 
             if (!empty($pendingChanges)) {
                 $house->update([
@@ -867,10 +845,10 @@ class HouseController extends Controller
                 'private_notes' => $rejectionNote,
             ]);
         } else {
-            // Reject new house
-            $house->update([
+            // Reject new house. LF-100650: recorded as a rejection, which the
+            // process's «Voltar a publicar» can never undo.
+            $house->deactivate(House::DEACTIVATED_BY_REJECTION, null, [
                 'status' => 'rejected',
-                'is_active' => false,
                 'private_notes' => $rejectionNote,
             ]);
         }

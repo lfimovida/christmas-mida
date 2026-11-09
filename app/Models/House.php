@@ -181,7 +181,121 @@ class House extends Model
                 && ! $house->mayBePublished()) {
                 throw new \DomainException(self::ENERGY_CERTIFICATE_REFUSAL);
             }
+
+            // LF-100650 — quem desligou a casa. Ligar limpa sempre; desligar
+            // sem dizer quem (o interruptor da Gestão de Imóveis, uma
+            // desativação aprovada lá, o formulário da gestão) é a gestão.
+            // O processo e a rejeição dizem-no explicitamente (deactivate()).
+            if ($house->isDirty('is_active')) {
+                if ($house->is_active) {
+                    $house->deactivated_by = null;
+                    $house->deactivated_by_process_id = null;
+                } elseif (! $house->isDirty('deactivated_by')) {
+                    $house->deactivated_by = self::DEACTIVATED_BY_MANAGEMENT;
+                    $house->deactivated_by_process_id = null;
+                }
+            }
         });
+    }
+
+    // ------------------------------------------- quem desligou (LF-100650)
+    //
+    // `is_active` é um interruptor só, e três pessoas diferentes o desligam:
+    // o processo («Suspender anúncio»), a gestão (Gestão de Imóveis) e a
+    // rejeição. O «Voltar a publicar» do processo só pode desfazer o primeiro
+    // — e só o processo que suspendeu. As colunas não estão em $fillable: só
+    // deactivate() e o hook acima as escrevem.
+
+    /** O «Suspender anúncio» de um processo (deactivated_by_process_id diz qual). */
+    public const DEACTIVATED_BY_PROCESS = 'process';
+
+    /** O interruptor da Gestão de Imóveis (gestão ou o agente dono a tirar do ar). */
+    public const DEACTIVATED_BY_MANAGEMENT = 'management';
+
+    /** A gestão rejeitou a casa (Admin\HouseController::reject). */
+    public const DEACTIVATED_BY_REJECTION = 'rejected';
+
+    /** Desliga a casa dizendo quem o fez; os outros campos vão no mesmo save. */
+    public function deactivate(string $by, ?int $processId = null, array $attributes = []): void
+    {
+        $this->fill($attributes);
+        $this->forceFill([
+            'is_active' => false,
+            'deactivated_by' => $by,
+            'deactivated_by_process_id' => $by === self::DEACTIVATED_BY_PROCESS ? $processId : null,
+        ])->save();
+    }
+
+    /**
+     * Este processo pode pôr a casa de volta no site com «Voltar a publicar»?
+     * Só se foi ELE que a suspendeu. Uma casa desligada pela gestão, rejeitada
+     * ou desligada antes de esta coluna existir (NULL: origem desconhecida)
+     * fica como está — volta a ligá-la a gestão, em Gestão de Imóveis.
+     */
+    public function resumableByProcess(RealEstateProcess $process): bool
+    {
+        return ! $this->is_active
+            && $this->status !== 'rejected'
+            && $this->deactivated_by === self::DEACTIVATED_BY_PROCESS
+            && (int) $this->deactivated_by_process_id === (int) $process->id;
+    }
+
+    /**
+     * Uma casa que nunca foi revista: `pending` SEM `pending_changes`, e que a
+     * gestão não desligou nem rejeitou. É a que entrar na etapa de anúncio
+     * aprova (approveForAdvertising).
+     */
+    public function awaitsFirstApproval(): bool
+    {
+        return $this->status === 'pending'
+            && ! $this->hasPendingChanges()
+            && ! in_array($this->deactivated_by, [self::DEACTIVATED_BY_MANAGEMENT, self::DEACTIVATED_BY_REJECTION], true);
+    }
+
+    /**
+     * As alterações pedidas, juntas às pendentes que já existam — o circuito
+     * de aprovação de Gestão de Imóveis (LF-100348) e do processo (LF-100650).
+     *
+     * O formulário mostra os valores publicados, por isso um campo igual ao
+     * publicado não desfaz uma alteração pendente anterior; e uma alteração
+     * já pendente mantém o «old» original (o valor que está no site).
+     * LF-100576: a diferença só em quebras de linha ("\r\n" do browser) ou em
+     * espaços nas pontas não é alteração.
+     *
+     * @return array<string, array{old: mixed, new: mixed}>
+     */
+    public function mergePendingChanges(array $data): array
+    {
+        $pendingChanges = $this->pending_changes ?: [];
+        foreach ($data as $key => $value) {
+            $stored = $this->$key;
+            if (is_string($stored) && is_string($value)) {
+                $normalise = fn (string $text) => trim(str_replace(["\r\n", "\r"], "\n", $text));
+                if ($normalise($stored) === $normalise($value)) {
+                    continue;
+                }
+            }
+            if ($stored != $value) {
+                $pendingChanges[$key] = [
+                    'old' => $pendingChanges[$key]['old'] ?? $stored,
+                    'new' => $value,
+                ];
+            }
+        }
+
+        return $pendingChanges;
+    }
+
+    /**
+     * Uma edição a esta casa precisa de aprovação? Sim se já foi revista, se
+     * está no ar ou se já tem alterações à espera. O site público só olha
+     * para `is_active`, não para `status`: depois da primeira edição a casa
+     * fica `pending` e continua no ar. Direto só numa casa nunca revista e
+     * fora do site (rascunho ou rejeitada).
+     */
+    public function editsNeedApproval(): bool
+    {
+        return $this->status === 'approved' || (bool) $this->is_active || $this->hasPendingChanges();
     }
 
     /** As casas no ar de antes da regra: a gestão vê-as listadas. */
@@ -421,12 +535,13 @@ class House extends Model
      * Only a never-reviewed house: `pending` WITHOUT `pending_changes`. A house
      * that was approved and then deactivated keeps the veto (that is what the
      * switch is for), and a pending edit by an agent still needs a manager.
+     * LF-100650: so does a pending house that management switched off.
      *
      * @return bool whether it changed anything
      */
     public function approveForAdvertising(): bool
     {
-        if ($this->status !== 'pending' || $this->hasPendingChanges()) {
+        if (! $this->awaitsFirstApproval()) {
             return false;
         }
         // LF-1502 (revisão do #830): sem certificado nem exceção não se publica.
