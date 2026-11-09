@@ -471,6 +471,42 @@ class AccountingPackTest extends TestCase
         $this->assertContains('documentos/2026-09-15 Agente Sintetico - fatura-recibo.pdf', $names);
     }
 
+    public function test_the_zip_and_excel_export_an_included_receipt_alongside_uploads_without_lazy_loading(): void
+    {
+        // Lazy loading só rebenta com mais de um modelo na coleção: dois
+        // recibos e um upload, como no mês verdadeiro (validação em Chrome, 500).
+        $this->assertTrue(\Illuminate\Database\Eloquent\Model::preventsLazyLoading());
+        $ceo = $this->user('CEO');
+        $this->receipt('2026-09-15 10:00:00', self::pdf('Recibo um'), 300);
+        $this->receipt('2026-09-16 10:00:00', self::pdf('Recibo dois'), 200);
+        $this->doc(['entity_name' => 'Fornecedor', 'doc_date' => '2026-09-01', 'doc_type' => 'fatura', 'direction' => 'despesa', 'total' => '5.00']);
+        $this->actingAs($ceo)->get(route('accounting.month', [2026, 9]))->assertOk();
+
+        $response = $this->actingAs($ceo)->get(route('accounting.export.zip', [2026, 9]));
+        $response->assertOk();
+        $zip = new ZipArchive;
+        $zip->open($response->baseResponse->getFile()->getPathname());
+        $one = $zip->getFromName('documentos/2026-09-15 Agente Sintetico - fatura-recibo.pdf');
+        $two = $zip->getFromName('documentos/2026-09-16 Agente Sintetico - fatura-recibo.pdf');
+        $missing = $zip->getFromName('FICHEIROS EM FALTA.txt');
+        $zip->close();
+        $this->assertSame(self::pdf('Recibo um'), $one);
+        $this->assertSame(self::pdf('Recibo dois'), $two);
+        $this->assertFalse($missing);
+
+        $this->actingAs($ceo)->get(route('accounting.export.xlsx', [2026, 9]))->assertOk();
+    }
+
+    public function test_without_ai_configured_each_queued_row_says_why(): void
+    {
+        config(['services.mida.azure.endpoint' => null, 'services.mida.azure.api_key' => null]);
+        $df = $this->user('FinancialDirector');
+        $doc = $this->doc(['read_status' => AccountingDocument::READ_PENDING]);
+
+        $shown = collect($this->monthProps($df)['documents'])->firstWhere('id', $doc->id);
+        $this->assertSame(AccountingDocument::READ_ERRORS['ai_not_configured'], $shown['read_error']);
+    }
+
     public function test_receipt_sync_is_idempotent_even_when_two_requests_race(): void
     {
         $receipt = $this->receipt('2026-09-15 10:00:00', self::pdf('Recibo'), 300);
