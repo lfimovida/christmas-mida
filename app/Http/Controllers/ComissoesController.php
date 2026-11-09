@@ -439,6 +439,8 @@ class ComissoesController extends Controller
                 'sort' => $sort,
             ],
             'canOpenCommissionsDashboard' => CommissionsDashboardController::canOpen($user),
+            // LF-1652 — a ligação aos prémios em atraso, só a quem a rota deixa entrar.
+            'canOpenOverduePremiums' => $user->hasAnyRole(['CEO', 'FinancialDirector']),
         ]);
     }
 
@@ -579,6 +581,12 @@ class ComissoesController extends Controller
         ]);
     }
 
+    /**
+     * LF-1652 — «Prémios em atraso». Soma o PRÉMIO comercial (`premium_commercial`)
+     * dos recibos em atraso / em cobrança / em anulação / anulados, por agente da
+     * apólice. NÃO são as comissões devidas aos agentes: as comissões a guardar
+     * são outro ecrã (LF-1651); este mostra o valor das apólices em dívida.
+     */
     public function overdueReport()
     {
         $user = Auth::user();
@@ -601,12 +609,10 @@ class ComissoesController extends Controller
             $query->where('period_from', '<=', $endDate);
         }
 
-        try {
-            $payments = $query->get();
-        } catch (\Exception $e) {
-            $payments = collect();
-            \Illuminate\Support\Facades\Log::error("Overdue report query failed: " . $e->getMessage());
-        }
+        // LF-1652 — sem try/catch: uma consulta falhada rebenta (500, fica no log)
+        // em vez de aparecer como «0 € em atraso», que a Direção Financeira leria
+        // como «está tudo pago».
+        $payments = $query->get();
 
         // Group by user
         $byUser = $payments->groupBy(function ($payment) {
