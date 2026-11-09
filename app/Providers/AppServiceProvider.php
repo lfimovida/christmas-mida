@@ -244,6 +244,20 @@ class AppServiceProvider extends ServiceProvider
             $request->user() ? 'session-user:'.$request->user()->id : 'session-user-ip:'.$request->ip()
         ));
 
+        // LF-100649 — consultas de profissões/perguntas do simulador de
+        // Acidentes Pessoais (falam com a Real Vida, também usadas pelo staff).
+        // Balde próprio, por utilizador ou IP; 60/min cobre muito bem uma
+        // cotação (1 lista + 1 pedido por profissão escolhida).
+        RateLimiter::for('simulator-lookups', fn (Request $request) => Limit::perMinute(60)->by(
+            $request->user() ? 'simulator-lookups:'.$request->user()->id : 'simulator-lookups-ip:'.$request->ip()
+        ));
+        // LF-100648 — POST /redefinir-password (token + email + password nova)
+        // é público. Por IP: um balde por email deixaria qualquer pessoa
+        // bloquear a reposição de outra. 6/min chega para quem erra a
+        // confirmação.
+        RateLimiter::for('password-reset-submit', fn (Request $request) => Limit::perMinute(6)
+            ->by('password-reset-submit:'.$request->ip()));
+
         // LF-319 — the recruitment form stores a CV (up to 5 MB) per submission:
         // public-forms alone allowed ~190 GB/day per IP onto the private disk.
         // Per IP only, counting every submission. The per-EMAIL allowance lives in

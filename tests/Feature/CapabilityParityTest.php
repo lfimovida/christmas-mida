@@ -123,6 +123,7 @@ class CapabilityParityTest extends TestCase
         'rvsSync' => 'rvs.sincronizar',
         'paymentsInternal' => 'pagamentos.internos',
         'paymentsConsultant' => 'pagamentos.consultores',
+        'consultantContracts' => 'contratos_consultores.gerir',
         'processEmail' => 'email_processos.usar',
         'midaMeetings' => 'mida.reunioes',
         'midaMeetingFinance' => 'mida.reunioes_financeiro',

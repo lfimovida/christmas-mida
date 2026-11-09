@@ -121,7 +121,8 @@ class CapabilitiesSeeder extends Seeder
         'rvs.sincronizar' => self::FINANCE,
         'pagamentos.internos' => ['CEO', 'SuperAdmin', 'FinancialDirector', 'AdministrativeCoordinator'],
         'pagamentos.consultores' => ['CEO', 'SuperAdmin', 'FinancialDirector', 'AdministrativeCoordinator'],
-        'contratos_consultores.gerir' => ['CEO', 'AdministrativeCoordinator'],
+        // role: de painel/consulta-contratos (LF-1653: a Diretora Financeira também)
+        'contratos_consultores.gerir' => ['CEO', 'AdministrativeCoordinator', 'FinancialDirector'],
         // App\Support\AccountingAccess::ROLES (LF-1656)
         'contabilidade.pacote' => self::FINANCE,
 

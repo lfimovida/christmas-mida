@@ -566,7 +566,7 @@ class AcademyQuizzesController extends Controller
                     'module_name' => $quiz->module?->nome ?? 'N/A',
                     'available_from' => $assignment->available_from?->format('d/m/Y') ?? 'Agora',
                     'available_until' => $assignment->available_until?->format('d/m/Y') ?? 'Sem prazo',
-                    'quiz_url' => route('academy.trainee.quizzes'),
+                    'quiz_url' => \App\Support\AppUrl::route('academy.trainee.quizzes'),
                 ];
 
                 EmailNotificationService::send('quiz_available', $data, null, $trainee->user->email);

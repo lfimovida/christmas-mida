@@ -202,8 +202,15 @@ Route::group(['prefix' => 'simular'], function () {
     Route::get('/', [SimulateController::class, 'index'])->name('simulate');
 
     // Data-lookup routes used by both public and authenticated simulators
-    Route::get('/acidentes-pessoais/profissoes', [SimulateController::class, 'getPersonalAccidentsProfessions'])->name('simulate-personal-accidents-professions');
-    Route::get('/acidentes-pessoais/perguntas/{professionId}', [SimulateController::class, 'getPersonalAccidentsQuestions'])->name('simulate-personal-accidents-questions');
+    // LF-100649 — anónimas e a falar com a Real Vida: limite próprio (por
+    // utilizador ou IP), e o id da profissão só com dígitos (entra no URL da
+    // seguradora).
+    Route::middleware('throttle:simulator-lookups')->group(function () {
+        Route::get('/acidentes-pessoais/profissoes', [SimulateController::class, 'getPersonalAccidentsProfessions'])->name('simulate-personal-accidents-professions');
+        Route::get('/acidentes-pessoais/perguntas/{professionId}', [SimulateController::class, 'getPersonalAccidentsQuestions'])
+            ->whereNumber('professionId')
+            ->name('simulate-personal-accidents-questions');
+    });
 
     // LF-100175 — o simulador de saúde estático (`saude-rvs`) foi retirado:
     // fica só o `/simular/saude`, o único com escolha de coberturas e com o
@@ -560,8 +567,11 @@ Route::middleware('auth')->group(function () {
 
     // "Consulta de Contratos" — reached from the CONTRATOS dashboard cards.
     // Lists every consultant and holds one contract file per consultant.
-    // Same audience as the CONTRATOS tab: CEO and Coordenadora Administrativa.
-    Route::middleware(['role:CEO|AdministrativeCoordinator'])
+    // Audience: CEO, Coordenadora Administrativa and, since LF-1653 (André,
+    // 08/11/2026), the Diretora Financeira. This `role:` is the one rule: the
+    // homepage card and the link in her CONTRATOS tab read it through
+    // RouteRoleGate (routeAccess.consultantContracts).
+    Route::middleware(['role:CEO|AdministrativeCoordinator|FinancialDirector'])
         ->prefix('painel/consulta-contratos')
         ->group(function () {
             Route::get('/', [\App\Http\Controllers\ConsultantContractController::class, 'index'])->name('consultant-contracts.index');
