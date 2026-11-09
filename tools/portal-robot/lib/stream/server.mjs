@@ -186,27 +186,34 @@ export async function startStreamServer(o) {
             const helloTimer = setTimeout(() => ws.close(4401, 'no_ticket'), 10_000);
             ws.once('message', (data, isBinary) => {
                 clearTimeout(helloTimer);
-                let hello = null;
+                // LF-100690: a throw in this listener would be uncaught and stop the whole
+                // service; whatever goes wrong with one hello only closes that connection
                 try {
-                    hello = isBinary ? null : JSON.parse(String(data));
-                } catch {
-                    /* dropped */
+                    let hello = null;
+                    try {
+                        hello = isBinary ? null : JSON.parse(String(data));
+                    } catch {
+                        /* dropped */
+                    }
+                    const t = hello && hello.type === 'hello' ? verifyTicket(o.secret, hello.ticket) : null;
+                    const now = Math.floor(Date.now() / 1000);
+                    for (const [n, exp] of usedNonces) if (exp < now) usedNonces.delete(n);
+                    if (!t || usedNonces.has(t.n)) {
+                        log('ticket_refused', {});
+                        ws.close(4401, 'ticket');
+                        return;
+                    }
+                    usedNonces.set(t.n, t.exp);
+                    const session = sessions.get(t.sid);
+                    if (!session) {
+                        ws.close(4404, 'no_session');
+                        return;
+                    }
+                    session.attach(ws, t.tab);
+                } catch (e) {
+                    log('hello_failed', { reason: safeErrorNote(e) });
+                    ws.close(4400, 'hello');
                 }
-                const t = hello && hello.type === 'hello' ? verifyTicket(o.secret, hello.ticket) : null;
-                const now = Math.floor(Date.now() / 1000);
-                for (const [n, exp] of usedNonces) if (exp < now) usedNonces.delete(n);
-                if (!t || usedNonces.has(t.n)) {
-                    log('ticket_refused', {});
-                    ws.close(4401, 'ticket');
-                    return;
-                }
-                usedNonces.set(t.n, t.exp);
-                const session = sessions.get(t.sid);
-                if (!session) {
-                    ws.close(4404, 'no_session');
-                    return;
-                }
-                session.attach(ws, t.tab);
             });
         });
     });

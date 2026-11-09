@@ -94,16 +94,28 @@ describe('LF-100690: requests without a ticket cannot take the stream service do
         assert.match(srv.output, /LOG ws_error/);
     });
 
-    test('a connection reset in the middle of the handshake leaves the service up', async () => {
-        await new Promise((resolve) => {
-            const sock = net.connect(srv.port, '127.0.0.1', () => {
-                sock.write(handshake('/ws').slice(0, 40));
-                sock.resetAndDestroy();
-                resolve();
+    test('a reset right after a refused upgrade leaves the service up', async () => {
+        // the socket is already handed to the `upgrade` handler, where Node's own
+        // error listener is gone: the reset lands on the handler's socket
+        for (let i = 0; i < 3 && !srv.exited; i++) {
+            await new Promise((resolve) => {
+                const sock = net.connect(srv.port, '127.0.0.1', () => {
+                    sock.write(handshake('http://['));
+                    setTimeout(() => { sock.resetAndDestroy(); resolve(); }, 5);
+                });
+                sock.on('error', resolve); // refused: the service is already gone
             });
-            sock.on('error', () => {});
-        });
+        }
         await assertStillServing();
+    });
+
+    test('a hello whose ticket is an object is refused, service up', async () => {
+        // {"toString":1}: String() on it throws, inside the message listener
+        const hello = Buffer.from('{"type":"hello","ticket":{"toString":1}}');
+        const frame = Buffer.concat([Buffer.from([0x81, 0x80 | hello.length, 0, 0, 0, 0]), hello]);
+        const answer = await raw(handshake('/ws'), frame);
+        await assertStillServing();
+        assert.match(answer, /^HTTP\/1\.1 101 /);
     });
 
     test('a well-formed first message that is not a ticket is still refused (4401), service up', async () => {
