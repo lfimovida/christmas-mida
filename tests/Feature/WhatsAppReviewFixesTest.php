@@ -538,7 +538,7 @@ class WhatsAppReviewFixesTest extends TestCase
 
         $this->actingAs($creator)->patch(
             route('process.update-holder', ['proposalId' => $proposal->id, 'holderId' => $holder->id]),
-            ['name' => $holder->name, 'email' => $holder->email, 'phone' => '912345678', 'whatsapp_opt_in' => true]
+            ['name' => $holder->name, 'email' => $holder->email, 'phone' => '912345678', 'whatsapp_opt_in' => true, 'whatsapp_opt_in_seen' => false]
         );
 
         $fresh = $holder->fresh();
@@ -570,7 +570,7 @@ class WhatsAppReviewFixesTest extends TestCase
 
         $this->actingAs($creator)->patch(
             route('process.update-holder', ['proposalId' => $proposal->id, 'holderId' => $holder->id]),
-            ['name' => 'Joana M. Martins', 'email' => $holder->email, 'phone' => '912345678', 'whatsapp_opt_in' => true]
+            ['name' => 'Joana M. Martins', 'email' => $holder->email, 'phone' => '912345678', 'whatsapp_opt_in' => true, 'whatsapp_opt_in_seen' => true]
         );
 
         $this->assertEquals(
@@ -603,7 +603,7 @@ class WhatsAppReviewFixesTest extends TestCase
 
         $this->actingAs($creator)->patch(
             route('process.update-holder', ['proposalId' => $proposal->id, 'holderId' => $holder->id]),
-            ['name' => $holder->name, 'email' => $holder->email, 'phone' => '912345678', 'whatsapp_opt_in' => false]
+            ['name' => $holder->name, 'email' => $holder->email, 'phone' => '912345678', 'whatsapp_opt_in' => false, 'whatsapp_opt_in_seen' => true]
         );
 
         $fresh = $holder->fresh();
@@ -622,7 +622,7 @@ class WhatsAppReviewFixesTest extends TestCase
         $holder->forceFill(['whatsapp_opt_in' => false])->save();
         $send = fn (bool $on) => $this->actingAs($creator)->patch(
             route('process.update-holder', ['proposalId' => $proposal->id, 'holderId' => $holder->id]),
-            ['name' => $holder->name, 'email' => $holder->email, 'phone' => '912345678', 'whatsapp_opt_in' => $on]
+            ['name' => $holder->name, 'email' => $holder->email, 'phone' => '912345678', 'whatsapp_opt_in' => $on, 'whatsapp_opt_in_seen' => ! $on] // double click: both requests saw the old value
         );
         $lines = fn () => \App\Models\ProposalStatusHistory::where('proposal_id', $proposal->id)->orderBy('id')->get();
         $prefix = \App\Services\WhatsAppConsentHistory::PREFIX;
