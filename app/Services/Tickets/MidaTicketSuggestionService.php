@@ -828,7 +828,10 @@ class MidaTicketSuggestionService
             foreach ($parts[0] as [$part, $at]) {
                 if ($inScreen($offset + $at)) {
                     $phrase = 1;
-                } elseif (! in_array(mb_strtolower($part), [...self::ACRONYMS, ...self::COMMON_WORDS, ...self::NAME_PARTICLES], true)) {
+                // A particle is dropped only as a lower-case connector: «Van Basten», «Di Stefano»
+                // or «Della Costa» stay two words, as in v12 (only d/da/de/do/das/dos in any case).
+                } elseif (! in_array(mb_strtolower($part), [...self::ACRONYMS, ...self::COMMON_WORDS, 'd', 'da', 'de', 'do', 'das', 'dos'], true)
+                    && $part !== mb_strtolower($part)) {
                     $words[] = $part;
                 }
             }
@@ -920,7 +923,7 @@ class MidaTicketSuggestionService
      * Codex review of e750b3ce8: particles of a surname, folded and lower case, a closed list in
      * code («da Silva», «de la Cruz», «van der Velde»; «d»/«l» for ´, which folds to a space).
      */
-    private const NAME_PARTICLES = ['d', 'l', 'da', 'de', 'do', 'das', 'dos', 'del', 'della', 'dell', 'der', 'den',
+    public const NAME_PARTICLES = ['d', 'l', 'da', 'de', 'do', 'das', 'dos', 'del', 'della', 'dell', 'der', 'den',
         'di', 'du', 'la', 'le', 'van', 'von'];
 
     /**

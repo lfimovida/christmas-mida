@@ -771,6 +771,15 @@ that only says the documentation does not allow confirming something', MidaTicke
             'before a screen phrase' => ['Dúvida', "Indicação d'Ana Centro de Leads."],
             'after interface words' => ['Dúvida', "A Lista Por Prioridade d'Ana não abre."],
             'possessive form' => ['Dúvida', "Where is Ana's Prioridade?"],
+            // A capitalised particle is a word of the name, as in v12 (not a dropped connector).
+            'capitalised Van' => ['Dúvida', 'O Van Basten pediu acesso.'],
+            'capitalised Del' => ['Dúvida', 'Del Piero ligou.'],
+            'capitalised Di' => ['Dúvida', 'A Di Stefano quer a lista.'],
+            'capitalised Le' => ['Dúvida', 'O Le Pen ligou.'],
+            'capitalised Du' => ['Dúvida', 'O Du Bois ligou.'],
+            'capitalised Della' => ['Dúvida', 'A Della Costa ligou.'],
+            'capitalised Von' => ['Dúvida', 'O Von Trier ligou.'],
+            'capitalised La' => ['Dúvida', 'La Salle ligou.'],
             'compound surname de la' => ['Dúvida', 'Há uma mensagem de Fátima de la Cruz sobre a lista?'],
             'compound surname de la, unlisted name' => ['Dúvida', 'O Aleksandr de la Cruz pediu acesso.'],
             'compound surname van der' => ['Dúvida', 'O Aleksandr van der Velde pediu acesso.'],
@@ -863,6 +872,13 @@ that only says the documentation does not allow confirming something', MidaTicke
         // Still a person when followed by a surname, and the exemption is for these three only.
         $this->assertSame('preflight.personal_data.person_name', $this->personName('Pedido', 'O pedido é para Santiago Costa'));
         $this->assertSame('preflight.personal_data.person_name', $this->personName('Ajuda', 'Como consulto o tempo em Madalena?'));
+    }
+
+    public function test_name_particles_are_a_closed_list_without_first_names_or_interface_terms(): void
+    {
+        $this->assertSame([], array_values(array_intersect(MidaTicketSuggestionService::NAME_PARTICLES, MidaTicketSuggestionService::firstNames())));
+        $this->assertSame([], array_values(array_intersect(MidaTicketSuggestionService::NAME_PARTICLES, MidaTicketSuggestionService::INTERFACE_TERMS)));
+        $this->assertLessThanOrEqual(20, count(MidaTicketSuggestionService::NAME_PARTICLES), 'small and auditable');
     }
 
     #[DataProvider('namesAroundScreenPhrases')]
