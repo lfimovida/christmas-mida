@@ -565,6 +565,28 @@ class AccountingEmailCaptureTest extends TestCase
         $this->assertSame([], Storage::disk('private')->allFiles('accounting'));
     }
 
+    public function test_a_read_that_loaded_the_row_before_the_reject_writes_nothing_onto_the_mark(): void
+    {
+        $df = $this->financialDirector();
+        $this->connectMailbox($df);
+        $this->imap->deliver($df->email, $this->invoiceEmail(AccountingPackTest::pdf('Antes')));
+        $this->poll();
+        $this->readQueued();
+        // A cópia que uma leitura carregou antes de ela rejeitar.
+        $stale = AccountingDocument::sole();
+        $this->app->make(AccountingEmailCapture::class)->reject($stale, (int) $df->id);
+
+        $this->app->make(AccountingExtraction::class)->run($stale);
+
+        $mark = $stale->fresh();
+        $this->assertSame(AccountingDocument::EMAIL_REJECTED, $mark->email_status);
+        foreach (['sha256', 'entity_name', 'doc_type', 'total', 'read_error'] as $field) {
+            $this->assertNull($mark->{$field}, $field);
+        }
+        // Nem o «a ler…» nem o «ficheiro em falta» da leitura chegam à marca.
+        $this->assertSame(AccountingDocument::READ_DONE, $mark->read_status);
+    }
+
     public function test_hidden_captures_are_purged_after_the_bound_or_at_once_with_the_flag_off_or_without_ai(): void
     {
         $df = $this->financialDirector();
