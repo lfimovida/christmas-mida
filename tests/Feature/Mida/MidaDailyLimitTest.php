@@ -111,6 +111,54 @@ class MidaDailyLimitTest extends TestCase
         $this->assertSame('integer', GeneralSetting::where('key', MidaDailyLimit::SETTING_KEY)->value('type'));
     }
 
+    /**
+     * Codex #933 — sem FK em mida_* (o DEV tem-nas em MyISAM): user_id é só
+     * uma coluna, servida pelo índice único (user_id, usage_date).
+     */
+    public function test_the_usage_table_has_no_foreign_key_and_keeps_the_unique_index(): void
+    {
+        $schema = DB::getDatabaseName();
+        $this->assertSame([], DB::table('information_schema.REFERENTIAL_CONSTRAINTS')
+            ->where('CONSTRAINT_SCHEMA', $schema)->where('TABLE_NAME', 'mida_daily_usage')
+            ->pluck('CONSTRAINT_NAME')->all());
+        $unique = DB::table('information_schema.STATISTICS')
+            ->where('TABLE_SCHEMA', $schema)->where('TABLE_NAME', 'mida_daily_usage')
+            ->where('NON_UNIQUE', 0)->where('INDEX_NAME', '!=', 'PRIMARY')
+            ->orderBy('SEQ_IN_INDEX')->pluck('COLUMN_NAME')->all();
+        $this->assertSame(['user_id', 'usage_date'], $unique);
+    }
+
+    /** Sem cascata, quem apaga a conta (User::deleting) apaga os contadores dela — e só esses. */
+    public function test_deleting_a_user_removes_their_counters_only(): void
+    {
+        $other = User::factory()->create();
+        $this->assertTrue(MidaDailyLimit::consume($this->user));
+        $this->assertTrue(MidaDailyLimit::consume($other));
+
+        $this->user->delete();
+
+        $this->assertSame(0, DB::table('mida_daily_usage')->where('user_id', $this->user->id)->count());
+        $this->assertSame(1, MidaDailyLimit::usedToday($other));
+    }
+
+    /** A guarda (LF-100432) recusa primeiro: uma conta que não se apaga fica com os contadores. */
+    public function test_a_refused_deletion_keeps_the_counters(): void
+    {
+        $this->assertTrue(MidaDailyLimit::consume($this->user));
+        DB::table('supervisions')->insert([
+            'user_id' => User::factory()->create()->id, 'supervisor_id' => $this->user->id,
+            'start_date' => '2026-01-01', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        try {
+            $this->user->delete();
+            $this->fail('A guarda devia ter recusado o apagamento.');
+        } catch (\App\Exceptions\AccountHasRetainedRecordsException) {
+        }
+
+        $this->assertSame(1, MidaDailyLimit::usedToday($this->user));
+    }
+
     public function test_at_the_limit_mida_answers_the_message_without_calling_the_provider(): void
     {
         $this->setLimit(2);

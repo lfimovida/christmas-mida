@@ -25,7 +25,9 @@ return new class extends Migration
         if (! Schema::hasTable('mida_daily_usage')) {
             Schema::create('mida_daily_usage', function (Blueprint $table) {
                 $table->id();
-                $table->foreignId('user_id')->constrained()->cascadeOnDelete();
+                // Sem FK, como as outras mida_* (MyISAM no DEV): o User::deleting
+                // apaga os contadores explicitamente. O índice único serve user_id.
+                $table->unsignedBigInteger('user_id');
                 $table->date('usage_date');
                 $table->unsignedInteger('turns')->default(0);
                 $table->timestamps();

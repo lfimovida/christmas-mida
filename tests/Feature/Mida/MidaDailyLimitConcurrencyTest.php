@@ -47,7 +47,6 @@ class MidaDailyLimitConcurrencyTest extends TestCase
         $workers = [];
         try {
             if ($engine === 'MyISAM') {
-                DB::statement('ALTER TABLE mida_daily_usage DROP FOREIGN KEY mida_daily_usage_user_id_foreign');
                 DB::statement('ALTER TABLE mida_daily_usage ENGINE=MyISAM');
             }
             $this->assertSame(strtolower($engine), strtolower((string) DB::table('information_schema.TABLES')
@@ -99,7 +98,6 @@ class MidaDailyLimitConcurrencyTest extends TestCase
             GeneralSetting::where('key', MidaDailyLimit::SETTING_KEY)->update(['value' => $previousLimit]);
             if ($engine === 'MyISAM') {
                 DB::statement('ALTER TABLE mida_daily_usage ENGINE=InnoDB');
-                DB::statement('ALTER TABLE mida_daily_usage ADD CONSTRAINT mida_daily_usage_user_id_foreign FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE');
             }
             // Estado reposto: devolver ao RefreshDatabase a transação que ele espera
             // fechar. Sem ela, o Laravel marca a BD como «por migrar» e o teste
