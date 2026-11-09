@@ -97,7 +97,7 @@ class AccountingPack
      */
     public function fillReceipt(AccountingDocument $doc): void
     {
-        $doc->loadMissing('commissionReceipt.commission.user', 'commissionReceipt.document');
+        $doc->loadMissing('commissionReceipt.commission.user', 'commissionReceipt.user', 'commissionReceipt.document');
         $receipt = $doc->commissionReceipt;
         $document = $receipt?->document;
         $bytes = null;

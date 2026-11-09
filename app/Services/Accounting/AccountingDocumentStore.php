@@ -98,7 +98,7 @@ class AccountingDocumentStore
     public function contents(AccountingDocument $doc): ?string
     {
         if ($doc->isReceipt()) {
-            $document = $doc->document;
+            $document = $doc->loadMissing('document')->document;
             if ($document === null) {
                 return null;
             }

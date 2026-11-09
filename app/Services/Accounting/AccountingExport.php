@@ -43,7 +43,9 @@ class AccountingExport
     /** @return Collection<int, AccountingDocument> os incluídos do mês, pela data. */
     public function documents(int $year, int $month): Collection
     {
-        return AccountingDocument::forPeriod($year, $month)->included()->get()
+        // Os recibos dos agentes leem o ficheiro do Document: carregado de uma vez
+        // (sem lazy loading, proibido fora de produção).
+        return AccountingDocument::forPeriod($year, $month)->included()->with('document')->get()
             ->sortBy(fn ($d) => [$d->doc_date?->format('Y-m-d') ?? '9999-99-99', $d->id])
             ->values();
     }

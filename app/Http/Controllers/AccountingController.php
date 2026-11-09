@@ -73,6 +73,7 @@ class AccountingController extends Controller
             ->get();
 
         $date = CarbonImmutable::create($year, $month, 1);
+        $aiConfigured = AccountingDocumentReader::configured();
 
         return Inertia::render('Accounting/Month', [
             'period' => [
@@ -82,13 +83,13 @@ class AccountingController extends Controller
                 'previous' => ['year' => $date->subMonth()->year, 'month' => $date->subMonth()->month],
                 'next' => ['year' => $date->addMonth()->year, 'month' => $date->addMonth()->month],
             ],
-            'documents' => $docs->map(fn ($d) => $this->present($d))->values(),
+            'documents' => $docs->map(fn ($d) => $this->present($d, $aiConfigured))->values(),
             'checks' => $this->pack->checks($year, $month, $docs),
             'totals' => $this->pack->totals($docs),
             'types' => AccountingDocument::TYPES,
             'directions' => AccountingDocument::DIRECTIONS,
             'maxFiles' => self::MAX_FILES,
-            'aiConfigured' => AccountingDocumentReader::configured(),
+            'aiConfigured' => $aiConfigured,
             'aiPaused' => AccountingExtraction::paused(),
         ]);
     }
@@ -305,7 +306,7 @@ class AccountingController extends Controller
         abort_unless($year >= 2020 && $year <= 2100 && $month >= 1 && $month <= 12, 404);
     }
 
-    private function present(AccountingDocument $d): array
+    private function present(AccountingDocument $d, bool $aiConfigured = true): array
     {
         return [
             'id' => $d->id,
@@ -319,7 +320,10 @@ class AccountingController extends Controller
             'stale' => $d->isStale(),
             'not_retryable' => $d->isNotRetryable(),
             'withdrawn' => $d->read_error === 'receipt_withdrawn',
-            'read_error' => $d->read_error ? (AccountingDocument::READ_ERRORS[$d->read_error] ?? null) : null,
+            // Na fila sem IA configurada: o motivo também na linha, não só no aviso.
+            'read_error' => $d->read_error
+                ? (AccountingDocument::READ_ERRORS[$d->read_error] ?? null)
+                : ($d->read_status === AccountingDocument::READ_PENDING && ! $aiConfigured ? AccountingDocument::READ_ERRORS['ai_not_configured'] : null),
             'text_source' => $d->text_source,
             'doc_type' => $d->doc_type,
             'direction' => $d->direction,
