@@ -257,7 +257,7 @@ class AcademyConsultantContractService
             'trainee_name' => $data['nome'],
             'trainee_user_id' => $trainee->user?->id,
             'cargo' => $data['cargo'],
-            'contract_url' => route('academy.trainee.contract'),
+            'contract_url' => \App\Support\AppUrl::route('academy.trainee.contract'),
             'date' => now()->format('d/m/Y'),
         ], $contract, $trainee->user?->email);
 
@@ -676,7 +676,7 @@ class AcademyConsultantContractService
         $this->notify('academy_contract_received', [
             'trainee_name' => $traineeName,
             'trainee_id' => $contract->trainee_id,
-            'review_url' => route('academy.trainees.show', $contract->trainee_id),
+            'review_url' => \App\Support\AppUrl::route('academy.trainees.show', $contract->trainee_id),
             'date' => now()->format('d/m/Y'),
         ], $contract);
     }
@@ -769,14 +769,14 @@ class AcademyConsultantContractService
             'trainee_user_id' => $trainee->user?->id,
             'target_role' => $targetRole,
             'validated_by' => $actor->name,
-            'login_url' => route('login'),
+            'login_url' => \App\Support\AppUrl::route('login'),
             'date' => now()->format('d/m/Y'),
             // LF-1161 — a confirmação ao titular de que a cópia do BI/CC saiu,
             // e onde pode voltar a ler isso (a página do contrato, em leitura).
             // Só quando a purga aconteceu mesmo: purgeIdDocument() pode falhar e
             // deixar a cópia para a corrida seguinte, e aí não se afirma nada.
             'id_document_purged_on' => $contract->id_document_purged_at?->format('d/m/Y'),
-            'contract_url' => route('academy.trainee.contract'),
+            'contract_url' => \App\Support\AppUrl::route('academy.trainee.contract'),
         ], $contract, $trainee->user?->email);
     }
 
@@ -812,7 +812,7 @@ class AcademyConsultantContractService
             'trainee_name' => $contract->trainee?->user?->name ?? 'Formando',
             'trainee_user_id' => $contract->trainee?->user?->id,
             'reason' => $reason,
-            'contract_url' => route('academy.trainee.contract'),
+            'contract_url' => \App\Support\AppUrl::route('academy.trainee.contract'),
             'date' => now()->format('d/m/Y'),
         ], $contract, $contract->trainee?->user?->email);
     }
