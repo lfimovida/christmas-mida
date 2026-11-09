@@ -39,6 +39,14 @@ use Illuminate\Support\Str;
  *     obtido), pelas Definições de Email. O que falhou fica para upload
  *     manual na mesma página.
  *
+ * LF-1628 (L&F meeting 05/11): the robot's entry and exit go to the process
+ * history (PortalRobotHistory), and the client email waits for the service's
+ * `closed` callback — sent once the session browser is destroyed — so it can
+ * confirm the access was closed. One email per session, on every outcome
+ * (done, partial, cancelled, expired, refused); none when no access was ever
+ * opened (busy, service down, failed to start: history only, André Q2 a). A
+ * session the service never reports back on is closed by `portal-robot:sweep`.
+ *
  * Sem a flag e sem a configuração do serviço nada disto aparece.
  */
 final class PortalRobotSessionService
@@ -77,6 +85,12 @@ final class PortalRobotSessionService
         'service_stopping'       => 'O serviço de ligação aos portais foi reiniciado.',
         'start_failed'           => 'Não foi possível abrir o portal.',
     ];
+
+    /** LF-1628: no access was ever opened — history only, no email (André, Q2 a). */
+    public const NO_ACCESS = ['busy', 'start_failed', 'service_unavailable', 'client_never_connected'];
+
+    /** LF-1628: how long a finished session waits for the service's `closed` before the sweep closes it. */
+    public const CLOSED_GRACE_MINUTES = 5;
 
     public static function available(): bool
     {
@@ -171,7 +185,7 @@ final class PortalRobotSessionService
         if ($rows === []) {
             return [];
         }
-        $alive = Document::whereIn('id', array_column($rows, 2))->whereNull('purged_at')->pluck('id')->all();
+        $alive = self::aliveDocumentIds(array_column($rows, 2));
         $map = [];
         foreach ($rows as [$holderId, $doc, $documentId]) {
             if (in_array($documentId, $alive, true)) {
@@ -180,6 +194,24 @@ final class PortalRobotSessionService
         }
 
         return $map;
+    }
+
+    /**
+     * Of these document ids, the ones still on the process (not deleted, not
+     * purged): what «filed by the robot» means for the offer and for the result
+     * card alike (LF-100687).
+     *
+     * @param  array<int, int|string>  $ids
+     * @return array<int, int>
+     */
+    private static function aliveDocumentIds(array $ids): array
+    {
+        $ids = array_values(array_unique(array_map('intval', $ids)));
+        if ($ids === []) {
+            return [];
+        }
+
+        return Document::whereIn('id', $ids)->whereNull('purged_at')->pluck('id')->map(fn ($id) => (int) $id)->all();
     }
 
     private static function slotFilled(Proposal $proposal, FundingRequiredDocument $slot, AccountHolder $holder): bool
@@ -191,14 +223,28 @@ final class PortalRobotSessionService
             ->exists();
     }
 
-    /** Uma sessão ativa que já passou o tecto da plataforma fica expirada (lida, não agendada). */
+    /** Uma sessão ativa que já passou o tecto da plataforma fica expirada (lida, ou pelo portal-robot:sweep). */
     public static function refresh(PortalRobotSession $session): PortalRobotSession
     {
         if ($session->isActive() && $session->expires_at->isPast()) {
-            $session->forceFill(['status' => 'expired', 'reason' => 'expired', 'finished_at' => now()])->save();
+            $session->forceFill(self::expiry($session))->save();
         }
 
         return $session;
+    }
+
+    /**
+     * LF-1628: it ended when the ceiling passed, not when someone noticed; and
+     * a page that never connected (still starting/waiting) had no access
+     * opened at all, so no email (André, Q2 a).
+     */
+    private static function expiry(PortalRobotSession $session): array
+    {
+        return [
+            'status'      => 'expired',
+            'reason'      => in_array($session->status, ['starting', 'waiting'], true) ? 'client_never_connected' : 'expired',
+            'finished_at' => $session->expires_at,
+        ];
     }
 
     /**
@@ -284,7 +330,15 @@ final class PortalRobotSessionService
         }
 
         if ($reason !== null) {
-            $session->forceFill(['status' => 'failed', 'reason' => $reason, 'finished_at' => now()])->save();
+            DB::transaction(function () use ($session, $reason) {
+                $s = PortalRobotSession::whereKey($session->id)->lockForUpdate()->first();
+                $s->forceFill(['status' => 'failed', 'reason' => $reason, 'finished_at' => $s->finished_at ?? now()])->save();
+                // the service may already have reported this end (`closed`): one history row
+                if ($s->exit_logged_at === null) {
+                    $s->forceFill(['exit_logged_at' => now()])->save();
+                    PortalRobotHistory::notOpened($s, now());
+                }
+            });
 
             return [null, self::REASON_LABELS[$reason], null];
         }
@@ -319,13 +373,7 @@ final class PortalRobotSessionService
             return;
         }
         $session->forceFill(['status' => 'cancelled', 'reason' => 'cancelled_by_client', 'finished_at' => now()])->save();
-        $path = "/sessions/{$session->uuid}";
-        try {
-            Http::withHeaders([PortalRobotSigner::HEADER => PortalRobotSigner::sign('DELETE', $path, '')])
-                ->timeout(10)->withBody('', 'application/json')->delete(rtrim(config('portal_robot.stream.url'), '/') . $path);
-        } catch (\Throwable $e) {
-            // o serviço fecha a sessão sozinho pelos seus tempos
-        }
+        self::tellServiceToEnd($session, 10);
     }
 
     // -- callbacks do serviço -------------------------------------------------
@@ -348,6 +396,10 @@ final class PortalRobotSessionService
                     return true;
                 case 'authenticated':
                     $s->forceFill(['status' => 'collecting', 'authenticated_at' => now()])->save();
+                    if ($s->entry_logged_at === null) {
+                        $s->forceFill(['entry_logged_at' => now()])->save();
+                        PortalRobotHistory::entry($s, $s->authenticated_at);
+                    }
 
                     return true;
                 case 'failed':
@@ -388,6 +440,7 @@ final class PortalRobotSessionService
                 return null;
             }
             $s->forceFill(['status' => 'done', 'finished_at' => now()])->save();
+            self::recordUnrecordedEntry($s);
 
             return $s;
         });
@@ -444,8 +497,10 @@ final class PortalRobotSessionService
             ]));
             $run = PortalRobotImportService::import($proposal, $holder, $dir, null, 'session', autoSubmit: true);
         } catch (PortalRobotRefused $e) {
-            // consentimento retirado: nada é escrito nem avisado
+            // consentimento retirado: nada é escrito nos documentos; o histórico
+            // e o email de fecho (LF-1628, André Q3 a) dizem que foi recusada
             $session->forceFill(['reason' => 'refused'])->save();
+            PortalRobotHistory::refused($session, $e->reason, now());
         } catch (\Throwable $e) {
             Log::error('LF-1560: falha ao arquivar o resultado do robô', ['session' => $session->uuid, 'error' => class_basename($e) . ': ' . Str::limit($e->getMessage(), 200)]);
             $session->forceFill(['status' => 'failed', 'reason' => 'import_failed'])->save();
@@ -455,28 +510,269 @@ final class PortalRobotSessionService
 
         if ($run) {
             $session->forceFill(['portal_robot_run_id' => $run->id])->save();
-            if ($run->status !== 'refused') {
-                self::notifyClient($proposal, $holder, $run);
+            if (self::refusalOf($run) !== null) {
+                PortalRobotHistory::refused($session, self::refusalOf($run), now());
             }
+        }
+        // LF-1628: the client is told once the service reports the exit (closed()), not here —
+        // unless that report already came while this was filing (a slow import)
+        self::closeIfReported($session);
+    }
+
+    /** A run that filed nothing because the process (or the portal account) refused it. */
+    private static function refusalOf(PortalRobotRun $run): ?string
+    {
+        if ($run->status === 'refused') {
+            return $run->refusal ?? 'refused';
+        }
+
+        if ($run->status !== 'failed') {
+            return null;
+        }
+        if (in_array($run->refusal, ['identity_mismatch', 'identity_unknown'], true)) {
+            return $run->refusal;
+        }
+        // the service's own identity check flags every document instead (no run-level refusal)
+        $outcomes = array_values(array_unique(array_column((array) $run->documents, 'outcome')));
+
+        return count($outcomes) === 1 && in_array($outcomes[0], ['identity_mismatch', 'identity_unknown'], true) ? $outcomes[0] : null;
+    }
+
+    // -- LF-1628: the end of a session ----------------------------------------
+
+    /**
+     * The service's last callback: the session browser is destroyed. Writes
+     * the exit to the history and sends the client email. A repeat (the
+     * service retries) is a no-op that still answers OK.
+     */
+    public static function closed(PortalRobotSession $session, array $payload): bool
+    {
+        // the service's own end callback (`failed`) was lost: apply it first, as it would have been
+        if ($session->fresh()?->isActive()) {
+            $reason = (string) ($payload['reason'] ?? '');
+            self::event($session, 'failed', [
+                'reason' => preg_match('/^[a-z_]{1,32}$/', $reason) ? $reason : 'robot_error',
+                'phase'  => ! empty($payload['entered']) ? 'collecting' : 'login',
+            ]);
+        }
+        $logout = in_array($payload['logout'] ?? null, ['ok', 'failed', 'none'], true) ? $payload['logout'] : 'failed';
+        $entered = ! empty($payload['entered']);
+
+        DB::transaction(function () use ($session, $logout, $entered) {
+            $s = PortalRobotSession::whereKey($session->id)->lockForUpdate()->first();
+            if ($s && $s->exit_logged_at === null && $s->logout_status === null) {
+                if ($entered) {
+                    self::recordUnrecordedEntry($s);
+                }
+                $s->forceFill(['logout_status' => $logout])->save();
+            }
+        });
+        self::closeIfReported($session);
+
+        return true;
+    }
+
+    /**
+     * The robot was inside the portal (its result came, or `closed` says so)
+     * but the `authenticated` callback never reached the platform: the legal
+     * record still gets its entry row, without a made-up time. Called under the
+     * session's row lock.
+     */
+    private static function recordUnrecordedEntry(PortalRobotSession $s): void
+    {
+        if ($s->authenticated_at !== null || $s->entry_logged_at !== null) {
+            return;
+        }
+        $s->forceFill(['entry_logged_at' => now()])->save();
+        PortalRobotHistory::entryUnrecorded($s);
+    }
+
+    /**
+     * Writes the exit and emails the client once the service's report is in
+     * and the result (if any) is filed. Called by closed() and at the end of
+     * fileResult(): a `closed` that arrives while a slow import is still
+     * filing (the service gave up waiting on `result` after 60 s) waits for
+     * it, so the email never reads «nada obtido» for documents being filed.
+     */
+    public static function closeIfReported(PortalRobotSession $session): void
+    {
+        $closed = DB::transaction(function () use ($session) {
+            $s = PortalRobotSession::whereKey($session->id)->lockForUpdate()->first();
+            if (! $s || $s->exit_logged_at !== null || $s->logout_status === null || self::filing($s)) {
+                return null;
+            }
+            $s->forceFill(['exit_logged_at' => now()])->save();
+            PortalRobotHistory::exit($s, $s->exit_logged_at);
+
+            return $s;
+        });
+        if ($closed) {
+            self::notifyClosed($closed);
         }
     }
 
-    /** Ao titular: documento a documento, obtido ou a carregar à mão. Pelas Definições de Email. */
-    private static function notifyClient(Proposal $proposal, AccountHolder $holder, PortalRobotRun $run): void
+    /** result() marked it done and fileResult() has not linked the run yet (it reads as running for 2 minutes). */
+    private static function filing(PortalRobotSession $session): bool
     {
-        [$obtained, $failed] = self::outcomeLines($run);
-        try {
-            EmailNotificationService::send('funding_portal_documents_client', [
-                'proposal_id'        => $proposal->id,
-                'proposal_number'    => $proposal->number,
-                'client_name'        => $holder->name,
-                'obtained_documents' => $obtained,
-                'failed_documents'   => $failed,
-                'docs_url'           => $proposal->docs_request_token ? route('public.docs.show', ['token' => $proposal->docs_request_token]) : null,
-            ], $proposal, $holder->email);
-        } catch (\Throwable $e) {
-            Log::warning('LF-1560: falha ao avisar o cliente dos documentos obtidos', ['proposal_id' => $proposal->id, 'run_id' => $run->id]);
+        return $session->status === 'done' && $session->portal_robot_run_id === null && $session->reason === null
+            && $session->finished_at !== null && $session->finished_at->gt(now()->subMinutes(2));
+    }
+
+    /**
+     * `portal-robot:sweep` (every minute), in two steps:
+     *  1. a live session past the platform's ceiling is expired and the
+     *     service is told to end it; its `closed` then writes the exit and
+     *     sends the email as usual (with what the service really did);
+     *  2. a finished session whose exit never came within 5 minutes is closed
+     *     here — history «saída não confirmada» and the client email, which
+     *     then cannot say the portal session was ended.
+     *
+     * @return int sessions expired or closed
+     */
+    public static function sweep(): int
+    {
+        $count = 0;
+        $live = PortalRobotSession::query()->whereIn('status', PortalRobotSession::ACTIVE)
+            ->where('expires_at', '<', now())->whereNull('exit_logged_at')->orderBy('id')->limit(50)->get();
+        foreach ($live as $session) {
+            $expired = DB::transaction(function () use ($session) {
+                $s = PortalRobotSession::whereKey($session->id)->lockForUpdate()->first();
+                if (! $s || ! $s->isActive()) {
+                    return null;
+                }
+                $s->forceFill(self::expiry($s))->save();
+
+                return $s;
+            });
+            if ($expired) {
+                // the hard lifetime of the session browser ends it anyway; this only makes it sooner
+                self::tellServiceToEnd($expired, 5);
+                $count++;
+            }
         }
+
+        $silent = PortalRobotSession::query()->whereNotIn('status', PortalRobotSession::ACTIVE)
+            ->whereNull('exit_logged_at')->where('finished_at', '<', now()->subMinutes(self::CLOSED_GRACE_MINUTES))
+            ->orderBy('id')->limit(50)->get();
+        foreach ($silent as $session) {
+            $closed = DB::transaction(function () use ($session) {
+                $s = PortalRobotSession::whereKey($session->id)->lockForUpdate()->first();
+                if (! $s || $s->exit_logged_at !== null) {
+                    return null;
+                }
+                $s->forceFill(['exit_logged_at' => now()])->save();
+                // the service did report (it came while a filing never finished): that report stands
+                $s->logout_status !== null
+                    ? PortalRobotHistory::exit($s, $s->exit_logged_at)
+                    : PortalRobotHistory::unconfirmed($s, $s->finished_at ?? $s->exit_logged_at);
+
+                return $s;
+            });
+            if ($closed) {
+                self::notifyClosed($closed);
+                $count++;
+            }
+        }
+
+        return $count;
+    }
+
+    private static function tellServiceToEnd(PortalRobotSession $session, int $timeout): void
+    {
+        if (! self::available()) {
+            return;
+        }
+        $path = "/sessions/{$session->uuid}";
+        try {
+            Http::withHeaders([PortalRobotSigner::HEADER => PortalRobotSigner::sign('DELETE', $path, '')])
+                ->timeout($timeout)->withBody('', 'application/json')->delete(rtrim(config('portal_robot.stream.url'), '/') . $path);
+        } catch (\Throwable $e) {
+            // o serviço fecha a sessão sozinho pelos seus tempos
+        }
+    }
+
+    /**
+     * The closure email to the holder, once per session, through Email
+     * Settings (`funding_portal_documents_client`). What came, what to upload
+     * by hand, the entry and exit times, and whether the portal session was
+     * ended (André Q4 a, Q6 a: formal text, entry and exit HH:MM:SS).
+     */
+    private static function notifyClosed(PortalRobotSession $session): void
+    {
+        if (in_array($session->reason, self::NO_ACCESS, true)) {
+            return;
+        }
+        $claimed = DB::transaction(function () use ($session) {
+            $s = PortalRobotSession::whereKey($session->id)->lockForUpdate()->first();
+            if (! $s || $s->client_notified_at !== null) {
+                return null;
+            }
+            $s->forceFill(['client_notified_at' => now()])->save();
+
+            return $s;
+        });
+        if (! $claimed) {
+            return;
+        }
+        $proposal = Proposal::find($claimed->proposal_id);
+        $holder = AccountHolder::find($claimed->account_holder_id);
+        if (! $proposal || ! $holder) {
+            return;
+        }
+        try {
+            EmailNotificationService::send('funding_portal_documents_client', self::closureData($claimed, $proposal, $holder), $proposal, $holder->email);
+        } catch (\Throwable $e) {
+            Log::warning('LF-1628: falha ao enviar ao cliente o fecho da sessão do portal', ['proposal_id' => $proposal->id, 'session' => $claimed->uuid]);
+        }
+    }
+
+    /** The email's data (also what a test reads). */
+    public static function closureData(PortalRobotSession $session, Proposal $proposal, AccountHolder $holder): array
+    {
+        $run = $session->portal_robot_run_id ? PortalRobotRun::find($session->portal_robot_run_id) : null;
+        if ($run) {
+            [$obtained, $failed] = self::outcomeLines($run);
+        } else {
+            $obtained = [];
+            $failed = array_map(fn ($doc) => PortalRobotImportService::DOC_LABELS[$doc] ?? $doc, (array) $session->documents);
+        }
+        $refusal = $session->reason === 'refused' ? 'rgpd_withdrawn' : ($run ? self::refusalOf($run) : null);
+        $outcome = match (true) {
+            $refusal !== null => 'refused',
+            $obtained !== [] && $failed === [] => 'done',
+            $obtained !== [] => 'partial',
+            $session->status === 'expired' => 'expired',
+            in_array($session->reason, ['cancelled_by_client', 'cancelled'], true) => 'cancelled',
+            default => 'none',
+        };
+        // confirmed by the service: when it reported; otherwise when the session ended
+        $closedAt = ($session->logout_status !== null ? $session->exit_logged_at : $session->finished_at) ?? $session->exit_logged_at ?? now();
+        $entered = PortalRobotHistory::entered($session);
+
+        return [
+            'proposal_id'        => $proposal->id,
+            'proposal_number'    => $proposal->number,
+            'client_name'        => $holder->name,
+            'portal_label'       => PortalRobotHistory::portal($session),
+            'portal_in'          => PortalRobotHistory::in($session),
+            'portal_of'          => PortalRobotHistory::of($session),
+            'outcome'            => $outcome,
+            'reason_label'       => $outcome === 'refused' ? (PortalRobotHistory::REFUSALS[$refusal] ?? PortalRobotHistory::REASONS['refused']) : PortalRobotHistory::reason($session->reason),
+            // the entry was recorded without its time when the `authenticated` callback was lost (never made up)
+            'entered_at'         => $session->authenticated_at !== null
+                ? PortalRobotHistory::date($session->authenticated_at) . ' às ' . PortalRobotHistory::time($session->authenticated_at)
+                : ($entered ? 'não registada' : null),
+            'closed_at'          => PortalRobotHistory::time($closedAt),
+            // only what the service confirmed: the robot logged out, or nobody was ever logged in
+            'access_closed'      => $session->logout_status === 'ok' || (! $entered && $session->logout_status === 'none'),
+            // the service reported the browser destroyed (null: the platform closed the session itself)
+            'browser_confirmed'  => $session->logout_status !== null,
+            'obtained_documents' => $obtained,
+            'failed_documents'   => $failed,
+            // a refusal by the process (closed, approved…) takes no upload; another portal account still can
+            'can_upload'         => $outcome !== 'refused' || in_array($refusal, ['identity_mismatch', 'identity_unknown'], true),
+            'docs_url'           => $proposal->docs_request_token ? route('public.docs.show', ['token' => $proposal->docs_request_token]) : null,
+        ];
     }
 
     /** @return array{0: list<string>, 1: list<string>} */
@@ -494,6 +790,25 @@ final class PortalRobotSessionService
         }
 
         return [$obtained, $failed];
+    }
+
+    /**
+     * The sessions the documents page shows (the latest per holder and portal,
+     * last 24 h), without the uuid. Also what the page re-reads while one is
+     * running (LF-1629, PortalRobotSessionController::index).
+     *
+     * @return list<array<string, mixed>>
+     */
+    public static function pageSessions(Proposal $proposal): array
+    {
+        return PortalRobotSession::where('proposal_id', $proposal->id)
+            ->where('created_at', '>=', now()->subDay())
+            ->orderByDesc('id')
+            ->get()
+            ->unique(fn ($s) => $s->account_holder_id . ':' . $s->portal)
+            ->map(fn ($s) => self::payload($s) + ['holder_id' => $s->account_holder_id])
+            ->values()
+            ->all();
     }
 
     /**
@@ -515,11 +830,19 @@ final class PortalRobotSessionService
         $filing = $session->status === 'done' && ! $run && $session->reason === null
             && $session->finished_at !== null && $session->finished_at->gt(now()->subMinutes(2));
         $active = $session->isActive() || $filing;
+        // LF-100687: a filed line follows its document. Once it is gone (the
+        // client or the team removed it, or it was purged), «obtido e enviado»
+        // would be false; the page says whether it is on offer again.
+        $alive = self::aliveDocumentIds(collect((array) $run?->documents)
+            ->filter(fn ($r) => in_array($r['outcome'] ?? null, ['filed', 'duplicate'], true) && ! empty($r['document_id']))
+            ->pluck('document_id')->all());
         $documents = [];
         foreach ((array) $session->documents as $doc) {
             $rows = $byDoc[$doc] ?? [];
+            $filedRows = collect($rows)->filter(fn ($r) => in_array($r['outcome'], ['filed', 'duplicate'], true));
             $state = $rows === [] ? ($active ? 'pending' : 'failed')
-                : (collect($rows)->contains(fn ($r) => in_array($r['outcome'], ['filed', 'duplicate'], true)) ? 'filed' : 'failed');
+                : ($filedRows->isEmpty() ? 'failed'
+                    : ($filedRows->contains(fn ($r) => in_array((int) ($r['document_id'] ?? 0), $alive, true)) ? 'filed' : 'removed'));
             $note = $state === 'failed' && $rows !== [] ? (PortalRobotImportService::OUTCOME_LABELS[$rows[0]['outcome']] ?? null) : null;
             $documents[] = [
                 'doc'   => $doc,

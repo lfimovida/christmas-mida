@@ -2,12 +2,15 @@
 
 namespace App\Console\Commands;
 
+use App\Mail\Transport\MailLoginsExhausted;
+use App\Mail\Transport\MailServerUnavailable;
 use App\Models\ReminderLog;
 use App\Models\User;
 use App\Notifications\ClientBirthdayUpcomingNotification;
 use App\Services\EmailNotificationService;
 use App\Services\Reminders\BirthdayReminderService;
 use App\Services\Reminders\BusinessDayHelper;
+use App\Support\MailCircuitBreaker;
 use App\Support\VisualDesignerAccess;
 use Carbon\Carbon;
 use Illuminate\Console\Command;
@@ -52,6 +55,7 @@ class SendBirthdayReminders extends Command
 
         $sent = 0;
         $skipped = 0;
+        $postponed = 0;
 
         foreach ($due as $item) {
             $ownerId = $item['owner_user_id'] ?? null;
@@ -87,7 +91,11 @@ class SendBirthdayReminders extends Command
                 'offset_days'       => $item['offset_days'],
             ]);
 
-            if ($log->exists) {
+            // LF-1635: a row without sent_at means the bell went out but the email
+            // did not (mail server down). Only the email is still owed.
+            $emailOwed = $log->exists && $log->sent_at === null;
+
+            if ($log->exists && ! $emailOwed) {
                 $skipped++;
                 continue;
             }
@@ -104,30 +112,83 @@ class SendBirthdayReminders extends Command
                 continue;
             }
 
+            $notification = new ClientBirthdayUpcomingNotification([
+                'client_name'   => $item['name'],
+                'nif'           => $item['nif'],
+                'birthday'      => $item['occurrence_date'],
+                'observed_date' => BusinessDayHelper::previousBusinessDay(
+                    Carbon::parse($item['occurrence_date'])
+                )->toDateString(),
+                'lead_days'     => $item['offset_days'],
+                'turning_age'   => Carbon::parse($item['occurrence_date'])->year - Carbon::parse($item['birth_date'])->year,
+                'policies_count' => count($item['policies'] ?? []),
+            ]);
+
             try {
-                $owner->notify(new ClientBirthdayUpcomingNotification([
-                    'client_name'   => $item['name'],
-                    'nif'           => $item['nif'],
-                    'birthday'      => $item['occurrence_date'],
-                    'observed_date' => BusinessDayHelper::previousBusinessDay(
-                        Carbon::parse($item['occurrence_date'])
-                    )->toDateString(),
-                    'lead_days'     => $item['offset_days'],
-                    'turning_age'   => Carbon::parse($item['occurrence_date'])->year - Carbon::parse($item['birth_date'])->year,
-                    'policies_count' => count($item['policies'] ?? []),
-                ]));
+                // LF-1635: mail breaker armed. The bell still goes out on time,
+                // once; the email waits for a later run of today's schedule.
+                if (MailCircuitBreaker::shouldPostpone()) {
+                    if (! $emailOwed) {
+                        $owner->notifyNow($notification, ['database']);
+                        $log->save();
+                    }
+                    $postponed++;
+                    continue;
+                }
+
+                if ($emailOwed) {
+                    $owner->notifyNow($notification, array_values(array_diff($notification->via($owner), ['database'])));
+                } else {
+                    $owner->notify($notification);
+                }
 
                 $log->sent_at = now();
                 $log->save();
                 $sent++;
+            } catch (MailServerUnavailable | MailLoginsExhausted) {
+                // Not attempted: the breaker armed, or the login guard filled up
+                // (or stayed busy), between the check above and the send. The
+                // server was never asked, so the email is owed.
+                $this->recordEmailOwed($log);
+                $postponed++;
             } catch (\Throwable $e) {
                 Log::error('Failed to send birthday reminder: ' . $e->getMessage(), ['item' => $label]);
                 $this->error("  ✗ {$label}: {$e->getMessage()}");
+                if (! MailCircuitBreaker::isAuthRefusal($e) && ! MailCircuitBreaker::isConnectionFailure($e)) {
+                    // The server refused this message (e.g. 550), or something else
+                    // broke (the template, a bad address, the ledger). Retrying
+                    // hourly would repeat the bell and the ERROR up to 14 times a
+                    // day: give up once, as the daily run did.
+                    $log->sent_at = now();
+                }
+                // Otherwise the server is down or refused our login: the bell is
+                // out, the email is owed and a later run retries it.
+                $this->recordEmailOwed($log);
             }
+        }
+
+        if ($postponed > 0) {
+            $reason = MailCircuitBreaker::reason();
+            Log::warning("Lembretes de aniversário: email adiado para a próxima corrida: {$reason}.", ['postponed' => $postponed]);
+            $this->warn("{$postponed} email(s) adiado(s): {$reason}.");
         }
 
         $this->info("Done. Sent: {$sent}" . ($skipped ? ", already-sent skipped: {$skipped}" : ''));
 
         return self::SUCCESS;
+    }
+
+    /**
+     * BaseNotification::via() sends the bell before the email, so after a failed
+     * send the bell is already out: the retry must send the email alone.
+     */
+    private function recordEmailOwed(ReminderLog $log): void
+    {
+        try {
+            $log->save();
+        } catch (\Throwable $e) {
+            // No row means the retry repeats the bell; never stop the other reminders.
+            Log::warning('Could not record the birthday reminder email as owed: ' . $e->getMessage());
+        }
     }
 }

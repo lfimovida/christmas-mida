@@ -107,7 +107,7 @@ class AcademyConvertedContractReadOnlyTest extends TestCase
         $this->makeSubmittedContract($trainee);
 
         $this->actingAs($this->director)
-            ->post(route('academy.trainees.contract.validate', $trainee->id), ['target_role' => 'Consultant', 'agent_code' => $agentCode])
+            ->post(route('academy.trainees.contract.validate', $trainee->id), ['review_token' => \App\Models\AcademyConsultantContract::where('trainee_id', $trainee->id)->first()->reviewToken(), 'target_role' => 'Consultant', 'agent_code' => $agentCode])
             ->assertSessionDoesntHaveErrors();
 
         $user = $trainee->user->fresh();
@@ -353,7 +353,7 @@ class AcademyConvertedContractReadOnlyTest extends TestCase
         $director = $this->makeTrainee();
         $this->makeSubmittedContract($director);
         $this->actingAs($this->director)
-            ->post(route('academy.trainees.contract.validate', $director->id), ['target_role' => 'TeamDirector', 'agent_code' => '6106'])
+            ->post(route('academy.trainees.contract.validate', $director->id), ['review_token' => \App\Models\AcademyConsultantContract::where('trainee_id', $director->id)->first()->reviewToken(), 'target_role' => 'TeamDirector', 'agent_code' => '6106'])
             ->assertSessionDoesntHaveErrors();
         $this->assertTrue($this->myContractOnHomepage($director->user->fresh()));
 
@@ -425,7 +425,7 @@ class AcademyConvertedContractReadOnlyTest extends TestCase
         $contract = $this->makeSubmittedContract($trainee);
         $this->assertNull($this->column($trainee), 'formando ainda não convertido');
         $this->actingAs($this->director)
-            ->post(route('academy.trainees.contract.validate', $trainee->id), ['target_role' => 'Consultant', 'agent_code' => '6110'])
+            ->post(route('academy.trainees.contract.validate', $trainee->id), ['review_token' => \App\Models\AcademyConsultantContract::where('trainee_id', $trainee->id)->first()->reviewToken(), 'target_role' => 'Consultant', 'agent_code' => '6110'])
             ->assertSessionDoesntHaveErrors();
         $this->assertSame($contract->id, $this->column($trainee));
 

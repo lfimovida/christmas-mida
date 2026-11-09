@@ -272,9 +272,16 @@ describe('streamed login against the mock portal', { skip: findChrome() ? false 
             // the keystrokes reached the portal — and only the portal
             assert.deepEqual(mock.state.humanLogins, [{ portal: 'at', username: NIF, password: PASSWORD }]);
 
-            // the robot's work went to Laravel, signed
+            // the robot's work went to Laravel, signed; LF-1628: `closed` last, once the browser is gone
+            await waitFor(() => laravel.calls.some((x) => x.sid === sid && x.kind === 'closed'), 15_000);
             const mine = laravel.calls.filter((x) => x.sid === sid);
-            assert.deepEqual(mine.map((x) => x.kind), ['streaming', 'authenticated', 'result']);
+            assert.deepEqual(mine.map((x) => x.kind), ['streaming', 'authenticated', 'result', 'closed']);
+            assert.deepEqual(mine.at(-1).body, { state: 'done', reason: null, entered: true, logout: 'ok' });
+            assert.ok(mock.state.atLoggedOut, 'the robot logged out of the portal');
+            const events = logLines.map((l) => JSON.parse(l));
+            const destroyedAt = events.findIndex((l) => l.event === 'session_destroyed' && l.sid === sid);
+            const closedAt = events.findIndex((l) => l.event === 'callback' && l.sid === sid && l.step === 'closed');
+            assert.ok(destroyedAt >= 0 && closedAt > destroyedAt, '`closed` is sent after the session browser is destroyed');
             assert.ok(mine.every((x) => x.signed));
             const result = mine.find((x) => x.kind === 'result').body;
             assert.deepEqual(result.manifest.results.map((r) => [r.doc, r.status]), [['at_irs', 'ok'], ['at_domicilio', 'ok']]);
@@ -351,8 +358,41 @@ describe('streamed login against the mock portal', { skip: findChrome() ? false 
             assert.deepEqual(failed.body, { reason: 'idle_timeout', phase: 'login' });
             await waitFor(() => s2.sessions.size === 0, 15_000);
             assert.equal(s2.sessions.size, 0);
+            // LF-1628: nobody got in, so nothing to log out of — and the platform is told so
+            await waitFor(() => laravel.calls.some((x) => x.sid === sid && x.kind === 'closed'), 10_000);
+            assert.deepEqual(laravel.calls.find((x) => x.sid === sid && x.kind === 'closed').body, { state: 'failed', reason: 'idle_timeout', entered: false, logout: 'none' });
         } finally {
             await s2.close();
+        }
+    });
+
+    test('LF-1628: the client got in but the login time ran out first: the portal session is ended before the browser goes', async () => {
+        // the login is never «detected» (authStable huge), so the login timer ends the session on an authenticated page
+        const s4 = await startStreamServer({
+            secret: SECRET,
+            callbackBase: laravel.url,
+            launcher: { launch: async (sid) => { const h = await new LocalChromeLauncher({ proxyUrl: egress.url }).launch(sid); launched.push(h.pid, h.chromePid); return h; } },
+            hosts: mock.hosts,
+            allowedOrigins: [ORIGIN],
+            log: () => {},
+            timeouts: { ...FAST, authStable: 600_000, login: 8_000 },
+        });
+        try {
+            mock.state.atLoggedOut = false;
+            const sid = newSid();
+            const raw = JSON.stringify({ sid, portal: 'at', docs: ['at_irs'], nif_hmac: HOLDER_HMAC });
+            const r = await fetch(`${s4.url}/sessions`, { method: 'POST', headers: { [SIGNATURE_HEADER]: signRequest(SECRET, 'POST', '/sessions', raw) }, body: raw });
+            assert.equal(r.status, 201);
+            const c = client(mintTicket(SECRET, sid, 60, Date.now(), TAB), { base: s4.url });
+            await c.phase('login');
+            await login(c);
+            await c.phase('ended');
+            await waitFor(() => laravel.calls.some((x) => x.sid === sid && x.kind === 'closed'), 20_000);
+            assert.ok(!laravel.calls.some((x) => x.sid === sid && x.kind === 'result'), 'the robot never ran');
+            assert.deepEqual(laravel.calls.find((x) => x.sid === sid && x.kind === 'closed').body, { state: 'failed', reason: 'login_timeout', entered: false, logout: 'ok' });
+            assert.ok(mock.state.atLoggedOut, 'logged out of the portal before the kill');
+        } finally {
+            await s4.close();
         }
     });
 

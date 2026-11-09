@@ -403,14 +403,7 @@ class DocumentUploadController extends Controller
                 ];
             }
         }
-        $sessions = \App\Models\PortalRobotSession::where('proposal_id', $proposal->id)
-            ->where('created_at', '>=', now()->subDay())
-            ->orderByDesc('id')
-            ->get()
-            ->unique(fn ($s) => $s->account_holder_id . ':' . $s->portal)
-            ->map(fn ($s) => $service::payload($s) + ['holder_id' => $s->account_holder_id])
-            ->values()
-            ->all();
+        $sessions = $service::pageSessions($proposal);
 
         return ($offers === [] && $sessions === []) ? null : [
             'offers'   => $offers,
