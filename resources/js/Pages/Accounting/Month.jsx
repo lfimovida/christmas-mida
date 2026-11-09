@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import InputError from "@/Components/InputError";
 import Modal from "@/Components/Modal";
@@ -6,7 +6,9 @@ import { Head, Link, router, useForm } from "@inertiajs/react";
 import { formatMoneyPt } from "@/lib/formatPt";
 import {
     EDITABLE_FIELDS,
-    anyBusy,
+    nextReloadDelay,
+    progressKey,
+    retryable,
     changedFields,
     dateLabel,
     formValue,
@@ -30,6 +32,7 @@ const CHECK_TONES = {
     duplicate: "warning",
     probable_duplicate: "warning",
     empty: "danger",
+    missing_file: "danger",
     unread: "neutral",
     low_confidence: "warning",
     missing_recurring: "neutral",
@@ -141,19 +144,27 @@ export default function AccountingMonth({
     directions = {},
     maxFiles = 60,
     aiConfigured = true,
+    aiPaused = false,
 }) {
     const upload = useForm({ files: [], year: period.year, month: period.month });
     const [selected, setSelected] = useState([]);
     const [target, setTarget] = useState(monthInputValue(period.year, period.month));
     const [editing, setEditing] = useState(null);
-    const busy = anyBusy(documents);
+    const toRetry = retryable(documents);
 
-    // Enquanto houver documentos na fila, a página atualiza-se sozinha.
+    // Enquanto houver documentos a avançar na fila, a página atualiza-se
+    // sozinha: 15 s com progresso, depois cada vez mais devagar (até 2 min);
+    // sem nada em curso (ou só parados), pára. Sem IA configurada, nada avança.
+    const reload = useRef({ key: null, delay: null });
+    const key = progressKey(documents);
     useEffect(() => {
-        if (!busy) return undefined;
-        const timer = setInterval(() => router.reload({ only: ["documents", "checks", "totals"] }), 15000);
-        return () => clearInterval(timer);
-    }, [busy]);
+        const progressed = reload.current.key !== null && reload.current.key !== key;
+        const delay = aiConfigured ? nextReloadDelay(documents, reload.current.delay, progressed) : null;
+        reload.current = { key, delay };
+        if (delay === null) return undefined;
+        const timer = setTimeout(() => router.reload({ only: ["documents", "checks", "totals", "aiPaused"] }), delay);
+        return () => clearTimeout(timer);
+    }, [key, aiConfigured]);
 
     const submitUpload = (e) => {
         e.preventDefault();
@@ -229,6 +240,13 @@ export default function AccountingMonth({
                             </div>
                         )}
 
+                        {aiConfigured && aiPaused && (
+                            <div className="rounded-lg bg-amber-50 text-amber-800 text-sm p-4">
+                                O serviço de IA falhou há pouco: a leitura está em pausa uns minutos e os documentos em
+                                espera voltam a ser lidos sozinhos.
+                            </div>
+                        )}
+
                         <section aria-labelledby="accounting-checks" className="bg-white rounded-lg shadow-sm p-6">
                             <h2 id="accounting-checks" className="font-semibold text-neutral-900 mb-3">Verificações</h2>
                             {checks.length === 0 ? (
@@ -274,6 +292,15 @@ export default function AccountingMonth({
                                     Documentos ({documents.length})
                                 </h2>
                                 <div className="flex flex-wrap items-center gap-2 text-sm">
+                                    {toRetry.length > 0 && (
+                                        <button
+                                            type="button"
+                                            onClick={() => router.post(route("accounting.retry-failed", [period.year, period.month]), {}, { preserveScroll: true })}
+                                            className="px-3 py-2 rounded-lg border border-neutral-300 font-medium"
+                                        >
+                                            Ler outra vez os por ler ({toRetry.length})
+                                        </button>
+                                    )}
                                     <label htmlFor="accounting-move-target" className="text-neutral-700">Mudar os selecionados para</label>
                                     <input
                                         id="accounting-move-target"
@@ -337,7 +364,7 @@ export default function AccountingMonth({
                                                             {doc.source === "commission_receipt" && (
                                                                 <div className="text-xs text-neutral-500">Recibo do agente{doc.agent ? ` ${doc.agent}` : ""} (na plataforma)</div>
                                                             )}
-                                                            {doc.excluded && <div className="text-xs text-neutral-500">Excluído do pacote</div>}
+                                                            {doc.excluded && <div className="text-xs text-neutral-500">{doc.withdrawn ? "Recibo retirado pelo agente — fora do pacote" : "Excluído do pacote"}</div>}
                                                         </td>
                                                         <td className="px-3 py-3 align-top">{types[doc.doc_type] ?? "—"}</td>
                                                         <td className="px-3 py-3 align-top text-right whitespace-nowrap">
@@ -349,17 +376,17 @@ export default function AccountingMonth({
                                                         <td className="px-3 py-3 align-top text-right whitespace-nowrap">{formatMoneyPt(doc.vat, { fallback: "" })}</td>
                                                         <td className="px-3 py-3 align-top">
                                                             <Badge tone={status.tone}>{status.label}</Badge>
-                                                            {status.detail && <div className="text-xs text-red-700 mt-1">{status.detail}</div>}
+                                                            {status.detail && <div className={`text-xs mt-1 ${status.tone === "danger" ? "text-red-700" : "text-neutral-600"}`}>{status.detail}</div>}
                                                         </td>
                                                         <td className="px-3 py-3 align-top">
                                                             <div className="flex flex-wrap gap-x-3 gap-y-1 text-sm">
                                                                 <button type="button" onClick={() => setEditing(doc)} className="text-primary hover:underline">Corrigir</button>
-                                                                {!status.busy && (
+                                                                {!status.busy && !doc.withdrawn && (
                                                                     <button type="button" onClick={() => action("accounting.retry", doc)} className="text-primary hover:underline">
                                                                         Ler outra vez
                                                                     </button>
                                                                 )}
-                                                                {doc.excluded ? (
+                                                                {doc.withdrawn ? null : doc.excluded ? (
                                                                     <button type="button" onClick={() => action("accounting.include", doc)} className="text-primary hover:underline">Incluir</button>
                                                                 ) : (
                                                                     <button type="button" onClick={() => action("accounting.exclude", doc)} className="text-primary hover:underline">Excluir</button>

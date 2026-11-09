@@ -17,10 +17,17 @@ export function dateLabel(iso) {
     return `${d}/${m}/${y}`;
 }
 
-/** Estado de leitura para mostrar: «A ler…», «Por ler», «Lido», «Lido — rever». */
+/**
+ * Estado de leitura para mostrar: «Na fila», «A ler…», «Parado», «Por ler»,
+ * «Lido», «Lido — rever». «Parado» = na fila/a ler há tempo demais (o servidor
+ * diz `stale`): não conta como em curso e tem o botão «Ler outra vez».
+ */
 export function readStatus(doc) {
     if (doc.read_status === "pending" || doc.read_status === "processing") {
-        return { label: doc.read_status === "processing" ? "A ler…" : "Na fila", tone: "neutral", busy: true };
+        if (doc.stale) {
+            return { label: "Parado", tone: "warning", busy: false, detail: doc.read_error ?? "A leitura não avançou. Pode ler outra vez." };
+        }
+        return { label: doc.read_status === "processing" ? "A ler…" : "Na fila", tone: "neutral", busy: true, detail: doc.read_error ?? undefined };
     }
     if (doc.read_status === "failed") {
         return { label: "Por ler", tone: "danger", busy: false, detail: doc.read_error };
@@ -33,6 +40,27 @@ export function readStatus(doc) {
 
 /** Há documentos à espera da leitura? (a página recarrega-se enquanto houver). */
 export const anyBusy = (documents) => documents.some((doc) => readStatus(doc).busy);
+
+/** O que muda entre duas recargas: o estado de leitura de cada documento. */
+export const progressKey = (documents) => documents.map((doc) => `${doc.id}:${doc.read_status}:${doc.stale ? 1 : 0}`).join("|");
+
+export const RELOAD_MIN_MS = 15000;
+export const RELOAD_MAX_MS = 120000;
+
+/**
+ * A próxima recarga automática: 15 s enquanto houver progresso; sem progresso
+ * desde a última, o dobro, até 2 min. Sem nada em curso, null (não recarrega).
+ */
+export function nextReloadDelay(documents, previousDelay, progressed) {
+    if (!anyBusy(documents)) return null;
+    if (progressed || !previousDelay) return RELOAD_MIN_MS;
+    return Math.min(RELOAD_MAX_MS, previousDelay * 2);
+}
+
+/** Documentos que «Ler outra vez» do mês apanha: por ler (menos os que não mudam) ou parados. */
+export const retryable = (documents) => documents.filter((doc) => !doc.excluded && (
+    (doc.read_status === "failed" && !doc.not_retryable) || (readStatus(doc).label === "Parado")
+));
 
 /** O valor de um campo como fica no formulário (texto; null → ""). */
 export const formValue = (value) => (value === null || value === undefined ? "" : String(value));
