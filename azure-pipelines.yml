@@ -4,8 +4,10 @@
 #           (pool dev-central-deploy, rootless BuildKit) and pushed to the gitea registry; Coolify only pulls it. The
 #           compose Coolify runs is generated from docker-compose.yml on every
 #           deploy (deploy/coolify-compose.py).
-#   PROD -> manual: "Run pipeline" with deployEnvironment=prod (or both), and
-#           Deploy_Prod waits for the approval on the `lf-prod` Environment.
+#   PROD -> manual: "Run pipeline" on main with deployEnvironment=prod (or both),
+#           and Deploy_Prod waits for the approval on the `lf-prod` Environment.
+#           A run on any other branch, or a commit that is not on main, skips or
+#           fails Deploy_Prod (LF-100639).
 #           Prod is the Coolify Application COOLIFY_PROD_APP_UUID, which builds
 #           from source with its own compose and volumes (LF-100610): the
 #           pipeline backs up the DB, pins the commit and deploys it. No image
@@ -99,10 +101,14 @@ stages:
 
   # Before the Coolify call, Deploy_Prod dumps the prod DB on the LF box
   # (HZ-100038); if the dump fails, nothing is deployed.
+  # Only a run queued on main reaches prod, and only for a commit that is on
+  # main (LF-100639). This file comes from the branch being run, so these two
+  # checks only stop mistakes; the real guard is the "Branch control" check
+  # (refs/heads/main) on lf-prod, LfProdSettings and TailscaleCI in Azure DevOps.
   - stage: Deploy_Prod
     displayName: 'Deploy (prod) — approval gate'
     dependsOn: []
-    condition: and(eq(variables['Build.Reason'],'Manual'), in('${{ parameters.deployEnvironment }}','prod','both'))
+    condition: and(eq(variables['Build.Reason'],'Manual'), eq(variables['Build.SourceBranch'],'refs/heads/main'), in('${{ parameters.deployEnvironment }}','prod','both'))
     variables:
       - group: LfProdSettings
       - group: TailscaleCI
@@ -117,8 +123,23 @@ stages:
           runOnce:
             deploy:
               steps:
+                # Full history + the main branch, so the commit can be checked
+                # against main before anything touches prod (backup included).
                 - checkout: self
-                  fetchDepth: 1
+                  fetchDepth: 0
+                  persistCredentials: true
+                - script: |
+                    set -euo pipefail
+                    SHA="$(Build.SourceVersion)"
+                    git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+                    # Drop the persisted GitHub token: later steps run downloaded scripts.
+                    git config --local --name-only --get-regexp '^http\..*\.extraheader$' | xargs -r -n1 git config --local --unset-all
+                    if ! git merge-base --is-ancestor "$SHA" refs/remotes/origin/main; then
+                      echo "##[error]$SHA is not on main: prod only deploys commits that are on main (LF-100639). Nothing was deployed."
+                      exit 1
+                    fi
+                    echo "##[section]$SHA is on main"
+                  displayName: 'Commit is on main'
                 - template: deploy/deploy-steps.yml
                   parameters:
                     tagPrefix: prod
