@@ -255,7 +255,10 @@ class RecruitmentFormCvTest extends TestCase
         $this->submit(['email' => 'ip.limit.2@gmail.com'])->assertSessionHasNoErrors();
         $this->submit(['email' => 'ip.limit.3@gmail.com'])->assertSessionHasNoErrors();
 
-        $this->submit(['email' => 'ip.limit.4@gmail.com'])->assertSessionHasErrors('email');
+        // A redirect back to the form, not a 500 page (LF-100683: the error
+        // handler turned the limiter's HttpResponseException into a 500 and the
+        // session assertion alone did not see it).
+        $this->submit(['email' => 'ip.limit.4@gmail.com'])->assertRedirect()->assertSessionHasErrors('email');
 
         $this->assertSame(2, AcademyCandidate::count());
         $this->assertCount(2, Storage::disk('private')->allFiles());

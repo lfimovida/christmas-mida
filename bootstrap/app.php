@@ -329,6 +329,16 @@ return Application::configure(basePath: dirname(__DIR__))
                 return null;
             }
 
+            // LF-100683 — um HttpResponseException já traz a resposta pronta
+            // (é o que o ThrottleRequests lança quando o limite tem
+            // ->response(), p. ex. o erro no formulário do recruitment-form e
+            // do password-reset-request). Sem esta saída caía no ramo de baixo:
+            // página 500 e «Application Error» no GlitchTip, com o erro do
+            // formulário perdido. null deixa o Laravel devolver a resposta.
+            if ($e instanceof \Illuminate\Http\Exceptions\HttpResponseException) {
+                return null;
+            }
+
             // Benign HTTP exceptions (403, 405, 429, 503, …) must render with their
             // natural status code — not be masked as a 500 and logged as "Application
             // Error" (which the `sentry` log channel forwards to GlitchTip). These are

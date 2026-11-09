@@ -21,6 +21,7 @@ Route::middleware('guest')->group(function () {
         ->name('password.request');
 
     Route::post('recuperar-password', [PasswordResetLinkController::class, 'store'])
+        ->middleware('throttle:password-reset-request')
         ->name('password.email');
 
     Route::get('redefinir-password/{token}', [NewPasswordController::class, 'create'])
