@@ -86,3 +86,22 @@ test('a removed document that is not on offer again (uploaded by hand, other hol
         assert.doesNotMatch(page, /podes obtê-lo outra vez/);
     }
 });
+
+// LF-100687 (Ricardo, 09/11/2026): carregar em «Obter automaticamente» já não desmarca a autorização
+test('the consent tick stays after «Obter automaticamente»', async () => {
+    const posted = [];
+    globalThis.window.axios = { post: (url, body) => { posted.push(body); return new Promise(() => {}); }, get: () => new Promise(() => {}) };
+    const p = props([]);
+    p.portalRobot.offers = [{ holder_id: 1, holder_label: null, holder_name: null, portal: 'at', portal_label: 'Portal das Finanças', docs: [{ doc: 'at_caderneta', label: 'Caderneta predial' }] }];
+    const tree = render(React.createElement(PortalAutoFetch, p));
+    // the card's last checkbox is the consent («Autorizo a obtenção…»)
+    const consentBox = () => all(tree, (n) => n.type === 'input' && n.props?.type === 'checkbox').at(-1);
+    await act(async () => { consentBox().props.onChange({ target: { checked: true } }); });
+    assert.equal(consentBox().props.checked, true);
+    const start = all(tree, (n) => n.type === 'button' && text(n).includes('Obter automaticamente'))[0];
+    await act(async () => { start.props.onClick(); });
+    assert.equal(posted.length, 1, 'the start went out');
+    assert.equal(posted[0].consent, true);
+    assert.equal(consentBox().props.checked, true, 'still ticked');
+    tree.unmount();
+});

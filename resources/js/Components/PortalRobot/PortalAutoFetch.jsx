@@ -76,11 +76,10 @@ function OfferCard({ offer, consent, disabled, onStart, starting }) {
     // Only what this card shows now: a document filed by an earlier session is no
     // longer offered, and sending it would make the platform refuse the whole try.
     const chosen = selected.filter((doc) => offer.docs.some((d) => d.doc === doc));
-    // Consent is given per attempt: it never carries over to the next session.
-    const begin = () => {
-        setAgreed(false);
-        onStart(offer, chosen);
-    };
+    // LF-100687 (Ricardo, 09/11/2026): the tick stays while the page is open, so a
+    // second try does not ask for it again. Every start still sends the consent and
+    // the platform records it per session (consent_version, LOW-7).
+    const begin = () => onStart(offer, chosen);
 
     return (
         <div className="border border-neutral-200 rounded-lg p-4">
