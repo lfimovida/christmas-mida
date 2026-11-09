@@ -139,14 +139,14 @@ class AccountingEmailCaptureTest extends TestCase
 
         $this->processEmailRoles(ProcessEmailAccess::DEFAULT_ROLES);
         $this->assertFalse(ProcessEmailAccess::canUseMailbox($df));
-        $this->actingAs($df)->get('/email')->assertForbidden();
+        $this->actingAs($df)->get(route('process-email.inbox'))->assertNotFound();
 
         $this->processEmailRoles(['CEO', 'FinancialDirector']);
         $this->assertContains('FinancialDirector', ProcessEmailAccess::ROLES);
         $this->assertTrue(ProcessEmailAccess::canUseMailbox($df));
         // Só a caixa dela: nunca o lado dos processos.
         $this->assertFalse(ProcessEmailAccess::processVisible($df));
-        $this->actingAs($df)->get('/email')->assertOk();
+        $this->actingAs($df)->get(route('process-email.inbox'))->assertOk();
     }
 
     public function test_an_invoice_attachment_is_stored_encrypted_offered_for_confirmation_in_its_month_and_the_email_stays_index_only(): void
