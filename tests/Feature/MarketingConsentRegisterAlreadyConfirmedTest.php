@@ -201,6 +201,74 @@ class MarketingConsentRegisterAlreadyConfirmedTest extends TestCase
         $this->assertSame(3, substr_count($csv, $when->format('Y-m-d H:i:s')));
     }
 
+    /** CSV (;) → linhas com as colunas; o BOM sai da primeira. */
+    private function csvRows(string $csv): array
+    {
+        $lines = array_values(array_filter(preg_split('/\r?\n/', ltrim($csv, "\xEF\xBB\xBF"))));
+
+        return array_map(fn ($l) => str_getcsv($l, ';'), $lines);
+    }
+
+    /** Vitor 09/11 (a): o contador «Ativos» conta o mesmo que o filtro «Ativo» mostra. */
+    public function test_admin_active_counter_counts_the_new_request_of_a_confirmed_email(): void
+    {
+        $ceo = $this->ceo();
+        $this->confirmed('ja@example.test', now()->subDays(10));
+        $this->request('ja@example.test');
+        $this->request('nunca@example.test');
+
+        $stats = null;
+        $rows = null;
+        $read = function (array $q) use ($ceo, &$stats, &$rows) {
+            $this->actingAs($ceo)->get(route('admin.marketing-consents.index', $q))
+                ->assertInertia(function (AssertableInertia $p) use (&$stats, &$rows) {
+                    $p->where('stats', function ($s) use (&$stats) { $stats = json_decode(json_encode($s), true); return true; })
+                        ->where('consents.data', function ($d) use (&$rows) { $rows = json_decode(json_encode($d), true); return true; });
+                });
+        };
+
+        $read(['status' => 'active']);
+        $this->assertCount(2, $rows);
+        $this->assertSame(2, $stats['active'], 'o contador conta o pedido novo que a lista «Ativo» mostra');
+        $this->assertSame(1, $stats['pending']);
+    }
+
+    /**
+     * Vitor 09/11 (b): uma recusa (ou uma linha retirada) de um email que tem
+     * outra linha confirmada não mostra no CSV a data de confirmação dessa outra.
+     */
+    public function test_csv_shows_no_borrowed_confirmation_date_on_a_refused_or_withdrawn_row(): void
+    {
+        $ceo = $this->ceo();
+        $when = now()->subDays(10)->startOfSecond();
+        $this->confirmed('ja@example.test', $when);
+        MarketingConsent::createQuietly([
+            'email' => 'ja@example.test', 'name' => 'Linha Recusada', 'source' => MarketingConsent::SOURCE_CONTACT,
+            'consented' => false, 'consent_text' => MarketingConsent::CONSENT_TEXT,
+        ]);
+        $withdrawn = MarketingConsent::createQuietly([
+            'email' => 'ja@example.test', 'name' => 'Linha Retirada', 'source' => MarketingConsent::SOURCE_CONTACT,
+            'consented' => true, 'consented_at' => now()->subDays(5), 'consent_text' => MarketingConsent::CONSENT_TEXT,
+        ]);
+        $withdrawn->forceFill(['withdrawn_at' => now()->subDays(4)])->saveQuietly();
+        $inherited = $this->request('ja@example.test');
+        $inherited->forceFill(['name' => 'Pedido Novo'])->saveQuietly();
+
+        // Separador «Registo» das leads: Email;Nome;...;Confirmado em (índice 6).
+        $byName = collect($this->csvRows($this->actingAs($ceo)->get(route('leads.consents.export'))->streamedContent()))
+            ->keyBy(1);
+        $this->assertSame('', $byName['Linha Recusada'][6], 'recusa sem data de outra linha');
+        $this->assertSame('', $byName['Linha Retirada'][6], 'retirada sem data de outra linha');
+        $this->assertSame($when->format('Y-m-d H:i:s'), $byName['Pedido Novo'][6], 'o pedido herdado mantém a data');
+
+        // Admin → Consentimentos de Marketing: Nome;...;Confirmado em (índice 7).
+        $byName = collect($this->csvRows($this->actingAs($ceo)->get(route('admin.marketing-consents.export'))->streamedContent()))
+            ->keyBy(0);
+        $this->assertSame('', $byName['Linha Recusada'][7]);
+        $this->assertSame('', $byName['Linha Retirada'][7]);
+        $this->assertSame($when->format('Y-m-d H:i:s'), $byName['Pedido Novo'][7]);
+    }
+
     public function test_send_confirmation_email_skips_an_already_confirmed_address(): void
     {
         Notification::fake();

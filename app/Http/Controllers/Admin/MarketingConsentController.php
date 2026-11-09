@@ -90,7 +90,9 @@ class MarketingConsentController extends Controller
                 'status' => $status,
             ],
             'stats' => [
-                'active' => MarketingConsent::query()->active()->count(),
+                // LF-1648 (review 09/11) — o mesmo conjunto que o filtro «Ativo»:
+                // o pedido novo de um endereço já confirmado conta, como na lista.
+                'active' => MarketingConsent::query()->activeOrInherited()->count(),
                 'pending' => MarketingConsent::query()->pendingAwaitingConfirmation()->count(),
                 'withdrawn' => MarketingConsent::whereNotNull('withdrawn_at')->count(),
                 // Declines are kept on purpose (PR #195) as the evidence that
