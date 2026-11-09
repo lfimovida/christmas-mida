@@ -277,9 +277,40 @@ class MidaDailyLimitTest extends TestCase
         $this->send()->assertOk();
     }
 
-    public function test_a_non_admin_cannot_change_the_limit(): void
+    /**
+     * Codex #933 — o pedido é integralmente válido (o mesmo que o CEO grava a
+     * seguir): sem isso, a validação recusava-o e o teste passava mesmo sem
+     * controlo de acesso. O `role:` (App\Http\Middleware\RoleMiddleware) dá 403
+     * a JSON e, a um formulário, volta à homepage com o erro: as duas formas,
+     * nas duas rotas (PUT e POST), e o valor não muda.
+     */
+    public function test_a_non_admin_is_refused_with_a_valid_form_and_the_limit_stays(): void
     {
-        $this->actingAs($this->user)->put(route('admin.general-settings.update'), ['mida_daily_message_limit' => '0']);
-        $this->assertSame(750, MidaDailyLimit::limit());
+        $this->setLimit(40);
+        $form = [
+            'cc_upload_mandatory' => true,
+            'cc_upload_mandatory_funding' => false,
+            'life_quote_itp60' => true,
+            'life_quote_doencas_graves' => true,
+            'life_quote_update_capital' => true,
+            'mida_visible_roles' => ['Consultant'],
+            'mida_daily_message_limit' => '0',
+        ];
+
+        $url = route('admin.general-settings.update');
+        $this->actingAs($this->user)->putJson($url, $form)->assertForbidden();
+        $this->actingAs($this->user)->postJson($url, $form)->assertForbidden();
+        foreach (['put', 'post'] as $method) {
+            $this->actingAs($this->user)->{$method}($url, $form)
+                ->assertRedirect(route('homepage'))->assertSessionHas('error', 'Não tem permissão para aceder a esta página.');
+        }
+        $this->assertSame(40, MidaDailyLimit::limit());
+
+        Role::findOrCreate('CEO', 'web');
+        $ceo = User::factory()->create();
+        $ceo->assignRole('CEO');
+        $this->actingAs($ceo)->put(route('admin.general-settings.update'), $form)
+            ->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertSame(0, MidaDailyLimit::limit());
     }
 }
