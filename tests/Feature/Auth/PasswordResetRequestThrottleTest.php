@@ -26,6 +26,15 @@ class PasswordResetRequestThrottleTest extends TestCase
 
     private const LIMITED = 'Demasiados pedidos. Tente novamente daqui a um minuto.';
 
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        // Como em produção: com APP_DEBUG=true o handler de bootstrap/app.php
+        // deixa o Laravel responder e o 500 do limite não se via.
+        config(['app.debug' => false]);
+    }
+
     private function request(string $email, string $ip = '127.0.0.1')
     {
         return $this->withServerVariables(['REMOTE_ADDR' => $ip])

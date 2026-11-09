@@ -248,7 +248,9 @@ class RecruitmentFormCvTest extends TestCase
 
     public function test_the_ip_limit_counts_every_submission(): void
     {
-        config(['academy.recruitment_form_per_ip_per_hour' => 3]);
+        // app.debug off as in production: with debug on, the error handler
+        // never turned the limiter's answer into a 500, so the bug was invisible.
+        config(['academy.recruitment_form_per_ip_per_hour' => 3, 'app.debug' => false]);
 
         // Invalid ones count too: this limit is what protects the disk.
         $this->submit(['email' => 'ip.limit.1@gmail.com', 'localidade' => ''])->assertSessionHasErrors('localidade');
