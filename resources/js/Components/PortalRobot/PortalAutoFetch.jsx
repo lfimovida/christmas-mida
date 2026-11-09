@@ -120,7 +120,7 @@ function OfferCard({ offer, consent, disabled, onStart, starting, agreed, onAgre
 }
 
 /** The live portal: canvas + an invisible text field that catches the keyboard (also on phones). */
-function StreamView({ stream, onPhase, onNotice, onReconnect, senderRef }) {
+function StreamView({ stream, onPhase, onNotice, onReconnect, senderRef, covered = false }) {
     const canvasRef = useRef(null);
     const inputRef = useRef(null);
     const wsRef = useRef(null);
@@ -225,6 +225,7 @@ function StreamView({ stream, onPhase, onNotice, onReconnect, senderRef }) {
                 width={viewport.width}
                 height={viewport.height}
                 className="w-full h-auto bg-neutral-200 rounded-lg touch-none cursor-default"
+                style={covered ? { visibility: "hidden" } : undefined}
                 aria-label="Portal real, mostrado a partir do nosso browser seguro. Clica para escrever."
                 onPointerDown={onPointerDown}
                 onPointerUp={onPointerUp}
@@ -250,6 +251,14 @@ function StreamView({ stream, onPhase, onNotice, onReconnect, senderRef }) {
                 onInput={onInput}
                 onPaste={onPaste}
             />
+            {/* LF-100686: the portal is logged in as far as we can tell: its pages are never shown (an AT
+                error page included) while the service confirms; the socket stays open in case it goes back to the login */}
+            {covered && (
+                <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 rounded-lg bg-neutral-100 text-center px-4" role="status">
+                    <span className="h-6 w-6 rounded-full border-2 border-neutral-300 border-t-neutral-700 animate-spin" aria-hidden="true" />
+                    <p className="text-sm text-neutral-800">A confirmar a entrada no portal…</p>
+                </div>
+            )}
             {!connected && <p className="text-sm text-neutral-700 mt-2">A ligar ao portal…</p>}
         </div>
     );
@@ -270,9 +279,12 @@ function SessionModal({ token, session, tab, stream: initialStream, onClose }) {
         return () => clearTimeout(t);
     }, []);
 
+    // LF-100686: «confirming» is still the login (the screen is only covered while the service confirms the entry)
+    const loginLive = phase === "login" || phase === "confirming";
+
     // once logged in, the platform is the source of truth: poll until the session is over
     useEffect(() => {
-        if (phase === "login") return undefined;
+        if (loginLive) return undefined;
         let stop = false;
         const tick = async () => {
             try {
@@ -293,9 +305,11 @@ function SessionModal({ token, session, tab, stream: initialStream, onClose }) {
             stop = true;
             clearTimeout(timer);
         };
-    }, [phase === "login"]);
+    }, [loginLive]);
 
     const onPhase = (msg) => {
+        if (msg.phase === "confirming") setPhase("confirming");
+        if (msg.phase === "login") setPhase("login");
         if (msg.phase === "collecting") setPhase("collecting");
         if (msg.phase === "done") setPhase("collecting"); // the poll reads the filed result
         if (msg.phase === "ended") {
@@ -305,7 +319,7 @@ function SessionModal({ token, session, tab, stream: initialStream, onClose }) {
     };
 
     const onReconnect = async () => {
-        if (phase !== "login" || reconnects.current >= 2) return;
+        if (!loginLive || reconnects.current >= 2) return;
         reconnects.current += 1;
         try {
             const { data } = await window.axios.post(route("public.docs.portal.ticket", { token, uuid: session.id }), null, withTab(tab));
@@ -336,24 +350,24 @@ function SessionModal({ token, session, tab, stream: initialStream, onClose }) {
     const close = onClose;
     // LF-1629: after the login the robot works without this page; only the login itself is live
     const inBackground = phase === "collecting" && !ended;
-    const closeable = phase !== "login";
+    const closeable = !loginLive;
 
     return (
         <Modal show onClose={closeable ? close : () => {}} closeable={closeable} maxWidth="5xl" labelledBy="portal-session-title" panelClassName="mb-0 p-4 sm:p-6">
             <h3 id="portal-session-title" className="text-lg font-bold text-neutral-900">
                 {current?.portal_label || "Portal"}
             </h3>
-            {phase === "login" && (
+            {loginLive && (
                 <>
                     <p className="text-sm text-neutral-700 mt-1 mb-3">
                         Entra no portal como fazes habitualmente (NIF e senha, ou o código que receberes). Este é o portal real, mostrado a partir do nosso browser
                         seguro; não vemos nem guardamos o que escreves. Assim que entrares, o ecrã fecha e nós tratamos do resto.
                     </p>
-                    <StreamView stream={stream} onPhase={onPhase} onNotice={(r) => setNotice(NOTICES[r] || null)} onReconnect={onReconnect} senderRef={wsSender} />
+                    <StreamView stream={stream} onPhase={onPhase} onNotice={(r) => setNotice(NOTICES[r] || null)} onReconnect={onReconnect} senderRef={wsSender} covered={phase === "confirming"} />
                     {notice && <p className="text-sm text-amber-800 mt-2" role="status">{notice}</p>}
                     <div className="flex flex-wrap gap-3 mt-3">
                         <Button type="button" variant="secondary" size="sm" onClick={cancel}>Cancelar</Button>
-                        {showDone && (
+                        {showDone && phase === "login" && (
                             <Button type="button" variant="secondary" size="sm" onClick={loggedIn}>Já entrei no portal</Button>
                         )}
                     </div>
