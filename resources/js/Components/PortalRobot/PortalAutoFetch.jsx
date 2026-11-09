@@ -44,10 +44,13 @@ const SHOW_DONE_BUTTON_AFTER_MS = 20000;
 const STATE_LINE = {
     filed: { icon: "✅", text: "obtido e enviado à nossa equipa" },
     failed: { icon: "⚠️", text: "não foi obtido — carrega-o à mão abaixo" },
+    // LF-100687: obtained, then removed (by the client or the team); «podes obtê-lo
+    // outra vez abaixo» only when the page really offers it again (see SessionResult)
+    removed: { icon: "✖", text: "foi removido" },
     pending: { icon: "⏳", text: "a aguardar" },
 };
 
-function SessionResult({ session }) {
+function SessionResult({ session, reoffered = [] }) {
     if (!session) return null;
     return (
         <ul className="mt-2 space-y-1 text-sm">
@@ -57,6 +60,7 @@ function SessionResult({ session }) {
                     <li key={d.doc} className={d.state === "failed" ? "text-amber-800" : "text-neutral-800"}>
                         <span aria-hidden="true">{line.icon}</span> <strong>{d.label}</strong>: {line.text}
                         {d.state === "failed" && d.note ? <span className="text-neutral-600"> ({d.note})</span> : null}
+                        {d.state === "removed" && reoffered.includes(d.doc) ? " — podes obtê-lo outra vez abaixo" : null}
                     </li>
                 );
             })}
@@ -64,19 +68,17 @@ function SessionResult({ session }) {
     );
 }
 
-function OfferCard({ offer, consent, disabled, onStart, starting }) {
+function OfferCard({ offer, consent, disabled, onStart, starting, agreed, onAgree }) {
     const [selected, setSelected] = useState(() => offer.docs.map((d) => d.doc));
-    const [agreed, setAgreed] = useState(false);
     const toggle = (doc) => setSelected((s) => (s.includes(doc) ? s.filter((x) => x !== doc) : [...s, doc]));
     const id = `portal-${offer.holder_id}-${offer.portal}`;
     // Only what this card shows now: a document filed by an earlier session is no
     // longer offered, and sending it would make the platform refuse the whole try.
     const chosen = selected.filter((doc) => offer.docs.some((d) => d.doc === doc));
-    // Consent is given per attempt: it never carries over to the next session.
-    const begin = () => {
-        setAgreed(false);
-        onStart(offer, chosen);
-    };
+    // LF-100687 (Ricardo, 09/11/2026): the tick stays while the page is open, so a
+    // second try does not ask for it again. Every start still sends the consent and
+    // the platform records it per session (consent_version, LOW-7).
+    const begin = () => onStart(offer, chosen);
 
     return (
         <div className="border border-neutral-200 rounded-lg p-4">
@@ -94,7 +96,7 @@ function OfferCard({ offer, consent, disabled, onStart, starting }) {
                 ))}
             </fieldset>
             <label className="flex items-start gap-2 text-xs text-neutral-700 mt-3" htmlFor={`${id}-agree`}>
-                <input id={`${id}-agree`} type="checkbox" className="mt-0.5" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} disabled={disabled} />
+                <input id={`${id}-agree`} type="checkbox" className="mt-0.5" checked={!!agreed} onChange={(e) => onAgree(e.target.checked)} disabled={disabled} />
                 {/* o texto e a versão vêm da plataforma: a versão fica guardada com a sessão (LOW-7) */}
                 <span>{(consent?.text || "").replace(":portal", offer.portal_label)}</span>
             </label>
@@ -392,6 +394,10 @@ export default function PortalAutoFetch({ token, portalRobot, disabled = false }
     const [error, setError] = useState(null);
     // Result cards the client closed (until the page reloads; nothing is stored in the browser).
     const [closed, setClosed] = useState([]);
+    // LF-100687: the consent tick per holder and portal lives here, not in the card,
+    // so it survives the card being rebuilt when its list of documents changes
+    // (after a partial result, or a removed document offered again).
+    const [agreedBy, setAgreedBy] = useState({});
     // LF-1629: the sessions as last re-read by the page (null = the page props are the latest)
     const [live, setLive] = useState(null);
     useEffect(() => setLive(null), [portalRobot]);
@@ -513,7 +519,10 @@ export default function PortalAutoFetch({ token, portalRobot, disabled = false }
                                     Estamos a obter os documentos. Podes fechar esta página: o resultado aparece aqui e enviamos um email ao titular quando terminarmos.
                                 </p>
                             )}
-                            <SessionResult session={s} />
+                            <SessionResult
+                                session={s}
+                                reoffered={offers.filter((o) => o.holder_id === s.holder_id && o.portal === s.portal).flatMap((o) => o.docs.map((d) => d.doc))}
+                            />
                         </div>
                     ))}
                 </div>
@@ -530,6 +539,8 @@ export default function PortalAutoFetch({ token, portalRobot, disabled = false }
                             disabled={disabled || sessions.some((s) => s.active)}
                             starting={starting === `${o.holder_id}:${o.portal}`}
                             onStart={start}
+                            agreed={agreedBy[`${o.holder_id}:${o.portal}`]}
+                            onAgree={(v) => setAgreedBy((m) => ({ ...m, [`${o.holder_id}:${o.portal}`]: v }))}
                         />
                     ))}
                 </div>

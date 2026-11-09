@@ -50,6 +50,10 @@ export default function ConsultantContractReview({ trainee, contract, nextAgentC
     const [agentCode, setAgentCode] = useState(trainee.user?.agent_code || nextAgentCode || '');
     const [reason, setReason] = useState('');
     const [busy, setBusy] = useState(false);
+    // LF-100652 — o Validar só abre depois de o revisor abrir o contrato assinado
+    // e o BI/CC NESTA versão da entrega: se os ficheiros mudarem, o token novo
+    // zera isto e é preciso voltar a abri-los.
+    const [opened, setOpened] = useState({ token: null, kinds: [] });
 
     if (!contract) {
         return (
@@ -62,7 +66,14 @@ export default function ConsultantContractReview({ trainee, contract, nextAgentC
         );
     }
 
-    const fileUrl = (kind) => route('academy.trainees.contract.file', [trainee.id, kind]);
+    const fileUrl = (kind) => route('academy.trainees.contract.file', [trainee.id, kind])
+        + (contract.review_token ? `?review_token=${encodeURIComponent(contract.review_token)}` : '');
+    const markOpened = (kind) => setOpened((o) => ({
+        token: contract.review_token,
+        kinds: o.token === contract.review_token ? [...new Set([...o.kinds, kind])] : [kind],
+    }));
+    const reviewedFiles = opened.token === contract.review_token
+        && opened.kinds.includes('assinado') && opened.kinds.includes('identificacao');
     const awaitsDecision = contract.status === 'submitted' && contract.has_signed_contract && contract.has_id_document;
     // A delivery that lost its ID copy before any decision is no longer "aguarda validação".
     const statusBadge = academyPurgedDeliveryBadge(contract.status, contract.id_document_purge_reason, !! contract.contract_purged_at) || STATUS[contract.status];
@@ -70,7 +81,7 @@ export default function ConsultantContractReview({ trainee, contract, nextAgentC
     const validate = () => {
         if (!targetRole || !agentCode) return;
         setBusy(true);
-        router.post(route('academy.trainees.contract.validate', trainee.id), { target_role: targetRole, agent_code: agentCode }, {
+        router.post(route('academy.trainees.contract.validate', trainee.id), { target_role: targetRole, agent_code: agentCode, review_token: contract.review_token }, {
             preserveScroll: true,
             onSuccess: () => setMode(null),
             onFinish: () => setBusy(false),
@@ -80,7 +91,7 @@ export default function ConsultantContractReview({ trainee, contract, nextAgentC
     const reject = () => {
         if (!reason.trim()) return;
         setBusy(true);
-        router.post(route('academy.trainees.contract.reject', trainee.id), { reason }, {
+        router.post(route('academy.trainees.contract.reject', trainee.id), { reason, review_token: contract.review_token }, {
             preserveScroll: true,
             onSuccess: () => { setMode(null); setReason(''); },
             onFinish: () => setBusy(false),
@@ -130,7 +141,7 @@ export default function ConsultantContractReview({ trainee, contract, nextAgentC
                     </a>
                 )}
                 {contract.has_signed_contract ? (
-                    <a href={fileUrl('assinado')} target="_blank" rel="noopener noreferrer">
+                    <a href={fileUrl('assinado')} onClick={() => markOpened('assinado')} onAuxClick={() => markOpened('assinado')} target="_blank" rel="noopener noreferrer">
                         <SecondaryButton type="button">Ver contrato assinado</SecondaryButton>
                     </a>
                 ) : (
@@ -139,7 +150,7 @@ export default function ConsultantContractReview({ trainee, contract, nextAgentC
                     </span>
                 )}
                 {contract.has_id_document && (
-                    <a href={fileUrl('identificacao')} target="_blank" rel="noopener noreferrer">
+                    <a href={fileUrl('identificacao')} onClick={() => markOpened('identificacao')} onAuxClick={() => markOpened('identificacao')} target="_blank" rel="noopener noreferrer">
                         <SecondaryButton type="button">Ver BI/CC</SecondaryButton>
                     </a>
                 )}
@@ -234,9 +245,10 @@ export default function ConsultantContractReview({ trainee, contract, nextAgentC
                         </div>
                     </div>
                     <div className="mt-4 flex flex-wrap gap-2">
-                        <PrimaryButton type="button" onClick={validate} disabled={busy || !targetRole || !agentCode}>
+                        <PrimaryButton type="button" onClick={validate} disabled={busy || !targetRole || !agentCode || !reviewedFiles}>
                             {busy ? 'A validar…' : 'Confirmar validação'}
                         </PrimaryButton>
+                        {!reviewedFiles && <span className="text-xs text-amber-800 self-center">Abra o contrato assinado e o BI/CC antes de validar.</span>}
                         <SecondaryButton type="button" onClick={() => setMode(null)} disabled={busy}>Cancelar</SecondaryButton>
                     </div>
                 </div>
