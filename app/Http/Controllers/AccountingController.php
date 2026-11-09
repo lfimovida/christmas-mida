@@ -246,7 +246,9 @@ class AccountingController extends Controller
     {
         $this->assertPeriod($year, $month);
         // Os mesmos que a página mostra com o botão: «por ler» que podem mudar, ou parados.
-        $docs = AccountingDocument::forPeriod($year, $month)->included()
+        // LF-1657: visíveis e não excluídos — os da caixa de email por confirmar
+        // também (a página conta-os no botão; reler não os volta a classificar).
+        $docs = AccountingDocument::forPeriod($year, $month)->visible()->whereNull('excluded_at')
             ->where('read_status', '<>', AccountingDocument::READ_DONE)
             ->get()
             ->filter(fn ($d) => ($d->read_status === AccountingDocument::READ_FAILED && ! $d->isNotRetryable()) || $d->isStale())
