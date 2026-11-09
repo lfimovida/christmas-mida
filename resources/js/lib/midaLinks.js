@@ -29,3 +29,30 @@ export function opensInNewTab(href) {
     // and non-navigational schemes (mailto:, tel:) are left to the browser's own handling.
     return /^https?:\/\//i.test(value);
 }
+
+/**
+ * LF-100651 — the only image a Mida answer may show: a manual screenshot. Admin › Manual
+ * stores them on the public disk as /storage/manual/{article id|tmp}/{random}.{ext} and puts
+ * `![alt](APP_URL/storage/manual/…)` in the article body that Mida cites. Those are static
+ * files Apache serves off our own origin: no PHP, no redirect, no session-bound content.
+ *
+ * Anything else is null: other hosts, protocol-relative, other schemes, any other path on
+ * this origin (it may need a login, act on a GET, or redirect), %-encoding, backslashes,
+ * dot segments, query strings, whitespace or control characters. Raster only (no SVG).
+ * The result is rebuilt from the match, never the input. `origin` is the page's own origin
+ * (window.location.origin); without it only the relative form passes.
+ */
+const MANUAL_IMAGE = /^\/storage\/manual\/(\d{1,10}|tmp)\/([A-Za-z0-9]{1,64})\.(png|jpe?g|webp)$/;
+
+export function midaImageSrc(src, origin) {
+    if (typeof src !== "string") {
+        return null;
+    }
+    let path = src;
+    if (typeof origin === "string" && /^https?:\/\/[A-Za-z0-9.-]+(:\d+)?$/.test(origin) && src.startsWith(`${origin}/`)) {
+        path = src.slice(origin.length);
+    }
+    const match = MANUAL_IMAGE.exec(path);
+
+    return match ? `/storage/manual/${match[1]}/${match[2]}.${match[3]}` : null;
+}

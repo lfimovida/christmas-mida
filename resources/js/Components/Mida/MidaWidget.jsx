@@ -330,9 +330,16 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
      * Consume the server-sent stream of a reply. Returns false when the endpoint is not available,
      * so the caller can fall back. Events: `tool` (progress), `delta` (text), `done`, `error` —
      * the contract the backend implements.
+     *
+     * LF-100651 — the fallback repeats the question by the normal route, and each route spends
+     * one message of the daily limit (and one provider call). So it only happens when the stream
+     * request cannot have reached the turn: no streaming support (checked BEFORE sending), a 4xx
+     * (refused before the turn: access, validation, CSRF, throttling) or a non-SSE answer (a
+     * redirect, e.g. a lost session). A network failure or a 5xx may come after the server
+     * already counted the message: that is an error for the person, never a second request.
      */
     const sendStreaming = useCallback(async (conversationId, text, gen, client) => {
-        if (typeof window.fetch !== "function" || typeof TextDecoder === "undefined") return false;
+        if (typeof window.fetch !== "function" || typeof TextDecoder === "undefined" || typeof ReadableStream === "undefined") return false;
         let response;
         const controller = new AbortController();
         streamAbortRef.current = controller;
@@ -351,8 +358,14 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                 },
                 body: JSON.stringify({ message: text, ...client }),
             });
-        } catch {
-            return gen !== turnGenRef.current;
+        } catch (error) {
+            if (gen !== turnGenRef.current) return true;
+            throw error;
+        }
+        if (response.status >= 500) {
+            const failure = new Error(`Mida stream ${response.status}`);
+            failure.response = { status: response.status, data: await response.json().catch(() => ({})) };
+            throw failure;
         }
         if (!response.ok || !response.body || !/text\/event-stream/.test(response.headers.get("content-type") || "")) {
             return false;
