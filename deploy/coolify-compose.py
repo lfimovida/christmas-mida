@@ -25,6 +25,7 @@ import yaml
 
 TAG = "${IMAGE_TAG}"
 ROBOT_SERVICES = ("portal-stream", "portal-egress", "portal-session-image")
+SESSION_NETWORK = "sessions"
 
 
 def app_services(compose, image):
@@ -45,6 +46,14 @@ def portal_robot_services(robot, robot_image, session_image, host, stack_network
       (and a container that uses it keeps an image clean-up from removing it);
     - the external `lfapp` network goes away: the stack network Coolify adds
       already joins portal-stream to the app (http://portal-stream:8790);
+    - the session network (internal, only the egress proxy as a peer) becomes
+      the stack's top-level `default` network. Coolify 4.5.0's serviceParser
+      (bootstrap/helpers/parsers.php) adds every top-level network EXCEPT
+      `default` to every service, so under any other key the app, scheduler and
+      db would join it too. The app's services get an explicit network list from
+      Coolify (its stack network only), so they never join `default`;
+      portal-stream and portal-egress reach each other and the app on that
+      stack network;
     - the robot reads the app's own variables (PORTAL_ROBOT_STREAM_SECRET,
       APP_URL), so nothing new has to be set in Coolify;
     - the public route is /ws (the client's screen) and /healthz (only the
@@ -55,6 +64,9 @@ def portal_robot_services(robot, robot_image, session_image, host, stack_network
     missing = [name for name in ROBOT_SERVICES if name not in services]
     if missing:
         raise SystemExit("portal robot compose is missing: " + ", ".join(missing))
+    sessions = (robot.get("networks") or {}).get(SESSION_NETWORK)
+    if not sessions or sessions.get("internal") is not True:
+        raise SystemExit(f"portal robot compose needs an internal `{SESSION_NETWORK}` network")
     robot_ref = robot_image + ":" + TAG
     session_ref = session_image + ":" + TAG
 
@@ -67,7 +79,7 @@ def portal_robot_services(robot, robot_image, session_image, host, stack_network
         "PORTAL_STREAM_ALLOWED_ORIGIN": "${APP_URL}",
         "PORTAL_STREAM_IMAGE": session_ref,
     })
-    stream["networks"] = [n for n in stream.get("networks", []) if n != "lfapp"]
+    stream["networks"] = ["default"]
     router = "lf-portal-stream-" + stack_network
     rule = "Host(`" + host + "`) && (Path(`/ws`) || Path(`/healthz`))"
     stream["labels"] = {
@@ -88,6 +100,7 @@ def portal_robot_services(robot, robot_image, session_image, host, stack_network
     egress = services["portal-egress"]
     egress["image"] = robot_ref
     egress.pop("pull_policy", None)
+    egress["networks"] = ["default"]
 
     pull = services["portal-session-image"]
     pull.pop("build", None)
@@ -95,10 +108,11 @@ def portal_robot_services(robot, robot_image, session_image, host, stack_network
     # Coolify joins every service to the stack network, which `network_mode`
     # cannot be combined with; the internal session network has no way out.
     pull.pop("network_mode", None)
-    pull["networks"] = ["sessions"]
+    pull["networks"] = ["default"]
 
-    networks = {k: v for k, v in robot.get("networks", {}).items() if k != "lfapp"}
-    return {name: services[name] for name in ROBOT_SERVICES}, networks
+    # The robot's own `default` (stream <-> egress) and `lfapp` are both
+    # replaced by Coolify's stack network; only the session network is kept.
+    return {name: services[name] for name in ROBOT_SERVICES}, {"default": sessions}
 
 
 def main(argv):
@@ -129,6 +143,8 @@ def main(argv):
         if clash:
             raise SystemExit("service names used twice: " + ", ".join(clash))
         compose["services"].update(services)
+        if "default" in (compose.get("networks") or {}):
+            raise SystemExit("the app compose already defines a `default` network: the portal robot's session network needs it")
         if networks:
             compose.setdefault("networks", {}).update(networks)
 

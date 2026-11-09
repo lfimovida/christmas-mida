@@ -26,6 +26,29 @@ def generate(*extra):
     return out
 
 
+def coolify_service_networks(compose, stack):
+    """The Docker networks each service ends up on once Coolify 4.5.0 has
+    parsed the compose (serviceParser in bootstrap/helpers/parsers.php): every
+    top-level network except `default` (and except one with `aliases`) is added
+    to each service that lacks it, then the stack network is appended. A
+    service with an explicit network list does not join `default` implicitly
+    (Docker Compose), and Coolify always writes an explicit list. Returns
+    {service: [docker network names]}."""
+    top = compose.get("networks") or {}
+    out = {}
+    for name, svc in compose["services"].items():
+        nets = svc.get("networks") or []
+        nets = list(nets) if isinstance(nets, list) else list(nets)
+        for key, net in top.items():
+            if key == "default" or (isinstance(net, dict) and net.get("aliases")):
+                continue
+            if key not in nets:
+                nets.append(key)
+        nets.append(stack)
+        out[name] = [(top.get(k) or {}).get("name", k) if k in top else k for k in nets]
+    return out
+
+
 class AppOnly(unittest.TestCase):
     def test_without_the_robot_the_output_is_the_app_stack_only(self):
         out = generate()
@@ -62,7 +85,7 @@ class WithRobot(unittest.TestCase):
         self.assertEqual(env["PORTAL_STREAM_IMAGE"], SESSION + ":${IMAGE_TAG}")
         self.assertEqual(self.s["portal-session-image"]["entrypoint"], ["/bin/true"])
         self.assertNotIn("network_mode", self.s["portal-session-image"])
-        self.assertEqual(self.s["portal-session-image"]["networks"], ["sessions"])
+        self.assertEqual(self.s["portal-session-image"]["networks"], ["default"])
 
     def test_the_robot_reads_the_app_variables_coolify_already_has(self):
         env = self.s["portal-stream"]["environment"]
@@ -76,8 +99,20 @@ class WithRobot(unittest.TestCase):
     def test_the_external_app_network_is_gone_and_the_session_network_stays_internal(self):
         self.assertNotIn("lfapp", self.s["portal-stream"]["networks"])
         self.assertNotIn("lfapp", self.compose["networks"])
-        self.assertEqual(self.compose["networks"]["sessions"], {"name": "lf-portal-sessions", "internal": True})
+        self.assertEqual(self.compose["networks"], {"default": {"name": "lf-portal-sessions", "internal": True}})
         self.assertNotIn("LF_APP_NETWORK", yaml.safe_dump(self.compose))
+
+    def test_after_coolify_only_the_robot_is_on_the_session_network(self):
+        # LF-100689 A1: under any key but `default`, Coolify would put the app,
+        # scheduler and db on the internal session network too.
+        nets = coolify_service_networks(self.compose, STACK)
+        on_sessions = sorted(name for name, n in nets.items() if "lf-portal-sessions" in n)
+        self.assertEqual(on_sessions, ["portal-egress", "portal-session-image", "portal-stream"])
+        for name in ("app", "scheduler", "db"):
+            self.assertEqual(nets[name], [STACK], name)
+        # stream, egress and the app still share the stack network
+        for name in ("portal-stream", "portal-egress"):
+            self.assertIn(STACK, nets[name], name)
 
     def test_only_ws_and_healthz_are_public(self):
         labels = self.s["portal-stream"]["labels"]
