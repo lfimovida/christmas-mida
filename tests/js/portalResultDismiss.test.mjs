@@ -57,3 +57,18 @@ test('a session still open has no close button', (t) => {
     assert.equal(closeButtons(tree).length, 0);
     assert.match(text(tree), /sessão aberta/);
 });
+
+// LF-100687: obtained, then removed by the client — the line says so instead of «obtido e enviado»
+test('a document the client removed reads as removed, never as sent', () => {
+    const s = session('at', 'Portal das Finanças');
+    s.documents = [
+        { doc: 'at_irs', label: 'Comprovativo de entrega do IRS', state: 'filed', note: null },
+        { doc: 'at_domicilio', label: 'Certidão de domicílio fiscal', state: 'removed', note: null },
+    ];
+    const tree = render(React.createElement(PortalAutoFetch, props([s])));
+    const page = text(tree);
+    assert.match(page, /Comprovativo de entrega do IRS: obtido e enviado à nossa equipa/);
+    assert.match(page, /Certidão de domicílio fiscal: removeste este documento — podes obtê-lo outra vez acima/);
+    assert.doesNotMatch(page, /Certidão de domicílio fiscal: obtido e enviado/);
+    assert.doesNotMatch(page, /Certidão de domicílio fiscal: a aguardar/);
+});
