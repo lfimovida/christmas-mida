@@ -851,6 +851,63 @@ class PortalRobotSessionTest extends TestCase
         $this->getJson(route('public.docs.portal.index', ['token' => $proposal->docs_request_token]))->assertNotFound();
     }
 
+    /**
+     * LF-100687 (DEV, process 5097, 09/11/2026): the client removed the
+     * certificate the robot had filed, and the result card still read
+     * «obtido e enviado à nossa equipa» while the same certificate was
+     * offered again just below it.
+     */
+    public function test_lf100687_a_filed_document_the_client_removed_reads_as_removed_and_is_offered_again(): void
+    {
+        $proposal = $this->process();
+        $token = $proposal->docs_request_token;
+        $session = $this->openSession($proposal);
+        $this->serviceCallback($session->uuid, 'authenticated', ['how' => 'detected'])->assertOk();
+        $this->serviceCallback($session->uuid, 'result', self::resultPayload(['at_irs' => 'ok', 'at_domicilio' => 'ok']))->assertOk();
+        $docs = Document::where('proposal_id', $proposal->id)->where('origin', 'portal')->get();
+        $this->assertCount(2, $docs);
+        $row = collect(PortalRobotRun::findOrFail($session->fresh()->portal_robot_run_id)->documents)->firstWhere('doc', 'at_domicilio');
+        $this->assertSame('filed', $row['outcome']);
+        $domicilio = Document::findOrFail($row['document_id']);
+
+        $this->delete(route('public.docs.delete', $token), ['document_id' => $domicilio->id])->assertSessionHasNoErrors();
+        $this->assertNull(Document::find($domicilio->id), 'the client removed it');
+
+        $states = fn (array $s) => array_column($s['documents'], 'state', 'doc');
+        $index = $this->getJson(route('public.docs.portal.index', ['token' => $token]))->assertOk();
+        $this->assertSame(['at_irs' => 'filed', 'at_domicilio' => 'removed'], $states($index->json('sessions.0')));
+        $show = $this->getJson(route('public.docs.portal.show', ['token' => $token, 'uuid' => $session->uuid]), $this->tab())->assertOk();
+        $this->assertSame(['at_irs' => 'filed', 'at_domicilio' => 'removed'], $states($show->json('session')));
+        // the same certificate is on offer again, the IRS proof (still there) is not
+        $offered = [];
+        $this->get(route('public.docs.show', ['token' => $token]))
+            ->assertInertia(function (AssertableInertia $page) use (&$offered) {
+                $offered = collect($page->toArray()['props']['portalRobot']['offers'])->where('portal', 'at')->flatMap(fn ($o) => array_column($o['docs'], 'doc'))->all();
+            });
+        $this->assertContains('at_domicilio', $offered);
+        $this->assertNotContains('at_irs', $offered);
+
+        // the client uploads his own copy by hand: the robot's line stays «removed», the certificate is no longer offered
+        $this->post(route('public.docs.upload', $token), [
+            'required_document_id' => $domicilio->funding_required_document_id,
+            'account_holder_id'    => $this->holder($proposal)->id,
+            'file'                 => \Illuminate\Http\UploadedFile::fake()->create('domicilio.pdf', 40, 'application/pdf'),
+        ])->assertSessionHasNoErrors();
+        $index = $this->getJson(route('public.docs.portal.index', ['token' => $token]))->assertOk();
+        $this->assertSame('removed', $states($index->json('sessions.0'))['at_domicilio']);
+        $this->get(route('public.docs.show', ['token' => $token]))
+            ->assertInertia(function (AssertableInertia $page) use (&$offered) {
+                $offered = collect($page->toArray()['props']['portalRobot']['offers'] ?? [])->where('portal', 'at')->flatMap(fn ($o) => array_column($o['docs'], 'doc'))->all();
+            });
+        $this->assertNotContains('at_domicilio', $offered);
+
+        // a document taken away by the platform (purged), not by the client, reads the same: no longer «obtido e enviado»
+        $irs = collect(PortalRobotRun::findOrFail($session->fresh()->portal_robot_run_id)->documents)->firstWhere('doc', 'at_irs');
+        Document::whereKey($irs['document_id'])->update(['purged_at' => now()]);
+        $index = $this->getJson(route('public.docs.portal.index', ['token' => $token]))->assertOk();
+        $this->assertSame(['at_irs' => 'removed', 'at_domicilio' => 'removed'], $states($index->json('sessions.0')));
+    }
+
     public function test_a_slot_shared_by_two_portal_documents_keeps_offering_the_other_one(): void
     {
         Notification::fake();
