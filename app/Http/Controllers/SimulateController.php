@@ -60,6 +60,34 @@ class SimulateController extends Controller
      * describe the product asked for rather than the person asking: they carry
      * the diagnostic value without carrying the data subject.
      */
+    /**
+     * LF-100649 — campos que cada simulador público envia e que a simulação
+     * guarda (form_data). O resto do corpo do pedido, anónimo e sem limite de
+     * tamanho, não é persistido.
+     */
+    private const PUBLIC_FORM_DATA_COMMON = [
+        'policyHolderNIF', 'policyHolderNIFIsForeign', 'email', 'phone',
+        'marketing_consent', 'consultor',
+    ];
+
+    private const PUBLIC_FORM_DATA_FIELDS = [
+        'vp' => [
+            'numberOfInsurances', 'name1', 'birthDay1Insurance', 'birthDay2Insurance',
+            'name2', 'capital', 'deadLine', 'parcel', 'date', 'paymentType',
+            'risks', 'risk18value', 'risk52Value',
+        ],
+        'vh' => [
+            'numPessoas', 'capitalEmDivida', 'prazo', 'projeccao', 'dataInicio',
+            'spread', 'euribor', 'capitalAtualizado', 'parcel', 'nome1',
+            'dataNascimento1', 'nome2', 'dataNascimento2', 'risks',
+        ],
+        'health' => ['policyHolderAge', 'amount', 'houseHolders'],
+        'personal-accidents' => [
+            'birthday', 'payment', 'version', 'professionCode', 'professionRisk',
+            'quoteQuestions',
+        ],
+    ];
+
     private const LOGGABLE_SIMULATION_FIELDS = [
         'amount',
         'capital',
@@ -744,7 +772,7 @@ class SimulateController extends Controller
         $validator = Validator::make($data, [
             'policyHolderAge' => ['nullable', 'integer', 'min:18', 'max:66'],
             'amount' => ['nullable', 'numeric', 'min:0'],
-            'houseHolders' => ['array'],
+            'houseHolders' => ['array', 'max:10'],
             'houseHolders.*.age' => ['required', 'integer', 'min:0'],
             'houseHolders.*.relationship' => ['required', 'integer', Rule::in($allowedRelationships)],
         ], [
@@ -753,6 +781,7 @@ class SimulateController extends Controller
             'policyHolderAge.max' => 'Limite de idade entre os 18 e os 66 anos',
             'amount.numeric' => 'O valor pretendido tem de ser um número',
             'amount.min' => 'O valor pretendido tem de ser um número',
+            'houseHolders.max' => 'O agregado familiar pode ter no máximo 10 pessoas além do tomador.',
             'houseHolders.*.age.required' => 'Introduza a idade',
             'houseHolders.*.age.integer' => 'Introduza a idade',
             'houseHolders.*.age.min' => 'Introduza a idade',
@@ -1920,6 +1949,58 @@ class SimulateController extends Controller
     }
 
     /**
+     * LF-100649 — limita o que sobra do corpo anónimo: listas com tamanho
+     * máximo, linhas reconstruídas só com as chaves conhecidas e texto cortado.
+     */
+    private function boundPublicFormData(array $data): array
+    {
+        $text = fn ($v) => is_string($v) ? mb_substr($v, 0, 500) : (is_scalar($v) || $v === null ? $v : null);
+
+        foreach ($data as $key => $value) {
+            if (! is_array($value)) {
+                $data[$key] = $text($value);
+            } elseif (! in_array($key, ['houseHolders', 'quoteQuestions', 'risks'], true)) {
+                $data[$key] = null;
+            }
+        }
+
+        if (isset($data['houseHolders'])) {
+            $data['houseHolders'] = is_array($data['houseHolders'])
+                ? array_values(array_map(
+                    fn ($row) => is_array($row) ? [
+                        'age' => $text($row['age'] ?? null),
+                        'relationship' => $text($row['relationship'] ?? null),
+                    ] : null,
+                    array_slice(array_filter(
+                        $data['houseHolders'],
+                        fn ($row) => is_array($row) && ($row['age'] ?? null) !== null && $row['age'] !== ''
+                    ), 0, 10)
+                ))
+                : null;
+        }
+
+        if (isset($data['quoteQuestions'])) {
+            $data['quoteQuestions'] = is_array($data['quoteQuestions'])
+                ? array_values(array_map(
+                    fn ($q) => is_array($q) ? [
+                        'questionNumber' => $text($q['questionNumber'] ?? null),
+                        'answer' => $text($q['answer'] ?? null),
+                    ] : null,
+                    array_slice($data['quoteQuestions'], 0, 100)
+                ))
+                : null;
+        }
+
+        if (isset($data['risks'])) {
+            $data['risks'] = is_array($data['risks'])
+                ? array_map($text, array_slice(array_values($data['risks']), 0, 20))
+                : null;
+        }
+
+        return $data;
+    }
+
+    /**
      * Save simulation to database or session (if mock mode)
      */
     private function saveSimulation($simulationType, $formData, $apiResponse, $isPublic = false, $email = null, $phone = null, $marketingConsent = false)
@@ -1927,6 +2008,14 @@ class SimulateController extends Controller
         try {
             if ($email !== null && $email !== '') {
                 $email = Str::lower($email);
+            }
+            // LF-100649 — nas públicas só se guardam os campos conhecidos.
+            if ($isPublic && is_array($formData)) {
+                $formData = array_intersect_key($formData, array_flip(array_merge(
+                    self::PUBLIC_FORM_DATA_COMMON,
+                    self::PUBLIC_FORM_DATA_FIELDS[$simulationType] ?? [],
+                )));
+                $formData = $this->boundPublicFormData($formData);
             }
             // Extract summary data from API response
             $premiumTotal = null;

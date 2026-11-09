@@ -401,6 +401,49 @@ class ProcessTimelineTest extends TestCase
         $this->assertSame(1, $this->tl($gc, $proposal, ['limit' => 50])->json('counts.platform'));
     }
 
+    // LF-1647: a retirada reutiliza os tipos recusado/expirado; a timeline lê «retirado».
+    public function test_withdrawal_emails_read_withdrawn_and_other_rgpd_emails_keep_their_type_name(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '7003');
+        $mk = fn (string $type, string $subject, array $ctx) => ProposalEmailLog::create([
+            'proposal_id' => $proposal->id, 'email_type_key' => $type, 'recipient_email' => 'cliente@x.test',
+            'subject' => $subject, 'sent_at' => now()->subMinute(), 'context' => $ctx,
+        ]);
+        $byReason = $mk('rgpd_consent_rejected', 'Aviso', ['reason' => 'client_withdrew_post_acceptance']);
+        $bySubject = $mk('rgpd_consent_expired', 'Consentimento RGPD retirado — processo encerrado', []);
+        $expired = $mk('rgpd_consent_expired', 'Consentimento expirou', ['reason' => 'timeout']);
+
+        $items = collect($this->tl($gc, $proposal, ['limit' => 50])->assertOk()->json('items'))->keyBy('key');
+
+        $this->assertSame('Consentimento RGPD retirado', $items['platform:' . $byReason->id]['title']);
+        $this->assertSame('Consentimento RGPD retirado', $items['platform:' . $bySubject->id]['title']);
+        $this->assertNotSame('Consentimento RGPD retirado', $items['platform:' . $expired->id]['title']);
+    }
+
+    // LF-100600: o payload da timeline distingue retirada (assinou e saiu) de expirado/recusado.
+    public function test_timeline_payload_says_withdrawn_only_for_a_signed_then_withdrawn_consent(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc@lfimovida.pt');
+        [$expired, , $c1] = $this->creditProcess($gc, '7004');
+        [$withdrawn, , $c2] = $this->creditProcess($gc, '7005');
+        $c1->forceFill(['signed_at' => null, 'rejected_at' => now()])->save();
+        $c2->forceFill(['rejected_at' => now()])->save();
+        foreach ([$expired, $withdrawn] as $p) {
+            $p->forceFill(['stage' => 'Recusado RGPD'])->save();
+        }
+
+        $e = $this->tl($gc, $expired)->assertOk();
+        $w = $this->tl($gc, $withdrawn)->assertOk();
+
+        $this->assertTrue($e->json('withdrawn'));
+        $this->assertFalse($e->json('withdrawn_signed'));
+        $this->assertTrue($w->json('withdrawn_signed'));
+        // sendState (composer): texto por processo.
+        $this->assertSame('O consentimento RGPD deste processo expirou ou não foi dado.', $e->json('email.send.reason'));
+        $this->assertSame('O titular retirou o consentimento RGPD.', $w->json('email.send.reason'));
+    }
+
     public function test_cursor_pages_walk_every_item_exactly_once_even_with_ties_in_the_same_second(): void
     {
         $gc = $this->staff('CreditTeamManager', 'gc@lfimovida.pt');

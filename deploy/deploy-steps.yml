@@ -28,6 +28,12 @@ parameters:
   - name: viaTailnet
     type: boolean
     default: true
+  # LF-100689 (DEV): the public host of the portal robot. Set → the robot's
+  # services join the stack (images built by build-steps with portalRobot), and
+  # the deploy waits for 0 open portal sessions before the restart.
+  - name: portalRobotHost
+    type: string
+    default: ''
 
 steps:
   - script: |
@@ -144,7 +150,20 @@ steps:
         echo "##[error]$URL/iniciar-sessao is not answering 200 after the wait. Rollback commit: $ROLLBACK"; exit 1
       fi
 
-      python3 deploy/coolify-compose.py "$(GITEA_REGISTRY)/outsmartis/$(imageRepo)" > /tmp/compose.yml
+      ROBOT_HOST="${{ parameters.portalRobotHost }}"
+      ROBOT_ARGS=()
+      if [[ -n "$ROBOT_HOST" ]]; then
+        ROBOT_ARGS=(--portal-robot tools/portal-robot/docker-compose.yml
+          --robot-image "$(GITEA_REGISTRY)/outsmartis/lf-portal-robot"
+          --session-image "$(GITEA_REGISTRY)/outsmartis/lf-portal-session"
+          --robot-host "$ROBOT_HOST" --stack-network "$SVC")
+      fi
+      python3 deploy/coolify-compose.py "$(GITEA_REGISTRY)/outsmartis/$(imageRepo)" docker-compose.yml ${ROBOT_ARGS[@]+"${ROBOT_ARGS[@]}"} > /tmp/compose.yml
+      # The restart below restarts the whole stack, robot included: let a
+      # client's live portal login end first (at most 10 min, then deploy anyway).
+      if [[ -n "$ROBOT_HOST" ]]; then
+        bash deploy/wait-portal-idle.sh "https://$ROBOT_HOST/healthz" 600 20
+      fi
       printf '{"docker_compose_raw":"%s"}' "$(base64 -w0 /tmp/compose.yml)" > /tmp/compose.json
 
       # Always show the status code: `curl -sf` hid a 401 behind "exit 22".
@@ -164,13 +183,26 @@ steps:
       # A 200 on /up is not enough: if the new service did not start, whatever
       # still serves the domain answers. versao.txt says which image it is.
       URL="https://$(APP_HOST)"
+      APP_OK=""
       for i in $(seq 1 40); do
         CODE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$URL/up" || echo 000)
         VERSAO=$(curl -s --max-time 10 "$URL/versao.txt?v=$i" | head -c 80 || true)
-        [[ "$CODE" == 200 && "$VERSAO" == "$TAG" ]] && { echo "##[section]$URL/up -> 200, versao.txt = $TAG"; exit 0; }
+        [[ "$CODE" == 200 && "$VERSAO" == "$TAG" ]] && { echo "##[section]$URL/up -> 200, versao.txt = $TAG"; APP_OK=1; break; }
         echo "[$i] /up -> $CODE, versao.txt = '${VERSAO}' (expecting $TAG)"; sleep 20
       done
-      echo "##[error]$URL is not serving $TAG after the wait"; exit 1
+      [[ -n "$APP_OK" ]] || { echo "##[error]$URL is not serving $TAG after the wait"; exit 1; }
+      # LF-100689: the robot restarted with the stack; a robot that does not
+      # come up (e.g. a missing PORTAL_ROBOT_STREAM_SECRET makes it exit) must
+      # turn the run red, not hide behind the app's green probe.
+      if [[ -n "$ROBOT_HOST" ]]; then
+        for i in $(seq 1 12); do
+          BODY=$(curl -s --max-time 10 "https://$ROBOT_HOST/healthz" | head -c 200 || true)
+          grep -q '"ok":true' <<<"$BODY" && { echo "##[section]https://$ROBOT_HOST/healthz -> $BODY"; exit 0; }
+          echo "[$i] portal robot /healthz -> '${BODY:0:80}'"; sleep 10
+        done
+        echo "##[error]the app is deployed but the portal robot does not answer on https://$ROBOT_HOST/healthz (see the portal-stream container log)"; exit 1
+      fi
+      exit 0
     displayName: 'Coolify deploy + probe'
     env:
       COOLIFY_TOKEN: ${{ parameters.coolifyToken }}
