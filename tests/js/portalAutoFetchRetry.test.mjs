@@ -148,6 +148,8 @@ await test('depois de um resultado parcial a autorização continua marcada', as
     const p = await page();
     await p.getByLabel(CONSENT).check();
     await p.evaluate(() => window.__setDocs(['at_irs']));
+    // the rebuilt card no longer lists the assessment note
+    await p.getByLabel('Nota de liquidação do IRS').waitFor({ state: 'detached' });
     const checked = await p.getByLabel(CONSENT).isChecked();
     await p.close();
     assert.strictEqual(checked, true);
