@@ -84,6 +84,8 @@ class HomepageCardRouteCoherenceTest extends TestCase
         'midaMeetingFinance' => 'mida-meetings.finance',
         // LF-1161 — «O Meu Contrato» (o formando; o convertido em leitura).
         'myContract' => 'academy.trainee.contract',
+        // LF-1656 — «Contabilidade» (flag + CEO/DF).
+        'accounting' => 'accounting.index',
     ];
 
     /**
@@ -116,6 +118,8 @@ class HomepageCardRouteCoherenceTest extends TestCase
         'midaMeetingFinance' => 403,
         // LF-1161 — o mesmo redirect que o `role:Trainee` dava.
         'myContract' => 'homepage',
+        // LF-1656 — 404, para a área não se anunciar.
+        'accounting' => 404,
     ];
 
     protected function setUp(): void
@@ -126,6 +130,9 @@ class HomepageCardRouteCoherenceTest extends TestCase
         // LF-100372 — o email dos processos vem desligado por omissão; aqui
         // liga-se, para o envelope ser percorrido como os outros cartões.
         config(['process_email.enabled' => true]);
+        // LF-1656 — a «Contabilidade» vem desligada por omissão; ligada aqui para
+        // o cartão ser percorrido (o CEO tem de o receber e a rota abrir).
+        config(['features.accounting' => true]);
         BusinessSector::firstOrCreate(['id' => 1], ['name' => 'Seguros', 'slug' => 'insurances']);
         BusinessSector::firstOrCreate(['id' => 2], ['name' => 'Financiamentos', 'slug' => 'fundings']);
     }

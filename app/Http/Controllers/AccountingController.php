@@ -1,0 +1,307 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Jobs\ReadAccountingDocument;
+use App\Models\AccountingDocument;
+use App\Services\Accounting\AccountingDocumentReader;
+use App\Services\Accounting\AccountingDocumentStore;
+use App\Services\Accounting\AccountingExport;
+use App\Services\Accounting\AccountingExtraction;
+use App\Services\Accounting\AccountingPack;
+use Carbon\CarbonImmutable;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
+use Inertia\Inertia;
+
+/**
+ * LF-1656 — «Contabilidade»: o pacote mensal que a Direção Financeira envia à
+ * contabilidade. Todas as rotas passam por App\Http\Middleware\AccountingAccess
+ * (flag + CEO/DF, 404 para os outros).
+ */
+class AccountingController extends Controller
+{
+    /** Ficheiros por carregamento (ela larga o mês inteiro de uma vez: ~40 em setembro). */
+    public const MAX_FILES = 60;
+
+    public function __construct(
+        private readonly AccountingPack $pack,
+        private readonly AccountingDocumentStore $store,
+    ) {}
+
+    public function index()
+    {
+        $months = AccountingDocument::query()
+            ->select('period_year', 'period_month', DB::raw('COUNT(*) as documents'),
+                DB::raw("SUM(CASE WHEN read_status <> 'read' AND excluded_at IS NULL THEN 1 ELSE 0 END) as unread"))
+            ->groupBy('period_year', 'period_month')
+            ->orderByDesc('period_year')->orderByDesc('period_month')
+            ->get()
+            ->map(fn ($m) => [
+                'year' => (int) $m->period_year,
+                'month' => (int) $m->period_month,
+                'label' => AccountingExport::MONTHS[(int) $m->period_month].' '.$m->period_year,
+                'documents' => (int) $m->documents,
+                'unread' => (int) $m->unread,
+            ]);
+
+        // O mês corrente e o anterior aparecem sempre (é lá que entram os recibos).
+        $now = CarbonImmutable::now();
+        foreach ([$now, $now->subMonth()] as $date) {
+            if (! $months->contains(fn ($m) => $m['year'] === $date->year && $m['month'] === $date->month)) {
+                $months->push(['year' => $date->year, 'month' => $date->month,
+                    'label' => AccountingExport::MONTHS[$date->month].' '.$date->year, 'documents' => 0, 'unread' => 0]);
+            }
+        }
+
+        return Inertia::render('Accounting/Index', [
+            'months' => $months->sortByDesc(fn ($m) => $m['year'] * 100 + $m['month'])->values(),
+            'maxFiles' => self::MAX_FILES,
+        ]);
+    }
+
+    public function show(int $year, int $month)
+    {
+        $this->assertPeriod($year, $month);
+        $this->pack->syncReceipts($year, $month);
+
+        $docs = AccountingDocument::forPeriod($year, $month)
+            ->with('commissionReceipt.user:id,name')
+            ->orderByRaw('doc_date IS NULL, doc_date')->orderBy('id')
+            ->get();
+
+        $date = CarbonImmutable::create($year, $month, 1);
+
+        return Inertia::render('Accounting/Month', [
+            'period' => [
+                'year' => $year,
+                'month' => $month,
+                'label' => AccountingExport::MONTHS[$month].' '.$year,
+                'previous' => ['year' => $date->subMonth()->year, 'month' => $date->subMonth()->month],
+                'next' => ['year' => $date->addMonth()->year, 'month' => $date->addMonth()->month],
+            ],
+            'documents' => $docs->map(fn ($d) => $this->present($d))->values(),
+            'checks' => $this->pack->checks($year, $month, $docs),
+            'totals' => $this->pack->totals($docs),
+            'types' => AccountingDocument::TYPES,
+            'directions' => AccountingDocument::DIRECTIONS,
+            'maxFiles' => self::MAX_FILES,
+            'aiConfigured' => AccountingDocumentReader::configured(),
+        ]);
+    }
+
+    /**
+     * Carregar documentos. Com ano/mês (na página de um mês): ficam nesse mês,
+     * escolhido por ela. Sem (na lista de meses): ficam no mês da data do
+     * documento, quando a IA a ler — até lá, no mês corrente.
+     */
+    public function upload(Request $request)
+    {
+        $validated = $request->validate([
+            'files' => ['required', 'array', 'min:1', 'max:'.self::MAX_FILES],
+            'files.*' => ['file', 'max:16384'],
+            'year' => ['nullable', 'integer', 'between:2020,2100', 'required_with:month'],
+            'month' => ['nullable', 'integer', 'between:1,12', 'required_with:year'],
+        ], [
+            'files.required' => 'Escolha pelo menos um ficheiro.',
+            'files.max' => 'No máximo '.self::MAX_FILES.' ficheiros de cada vez.',
+            'files.*.file' => 'Um dos ficheiros não foi carregado corretamente. Tente novamente.',
+            'files.*.max' => 'Cada ficheiro pode ter no máximo 16 MB.',
+        ]);
+
+        $chosen = isset($validated['year']);
+        $year = $chosen ? (int) $validated['year'] : (int) now()->year;
+        $month = $chosen ? (int) $validated['month'] : (int) now()->month;
+
+        $stored = 0;
+        $refused = [];
+        foreach ($request->file('files') as $file) {
+            [$doc, $refusal] = $this->store->storeUpload($file, $year, $month, ! $chosen, $request->user()->id);
+            if ($doc === null) {
+                $refused[] = ($file->getClientOriginalName() ?: 'ficheiro').': '.$refusal;
+
+                continue;
+            }
+            $stored++;
+            if ($doc->read_status === AccountingDocument::READ_PENDING) {
+                ReadAccountingDocument::queue($doc);
+            }
+        }
+
+        $back = $chosen ? redirect()->route('accounting.month', [$year, $month]) : redirect()->route('accounting.index');
+        $message = $stored === 1 ? '1 documento carregado.' : "{$stored} documentos carregados.";
+        if (! $chosen && $stored > 0) {
+            $message .= ' Cada um vai para o mês da data do documento, quando a leitura terminar.';
+        }
+
+        return $refused === []
+            ? $back->with('success', $message)
+            : $back->with($stored > 0 ? 'warning' : 'error', ($stored > 0 ? $message.' ' : '').'Não aceites: '.implode('; ', $refused));
+    }
+
+    /** Corrigir os campos lidos. Cada campo enviado fica «revisto» e nenhuma releitura o muda. */
+    public function update(Request $request, AccountingDocument $document)
+    {
+        $validated = $request->validate([
+            'doc_type' => ['sometimes', 'nullable', Rule::in(array_keys(AccountingDocument::TYPES))],
+            'direction' => ['sometimes', 'nullable', Rule::in(array_keys(AccountingDocument::DIRECTIONS))],
+            'entity_name' => ['sometimes', 'nullable', 'string', 'max:160'],
+            'entity_nif' => ['sometimes', 'nullable', 'string', 'max:16', 'regex:/^[A-Za-z0-9 .\-]+$/'],
+            'doc_number' => ['sometimes', 'nullable', 'string', 'max:64'],
+            'doc_date' => ['sometimes', 'nullable', 'date_format:Y-m-d', 'after_or_equal:2000-01-01'],
+            'total' => ['sometimes', 'nullable', 'numeric', 'between:-9999999999.99,9999999999.99'],
+            'vat' => ['sometimes', 'nullable', 'numeric', 'between:-9999999999.99,9999999999.99'],
+        ], [
+            'entity_nif.regex' => 'O NIF só pode ter letras, números, espaços, pontos e hífens.',
+            'doc_date.date_format' => 'A data tem de estar no formato AAAA-MM-DD.',
+        ]);
+
+        $fields = array_intersect_key($validated, array_flip(AccountingDocument::EXTRACTED_FIELDS));
+        if ($fields === []) {
+            return back();
+        }
+        if (array_key_exists('entity_nif', $fields) && $fields['entity_nif'] !== null) {
+            $fields['entity_nif'] = AccountingDocumentReader::nif($fields['entity_nif']) ?? trim($fields['entity_nif']);
+        }
+        foreach (['entity_name', 'doc_number'] as $text) {
+            if (array_key_exists($text, $fields)) {
+                $fields[$text] = AccountingDocumentReader::text($fields[$text], $text === 'entity_name' ? 160 : 64);
+            }
+        }
+
+        $document->update($fields + [
+            'reviewed_fields' => array_values(array_unique([...($document->reviewed_fields ?? []), ...array_keys($fields)])),
+        ]);
+        AccountingExtraction::followDate($document);
+
+        return back()->with('success', 'Documento atualizado.');
+    }
+
+    /** Mudar documentos de mês (o «mês» dela não é o civil). */
+    public function move(Request $request)
+    {
+        $validated = $request->validate([
+            'ids' => ['required', 'array', 'min:1', 'max:500'],
+            'ids.*' => ['integer'],
+            'year' => ['required', 'integer', 'between:2020,2100'],
+            'month' => ['required', 'integer', 'between:1,12'],
+        ], ['ids.required' => 'Escolha os documentos a mudar de mês.']);
+
+        $moved = AccountingDocument::whereIn('id', $validated['ids'])->update([
+            'period_year' => $validated['year'],
+            'period_month' => $validated['month'],
+            'period_follows_date' => false,
+            'updated_at' => now(),
+        ]);
+        $label = AccountingExport::MONTHS[(int) $validated['month']].' '.$validated['year'];
+
+        return back()->with('success', ($moved === 1 ? '1 documento passou' : "{$moved} documentos passaram")." para {$label}.");
+    }
+
+    /** Excluir do pacote (fica na lista, fora das verificações e da exportação). */
+    public function exclude(Request $request, AccountingDocument $document)
+    {
+        $document->update(['excluded_at' => now(), 'excluded_by' => $request->user()->id]);
+
+        return back()->with('success', 'Documento excluído do pacote.');
+    }
+
+    public function include(AccountingDocument $document)
+    {
+        $document->update(['excluded_at' => null, 'excluded_by' => null]);
+
+        return back()->with('success', 'Documento incluído no pacote.');
+    }
+
+    /** «Ler outra vez». O que ela corrigiu fica como está. */
+    public function retry(AccountingDocument $document)
+    {
+        ReadAccountingDocument::queue($document);
+
+        return back()->with('success', 'O documento voltou à fila de leitura.');
+    }
+
+    /** Apagar um documento carregado por engano (os recibos dos agentes excluem-se, não se apagam). */
+    public function destroy(AccountingDocument $document)
+    {
+        abort_if($document->isReceipt(), 422, 'Os recibos dos agentes não se apagam daqui: exclua-o do pacote.');
+
+        if (! $this->store->delete($document)) {
+            return back()->with('error', 'Não foi possível apagar o documento. Tente novamente.');
+        }
+
+        return back()->with('success', 'Documento apagado.');
+    }
+
+    /** Ver/descarregar o ficheiro (decifrado). Só tipos que o browser não executa. */
+    public function file(Request $request, AccountingDocument $document)
+    {
+        $bytes = $this->store->contents($document);
+        abort_if($bytes === null, 404);
+        $mime = in_array($document->mime, ['application/pdf', 'image/jpeg', 'image/png'], true) ? $document->mime : 'application/octet-stream';
+        $used = [];
+        $name = AccountingExport::fileName($document, $used);
+        $disposition = $request->boolean('download') || $mime === 'application/octet-stream' ? 'attachment' : 'inline';
+
+        return response($bytes, 200, [
+            'Content-Type' => $mime,
+            'Content-Disposition' => $disposition.'; filename="'.addcslashes($name, '"\\').'"',
+            'X-Content-Type-Options' => 'nosniff',
+            'Cache-Control' => 'private, no-store',
+        ]);
+    }
+
+    public function exportZip(AccountingExport $export, int $year, int $month)
+    {
+        $this->assertPeriod($year, $month);
+        $path = $export->zip($year, $month);
+
+        return response()->download($path, AccountingExport::baseName($year, $month).'.zip', ['Content-Type' => 'application/zip'])
+            ->deleteFileAfterSend(true);
+    }
+
+    public function exportSpreadsheet(AccountingExport $export, int $year, int $month)
+    {
+        $this->assertPeriod($year, $month);
+        $path = $export->spreadsheet($year, $month);
+
+        return response()->download($path, AccountingExport::baseName($year, $month).'.xlsx', [
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        ])->deleteFileAfterSend(true);
+    }
+
+    private function assertPeriod(int $year, int $month): void
+    {
+        abort_unless($year >= 2020 && $year <= 2100 && $month >= 1 && $month <= 12, 404);
+    }
+
+    private function present(AccountingDocument $d): array
+    {
+        return [
+            'id' => $d->id,
+            'source' => $d->source,
+            'agent' => $d->commissionReceipt?->user?->name,
+            'original_name' => $d->original_name,
+            'mime' => $d->mime,
+            'size' => (int) $d->size,
+            'pages' => $d->pages,
+            'read_status' => $d->read_status,
+            'read_error' => $d->read_error ? (AccountingDocument::READ_ERRORS[$d->read_error] ?? null) : null,
+            'text_source' => $d->text_source,
+            'doc_type' => $d->doc_type,
+            'direction' => $d->direction,
+            'entity_name' => $d->entity_name,
+            'entity_nif' => $d->entity_nif,
+            'doc_number' => $d->doc_number,
+            'doc_date' => $d->doc_date?->format('Y-m-d'),
+            'total' => $d->total,
+            'vat' => $d->vat,
+            'confidence' => $d->confidence !== null ? (float) $d->confidence : null,
+            'reviewed_fields' => $d->reviewed_fields ?? [],
+            'low_confidence' => $d->isLowConfidence(),
+            'follows_date' => $d->period_follows_date,
+            'excluded' => $d->excluded_at !== null,
+        ];
+    }
+}
