@@ -42,7 +42,8 @@ class FakeHealthz:
 
 def run(url, max_s="5", every="1"):
     t = time.monotonic()
-    out = subprocess.run(["bash", SCRIPT, url, max_s, every], capture_output=True, text=True, timeout=60)
+    env = dict(os.environ, PORTAL_IDLE_MISS_PAUSE="1")
+    out = subprocess.run(["bash", SCRIPT, url, max_s, every], capture_output=True, text=True, timeout=90, env=env)
     return out, time.monotonic() - t
 
 
@@ -74,12 +75,13 @@ class WaitPortalIdle(unittest.TestCase):
         self.assertIn("##[warning]2 portal session(s) still open", out.stdout)
         self.assertLess(took, 10)
 
-    def test_no_robot_answering_deploys_at_once(self):
+    def test_no_robot_answering_deploys_after_three_tries(self):
         # nothing listens on this port
         out, took = run("http://127.0.0.1:9/healthz")
         self.assertEqual(out.returncode, 0)
         self.assertIn("no robot serving", out.stdout)
-        self.assertLess(took, 12)
+        self.assertIn("(3 tries)", out.stdout)
+        self.assertLess(took, 40)
 
     def test_a_page_that_is_not_the_robot_counts_as_no_robot(self):
         for body, status in (("404 page not found", 404), ('{"ok":false}', 200), ('{"ok":true,"sessions":"1"}', 200)):
@@ -88,6 +90,17 @@ class WaitPortalIdle(unittest.TestCase):
             f.close()
             self.assertEqual(out.returncode, 0, body)
             self.assertIn("no robot serving", out.stdout, body)
+            self.assertEqual(f.hits, 3, body)
+
+    def test_one_failed_request_during_a_live_session_does_not_cut_it(self):
+        # a proxy blip between two answers that say a session is open
+        f = FakeHealthz(['{"ok":true,"sessions":1}', "502 Bad Gateway", '{"ok":true,"sessions":1}', '{"ok":true,"sessions":0}'])
+        out, _ = run(f.url, max_s="30")
+        f.close()
+        self.assertEqual(out.returncode, 0)
+        self.assertNotIn("no robot serving", out.stdout)
+        self.assertIn("no portal session open", out.stdout)
+        self.assertEqual(f.hits, 4)
 
 
 if __name__ == "__main__":

@@ -7,9 +7,10 @@
 # GET /healthz answers {"ok":true,"sessions":N} (tools/portal-robot/lib/stream/server.mjs).
 #   - sessions == 0                      -> go now;
 #   - sessions > 0                       -> wait and ask again;
-#   - no answer / not that JSON          -> go now: no robot is serving, so there
-#                                           is no session to cut (first deploy,
-#                                           robot down);
+#   - no answer / not that JSON, 3 times -> go: no robot is serving, so there is
+#     in a row (5 s apart)                  no session to cut (first deploy, robot
+#                                           down). One failed request is not enough:
+#                                           a proxy blip must not cut a live login;
 #   - still open after <max seconds>     -> warn in the run and go anyway (Ricardo,
 #                                           09/11/2026: DEV is never stuck; a session
 #                                           lasts at most 20 min).
@@ -19,7 +20,10 @@ set -uo pipefail
 URL="${1:?healthz url}"
 MAX="${2:-600}"
 EVERY="${3:-20}"
+MISSES_NEEDED="${PORTAL_IDLE_MISSES:-3}"
+MISS_PAUSE="${PORTAL_IDLE_MISS_PAUSE:-5}"
 START=$(date +%s)
+MISSES=0
 
 while :; do
     BODY=$(curl -s --max-time 10 "$URL" 2>/dev/null || true)
@@ -31,9 +35,16 @@ try:
 except Exception:
     print("")' 2>/dev/null)
     if [[ -z "$N" ]]; then
-        echo "[portal-robot] $URL did not answer with a session count: no robot serving, deploying"
-        exit 0
+        MISSES=$((MISSES + 1))
+        if (( MISSES >= MISSES_NEEDED )); then
+            echo "[portal-robot] $URL did not answer with a session count ($MISSES tries): no robot serving, deploying"
+            exit 0
+        fi
+        echo "[portal-robot] $URL did not answer with a session count (try $MISSES of $MISSES_NEEDED)"
+        sleep "$MISS_PAUSE"
+        continue
     fi
+    MISSES=0
     if [[ "$N" -eq 0 ]]; then
         echo "[portal-robot] no portal session open, deploying"
         exit 0
