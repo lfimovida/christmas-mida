@@ -44,10 +44,13 @@ const SHOW_DONE_BUTTON_AFTER_MS = 20000;
 const STATE_LINE = {
     filed: { icon: "✅", text: "obtido e enviado à nossa equipa" },
     failed: { icon: "⚠️", text: "não foi obtido — carrega-o à mão abaixo" },
+    // LF-100687: obtained, then removed (by the client or the team); «podes obtê-lo
+    // outra vez abaixo» only when the page really offers it again (see SessionResult)
+    removed: { icon: "✖", text: "foi removido" },
     pending: { icon: "⏳", text: "a aguardar" },
 };
 
-function SessionResult({ session }) {
+function SessionResult({ session, reoffered = [] }) {
     if (!session) return null;
     return (
         <ul className="mt-2 space-y-1 text-sm">
@@ -57,6 +60,7 @@ function SessionResult({ session }) {
                     <li key={d.doc} className={d.state === "failed" ? "text-amber-800" : "text-neutral-800"}>
                         <span aria-hidden="true">{line.icon}</span> <strong>{d.label}</strong>: {line.text}
                         {d.state === "failed" && d.note ? <span className="text-neutral-600"> ({d.note})</span> : null}
+                        {d.state === "removed" && reoffered.includes(d.doc) ? " — podes obtê-lo outra vez abaixo" : null}
                     </li>
                 );
             })}
@@ -64,19 +68,17 @@ function SessionResult({ session }) {
     );
 }
 
-function OfferCard({ offer, consent, disabled, onStart, starting }) {
+function OfferCard({ offer, consent, disabled, onStart, starting, agreed, onAgree }) {
     const [selected, setSelected] = useState(() => offer.docs.map((d) => d.doc));
-    const [agreed, setAgreed] = useState(false);
     const toggle = (doc) => setSelected((s) => (s.includes(doc) ? s.filter((x) => x !== doc) : [...s, doc]));
     const id = `portal-${offer.holder_id}-${offer.portal}`;
     // Only what this card shows now: a document filed by an earlier session is no
     // longer offered, and sending it would make the platform refuse the whole try.
     const chosen = selected.filter((doc) => offer.docs.some((d) => d.doc === doc));
-    // Consent is given per attempt: it never carries over to the next session.
-    const begin = () => {
-        setAgreed(false);
-        onStart(offer, chosen);
-    };
+    // LF-100687 (Ricardo, 09/11/2026): the tick stays while the page is open, so a
+    // second try does not ask for it again. Every start still sends the consent and
+    // the platform records it per session (consent_version, LOW-7).
+    const begin = () => onStart(offer, chosen);
 
     return (
         <div className="border border-neutral-200 rounded-lg p-4">
@@ -94,7 +96,7 @@ function OfferCard({ offer, consent, disabled, onStart, starting }) {
                 ))}
             </fieldset>
             <label className="flex items-start gap-2 text-xs text-neutral-700 mt-3" htmlFor={`${id}-agree`}>
-                <input id={`${id}-agree`} type="checkbox" className="mt-0.5" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} disabled={disabled} />
+                <input id={`${id}-agree`} type="checkbox" className="mt-0.5" checked={!!agreed} onChange={(e) => onAgree(e.target.checked)} disabled={disabled} />
                 {/* o texto e a versão vêm da plataforma: a versão fica guardada com a sessão (LOW-7) */}
                 <span>{(consent?.text || "").replace(":portal", offer.portal_label)}</span>
             </label>
@@ -118,7 +120,7 @@ function OfferCard({ offer, consent, disabled, onStart, starting }) {
 }
 
 /** The live portal: canvas + an invisible text field that catches the keyboard (also on phones). */
-function StreamView({ stream, onPhase, onNotice, onReconnect, senderRef }) {
+function StreamView({ stream, onPhase, onNotice, onReconnect, senderRef, covered = false }) {
     const canvasRef = useRef(null);
     const inputRef = useRef(null);
     const wsRef = useRef(null);
@@ -223,6 +225,7 @@ function StreamView({ stream, onPhase, onNotice, onReconnect, senderRef }) {
                 width={viewport.width}
                 height={viewport.height}
                 className="w-full h-auto bg-neutral-200 rounded-lg touch-none cursor-default"
+                style={covered ? { visibility: "hidden" } : undefined}
                 aria-label="Portal real, mostrado a partir do nosso browser seguro. Clica para escrever."
                 onPointerDown={onPointerDown}
                 onPointerUp={onPointerUp}
@@ -248,6 +251,14 @@ function StreamView({ stream, onPhase, onNotice, onReconnect, senderRef }) {
                 onInput={onInput}
                 onPaste={onPaste}
             />
+            {/* LF-100686: the portal is logged in as far as we can tell: its pages are never shown (an AT
+                error page included) while the service confirms; the socket stays open in case it goes back to the login */}
+            {covered && (
+                <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 rounded-lg bg-neutral-100 text-center px-4" role="status">
+                    <span className="h-6 w-6 rounded-full border-2 border-neutral-300 border-t-neutral-700 animate-spin" aria-hidden="true" />
+                    <p className="text-sm text-neutral-800">A confirmar a entrada no portal…</p>
+                </div>
+            )}
             {!connected && <p className="text-sm text-neutral-700 mt-2">A ligar ao portal…</p>}
         </div>
     );
@@ -268,9 +279,12 @@ function SessionModal({ token, session, tab, stream: initialStream, onClose }) {
         return () => clearTimeout(t);
     }, []);
 
+    // LF-100686: «confirming» is still the login (the screen is only covered while the service confirms the entry)
+    const loginLive = phase === "login" || phase === "confirming";
+
     // once logged in, the platform is the source of truth: poll until the session is over
     useEffect(() => {
-        if (phase === "login") return undefined;
+        if (loginLive) return undefined;
         let stop = false;
         const tick = async () => {
             try {
@@ -291,9 +305,11 @@ function SessionModal({ token, session, tab, stream: initialStream, onClose }) {
             stop = true;
             clearTimeout(timer);
         };
-    }, [phase === "login"]);
+    }, [loginLive]);
 
     const onPhase = (msg) => {
+        if (msg.phase === "confirming") setPhase("confirming");
+        if (msg.phase === "login") setPhase("login");
         if (msg.phase === "collecting") setPhase("collecting");
         if (msg.phase === "done") setPhase("collecting"); // the poll reads the filed result
         if (msg.phase === "ended") {
@@ -303,7 +319,7 @@ function SessionModal({ token, session, tab, stream: initialStream, onClose }) {
     };
 
     const onReconnect = async () => {
-        if (phase !== "login" || reconnects.current >= 2) return;
+        if (!loginLive || reconnects.current >= 2) return;
         reconnects.current += 1;
         try {
             const { data } = await window.axios.post(route("public.docs.portal.ticket", { token, uuid: session.id }), null, withTab(tab));
@@ -334,24 +350,24 @@ function SessionModal({ token, session, tab, stream: initialStream, onClose }) {
     const close = onClose;
     // LF-1629: after the login the robot works without this page; only the login itself is live
     const inBackground = phase === "collecting" && !ended;
-    const closeable = phase !== "login";
+    const closeable = !loginLive;
 
     return (
         <Modal show onClose={closeable ? close : () => {}} closeable={closeable} maxWidth="5xl" labelledBy="portal-session-title" panelClassName="mb-0 p-4 sm:p-6">
             <h3 id="portal-session-title" className="text-lg font-bold text-neutral-900">
                 {current?.portal_label || "Portal"}
             </h3>
-            {phase === "login" && (
+            {loginLive && (
                 <>
                     <p className="text-sm text-neutral-700 mt-1 mb-3">
                         Entra no portal como fazes habitualmente (NIF e senha, ou o código que receberes). Este é o portal real, mostrado a partir do nosso browser
                         seguro; não vemos nem guardamos o que escreves. Assim que entrares, o ecrã fecha e nós tratamos do resto.
                     </p>
-                    <StreamView stream={stream} onPhase={onPhase} onNotice={(r) => setNotice(NOTICES[r] || null)} onReconnect={onReconnect} senderRef={wsSender} />
+                    <StreamView stream={stream} onPhase={onPhase} onNotice={(r) => setNotice(NOTICES[r] || null)} onReconnect={onReconnect} senderRef={wsSender} covered={phase === "confirming"} />
                     {notice && <p className="text-sm text-amber-800 mt-2" role="status">{notice}</p>}
                     <div className="flex flex-wrap gap-3 mt-3">
                         <Button type="button" variant="secondary" size="sm" onClick={cancel}>Cancelar</Button>
-                        {showDone && (
+                        {showDone && phase === "login" && (
                             <Button type="button" variant="secondary" size="sm" onClick={loggedIn}>Já entrei no portal</Button>
                         )}
                     </div>
@@ -392,6 +408,10 @@ export default function PortalAutoFetch({ token, portalRobot, disabled = false }
     const [error, setError] = useState(null);
     // Result cards the client closed (until the page reloads; nothing is stored in the browser).
     const [closed, setClosed] = useState([]);
+    // LF-100687: the consent tick per holder and portal lives here, not in the card,
+    // so it survives the card being rebuilt when its list of documents changes
+    // (after a partial result, or a removed document offered again).
+    const [agreedBy, setAgreedBy] = useState({});
     // LF-1629: the sessions as last re-read by the page (null = the page props are the latest)
     const [live, setLive] = useState(null);
     useEffect(() => setLive(null), [portalRobot]);
@@ -513,7 +533,10 @@ export default function PortalAutoFetch({ token, portalRobot, disabled = false }
                                     Estamos a obter os documentos. Podes fechar esta página: o resultado aparece aqui e enviamos um email ao titular quando terminarmos.
                                 </p>
                             )}
-                            <SessionResult session={s} />
+                            <SessionResult
+                                session={s}
+                                reoffered={offers.filter((o) => o.holder_id === s.holder_id && o.portal === s.portal).flatMap((o) => o.docs.map((d) => d.doc))}
+                            />
                         </div>
                     ))}
                 </div>
@@ -530,6 +553,8 @@ export default function PortalAutoFetch({ token, portalRobot, disabled = false }
                             disabled={disabled || sessions.some((s) => s.active)}
                             starting={starting === `${o.holder_id}:${o.portal}`}
                             onStart={start}
+                            agreed={agreedBy[`${o.holder_id}:${o.portal}`]}
+                            onAgree={(v) => setAgreedBy((m) => ({ ...m, [`${o.holder_id}:${o.portal}`]: v }))}
                         />
                     ))}
                 </div>

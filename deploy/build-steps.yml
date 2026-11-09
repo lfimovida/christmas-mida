@@ -6,6 +6,11 @@
 parameters:
   - name: tagPrefix
     type: string
+  # LF-100689: also build the portal robot (tools/portal-robot) at the same tag,
+  # so the deploy runs app and robot from the same commit.
+  - name: portalRobot
+    type: boolean
+    default: false
 
 steps:
   - checkout: self
@@ -38,3 +43,20 @@ steps:
         --local context="$(Build.SourcesDirectory)" --local dockerfile="$(Build.SourcesDirectory)" \
         --output "type=image,name=$IMG,push=true"
     displayName: 'Build + push image'
+  - ${{ if eq(parameters.portalRobot, true) }}:
+    - script: |
+        set -euo pipefail
+        TAG="${{ parameters.tagPrefix }}-$(Build.SourceVersion)"
+        CTX="$(Build.SourcesDirectory)/tools/portal-robot"
+        # One image for portal-stream + portal-egress (Dockerfile), one for the
+        # session browser that portal-stream starts per login (session.Dockerfile).
+        for pair in "lf-portal-robot:Dockerfile" "lf-portal-session:session.Dockerfile"; do
+          REPO="${pair%%:*}"; FILE="${pair#*:}"
+          IMG="$(GITEA_REGISTRY)/outsmartis/$REPO:$TAG"
+          DOCKER_CONFIG="$(Agent.TempDirectory)/docker" buildctl --addr tcp://ado-buildkit:1234 build \
+            --progress=plain --frontend dockerfile.v0 --opt platform=linux/amd64 --opt filename="$FILE" \
+            --local context="$CTX" --local dockerfile="$CTX" \
+            --output "type=image,name=$IMG,push=true"
+          echo "##[section]pushed $IMG"
+        done
+      displayName: 'Build + push portal robot images'

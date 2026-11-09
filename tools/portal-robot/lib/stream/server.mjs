@@ -137,8 +137,9 @@ export async function startStreamServer(o) {
     }
 
     const server = http.createServer(async (req, res) => {
-        const url = new URL(req.url, 'http://localhost');
         try {
+            // LF-100690: inside the try, so a malformed request target is a 400, not a crash
+            const url = new URL(req.url, 'http://localhost');
             if (req.method === 'GET' && url.pathname === '/healthz') return json(res, 200, { ok: true, sessions: sessions.size });
             const signed = (body) => verifyRequest(o.secret, req.headers[SIGNATURE_HEADER], req.method, url.pathname, body);
             if (req.method === 'POST' && url.pathname === '/sessions') {
@@ -165,36 +166,54 @@ export async function startStreamServer(o) {
 
     const wss = new WebSocketServer({ noServer: true, maxPayload: 4096, perMessageDeflate: false });
     server.on('upgrade', (req, socket, head) => {
-        const url = new URL(req.url, 'http://localhost');
+        // LF-100690 (audit #57): anything thrown or emitted here before the ticket is
+        // checked would be uncaught and stop the whole service (every live session).
+        socket.on('error', (e) => log('upgrade_socket_error', { reason: safeErrorNote(e) }));
+        let url;
+        try {
+            url = new URL(req.url, 'http://localhost');
+        } catch {
+            socket.end('HTTP/1.1 400 Bad Request\r\n\r\n');
+            return;
+        }
         if (url.pathname !== '/ws' || (allowedOrigins.size && !allowedOrigins.has(String(req.headers.origin || '')))) {
             socket.end('HTTP/1.1 403 Forbidden\r\n\r\n');
             return;
         }
         wss.handleUpgrade(req, socket, head, (ws) => {
+            // an oversized or malformed frame before the hello: ws closes the connection itself
+            ws.on('error', (e) => log('ws_error', { reason: safeErrorNote(e) }));
             const helloTimer = setTimeout(() => ws.close(4401, 'no_ticket'), 10_000);
             ws.once('message', (data, isBinary) => {
                 clearTimeout(helloTimer);
-                let hello = null;
+                // LF-100690: a throw in this listener would be uncaught and stop the whole
+                // service; whatever goes wrong with one hello only closes that connection
                 try {
-                    hello = isBinary ? null : JSON.parse(String(data));
-                } catch {
-                    /* dropped */
+                    let hello = null;
+                    try {
+                        hello = isBinary ? null : JSON.parse(String(data));
+                    } catch {
+                        /* dropped */
+                    }
+                    const t = hello && hello.type === 'hello' ? verifyTicket(o.secret, hello.ticket) : null;
+                    const now = Math.floor(Date.now() / 1000);
+                    for (const [n, exp] of usedNonces) if (exp < now) usedNonces.delete(n);
+                    if (!t || usedNonces.has(t.n)) {
+                        log('ticket_refused', {});
+                        ws.close(4401, 'ticket');
+                        return;
+                    }
+                    usedNonces.set(t.n, t.exp);
+                    const session = sessions.get(t.sid);
+                    if (!session) {
+                        ws.close(4404, 'no_session');
+                        return;
+                    }
+                    session.attach(ws, t.tab);
+                } catch (e) {
+                    log('hello_failed', { reason: safeErrorNote(e) });
+                    ws.close(4400, 'hello');
                 }
-                const t = hello && hello.type === 'hello' ? verifyTicket(o.secret, hello.ticket) : null;
-                const now = Math.floor(Date.now() / 1000);
-                for (const [n, exp] of usedNonces) if (exp < now) usedNonces.delete(n);
-                if (!t || usedNonces.has(t.n)) {
-                    log('ticket_refused', {});
-                    ws.close(4401, 'ticket');
-                    return;
-                }
-                usedNonces.set(t.n, t.exp);
-                const session = sessions.get(t.sid);
-                if (!session) {
-                    ws.close(4404, 'no_session');
-                    return;
-                }
-                session.attach(ws, t.tab);
             });
         });
     });

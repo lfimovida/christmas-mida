@@ -196,7 +196,7 @@ class AcademyTestAutomationService
                         'module_name' => $schedule->module?->nome ?? 'N/A',
                         'available_from' => now()->format('d/m/Y'),
                         'available_until' => 'Sem prazo',
-                        'quiz_url' => route('academy.trainee.quizzes'),
+                        'quiz_url' => \App\Support\AppUrl::route('academy.trainee.quizzes'),
                     ], null, $enrollment->trainee->user->email);
                 } catch (\Throwable $e) {
                     Log::warning('Falha ao notificar teste disponível: ' . $e->getMessage());
@@ -283,7 +283,7 @@ class AcademyTestAutomationService
                 'module_name' => $attempt->quiz?->module?->nome
                     ?? $schedule->module?->nome
                     ?? 'N/A',
-                'document_url' => route('academy.trainee.documents'),
+                'document_url' => \App\Support\AppUrl::route('academy.trainee.documents'),
                 'date' => now()->format('d/m/Y'),
             ], $attempt, $trainee->user->email);
         } catch (\Throwable $e) {

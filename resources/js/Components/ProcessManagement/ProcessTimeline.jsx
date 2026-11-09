@@ -646,7 +646,7 @@ export default function ProcessTimeline({
                         active={composer}
                         whatsappOk={whatsappOk}
                         whatsappHint={whatsappHint}
-                        emailBlocked={clientState?.refusal || (data.withdrawn ? `O ${holderNouns.one} retirou o consentimento RGPD.` : null)}
+                        emailBlocked={clientState?.refusal || (data.withdrawn ? (data.withdrawn_signed === false ? 'O consentimento RGPD deste processo expirou ou não foi dado.' : `O ${holderNouns.one} retirou o consentimento RGPD.`) : null)}
                         pendingSigned={clientEmail.pending}
                         onNote={() => setComposer("note")}
                         onWhatsApp={() => setComposer("whatsapp")}
@@ -884,5 +884,6 @@ function pickFirst(d) {
         ...("email" in d ? { email: d.email } : {}),
         ...(d.candidates ? { candidates: d.candidates } : {}),
         ...("withdrawn" in d ? { withdrawn: d.withdrawn } : {}),
+        ...("withdrawn_signed" in d ? { withdrawn_signed: d.withdrawn_signed } : {}),
     };
 }

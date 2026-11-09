@@ -42,7 +42,10 @@ export function mintTicket(secret, sid, ttlSeconds = 60, now = Date.now(), tab =
 
 /** {sid, exp, n} or null. Does not check single use: the server keeps the used nonces. */
 export function verifyTicket(secret, ticket, now = Date.now()) {
-    const parts = String(ticket || '').split('.');
+    // LF-100690: the ticket comes from untrusted JSON; String() on an object such as
+    // {"toString":1} throws, so anything but a string is refused before touching it
+    if (typeof ticket !== 'string') return null;
+    const parts = ticket.split('.');
     if (parts.length !== 2 || parts[0].length > 400) return null;
     const [payload, sig] = parts;
     if (!safeEqualHex(sig, hmac(secret, `ticket.${payload}`))) return null;
