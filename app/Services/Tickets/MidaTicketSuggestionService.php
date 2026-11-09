@@ -825,11 +825,11 @@ class MidaTicketSuggestionService
             preg_match_all($token, $sequence, $parts, PREG_OFFSET_CAPTURE);
             $words = [];
             $phrase = 0;
+            // A particle is dropped only as a lower-case connector: «Van Basten», «Di Stefano»
+            // or «Della Costa» stay two words, as in v12 (only d/da/de/do/das/dos in any case).
             foreach ($parts[0] as [$part, $at]) {
                 if ($inScreen($offset + $at)) {
                     $phrase = 1;
-                // A particle is dropped only as a lower-case connector: «Van Basten», «Di Stefano»
-                // or «Della Costa» stay two words, as in v12 (only d/da/de/do/das/dos in any case).
                 } elseif (! in_array(mb_strtolower($part), [...self::ACRONYMS, ...self::COMMON_WORDS, 'd', 'da', 'de', 'do', 'das', 'dos'], true)
                     && $part !== mb_strtolower($part)) {
                     $words[] = $part;
