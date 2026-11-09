@@ -75,7 +75,7 @@ const offer = (holderId, portal, docs) => ({ holder_id: holderId, holder_label: 
 test('a removed document reads as removed, never as sent, and as on offer again when it is', () => {
     const page = text(render(React.createElement(PortalAutoFetch, removedProps([offer(1, 'at', ['at_domicilio'])]))));
     assert.match(page, /Comprovativo de entrega do IRS: obtido e enviado à nossa equipa/);
-    assert.match(page, /Certidão de domicílio fiscal: foi removido — podes obtê-lo outra vez acima/);
+    assert.match(page, /Certidão de domicílio fiscal: foi removido — podes obtê-lo outra vez abaixo/);
     assert.doesNotMatch(page, /Certidão de domicílio fiscal: obtido e enviado/);
 });
 

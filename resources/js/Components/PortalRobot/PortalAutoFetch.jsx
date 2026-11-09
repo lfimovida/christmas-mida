@@ -45,7 +45,7 @@ const STATE_LINE = {
     filed: { icon: "✅", text: "obtido e enviado à nossa equipa" },
     failed: { icon: "⚠️", text: "não foi obtido — carrega-o à mão abaixo" },
     // LF-100687: obtained, then removed (by the client or the team); «podes obtê-lo
-    // outra vez acima» only when the page really offers it again (see SessionResult)
+    // outra vez abaixo» only when the page really offers it again (see SessionResult)
     removed: { icon: "✖", text: "foi removido" },
     pending: { icon: "⏳", text: "a aguardar" },
 };
@@ -60,7 +60,7 @@ function SessionResult({ session, reoffered = [] }) {
                     <li key={d.doc} className={d.state === "failed" ? "text-amber-800" : "text-neutral-800"}>
                         <span aria-hidden="true">{line.icon}</span> <strong>{d.label}</strong>: {line.text}
                         {d.state === "failed" && d.note ? <span className="text-neutral-600"> ({d.note})</span> : null}
-                        {d.state === "removed" && reoffered.includes(d.doc) ? " — podes obtê-lo outra vez acima" : null}
+                        {d.state === "removed" && reoffered.includes(d.doc) ? " — podes obtê-lo outra vez abaixo" : null}
                     </li>
                 );
             })}

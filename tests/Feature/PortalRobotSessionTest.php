@@ -855,7 +855,7 @@ class PortalRobotSessionTest extends TestCase
      * LF-100687 (DEV, process 5097, 09/11/2026): the client removed the
      * certificate the robot had filed, and the result card still read
      * «obtido e enviado à nossa equipa» while the same certificate was
-     * offered again just above it.
+     * offered again just below it.
      */
     public function test_lf100687_a_filed_document_the_client_removed_reads_as_removed_and_is_offered_again(): void
     {
