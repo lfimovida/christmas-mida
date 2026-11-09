@@ -7,6 +7,13 @@
 //   login    → collecting the portal left its login page (or the client said
 //                        «Já entrei»): input is CLOSED and the screencast
 //                        stopped before the robot touches anything
+//
+// LF-100686: inside `login`, the FIRST moment the page is on the portal's
+// authenticated area the screen goes dark and input closes («confirming»),
+// before any frame of that page is sent; the stability check (authStable)
+// still decides when the robot starts. If the portal goes back to its login
+// page (and stays there), the screen and input come back. A second step on
+// acesso.gov.pt (a code) is not the portal's area, so it stays on screen.
 //   collecting → done    the robot (lib/robot.mjs) fetched what it could; the
 //                        manifest + PDFs go to Laravel; the browser is destroyed
 //   any → failed         a timeout, the client leaving, a crash, a cancel
@@ -101,6 +108,9 @@ export class StreamSession {
         this.inputCount = 0;
         this.sawLogin = false;
         this.offLoginSince = null;
+        this.confirming = false; // LF-100686: logged in as far as we can tell, screen dark, input closed
+        this.backSince = null; // LF-100686: since when a confirming page is off the portal's area again
+        this.postLoginPages = 0; // LF-100686: how many post-login pages were logged (capped)
         this.ended = null;
         this.tab = null; // MED-1: the tab that attached first; only it may come back
         this.entered = false; // LF-1628: the robot started working inside the portal
@@ -139,6 +149,11 @@ export class StreamSession {
             }
         });
         this.cdp.on('Page.screencastFrame', (f) => this.onFrame(f));
+        // LF-100686: a new page is judged when it commits, not at the next poll
+        this.page.on('framenavigated', (f) => {
+            if (f === this.page.mainFrame()) this.watchLogin();
+        });
+        this.page.on('response', (r) => this.logPostLoginPage(r));
         await this.page.goto(loginStartUrl(this.portal, this.hosts), { waitUntil: 'load', timeout: 30_000 }).catch((e) => {
             this.log('login_page_slow', { sid: this.sid, reason: safeErrorNote(e) });
         });
@@ -184,12 +199,18 @@ export class StreamSession {
         ws.on('close', () => this.onSocketClose(ws));
         ws.on('error', () => {});
         this.touch();
-        this.cdp
-            .send('Page.startScreencast', { format: 'jpeg', quality: 60, maxWidth: VIEWPORT.width, maxHeight: VIEWPORT.height, everyNthFrame: 1 })
-            .catch(() => {});
+        // LF-100686: a client coming back while the login is being confirmed gets no screen
+        if (this.confirming) this.send({ type: 'phase', phase: 'confirming' });
+        else this.startScreencast();
         if (first) this.notify('streaming', {}).catch(() => {});
         this.log('client_attached', { sid: this.sid });
         return true;
+    }
+
+    startScreencast() {
+        this.cdp
+            .send('Page.startScreencast', { format: 'jpeg', quality: 60, maxWidth: VIEWPORT.width, maxHeight: VIEWPORT.height, everyNthFrame: 1 })
+            .catch(() => {});
     }
 
     send(obj) {
@@ -197,8 +218,10 @@ export class StreamSession {
     }
 
     onFrame({ data, sessionId }) {
+        // LF-100686: the page may have moved on since the last check; judge it now, before any frame goes
+        if (this.state === 'login' && !this.confirming) this.watchLogin();
         // forwarded and dropped: a frame is never written anywhere
-        if (this.state === 'login' && this.ws && this.ws.readyState === 1 && this.ws.bufferedAmount < 4 * 1024 * 1024) {
+        if (this.state === 'login' && !this.confirming && this.ws && this.ws.readyState === 1 && this.ws.bufferedAmount < 4 * 1024 * 1024) {
             this.ws.send(Buffer.from(data, 'base64'), { binary: true });
         }
         this.cdp.send('Page.screencastFrameAck', { sessionId }).catch(() => {});
@@ -213,6 +236,8 @@ export class StreamSession {
         if (isBinary || this.state !== 'login') return; // input is closed outside the login phase
         const msg = parseMessage(data);
         if (!msg) return;
+        // LF-100686: while the login is being confirmed the client can only cancel or say «Já entrei»
+        if (this.confirming && msg.t !== 'cancel' && msg.t !== 'done') return;
         if (msg.t === 'done') {
             // LOW-6: only once the portal really left its login page
             let url = '';
@@ -258,21 +283,64 @@ export class StreamSession {
         } catch {
             return;
         }
-        if (isLoginUrl(url, this.portal, this.hosts)) {
-            this.sawLogin = true;
-            this.offLoginSince = null;
-            return;
-        }
+        const onLogin = isLoginUrl(url, this.portal, this.hosts);
+        if (onLogin) this.sawLogin = true;
         // only a session that went THROUGH the login page counts as logged in
-        if (this.state !== 'login' || !this.sawLogin || !looksAuthenticated(url, this.portal, this.hosts)) {
+        if (onLogin || this.state !== 'login' || !this.sawLogin || !looksAuthenticated(url, this.portal, this.hosts)) {
             this.offLoginSince = null;
+            // LF-100686: back on the login (or off the portal's area) for a while → the client takes over again.
+            // A short SSO bounce (checkStatus) comes back on its own and does not flash the screen.
+            if (this.confirming) {
+                if (this.backSince === null) this.backSince = Date.now();
+                else if (Date.now() - this.backSince >= this.timeouts.authStable) this.resumeLogin();
+            }
             return;
         }
+        this.backSince = null;
+        this.enterConfirming();
         if (this.offLoginSince === null) {
             this.offLoginSince = Date.now();
             return;
         }
         if (Date.now() - this.offLoginSince >= this.timeouts.authStable) this.beginCollect('detected');
+    }
+
+    /** LF-100686: the first moment on the portal's area: screen dark and input closed, before any frame of it goes. */
+    enterConfirming() {
+        if (this.confirming || this.state !== 'login') return;
+        this.confirming = true;
+        this.cdp.send('Page.stopScreencast').catch(() => {});
+        this.send({ type: 'phase', phase: 'confirming' });
+        this.log('login_confirming', { sid: this.sid });
+    }
+
+    /** LF-100686: the portal went back to its login page: the screen and input come back. */
+    resumeLogin() {
+        if (!this.confirming || this.state !== 'login') return;
+        this.confirming = false;
+        this.backSince = null;
+        this.send({ type: 'phase', phase: 'login', portal: this.portal });
+        if (this.ws) this.startScreencast();
+        this.touch();
+        this.log('login_resumed', { sid: this.sid });
+    }
+
+    /**
+     * LF-100686: the pages the portal lands on after the login form (the AT's own error page
+     * included), host + path + HTTP status, never the query string (safePath). Capped.
+     */
+    logPostLoginPage(resp) {
+        if (!this.sawLogin || this.postLoginPages >= 5 || (this.state !== 'waiting' && this.state !== 'login')) return;
+        try {
+            const req = resp.request();
+            if (!req.isNavigationRequest() || req.frame() !== this.page.mainFrame()) return;
+            const url = resp.url();
+            if (isLoginUrl(url, this.portal, this.hosts)) return;
+            this.postLoginPages += 1;
+            this.log('post_login_page', { sid: this.sid, path: url, status: resp.status() });
+        } catch {
+            /* a page that went away */
+        }
     }
 
     async beginCollect(how) {

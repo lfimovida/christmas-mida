@@ -190,6 +190,7 @@ describe('streamed login against the mock portal', { skip: findChrome() ? false 
         const phases = [];
         let frames = 0;
         let firstFrame = null;
+        const frameTimes = []; // LF-100686: when each frame arrived
         const waiters = [];
         const check = () => {
             for (const w of [...waiters]) if (w.pred()) {
@@ -202,6 +203,7 @@ describe('streamed login against the mock portal', { skip: findChrome() ? false 
         ws.on('message', (data, isBinary) => {
             if (isBinary) {
                 frames += 1;
+                frameTimes.push(Date.now());
                 firstFrame = firstFrame || data;
             } else {
                 const m = JSON.parse(String(data));
@@ -229,7 +231,7 @@ describe('streamed login against the mock portal', { skip: findChrome() ? false 
             send({ t: 'm', a: 'up', x: nx, y: ny, b: 'left', c: 1 });
         };
         return {
-            ws, phases, send, click, until,
+            ws, phases, send, click, until, frameTimes,
             get frames() { return frames; },
             get firstFrame() { return firstFrame; },
             get closed() { return closed; },
@@ -393,6 +395,78 @@ describe('streamed login against the mock portal', { skip: findChrome() ? false 
             assert.ok(mock.state.atLoggedOut, 'logged out of the portal before the kill');
         } finally {
             await s4.close();
+        }
+    });
+
+    // LF-100686 — right after the login the AT sometimes shows its own error page («HTTP Status 404»)
+    // for a moment; the client must never see it (nor the dashboard): the screen goes dark on the
+    // first page off the login, while the stability check still decides when the robot starts.
+    test('LF-100686: after the login no frame of the portal reaches the client, an AT error page included; the first pages are logged', async () => {
+        const lines = [];
+        const side = await sideServer(undefined, { timeouts: { ...FAST, authStable: 1_500 }, log: makeLogger((l) => lines.push(l)) });
+        try {
+            mock.state.atAfterLogin = 'error404';
+            mock.state.errorPageServedAt = null;
+            const sid = newSid();
+            assert.equal((await create({ sid, portal: 'at', docs: ['at_irs'] }, { base: side.srv.url })).status, 201);
+            const c = client(mintTicket(SECRET, sid, 60, Date.now(), TAB), { base: side.srv.url });
+            await c.phase('login');
+            await login(c);
+            await c.phase('done');
+            assert.ok(mock.state.errorPageServedAt, 'the mock showed its error page');
+            const late = c.frameTimes.filter((t) => t > mock.state.errorPageServedAt + 200).length;
+            assert.equal(late, 0, `frames of the portal reached the client after the login: ${late}`);
+            const names = c.phases.map((p) => p.phase);
+            assert.ok(names.includes('confirming') && names.indexOf('confirming') < names.indexOf('collecting'), names.join(','));
+            const pages = lines.map((l) => JSON.parse(l)).filter((l) => l.event === 'post_login_page');
+            assert.ok(pages.some((p) => p.path.endsWith('/geral/erro') && p.status === 404), JSON.stringify(pages));
+            assert.ok(pages.some((p) => p.path.endsWith('/geral/dashboard') && p.status === 200), JSON.stringify(pages));
+        } finally {
+            await side.close();
+        }
+    });
+
+    test('LF-100686: the portal goes back to its login page: the screen and the input come back', async () => {
+        const side = await sideServer(undefined, { timeouts: { ...FAST, authStable: 1_500 } });
+        try {
+            mock.state.atAfterLogin = 'backToLogin';
+            const loginsBefore = (mock.state.humanLogins || []).length;
+            const sid = newSid();
+            assert.equal((await create({ sid, portal: 'at', docs: ['at_irs'] }, { base: side.srv.url })).status, 201);
+            const c = client(mintTicket(SECRET, sid, 60, Date.now(), TAB), { base: side.srv.url });
+            await c.phase('login');
+            await login(c);
+            await c.phase('confirming');
+            await c.until(() => c.phases.filter((p) => p.phase === 'login').length >= 2, 30_000, 'back to the login');
+            const framesBack = c.frames;
+            await c.until(() => c.frames > framesBack, 10_000, 'the login page on screen again');
+            await login(c);
+            await c.phase('done');
+            assert.equal((mock.state.humanLogins || []).length - loginsBefore, 2, 'the second login, typed through the stream, reached the portal');
+            assert.ok(!c.phases.some((p) => p.phase === 'ended'));
+        } finally {
+            await side.close();
+        }
+    });
+
+    test('LF-100686: a second step on acesso.gov.pt (a code) stays on screen and takes input', async () => {
+        const side = await sideServer(undefined, { timeouts: { ...FAST, authStable: 1_500 } });
+        try {
+            mock.state.atAfterLogin = 'secondFactor';
+            mock.state.secondFactorServedAt = null;
+            const sid = newSid();
+            assert.equal((await create({ sid, portal: 'at', docs: ['at_irs'] }, { base: side.srv.url })).status, 201);
+            const c = client(mintTicket(SECRET, sid, 60, Date.now(), TAB), { base: side.srv.url });
+            await c.phase('login');
+            await login(c);
+            await waitFor(() => mock.state.secondFactorServedAt, 15_000);
+            const at = mock.state.secondFactorServedAt;
+            await c.until(() => c.frameTimes.some((t) => t > at + 500), 10_000, 'frames of the second step');
+            assert.ok(!c.phases.some((p) => p.phase === 'confirming'), 'the screen stays on during the second step');
+            await login(c); // the code goes in through the stream, like the password did
+            await c.phase('done');
+        } finally {
+            await side.close();
         }
     });
 
