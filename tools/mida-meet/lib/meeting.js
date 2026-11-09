@@ -407,17 +407,17 @@ export class Meeting {
     onRecallEvent(msg) {
         if (!mediaAuthorized(this.meta, this.deps)) return;
         const ev = msg.event;
-        if (typeof ev !== 'string') return; // validate before any state changes
         const d = msg.data?.data || {};
         const p = d.participant;
         const participantId = p?.id != null ? String(p.id) : null;
         const name = typeof p?.name === 'string' ? p.name : null;
-        if (this.captureControl && (participantId || ev?.startsWith('participant_events.')) && !this.captureControl.participant(participantId, p)) return;
+        if (this.captureControl && (participantId || (typeof ev === 'string' && ev.startsWith('participant_events.'))) && !this.captureControl.participant(participantId, p)) return;
         if (participantId && this.meta.authorization?.participantIds && !this.meta.authorization.participantIds.map(String).includes(participantId) && invalidateForParticipant(this.meta, participantId)) {
             this.stopUnauthorizedProcessing(); this.save();
             this.emit({ kind: 'state', text: 'processing authorization: pending; reason: uncovered_participant' });
             return;
         }
+        if (typeof ev !== 'string') return; // after the participant fail-safes, before any other state change
         const previousName = participantId ? this.participants.get(participantId) : null;
         const participantChanged = !!(participantId && name && previousName !== name);
         if (participantChanged) {
@@ -447,10 +447,12 @@ export class Meeting {
             case 'participant_events.leave':
                 if (p && !participantChanged) { this.save(); this.sendState(); }
                 return;
-            case 'participant_events.chat_message':
-                store.append(this.sid, 'chat.jsonl', { rel, speaker: name, text: d.data?.text });
-                if (d.data?.text) this.emit({ kind: 'chat', speaker: name, text: String(d.data.text).slice(0, 2000), rel });
+            case 'participant_events.chat_message': {
+                const text = typeof d.data?.text === 'string' ? d.data.text : null;
+                store.append(this.sid, 'chat.jsonl', { rel, speaker: name, text });
+                if (text) this.emit({ kind: 'chat', speaker: name, text: text.slice(0, 2000), rel });
                 return;
+            }
             case 'transcript.data': {
                 if (this.isBot(name)) return;
                 const words = Array.isArray(d.words) ? d.words.filter((w) => typeof w?.text === 'string') : [];
@@ -473,7 +475,7 @@ export class Meeting {
     }
 
     onAudio(d) {
-        if (!d.buffer || this.closed || !this.avatarAllowed() || !mediaAuthorized(this.meta, this.deps)) return;
+        if (typeof d.buffer !== 'string' || !d.buffer || this.closed || !this.avatarAllowed() || !mediaAuthorized(this.meta, this.deps)) return;
         if (!this.recognizer) {
             const session = ++this.sttSession;
             const checkpoints = this.checkpoints;

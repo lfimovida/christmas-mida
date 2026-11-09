@@ -217,6 +217,8 @@ test('non-finite or out-of-range Recall timestamps never move the meeting clock 
     ws.send(`{"data":{"bot":{"id":"${a.meta.botId}"},"data":{"timestamp":{"relative":5}}}}`);
     ws.send(frame('participant_events.join', '{"participant":{"id":10,"name":{"x":1}}}'));
     ws.send(frame('transcript.data', '{"participant":{"id":10,"name":["n"]},"words":{"text":"objeto"}}'));
+    ws.send(frame('participant_events.chat_message', `{${who},"data":{"text":{"x":1}}}`));
+    ws.send(frame('audio_mixed_raw.data', '{"buffer":{"x":1}}'));
     ws.send(frame('audio_mixed_raw.data', `{"timestamp":{"relative":1e400},"buffer":"${Buffer.concat([MARKER, Buffer.from('frase de audio sintetica')]).toString('base64')}"}`));
     ws.send(frame('transcript.data', `{${who},"words":[${word('valido', 2, 3)}]}`));
     const recall = () => lib.store.readJsonl(a.sid, 'recall.jsonl');
@@ -231,6 +233,7 @@ test('non-finite or out-of-range Recall timestamps never move the meeting clock 
     assert.deepEqual(a.intervals, []);
     assert.ok([...a.participants.values()].every((n) => typeof n === 'string'), 'only string participant names are kept');
     assert.ok(!recall().some((l) => l.text === 'objeto'), 'words that are not an array are ignored');
+    assert.ok(lib.store.readJsonl(a.sid, 'chat.jsonl').every((l) => l.text === null || typeof l.text === 'string'), 'chat text is stored only as a string');
     for (const l of recall().filter((x) => x.text === 'fora-do-limite')) assert.deepEqual([l.rel, l.end], [null, null]);
     assert.deepEqual(recall().filter((l) => l.text === 'valido').map((l) => [l.rel, l.end]), [[2, 3]]);
     for (const l of live()) assert.ok(Number.isFinite(l.rel) && Number.isFinite(l.end), `live line «${l.text}» keeps finite times`);
