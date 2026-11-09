@@ -68,9 +68,8 @@ function SessionResult({ session, reoffered = [] }) {
     );
 }
 
-function OfferCard({ offer, consent, disabled, onStart, starting }) {
+function OfferCard({ offer, consent, disabled, onStart, starting, agreed, onAgree }) {
     const [selected, setSelected] = useState(() => offer.docs.map((d) => d.doc));
-    const [agreed, setAgreed] = useState(false);
     const toggle = (doc) => setSelected((s) => (s.includes(doc) ? s.filter((x) => x !== doc) : [...s, doc]));
     const id = `portal-${offer.holder_id}-${offer.portal}`;
     // Only what this card shows now: a document filed by an earlier session is no
@@ -97,7 +96,7 @@ function OfferCard({ offer, consent, disabled, onStart, starting }) {
                 ))}
             </fieldset>
             <label className="flex items-start gap-2 text-xs text-neutral-700 mt-3" htmlFor={`${id}-agree`}>
-                <input id={`${id}-agree`} type="checkbox" className="mt-0.5" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} disabled={disabled} />
+                <input id={`${id}-agree`} type="checkbox" className="mt-0.5" checked={!!agreed} onChange={(e) => onAgree(e.target.checked)} disabled={disabled} />
                 {/* o texto e a versão vêm da plataforma: a versão fica guardada com a sessão (LOW-7) */}
                 <span>{(consent?.text || "").replace(":portal", offer.portal_label)}</span>
             </label>
@@ -395,6 +394,10 @@ export default function PortalAutoFetch({ token, portalRobot, disabled = false }
     const [error, setError] = useState(null);
     // Result cards the client closed (until the page reloads; nothing is stored in the browser).
     const [closed, setClosed] = useState([]);
+    // LF-100687: the consent tick per holder and portal lives here, not in the card,
+    // so it survives the card being rebuilt when its list of documents changes
+    // (after a partial result, or a removed document offered again).
+    const [agreedBy, setAgreedBy] = useState({});
     // LF-1629: the sessions as last re-read by the page (null = the page props are the latest)
     const [live, setLive] = useState(null);
     useEffect(() => setLive(null), [portalRobot]);
@@ -536,6 +539,8 @@ export default function PortalAutoFetch({ token, portalRobot, disabled = false }
                             disabled={disabled || sessions.some((s) => s.active)}
                             starting={starting === `${o.holder_id}:${o.portal}`}
                             onStart={start}
+                            agreed={agreedBy[`${o.holder_id}:${o.portal}`]}
+                            onAgree={(v) => setAgreedBy((m) => ({ ...m, [`${o.holder_id}:${o.portal}`]: v }))}
                         />
                     ))}
                 </div>

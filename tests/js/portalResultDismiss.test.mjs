@@ -105,3 +105,21 @@ test('the consent tick stays after «Obter automaticamente»', async () => {
     assert.equal(consentBox().props.checked, true, 'still ticked');
     tree.unmount();
 });
+
+// LF-100687 (review of #954): the offered list changes after a partial result and the card is
+// rebuilt (its key is the list); the consent tick must not go with it.
+test('the consent tick survives the offered list changing', async () => {
+    let setDocs;
+    const offerOf = (docs) => ({ holder_id: 1, holder_label: null, holder_name: null, portal: 'at', portal_label: 'Portal das Finanças', docs: docs.map((doc) => ({ doc, label: doc })) });
+    function Page() {
+        const [docs, set] = React.useState(['at_irs', 'at_domicilio']);
+        setDocs = set;
+        return React.createElement(PortalAutoFetch, { token: 't', portalRobot: { offers: [offerOf(docs)], sessions: [], consent: { version: 'v', text: 'x' } } });
+    }
+    const tree = render(React.createElement(Page));
+    const consentBox = () => all(tree, (n) => n.type === 'input' && n.props?.type === 'checkbox').at(-1);
+    await act(async () => { consentBox().props.onChange({ target: { checked: true } }); });
+    await act(async () => { setDocs(['at_domicilio']); });
+    assert.equal(consentBox().props.checked, true, 'still ticked after the list changed');
+    tree.unmount();
+});

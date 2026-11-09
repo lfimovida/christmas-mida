@@ -128,14 +128,29 @@ await test('depois de um resultado parcial, voltar a pedir envia só o que o car
     assert.deepStrictEqual(posts[0].data.docs, ['at_irs'], JSON.stringify(posts));
 });
 
-await test('a autorização é por tentativa: depois de carregar em «Obter automaticamente» volta a estar por marcar', async () => {
+// LF-100687 (Ricardo, 09/11/2026): the tick stays while the page is open; every start still
+// sends the consent, and the platform records it per session.
+await test('a autorização fica marcada depois de «Obter automaticamente» e o pedido leva-a', async () => {
     const p = await page();
     await p.getByLabel(CONSENT).check();
     await p.getByRole('button', { name: 'Obter automaticamente' }).click();
     await p.waitForFunction(() => window.__POSTS__.length === 1);
     const checked = await p.getByLabel(CONSENT).isChecked();
+    const posts = await p.evaluate(() => window.__POSTS__);
     await p.close();
-    assert.strictEqual(checked, false);
+    assert.strictEqual(checked, true);
+    assert.strictEqual(posts[0].data.consent, true, JSON.stringify(posts));
+});
+
+// LF-100687: after a partial result the offered list changes and the card is rebuilt;
+// the tick must survive that, or the client has to give it again for the retry.
+await test('depois de um resultado parcial a autorização continua marcada', async () => {
+    const p = await page();
+    await p.getByLabel(CONSENT).check();
+    await p.evaluate(() => window.__setDocs(['at_irs']));
+    const checked = await p.getByLabel(CONSENT).isChecked();
+    await p.close();
+    assert.strictEqual(checked, true);
 });
 
 await browser.close();
