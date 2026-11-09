@@ -479,3 +479,15 @@ Schedule::command('queue:work mida_tickets --queue=mida-tickets --stop-when-empt
     ->withoutOverlapping(10)
     ->runInBackground()
     ->onFailure(fn () => Log::error('MIDA ticket queue worker failed; queued tickets wait for the next run.'));
+
+// LF-1656 — a leitura por IA dos documentos da «Contabilidade» corre na fila
+// `accounting` (ReadAccountingDocument). Como a dos tickets: a cada minuto
+// drena e sai; um documento pode levar até 280 s (OCR + modelo), daí o
+// background e o bloqueio de 10 min. Só com ACCOUNTING_PACK_ENABLED.
+Schedule::command('queue:work accounting --queue=accounting --stop-when-empty --max-time=50 --sleep=1 --tries=1 --timeout=290')
+    ->everyMinute()
+    ->when(fn () => \App\Support\Features::accounting())
+    ->onOneServer()
+    ->withoutOverlapping(10)
+    ->runInBackground()
+    ->onFailure(fn () => Log::error('Accounting queue worker failed; documents stay «por ler» until the next run.'));

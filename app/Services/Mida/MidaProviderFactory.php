@@ -79,6 +79,9 @@ final class MidaProviderFactory
         \App\Services\Fine\FineReportWriter::class => self::AZURE_ONLY,
         \App\Services\CitizenCard\CitizenCardExtractionService::class => self::AZURE_ONLY,
         \App\Services\CitizenCard\CitizenCardReader::class => self::AZURE_ONLY,
+        // LF-1656 — faturas, recibos e extratos da empresa (texto/OCR), para o
+        // pacote mensal da contabilidade. Azure, como o resto; mudar é uma decisão.
+        \App\Services\Accounting\AccountingDocumentReader::class => self::AZURE_ONLY,
         \App\Services\Mida\MidaEmbedder::class => self::AZURE_ONLY,
         \App\Console\Commands\MidaEvalCommand::class => self::AZURE_ONLY,
     ];
