@@ -66,7 +66,7 @@ stages:
         workspace: { clean: all }
         steps:
           - template: deploy/build-steps.yml
-            parameters: { tagPrefix: dev }
+            parameters: { tagPrefix: dev, portalRobot: true }
 
   - stage: Deploy_Dev
     displayName: 'Deploy (dev) — Coolify pull'
@@ -98,6 +98,8 @@ stages:
                     coolifyToken: $(COOLIFY_DEV_TOKEN)
                     settleSeconds: 60
                     viaTailnet: false
+                    # LF-100689: the portal robot rides on the DEV deploy (same commit).
+                    portalRobotHost: 'portal-stream.outsmartis.dev'
 
   # Before the Coolify call, Deploy_Prod dumps the prod DB on the LF box
   # (HZ-100038); if the dump fails, nothing is deployed.
