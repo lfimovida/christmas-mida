@@ -71,6 +71,7 @@ export default function AccountingIndex({ auth, months = [], maxFiles = 60 }) {
                                             <span className="text-sm text-neutral-600">
                                                 {m.documents === 1 ? "1 documento" : `${m.documents} documentos`}
                                                 {m.unread > 0 && ` · ${m.unread} por ler`}
+                                                {m.to_confirm > 0 && ` · ${m.to_confirm} da caixa de email por confirmar`}
                                             </span>
                                         </Link>
                                     </li>

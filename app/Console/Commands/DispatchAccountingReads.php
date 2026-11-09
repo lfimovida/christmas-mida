@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Jobs\ReadAccountingDocument;
 use App\Models\AccountingDocument;
 use App\Services\Accounting\AccountingDocumentReader;
+use App\Services\Accounting\AccountingEmailCapture;
 use App\Services\Accounting\AccountingExtraction;
 use App\Support\Features;
 use Illuminate\Console\Command;
@@ -20,6 +21,9 @@ use Illuminate\Console\Command;
  *     (job perdido, flag desligada a meio) → volta à fila, gastando uma
  *     tentativa; esgotadas, «por ler», interrompido.
  *  3. Sem IA configurada ou com a leitura em pausa: não despacha nada.
+ *  3b. LF-1657: anexos do email ainda `classifying` cuja leitura já acabou (lidos,
+ *     ou dados como interrompidos no passo 1) → AccountingEmailCapture::settle.
+ *     O job já o faz no fim de cada leitura; isto apanha o que ele não fez.
  *  4. Despacha os documentos «na fila» cuja vez chegou (read_not_before), no
  *     máximo accounting.reads_per_minute em voo de cada vez: a quota do Azure é
  *     partilhada com a Mida e a FINE de produção, e um carregamento de 40
@@ -31,7 +35,7 @@ class DispatchAccountingReads extends Command
 
     protected $description = 'LF-1656 — põe na fila de leitura, com ritmo, os documentos da Contabilidade e arruma os parados';
 
-    public function handle(): int
+    public function handle(AccountingEmailCapture $capture): int
     {
         if (! Features::accounting()) {
             return self::SUCCESS;
@@ -51,6 +55,14 @@ class DispatchAccountingReads extends Command
             $doc->update($attempts >= $max
                 ? ['read_status' => AccountingDocument::READ_FAILED, 'read_error' => 'interrupted', 'queued_at' => null, 'read_attempts' => $attempts]
                 : ['queued_at' => null, 'read_attempts' => $attempts]);
+        }
+
+        $settled = AccountingDocument::where('email_status', AccountingDocument::EMAIL_CLASSIFYING)
+            ->whereIn('read_status', [AccountingDocument::READ_DONE, AccountingDocument::READ_FAILED])
+            ->limit(200)
+            ->get();
+        foreach ($settled as $doc) {
+            $capture->settle($doc);
         }
 
         $dispatched = 0;

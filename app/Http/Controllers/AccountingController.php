@@ -6,6 +6,7 @@ use App\Jobs\ReadAccountingDocument;
 use App\Models\AccountingDocument;
 use App\Services\Accounting\AccountingDocumentReader;
 use App\Services\Accounting\AccountingDocumentStore;
+use App\Services\Accounting\AccountingEmailCapture;
 use App\Services\Accounting\AccountingExport;
 use App\Services\Accounting\AccountingExtraction;
 use App\Services\Accounting\AccountingPack;
@@ -19,6 +20,11 @@ use Inertia\Inertia;
  * LF-1656 — «Contabilidade»: o pacote mensal que a Direção Financeira envia à
  * contabilidade. Todas as rotas passam por App\Http\Middleware\AccountingAccess
  * (flag + CEO/DF, 404 para os outros).
+ *
+ * LF-1657: os anexos de faturação captados das caixas de email aparecem «por
+ * confirmar»; ela confirma (entram no pacote) ou rejeita (o ficheiro sai do
+ * servidor). Os ainda por classificar e os postos de fora nunca aparecem
+ * (scopeVisible; as rotas por id dão 404 — AccountingDocument::resolveRouteBinding).
  */
 class AccountingController extends Controller
 {
@@ -32,9 +38,10 @@ class AccountingController extends Controller
 
     public function index()
     {
-        $months = AccountingDocument::query()
+        $months = AccountingDocument::query()->visible()
             ->select('period_year', 'period_month', DB::raw('COUNT(*) as documents'),
-                DB::raw("SUM(CASE WHEN read_status <> 'read' AND excluded_at IS NULL THEN 1 ELSE 0 END) as unread"))
+                DB::raw("SUM(CASE WHEN read_status <> 'read' AND excluded_at IS NULL THEN 1 ELSE 0 END) as unread"),
+                DB::raw("SUM(CASE WHEN email_status = 'pending' AND excluded_at IS NULL THEN 1 ELSE 0 END) as to_confirm"))
             ->groupBy('period_year', 'period_month')
             ->orderByDesc('period_year')->orderByDesc('period_month')
             ->get()
@@ -44,6 +51,7 @@ class AccountingController extends Controller
                 'label' => AccountingExport::MONTHS[(int) $m->period_month].' '.$m->period_year,
                 'documents' => (int) $m->documents,
                 'unread' => (int) $m->unread,
+                'to_confirm' => (int) $m->to_confirm,
             ]);
 
         // O mês corrente e o anterior aparecem sempre (é lá que entram os recibos).
@@ -52,7 +60,7 @@ class AccountingController extends Controller
         foreach ([$now, $now->subMonth()] as $date) {
             if (! $months->contains(fn ($m) => $m['year'] === $date->year && $m['month'] === $date->month)) {
                 $months->push(['year' => $date->year, 'month' => $date->month,
-                    'label' => AccountingExport::MONTHS[$date->month].' '.$date->year, 'documents' => 0, 'unread' => 0]);
+                    'label' => AccountingExport::MONTHS[$date->month].' '.$date->year, 'documents' => 0, 'unread' => 0, 'to_confirm' => 0]);
             }
         }
 
@@ -67,7 +75,7 @@ class AccountingController extends Controller
         $this->assertPeriod($year, $month);
         $this->pack->syncReceipts($year, $month);
 
-        $docs = AccountingDocument::forPeriod($year, $month)
+        $docs = AccountingDocument::forPeriod($year, $month)->visible()
             ->with('commissionReceipt.user:id,name', 'document')
             ->orderByRaw('doc_date IS NULL, doc_date')->orderBy('id')
             ->get();
@@ -189,7 +197,7 @@ class AccountingController extends Controller
             'month' => ['required', 'integer', 'between:1,12'],
         ], ['ids.required' => 'Escolha os documentos a mudar de mês.']);
 
-        $moved = AccountingDocument::whereIn('id', $validated['ids'])->update([
+        $moved = AccountingDocument::whereIn('id', $validated['ids'])->visible()->update([
             'period_year' => $validated['year'],
             'period_month' => $validated['month'],
             'period_follows_date' => false,
@@ -250,10 +258,38 @@ class AccountingController extends Controller
         return back()->with('success', $docs->count() === 1 ? '1 documento voltou à fila de leitura.' : "{$docs->count()} documentos voltaram à fila de leitura.");
     }
 
+    /**
+     * LF-1657 — confirmar um documento captado da caixa de email: passa a
+     * contar no pacote (totais, verificações, exportação).
+     */
+    public function confirm(Request $request, AccountingDocument $document, AccountingEmailCapture $capture)
+    {
+        abort_unless($document->awaitsConfirmation(), 422, 'Este documento não está por confirmar.');
+        $capture->confirm($document, (int) $request->user()->id);
+
+        return back()->with('success', 'Documento confirmado: entra no pacote.');
+    }
+
+    /**
+     * LF-1657 — rejeitar um documento captado da caixa de email (por confirmar
+     * ou já confirmado): o ficheiro sai do servidor e o documento sai do
+     * pacote. Fica só uma marca sem dados, para a caixa não o voltar a propor.
+     */
+    public function reject(Request $request, AccountingDocument $document, AccountingEmailCapture $capture)
+    {
+        abort_unless($document->isFromEmail(), 422, 'Só os documentos da caixa de email se rejeitam.');
+        if (! $capture->reject($document, (int) $request->user()->id)) {
+            return back()->with('error', 'Não foi possível rejeitar o documento. Tente novamente.');
+        }
+
+        return back()->with('success', 'Documento rejeitado: saiu do pacote e o ficheiro foi apagado.');
+    }
+
     /** Apagar um documento carregado por engano (os recibos dos agentes excluem-se, não se apagam). */
     public function destroy(AccountingDocument $document)
     {
         abort_if($document->isReceipt(), 422, 'Os recibos dos agentes não se apagam daqui: exclua-o do pacote.');
+        abort_if($document->isFromEmail(), 422, 'Os documentos da caixa de email rejeitam-se: use «Rejeitar».');
 
         if (! $this->store->delete($document)) {
             return back()->with('error', 'Não foi possível apagar o documento. Tente novamente.');
@@ -338,6 +374,13 @@ class AccountingController extends Controller
             'low_confidence' => $d->isLowConfidence(),
             'follows_date' => $d->period_follows_date,
             'excluded' => $d->excluded_at !== null,
+            // LF-1657 — de onde veio, quando veio de uma caixa de email.
+            'email' => $d->isFromEmail() ? [
+                'status' => $d->email_status,
+                'from' => $d->email_from,
+                'subject' => $d->email_subject,
+                'received_at' => $d->email_received_at?->format('Y-m-d H:i'),
+            ] : null,
         ];
     }
 }
