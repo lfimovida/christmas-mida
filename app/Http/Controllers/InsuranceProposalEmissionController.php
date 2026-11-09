@@ -17,6 +17,7 @@ use App\Models\InsuranceRisk;
 use App\Models\Proposal;
 use App\Support\EmissionCitizenCard;
 use Illuminate\Http\Request;
+use Illuminate\Http\RedirectResponse;
 use Inertia\Inertia;
 use Inertia\Response;
 use Illuminate\Support\Facades\Route;
@@ -441,9 +442,17 @@ class InsuranceProposalEmissionController extends Controller
         return redirect()->intended(route('proposal.first-insured-person'));
     }
 
-    public function firstInsuredPerson(): Response
+    public function firstInsuredPerson(): Response|RedirectResponse
     {
         $proposal = session()->get('proposal');
+
+        // LF-1668: this page reads the answer to "o tomador é a 1.ª pessoa
+        // segura?". Re-submitting the insurance type clears every later step,
+        // so a browser back/forward (or a bookmark) can land here without it:
+        // send the user back to the question instead of failing.
+        if (! isset($proposal['steps']['proposal.policyholder-question']['is_first_insured'])) {
+            return redirect()->route('proposal.policyholder-question');
+        }
 
         $proposal['previous_route'] = $proposal['steps']['proposal.policyholder-question']['is_first_insured'] ? 'proposal.policyholder-question' : 'proposal.policyholder';
         $proposal['current_route'] = Route::currentRouteName();
