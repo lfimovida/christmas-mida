@@ -1,14 +1,103 @@
-// LF-100651 — a bolha da Mida nunca desenha um <img>.
+// LF-100651 — a bolha da Mida só desenha as capturas do Manual.
 //
 // A resposta da Mida leva texto de terceiros (um nome de lead do formulário
 // público, notas de processos) e texto do modelo. Um `![x](https://fora/…)`
 // nesse texto fazia o browser de quem lê pedir o URL sem clique nenhum. Fica o
-// texto alternativo, nenhuma imagem, nem a de um caminho do próprio site.
+// texto alternativo; só /storage/manual/… (ficheiros estáticos do próprio site,
+// lista fechada em midaImageSrc) continua a ser uma imagem.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { loadComponent, renderPage, plain } from './renderPage.mjs';
+import { midaImageSrc } from '../../resources/js/lib/midaLinks.js';
 
 const MidaMessage = await loadComponent('Components/Mida/MidaMessage.jsx');
+const ORIGIN = 'https://lf.example.pt';
+const HASH = 'aB3dE5gH7jK9mN1pQ3sT5vW7yZ9bC1dE3fG5hJ7k';
+
+test('midaImageSrc lets through only manual screenshots on this origin, rebuilt', () => {
+    const allowed = {
+        [`/storage/manual/12/${HASH}.png`]: `/storage/manual/12/${HASH}.png`,
+        [`/storage/manual/tmp/${HASH}.jpg`]: `/storage/manual/tmp/${HASH}.jpg`,
+        [`/storage/manual/7/${HASH}.jpeg`]: `/storage/manual/7/${HASH}.jpeg`,
+        [`/storage/manual/7/${HASH}.webp`]: `/storage/manual/7/${HASH}.webp`,
+        // A forma que o Manual grava (Storage::url com APP_URL), quando é a origem da página.
+        [`${ORIGIN}/storage/manual/12/${HASH}.png`]: `/storage/manual/12/${HASH}.png`,
+    };
+    for (const [src, expected] of Object.entries(allowed)) {
+        assert.equal(midaImageSrc(src, ORIGIN), expected, src);
+    }
+
+    const refused = [
+        // Outros sítios e esquemas.
+        `https://attacker.invalid/storage/manual/12/${HASH}.png`,
+        `//attacker.invalid/storage/manual/12/${HASH}.png`,
+        `http://lf.example.pt/storage/manual/12/${HASH}.png`,          // outro esquema = outra origem
+        `https://lf.example.pt.attacker.invalid/storage/manual/12/${HASH}.png`,
+        `https://lf.example.pt@attacker.invalid/storage/manual/12/${HASH}.png`,
+        `https://lf.example.pt:8443/storage/manual/12/${HASH}.png`,
+        `https://lf.example.pt//attacker.invalid/storage/manual/12/${HASH}.png`,
+        'javascript:alert(1)',
+        'data:image/png;base64,iVBORw0KGgo=',
+        `blob:${ORIGIN}/0f1e2d3c`,
+        'vbscript:msgbox(1)',
+        'file:///etc/passwd',
+        // Outros caminhos do próprio site (sessão, GET com efeitos, redirecionamentos).
+        '/images/logo.png',
+        '/storage/house-images/1/a.png',
+        '/fotografias-imovel/5',
+        '/mida/visual-assets/current',
+        '/logout',
+        // Codificação, barras, segmentos e normalização ambígua.
+        `/storage/manual/12/../../../logout`,
+        `/storage/manual/12/./${HASH}.png`,
+        `/storage/manual/%31%32/${HASH}.png`,
+        `/storage/manual/12/${HASH}%2Epng`,
+        `/storage%2Fmanual/12/${HASH}.png`,
+        `/storage/manual/12\\${HASH}.png`,
+        `\\\\attacker.invalid\\storage\\manual\\12\\${HASH}.png`,
+        `/storage/manual//12/${HASH}.png`,
+        `/storage/manual/12/${HASH}.png?x=1`,
+        `/storage/manual/12/${HASH}.png#x`,
+        `/storage/manual/12/${HASH}.png\n`,
+        `/storage/manual/12/${HASH}\t.png`,
+        ` /storage/manual/12/${HASH}.png`,
+        `/storage/manual/12/${HASH}.png\u0000`,
+        `/STORAGE/manual/12/${HASH}.png`,
+        // Tipos que não são raster.
+        `/storage/manual/12/${HASH}.svg`,
+        `/storage/manual/12/${HASH}.gif`,
+        `/storage/manual/12/${HASH}.png.html`,
+        '',
+        null,
+        undefined,
+        42,
+    ];
+    for (const src of refused) {
+        assert.equal(midaImageSrc(src, ORIGIN), null, JSON.stringify(src));
+    }
+    // Sem a origem da página (SSR), só a forma relativa passa.
+    assert.equal(midaImageSrc(`${ORIGIN}/storage/manual/12/${HASH}.png`, null), null);
+    // Uma «origem» malformada não abre a porta.
+    assert.equal(midaImageSrc(`https://a.pt/x/storage/manual/12/${HASH}.png`, 'https://a.pt/x'), null);
+});
+
+test('a manual screenshot in an answer stays an image; outside images become their alt text', () => {
+    const html = renderPage(MidaMessage, {
+        role: 'assistant',
+        content: [
+            `Veja o ecrã: ![Ecrã das comissões](/storage/manual/12/${HASH}.png)`,
+            '',
+            '![fora](https://attacker.invalid/p.png) ![js](<javascript:alert(1)>) ![dados](data:image/png;base64,AAAA)',
+        ].join('\n'),
+    });
+    assert.match(html, new RegExp(`<img[^>]*src="/storage/manual/12/${HASH}\\.png"`));
+    assert.match(html, /<img[^>]*alt="Ecrã das comissões"/);
+    assert.equal((html.match(/<img/g) || []).length, 1, 'só a captura do Manual é uma imagem');
+    assert.doesNotMatch(html, /attacker\.invalid|javascript:|data:image/);
+    assert.match(plain(html), /fora/);
+    assert.match(plain(html), /js/);
+    assert.match(plain(html), /dados/);
+});
 
 test('assistant markdown with external, data-carrying and same-origin images renders no <img>', () => {
     const html = renderPage(MidaMessage, {
