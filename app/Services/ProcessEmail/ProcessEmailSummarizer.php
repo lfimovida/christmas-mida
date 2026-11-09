@@ -59,6 +59,13 @@ class ProcessEmailSummarizer
         . 'Mantém datas e prazos tal como estão escritos.';
 
     public const WITHDRAWN = 'O titular retirou o consentimento RGPD: o resumo não foi guardado.';
+    public const NOT_GIVEN = 'O consentimento RGPD deste processo expirou ou não foi dado: o resumo não foi guardado.';
+
+    /** LF-100600: «retirou» só se assinou e saiu. */
+    public static function closedMessage(int $proposalId): string
+    {
+        return Proposal::rgpdClosedRefusalFor($proposalId) === Proposal::RGPD_CLOSED_REFUSAL_WITHDRAWN ? self::WITHDRAWN : self::NOT_GIVEN;
+    }
 
     public const UNSUPPORTED_CERTAINTY = 'O resumo da IA dava como confirmado algo que os emails não confirmam, por isso não foi guardado. Tenta de novo.';
 
@@ -153,7 +160,7 @@ class ProcessEmailSummarizer
                 ], [$prompt], fn () => self::guardRun($proposal->id, null, null, $by->id));
             } catch (EmailSummaryRunStopped $e) {
                 throw ValidationException::withMessages(['summary' => $e->reason === EmailSummaryRunStopped::CONSENT
-                    ? self::WITHDRAWN : 'Já não tens acesso aos emails deste processo: o resumo não foi feito.']);
+                    ? self::closedMessage((int) $proposal->id) : 'Já não tens acesso aos emails deste processo: o resumo não foi feito.']);
             }
             $read = $emails->count();
 
@@ -303,7 +310,7 @@ class ProcessEmailSummarizer
     {
         return DB::transaction(function () use ($proposal, $write) {
             if (Proposal::whereKey($proposal->id)->lockForUpdate()->value('stage') === 'Recusado RGPD') {
-                throw ValidationException::withMessages(['summary' => self::WITHDRAWN]);
+                throw ValidationException::withMessages(['summary' => self::closedMessage((int) $proposal->id)]);
             }
 
             return $write();
