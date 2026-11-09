@@ -4,9 +4,17 @@ import { chat as azureChat } from './azure.js';
 import { config } from './config.js';
 import { EVIDENCE_PROMPT, validateNotes, assembleMinutes } from './grounded-minutes.js';
 
+/**
+ * A relative time (seconds) we can show, or null for unknown: finite, not negative, and an exact
+ * whole number of seconds once rounded. Not a duration limit: beyond Number.MAX_SAFE_INTEGER the
+ * mm:ss arithmetic itself breaks (1e300 printed as 1.6e+298:00), and a negative value used to be
+ * clamped into a plausible-looking 00:00.
+ */
+const relTime = (v) => (typeof v === 'number' && v >= 0 && Number.isSafeInteger(Math.round(v)) ? v : null);
+
 const fmt = (sec) => {
-    if (sec == null || Number.isNaN(sec)) return '--:--';
-    const s = Math.max(0, Math.round(sec));
+    if (relTime(sec) == null) return '--:--';
+    const s = Math.round(sec);
     return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 };
 
@@ -16,8 +24,8 @@ function recallFinalLines(sid) {
     return data.filter((seg) => String(seg.participant?.name || '').trim().toLowerCase() !== config.botName.toLowerCase()).map((seg) => {
         const words = seg.words || [];
         return {
-            rel: words[0]?.start_timestamp?.relative ?? null,
-            end: words.at(-1)?.end_timestamp?.relative ?? null,
+            rel: relTime(words[0]?.start_timestamp?.relative),
+            end: relTime(words.at(-1)?.end_timestamp?.relative),
             speaker: seg.participant?.name || 'Participante',
             text: words.map((w) => w.text).join(' ').replace(/\s+([,.!?;:])/g, '$1').trim(),
         };
