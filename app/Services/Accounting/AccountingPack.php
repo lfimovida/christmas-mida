@@ -2,10 +2,10 @@
 
 namespace App\Services\Accounting;
 
-use App\Jobs\ReadAccountingDocument;
 use App\Models\AccountingDocument;
 use App\Models\CommissionReceipt;
 use App\Services\DocumentStorageService;
+use App\Services\ProcessEmail\AttachmentStore;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
 
@@ -15,12 +15,21 @@ use Illuminate\Support\Collection;
  */
 class AccountingPack
 {
+    public function __construct(private readonly AccountingDocumentStore $store) {}
+
     /**
      * Os recibos de comissão carregados neste mês civil (pela data do ficheiro
      * do recibo) que ainda não estão em pacote nenhum entram neste, como
      * referência. Um recibo já referenciado — mesmo excluído ou movido para
-     * outro mês — não volta a entrar. Um recibo que o agente SUBSTITUIU (outro
-     * Document) volta a ser lido, mantendo o que ela corrigiu.
+     * outro mês — não volta a entrar.
+     *
+     * Os recibos não vão à IA: os campos vêm da plataforma (fillReceipt). Um
+     * recibo que o agente SUBSTITUIU (outro Document) é preenchido outra vez,
+     * mantendo o que ela corrigiu; um que o agente RETIROU sai do pacote
+     * («recibo retirado»: excluído, fora dos totais e da exportação).
+     *
+     * Idempotente e seguro com dois pedidos ao mesmo tempo (createOrFirst na
+     * chave única commission_receipt_id). Corre ao abrir o mês e antes de exportar.
      *
      * @return int quantos recibos entraram
      */
@@ -36,45 +45,106 @@ class AccountingPack
             ->with('document')
             ->get();
 
+        $added = 0;
         foreach ($receipts as $receipt) {
-            $doc = AccountingDocument::create([
+            $doc = AccountingDocument::createOrFirst(['commission_receipt_id' => $receipt->id], [
                 'period_year' => $year,
                 'period_month' => $month,
                 'period_follows_date' => false,
                 'source' => AccountingDocument::SOURCE_COMMISSION_RECEIPT,
-                'commission_receipt_id' => $receipt->id,
                 'document_id' => $receipt->document_id,
                 'original_name' => mb_substr((string) ($receipt->file_name ?: $receipt->document?->name ?: 'recibo'), 0, 200),
                 'mime' => DocumentStorageService::mimeFor($receipt->document),
                 'size' => (int) ($receipt->document?->size ?? 0),
-                // Um recibo é a fatura-recibo do agente à L&F: uma despesa.
-                'direction' => 'despesa',
             ]);
-            ReadAccountingDocument::enqueue($doc);
+            if ($doc->wasRecentlyCreated) {
+                $this->fillReceipt($doc);
+                $added++;
+            }
         }
 
-        // Recibos substituídos pelo agente depois de entrarem no pacote.
-        $replaced = AccountingDocument::forPeriod($year, $month)
+        $refs = AccountingDocument::forPeriod($year, $month)
             ->where('source', AccountingDocument::SOURCE_COMMISSION_RECEIPT)
-            ->join('commission_receipts', 'commission_receipts.id', '=', 'accounting_documents.commission_receipt_id')
-            ->whereColumn('commission_receipts.document_id', '!=', 'accounting_documents.document_id')
-            ->whereNotNull('commission_receipts.document_id')
-            ->select('accounting_documents.*', 'commission_receipts.document_id as current_document_id')
+            ->with('commissionReceipt.document')
             ->get();
-        foreach ($replaced as $doc) {
-            $current = (int) $doc->current_document_id;
-            $doc = AccountingDocument::find($doc->id);
-            $doc->update([
-                'document_id' => $current,
-                'sha256' => null,
-                'pages' => null,
-                'read_status' => AccountingDocument::READ_PENDING,
-                'read_error' => null,
-            ]);
-            ReadAccountingDocument::enqueue($doc);
+        foreach ($refs as $doc) {
+            $receipt = $doc->commissionReceipt;
+            if ($receipt === null || $receipt->document_id === null || $receipt->document === null) {
+                // Retirado pelo agente: fora do pacote (os totais e o Excel já
+                // não o contam; o ZIP não tinha o ficheiro).
+                if ($doc->read_error !== 'receipt_withdrawn') {
+                    $doc->update(['excluded_at' => $doc->excluded_at ?? now(), 'read_error' => 'receipt_withdrawn']);
+                }
+
+                continue;
+            }
+            if ((int) $receipt->document_id !== (int) $doc->document_id) {
+                $doc->update(['document_id' => $receipt->document_id, 'sha256' => null, 'pages' => null]);
+                $this->fillReceipt($doc->fresh());
+            }
         }
 
-        return $receipts->count();
+        return $added;
+    }
+
+    /**
+     * Os campos de um recibo de agente, da plataforma e não da IA: o agente
+     * (nome, NIF de contribuinte), o líquido da comissão, a data do ficheiro do
+     * recibo. O que ela corrigiu fica. Também o sha256/tamanho/tipo dos bytes,
+     * para os duplicados (o mesmo recibo carregado também por ela).
+     */
+    public function fillReceipt(AccountingDocument $doc): void
+    {
+        $doc->loadMissing('commissionReceipt.commission.user', 'commissionReceipt.document');
+        $receipt = $doc->commissionReceipt;
+        $document = $receipt?->document;
+        $bytes = null;
+        if ($document !== null) {
+            try {
+                $bytes = DocumentStorageService::getDecryptedContents($document);
+            } catch (\Throwable) {
+                $bytes = null;
+            }
+        }
+        if ($bytes === null) {
+            $doc->update(['read_status' => AccountingDocument::READ_FAILED, 'read_error' => 'missing_file']);
+
+            return;
+        }
+
+        $agent = $receipt->commission?->user ?? $receipt->user;
+        $fields = [
+            'doc_type' => 'fatura-recibo',
+            'direction' => 'despesa',
+            'entity_name' => AccountingDocumentReader::text($agent?->name, 160),
+            'entity_nif' => AccountingDocumentReader::nif((string) ($agent?->taxpayer_number ?? '')),
+            'doc_number' => null,
+            'doc_date' => $document->created_at?->format('Y-m-d'),
+            'total' => $receipt->commission?->net_amount !== null ? number_format((float) $receipt->commission->net_amount, 2, '.', '') : null,
+            'vat' => null,
+        ];
+        $update = [];
+        foreach ($fields as $field => $value) {
+            if (! $doc->isReviewed($field)) {
+                $update[$field] = $value;
+            }
+        }
+        [$mime] = $bytes === '' ? [null] : AttachmentStore::inspect($bytes, null);
+
+        $doc->update($update + [
+            'size' => strlen($bytes),
+            'sha256' => $bytes === '' ? null : hash('sha256', $bytes),
+            'mime' => $mime ?? $doc->mime,
+            'text_source' => 'platform',
+            'confidence' => null,
+            'read_status' => $bytes === '' ? AccountingDocument::READ_FAILED : AccountingDocument::READ_DONE,
+            'read_error' => $bytes === '' ? 'empty' : null,
+            'read_at' => now(),
+            'queued_at' => null,
+            'read_not_before' => null,
+            // Um recibo devolvido pelo agente (retirado e carregado de novo) volta ao pacote.
+            ...($doc->read_error === 'receipt_withdrawn' && $doc->excluded_by === null ? ['excluded_at' => null] : []),
+        ]);
     }
 
     /**
@@ -119,6 +189,16 @@ class AccountingPack
                 'kind' => 'empty',
                 'message' => 'Ficheiros vazios ou sem páginas: '.$this->names($empty).'.',
                 'document_ids' => $empty->pluck('id')->values()->all(),
+            ];
+        }
+
+        // 3b. Ficheiros que já não estão no servidor: o ZIP sai sem eles.
+        $missing = $included->filter(fn ($d) => ! $this->store->exists($d));
+        if ($missing->isNotEmpty()) {
+            $checks[] = [
+                'kind' => 'missing_file',
+                'message' => 'Ficheiros que já não estão no servidor (o ZIP sai sem eles): '.$this->names($missing).'.',
+                'document_ids' => $missing->pluck('id')->values()->all(),
             ];
         }
 

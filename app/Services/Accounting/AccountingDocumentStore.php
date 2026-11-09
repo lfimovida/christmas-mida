@@ -121,6 +121,22 @@ class AccountingDocumentStore
         return Crypt::decrypt($disk->get($path));
     }
 
+    /** O ficheiro do documento existe no servidor? (sem o decifrar) */
+    public function exists(AccountingDocument $doc): bool
+    {
+        if ($doc->isReceipt()) {
+            $document = $doc->loadMissing('document')->document;
+
+            return $document !== null && DocumentStorageService::diskFor($document->path) !== null;
+        }
+        if ((int) $doc->size === 0) {
+            return true;
+        }
+        $path = $this->safePath($doc);
+
+        return $path !== null && Storage::disk(DocumentStorageService::DISK)->exists($path);
+    }
+
     /**
      * Apaga um documento CARREGADO (o recibo de um agente nunca se apaga daqui:
      * exclui-se). O disco tem `throw => false`: o resultado é verificado e a

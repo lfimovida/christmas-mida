@@ -142,6 +142,12 @@ class AccountingExport
                 }
                 $zip->addFromString('documentos/'.self::fileName($doc, $used), $bytes);
             }
+            // Um ficheiro em falta nunca desaparece em silêncio: a lista vai no
+            // ZIP (e o ecrã do mês já a mostra nas verificações).
+            if ($missing !== []) {
+                $zip->addFromString('FICHEIROS EM FALTA.txt', "Documentos do pacote cujo ficheiro já não está no servidor:\r\n- "
+                    .implode("\r\n- ", $missing)."\r\n");
+            }
             if (! $zip->close()) {
                 throw new RuntimeException('Não foi possível gravar o ZIP.');
             }

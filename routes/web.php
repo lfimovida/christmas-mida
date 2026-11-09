@@ -1395,6 +1395,7 @@ Route::middleware('auth')->group(function () {
         Route::post('/documentos/{document}/ler', [\App\Http\Controllers\AccountingController::class, 'retry'])->whereNumber('document')->name('retry');
         Route::get('/documentos/{document}/ficheiro', [\App\Http\Controllers\AccountingController::class, 'file'])->whereNumber('document')->name('file');
         Route::get('/{year}/{month}', [\App\Http\Controllers\AccountingController::class, 'show'])->whereNumber(['year', 'month'])->name('month');
+        Route::post('/{year}/{month}/ler-por-ler', [\App\Http\Controllers\AccountingController::class, 'retryFailed'])->whereNumber(['year', 'month'])->name('retry-failed');
         Route::get('/{year}/{month}/zip', [\App\Http\Controllers\AccountingController::class, 'exportZip'])->whereNumber(['year', 'month'])->name('export.zip');
         Route::get('/{year}/{month}/excel', [\App\Http\Controllers\AccountingController::class, 'exportSpreadsheet'])->whereNumber(['year', 'month'])->name('export.xlsx');
     });

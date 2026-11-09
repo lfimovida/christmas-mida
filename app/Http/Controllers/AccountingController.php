@@ -47,7 +47,8 @@ class AccountingController extends Controller
             ]);
 
         // O mês corrente e o anterior aparecem sempre (é lá que entram os recibos).
-        $now = CarbonImmutable::now();
+        // startOfMonth antes de subMonth: a 31/03, now()->subMonth() dava 03/03.
+        $now = CarbonImmutable::now()->startOfMonth();
         foreach ([$now, $now->subMonth()] as $date) {
             if (! $months->contains(fn ($m) => $m['year'] === $date->year && $m['month'] === $date->month)) {
                 $months->push(['year' => $date->year, 'month' => $date->month,
@@ -67,7 +68,7 @@ class AccountingController extends Controller
         $this->pack->syncReceipts($year, $month);
 
         $docs = AccountingDocument::forPeriod($year, $month)
-            ->with('commissionReceipt.user:id,name')
+            ->with('commissionReceipt.user:id,name', 'document')
             ->orderByRaw('doc_date IS NULL, doc_date')->orderBy('id')
             ->get();
 
@@ -88,6 +89,7 @@ class AccountingController extends Controller
             'directions' => AccountingDocument::DIRECTIONS,
             'maxFiles' => self::MAX_FILES,
             'aiConfigured' => AccountingDocumentReader::configured(),
+            'aiPaused' => AccountingExtraction::paused(),
         ]);
     }
 
@@ -123,10 +125,8 @@ class AccountingController extends Controller
 
                 continue;
             }
+            // Nasce «na fila» (pending): o accounting:dispatch-reads lê-o na sua vez.
             $stored++;
-            if ($doc->read_status === AccountingDocument::READ_PENDING) {
-                ReadAccountingDocument::enqueue($doc);
-            }
         }
 
         $back = $chosen ? redirect()->route('accounting.month', [$year, $month]) : redirect()->route('accounting.index');
@@ -209,17 +209,44 @@ class AccountingController extends Controller
 
     public function include(AccountingDocument $document)
     {
+        abort_if($document->read_error === 'receipt_withdrawn', 422, 'O agente retirou este recibo da plataforma: não há ficheiro para incluir.');
         $document->update(['excluded_at' => null, 'excluded_by' => null]);
 
         return back()->with('success', 'Documento incluído no pacote.');
     }
 
-    /** «Ler outra vez». O que ela corrigiu fica como está. */
+    /**
+     * «Ler outra vez». O que ela corrigiu fica como está. Um recibo de agente
+     * não vai à IA: é preenchido outra vez a partir da plataforma.
+     */
     public function retry(AccountingDocument $document)
     {
+        if ($document->isReceipt()) {
+            abort_if($document->read_error === 'receipt_withdrawn', 422, 'O agente retirou este recibo da plataforma.');
+            $this->pack->fillReceipt($document);
+
+            return back()->with('success', 'Recibo preenchido outra vez a partir da plataforma.');
+        }
         ReadAccountingDocument::enqueue($document);
 
         return back()->with('success', 'O documento voltou à fila de leitura.');
+    }
+
+    /** «Ler outra vez» todos os «por ler» do mês (menos os vazios e sem ficheiro, que não mudam). */
+    public function retryFailed(int $year, int $month)
+    {
+        $this->assertPeriod($year, $month);
+        // Os mesmos que a página mostra com o botão: «por ler» que podem mudar, ou parados.
+        $docs = AccountingDocument::forPeriod($year, $month)->included()
+            ->where('read_status', '<>', AccountingDocument::READ_DONE)
+            ->get()
+            ->filter(fn ($d) => ($d->read_status === AccountingDocument::READ_FAILED && ! $d->isNotRetryable()) || $d->isStale())
+            ->values();
+        foreach ($docs as $doc) {
+            $doc->isReceipt() ? $this->pack->fillReceipt($doc) : ReadAccountingDocument::enqueue($doc);
+        }
+
+        return back()->with('success', $docs->count() === 1 ? '1 documento voltou à fila de leitura.' : "{$docs->count()} documentos voltaram à fila de leitura.");
     }
 
     /** Apagar um documento carregado por engano (os recibos dos agentes excluem-se, não se apagam). */
@@ -255,6 +282,7 @@ class AccountingController extends Controller
     public function exportZip(AccountingExport $export, int $year, int $month)
     {
         $this->assertPeriod($year, $month);
+        $this->pack->syncReceipts($year, $month);
         $path = $export->zip($year, $month);
 
         return response()->download($path, AccountingExport::baseName($year, $month).'.zip', ['Content-Type' => 'application/zip'])
@@ -264,6 +292,7 @@ class AccountingController extends Controller
     public function exportSpreadsheet(AccountingExport $export, int $year, int $month)
     {
         $this->assertPeriod($year, $month);
+        $this->pack->syncReceipts($year, $month);
         $path = $export->spreadsheet($year, $month);
 
         return response()->download($path, AccountingExport::baseName($year, $month).'.xlsx', [
@@ -287,6 +316,9 @@ class AccountingController extends Controller
             'size' => (int) $d->size,
             'pages' => $d->pages,
             'read_status' => $d->read_status,
+            'stale' => $d->isStale(),
+            'not_retryable' => $d->isNotRetryable(),
+            'withdrawn' => $d->read_error === 'receipt_withdrawn',
             'read_error' => $d->read_error ? (AccountingDocument::READ_ERRORS[$d->read_error] ?? null) : null,
             'text_source' => $d->text_source,
             'doc_type' => $d->doc_type,
