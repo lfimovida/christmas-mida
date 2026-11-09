@@ -79,6 +79,12 @@ describe('LF-100690: requests without a ticket cannot take the stream service do
         assert.match(answer, /^HTTP\/1\.1 400 /);
     });
 
+    test('a plain HTTP request whose target is not a valid URL is refused with 400', async () => {
+        const answer = await raw('GET http://[ HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n');
+        await assertStillServing();
+        assert.match(answer, /^HTTP\/1\.1 400 /);
+    });
+
     test('a first frame above the size limit, before any ticket, only closes that connection', async () => {
         // a masked text frame announcing 100000 bytes (maxPayload is 4096)
         const big = Buffer.from([0x81, 0xff, 0, 0, 0, 0, 0, 1, 0x86, 0xa0, 1, 2, 3, 4]);

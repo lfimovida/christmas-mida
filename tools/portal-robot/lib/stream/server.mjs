@@ -137,8 +137,9 @@ export async function startStreamServer(o) {
     }
 
     const server = http.createServer(async (req, res) => {
-        const url = new URL(req.url, 'http://localhost');
         try {
+            // LF-100690: inside the try, so a malformed request target is a 400, not a crash
+            const url = new URL(req.url, 'http://localhost');
             if (req.method === 'GET' && url.pathname === '/healthz') return json(res, 200, { ok: true, sessions: sessions.size });
             const signed = (body) => verifyRequest(o.secret, req.headers[SIGNATURE_HEADER], req.method, url.pathname, body);
             if (req.method === 'POST' && url.pathname === '/sessions') {
