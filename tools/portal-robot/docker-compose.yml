@@ -1,5 +1,11 @@
 # LF-100608 — the portal stream service of LF-1560 as a Coolify resource.
 #
+# Since LF-100689 the DEV pipeline adds these services to the app's own Coolify
+# stack (deploy/coolify-compose.py --portal-robot): images from the registry at
+# the app's tag, the app's PORTAL_ROBOT_STREAM_SECRET / APP_URL, no LF_APP_NETWORK.
+# This file stays the single source of the services; the notes below describe
+# the standalone resource it was first installed as.
+#
 # SCOPE: DEV ONLY (lf.outsmartis.dev, next to the Coolify app `lf-seguros-dev`).
 # Production (lfimovida.pt) is a separate step, taken only after LF-1560 has
 # passed `verify` on DEV and the legal sign-off (LF-1372); nothing here is set

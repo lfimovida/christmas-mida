@@ -6,20 +6,134 @@ Coolify the pipeline has already built it: every service with `build:` becomes
 `image: <registry>:${IMAGE_TAG}`. Everything else (env, volumes, healthchecks)
 stays as is, so there is one source of truth.
 
-Usage: coolify-compose.py <image-without-tag> [docker-compose.yml]  -> stdout
+With --portal-robot (DEV, LF-100689) the portal robot's services
+(tools/portal-robot/docker-compose.yml) join the same stack, on the images the
+pipeline built for the same commit. See portal_robot_services() for what
+changes from that file. The app's docker-compose.yml is never changed here:
+production builds from source with its own compose (LF-100610).
+
+Usage:
+  coolify-compose.py <image-without-tag> [docker-compose.yml]
+      [--portal-robot <robot compose> --robot-image <image-without-tag>
+       --session-image <image-without-tag> --robot-host <host>
+       --stack-network <coolify service uuid>]                    -> stdout
 """
+import argparse
 import sys
 
 import yaml
 
-image = sys.argv[1]
-source = sys.argv[2] if len(sys.argv) > 2 else "docker-compose.yml"
+TAG = "${IMAGE_TAG}"
+ROBOT_SERVICES = ("portal-stream", "portal-egress", "portal-session-image")
 
-with open(source, encoding="utf-8") as f:
-    compose = yaml.safe_load(f)
 
-for service in compose["services"].values():
-    if service.pop("build", None) is not None:
-        service["image"] = image + ":${IMAGE_TAG}"
+def app_services(compose, image):
+    for service in compose["services"].values():
+        if service.pop("build", None) is not None:
+            service["image"] = image + ":" + TAG
+    return compose
 
-yaml.safe_dump(compose, sys.stdout, sort_keys=False, allow_unicode=True, width=200)
+
+def portal_robot_services(robot, robot_image, session_image, host, stack_network):
+    """The robot's compose, adapted to run inside the app's Coolify stack.
+
+    - images come from the registry at the app's tag (no `build:`, no
+      `pull_policy: never`), so app and robot are always on the same commit;
+    - `portal-session-image` only pulls the session browser image and exits:
+      `portal-stream` starts sessions with `docker run` from its own CLI, which
+      has no registry credentials, so the image must already be on the host
+      (and a container that uses it keeps an image clean-up from removing it);
+    - the external `lfapp` network goes away: the stack network Coolify adds
+      already joins portal-stream to the app (http://portal-stream:8790);
+    - the robot reads the app's own variables (PORTAL_ROBOT_STREAM_SECRET,
+      APP_URL), so nothing new has to be set in Coolify;
+    - the public route is /ws (the client's screen) and /healthz (only the
+      open-session count, read by the deploy before a restart). POST /sessions
+      stays internal.
+    """
+    services = robot["services"]
+    missing = [name for name in ROBOT_SERVICES if name not in services]
+    if missing:
+        raise SystemExit("portal robot compose is missing: " + ", ".join(missing))
+    robot_ref = robot_image + ":" + TAG
+    session_ref = session_image + ":" + TAG
+
+    stream = services["portal-stream"]
+    stream.pop("build", None)
+    stream["image"] = robot_ref
+    stream["environment"].update({
+        "PORTAL_STREAM_SECRET": "${PORTAL_ROBOT_STREAM_SECRET}",
+        "PORTAL_STREAM_CALLBACK_URL": "${APP_URL}",
+        "PORTAL_STREAM_ALLOWED_ORIGIN": "${APP_URL}",
+        "PORTAL_STREAM_IMAGE": session_ref,
+    })
+    stream["networks"] = [n for n in stream.get("networks", []) if n != "lfapp"]
+    router = "lf-portal-stream-" + stack_network
+    rule = "Host(`" + host + "`) && (Path(`/ws`) || Path(`/healthz`))"
+    stream["labels"] = {
+        "traefik.enable": "true",
+        "traefik.docker.network": stack_network,
+        f"traefik.http.routers.{router}-http.entrypoints": "http",
+        f"traefik.http.routers.{router}-http.rule": rule,
+        f"traefik.http.routers.{router}-http.middlewares": "redirect-to-https",
+        f"traefik.http.routers.{router}-https.entrypoints": "https",
+        f"traefik.http.routers.{router}-https.rule": rule,
+        f"traefik.http.routers.{router}-https.tls": "true",
+        f"traefik.http.routers.{router}-https.tls.certresolver": "letsencrypt",
+        f"traefik.http.routers.{router}-https.service": router,
+        f"traefik.http.routers.{router}-http.service": router,
+        f"traefik.http.services.{router}.loadbalancer.server.port": "8790",
+    }
+
+    egress = services["portal-egress"]
+    egress["image"] = robot_ref
+    egress.pop("pull_policy", None)
+
+    pull = services["portal-session-image"]
+    pull.pop("build", None)
+    pull["image"] = session_ref
+    # Coolify joins every service to the stack network, which `network_mode`
+    # cannot be combined with; the internal session network has no way out.
+    pull.pop("network_mode", None)
+    pull["networks"] = ["sessions"]
+
+    networks = {k: v for k, v in robot.get("networks", {}).items() if k != "lfapp"}
+    return {name: services[name] for name in ROBOT_SERVICES}, networks
+
+
+def main(argv):
+    p = argparse.ArgumentParser()
+    p.add_argument("image")
+    p.add_argument("source", nargs="?", default="docker-compose.yml")
+    p.add_argument("--portal-robot")
+    p.add_argument("--robot-image")
+    p.add_argument("--session-image")
+    p.add_argument("--robot-host")
+    p.add_argument("--stack-network")
+    a = p.parse_args(argv)
+
+    with open(a.source, encoding="utf-8") as f:
+        compose = app_services(yaml.safe_load(f), a.image)
+
+    if a.portal_robot:
+        needed = {"--robot-image": a.robot_image, "--session-image": a.session_image,
+                  "--robot-host": a.robot_host, "--stack-network": a.stack_network}
+        empty = [k for k, v in needed.items() if not v]
+        if empty:
+            raise SystemExit("--portal-robot needs " + ", ".join(empty))
+        with open(a.portal_robot, encoding="utf-8") as f:
+            robot = yaml.safe_load(f)
+        services, networks = portal_robot_services(
+            robot, a.robot_image, a.session_image, a.robot_host, a.stack_network)
+        clash = sorted(set(services) & set(compose["services"]))
+        if clash:
+            raise SystemExit("service names used twice: " + ", ".join(clash))
+        compose["services"].update(services)
+        if networks:
+            compose.setdefault("networks", {}).update(networks)
+
+    yaml.safe_dump(compose, sys.stdout, sort_keys=False, allow_unicode=True, width=200)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

@@ -28,6 +28,12 @@ parameters:
   - name: viaTailnet
     type: boolean
     default: true
+  # LF-100689 (DEV): the public host of the portal robot. Set → the robot's
+  # services join the stack (images built by build-steps with portalRobot), and
+  # the deploy waits for 0 open portal sessions before the restart.
+  - name: portalRobotHost
+    type: string
+    default: ''
 
 steps:
   - script: |
@@ -144,7 +150,20 @@ steps:
         echo "##[error]$URL/iniciar-sessao is not answering 200 after the wait. Rollback commit: $ROLLBACK"; exit 1
       fi
 
-      python3 deploy/coolify-compose.py "$(GITEA_REGISTRY)/outsmartis/$(imageRepo)" > /tmp/compose.yml
+      ROBOT_HOST="${{ parameters.portalRobotHost }}"
+      ROBOT_ARGS=()
+      if [[ -n "$ROBOT_HOST" ]]; then
+        ROBOT_ARGS=(--portal-robot tools/portal-robot/docker-compose.yml
+          --robot-image "$(GITEA_REGISTRY)/outsmartis/lf-portal-robot"
+          --session-image "$(GITEA_REGISTRY)/outsmartis/lf-portal-session"
+          --robot-host "$ROBOT_HOST" --stack-network "$SVC")
+      fi
+      python3 deploy/coolify-compose.py "$(GITEA_REGISTRY)/outsmartis/$(imageRepo)" docker-compose.yml ${ROBOT_ARGS[@]+"${ROBOT_ARGS[@]}"} > /tmp/compose.yml
+      # The restart below restarts the whole stack, robot included: let a
+      # client's live portal login end first (at most 10 min, then deploy anyway).
+      if [[ -n "$ROBOT_HOST" ]]; then
+        bash deploy/wait-portal-idle.sh "https://$ROBOT_HOST/healthz" 600 20
+      fi
       printf '{"docker_compose_raw":"%s"}' "$(base64 -w0 /tmp/compose.yml)" > /tmp/compose.json
 
       # Always show the status code: `curl -sf` hid a 401 behind "exit 22".
