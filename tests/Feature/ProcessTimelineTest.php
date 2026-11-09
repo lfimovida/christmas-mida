@@ -100,7 +100,7 @@ class ProcessTimelineTest extends TestCase
         $rows = $this->populate($proposal, $gc);
         // LF-1469: + os emails que uma pessoa enviou ao cliente e as respostas
         // pelo link (o acesso do detalhe, como em «Automáticos» antes).
-        $all = ['note', 'whatsapp', 'email', 'client_email', 'client_reply', 'platform'];
+        $all = ['note', 'whatsapp', 'email', 'client_email', 'client_reply', 'platform', 'portal_robot'];
 
         $consultant = $this->staff('Consultant', 'co@lfimovida.pt');
         $proposal->forceFill(['creator_id' => $consultant->id])->save();
@@ -109,14 +109,14 @@ class ProcessTimelineTest extends TestCase
             // papel => fontes que vê
             'CEO'           => $all,
             'CreditManager' => $all,
-            'Consultant'    => ['note', 'whatsapp', 'client_email', 'client_reply', 'platform'], // criador do processo; sem a caixa (ProcessEmailAccess)
+            'Consultant'    => ['note', 'whatsapp', 'client_email', 'client_reply', 'platform', 'portal_robot'], // criador do processo; sem a caixa (ProcessEmailAccess)
         ];
         // Os filtros do ecrã (decisão 3): «Emails» para os três cargos, com as
         // fontes que cada um vê — o consultor sem os fios da caixa.
         $chips = [
-            'CEO'           => ['note' => ['note'], 'whatsapp' => ['whatsapp'], 'email' => ['email', 'client_email', 'client_reply'], 'platform' => ['platform']],
-            'CreditManager' => ['note' => ['note'], 'whatsapp' => ['whatsapp'], 'email' => ['email', 'client_email', 'client_reply'], 'platform' => ['platform']],
-            'Consultant'    => ['note' => ['note'], 'whatsapp' => ['whatsapp'], 'email' => ['client_email', 'client_reply'], 'platform' => ['platform']],
+            'CEO'           => ['note' => ['note'], 'whatsapp' => ['whatsapp'], 'email' => ['email', 'client_email', 'client_reply'], 'platform' => ['platform', 'portal_robot']],
+            'CreditManager' => ['note' => ['note'], 'whatsapp' => ['whatsapp'], 'email' => ['email', 'client_email', 'client_reply'], 'platform' => ['platform', 'portal_robot']],
+            'Consultant'    => ['note' => ['note'], 'whatsapp' => ['whatsapp'], 'email' => ['client_email', 'client_reply'], 'platform' => ['platform', 'portal_robot']],
         ];
         $populated = ['note', 'whatsapp', 'email', 'platform'];
 
@@ -484,6 +484,39 @@ class ProcessTimelineTest extends TestCase
         $this->assertSame([$k('whatsapp', $rows['waIn'])], $q(['q' => 'IRS']));
     }
 
+    /**
+     * LF-1628 — the portal robot's entry/exit rows (process history, no user,
+     * «Robô dos portais: » prefix) show under «Automáticos» as internal rows;
+     * other platform history rows and people's status notes do not.
+     */
+    public function test_the_portal_robot_entry_and_exit_show_under_automaticos(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '7001');
+        $statusId = $proposal->proposal_status_id ?? \App\Models\ProposalStatus::query()->value('id');
+        $proposal->forceFill(['proposal_status_id' => $statusId])->save();
+        $row = fn (?int $user, string $text, string $at) => tap(\App\Models\ProposalStatusHistory::create(['proposal_id' => $proposal->id, 'proposal_status_id' => $statusId, 'user_id' => $user, 'description' => $text]),
+            fn ($h) => $h->forceFill(['created_at' => $at])->saveQuietly());
+        $entry = $row(null, 'Robô dos portais: entrou no Portal das Finanças (titular Ana) às 20-09-2026 10:00:07.', '2026-09-20 10:00:07');
+        $exit = $row(null, 'Robô dos portais: saiu do Portal das Finanças às 20-09-2026 10:01:43 — sessão no portal terminada: sim; documentos obtidos: 2 de 2.', '2026-09-20 10:01:43');
+        $row(null, 'Documentação enviada automaticamente ao banco.', '2026-09-20 10:02:00');
+        $row($gc->id, 'Robô dos portais: escrito por uma pessoa', '2026-09-20 10:03:00');
+        $ceo = $this->staff('CEO', 'ceo@lfimovida.pt');
+        $q = fn (array $query) => $this->tl($ceo, $proposal, $query + ['limit' => 50])->assertOk();
+
+        $r = $q(['sources' => ['platform', 'portal_robot']]);
+        $this->assertSame(["portal_robot:{$exit->id}", "portal_robot:{$entry->id}"], $this->keys($r));
+        $item = $r->json('items.0');
+        $this->assertSame('Robô dos portais', $item['title']);
+        $this->assertSame('internal', $item['direction']);
+        $this->assertSame('Saiu do Portal das Finanças às 20-09-2026 10:01:43 — sessão no portal terminada: sim; documentos obtidos: 2 de 2.', $item['body']);
+        $this->assertSame(['name' => 'Plataforma', 'role' => 'Automático', 'kind' => 'system'], $item['author']);
+        $this->assertSame(2, $r->json('counts.portal_robot'));
+        $this->assertSame([], $this->keys($q(['sources' => ['portal_robot'], 'direction' => 'out'])));
+        $this->assertSame([], $this->keys($q(['sources' => ['portal_robot'], 'person' => $gc->id])));
+        $this->assertSame(["portal_robot:{$entry->id}"], $this->keys($q(['sources' => ['portal_robot'], 'q' => 'titular Ana'])));
+    }
+
     public function test_counts_ignore_the_chosen_source_but_respect_the_other_filters(): void
     {
         $gc = $this->staff('CreditTeamManager', 'gc@lfimovida.pt');
@@ -492,7 +525,7 @@ class ProcessTimelineTest extends TestCase
 
         $r = $this->tl($gc, $proposal, ['sources' => ['note'], 'direction' => 'in'])->assertOk();
         $this->assertSame([], $r->json('items'));
-        $this->assertSame(['note' => 0, 'whatsapp' => 1, 'email' => 1, 'client_email' => 0, 'client_reply' => 0, 'platform' => 0], $r->json('counts'));
+        $this->assertSame(['note' => 0, 'whatsapp' => 1, 'email' => 1, 'client_email' => 0, 'client_reply' => 0, 'platform' => 0, 'portal_robot' => 0], $r->json('counts'));
     }
 
     public function test_empty_process_gives_empty_page_but_still_describes_its_sources(): void
@@ -503,7 +536,7 @@ class ProcessTimelineTest extends TestCase
         $r = $this->tl($gc, $proposal)->assertOk();
         $this->assertSame([], $r->json('items'));
         $this->assertNull($r->json('next_cursor'));
-        $this->assertSame(['note' => 0, 'whatsapp' => 0, 'email' => 0, 'client_email' => 0, 'client_reply' => 0, 'platform' => 0], $r->json('counts'));
+        $this->assertSame(['note' => 0, 'whatsapp' => 0, 'email' => 0, 'client_email' => 0, 'client_reply' => 0, 'platform' => 0, 'portal_robot' => 0], $r->json('counts'));
         $this->assertSame([], $r->json('candidates'));
         $this->assertSame([], $r->json('people'));
     }

@@ -263,7 +263,7 @@ export const defaultInstance = () => String(process.env.PORTAL_STREAM_INSTANCE |
  * @param {{docker?: string, instance?: string, maxSeconds?: number, now?: number, run?: Function}} o
  * @returns {Promise<number>} how many were removed
  */
-export async function reapOrphanContainers({ docker = 'docker', instance = defaultInstance(), maxSeconds = 1500, now = Date.now(), run = execFileP } = {}) {
+export async function reapOrphanContainers({ docker = 'docker', instance = defaultInstance(), maxSeconds = 1200, now = Date.now(), run = execFileP } = {}) {
     const { stdout } = await run(docker, ['ps', '-a', '--filter', `label=${SESSION_LABEL}`, '--format', `{{.ID}}\t{{.Label "${INSTANCE_LABEL}"}}\t{{.CreatedAt}}`], { timeout: 30_000 });
     const stale = [];
     for (const line of String(stdout).split('\n')) {
@@ -327,7 +327,7 @@ async function containerIp(docker, name, network) {
  * `internal: true` with the egress proxy as its only other member.
  */
 export class DockerLauncher {
-    constructor({ image, network, proxyUrl, memory = '768m', cpus = '1', docker = 'docker', maxSeconds = 1500, instance = defaultInstance() }) {
+    constructor({ image, network, proxyUrl, memory = '768m', cpus = '1', docker = 'docker', maxSeconds = 1200, instance = defaultInstance() }) {
         if (!image || !network || !proxyUrl) throw new Error('DockerLauncher needs image, network and proxyUrl');
         Object.assign(this, { image, network, proxyUrl, memory, cpus, docker, maxSeconds, instance });
     }

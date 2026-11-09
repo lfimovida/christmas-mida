@@ -82,6 +82,12 @@ class RedactClientData implements ProcessorInterface
     // Context values
     // ------------------------------------------------------------------
 
+    /** LF-100645 — extra/contexts de um evento Sentry: a mesma redação do contexto dos logs. */
+    public function redactContext(array $values): array
+    {
+        return $this->redactArray($values, 0);
+    }
+
     private function redactArray(array $values, int $depth): array
     {
         foreach ($values as $key => $value) {

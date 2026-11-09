@@ -98,6 +98,8 @@ const HELPERS = new Set([
     // LF-1560 — as páginas do portal do cliente montadas pelo portalAutoFetchRetry
     // e pelo portalDocumentsNotificationClick; material do teste, não testes.
     'fixtures/portalAutoFetchRetryPage.jsx',
+    // LF-1629 — a mesma página, com um serviço de sessões a fingir (portalAutoFetchBackground)
+    'fixtures/portalAutoFetchBackgroundPage.jsx',
     'fixtures/portalDocumentsNotificationPage.jsx',
 ]);
 
