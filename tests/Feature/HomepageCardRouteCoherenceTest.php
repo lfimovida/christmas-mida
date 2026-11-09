@@ -76,6 +76,8 @@ class HomepageCardRouteCoherenceTest extends TestCase
         // LF-100197
         'paymentsInternal' => 'payments.internal',
         'paymentsConsultant' => 'payments.consultant',
+        // LF-1656 — «Contabilidade» (flag + CEO/DF).
+        'accounting' => 'accounting.index',
         // LF-100372 — o envelope do topo (caixa inteligente do email dos processos).
         'processEmail' => 'process-email.inbox',
         // LF-100512 — «Reuniões da Mida» no menu (só CEO por omissão).
@@ -84,8 +86,6 @@ class HomepageCardRouteCoherenceTest extends TestCase
         'midaMeetingFinance' => 'mida-meetings.finance',
         // LF-1161 — «O Meu Contrato» (o formando; o convertido em leitura).
         'myContract' => 'academy.trainee.contract',
-        // LF-1656 — «Contabilidade» (flag + CEO/DF).
-        'accounting' => 'accounting.index',
     ];
 
     /**

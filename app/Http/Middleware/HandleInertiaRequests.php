@@ -103,6 +103,8 @@ class HandleInertiaRequests extends Middleware
                 // LF-100197 — Pagamentos Internos / Consultores (o `role:` das rotas).
                 'paymentsInternal' => RouteRoleGate::allows($user, 'payments.internal'),
                 'paymentsConsultant' => RouteRoleGate::allows($user, 'payments.consultant'),
+                // LF-1656 — «Contabilidade» (flag + CEO/DF, a guarda das rotas).
+                'accounting' => \App\Support\AccountingAccess::allows($user),
                 // LF-100372 — o envelope do topo (caixa inteligente): a mesma
                 // guarda da rota process-email.inbox.
                 'processEmail' => \App\Support\ProcessEmailAccess::canUseMailbox($user),
@@ -115,8 +117,6 @@ class HandleInertiaRequests extends Middleware
                 // LF-1161 — «O Meu Contrato»: o formando, ou quem foi convertido
                 // e lê o seu contrato (a mesma guarda do controller).
                 'myContract' => \App\Support\ConsultantContractAccess::allows($user),
-                // LF-1656 — «Contabilidade» (flag + CEO/DF, a guarda das rotas).
-                'accounting' => \App\Support\AccountingAccess::allows($user),
             ]),
             // Card audiences narrower than their routes. Mida navigation reads
             // these same decisions; they are not authorization for the routes.
