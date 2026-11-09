@@ -35,7 +35,15 @@ class AccountingDocument extends Model
         'ai_unavailable' => 'O serviço de IA não está disponível — tente novamente mais tarde.',
         'ai_invalid' => 'A IA não devolveu um resultado válido.',
         'failed' => 'A leitura falhou.',
+        'interrupted' => 'A leitura foi interrompida antes de terminar.',
+        // Ainda «na fila» (pending), com o motivo da espera:
+        'ai_waiting' => 'À espera do serviço de IA (pausa depois de uma falha); volta a ser lido sozinho.',
+        'ai_not_configured' => 'A leitura por IA não está configurada neste ambiente.',
+        // Recibo de agente que deixou de existir: excluído do pacote.
+        'receipt_withdrawn' => 'O agente retirou este recibo da plataforma.',
     ];
+
+    public const NOT_RETRYABLE = ['empty', 'no_pages', 'missing_file', 'receipt_withdrawn'];
 
     public const TYPES = [
         'fatura' => 'Fatura',
@@ -75,6 +83,9 @@ class AccountingDocument extends Model
         'confidence' => 'decimal:2',
         'reviewed_fields' => 'array',
         'read_at' => 'datetime',
+        'queued_at' => 'datetime',
+        'read_not_before' => 'datetime',
+        'read_attempts' => 'integer',
         'excluded_at' => 'datetime',
     ];
 
@@ -125,6 +136,32 @@ class AccountingDocument extends Model
         }
 
         return array_diff(self::EXTRACTED_FIELDS, $this->reviewed_fields ?? []) !== [];
+    }
+
+    /**
+     * Na fila ou a ler há tempo demais sem progresso (worker morto, flag
+     * desligada a meio, job perdido): o ecrã mostra «Parado» e o botão.
+     */
+    public function isStale(): bool
+    {
+        $minutes = match ($this->read_status) {
+            self::READ_PROCESSING => (int) config('accounting.processing_stale_minutes', 15),
+            self::READ_PENDING => (int) config('accounting.queued_stale_minutes', 30),
+            default => null,
+        };
+
+        // Na fila à espera do fim da pausa: não está parado, está à espera.
+        if ($this->read_status === self::READ_PENDING && $this->read_not_before !== null && $this->read_not_before->gt(now())) {
+            return false;
+        }
+
+        return $minutes !== null && $this->updated_at !== null && $this->updated_at->lt(now()->subMinutes($minutes));
+    }
+
+    /** Ler outra vez não muda nada: o ficheiro é o que é (vazio, sem páginas, ausente, retirado). */
+    public function isNotRetryable(): bool
+    {
+        return in_array($this->read_error, self::NOT_RETRYABLE, true);
     }
 
     /** Ficheiro vazio (0 bytes) ou PDF sem páginas. */

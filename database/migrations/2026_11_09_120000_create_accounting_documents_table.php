@@ -57,6 +57,12 @@ return new class extends Migration
             $table->string('read_error', 32)->nullable();
             $table->string('text_source', 8)->nullable();
             $table->timestamp('read_at')->nullable();
+            // Fila com ritmo (accounting:dispatch-reads): quando foi posto na
+            // fila, não antes de quando volta a ser lido (pausa da IA) e
+            // quantas tentativas automáticas já gastou.
+            $table->timestamp('queued_at')->nullable();
+            $table->timestamp('read_not_before')->nullable();
+            $table->unsignedTinyInteger('read_attempts')->default(0);
 
             $table->string('doc_type', 24)->nullable();
             $table->string('direction', 8)->nullable();

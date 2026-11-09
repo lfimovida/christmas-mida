@@ -23,7 +23,11 @@ use Throwable;
  *    da data lida;
  *  - disjuntor: quando o serviço de IA falha (indisponível, quota), a leitura
  *    pára PAUSE_SECONDS para todos os documentos, em vez de cada um gastar
- *    mais um pedido e mais uma espera — ficam «por ler» e a fila tenta mais tarde.
+ *    mais um pedido e mais uma espera. O documento apanhado volta «à fila»
+ *    com read_not_before = fim da pausa e o accounting:dispatch-reads lê-o
+ *    outra vez sozinho, até accounting.max_attempts tentativas — depois fica
+ *    «por ler» com o botão. Sem IA configurada fica «na fila» com o motivo e
+ *    o dispatch-reads não o despacha (nada de ciclo apertado).
  */
 class AccountingExtraction
 {
@@ -39,7 +43,12 @@ class AccountingExtraction
 
     public static function paused(): bool
     {
-        return (int) Cache::get(self::PAUSE_KEY, 0) > time();
+        return (int) Cache::get(self::PAUSE_KEY, 0) > now()->getTimestamp();
+    }
+
+    public static function pausedUntil(): \Illuminate\Support\Carbon
+    {
+        return now()->setTimestamp(max(now()->getTimestamp(), (int) Cache::get(self::PAUSE_KEY, 0)));
     }
 
     /** @return string o read_status final */
@@ -66,6 +75,14 @@ class AccountingExtraction
                 return $this->fail($doc, 'empty');
             }
 
+            // Antes do OCR: sem IA não vale a pena gastar CPU a ler o texto.
+            if (! AccountingDocumentReader::configured()) {
+                return $this->defer($doc, 'ai_not_configured', null, false);
+            }
+            if (self::paused()) {
+                return $this->defer($doc, 'ai_waiting', self::pausedUntil(), false);
+            }
+
             $read = $this->textReader->read($bytes, (string) $doc->mime);
             $doc->update(['pages' => $read['pages'], 'text_source' => $read['source']]);
             if ($read['pages'] === 0) {
@@ -75,16 +92,14 @@ class AccountingExtraction
                 return $this->fail($doc, 'no_text');
             }
 
-            if (! AccountingDocumentReader::configured() || self::paused()) {
-                return $this->fail($doc, 'ai_unavailable');
-            }
-
             try {
                 $fields = $this->reader->read($read['text']);
             } catch (RuntimeException $e) {
                 $code = array_key_exists($e->getMessage(), AccountingDocument::READ_ERRORS) ? $e->getMessage() : 'failed';
                 if ($code === 'ai_unavailable') {
-                    Cache::put(self::PAUSE_KEY, time() + self::PAUSE_SECONDS, self::PAUSE_SECONDS);
+                    Cache::put(self::PAUSE_KEY, now()->getTimestamp() + self::PAUSE_SECONDS, self::PAUSE_SECONDS);
+
+                    return $this->defer($doc, 'ai_waiting', self::pausedUntil(), true);
                 }
 
                 return $this->fail($doc, $code);
@@ -134,6 +149,31 @@ class AccountingExtraction
         if ($doc->period_year !== $date->year || $doc->period_month !== $date->month) {
             $doc->update(['period_year' => $date->year, 'period_month' => $date->month]);
         }
+    }
+
+    /**
+     * De volta «à fila», para o dispatch-reads o ler outra vez depois de
+     * $notBefore. $counts = gastou uma tentativa automática (o pedido falhou);
+     * esgotadas, fica «por ler» com o botão.
+     */
+    private function defer(AccountingDocument $doc, string $code, ?\DateTimeInterface $notBefore, bool $counts): string
+    {
+        $attempts = (int) $doc->read_attempts + ($counts ? 1 : 0);
+        if ($attempts >= (int) config('accounting.max_attempts', 4)) {
+            $doc->update(['read_attempts' => $attempts]);
+
+            return $this->fail($doc, 'ai_unavailable');
+        }
+        $doc->update([
+            'read_status' => AccountingDocument::READ_PENDING,
+            'read_error' => $code,
+            'queued_at' => null,
+            'read_not_before' => $notBefore,
+            'read_attempts' => $attempts,
+        ]);
+        Log::info('Contabilidade: documento de volta à fila', ['accounting_document_id' => $doc->id, 'code' => $code, 'attempts' => $attempts]);
+
+        return AccountingDocument::READ_PENDING;
     }
 
     private function fail(AccountingDocument $doc, string $code): string
