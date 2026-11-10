@@ -246,6 +246,21 @@ class MidaController extends Controller
         // to refuse the message: MidaPageContext types every piece itself,
         // resolves the route and re-checks the record for the user.
         'page' => 'sometimes|nullable|array',
+        // LF-100712 — what the repeat guard reads (MidaChatService::targetStillOpen):
+        // the prefillable form open on screen, the month/year of the URL, and a
+        // values-free flag for any other filter. MidaPageContext still types
+        // and ranges them; these rules only keep the shapes sane.
+        // With nested rules, validated() keeps only the listed keys: path and
+        // record are listed without constraints so they still pass untouched.
+        'page.path' => 'sometimes|nullable',
+        'page.record' => 'sometimes|nullable',
+        'page.record.type' => 'sometimes|nullable',
+        'page.record.id' => 'sometimes|nullable',
+        'page.open_form' => 'sometimes|nullable|string|max:40',
+        'page.query' => 'sometimes|nullable|array',
+        'page.query.month' => 'sometimes|nullable|integer',
+        'page.query.year' => 'sometimes|nullable|integer',
+        'page.other_query' => 'sometimes|boolean',
     ];
 
     private static function client(array $validated): array
@@ -259,6 +274,12 @@ class MidaController extends Controller
                     'type' => $validated['page']['record']['type'] ?? null,
                     'id' => $validated['page']['record']['id'] ?? null,
                 ] : null,
+                'open_form' => $validated['page']['open_form'] ?? null,
+                'query' => is_array($validated['page']['query'] ?? null) ? [
+                    'month' => $validated['page']['query']['month'] ?? null,
+                    'year' => $validated['page']['query']['year'] ?? null,
+                ] : null,
+                'other_query' => filter_var($validated['page']['other_query'] ?? false, FILTER_VALIDATE_BOOLEAN),
             ] : null,
         ];
     }

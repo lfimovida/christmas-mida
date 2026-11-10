@@ -548,6 +548,87 @@ class MidaNoRepeatActionTest extends TestCase
         $this->assertSame('form:lead_create', $first->fresh()->tool_calls['action_done']['target'], 'a marca fica');
     }
 
+    // ------------------------------------------- pelo HTTP (MidaController)
+
+    /** O mesmo widget, pela rota: o controlador tem de deixar passar as chaves da página. */
+    private function httpReady(User $user, MidaFakeProvider $provider): MidaConversation
+    {
+        config(['services.mida.enabled' => true]);
+        \App\Models\GeneralSetting::updateOrCreate(['key' => 'mida_visible_roles'], ['value' => json_encode(['CEO', 'Consultant']), 'type' => 'json']);
+        $this->app->instance(MidaProvider::class, $provider);
+        $this->app->instance(\App\Services\Mida\Contracts\MidaStreamingProvider::class, $provider);
+
+        return $this->conversation($user);
+    }
+
+    private function postMessage(User $user, MidaConversation $conversation, string $text, ?array $page): array
+    {
+        return $this->actingAs($user)->postJson("/web-api/mida/conversations/{$conversation->id}/messages",
+            ['message' => $text, 'page' => $page])->assertOk()->json('message');
+    }
+
+    public function test_through_http_the_open_form_reaches_the_guard(): void
+    {
+        $ceo = $this->staff('CEO', 'norepeat-http@synthetic.test');
+        $provider = (new MidaFakeProvider)
+            ->willCallTool('open_page', ['form' => 'lead_create', 'prefill' => self::PREFILL])
+            ->willCallTool('open_page', ['form' => 'lead_create', 'prefill' => self::PREFILL], 'call_2')
+            ->alwaysAnswers('Não tem processos nessa etapa.');
+        $conversation = $this->httpReady($ceo, $provider);
+
+        $this->assertNotNull($this->postMessage($ceo, $conversation, self::OPEN_FORM, self::FORM_CLOSED)['navigation']);
+        $second = $this->postMessage($ceo, $conversation, self::COUNT_QUESTION, self::FORM_OPEN);
+
+        $this->assertNull($second['navigation']);
+        $this->assertSame('Não tem processos nessa etapa.', $second['content']);
+        $this->assertStringContainsString('já foi feita na mensagem anterior', $provider->toolResults(2)[0]['error'], 'a ferramenta não correu outra vez');
+    }
+
+    public function test_through_http_a_closed_form_and_a_filtered_page_are_allowed(): void
+    {
+        $ceo = $this->staff('Consultant', 'norepeat-http-allow@synthetic.test');
+        $provider = (new MidaFakeProvider)
+            ->willCallTool('navigate_platform', ['destination' => 'documents'])
+            ->willCallTool('navigate_platform', ['destination' => 'documents'], 'call_2')
+            ->willCallTool('navigate_platform', ['destination' => 'documents'], 'call_3')
+            ->willAnswer('Já está nos documentos.')
+            ->willCallTool('navigate_platform', ['destination' => 'monthly_receipts', 'month' => 10, 'year' => 2026], 'call_4')
+            ->willCallTool('navigate_platform', ['destination' => 'monthly_receipts', 'month' => 10, 'year' => 2026], 'call_5')
+            ->willAnswer('Já está no recibo de outubro.');
+        $conversation = $this->httpReady($ceo, $provider);
+
+        $this->assertNotNull($this->postMessage($ceo, $conversation, 'leva-me aos documentos', null)['navigation']);
+        $this->assertNotNull($this->postMessage($ceo, $conversation, 'mostra-me todos os documentos', ['path' => '/documentos', 'other_query' => true])['navigation'], 'página filtrada');
+        $this->assertNull($this->postMessage($ceo, $conversation, 'mostra-me todos os documentos', ['path' => '/documentos'])['navigation'], 'sem filtro: repetição');
+        $this->assertNotNull($this->postMessage($ceo, $conversation, 'o recibo de outubro', ['path' => '/documentos'])['navigation']);
+        $this->assertNull($this->postMessage($ceo, $conversation, 'e quanto foi?', ['path' => '/comissoes', 'query' => ['month' => 10, 'year' => 2026]])['navigation'], 'o mesmo mês no ecrã');
+    }
+
+    public function test_through_the_stream_route_the_page_keys_reach_the_guard(): void
+    {
+        $ceo = $this->staff('CEO', 'norepeat-sse@synthetic.test');
+        $provider = (new MidaFakeProvider)
+            ->willCallTool('open_page', ['form' => 'lead_create', 'prefill' => self::PREFILL])
+            ->willCallTool('open_page', ['form' => 'lead_create', 'prefill' => self::PREFILL], 'call_2')
+            ->alwaysAnswers('Não tem processos nessa etapa.');
+        $conversation = $this->httpReady($ceo, $provider);
+        $this->assertNotNull($this->postMessage($ceo, $conversation, self::OPEN_FORM, self::FORM_CLOSED)['navigation']);
+
+        $response = $this->actingAs($ceo)->post("/web-api/mida/conversations/{$conversation->id}/messages/stream",
+            ['message' => self::COUNT_QUESTION, 'page' => self::FORM_OPEN]);
+        $response->assertOk();
+        $done = null;
+        foreach (preg_split("/\n\n+/", trim($response->streamedContent())) as $frame) {
+            if (preg_match('/^event: done$/m', $frame) && preg_match('/^data: (.+)$/m', $frame, $d)) {
+                $done = json_decode($d[1], true);
+            }
+        }
+
+        $this->assertNotNull($done, 'o stream terminou com done');
+        $this->assertNull($done['navigation'] ?? null);
+        $this->assertSame('Não tem processos nessa etapa.', $done['content']);
+    }
+
     // ------------------------------------- a) os outros caminhos da marca
 
     public function test_a_page_the_server_opened_for_a_claim_is_marked_and_the_model_text_kept(): void
