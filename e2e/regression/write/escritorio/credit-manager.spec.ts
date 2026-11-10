@@ -70,7 +70,7 @@ test.describe.configure({ mode: 'serial' });
 test.describe('Super Gestora de Crédito — cria, esbarra no RGPD, atribui', () => {
   test.use({ role: 'creditManager' });
 
-  test('cria um processo em nome do Consultor em /processos/criar e ele persiste', async ({ page, pageErrors }) => {
+  test('cria um processo em nome do Consultor em /processos/criar e ele persiste', { tag: '@predeploy' }, async ({ page, pageErrors }) => {
     const consultant = credentials('consultant', 'write');
     test.skip(!consultant, 'Sem credenciais do Consultor (o processo é associado a ele)');
 
@@ -125,7 +125,7 @@ test.describe('Super Gestora de Crédito — cria, esbarra no RGPD, atribui', ()
     expectNoPageErrors(pageErrors);
   });
 
-  test('o portão RGPD recusa avançar para «Crédito Aprovado» e a etapa não muda', async ({ page, pageErrors }) => {
+  test('o portão RGPD recusa avançar para «Crédito Aprovado» e a etapa não muda', { tag: '@predeploy' }, async ({ page, pageErrors }) => {
     test.skip(!detailPath, 'O processo do 1.º teste não foi criado');
     await gotoReady(page, detailPath);
     await expect(stageBox(page, 'RGPD enviado')).toBeChecked();

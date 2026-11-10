@@ -13,6 +13,23 @@ import { ACCESS, HOMEPAGE_EXTRA, IGNORED_HOME_LINKS, REFUSAL_SHAPE, SETTINGS_OPE
  *   3. coerência: todos os links da página inicial estão na matriz — um
  *      cartão novo obriga a actualizar access.ts e COVERAGE.md.
  */
+// LF-100700 — o que entra no smoke pré-deploy (`npm run e2e:predeploy`): a
+// página inicial e a coerência dos cartões destes papéis, e duas páginas do
+// Consultor (simulador interno e extracto de comissões).
+const PREDEPLOY_HOME_ROLES: RoleKey[] = [
+  'ceo',
+  'consultant',
+  'creditManager',
+  'financialDirector',
+  'adminCoordinator',
+  'teamDirector',
+  'trainee',
+  'academyDirector',
+  'realEstateAgent',
+];
+const PREDEPLOY_PAGES: Partial<Record<RoleKey, string[]>> = { consultant: ['/simular', '/comissoes'] };
+const predeploy = (yes: boolean) => (yes ? { tag: '@predeploy' } : {});
+
 export function roleSmoke(group: NonNullable<RoleDef['group']>): void {
   const roles: RoleKey[] = ROLES.filter((r) => r.group === group).map((r) => r.key);
 
@@ -23,7 +40,10 @@ export function roleSmoke(group: NonNullable<RoleDef['group']>): void {
       test.use({ role });
 
       for (const path of access.allowed) {
-        test(`abre ${path}`, async ({ page, pageErrors }) => {
+        const tagged =
+          (path === '/pagina-inicial' && PREDEPLOY_HOME_ROLES.includes(role)) ||
+          (PREDEPLOY_PAGES[role] ?? []).includes(path);
+        test(`abre ${path}`, predeploy(tagged), async ({ page, pageErrors }) => {
           await expectPageLoads(page, pageErrors, path);
         });
       }
@@ -53,7 +73,8 @@ export function roleSmoke(group: NonNullable<RoleDef['group']>): void {
         }
       }
 
-      test('todos os cartões e links da página inicial estão na matriz', async ({ page }) => {
+      const homeTag = predeploy(PREDEPLOY_HOME_ROLES.includes(role));
+      test('todos os cartões e links da página inicial estão na matriz', homeTag, async ({ page }) => {
         await gotoReady(page, '/pagina-inicial');
         await dismissHomepagePopups(page);
         // Secções abertas uma a uma; cartões-link e cartões-div (visita

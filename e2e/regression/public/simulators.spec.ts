@@ -272,7 +272,7 @@ test.describe('Simuladores públicos', () => {
     expectNoErrorsBut(pageErrors, outcome);
   });
 
-  test('Crédito Habitação: formulário até aos cenários', async ({ page, pageErrors }) => {
+  test('Crédito Habitação: formulário até aos cenários', { tag: '@predeploy' }, async ({ page, pageErrors }) => {
     await gotoReady(page, '/simular-credito');
     await expect(page.getByRole('heading', { name: 'Simulador de Crédito' })).toBeVisible();
 
