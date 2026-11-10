@@ -358,29 +358,35 @@ class MidaNavigation
      */
     public static function actionHash(string $tool, array $args): string
     {
-        $payload = json_encode([$tool, self::actionTarget($tool, $args), self::canonicalArgs($args)], JSON_UNESCAPED_UNICODE);
+        $fields = $tool === 'open_page' && is_string($args['form'] ?? null) ? (self::PREFILL_FORMS[$args['form']]['fields'] ?? []) : [];
+        $phoneKeys = array_keys(array_filter($fields, fn ($rule) => ($rule['type'] ?? null) === 'phone'));
+        $payload = json_encode([$tool, self::actionTarget($tool, $args), self::canonicalArgs($args, $phoneKeys)], JSON_UNESCAPED_UNICODE);
 
         return hash_hmac('sha256', (string) $payload, 'mida-action|'.config('app.key'));
     }
 
     /**
-     * Chaves ordenadas; texto aparado, minúsculo, sem acentos e com espaços
-     * colapsados; telefones pelos últimos 9 dígitos; vazios e nulos largados.
+     * Chaves ordenadas; texto só aparado e com espaços colapsados (maiúsculas
+     * e acentos contam: «Conceicao» → «Conceição» é uma correção); números
+     * como texto («5077» = 5077); vazios e nulos largados. Os campos de
+     * telefone do catálogo (type=phone) perdem espaços, pontos, traços e um
+     * +351/00351 inicial — e só esses.
+     *
+     * @param  list<string>  $phoneKeys
      */
-    private static function canonicalArgs(array $args): array
+    private static function canonicalArgs(array $args, array $phoneKeys = []): array
     {
         $out = [];
         foreach ($args as $key => $value) {
             if (is_array($value)) {
-                $value = self::canonicalArgs($value);
+                $value = self::canonicalArgs($value, $phoneKeys);
                 if ($value === []) {
                     continue;
                 }
             } elseif (is_string($value) || is_int($value) || is_float($value)) {
-                $value = Str::squish(Str::lower(Str::ascii(trim((string) $value))));
-                $compact = (string) preg_replace('/[\s().+\-]+/', '', $value);
-                if (strlen($compact) >= 9 && ctype_digit($compact)) {
-                    $value = substr($compact, -9);
+                $value = Str::squish((string) $value);
+                if (in_array($key, $phoneKeys, true)) {
+                    $value = (string) preg_replace('/\A(?:\+351|00351)/', '', (string) preg_replace('/[\s.()\-]+/', '', $value));
                 }
                 if ($value === '') {
                     continue;
@@ -414,11 +420,12 @@ class MidaNavigation
      * LF-100712 — esta chamada repete, tal e qual, uma ação já feita?
      *
      * A guarda visa só o bug medido (DEV, conversa 443: o formulário «Nova
-     * lead» aberto outra vez numa pergunta de contagem): recusa quando a
-     * chamada é idêntica à última ação concluída (mesma ferramenta, mesmo
-     * alvo, mesmos argumentos — args_hash) e a mensagem não pede para reabrir.
-     * Qualquer argumento diferente (outro registo, outro mês, um campo tirado
-     * ou corrigido) passa.
+     * lead» aberto outra vez numa pergunta de contagem): a chamada é idêntica
+     * à última ação concluída (mesma ferramenta, mesmo alvo, mesmos argumentos
+     * — args_hash) e a mensagem não pede para reabrir. Qualquer argumento
+     * diferente (outro registo, outro mês, um campo tirado ou corrigido)
+     * passa. O MidaChatService só recusa se, além disto, o alvo ainda estiver
+     * à frente da pessoa (o contexto da página).
      *
      * @param  array{tool?: string, target?: string, args_hash?: string}  $previous  a marca action_done
      */
@@ -692,7 +699,7 @@ class MidaNavigation
             'label' => 'o formulário «Nova lead»',
             'fields' => [
                 'name' => ['max' => 255],
-                'phone' => ['max' => 32],
+                'phone' => ['max' => 32, 'type' => 'phone'],
                 'email' => ['max' => 255],
                 'interest' => ['allowed' => \App\Models\Lead::INTERESTS],
                 'source' => ['allowed' => \App\Models\Lead::SOURCES],

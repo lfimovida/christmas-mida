@@ -8,6 +8,8 @@
  * só a leitura, e só de ids inteiros.
  */
 
+import { currentOpenForm } from './prefill.js';
+
 /** Componente Inertia => [tipo de registo, prop que traz o registo]. */
 export const RECORD_PAGES = {
     'ProcessManagement/Detail': ['process', 'proposal'],
@@ -34,5 +36,7 @@ export function midaPageContext(page) {
         // As propostas de teste do Formando têm ids «mock_proposal_…»: não são registos.
         if (Number.isInteger(id) && id > 0) record = { type, id };
     }
-    return { path, record };
+    // LF-100712 — só quando há um formulário aberto (o servidor valida a chave).
+    const form = currentOpenForm();
+    return form ? { path, record, open_form: form } : { path, record };
 }

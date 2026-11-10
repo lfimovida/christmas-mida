@@ -46,8 +46,8 @@ class MidaPageContext
     }
 
     /**
-     * @param  mixed  $page  ['path' => string, 'record' => ['type' => string, 'id' => int]] vindo do cliente
-     * @return array{route: ?string, record: ?array{type: string, id: int, label: string}}|null
+     * @param  mixed  $page  ['path' => string, 'record' => ['type' => string, 'id' => int], 'open_form' => ?string] vindo do cliente
+     * @return array{route: ?string, record: ?array{type: string, id: int, label: string}, open_form: ?string}|null
      */
     public function resolve(User $user, mixed $page): ?array
     {
@@ -56,12 +56,23 @@ class MidaPageContext
         }
         $route = $this->routeName($page['path'] ?? null);
         $record = is_array($page['record'] ?? null) ? $this->record($user, $page['record']) : null;
+        // LF-100712 — o formulário pré-preenchível que está aberto no ecrã
+        // (o widget di-lo enquanto o modal está montado). Só uma chave do
+        // catálogo; tudo o resto cai. Serve só para a guarda de repetição.
+        $form = $page['open_form'] ?? null;
+        $openForm = is_string($form) && isset(MidaNavigation::PREFILL_FORMS[$form]) ? $form : null;
 
-        return $route === null && $record === null ? null : ['route' => $route, 'record' => $record];
+        return $route === null && $record === null ? null : ['route' => $route, 'record' => $record, 'open_form' => $openForm];
     }
 
     /** O nome da rota GET que serve este caminho, ou null. */
     private function routeName(mixed $path): ?string
+    {
+        return self::routeForPath($path);
+    }
+
+    /** LF-100712 — o mesmo, público: a rota de um URL de navegação. */
+    public static function routeForPath(mixed $path): ?string
     {
         if (! is_string($path) || ! str_starts_with($path, '/') || str_starts_with($path, '//') || strlen($path) > 500) {
             return null;

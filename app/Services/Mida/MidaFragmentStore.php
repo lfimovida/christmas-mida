@@ -1072,9 +1072,9 @@ final class MidaFragmentStore
         }, [], $owners);
     }
 
-    public function legacyTurn(#[SensitiveParameter] \App\Models\MidaConversation $conversation, #[SensitiveParameter] User $user, #[SensitiveParameter] string $question, #[SensitiveParameter] string $answer, int $tokens, array $versions, array $toolEvidence = [], array $extraMetadata = []): MidaMessage
+    public function legacyTurn(#[SensitiveParameter] \App\Models\MidaConversation $conversation, #[SensitiveParameter] User $user, #[SensitiveParameter] string $question, #[SensitiveParameter] string $answer, int $tokens, array $versions, array $toolEvidence = [], array $extraMetadata = [], array $assistantMetadata = []): MidaMessage
     {
-        return $this->locked(function () use ($conversation, $user, $question, $answer, $tokens, $versions, $toolEvidence, $extraMetadata) {
+        return $this->locked(function () use ($conversation, $user, $question, $answer, $tokens, $versions, $toolEvidence, $extraMetadata, $assistantMetadata) {
             $fresh = $user->fresh();
             if (! $fresh || $fresh->hasRole('Inactive') || ! DB::table('mida_conversations')->where('id', $conversation->id)->where('user_id', $user->id)->exists()) {
                 throw new \RuntimeException('A conversa já não está disponível.');
@@ -1084,7 +1084,8 @@ final class MidaFragmentStore
             $metadata = ['source_role' => MidaProvenance::roleFingerprint($user), 'tool_evidence' => $toolEvidence,
                 'tool_lead_ids' => app(MidaToolEvidence::class)->leadIds($toolEvidence), 'memory_ids' => $valid ? array_map('intval', array_keys($versions)) : [], 'memory_versions' => $valid ? $versions : []] + $extraMetadata;
             $conversation->messages()->create(['role' => 'user', 'content' => $valid ? $question : 'Removido', 'tool_calls' => $metadata]);
-            $message = $conversation->messages()->create(['role' => 'assistant', 'content' => $valid ? $answer : 'Removido', 'tokens_used' => $tokens, 'tool_calls' => $metadata]);
+            // LF-100712 — a marca de ação de página só na resposta, nunca na pergunta.
+            $message = $conversation->messages()->create(['role' => 'assistant', 'content' => $valid ? $answer : 'Removido', 'tokens_used' => $tokens, 'tool_calls' => $metadata + ($valid ? $assistantMetadata : [])]);
             if (! $valid) {
                 $conversation->update(['title' => 'Removido']);
             } else {

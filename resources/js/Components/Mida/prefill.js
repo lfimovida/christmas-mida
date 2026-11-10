@@ -44,6 +44,23 @@ export function takePrefill(form, allowed, now = Date.now()) {
 }
 
 /**
+ * LF-100712 — o formulário pré-preenchível que está aberto no ecrã agora.
+ * O widget manda-o no contexto da página (open_form) e o servidor só o usa
+ * para não abrir outra vez, tal e qual, um formulário que ainda está à frente
+ * da pessoa. Marcado enquanto o modal está montado; limpo ao fechar.
+ */
+let openForm = null;
+
+export function markFormOpen(form, open) {
+    if (open) openForm = form;
+    else if (openForm === form) openForm = null;
+}
+
+export function currentOpenForm() {
+    return openForm;
+}
+
+/**
  * LF-100598 — fechar (Cancelar ou fora do modal) um formulário que a Mida
  * preencheu. Os valores ficam no estado do `useForm` montado e voltariam a
  * aparecer ao reabrir à mão; por isso, e só nesse caso, o formulário é reposto.

@@ -363,6 +363,9 @@ class MidaChatService
                     + ($navigation ? ['action_done' => self::actionDone('navigate_platform', $command, true)] : []),
             ]);
             $assistant->navigation = $navigation;
+            if ($navigation) {
+                $this->retireOlderFingerprints($conversation, (int) $assistant->getKey());
+            }
             $this->maybeAutoTitle($conversation, $carried === [] ? $userText : 'Consulta de processos');
             if ($emit) {
                 $store->emitValidated($conversation, $user, [], [], fn () => $emit('delta', ['text' => $content]));
@@ -525,12 +528,14 @@ class MidaChatService
                 }
                 $refused = null;
                 if ($previousAction !== null && in_array($tc['name'], ['navigate_platform', 'open_page'], true)
-                    && MidaNavigation::repeatsAction($previousAction, $tc['name'], is_array($args) ? $args : [], $userText)) {
+                    && MidaNavigation::repeatsAction($previousAction, $tc['name'], is_array($args) ? $args : [], $userText)
+                    && $this->targetStillOpen($tc['name'], is_array($args) ? $args : [], $user)) {
                     // LF-100712 — o modelo repetia, tal e qual, a ação do turno
                     // anterior (o formulário «Nova lead» outra vez numa pergunta de
-                    // contagem; DEV, conversa 443). Só essa repetição exata é
-                    // travada: outro destino, um pedido para reabrir ou um valor
-                    // novo da mensagem atual passam.
+                    // contagem; DEV, conversa 443). Só essa repetição exata, e só
+                    // enquanto o alvo ainda está à frente da pessoa, é travada:
+                    // voltar a uma página que deixou, reabrir um formulário que
+                    // fechou, outro alvo ou outros argumentos passam.
                     $refused = 'repeat_action';
                     if (++$refusedRepeats > 1) {
                         // Insistiu no mesmo turno: o servidor responde, sem gastar as iterações.
@@ -847,7 +852,7 @@ class MidaChatService
         }
         if ($memoryVersions !== [] && $dependencies === []) {
             $assistant = $store->legacyTurn($conversation, $user, $userText, $content, $totalTokens, $memoryVersions, $toolEvidence,
-                ['untrusted_content' => $toolMetadata['untrusted_content']] + array_intersect_key($toolMetadata, ['action_done' => true]));
+                ['untrusted_content' => $toolMetadata['untrusted_content']], array_intersect_key($toolMetadata, ['action_done' => true]));
         } elseif ($dependencies !== []) {
             // Only server-owned navigation confirmations reach this path with process
             // dependencies, and they name the process («A abrir o processo «LFS…»»).
@@ -864,7 +869,7 @@ class MidaChatService
             $store->write($assistant, [['proposal_ids' => $dependencies, 'memory_versions' => $memoryVersions, 'tool_evidence' => $toolEvidence, 'content' => $content]], $user, $snapshots);
             $assistant = $assistant->fresh();
         } else {
-            $question = $conversation->messages()->create(['role' => 'user', 'content' => $userText, 'tool_calls' => $toolMetadata + ['memory_ids' => [], 'memory_versions' => []]]);
+            $question = $conversation->messages()->create(['role' => 'user', 'content' => $userText, 'tool_calls' => array_diff_key($toolMetadata, ['action_done' => true]) + ['memory_ids' => [], 'memory_versions' => []]]);
             $assistant = $conversation->messages()->create([
                 'role' => 'assistant', 'content' => $content, 'tokens_used' => $totalTokens,
                 'tool_calls' => $toolMetadata + ['memory_ids' => [], 'memory_versions' => []],
@@ -872,6 +877,9 @@ class MidaChatService
         }
 
         $this->maybeAutoTitle($conversation, $dependencies === [] && $memoryVersions === [] ? $userText : 'Consulta de processos');
+        if ($actionDone !== null) {
+            $this->retireOlderFingerprints($conversation, (int) $assistant->getKey());
+        }
 
         $assistant->navigation = $navigation;
 
@@ -933,6 +941,55 @@ class MidaChatService
         }
 
         return null;
+    }
+
+    /**
+     * LF-100712 — o alvo desta chamada ainda está à frente da pessoa? Lido do
+     * contexto da página deste pedido (verificado pelo servidor): o formulário
+     * aberto (open_form), o registo aberto, ou a rota da página contra a rota
+     * para onde a navegação levaria. Sem contexto, ou desconhecido: false —
+     * a guarda falha aberta.
+     */
+    private function targetStillOpen(string $tool, array $args, User $user): bool
+    {
+        $page = $this->pageContext;
+        if ($page === null) {
+            return false;
+        }
+        if ($tool === 'open_page') {
+            if (is_string($args['form'] ?? null)) {
+                return ($page['open_form'] ?? null) === $args['form'];
+            }
+            $record = $page['record'] ?? null;
+
+            return $record !== null && $record['type'] === ($args['record_type'] ?? null)
+                && (int) $record['id'] === (int) MidaToolRegistry::positiveId($args['record_id'] ?? null);
+        }
+        if (($page['route'] ?? null) === null) {
+            return false;
+        }
+        $resolved = app(MidaNavigation::class)->resolve($args, $user);
+        $url = ($resolved['ok'] ?? false) ? ($resolved['navigation']['url'] ?? null) : null;
+
+        return is_string($url) && MidaPageContext::routeForPath(parse_url($url, PHP_URL_PATH) ?: null) === $page['route'];
+    }
+
+    /**
+     * LF-100712 — o args_hash só serve à guarda, que compara apenas com a ação
+     * mais recente: quando outra ação fica gravada, as impressões anteriores
+     * desta conversa deixam de servir e saem (a marca fica, para o histórico).
+     */
+    private function retireOlderFingerprints(MidaConversation $conversation, int $keepId): void
+    {
+        $rows = $conversation->messages()->where('role', 'assistant')->where('id', '<', $keepId)
+            ->where('tool_calls', 'like', '%args_hash%')->get();
+        foreach ($rows as $row) {
+            $meta = (array) $row->tool_calls;
+            if (isset($meta['action_done']['args_hash'])) {
+                unset($meta['action_done']['args_hash']);
+                $row->forceFill(['tool_calls' => $meta])->saveQuietly();
+            }
+        }
     }
 
     /** «O formulário «Nova lead» já está aberto. Em que posso ajudar?» — rótulo do catálogo, sem valores. */

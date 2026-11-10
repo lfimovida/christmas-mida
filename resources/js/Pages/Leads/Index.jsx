@@ -12,7 +12,7 @@ import { LEAD_STATUS_TONE, statusBadgeBordered, statusTopBorder } from "@/lib/st
 import { Button } from "@/Components/ui/button";
 import { fieldClass } from "@/lib/fieldStyles";
 import { cn } from "@/lib/utils";
-import { dismissMidaPrefill, takePrefill } from "@/Components/Mida/prefill.js";
+import { dismissMidaPrefill, markFormOpen, takePrefill } from "@/Components/Mida/prefill.js";
 
 const STATUS_COLORS = Object.fromEntries(
     Object.keys(LEAD_STATUS_TONE).map((k) => [k, statusBadgeBordered(LEAD_STATUS_TONE, k)]),
@@ -103,6 +103,13 @@ export default function Index({
         setShowCreate(true);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
+
+    // LF-100712 — a Mida sabe se o formulário «Nova lead» ainda está aberto
+    // (open_form no contexto da página), para não o reabrir tal e qual.
+    useEffect(() => {
+        markFormOpen("lead_create", showCreate);
+        return () => markFormOpen("lead_create", false);
+    }, [showCreate]);
 
     // Cancelar / fechar: repõe o formulário só se veio da Mida (LF-100598).
     const closeCreate = () => {
