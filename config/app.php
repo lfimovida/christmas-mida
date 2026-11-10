@@ -142,4 +142,12 @@ return [
 
     'base_path' => env('BASE_PATH', '/'),
 
+    /*
+    | LF-100657 (auditoria #9): password das contas criadas pelos seeders de
+    | utilizadores (UsersSeeder, MockUsersSeeder, RealEstateUsersSeeder). Sem
+    | ela, cada corrida gera uma aleatória e mostra-a na consola. Os seeders
+    | recusam correr em produção de qualquer forma.
+    */
+    'seed_user_password' => EnvDefault::get('SEED_USER_PASSWORD'),
+
 ];

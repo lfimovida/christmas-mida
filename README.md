@@ -45,6 +45,8 @@ Fresh:
 Rerun everything from scratch:
 - `php artisan migrate:fresh --seed`
 
+The user seeders (UsersSeeder, MockUsersSeeder, RealEstateUsersSeeder) refuse to run in production or against an APP_URL on lfimovida.pt. Their accounts use `SEED_USER_PASSWORD`, or a random password printed once on the console when it is not set.
+
 ### Dev setup from production DB
 When recreating the dev environment using a production database export:
 
