@@ -204,9 +204,15 @@ class InsuranceProposalEmissionController extends Controller
         // LF-1670: every later page reads the chosen insurance type, but the
         // session can lose it (switching the sector to Financiamentos clears
         // all steps; a bookmark or browser history then reopens a later
-        // insurance page). Send the user back to choose it instead of failing.
+        // insurance page). Send the user back to choose it instead of failing;
+        // when the session is no longer an insurance proposal, back to the
+        // sector chooser, or the type would be picked under the wrong sector
+        // and the submission would fail at the end.
         if ($insuranceId === null) {
-            throw new HttpResponseException(redirect()->route('proposal.insurance-type'));
+            $sector = $proposal['steps']['proposal.business-sector']['business_sector'] ?? null;
+            $route = (int) $sector === 1 ? 'proposal.insurance-type' : 'proposal.business-sector';
+
+            throw new HttpResponseException(redirect()->route($route));
         }
 
         return $insuranceId;

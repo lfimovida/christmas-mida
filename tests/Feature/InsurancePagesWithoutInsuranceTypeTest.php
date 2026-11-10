@@ -15,7 +15,8 @@ use Tests\TestCase;
  * page arrived without `steps['proposal.insurance-type']` and crashed with
  * `Undefined array key "proposal.insurance-type"` (GlitchTip 857, on
  * /proposta/seguros/quarta-pessoa-segura). Those pages now send the user back
- * to the insurance type choice.
+ * to the insurance type choice, or to the sector chooser when the session is
+ * no longer an insurance proposal.
  */
 class InsurancePagesWithoutInsuranceTypeTest extends TestCase
 {
@@ -66,9 +67,11 @@ class InsurancePagesWithoutInsuranceTypeTest extends TestCase
             ->assertRedirect(route('proposal.first-holder'));
         $this->assertArrayNotHasKey('proposal.insurance-type', session('proposal.steps'));
 
-        // Browser history forward to the fourth insured person.
+        // Browser history forward to the fourth insured person: the session is a
+        // credit proposal now, so back to the sector chooser, not the insurance
+        // type (picking one there would keep sector 2 and fail at submission).
         $this->get(route('proposal.fourth-insured-person'))
-            ->assertRedirect(route('proposal.insurance-type'));
+            ->assertRedirect(route('proposal.business-sector'));
     }
 
     public function test_every_later_person_page_without_an_insurance_type_redirects_to_it(): void
