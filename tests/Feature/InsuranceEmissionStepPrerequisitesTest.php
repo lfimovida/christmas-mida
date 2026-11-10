@@ -15,7 +15,7 @@ use Tests\TestCase;
  * that does not reach it (a link or bookmark, a funding session, a stale tab)
  * gave HTTP 500 («Undefined array key»: DEV log 09/11, 33 errors). It now goes
  * back to the first missing step with a pt-PT warning, and a POST never writes
- * an answer under the wrong step.
+ * an answer into a session that does not reach that step.
  */
 class InsuranceEmissionStepPrerequisitesTest extends TestCase
 {
@@ -141,6 +141,31 @@ class InsuranceEmissionStepPrerequisitesTest extends TestCase
         $this->withSteps($steps)
             ->get(route('proposal.health-hospitalization-insurance-step-2'))
             ->assertRedirect(route('proposal.health-hospitalization-insurance-step-1'));
+    }
+
+    public function test_health_step_2_needs_a_plan_chosen_in_step_1(): void
+    {
+        // A draft can carry the unsubmitted step-1 form (storeDraft).
+        $steps = self::upToQuestion() + [
+            'proposal.first-insured-person' => self::person('Primeira'),
+            'proposal.health-hospitalization-insurance-step-1' => ['iban' => ''],
+        ];
+
+        $this->withSteps($steps)
+            ->get(route('proposal.health-hospitalization-insurance-step-2'))
+            ->assertRedirect(route('proposal.health-hospitalization-insurance-step-1'));
+    }
+
+    public function test_a_funding_session_opening_an_insurance_link_goes_to_the_sector_chooser_and_keeps_its_answers(): void
+    {
+        $steps = ['proposal.business-sector' => ['business_sector' => '2'], 'proposal.first-holder' => self::person('Titular')];
+
+        $this->withSteps($steps, 'proposal.first-holder')
+            ->get(route('proposal.policyholder'))
+            ->assertRedirect(route('proposal.business-sector'))
+            ->assertSessionHas('warning', EnsureInsuranceStepPrerequisites::MESSAGE_OTHER_SECTOR);
+
+        $this->assertSame('Titular', session('proposal.steps')['proposal.first-holder']['name']);
     }
 
     public function test_a_post_without_its_earlier_steps_writes_nothing(): void

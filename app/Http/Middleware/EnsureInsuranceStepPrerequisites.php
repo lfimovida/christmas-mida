@@ -18,8 +18,13 @@ use Symfony\Component\HttpFoundation\Response;
  * EnsureProposalSessionExists already covers «no session at all». This one
  * covers «session, but not this far»: it sends the user to the first step that
  * is missing, with a pt-PT warning, and nothing already filled in is lost.
- * POSTs go through the same check, so an answer is never written under the
- * wrong step either.
+ * POSTs go through the same check, so an answer is not written into a session
+ * that does not reach that step. (They still write under `current_route`, as
+ * before: a stale tab on another step can still misfile; out of scope here.)
+ *
+ * A session of another sector (a funding proposal that opens an insurance
+ * link) goes to the sector chooser with its own message: entering the
+ * insurance wizard would wipe its answers at «Tipo de seguro».
  *
  * Carregar CC and Submeter are left out on purpose: they read every step
  * with `?? []`, already have their own «no session» handling (the success
@@ -28,6 +33,10 @@ use Symfony\Component\HttpFoundation\Response;
 class EnsureInsuranceStepPrerequisites
 {
     public const MESSAGE = 'A proposta foi retomada no último passo guardado.';
+
+    public const MESSAGE_OTHER_SECTOR = 'A proposta em curso não é de seguros. Escolha o setor para continuar.';
+
+    private const INSURANCE_SECTOR = 1;
 
     private const SECTOR = 'proposal.business-sector';
     private const TYPE = 'proposal.insurance-type';
@@ -57,8 +66,14 @@ class EnsureInsuranceStepPrerequisites
             return $next($request);
         }
 
-        $steps = $proposal['steps'] ?? null;
-        $missing = $this->firstMissingStep($route, is_array($steps) ? $steps : []);
+        $steps = is_array($proposal['steps'] ?? null) ? $proposal['steps'] : [];
+
+        $sector = $steps[self::SECTOR]['business_sector'] ?? null;
+        if ($sector !== null && (int) $sector !== self::INSURANCE_SECTOR) {
+            return redirect()->route(self::SECTOR)->with('warning', self::MESSAGE_OTHER_SECTOR);
+        }
+
+        $missing = $this->firstMissingStep($route, $steps);
         if ($missing === null) {
             return $next($request);
         }
@@ -71,6 +86,12 @@ class EnsureInsuranceStepPrerequisites
     {
         foreach ($this->prerequisites($this->stepFor($route), $steps) as $required) {
             if (! isset($steps[$required]) || ! is_array($steps[$required])) {
+                return $required;
+            }
+            // Health step 2 reads the plan chosen in step 1 (a draft can hold
+            // an unsubmitted step-1 form without it).
+            if ($required === 'proposal.health-hospitalization-insurance-step-1'
+                && empty($steps[$required]['coverages_plan'])) {
                 return $required;
             }
         }
