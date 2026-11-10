@@ -218,17 +218,25 @@ class AccountingController extends Controller
     /** Excluir do pacote (fica na lista, fora das verificações e da exportação). */
     public function exclude(Request $request, AccountingDocument $document)
     {
-        $document->update(['excluded_at' => now(), 'excluded_by' => $request->user()->id]);
+        // Por query, no visível: um «Rejeitar» que ganhou a corrida deixa 0
+        // linhas e ela vê o erro, não um «excluído» falso (LF-1657).
+        $done = AccountingDocument::whereKey($document->id)->visible()
+            ->update(['excluded_at' => now(), 'excluded_by' => $request->user()->id, 'updated_at' => now()]);
 
-        return back()->with('success', 'Documento excluído do pacote.');
+        return $done === 1
+            ? back()->with('success', 'Documento excluído do pacote.')
+            : back()->with('error', 'Este documento já não está no pacote.');
     }
 
     public function include(AccountingDocument $document)
     {
         abort_if($document->read_error === 'receipt_withdrawn', 422, 'O agente retirou este recibo da plataforma: não há ficheiro para incluir.');
-        $document->update(['excluded_at' => null, 'excluded_by' => null]);
+        $done = AccountingDocument::whereKey($document->id)->visible()
+            ->update(['excluded_at' => null, 'excluded_by' => null, 'updated_at' => now()]);
 
-        return back()->with('success', 'Documento incluído no pacote.');
+        return $done === 1
+            ? back()->with('success', 'Documento incluído no pacote.')
+            : back()->with('error', 'Este documento já não está no pacote.');
     }
 
     /**

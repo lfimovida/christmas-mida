@@ -72,13 +72,17 @@ class AccountingEmailCapture
     public const RETRY_MINUTES = 15;
 
     /**
-     * Leituras que falharam por causa do ficheiro: não é um documento que se leia.
-     * «ai_invalid» (a IA respondeu, mas sem um resultado válido) NÃO está aqui:
-     * é uma falha do serviço, não prova que o anexo não é uma fatura — volta à
-     * fila escondido e, esgotadas as tentativas, sai com a contagem que ela vê
-     * no mês (Vitor 10/11: antes saía logo, sem nova tentativa nem aviso).
+     * Leituras que falharam por causa do ficheiro, sem dúvida: vazio, ou sem
+     * ficheiro no disco. Tudo o resto não prova que o anexo não é uma fatura e
+     * volta à fila escondido; esgotadas as tentativas, sai com a contagem que
+     * ela vê no mês («N anexos de email não puderam ser lidos»):
+     *  - «ai_invalid»: a IA respondeu sem um resultado válido (Vitor 10/11);
+     *  - «no_pages» / «no_text»: saem também de falhas das ferramentas — pdfinfo
+     *    que falha, tesseract que rebenta ou esgota o orçamento de OCR, /tmp
+     *    cheio (AccountingTextReader) — não só de um ficheiro sem texto
+     *    (revisão adversarial 10/11: uma fatura digitalizada saía logo).
      */
-    public const DOCUMENT_FAILURES = ['empty', 'no_pages', 'no_text', 'missing_file'];
+    public const DOCUMENT_FAILURES = ['empty', 'missing_file'];
 
     /** Marca de um anexo descartado depois de todas as tentativas falharem (contagem no mês). */
     public const UNREADABLE = 'email_unreadable';

@@ -40,6 +40,9 @@ class AccountingEmailCaptureTest extends TestCase
     private array $aiAnswer = ['type' => 'fatura', 'direction' => 'despesa', 'entity_name' => 'Fornecedor Sintético',
         'entity_nif' => '500000000', 'document_number' => 'FT 2026/9', 'date' => '2026-09-03', 'total' => 123.45, 'vat' => 23.08, 'confidence' => 0.95];
 
+    /** O que o leitor de texto falso devolve (pages 0 = pdfinfo falhou; source null = OCR falhou). */
+    public array $textRead = ['text' => 'FATURA FT 2026/9 sintética', 'source' => 'text', 'pages' => 1];
+
     /** Resposta crua da IA falsa (não-JSON), em vez do aiAnswer. */
     private ?string $aiRaw = null;
 
@@ -79,13 +82,13 @@ class AccountingEmailCaptureTest extends TestCase
                 return 'fake';
             }
         });
-        $this->app->instance(AccountingTextReader::class, new class extends AccountingTextReader
+        $this->app->instance(AccountingTextReader::class, new class($this) extends AccountingTextReader
         {
-            public function __construct() {}
+            public function __construct(private $test) {}
 
             public function read(string $bytes, string $mime): array
             {
-                return ['text' => 'FATURA FT 2026/9 sintética', 'source' => 'text', 'pages' => 1];
+                return $this->test->textRead;
             }
         });
     }
@@ -253,7 +256,7 @@ class AccountingEmailCaptureTest extends TestCase
         // Como uma leitura os deixa: um com o serviço em baixo (worker morto a
         // meio), outro sem texto legível.
         $serviceDown->update(['read_status' => AccountingDocument::READ_FAILED, 'read_error' => 'interrupted']);
-        $noText->update(['read_status' => AccountingDocument::READ_FAILED, 'read_error' => 'no_text']);
+        $noText->update(['read_status' => AccountingDocument::READ_FAILED, 'read_error' => 'missing_file']);
         $this->artisan('accounting:dispatch-reads')->assertSuccessful();
 
         // O do serviço continua escondido e volta à fila (mais tarde).
@@ -678,6 +681,64 @@ class AccountingEmailCaptureTest extends TestCase
             ->assertInertia(fn ($page) => $page->where('checks', fn ($checks) => collect($checks)->contains(fn ($c) => $c['kind'] === 'email_unreadable')));
     }
 
+    /**
+     * @return array<string, array{0: array}>
+     */
+    public static function toolFailures(): array
+    {
+        return [
+            'pdfinfo failed (no_pages)' => [['text' => '', 'source' => null, 'pages' => 0]],
+            'OCR failed or timed out (no_text)' => [['text' => '', 'source' => null, 'pages' => 1]],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('toolFailures')]
+    public function test_a_text_tool_failure_never_deletes_a_possible_invoice_at_once(array $read): void
+    {
+        // Revisão adversarial 10/11 (o mesmo defeito do ponto 1 do Vitor):
+        // «no_pages»/«no_text» também saem de falhas das ferramentas (pdfinfo
+        // que falha, tesseract que rebenta ou esgota o tempo, /tmp cheio) e o
+        // anexo saía logo, sem nova tentativa nem contagem. Agora volta à fila
+        // escondido; se continuar sem texto, sai com a contagem.
+        config(['accounting.max_attempts' => 2]);
+        $this->textRead = $read;
+        $df = $this->financialDirector();
+        $this->connectMailbox($df);
+        $this->imap->deliver($df->email, $this->invoiceEmail(AccountingPackTest::pdf('Digitalizada')));
+        $this->poll();
+        $doc = AccountingDocument::sole();
+        $path = $doc->path;
+
+        $this->readQueued();
+        $doc->refresh();
+        $this->assertSame([AccountingDocument::EMAIL_CLASSIFYING, AccountingDocument::READ_PENDING], [$doc->email_status, $doc->read_status]);
+        Storage::disk('private')->assertExists($path);
+        $this->assertCount(0, $this->aiRequests);
+
+        // Sem texto outra vez: sai, contado.
+        $this->travel(AccountingEmailCapture::RETRY_MINUTES + 1)->minutes();
+        $this->readQueued();
+        $doc->refresh();
+        $this->assertSame([AccountingDocument::EMAIL_DISCARDED, AccountingEmailCapture::UNREADABLE], [$doc->email_status, $doc->read_error]);
+        Storage::disk('private')->assertMissing($path);
+    }
+
+    public function test_after_a_text_tool_failure_the_next_attempt_can_still_offer_the_invoice(): void
+    {
+        config(['accounting.max_attempts' => 3]);
+        $this->textRead = ['text' => '', 'source' => null, 'pages' => 0];
+        $df = $this->financialDirector();
+        $this->connectMailbox($df);
+        $this->imap->deliver($df->email, $this->invoiceEmail(AccountingPackTest::pdf('Digitalizada')));
+        $this->poll();
+        $this->readQueued();
+
+        $this->textRead = ['text' => 'FATURA FT 2026/9 sintética', 'source' => 'ocr', 'pages' => 1];
+        $this->travel(AccountingEmailCapture::RETRY_MINUTES + 1)->minutes();
+        $this->readQueued();
+        $this->assertSame(AccountingDocument::EMAIL_PENDING, AccountingDocument::sole()->email_status);
+    }
+
     public function test_a_capture_stuck_in_reading_is_purged_when_the_flag_goes_off(): void
     {
         // Vitor 10/11 (#951): o purgeHidden saltava os «a ler»; com a flag
@@ -741,9 +802,18 @@ class AccountingEmailCaptureTest extends TestCase
         $this->poll();
         $this->readQueued();
         $second = AccountingDocument::where('email_status', AccountingDocument::EMAIL_PENDING)->sole();
-        $once = false;
-        $this->actingAs($df)->post(route('accounting.exclude', $second->id));
-        $this->assertTrue($once);
+        // «Excluir» escreve por query: ela rejeita logo depois de o route
+        // binding carregar o documento, antes da escrita.
+        $bound = false;
+        AccountingDocument::retrieved(function (AccountingDocument $d) use (&$bound, $capture, $df, $second) {
+            if ($bound || $d->id !== $second->id || $d->email_status !== AccountingDocument::EMAIL_PENDING) {
+                return;
+            }
+            $bound = true;
+            $capture->reject($d, (int) $df->id);
+        });
+        $this->actingAs($df)->post(route('accounting.exclude', $second->id))->assertSessionHas('error');
+        $this->assertTrue($bound);
         $this->assertNull($second->fresh()->excluded_at);
         $this->assertSame(AccountingDocument::EMAIL_REJECTED, $second->fresh()->email_status);
     }
