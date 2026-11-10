@@ -1687,10 +1687,10 @@ class MidaToolRegistry
      * company has published (GeneralSetting::isCommissionMonthPublished), exactly
      * like /comissoes.
      *
-     * The headline figures follow the UI, not the raw columns: gross is the
-     * ACTIVE-ONLY gross (Commission::getActiveOnlyGrossCommission) and net is
-     * net_amount plus adjustments — the same arithmetic the PDF and the
-     * cancellation-debt page do.
+     * The headline figures follow the UI: gross is the stored gross
+     * (Commission::displayedGross, LF-1599 — the one the net is computed
+     * from) and net is net_amount plus adjustments — the same numbers the
+     * page, the PDF and the cancellation-debt page show.
      */
     private function getCommissionSummary(array $args, User $user): array
     {
@@ -1730,7 +1730,7 @@ class MidaToolRegistry
             'status' => optional($commission->commissionStatus)->name,
             'status_slug' => optional($commission->commissionStatus)->slug,
             'total_api' => round((float) $commission->total_api, 2),
-            'gross_commission' => $commission->getActiveOnlyGrossCommission(),
+            'gross_commission' => $commission->displayedGross(),
             'adjustments' => round((float) $commission->adjustments->sum('amount'), 2),
             'net_amount' => round((float) $commission->net_amount + (float) $commission->adjustments->sum('amount'), 2),
             'retention_fund' => round((float) $commission->retention_fund, 2),
@@ -4473,7 +4473,7 @@ class MidaToolRegistry
                 'roles' => '*',
                 'def' => [
                     'name' => 'get_commission_summary',
-                    'description' => 'Resumo da comissão de um mês do próprio utilizador: total API, comissão bruta (só apólices ativas), acertos, líquido a receber, fundo de retenção, dívida de cancelados e estado (pendente de recibo / pendente de pagamento / pago). Omita year/month para obter o mês mais recente já publicado. Só CEO e Diretor Financeiro podem indicar user_id de outro colaborador; os restantes vêem apenas os seus meses publicados.',
+                    'description' => 'Resumo da comissão de um mês do próprio utilizador: total API, comissão bruta (a gravada no mês, já com a comissão e o rappel a devolver descontados: a mesma de onde sai o líquido), acertos, líquido a receber, fundo de retenção, dívida de cancelados e estado (pendente de recibo / pendente de pagamento / pago). Omita year/month para obter o mês mais recente já publicado. Só CEO e Diretor Financeiro podem indicar user_id de outro colaborador; os restantes vêem apenas os seus meses publicados.',
                     'parameters' => [
                         'type' => 'object',
                         'properties' => [

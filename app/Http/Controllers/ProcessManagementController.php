@@ -3652,7 +3652,7 @@ class ProcessManagementController extends Controller
 
         $data = $request->validate([
             'sources'   => 'nullable|array|max:6',
-            'sources.*' => 'string|in:note,whatsapp,email,client_email,client_reply,platform,portal_robot',
+            'sources.*' => 'string|in:note,whatsapp,email,client_email,client_reply,platform,portal_robot,whatsapp_consent',
             'direction' => 'nullable|string|in:' . implode(',', \App\Services\ProcessTimeline\TimelineQuery::DIRECTIONS),
             'person'    => 'nullable|integer|min:1',
             'from'      => 'nullable|date_format:Y-m-d',
@@ -6889,6 +6889,13 @@ class ProcessManagementController extends Controller
             // WITHDRAWING a consent. Absent still means "leave alone"; present
             // now has to say true or false.
             'whatsapp_opt_in' => 'sometimes|boolean',
+            // LF-1646 (race): the value the card was showing when it was opened.
+            // Without it the server cannot tell "staff ticked the box" from "the
+            // form still shows a consent the client withdrew a minute ago on the
+            // public page" — and the second re-enabled the withdrawn permission.
+            // Required whenever the opt-in is sent, so no caller can bring the
+            // stale-form overwrite back by leaving it out.
+            'whatsapp_opt_in_seen' => 'required_with:whatsapp_opt_in|boolean',
             // Nullable, NOT required, and deliberately so: the column was made
             // nullable by 2025_12_03_221256 and holders created before the field
             // was collected still have it empty. Requiring it here would block
@@ -6989,28 +6996,67 @@ class ProcessManagementController extends Controller
         $holder->name = $validated['name'];
         $holder->email = $validated['email'];
         $holder->phone_number = $validated['phone'];
-        if (array_key_exists('whatsapp_opt_in', $validated)) {
-            // The transition rule (stamp only on false→true, leave a standing
-            // consent alone, clear the whole evidence set on withdrawal) lives on
-            // the model, because this is one of THREE places that record this
-            // consent — the public financing form and the RGPD signing page are
-            // the others, and writing the rule out three times is how the "an
-            // unrelated re-save moved the Art. 7 date" bug gets back in.
-            //
-            // The staff label, not the client's first-person sentence: storing
-            // the latter here would claim the client read something he was never
-            // shown. whatsapp_opt_in_source is what tells the two apart later.
-            $holder->recordWhatsAppOptIn(
-                (bool) $validated['whatsapp_opt_in'],
-                \App\Models\AccountHolder::WHATSAPP_SOURCE_STAFF,
-                \App\Models\AccountHolder::WHATSAPP_CONSENT_TEXT_STAFF,
-                Auth::id(),
-                $request->ip(),
-            );
-        }
         $holder->birth_date = $birthDate;
-        $this->writeUnlessRgpdWithdrawn($proposal, function () use ($holder) {
+        $this->writeUnlessRgpdWithdrawn($proposal, function () use ($holder, $proposal, $validated, $request) {
+            // LF-1646 (race): the consent columns are re-read HERE, under the
+            // row lock, not taken from the copy loaded at the top of the
+            // request. The public RGPD toggle locks the same row, so the two
+            // writes are serialised, and whatever the client did before this
+            // point is what we compare against — never a stale in-memory value
+            // (which also wrote a «registou» line for a consent that the save
+            // did not, in fact, put back).
+            $consentColumns = [
+                'whatsapp_opt_in', 'whatsapp_opt_in_at', 'whatsapp_opt_in_by',
+                'whatsapp_opt_in_source', 'whatsapp_opt_in_text', 'whatsapp_opt_in_ip',
+            ];
+            $locked = \App\Models\AccountHolder::whereKey($holder->id)->lockForUpdate()->first($consentColumns);
+            if ($locked) {
+                foreach ($consentColumns as $column) {
+                    $holder->setAttribute($column, $locked->getAttributes()[$column] ?? null);
+                }
+                $holder->syncOriginalAttributes($consentColumns);
+            }
+            $stored = (bool) $holder->whatsapp_opt_in;
+
+            // Only a change the person made on the card counts: the box differs
+            // from what the card showed when it was opened. A name save that
+            // leaves the box as it was must not touch the consent, whatever the
+            // client did on the public page meanwhile — a withdrawal always wins
+            // over a form that was simply re-sent.
+            if (array_key_exists('whatsapp_opt_in', $validated)
+                && (bool) $validated['whatsapp_opt_in'] !== (bool) $validated['whatsapp_opt_in_seen']) {
+                // The transition rule (stamp only on false→true, leave a standing
+                // consent alone, clear the whole evidence set on withdrawal) lives on
+                // the model, because this is one of THREE places that record this
+                // consent — the public financing form and the RGPD signing page are
+                // the others, and writing the rule out three times is how the "an
+                // unrelated re-save moved the Art. 7 date" bug gets back in.
+                //
+                // The staff label, not the client's first-person sentence: storing
+                // the latter here would claim the client read something he was never
+                // shown. whatsapp_opt_in_source is what tells the two apart later.
+                $holder->recordWhatsAppOptIn(
+                    (bool) $validated['whatsapp_opt_in'],
+                    \App\Models\AccountHolder::WHATSAPP_SOURCE_STAFF,
+                    \App\Models\AccountHolder::WHATSAPP_CONSENT_TEXT_STAFF,
+                    Auth::id(),
+                    $request->ip(),
+                );
+            }
             $holder->save();
+
+            // LF-1646: the permission moving is evidence (Art. 7) — one line in
+            // the process history when the value really changed, same rule as
+            // the public RGPD toggle. A refused grant (2nd titular) is no event.
+            if ((bool) $holder->whatsapp_opt_in !== $stored) {
+                \App\Services\WhatsAppConsentHistory::byStaff(
+                    (int) $proposal->id,
+                    $proposal->proposal_status_id,
+                    Auth::id(),
+                    (bool) $holder->first_holder,
+                    (bool) $holder->whatsapp_opt_in,
+                );
+            }
         });
 
         // If the email changed AND there's a pending consent for this holder,
