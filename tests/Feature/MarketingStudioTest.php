@@ -653,6 +653,26 @@ class MarketingStudioTest extends TestCase
         $this->assertSame([], Storage::disk('private')->allFiles());
     }
 
+    public function test_generating_never_imposes_a_time_limit_on_a_process_that_has_none(): void
+    {
+        // Sem limite (CLI/testes): um set_time_limit(300) aqui matava a suite inteira 300 s depois.
+        $ceo = $this->person('CEO');
+        set_time_limit(0);
+        $row = app(MarketingStudioService::class)->request($ceo, ['format' => 'post', 'prompt' => 'Sem limite', 'variations' => 1]);
+        app(MarketingStudioService::class)->generate($row->id, $row->generation);
+        $this->assertSame('0', ini_get('max_execution_time'));
+
+        // Com limite (pedido web): alarga-o para caber a chamada ao modelo.
+        try {
+            set_time_limit(30);
+            $row = app(MarketingStudioService::class)->request($ceo, ['format' => 'post', 'prompt' => 'Com limite', 'variations' => 1]);
+            app(MarketingStudioService::class)->generate($row->id, $row->generation);
+            $this->assertGreaterThanOrEqual(300, (int) ini_get('max_execution_time'));
+        } finally {
+            set_time_limit(0);
+        }
+    }
+
     // ------------------------------------------------------------ 2.ª revisão do #795 (MED-1 a MED-3)
 
     /**

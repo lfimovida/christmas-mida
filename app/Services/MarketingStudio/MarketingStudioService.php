@@ -164,7 +164,11 @@ TXT;
             return;
         }
 
-        @set_time_limit(max(300, (int) config('services.marketing_studio.image.timeout') + 60));
+        // Só alarga um limite que já existe (pedido web). Sem limite (CLI, testes, worker)
+        // não se impõe um: 300 s depois o processo inteiro morreria a meio de outra coisa.
+        if ((int) ini_get('max_execution_time') > 0) {
+            @set_time_limit(max(300, (int) config('services.marketing_studio.image.timeout') + 60));
+        }
 
         $row = MarketingStudioGeneration::with('house.images')->find($id);
         if (! $row) {
