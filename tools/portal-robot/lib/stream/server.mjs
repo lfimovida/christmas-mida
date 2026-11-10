@@ -66,7 +66,7 @@ export async function startStreamServer(o) {
     const doFetch = o.fetch || fetch;
     const sessions = new Map();
     const usedNonces = new Map(); // nonce → exp
-    let launcherHealth = { up: false, at: -Infinity };
+    let launcherHealth = { up: false, at: -Infinity, pending: null };
     const allowedOrigins = new Set((o.allowedOrigins || []).map((s) => new URL(s).origin));
 
     async function callback(sid, kind, payload) {
@@ -146,10 +146,16 @@ export async function startStreamServer(o) {
                 // Cached: this route is public, and must not turn into one launcher call per request.
                 const body = { ok: true, sessions: sessions.size };
                 if (typeof o.launcher?.healthy === 'function') {
-                    if (Date.now() - launcherHealth.at >= (o.launcherHealthTtlMs ?? 10_000)) {
-                        launcherHealth = { up: await o.launcher.healthy(), at: Date.now() };
+                    // concurrent requests share the check in flight (validation of #975)
+                    if (!launcherHealth.pending && Date.now() - launcherHealth.at >= (o.launcherHealthTtlMs ?? 10_000)) {
+                        launcherHealth.pending = Promise.resolve(o.launcher.healthy())
+                            .catch(() => false)
+                            .then((up) => {
+                                launcherHealth = { up, at: Date.now(), pending: null };
+                                return up;
+                            });
                     }
-                    body.launcher = launcherHealth.up ? 'up' : 'down';
+                    body.launcher = (await (launcherHealth.pending ?? launcherHealth.up)) ? 'up' : 'down';
                 }
                 return json(res, 200, body);
             }

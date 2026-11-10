@@ -266,10 +266,13 @@ export const defaultInstance = () => String(process.env.PORTAL_STREAM_INSTANCE |
  * started by THIS instance (a previous run of it, so nothing of it is live) or
  * when it is older than maxSeconds + a minute (past its hard lifetime: stuck).
  * Another instance's younger containers are live sessions: left alone.
- * @param {{docker?: string, instance?: string, maxSeconds?: number, now?: number, run?: Function}} o
+ * `ownBefore` (ms): only this instance's containers created before it are
+ * leftovers; one created later belongs to the running process (a background
+ * reap must never remove a session that process has just opened).
+ * @param {{docker?: string, instance?: string, maxSeconds?: number, now?: number, ownBefore?: number, run?: Function}} o
  * @returns {Promise<number>} how many were removed
  */
-export async function reapOrphanContainers({ docker = 'docker', instance = defaultInstance(), maxSeconds = 1200, now = Date.now(), run = execFileP } = {}) {
+export async function reapOrphanContainers({ docker = 'docker', instance = defaultInstance(), maxSeconds = 1200, now = Date.now(), ownBefore = Infinity, run = execFileP } = {}) {
     const { stdout } = await run(docker, ['ps', '-a', '--filter', `label=${SESSION_LABEL}`, '--format', `{{.ID}}\t{{.Label "${INSTANCE_LABEL}"}}\t{{.CreatedAt}}`], { timeout: 30_000 });
     const stale = [];
     for (const line of String(stdout).split('\n')) {
@@ -279,7 +282,8 @@ export async function reapOrphanContainers({ docker = 'docker', instance = defau
         const m = /^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d) ([+-]\d\d)(\d\d)/.exec(String(createdAt || '').trim());
         const created = m ? Date.parse(`${m[1]}T${m[2]}${m[3]}:${m[4]}`) : NaN;
         const tooOld = Number.isFinite(created) && now - created > (maxSeconds + 60) * 1000;
-        if ((owner || '').trim() === instance || tooOld) stale.push(id.trim());
+        const ownLeftover = (owner || '').trim() === instance && (ownBefore === Infinity || (Number.isFinite(created) && created < ownBefore));
+        if (ownLeftover || tooOld) stale.push(id.trim());
     }
     if (stale.length) await run(docker, ['rm', '-fv', ...stale], { timeout: 60_000 });
     return stale.length;
@@ -387,13 +391,13 @@ export class DockerLauncher {
 }
 
 /** A signed request to the launcher service; resolves with {status, body}. */
-async function launcherCall(url, key, method, path, payload) {
+async function launcherCall(url, key, method, path, payload, timeoutMs = 35_000) {
     const body = payload === undefined ? '' : JSON.stringify(payload);
     const r = await fetch(`${url}${path}`, {
         method,
         headers: { 'content-type': 'application/json', [SIGNATURE_HEADER]: signRequest(key, method, path, body) },
         body: body === '' ? undefined : body,
-        signal: AbortSignal.timeout(35_000),
+        signal: AbortSignal.timeout(timeoutMs),
     });
     const text = await r.text();
     let json = null;
@@ -412,9 +416,9 @@ async function launcherCall(url, key, method, path, payload) {
  * names the session.
  */
 export class RemoteDockerLauncher {
-    constructor({ url, key, instance = defaultInstance(), cdpPort = 9222, retryMs = 1_000 }) {
+    constructor({ url, key, instance = defaultInstance(), cdpPort = 9222, retryMs = 1_000, startedAt = Date.now() }) {
         if (!url || !key) throw new Error('RemoteDockerLauncher needs the launcher url and key');
-        Object.assign(this, { url: String(url).replace(/\/+$/, ''), key, instance, cdpPort, retryMs });
+        Object.assign(this, { url: String(url).replace(/\/+$/, ''), key, instance, cdpPort, retryMs, startedAt });
     }
 
     /**
@@ -435,7 +439,8 @@ export class RemoteDockerLauncher {
         const name = sessionContainerName(sid);
         let created;
         try {
-            created = await launcherCall(this.url, this.key, 'POST', '/sessions', { name, instance: this.instance });
+            // longer than the launcher's worst case (name check, count, run, clean-up)
+            created = await launcherCall(this.url, this.key, 'POST', '/sessions', { name, instance: this.instance }, 90_000);
         } catch (e) {
             created = { status: 0 };
         }
@@ -459,7 +464,10 @@ export class RemoteDockerLauncher {
 
     /** Startup: the launcher removes this instance's leftovers and stuck containers. */
     async reap() {
-        const r = await launcherCall(this.url, this.key, 'POST', '/reap', { instance: this.instance });
+        // Docker reports creation to the second: one second of margin, so a session
+        // this process opened in its first second is never taken for a leftover
+        const before = Math.floor(this.startedAt / 1000) * 1000 - 1000;
+        const r = await launcherCall(this.url, this.key, 'POST', '/reap', { instance: this.instance, before });
         if (r.status !== 200) throw new Error(`launcher reap failed (${r.status})`);
         return Number(r.body?.count) || 0;
     }

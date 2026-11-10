@@ -70,19 +70,69 @@ export async function startLauncherService(o) {
     const maxSeconds = Number(o.maxSeconds) || 1200;
     const maxSessions = Number(o.maxSessions) || 3;
     const healthTtlMs = o.healthTtlMs ?? 10_000;
-    let health = { ok: false, at: -Infinity };
+    let health = { ok: false, at: -Infinity, pending: null };
 
-    async function healthy() {
-        if (Date.now() - health.at < healthTtlMs) return health.ok;
-        let ok = true;
-        try {
-            await run(docker, ['image', 'inspect', o.image], { timeout: 10_000 });
-            await run(docker, ['network', 'inspect', o.network], { timeout: 10_000 });
-        } catch {
-            ok = false;
+    // concurrent callers share one check (in flight or cached)
+    function healthy() {
+        if (health.pending) return health.pending;
+        if (Date.now() - health.at < healthTtlMs) return Promise.resolve(health.ok);
+        health.pending = (async () => {
+            let ok = true;
+            try {
+                await Promise.all([
+                    run(docker, ['image', 'inspect', o.image], { timeout: 10_000 }),
+                    run(docker, ['network', 'inspect', o.network], { timeout: 10_000 }),
+                ]);
+            } catch {
+                ok = false;
+            }
+            health = { ok, at: Date.now(), pending: null };
+            return ok;
+        })();
+        return health.pending;
+    }
+
+    /** The ids of labelled session containers with exactly this name (any state). */
+    async function sessionIds(name) {
+        const { stdout } = await run(docker, ['ps', '-aq', '--filter', `label=${SESSION_LABEL}`, '--filter', `name=^/${name}$`], { timeout: 10_000 });
+        return String(stdout).split('\n').map((s) => s.trim()).filter((s) => /^[a-f0-9]{6,64}$/.test(s));
+    }
+
+    async function removeSession(name) {
+        const ids = await sessionIds(name);
+        if (ids.length) await run(docker, ['rm', '-fv', ...ids], { timeout: 30_000 });
+    }
+
+    // One session start at a time: the count and the `docker run` must not interleave,
+    // or parallel requests all see room under the cap (validation of #975).
+    let queue = Promise.resolve();
+    function serialised(task) {
+        const result = queue.then(task);
+        queue = result.catch(() => {});
+        return result;
+    }
+
+    async function startSession(req, name, instance) {
+        // the caller gave up while this request waited its turn: start nothing nobody tracks
+        if (req.socket.destroyed) return [499, { error: 'gone' }];
+        // a name already in use is never started over, nor removed on failure (it is someone else's)
+        if ((await sessionIds(name)).length) return [409, { error: 'exists' }];
+        const { stdout } = await run(docker, ['ps', '-q', '--filter', `label=${SESSION_LABEL}`], { timeout: 10_000 });
+        const live = String(stdout).split('\n').filter((s) => s.trim()).length;
+        if (live >= maxSessions) {
+            log('launcher_refused', { step: 'busy', count: live });
+            return [429, { error: 'busy' }];
         }
-        health = { ok, at: Date.now() };
-        return ok;
+        const args = dockerRunArgs({ name, network: o.network, image: o.image, proxyUrl: o.proxyUrl, memory, cpus, maxSeconds, instance });
+        try {
+            await run(docker, args, { timeout: 30_000 });
+        } catch (e) {
+            // `docker run -d` can create the container and still fail or time out: never leave it behind
+            await removeSession(name).catch(() => {});
+            throw e;
+        }
+        log('launcher_started', {});
+        return [201, { name }];
     }
 
     async function handle(req, res) {
@@ -111,22 +161,18 @@ export async function startLauncherService(o) {
             if (typeof name !== 'string' || !SESSION_NAME_RE.test(name) || typeof instance !== 'string' || !INSTANCE_RE.test(instance)) {
                 return json(res, 400, { error: 'name' });
             }
-            const { stdout } = await run(docker, ['ps', '-q', '--filter', `label=${SESSION_LABEL}`], { timeout: 10_000 });
-            const live = String(stdout).split('\n').filter((s) => s.trim()).length;
-            if (live >= maxSessions) {
-                log('launcher_refused', { step: 'busy', count: live });
-                return json(res, 429, { error: 'busy' });
-            }
-            const args = dockerRunArgs({ name, network: o.network, image: o.image, proxyUrl: o.proxyUrl, memory, cpus, maxSeconds, instance });
-            await run(docker, args, { timeout: 30_000 });
-            log('launcher_started', {});
-            return json(res, 201, { name });
+            const [status, body] = await serialised(() => startSession(req, name, instance));
+            return json(res, status, body);
         }
 
         if (req.method === 'POST' && url.pathname === '/reap') {
-            const { instance } = data;
+            const { instance, before } = data;
             if (typeof instance !== 'string' || !INSTANCE_RE.test(instance)) return json(res, 400, { error: 'instance' });
-            const count = await reapOrphanContainers({ docker, instance, maxSeconds, run });
+            // the caller's start time: its own containers created later are live sessions, not leftovers
+            if (before !== undefined && !(Number.isInteger(before) && before >= 0 && before <= Date.now() + 60_000)) {
+                return json(res, 400, { error: 'before' });
+            }
+            const count = await reapOrphanContainers({ docker, instance, maxSeconds, run, ownBefore: before ?? Infinity });
             return json(res, 200, { count });
         }
 
@@ -136,9 +182,7 @@ export async function startLauncherService(o) {
             if (req.method === 'GET' && m[2]) return json(res, 200, { ip: await containerIp(docker, name, o.network, run) });
             if (req.method === 'DELETE' && !m[2]) {
                 // only a container that is one of ours: the session label and exactly this name
-                const { stdout } = await run(docker, ['ps', '-aq', '--filter', `label=${SESSION_LABEL}`, '--filter', `name=^/${name}$`], { timeout: 10_000 });
-                const ids = String(stdout).split('\n').map((s) => s.trim()).filter((s) => /^[a-f0-9]{6,64}$/.test(s));
-                if (ids.length) await run(docker, ['rm', '-fv', ...ids], { timeout: 30_000 });
+                await removeSession(name);
                 return json(res, 204);
             }
         }
