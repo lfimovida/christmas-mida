@@ -167,6 +167,10 @@ return [
         'ticket_drafts_enabled' => EnvDefault::get('MIDA_TICKET_DRAFTS_ENABLED', false),
 
         'visual_assets_enabled' => EnvDefault::get('MIDA_VISUAL_ASSETS_ENABLED', false),
+        // LF-1661 — enviar PDFs e fotografias no chat da Mida (upload, extração
+        // no servidor, CC só com o consentimento do titular assinado). Desligado:
+        // as rotas de anexos dão 404 e as mensagens recusam attachment_ids.
+        'chat_uploads_enabled' => EnvDefault::get('MIDA_CHAT_UPLOADS_ENABLED', false),
         // LF-100059 — fornecedor de IA por funcionalidade de TEXTO: `azure` (por
         // omissão) ou `fireworks`. MIDA_PROVIDER é o nome antigo do do chat e
         // continua a valer quando MIDA_AI_PROVIDER não está definida. A OCR do
