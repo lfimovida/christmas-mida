@@ -41,7 +41,7 @@ class ImportCancellationDebtExcel extends Command
                             {saldos? : Path to Saldos dos Canselados workbook (source of FUNDO DE RETENÇÃO)}
                             {--dry-run : Show what would be imported without saving}
                             {--force : Skip confirmation prompt}
-                            {--sign-reviewed : LF-100722 — confirm the Atraso sign was reviewed (positive = debt the agent owes)}';
+                            {--sign-reviewed : LF-100722 — required to write. WARNING: still writes Atraso values as DEBT and deletes every imported row, including the consultants\' CREDITS (LF-1651). Fix the sign first}';
 
     protected $description = "Import opening dívida (from Comissoes em atraso) and opening retention fund (from Saldos dos Canselados) for all mediadores";
 

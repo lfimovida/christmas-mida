@@ -33,7 +33,12 @@ const translateEntryType = (type) => {
     }
 };
 
-const isDebitType = (type) => type === 'debt_created' || type === 'imported';
+// LF-100722 — um imported negativo é crédito do consultor (LF-1651), não dívida.
+const isDebitEntry = (entry) => entry.entry_type === 'debt_created'
+    || (entry.entry_type === 'imported' && Number(entry.amount) > 0);
+const entryLabel = (entry) => (entry.entry_type === 'imported' && Number(entry.amount) < 0)
+    ? 'Crédito importado'
+    : translateEntryType(entry.entry_type);
 
 export default function CancellationDebt({
     auth,
@@ -432,11 +437,11 @@ export default function CancellationDebt({
                                                 </td>
                                                 <td className="py-2 px-3">
                                                     <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${
-                                                        isDebitType(entry.entry_type)
+                                                        isDebitEntry(entry)
                                                             ? 'bg-red-100 text-red-700'
                                                             : 'bg-green-100 text-green-700'
                                                     }`}>
-                                                        {translateEntryType(entry.entry_type)}
+                                                        {entryLabel(entry)}
                                                     </span>
                                                 </td>
                                                 <td className={`py-2 px-3 text-right font-bold whitespace-nowrap ${entry.amount >= 0 ? 'text-red-600' : 'text-green-600'}`}>
