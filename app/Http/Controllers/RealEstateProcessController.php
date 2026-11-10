@@ -3253,7 +3253,14 @@ class RealEstateProcessController extends Controller
 
         if ($house->deactivated_by === House::DEACTIVATED_BY_PROCESS
             && (int) $house->deactivated_by_process_id !== (int) $process->id) {
-            return 'O anúncio foi suspenso por outro processo deste imóvel; só esse processo o pode retomar.';
+            // LF-100650 (validation): a house has one active process at a time,
+            // so the one that suspended it is usually closed (or deleted) and can
+            // no longer resume it; then only management can.
+            $suspender = RealEstateProcess::find($house->deactivated_by_process_id);
+
+            return $suspender && $suspender->advertises()
+                ? 'O anúncio foi suspenso por outro processo deste imóvel; só esse processo o pode retomar.'
+                : 'O anúncio foi suspenso por um processo anterior deste imóvel, que já não está ativo. Só a gestão o pode voltar a ativar, em Gestão de Imóveis.';
         }
 
         return 'O imóvel está desativado em Gestão de Imóveis. Só a gestão o pode voltar a ativar.';

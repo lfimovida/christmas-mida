@@ -331,10 +331,54 @@ class HouseDeactivationSourceTest extends TestCase
             'deactivated_by_process_id' => $process->id + 1000,
         ])->saveQuietly();
 
+        // LF-100650 (validation): the suspending process no longer exists, so
+        // it cannot resume either — the sentence points to management.
         $ad = $this->advertising($process);
         $this->assertFalse($ad['can_resume']);
-        $this->assertStringContainsString('outro processo', $ad['resume_refusal']);
-        $this->assertStringContainsString('outro processo', $ad['house_veto_reason']);
+        $this->assertStringContainsString('processo anterior', $ad['resume_refusal']);
+        $this->assertStringContainsString('Só a gestão', $ad['resume_refusal']);
+        $this->assertStringContainsString('processo anterior', $ad['house_veto_reason']);
+    }
+
+    /** LF-100650 (validation): the process that suspended it was closed; a new one for the house is sent to management. */
+    public function test_a_suspension_by_a_closed_process_points_the_new_process_to_management(): void
+    {
+        $previous = $this->publishedProcess();
+        $house = $previous->house;
+        $this->suspendFromProcess($previous);
+        $previous->update(['stage' => 'Recusado']);
+        $this->assertFalse($previous->fresh()->advertises());
+
+        $current = RealEstateProcess::create(array_merge(
+            \Illuminate\Support\Arr::except($previous->fresh()->getAttributes(), ['id', 'created_at', 'updated_at']),
+            ['stage' => 'Anúncio do Imóvel', 'house_id' => $house->id],
+        ));
+
+        $ad = $this->advertising($current->fresh());
+        $this->assertFalse($ad['can_resume']);
+        $this->assertSame(
+            'O anúncio foi suspenso por um processo anterior deste imóvel, que já não está ativo. Só a gestão o pode voltar a ativar, em Gestão de Imóveis.',
+            $ad['resume_refusal'],
+        );
+        $this->resume($current)->assertSessionHasErrors('reason');
+        $this->assertOffTheSite($house);
+    }
+
+    /** While the suspending process still advertises, the sentence names it. */
+    public function test_a_suspension_by_another_advertising_process_names_that_process(): void
+    {
+        $other = $this->publishedProcess();
+        $house = $other->house;
+        $this->suspendFromProcess($other);
+
+        $current = RealEstateProcess::create(array_merge(
+            \Illuminate\Support\Arr::except($other->fresh()->getAttributes(), ['id', 'created_at', 'updated_at']),
+            ['stage' => 'Anúncio do Imóvel', 'house_id' => $house->id],
+        ));
+
+        $ad = $this->advertising($current->fresh());
+        $this->assertFalse($ad['can_resume']);
+        $this->assertStringContainsString('só esse processo o pode retomar', $ad['resume_refusal']);
     }
 
     /** Houses switched off before the column existed: origin unknown, not resumable. */
