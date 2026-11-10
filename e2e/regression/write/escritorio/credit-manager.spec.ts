@@ -262,7 +262,8 @@ test.describe('Gestora de Crédito — vê os processos atribuídos a ela', () =
 test.describe('Super Gestora de Crédito — fecha o processo', () => {
   test.use({ role: 'creditManager' });
 
-  test('descontinua o processo com motivo e a etapa fica gravada', async ({ page, pageErrors }) => {
+  // LF-100700 (validation): tagged too, so the pre-deploy smoke closes the process it creates.
+  test('descontinua o processo com motivo e a etapa fica gravada', { tag: '@predeploy' }, async ({ page, pageErrors }) => {
     test.skip(!detailPath, 'O processo do 1.º teste não foi criado');
     await gotoReady(page, detailPath);
     await expect(stageBox(page, 'RGPD enviado')).toBeChecked();
