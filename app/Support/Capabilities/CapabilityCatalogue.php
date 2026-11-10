@@ -69,6 +69,7 @@ final class CapabilityCatalogue
         'comissoes.rever_publicar' => 'Rever, ajustar, excluir apólices e publicar as comissões do mês',
         'comissoes.pagar' => 'Marcar comissões como pagas e exportar recibos',
         'comissoes.em_atraso' => 'Relatório de prémios em atraso (valor dos recibos em atraso, por agente)',
+        'comissoes.a_guardar' => 'Comissões a guardar: em atraso e fundo dos cancelados, por pessoa e acumulado até ao mês (LF-1651)',
         'comissoes.diagnostico' => 'Página de diagnóstico do cálculo de comissões',
         'comissoes.ver_financeiro' => 'Vista financeira das comissões (todas as pessoas)',
         'comissoes.ver_equipa' => 'Comissões, pagamentos e carteira da própria estrutura (LF-1399)',

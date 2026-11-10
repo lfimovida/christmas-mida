@@ -884,19 +884,10 @@ class CommissionController extends Controller
                     }
                 }
 
-                // Calculate active-only gross (matching PDF logic)
-                $personalFunding = $commissionSummary->getPersonalFunding();
-                $teamFunding = $commissionSummary->getTeamFunding();
-                $activeOnlyGross = round(
-                    $policies->where('status', 'A')->sum('total_commission')
-                    + $personalFunding->commission_receivable
-                    + $teamFunding->commission_receivable
-                    + $personalFunding->royal_receivable
-                    + $teamFunding->royal_receivable
-                    + ($personalTotals->bonus_receivable ?? 0)
-                    + ($teamTotals->bonus_receivable ?? 0),
-                    2
-                );
+                // LF-1599: the gross the calculator computed the net from,
+                // as the stored commission shows it once generated (the line
+                // sum re-added rounded lines and left refunds out).
+                $activeOnlyGross = round((float) $commissionSummary->gross_commission, 2);
 
                 return response()->json([
                     'id' => $commissionId,
@@ -1076,7 +1067,12 @@ class CommissionController extends Controller
             ->where('status', 'C')->sum('total_commission');
         $exclusionsAdjustment = -$excludedActiveCommission + $excludedCancelledCommission;
 
-        $adjustedGross = $commission->getActiveOnlyGrossCommission();
+        // LF-1599: the stored gross, the one the net is computed from (the
+        // line sum re-added rounded lines and dropped cancelled ones, so it
+        // could show a gross below the net). An exclusion made after the
+        // generation moves gross and net together at the next generation;
+        // until then `exclusions_pending` says so.
+        $adjustedGross = $commission->displayedGross();
         $adjustedRefundTotal = (float) $commission->commission_refund_total;
         $adjustedRetention = (float) $commission->retention_fund;
         // Trust the stored net_amount (the calculator already netted gross of
@@ -1355,7 +1351,7 @@ class CommissionController extends Controller
                     // Trust stored net_amount + add adjustments. See note in
                     // getCommissionSummary().
                     'net_amount' => (float) $c->net_amount + (float) $c->adjustments->sum('amount'),
-                    'gross_commission' => $c->getActiveOnlyGrossCommission(),
+                    'gross_commission' => $c->displayedGross(),
                     'retention_fund' => (float) $c->retention_fund,
                     'commission_refund_total' => (float) $c->commission_refund_total,
                     'total_api' => (float) $c->total_api,

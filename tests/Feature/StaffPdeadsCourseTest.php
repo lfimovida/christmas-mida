@@ -14,8 +14,9 @@ use Tests\TestCase;
  * quem marcou e quando) e a bandeira na lista da equipa para o filtro.
  *
  * Quem marca: quem gere a equipa; DE/DDJ só a sua equipa; a Diretora
- * Financeira e a Gestora de Crédito veem a ficha mas não marcam. A lista e a
- * ficha seguem o acesso que já tinham.
+ * Financeira também marca, de qualquer pessoa (LF-1654, André 09/11: é ela
+ * quem renova o curso todos os anos); a Gestora de Crédito vê a lista mas não
+ * marca. A lista e a ficha seguem o acesso que já tinham.
  */
 class StaffPdeadsCourseTest extends TestCase
 {
@@ -96,14 +97,33 @@ class StaffPdeadsCourseTest extends TestCase
         $this->assertFalse($this->outside->fresh()->pdeads_course_done);
     }
 
+    public function test_financial_director_marks_and_dates_anyone(): void
+    {
+        // LF-1654 — não está limitada a uma equipa: a pessoa fora de qualquer
+        // equipa e a de uma equipa de DE passam, e o rasto diz que foi ela.
+        $fd = $this->person('FinancialDirector');
+        foreach ([$this->inside, $this->outside] as $target) {
+            $this->actingAs($fd)
+                ->put($this->url($target), ['done' => true, 'on' => '2026-02-14'])
+                ->assertRedirect()
+                ->assertSessionHasNoErrors();
+            $fresh = $target->fresh();
+            $this->assertTrue($fresh->pdeads_course_done);
+            $this->assertSame('2026-02-14', $fresh->pdeads_course_on->format('Y-m-d'));
+            $this->assertSame($fd->id, $fresh->pdeads_course_marked_by_id);
+        }
+
+        // As mesmas regras de validação de toda a gente.
+        $this->actingAs($fd)
+            ->put($this->url($this->outside), ['done' => true, 'on' => now()->addDay()->toDateString()])
+            ->assertSessionHasErrors('on');
+        $this->assertSame('2026-02-14', $this->outside->fresh()->pdeads_course_on->format('Y-m-d'));
+    }
+
     public function test_roles_that_only_view_cannot_mark(): void
     {
-        // A Diretora Financeira abre a ficha mas a rota recusa (403); a Gestora
-        // de Crédito (só a lista) e quem não é da gestão são reenviadas pelo
-        // middleware da equipa, sem gravar.
-        $r = $this->actingAs($this->person('FinancialDirector'))
-            ->put($this->url($this->inside), ['done' => true]);
-        $this->assertSame(403, $r->getStatusCode(), 'Location: ' . $r->headers->get('Location'));
+        // A Gestora de Crédito (só a lista) e quem não é da gestão são
+        // reenviadas pelo middleware da equipa, sem gravar.
         foreach (['CreditTeamManager', 'Consultant'] as $role) {
             $this->actingAs($this->person($role))
                 ->put($this->url($this->inside), ['done' => true])
@@ -124,11 +144,12 @@ class StaffPdeadsCourseTest extends TestCase
                 ->where('pdeadsCourse.marked_by_name', $ceo->name)
                 ->where('pdeadsCourse.can_edit', true));
 
+        // LF-1654 — a ficha oferece-lhe o que a rota aceita.
         $fd = $this->person('FinancialDirector');
         $this->actingAs($fd)->get(route('staff.edit', $this->inside->id))
             ->assertInertia(fn (Assert $page) => $page
                 ->where('pdeadsCourse.done', true)
-                ->where('pdeadsCourse.can_edit', false));
+                ->where('pdeadsCourse.can_edit', true));
     }
 
     public function test_list_carries_the_flag_for_the_filter(): void

@@ -258,6 +258,19 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('password-reset-submit', fn (Request $request) => Limit::perMinute(6)
             ->by('password-reset-submit:'.$request->ip()));
 
+        // LF-100683 — POST /recuperar-password (pedir o link) também é
+        // público. O Laravel só trava a mesma conta (1/min): sem isto, uma
+        // máquina disparava pedidos para muitos emails diferentes e enchia o
+        // servidor de email (que já baniu o IP partilhado). Por IP, 6/min, com
+        // balde próprio (não gasta o do password-reset-submit). A resposta é o
+        // erro do próprio formulário, não uma página 429, e não depende do
+        // email: não revela se a conta existe.
+        RateLimiter::for('password-reset-request', fn (Request $request) => Limit::perMinute(6)
+            ->by('password-reset-request:'.$request->ip())
+            ->response(fn () => back()->withErrors([
+                'email' => 'Demasiados pedidos. Tente novamente daqui a um minuto.',
+            ])));
+
         // LF-319 — the recruitment form stores a CV (up to 5 MB) per submission:
         // public-forms alone allowed ~190 GB/day per IP onto the private disk.
         // Per IP only, counting every submission. The per-EMAIL allowance lives in

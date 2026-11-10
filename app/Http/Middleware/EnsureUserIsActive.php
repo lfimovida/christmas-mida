@@ -44,7 +44,7 @@ class EnsureUserIsActive
 
         Auth::logout();
         // O grupo `api` só tem sessão quando o pedido vem do frontend
-        // (Sanctum stateful / EnsureApiSession).
+        // (Sanctum stateful; LF-100657 tirou o EnsureApiSession).
         if ($request->hasSession()) {
             $request->session()->invalidate();
             $request->session()->regenerateToken();

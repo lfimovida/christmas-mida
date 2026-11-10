@@ -86,7 +86,8 @@ Route::get('/favoritos', [RealEstateController::class, 'favorites'])->name('favo
 // Email copy-link helper — auto-copies a URL to clipboard when opened in browser
 Route::get('/copiar-link', function (\Illuminate\Http\Request $request) {
     $url = $request->query('url', '');
-    if (!filter_var($url, FILTER_VALIDATE_URL) || !in_array(parse_url($url, PHP_URL_SCHEME), ['http', 'https'])) {
+    // LF-100657 (auditoria #59): só para os nossos hosts ou um URL exato da lista.
+    if (! \App\Support\CopyLinkDestination::isAllowed($url, $request)) {
         abort(400);
     }
     return view('copy-link', ['url' => $url]);
@@ -605,7 +606,7 @@ Route::middleware('auth')->group(function () {
         Route::patch('/{id}/sinalizar', [\App\Http\Controllers\LeadController::class, 'updateFlags'])->middleware('authz:findOwnedLead')->whereNumber('id')->name('leads.flags');
         Route::post('/{id}/apanhar', [\App\Http\Controllers\LeadController::class, 'claim'])->middleware('authz:findScopedLead')->whereNumber('id')->name('leads.claim');
         Route::post('/{id}/distribuir', [\App\Http\Controllers\LeadController::class, 'distribute'])->middleware('authz:canDistribute')->whereNumber('id')->name('leads.distribute');
-        Route::post('/{id}/tentativa', [\App\Http\Controllers\LeadController::class, 'recordAttempt'])->middleware('authz:findScopedLead')->whereNumber('id')->name('leads.attempt');
+        Route::post('/{id}/tentativa', [\App\Http\Controllers\LeadController::class, 'recordAttempt'])->middleware('authz:findOwnedLead')->whereNumber('id')->name('leads.attempt');
         Route::post('/{id}/resgatar', [\App\Http\Controllers\LeadController::class, 'rescue'])->middleware('authz:findScopedLead')->whereNumber('id')->name('leads.rescue');
         Route::post('/{id}/nota', [\App\Http\Controllers\LeadController::class, 'addNote'])->middleware('authz:findOwnedLead')->whereNumber('id')->name('leads.note');
         Route::post('/{id}/converter', [\App\Http\Controllers\LeadController::class, 'convertToProposal'])->middleware('authz:findOwnedLead')->whereNumber('id')->name('leads.convert');
@@ -1370,6 +1371,13 @@ Route::middleware('auth')->group(function () {
         ->middleware(['role:CEO|FinancialDirector|Coordinator|NationalCoordinator|NorthCoordinator|SouthCoordinator'])
         ->name('commissions.dashboard');
 
+    // LF-1651 — comissões a guardar (em atraso + fundo dos cancelados), por
+    // pessoa e acumulado até ao mês. O `role:` é CommissionSavingsController::ROLES.
+    Route::middleware(['role:'.implode('|', \App\Http\Controllers\CommissionSavingsController::ROLES)])->group(function () {
+        Route::get('/comissoes/a-guardar', [\App\Http\Controllers\CommissionSavingsController::class, 'index'])->name('commissions.savings');
+        Route::get('/comissoes/a-guardar/exportar', [\App\Http\Controllers\CommissionSavingsController::class, 'export'])->name('commissions.savings.export');
+    });
+
     // Cancellation debt management (CEO and FinancialDirector only)
     Route::middleware(['role:CEO|FinancialDirector'])->prefix('comissoes/divida-cancelados')->group(function () {
         Route::get('/importar', [CancellationDebtController::class, 'importPage'])->name('cancellation-debt.import');
@@ -1504,6 +1512,8 @@ Route::middleware('auth')->group(function () {
         Route::match(['put', 'post'], '/{id}', [\App\Http\Controllers\Admin\HouseController::class, 'update'])->name('admin.houses.update');
         Route::delete('/{id}', [\App\Http\Controllers\Admin\HouseController::class, 'destroy'])->name('admin.houses.destroy');
         Route::patch('/{id}/alternar-ativo', [\App\Http\Controllers\Admin\HouseController::class, 'toggleActive'])->name('admin.houses.toggle-active');
+        // LF-100650 — a gestão fica com a suspensão de um processo.
+        Route::patch('/{id}/manter-desligada', [\App\Http\Controllers\Admin\HouseController::class, 'keepOff'])->name('admin.houses.keep-off');
         Route::post('/{id}/documents', [\App\Http\Controllers\Admin\HouseController::class, 'uploadDocument'])->name('admin.houses.documents.upload');
         Route::delete('/{id}/documents/{documentId}', [\App\Http\Controllers\Admin\HouseController::class, 'deleteDocument'])->name('admin.houses.documents.delete');
         Route::post('/{id}/aprovar', [\App\Http\Controllers\Admin\HouseController::class, 'approve'])->name('admin.houses.approve');

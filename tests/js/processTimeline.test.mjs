@@ -15,6 +15,10 @@ test('sem filtros o pedido não leva nada', () => {
     assert.deepStrictEqual(buildParams(DEFAULT_FILTERS, NOW), {});
 });
 
+test('LF-1646: «WhatsApp» traz também o consentimento dado/retirado', () => {
+    assert.deepStrictEqual(buildParams({ ...DEFAULT_FILTERS, source: 'whatsapp' }, NOW), { sources: ['whatsapp', 'whatsapp_consent'] });
+});
+
 test('cada filtro vira o seu parâmetro; só a fonte escolhida vai como lista', () => {
     const p = buildParams({ ...DEFAULT_FILTERS, source: 'email', direction: 'in', person: '7', q: '  IBAN ' }, NOW);
     // LF-1469: «Emails» junta a caixa, os emails ao cliente e as respostas pelo link.

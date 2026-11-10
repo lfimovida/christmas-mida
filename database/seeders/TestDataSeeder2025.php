@@ -11,17 +11,26 @@ use App\Models\BusinessSector;
 use App\Models\Funding;
 use App\Models\User;
 use Carbon\Carbon;
+use Database\Seeders\Concerns\GuardsUserSeeding;
 use Illuminate\Database\Console\Seeds\WithoutModelEvents;
 use Illuminate\Database\Seeder;
 
 class TestDataSeeder2025 extends Seeder
 {
+    use GuardsUserSeeding;
+
     /**
      * Run the database seeds.
      * Adds test data around 28/11/2025 for testing dashboards
      */
     public function run(): void
     {
+        // LF-100657 (auditoria #9): recusa produção; as contas de teste usam
+        // SEED_USER_PASSWORD ou uma password aleatória, nunca uma do repositório,
+        // e não trazem nomes nem emails de pessoas.
+        $this->assertSafeToSeedUsers();
+        $password = $this->seedUserPassword();
+
         // Get required models
         $insuranceType = InsuranceType::first();
         $activeStatus = PolicyStatus::where('slug', 'active')->first();
@@ -42,38 +51,38 @@ class TestDataSeeder2025 extends Seeder
 
         // Get or create test users
         $user1 = User::firstOrCreate(
-            ['email' => 'andreribeiroconde@hotmail.com'],
+            ['email' => 'seed+teste2025-1@invalid.example'],
             [
-                'name' => 'André Ribeiro Conde',
-                'password' => 'password', // hashed cast handles hashing
+                'name' => 'Seed Teste 2025 1',
+                'password' => $password, // hashed cast handles hashing
                 'register_date' => Carbon::parse('2024-01-01'),
             ]
         );
 
         // Create additional test users for rankings
         $user2 = User::firstOrCreate(
-            ['email' => 'test.consultant1@lfimovida.pt'],
+            ['email' => 'seed+teste2025-2@invalid.example'],
             [
-                'name' => 'João Silva',
-                'password' => 'password', // hashed cast handles hashing
+                'name' => 'Seed Teste 2025 2',
+                'password' => $password, // hashed cast handles hashing
                 'register_date' => Carbon::parse('2024-01-01'),
             ]
         );
 
         $user3 = User::firstOrCreate(
-            ['email' => 'test.consultant2@lfimovida.pt'],
+            ['email' => 'seed+teste2025-3@invalid.example'],
             [
-                'name' => 'Maria Santos',
-                'password' => 'password', // hashed cast handles hashing
+                'name' => 'Seed Teste 2025 3',
+                'password' => $password, // hashed cast handles hashing
                 'register_date' => Carbon::parse('2024-01-01'),
             ]
         );
 
         $user4 = User::firstOrCreate(
-            ['email' => 'test.consultant3@lfimovida.pt'],
+            ['email' => 'seed+teste2025-4@invalid.example'],
             [
-                'name' => 'Pedro Costa',
-                'password' => 'password', // hashed cast handles hashing
+                'name' => 'Seed Teste 2025 4',
+                'password' => $password, // hashed cast handles hashing
                 'register_date' => Carbon::parse('2024-01-01'),
             ]
         );
@@ -81,7 +90,7 @@ class TestDataSeeder2025 extends Seeder
         // Current date: 28/11/2025
         $baseDate = Carbon::parse('2025-11-28');
         
-        // Policies for andreribeiroconde@hotmail.com (User 1) - October, November, December 2025
+        // Policies for the first test user (User 1) - October, November, December 2025
         $policiesUser1 = [
             // October 2025
             ['number' => 'T2025-1001', 'start_date' => $baseDate->copy()->subMonth()->startOfMonth()->addDays(5), 'base_api' => 1500, 'complementary_api' => 500, 'policy_status_id' => $activeStatus->id],
@@ -177,7 +186,7 @@ class TestDataSeeder2025 extends Seeder
             );
         }
 
-        // Fundings for andreribeiroconde@hotmail.com
+        // Fundings for the first test user
         $fundingsUser1 = [
             ['number' => 'LFS.2025.10.001', 'deed_date' => $baseDate->copy()->subMonth()->startOfMonth()->addDays(10), 'deed_amount' => 50000],
             ['number' => 'LFS.2025.11.001', 'deed_date' => $baseDate->copy()->startOfMonth()->addDays(5), 'deed_amount' => 75000],
@@ -226,7 +235,7 @@ class TestDataSeeder2025 extends Seeder
             );
         }
 
-        // Proposals for andreribeiroconde@hotmail.com
+        // Proposals for the first test user
         if ($insuranceSector && $approvedStatus && $pendingStatus && $refusedStatus) {
             $proposalsUser1 = [
                 // Insurance proposals
@@ -278,7 +287,7 @@ class TestDataSeeder2025 extends Seeder
         }
 
         $this->command->info('Test data for 2025 created successfully!');
-        $this->command->info('Created policies, fundings, and proposals for andreribeiroconde@hotmail.com and test users');
+        $this->command->info('Users: the four seed+teste2025-N@invalid.example accounts');
     }
 }
 
