@@ -214,7 +214,10 @@ class RgpdConsentWithdrawalService
 
                 // Mail delivery can write the original recipient back after anonymisation.
                 self::purgeLateNotificationLogs($proposal, $context);
-                if ($proposal) {
+                // LF-100657 (validation): a document file a disk refused to
+                // delete keeps the erasure intent, so mida:reconcile-erasures
+                // retries it instead of leaving the file reachable for good.
+                if ($proposal && ! self::documentFilesRemain($proposal)) {
                     DB::table('rgpd_withdrawal_erasures')->where('proposal_id', $proposal->id)->delete();
                 }
             });
@@ -227,7 +230,22 @@ class RgpdConsentWithdrawalService
             throw $e;
         }
 
-        return self::RESULT_OK;
+        return $proposal && self::hasPendingErasure((int) $proposal->id)
+            ? self::RESULT_PENDING_ERASURE
+            : self::RESULT_OK;
+    }
+
+    /**
+     * LF-100657 (validation) — does this process still have a document whose
+     * file a disk refused to delete during the purge (row unpurged, path kept)?
+     * While it does, the erasure is not complete and its intent must stay.
+     */
+    private static function documentFilesRemain(Proposal $proposal): bool
+    {
+        return Document::ofProcess($proposal)
+            ->whereNull('purged_at')
+            ->whereNotNull('path')
+            ->exists();
     }
 
     public static function hasPendingErasure(int $proposalId): bool
@@ -292,7 +310,8 @@ class RgpdConsentWithdrawalService
                     $proposal->loadProposalDetails();
                     self::purgeMidaMessages($proposal, $consent);
                 }
-                if ($complete) {
+                // LF-100657 (validation): not while a refused document file is still on disk.
+                if ($complete && ! ($proposal && self::documentFilesRemain($proposal))) {
                     DB::table('rgpd_withdrawal_erasures')->where('proposal_id', $proposalId)->delete();
                 }
             }, 3);

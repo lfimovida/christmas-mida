@@ -76,16 +76,32 @@ class RgpdHolderOnlyDocumentsTest extends TestCase
         $doc = $this->plantDocument(null, $holder->id, 'documents/legacy/cc-preso.pdf');
 
         // Os discos não lançam: uma remoção recusada é só um false.
-        $disk = Mockery::mock(Storage::disk('private'))->makePartial();
+        $realDisk = Storage::disk('private');
+        $disk = Mockery::mock($realDisk)->makePartial();
         $disk->shouldReceive('delete')->andReturn(false);
         Storage::set('private', $disk);
 
-        RgpdConsentWithdrawalService::withdraw($consent, '245678913', Request::create('/', 'POST'));
+        $result = RgpdConsentWithdrawalService::withdraw($consent, '245678913', Request::create('/', 'POST'));
 
         $doc->refresh();
         $this->assertNull($doc->purged_at, 'o ficheiro ficou no disco: a linha não pode dizer que foi expurgado');
         $this->assertSame('documents/legacy/cc-preso.pdf', $doc->path);
         $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $doc->name);
+
+        // LF-100657 (validation): the erasure is not complete while the file is
+        // on disk, so its intent stays for mida:reconcile-erasures to retry.
+        $this->assertSame(RgpdConsentWithdrawalService::RESULT_PENDING_ERASURE, $result);
+        $this->assertTrue(RgpdConsentWithdrawalService::hasPendingErasure((int) $proposal->id), 'nada voltava a tentar apagar o ficheiro');
+
+        // The disk works again: the retry purges the row and closes the intent.
+        Storage::set('private', $realDisk);
+        RgpdConsentWithdrawalService::reconcileWithdrawal((int) $proposal->id);
+
+        $doc->refresh();
+        $this->assertNotNull($doc->purged_at);
+        $this->assertNull($doc->path);
+        $this->assertFalse($realDisk->exists('documents/legacy/cc-preso.pdf'));
+        $this->assertFalse(RgpdConsentWithdrawalService::hasPendingErasure((int) $proposal->id));
     }
 
     public function test_eliminar_processo_deletes_the_file_of_a_holder_only_document(): void
