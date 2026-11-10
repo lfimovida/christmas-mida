@@ -7,6 +7,9 @@
 #     It builds from source with its own compose and volumes (the live DB is in
 #     them), so the pipeline only pins the commit and deploys, like the by-hand
 #     deploys did. Its compose is never sent from here.
+#   robotSvcUuid (PROD, LF-100614): the portal robot's own Coolify Service next
+#     to that app (deploy/deploy-portal-robot.sh): a wait for open portal
+#     sessions before the app deploy, the robot deploy after the app is up.
 parameters:
   - name: tagPrefix
     type: string
@@ -32,6 +35,15 @@ parameters:
   # services join the stack (images built by build-steps with portalRobot), and
   # the deploy waits for 0 open portal sessions before the restart.
   - name: portalRobotHost
+    type: string
+    default: ''
+  # LF-100614 (PROD): the robot's Coolify Service uuid (empty or a missing
+  # variable = not set up yet: the robot step is skipped with a warning) and
+  # the app's Docker network (its Coolify uuid), which portal-stream joins.
+  - name: robotSvcUuid
+    type: string
+    default: ''
+  - name: appNetwork
     type: string
     default: ''
 
@@ -66,6 +78,7 @@ steps:
       # A variable missing from the group would arrive as the literal "$(NAME)".
       [[ -z "$APP" || "$APP" =~ ^[a-z0-9]{24}$ ]] || { echo "##[error]appUuid is not a Coolify uuid: '$APP'"; exit 1; }
       AUTH="Authorization: Bearer $COOLIFY_TOKEN"
+      ROBOT_HOST="${{ parameters.portalRobotHost }}"
 
       if [[ -n "${PREDEPLOY_BACKUP:-}" ]]; then
         # HZ-100038: dump the DB before touching anything; a failed backup stops
@@ -121,6 +134,11 @@ steps:
           if grep -q 'Unauthenticated' <<<"$out"; then echo "##[error]Coolify refused the token" >&2; return 1; fi
           printf '%s' "$out"
         }
+        # LF-100614: the robot's callbacks go to the app; restarting the app in the
+        # middle of a portal session would lose its result. Public check, not via the tailnet.
+        if [[ -n "$ROBOT_HOST" ]]; then
+          env -u ALL_PROXY ROBOT_SVC="${{ parameters.robotSvcUuid }}" ROBOT_HOST="$ROBOT_HOST" bash deploy/deploy-portal-robot.sh wait
+        fi
         ROLLBACK=$(api "$BASE/applications/$APP" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("git_commit_sha") or "")')
         echo "##[section]pinned before this deploy: $ROLLBACK (rollback = re-run the pipeline on that commit)"
         api -X PATCH -H 'Content-Type: application/json' -d "{\"git_commit_sha\":\"$SHA\"}" "$BASE/applications/$APP" >/dev/null
@@ -144,13 +162,20 @@ steps:
         URL="https://$(APP_HOST)"
         for i in $(seq 1 40); do
           CODE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$URL/iniciar-sessao" || echo 000)
-          [[ "$CODE" == 200 ]] && { echo "##[section]$URL/iniciar-sessao -> 200 on $SHA"; exit 0; }
+          [[ "$CODE" == 200 ]] && { echo "##[section]$URL/iniciar-sessao -> 200 on $SHA"; APP_UP=1; break; }
           echo "[$i] /iniciar-sessao -> $CODE"; sleep 20
         done
-        echo "##[error]$URL/iniciar-sessao is not answering 200 after the wait. Rollback commit: $ROLLBACK"; exit 1
+        [[ -n "${APP_UP:-}" ]] || { echo "##[error]$URL/iniciar-sessao is not answering 200 after the wait. Rollback commit: $ROLLBACK"; exit 1; }
+        # LF-100614: then the portal robot, its own Coolify Service, at the same commit
+        if [[ -n "$ROBOT_HOST" ]]; then
+          PROXY=""; [[ "$VIA_TAILNET" == True ]] && PROXY="socks5://localhost:1055"
+          ROBOT_SVC="${{ parameters.robotSvcUuid }}" ROBOT_HOST="$ROBOT_HOST" APP_NETWORK="${{ parameters.appNetwork }}" \
+            REGISTRY="$(GITEA_REGISTRY)" TAG="$TAG" COOLIFY_BASE="$BASE" COOLIFY_PROXY="$PROXY" \
+            SETTLE_SECONDS="${{ parameters.settleSeconds }}" bash deploy/deploy-portal-robot.sh deploy
+        fi
+        exit 0
       fi
 
-      ROBOT_HOST="${{ parameters.portalRobotHost }}"
       ROBOT_ARGS=()
       if [[ -n "$ROBOT_HOST" ]]; then
         ROBOT_ARGS=(--portal-robot tools/portal-robot/docker-compose.yml

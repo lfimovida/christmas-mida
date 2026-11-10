@@ -204,3 +204,47 @@ class Refusals(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ProdRobotOnly(unittest.TestCase):
+    """LF-100614: the prod robot is its own Coolify Service next to the app's stack."""
+
+    APP_NET = "tdnxaycgyiloquip1wzs2t2k"
+
+    @classmethod
+    def setUpClass(cls):
+        out = subprocess.run([sys.executable, SCRIPT, "--robot-only", "--portal-robot", "tools/portal-robot/docker-compose.yml",
+                              "--robot-image", ROBOT, "--session-image", SESSION, "--robot-host", HOST,
+                              "--stack-network", STACK, "--app-network", cls.APP_NET], cwd=ROOT, capture_output=True, text=True)
+        assert out.returncode == 0, out.stderr
+        cls.compose = yaml.safe_load(out.stdout)
+        cls.s = cls.compose["services"]
+
+    def test_only_the_robot_services(self):
+        self.assertEqual(sorted(self.s), sorted(ROBOT_SERVICES))
+
+    def test_only_portal_stream_is_meant_for_the_app_network(self):
+        self.assertEqual(self.s["portal-stream"]["networks"], ["default", self.APP_NET])
+        self.assertEqual(self.compose["networks"][self.APP_NET], {"name": self.APP_NET, "external": True})
+        self.assertEqual(self.s["portal-launcher"]["networks"], [STACK])
+
+    def test_after_coolify_the_session_network_stays_the_robots_and_the_launcher_stays_off_it(self):
+        nets = coolify_service_networks(self.compose, STACK)
+        on_sessions = sorted(n for n, v in nets.items() if "lf-portal-sessions" in v)
+        self.assertEqual(on_sessions, ["portal-egress", "portal-session-image", "portal-stream"])
+        self.assertNotIn("lf-portal-sessions", nets["portal-launcher"])
+        # Coolify adds every top-level network to every service: the app network reaches the
+        # robot's internal services too (the app is ours; the launcher answers signed calls only)
+        self.assertIn(self.APP_NET, nets["portal-stream"])
+
+    def test_the_session_cap_comes_from_the_environment_on_both_containers(self):
+        for name in ("portal-stream", "portal-launcher"):
+            self.assertEqual(self.s[name]["environment"]["PORTAL_STREAM_MAX_SESSIONS"], "${PORTAL_STREAM_MAX_SESSIONS:-3}", name)
+
+    def test_robot_only_needs_the_robot_compose_and_the_app_mode_needs_the_image(self):
+        out = subprocess.run([sys.executable, SCRIPT, "--robot-only"], cwd=ROOT, capture_output=True, text=True)
+        self.assertNotEqual(out.returncode, 0)
+        self.assertIn("--portal-robot", out.stderr)
+        out = subprocess.run([sys.executable, SCRIPT], cwd=ROOT, capture_output=True, text=True)
+        self.assertNotEqual(out.returncode, 0)
+        self.assertIn("image", out.stderr)

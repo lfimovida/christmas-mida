@@ -1,0 +1,142 @@
+"""LF-100614 — deploy/deploy-portal-robot.sh against a fake Coolify API and a fake /healthz.
+
+Run: python3 -m unittest discover -s deploy/tests   (needs PyYAML and curl)
+"""
+import base64
+import http.server
+import json
+import os
+import subprocess
+import threading
+import unittest
+
+import yaml
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+SCRIPT = os.path.join(ROOT, "deploy", "deploy-portal-robot.sh")
+SVC = "robotsvc0000000000000001"
+APP_NET = "tdnxaycgyiloquip1wzs2t2k"
+
+
+class Fake:
+    """One HTTP server playing both the Coolify API (/api/v1/...) and the robot's /healthz."""
+
+    def __init__(self, health):
+        self.health, self.calls = list(health), []
+        fake = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def _reply(self, code, body):
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(body.encode())
+
+            def do_GET(self):
+                if self.path == "/healthz":
+                    body = fake.health[0] if len(fake.health) == 1 else fake.health.pop(0)
+                    return self._reply(200, body)
+                self._reply(404, "{}")
+
+            def _record(self):
+                n = int(self.headers.get("Content-Length") or 0)
+                body = self.rfile.read(n).decode() if n else ""
+                fake.calls.append((self.command, self.path, self.headers.get("Authorization"), body))
+                self._reply(200, "{}")
+
+            do_PATCH = _record
+            do_POST = _record
+
+            def log_message(self, *a):
+                pass
+
+        self.server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.base = f"http://127.0.0.1:{self.server.server_port}"
+
+    def close(self):
+        self.server.shutdown()
+
+
+def run(cmd, fake, **env):
+    e = dict(os.environ, ROBOT_SVC=SVC, ROBOT_HOST="portal-stream.example.pt", HEALTH_URL=fake.base + "/healthz",
+             APP_NETWORK=APP_NET, REGISTRY="reg.example", TAG="prod-abc", COOLIFY_BASE=fake.base + "/api/v1",
+             COOLIFY_TOKEN="tok", SETTLE_SECONDS="0", PROBE_TRIES="2", PROBE_EVERY="0", IDLE_MAX="2",
+             PORTAL_IDLE_MISS_PAUSE="0")
+    e.update(env)
+    return subprocess.run(["bash", SCRIPT, cmd], capture_output=True, text=True, timeout=120, env=e, cwd=ROOT)
+
+
+UP = '{"ok":true,"sessions":0,"launcher":"up"}'
+
+
+class DeployPortalRobot(unittest.TestCase):
+    def test_not_configured_is_a_warning_and_nothing_is_called(self):
+        f = Fake([UP])
+        for svc in ("", "$(COOLIFY_PROD_ROBOT_SVC_UUID)"):
+            for cmd in ("wait", "deploy"):
+                out = run(cmd, f, ROBOT_SVC=svc)
+                self.assertEqual(out.returncode, 0, (svc, cmd, out.stderr))
+                self.assertIn("##[warning]portal robot: no Coolify Service configured", out.stdout)
+        f.close()
+        self.assertEqual(f.calls, [])
+
+    def test_deploy_sends_the_robot_only_compose_the_tag_and_a_restart_then_probes(self):
+        f = Fake([UP])
+        out = run("deploy", f)
+        f.close()
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("portal robot deployed at prod-abc", out.stdout)
+        self.assertEqual([(c[0], c[1]) for c in f.calls], [
+            ("PATCH", f"/api/v1/services/{SVC}"),
+            ("PATCH", f"/api/v1/services/{SVC}/envs"),
+            ("POST", f"/api/v1/services/{SVC}/restart"),
+        ])
+        self.assertTrue(all(c[2] == "Bearer tok" for c in f.calls))
+        compose = yaml.safe_load(base64.b64decode(json.loads(f.calls[0][3])["docker_compose_raw"]))
+        self.assertEqual(sorted(compose["services"]), ["portal-egress", "portal-launcher", "portal-session-image", "portal-stream"])
+        self.assertEqual(compose["services"]["portal-stream"]["networks"], ["default", APP_NET])
+        self.assertEqual(compose["services"]["portal-stream"]["image"], "reg.example/outsmartis/lf-portal-robot:${IMAGE_TAG}")
+        self.assertEqual(json.loads(f.calls[1][3]), {"key": "IMAGE_TAG", "value": "prod-abc"})
+
+    def test_a_robot_that_does_not_come_up_healthy_fails_the_step(self):
+        f = Fake(['{"ok":true,"sessions":0,"launcher":"down"}'])
+        out = run("deploy", f)
+        f.close()
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("##[error]the app is deployed but the portal robot is not healthy", out.stdout)
+        self.assertEqual(len(f.calls), 3)
+
+    def test_an_open_session_holds_the_restart(self):
+        f = Fake(['{"ok":true,"sessions":1,"launcher":"up"}', '{"ok":true,"sessions":0,"launcher":"up"}', UP])
+        out = run("deploy", f, IDLE_MAX="60")
+        f.close()
+        self.assertEqual(out.returncode, 0, out.stdout)
+        self.assertIn("1 portal session(s) open, waiting", out.stdout)
+
+    def test_wait_only_waits(self):
+        f = Fake(['{"ok":true,"sessions":1,"launcher":"up"}', UP])
+        out = run("wait", f, IDLE_MAX="60")
+        f.close()
+        self.assertEqual(out.returncode, 0)
+        self.assertIn("no portal session open", out.stdout)
+        self.assertEqual(f.calls, [])
+
+    def test_a_missing_setting_fails_before_any_call(self):
+        for key, value in (("REGISTRY", "$(GITEA_REGISTRY)"), ("APP_NETWORK", ""), ("COOLIFY_TOKEN", ""), ("APP_NETWORK", "not-a-uuid")):
+            f = Fake([UP])
+            out = run("deploy", f, **{key: value})
+            f.close()
+            self.assertEqual(out.returncode, 1, (key, value))
+            self.assertEqual(f.calls, [], (key, value))
+
+    def test_a_service_id_that_is_not_a_coolify_uuid_fails(self):
+        f = Fake([UP])
+        out = run("deploy", f, ROBOT_SVC="robot; rm -rf /")
+        f.close()
+        self.assertEqual(out.returncode, 1)
+        self.assertEqual(f.calls, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

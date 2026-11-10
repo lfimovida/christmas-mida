@@ -20,7 +20,8 @@
 #     GITEA_REGISTRY, GITEA_PUSH_USER, GITEA_PUSH_TOKEN (secret)
 #     COOLIFY_<DEV|PROD>_TOKEN (secret, synced by /opt/ci-credentials/sync_coolify_ci.py)
 #     COOLIFY_DEV_SVC_UUID           the DEV Coolify service
-#     COOLIFY_PROD_APP_UUID          the prod Coolify Application (lfimovida.pt)
+#     COOLIFY_PROD_APP_UUID          the prod Coolify Application (lfimovida.pt); also its Docker network
+#     COOLIFY_PROD_ROBOT_SVC_UUID (prod, LF-100614) the portal robot's Coolify Service; unset = no robot step
 #     APP_HOST                       e.g. lf.outsmartis.dev
 #     VITE_APP_NAME, VITE_SENTRY_DSN, VITE_SENTRY_ENVIRONMENT,
 #     VITE_SENTRY_TRACES_SAMPLE_RATE  build args, baked into the JS bundle
@@ -107,10 +108,27 @@ stages:
   # main (LF-100639). This file comes from the branch being run, so these two
   # checks only stop mistakes; the real guard is the "Branch control" check
   # (refs/heads/main) on lf-prod, LfProdSettings and TailscaleCI in Azure DevOps.
-  - stage: Deploy_Prod
-    displayName: 'Deploy (prod) — approval gate'
+  # LF-100614: the portal robot's images for prod (prod-<sha>), on dev-central's
+  # BuildKit like DEV's. Prod builds its app on the server; only the robot comes
+  # from the registry. Same conditions as Deploy_Prod. Not blocking: if this
+  # build fails, the app still deploys and the robot step goes red after it.
+  - stage: Build_Prod_Robot
+    displayName: 'Build + push portal robot images (prod)'
     dependsOn: []
     condition: and(eq(variables['Build.Reason'],'Manual'), eq(variables['Build.SourceBranch'],'refs/heads/main'), in('${{ parameters.deployEnvironment }}','prod','both'))
+    variables: [ group: LfDevSettings ]
+    jobs:
+      - job: BuildPush_ProdRobot
+        pool: dev-central-deploy
+        workspace: { clean: all }
+        steps:
+          - template: deploy/build-steps.yml
+            parameters: { tagPrefix: prod, portalRobot: true, appImage: false }
+
+  - stage: Deploy_Prod
+    displayName: 'Deploy (prod) — approval gate'
+    dependsOn: [ Build_Prod_Robot ]
+    condition: and(not(canceled()), eq(variables['Build.Reason'],'Manual'), eq(variables['Build.SourceBranch'],'refs/heads/main'), in('${{ parameters.deployEnvironment }}','prod','both'))
     variables:
       - group: LfProdSettings
       - group: TailscaleCI
@@ -149,3 +167,8 @@ stages:
                     coolifyToken: $(COOLIFY_PROD_TOKEN)
                     settleSeconds: 60
                     predeployBackup: true
+                    # LF-100614: the portal robot, its own Coolify Service (dormant until
+                    # PORTAL_ROBOT_ENABLED is set on the app). Skipped while unset.
+                    portalRobotHost: 'portal-stream.lfimovida.pt'
+                    robotSvcUuid: $(COOLIFY_PROD_ROBOT_SVC_UUID)
+                    appNetwork: $(COOLIFY_PROD_APP_UUID)
