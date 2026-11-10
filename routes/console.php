@@ -116,6 +116,15 @@ Schedule::command('reminders:send-birthdays')
     ->onOneServer()
     ->withoutOverlapping(55);
 
+// LF-1654 — curso PDEADS: aviso à Diretora Financeira de quem entrou na janela
+// de renovação e de quem expirou. Idempotente (uma vez por pessoa e por data de
+// curso, ver o comando); sem novidades não sai nada.
+Schedule::command('pdeads:renewal-alerts')
+    ->dailyAt('08:00')
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping();
+
 // Email dos processos (LF-100372): lê as caixas ligadas pelas gestoras. Cada
 // caixa tem a sua vez (next_poll_at, PROCESS_EMAIL_POLL_MINUTES) e a sua espera
 // depois de uma falha; o comando a cada minuto só apanha as que chegaram à vez.

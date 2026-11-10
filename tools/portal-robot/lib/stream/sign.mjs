@@ -19,6 +19,15 @@ function safeEqualHex(a, b) {
     return crypto.timingSafeEqual(Buffer.from(a, 'hex'), Buffer.from(b, 'hex'));
 }
 
+/**
+ * LF-100699: the key portal-stream and portal-launcher sign their requests with.
+ * Derived from the shared secret, so nothing new has to be configured, and a
+ * signature for the launcher is never valid against Laravel or the stream API.
+ */
+export function launcherKey(secret) {
+    return hmac(secret, 'portal-launcher.v1');
+}
+
 export function signRequest(secret, method, path, body, now = Date.now()) {
     const t = Math.floor(now / 1000);
     return `t=${t},v1=${hmac(secret, `${t}.${method.toUpperCase()}.${path}.${body}`)}`;
