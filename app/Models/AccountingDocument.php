@@ -131,6 +131,24 @@ class AccountingDocument extends Model
         });
     }
 
+    /**
+     * A mesma regra do booted(), mas DENTRO do UPDATE: a guarda lê o estado
+     * numa query e a escrita vem noutra, e um «Rejeitar» entre as duas deixava
+     * uma correção (ou excluir, mudar o mês…) escrever dados na marca (Vitor
+     * 10/11). Com a condição no próprio UPDATE, verificar e escrever são uma
+     * operação só: numa marca, a escrita não toca em nenhuma linha. Só
+     * atualizações (apagar não passa por aqui).
+     */
+    protected function performUpdate(\Illuminate\Database\Eloquent\Builder $query)
+    {
+        if ($this->getOriginal('source') === self::SOURCE_EMAIL) {
+            $query->where(fn ($q) => $q->whereNull('email_status')
+                ->orWhereNotIn('email_status', [self::EMAIL_REJECTED, self::EMAIL_DISCARDED]));
+        }
+
+        return parent::performUpdate($query);
+    }
+
     public function commissionReceipt()
     {
         return $this->belongsTo(CommissionReceipt::class);

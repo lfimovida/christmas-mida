@@ -40,6 +40,9 @@ class AccountingEmailCaptureTest extends TestCase
     private array $aiAnswer = ['type' => 'fatura', 'direction' => 'despesa', 'entity_name' => 'Fornecedor Sintético',
         'entity_nif' => '500000000', 'document_number' => 'FT 2026/9', 'date' => '2026-09-03', 'total' => 123.45, 'vat' => 23.08, 'confidence' => 0.95];
 
+    /** Resposta crua da IA falsa (não-JSON), em vez do aiAnswer. */
+    private ?string $aiRaw = null;
+
     /** Os pedidos que a IA falsa recebeu. */
     private array $aiRequests = [];
 
@@ -101,7 +104,7 @@ class AccountingEmailCaptureTest extends TestCase
             ($this->duringAi)();
         }
 
-        return ['content' => json_encode($this->aiAnswer), 'tool_calls' => [], 'finish_reason' => 'stop',
+        return ['content' => $this->aiRaw ?? json_encode($this->aiAnswer), 'tool_calls' => [], 'finish_reason' => 'stop',
             'prompt_tokens' => 1, 'completion_tokens' => 1, 'total_tokens' => 2];
     }
 
@@ -623,6 +626,126 @@ class AccountingEmailCaptureTest extends TestCase
         $this->artisan('accounting:dispatch-reads')->assertSuccessful();
         $this->assertSame(AccountingDocument::EMAIL_DISCARDED, $noAi->fresh()->email_status);
         $this->assertSame([], Storage::disk('private')->allFiles('accounting'));
+    }
+
+    public function test_an_invalid_ai_answer_never_deletes_a_possible_invoice_silently_it_is_retried_then_counted(): void
+    {
+        // Vitor 10/11 (#951): «ai_invalid» contava como falha DO FICHEIRO e o
+        // anexo saía logo, sem nova tentativa e sem aviso. Uma resposta
+        // inválida é uma falha do serviço: volta à fila escondido e, esgotadas
+        // as tentativas, sai com a contagem que ela vê no mês.
+        config(['accounting.max_attempts' => 2]);
+        $this->aiRaw = 'isto não é JSON';
+        $df = $this->financialDirector();
+        $this->connectMailbox($df);
+        $this->imap->deliver($df->email, $this->invoiceEmail(AccountingPackTest::pdf('Fatura talvez')));
+        $this->poll();
+        $doc = AccountingDocument::sole();
+        $path = $doc->path;
+
+        $this->readQueued();
+        $doc->refresh();
+        $this->assertSame(AccountingDocument::EMAIL_CLASSIFYING, $doc->email_status);
+        $this->assertSame(AccountingDocument::READ_PENDING, $doc->read_status);
+        $this->assertTrue($doc->read_not_before->isFuture());
+        Storage::disk('private')->assertExists($path);
+
+        // Na tentativa seguinte a IA responde bem: fica «por confirmar».
+        $this->aiRaw = null;
+        $this->travel(AccountingEmailCapture::RETRY_MINUTES + 1)->minutes();
+        $this->readQueued();
+        $this->assertSame(AccountingDocument::EMAIL_PENDING, $doc->fresh()->email_status);
+    }
+
+    public function test_an_invalid_ai_answer_on_every_attempt_ends_in_the_unreadable_count(): void
+    {
+        config(['accounting.max_attempts' => 2]);
+        $this->aiRaw = '{"type":';
+        $df = $this->financialDirector();
+        $this->connectMailbox($df);
+        $this->imap->deliver($df->email, $this->invoiceEmail(AccountingPackTest::pdf('Fatura talvez')));
+        $this->poll();
+        $doc = AccountingDocument::sole();
+
+        $this->readQueued();
+        $this->travel(AccountingEmailCapture::RETRY_MINUTES + 1)->minutes();
+        $this->readQueued();
+
+        $doc->refresh();
+        $this->assertSame(AccountingDocument::EMAIL_DISCARDED, $doc->email_status);
+        $this->assertSame(AccountingEmailCapture::UNREADABLE, $doc->read_error);
+        $this->actingAs($df)->get(route('accounting.month', [2026, 10]))
+            ->assertInertia(fn ($page) => $page->where('checks', fn ($checks) => collect($checks)->contains(fn ($c) => $c['kind'] === 'email_unreadable')));
+    }
+
+    public function test_a_capture_stuck_in_reading_is_purged_when_the_flag_goes_off(): void
+    {
+        // Vitor 10/11 (#951): o purgeHidden saltava os «a ler»; com a flag
+        // desligada nada os tira desse estado (o varrimento dos parados só corre
+        // com a flag), por isso o ficheiro ficava guardado para sempre.
+        $df = $this->financialDirector();
+        $this->connectMailbox($df);
+        $this->imap->deliver($df->email, $this->invoiceEmail(AccountingPackTest::pdf('Presa')));
+        $this->poll();
+        $doc = AccountingDocument::sole();
+        $path = $doc->path;
+        $doc->update(['read_status' => AccountingDocument::READ_PROCESSING]);
+        config(['features.accounting' => false]);
+
+        // A ler há pouco (o job pode estar a acabar): espera.
+        $this->artisan('accounting:dispatch-reads')->assertSuccessful();
+        $this->assertSame(AccountingDocument::EMAIL_CLASSIFYING, $doc->fresh()->email_status);
+
+        // Parado: sai.
+        $this->travel((int) config('accounting.processing_stale_minutes') + 1)->minutes();
+        $this->artisan('accounting:dispatch-reads')->assertSuccessful();
+        $this->assertSame(AccountingDocument::EMAIL_DISCARDED, $doc->fresh()->email_status);
+        Storage::disk('private')->assertMissing($path);
+    }
+
+    public function test_a_correction_whose_write_lands_after_the_reject_writes_nothing_onto_the_mark(): void
+    {
+        // Vitor 10/11 (#951): a guarda de booted() lia o estado numa query e a
+        // escrita vinha noutra; um «Rejeitar» entre as duas deixava a correção
+        // escrever dados na marca. A condição vai agora no próprio UPDATE.
+        $df = $this->financialDirector();
+        $this->connectMailbox($df);
+        $this->imap->deliver($df->email, $this->invoiceEmail(AccountingPackTest::pdf('Corrida')));
+        $this->poll();
+        $this->readQueued();
+        $doc = AccountingDocument::sole();
+        $this->assertSame(AccountingDocument::EMAIL_PENDING, $doc->email_status);
+
+        $capture = $this->app->make(AccountingEmailCapture::class);
+        $once = false;
+        // Depois da guarda (registada antes, em booted) e antes da escrita: ela rejeita.
+        AccountingDocument::updating(function (AccountingDocument $d) use (&$once, $capture, $df) {
+            if ($once || $d->getOriginal('email_status') !== AccountingDocument::EMAIL_PENDING) {
+                return;
+            }
+            $once = true;
+            $capture->reject($d, (int) $df->id);
+        });
+
+        $this->actingAs($df)->patch(route('accounting.update', $doc->id), ['entity_name' => 'Corrigido Dela', 'total' => '9.99']);
+        $this->assertTrue($once);
+
+        $mark = $doc->fresh();
+        $this->assertSame(AccountingDocument::EMAIL_REJECTED, $mark->email_status);
+        foreach (['entity_name', 'total', 'reviewed_fields', 'sha256', 'original_name'] as $field) {
+            $this->assertNull($mark->{$field}, $field);
+        }
+
+        // O mesmo com «Excluir» (sem o bloqueio da correção).
+        $this->imap->deliver($df->email, $this->invoiceEmail(AccountingPackTest::pdf('Corrida 2'), ['message_id' => 'c2@fornecedor.test']));
+        $this->poll();
+        $this->readQueued();
+        $second = AccountingDocument::where('email_status', AccountingDocument::EMAIL_PENDING)->sole();
+        $once = false;
+        $this->actingAs($df)->post(route('accounting.exclude', $second->id));
+        $this->assertTrue($once);
+        $this->assertNull($second->fresh()->excluded_at);
+        $this->assertSame(AccountingDocument::EMAIL_REJECTED, $second->fresh()->email_status);
     }
 
     public function test_her_uploads_are_read_before_email_captures(): void

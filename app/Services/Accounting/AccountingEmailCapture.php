@@ -42,8 +42,8 @@ use Illuminate\Support\Facades\Log;
  *     sai também (ela vê só a contagem, «N anexos de email não puderam ser
  *     lidos», sem nomes).
  *  4. purgeHidden(): um anexo escondido há mais de HIDDEN_MAX_DAYS dias, ou com
- *     a flag desligada / a IA por configurar, sai — bytes nunca ficam à espera
- *     de uma leitura que não vem.
+ *     a flag desligada / a IA por configurar (incluindo um «a ler» parado), sai
+ *     — bytes nunca ficam à espera de uma leitura que não vem.
  *
  * Idempotente: a chave única email_capture_key (Message-ID | sha256 do anexo),
  * gravada com createOrFirst — a mesma mensagem em duas caixas dela ou em duas
@@ -71,8 +71,14 @@ class AccountingEmailCapture
     /** Espera antes de uma nova tentativa depois de uma falha do serviço. */
     public const RETRY_MINUTES = 15;
 
-    /** Leituras que falharam por causa do ficheiro: não é um documento que se leia. */
-    public const DOCUMENT_FAILURES = ['empty', 'no_pages', 'no_text', 'ai_invalid', 'missing_file'];
+    /**
+     * Leituras que falharam por causa do ficheiro: não é um documento que se leia.
+     * «ai_invalid» (a IA respondeu, mas sem um resultado válido) NÃO está aqui:
+     * é uma falha do serviço, não prova que o anexo não é uma fatura — volta à
+     * fila escondido e, esgotadas as tentativas, sai com a contagem que ela vê
+     * no mês (Vitor 10/11: antes saía logo, sem nova tentativa nem aviso).
+     */
+    public const DOCUMENT_FAILURES = ['empty', 'no_pages', 'no_text', 'missing_file'];
 
     /** Marca de um anexo descartado depois de todas as tentativas falharem (contagem no mês). */
     public const UNREADABLE = 'email_unreadable';
@@ -235,7 +241,12 @@ class AccountingEmailCapture
         $docs = AccountingDocument::where('email_status', AccountingDocument::EMAIL_CLASSIFYING)
             ->when(! $all, fn ($q) => $q->where('created_at', '<', now()->subDays(self::HIDDEN_MAX_DAYS)))
             // Um que está a ser lido agora acaba primeiro (o settle decide).
-            ->where('read_status', '<>', AccountingDocument::READ_PROCESSING)
+            // Com a flag desligada / sem IA, nada tira um «a ler» parado desse
+            // estado (o varrimento dos parados só corre com a flag): passado o
+            // prazo dos parados sai também (Vitor 10/11). Com a flag ligada o
+            // varrimento passa-o a «por ler» e o settle decide.
+            ->where(fn ($q) => $q->where('read_status', '<>', AccountingDocument::READ_PROCESSING)
+                ->when($all, fn ($q) => $q->orWhere('updated_at', '<', now()->subMinutes((int) config('accounting.processing_stale_minutes', 15)))))
             ->limit(500)
             ->get();
         $purged = 0;
