@@ -88,6 +88,13 @@ abstract class BaseCommissionCalculator implements CommissionInterface
             })->orWhere(function ($legacy) use ($deededStatus, $year, $month) {
                 $legacy->whereNull('commission_month')
                     ->whereHas('proposal.proposalStatusHistory', function ($h) use ($deededStatus, $year, $month) {
+                        // LF-1646: log lines (WhatsApp consent, portal robot) carry the
+                        // stage at the time but are not a stage change: they must not
+                        // become the commission month.
+                        \App\Services\WhatsAppConsentHistory::excludePrefixes($h, [
+                            \App\Services\WhatsAppConsentHistory::PREFIX,
+                            \App\Services\PortalRobot\PortalRobotHistory::PREFIX,
+                        ]);
                         $h->where('proposal_status_id', $deededStatus->id)
                             ->whereYear('created_at', $year)
                             ->whereMonth('created_at', $month);
