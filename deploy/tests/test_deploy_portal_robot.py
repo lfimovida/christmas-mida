@@ -21,8 +21,9 @@ APP_NET = "tdnxaycgyiloquip1wzs2t2k"
 class Fake:
     """One HTTP server playing both the Coolify API (/api/v1/...) and the robot's /healthz."""
 
-    def __init__(self, health, envs=("PORTAL_ROBOT_STREAM_SECRET", "APP_URL", "IMAGE_TAG"), unauthenticated=False):
-        self.health, self.calls, self.envs, self.unauth = list(health), [], list(envs), unauthenticated
+    def __init__(self, health, envs=("PORTAL_ROBOT_STREAM_SECRET", "APP_URL", "IMAGE_TAG", "PORTAL_STREAM_MAX_SESSIONS"),
+                 unauthenticated=False, empty=()):
+        self.health, self.calls, self.envs, self.unauth, self.empty = list(health), [], list(envs), unauthenticated, set(empty)
         fake = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -40,7 +41,7 @@ class Fake:
                     fake.calls.append(("GET", self.path, self.headers.get("Authorization"), ""))
                     if fake.unauth:
                         return self._reply(200, '{"message":"Unauthenticated."}')
-                    return self._reply(200, json.dumps([{"key": k, "value": "secret-value"} for k in fake.envs]))
+                    return self._reply(200, json.dumps([{"key": k, "value": "" if k in fake.empty else "secret-value"} for k in fake.envs]))
                 self._reply(404, "{}")
 
             def _record(self):
@@ -184,3 +185,47 @@ class ReviewFixes(unittest.TestCase):
         f.close()
         self.assertEqual(out.returncode, 1)
         self.assertIn("not healthy", out.stdout)
+
+class Preflight(unittest.TestCase):
+    """Validation of #976: everything the robot service needs is checked BEFORE the compose is sent."""
+
+    def _only_read(self, f):
+        self.assertEqual([c[0] for c in f.calls], ["GET"], "nothing patched or restarted")
+
+    def test_an_empty_value_fails_before_any_change(self):
+        # Coolify creates the variables a saved compose reads, empty
+        for key in ("PORTAL_ROBOT_STREAM_SECRET", "APP_URL", "PORTAL_STREAM_MAX_SESSIONS"):
+            f = Fake([UP], empty=(key,))
+            out = run("deploy", f)
+            f.close()
+            self.assertEqual(out.returncode, 1, key)
+            self.assertIn(key, out.stdout, key)
+            self.assertNotIn("secret-value", out.stdout + out.stderr)
+            self._only_read(f)
+
+    def test_a_service_without_image_tag_fails_before_any_change(self):
+        f = Fake([UP], envs=("PORTAL_ROBOT_STREAM_SECRET", "APP_URL", "PORTAL_STREAM_MAX_SESSIONS"))
+        out = run("deploy", f)
+        f.close()
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("IMAGE_TAG", out.stdout)
+        self._only_read(f)
+
+    def test_an_image_tag_with_any_value_is_enough(self):
+        f = Fake([UP], empty=("IMAGE_TAG",))
+        out = run("deploy", f)
+        f.close()
+        self.assertEqual(out.returncode, 0, out.stdout)
+
+    def test_a_service_without_the_session_cap_fails_before_any_change(self):
+        f = Fake([UP], envs=("PORTAL_ROBOT_STREAM_SECRET", "APP_URL", "IMAGE_TAG"))
+        out = run("deploy", f)
+        f.close()
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("PORTAL_STREAM_MAX_SESSIONS", out.stdout)
+        self._only_read(f)
+
+    def test_the_prod_probe_waits_long_enough_for_a_first_image_pull(self):
+        # 30 tries x 10 s by default (the first deploy pulls the session image from the registry)
+        script = open(SCRIPT, encoding="utf-8").read()
+        self.assertIn('"${PROBE_TRIES:-30}"', script)

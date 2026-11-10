@@ -110,8 +110,9 @@ stages:
   # (refs/heads/main) on lf-prod, LfProdSettings and TailscaleCI in Azure DevOps.
   # LF-100614: the portal robot's images for prod (prod-<sha>), on dev-central's
   # BuildKit like DEV's. Prod builds its app on the server; only the robot comes
-  # from the registry. Same conditions as Deploy_Prod. Not blocking: if this
-  # build fails, the app still deploys and the robot step goes red after it.
+  # from the registry. Same conditions as Deploy_Prod. The app deploy never waits
+  # for this stage (dev-central down must not hold a prod release): only
+  # Deploy_Prod_Robot does.
   - stage: Build_Prod_Robot
     displayName: 'Build + push portal robot images (prod)'
     dependsOn: []
@@ -127,8 +128,8 @@ stages:
 
   - stage: Deploy_Prod
     displayName: 'Deploy (prod) — approval gate'
-    dependsOn: [ Build_Prod_Robot ]
-    condition: and(not(canceled()), eq(variables['Build.Reason'],'Manual'), eq(variables['Build.SourceBranch'],'refs/heads/main'), in('${{ parameters.deployEnvironment }}','prod','both'))
+    dependsOn: []
+    condition: and(eq(variables['Build.Reason'],'Manual'), eq(variables['Build.SourceBranch'],'refs/heads/main'), in('${{ parameters.deployEnvironment }}','prod','both'))
     variables:
       - group: LfProdSettings
       - group: TailscaleCI
@@ -139,9 +140,6 @@ stages:
       - deployment: DeployProd
         environment: lf-prod
         pool: { vmImage: 'ubuntu-latest' }
-        variables:
-          # LF-100614: set only when Build_Prod_Robot pushed this run's robot images
-          robotRegistry: $[ stageDependencies.Build_Prod_Robot.BuildPush_ProdRobot.outputs['robotImages.REGISTRY'] ]
         strategy:
           runOnce:
             deploy:
@@ -170,9 +168,42 @@ stages:
                     coolifyToken: $(COOLIFY_PROD_TOKEN)
                     settleSeconds: 60
                     predeployBackup: true
-                    # LF-100614: the portal robot, its own Coolify Service (dormant until
-                    # PORTAL_ROBOT_ENABLED is set on the app). Skipped while unset.
+                    # LF-100614: wait for open portal sessions before the app restarts
+                    # (the robot itself deploys in Deploy_Prod_Robot). Skipped while unset.
                     portalRobotHost: 'portal-stream.lfimovida.pt'
                     robotSvcUuid: $(COOLIFY_PROD_ROBOT_SVC_UUID)
-                    appNetwork: $(COOLIFY_PROD_APP_UUID)
-                    robotRegistry: $(robotRegistry)
+
+  # LF-100614: the portal robot, its own Coolify Service on the prod box (dormant
+  # until PORTAL_ROBOT_ENABLED is set on the app). Runs only when this run built
+  # the robot's images AND deployed the app: no second approval, as the lf-prod
+  # gate was approved for this run's app deploy; LfProdSettings carries the
+  # Branch control (main only). Skipped with a warning while the robot Service
+  # (COOLIFY_PROD_ROBOT_SVC_UUID) is not set up.
+  - stage: Deploy_Prod_Robot
+    displayName: 'Deploy (prod) — portal robot'
+    dependsOn: [ Build_Prod_Robot, Deploy_Prod ]
+    condition: and(succeeded('Build_Prod_Robot'), succeeded('Deploy_Prod'), eq(variables['Build.Reason'],'Manual'), eq(variables['Build.SourceBranch'],'refs/heads/main'), in('${{ parameters.deployEnvironment }}','prod','both'))
+    variables:
+      - group: LfProdSettings
+      - group: TailscaleCI
+      - name: coolifyUrl
+        value: 'http://100.64.0.39:8000'
+    jobs:
+      - job: DeployProdRobot
+        pool: { vmImage: 'ubuntu-latest' }
+        variables:
+          # the registry Build_Prod_Robot pushed this run's robot images to
+          robotRegistry: $[ stageDependencies.Build_Prod_Robot.BuildPush_ProdRobot.outputs['robotImages.REGISTRY'] ]
+        steps:
+          - checkout: self
+            fetchDepth: 1
+          - template: deploy/deploy-steps.yml
+            parameters:
+              tagPrefix: prod
+              robotOnly: true
+              coolifyToken: $(COOLIFY_PROD_TOKEN)
+              settleSeconds: 60
+              portalRobotHost: 'portal-stream.lfimovida.pt'
+              robotSvcUuid: $(COOLIFY_PROD_ROBOT_SVC_UUID)
+              appNetwork: $(COOLIFY_PROD_APP_UUID)
+              robotRegistry: $(robotRegistry)

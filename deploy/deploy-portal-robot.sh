@@ -20,7 +20,9 @@
 #   COOLIFY_TOKEN    the Coolify API token
 #   SETTLE_SECONDS   wait after the restart before probing (default 60)
 #   COOLIFY_PROXY    optional proxy for the Coolify API calls only (e.g. socks5://localhost:1055)
-#   IDLE_MAX / PROBE_TRIES / PROBE_EVERY   test hooks (defaults 600 / 12 / 10)
+#   IDLE_MAX / PROBE_TRIES / PROBE_EVERY   test hooks (defaults 600 / 30 / 10)
+# The robot service must have non-empty PORTAL_ROBOT_STREAM_SECRET, APP_URL and
+# PORTAL_STREAM_MAX_SESSIONS, and an IMAGE_TAG variable: checked before any change.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -85,16 +87,22 @@ coolify() {
 }
 
 # Before changing anything: the robot service must carry the variables the generated
-# compose reads (it is its own stack: they do NOT come from the app). Names only.
-KEYS=$(coolify -H 'Accept: application/json' "$COOLIFY_BASE/services/$ROBOT_SVC/envs" | python3 -c 'import json,sys
+# compose reads (it is its own stack: they do NOT come from the app). Coolify creates
+# the variables a saved compose reads, EMPTY: so the values must be non-empty
+# (never printed). IMAGE_TAG must exist (any value): the PATCH below only updates it.
+# Prints "<key>=set|empty" per variable.
+STATE=$(coolify -H 'Accept: application/json' "$COOLIFY_BASE/services/$ROBOT_SVC/envs" | python3 -c 'import json,sys
 try:
     d = json.load(sys.stdin)
-    print(" ".join(sorted({str(e.get("key")) for e in d if isinstance(e, dict)})) if isinstance(d, list) else "")
 except Exception:
-    print("")')
-for k in PORTAL_ROBOT_STREAM_SECRET APP_URL; do
-    [[ " $KEYS " == *" $k "* ]] || { echo "##[error]portal robot: the robot's Coolify Service has no $k: robot not deployed"; exit 1; }
+    d = []
+for e in d if isinstance(d, list) else []:
+    if isinstance(e, dict) and e.get("key"):
+        print(str(e["key"]) + "=" + ("set" if str(e.get("value") or "").strip() else "empty"))')
+for k in PORTAL_ROBOT_STREAM_SECRET APP_URL PORTAL_STREAM_MAX_SESSIONS; do
+    grep -qx "$k=set" <<<"$STATE" || { echo "##[error]portal robot: the robot's Coolify Service has no value for $k: robot not deployed (nothing changed)"; exit 1; }
 done
+grep -q '^IMAGE_TAG=' <<<"$STATE" || { echo "##[error]portal robot: the robot's Coolify Service has no IMAGE_TAG variable: robot not deployed (nothing changed)"; exit 1; }
 
 coolify -H 'Content-Type: application/json' -X PATCH --data @"$BODY" "$COOLIFY_BASE/services/$ROBOT_SVC" >/dev/null
 coolify -H 'Content-Type: application/json' -X PATCH -d "{\"key\":\"IMAGE_TAG\",\"value\":\"$TAG\"}" "$COOLIFY_BASE/services/$ROBOT_SVC/envs" >/dev/null
@@ -104,7 +112,8 @@ echo "[coolify] robot service $ROBOT_SVC: compose, IMAGE_TAG=$TAG, restart reque
 
 sleep "${SETTLE_SECONDS:-60}"
 # the new robot, not the old one still answering while Coolify restarts it
-if bash "$HERE/wait-portal-idle.sh" --probe "$HEALTH" "${PROBE_TRIES:-12}" "${PROBE_EVERY:-10}" --require-launcher --expect-version "$TAG"; then
+# up to 5 min: a first deploy (or one after an image clean-up) pulls the session image from the registry
+if bash "$HERE/wait-portal-idle.sh" --probe "$HEALTH" "${PROBE_TRIES:-30}" "${PROBE_EVERY:-10}" --require-launcher --expect-version "$TAG"; then
     echo "##[section]portal robot deployed at $TAG"
     exit 0
 fi
