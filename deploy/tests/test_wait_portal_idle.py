@@ -103,5 +103,59 @@ class WaitPortalIdle(unittest.TestCase):
         self.assertEqual(f.hits, 4)
 
 
+def probe(url, tries="3", every="0"):
+    return subprocess.run(["bash", SCRIPT, "--probe", url, tries, every], capture_output=True, text=True, timeout=60)
+
+
+class Probe(unittest.TestCase):
+    """LF-100692: the post-deploy probe reads /healthz exactly like the wait does."""
+
+    def test_a_valid_answer_is_healthy(self):
+        for body in ('{"ok":true,"sessions":0}', '{"ok":true,"sessions":2,"launcher":"up"}'):
+            f = FakeHealthz([body])
+            out = probe(f.url)
+            f.close()
+            self.assertEqual(out.returncode, 0, body)
+            self.assertIn("healthy", out.stdout, body)
+
+    def test_a_launcher_reported_down_is_not_healthy(self):
+        # LF-100699: the stream answers, but no session could start
+        f = FakeHealthz(['{"ok":true,"sessions":0,"launcher":"down"}'])
+        out = probe(f.url)
+        f.close()
+        self.assertEqual(out.returncode, 1)
+        self.assertEqual(f.hits, 3)
+
+    def test_what_the_wait_calls_no_robot_the_probe_calls_unhealthy(self):
+        # the two readers used to disagree: a grep for "ok":true accepted a string session count
+        for body, status in (('{"ok":true,"sessions":"1"}', 200), ('{"ok":false}', 200), ("404 page not found", 404)):
+            f = FakeHealthz([body], status=status)
+            p = probe(f.url)
+            w, _ = run(f.url)
+            f.close()
+            self.assertEqual(p.returncode, 1, body)
+            self.assertIn("no robot serving", w.stdout, body)
+
+    def test_a_robot_that_comes_up_late_passes(self):
+        f = FakeHealthz(["502 Bad Gateway", "502 Bad Gateway", '{"ok":true,"sessions":0,"launcher":"up"}'])
+        out = probe(f.url, tries="5")
+        f.close()
+        self.assertEqual(out.returncode, 0)
+        self.assertEqual(f.hits, 3)
+
+    def test_the_dev_deploy_requires_the_launcher_to_be_reported_up(self):
+        # review of PR 1: a stream that fell back to another launcher mode reports no launcher at all
+        for body, expected in (('{"ok":true,"sessions":0}', 1), ('{"ok":true,"sessions":0,"launcher":"down"}', 1),
+                               ('{"ok":true,"sessions":0,"launcher":"up"}', 0)):
+            f = FakeHealthz([body])
+            out = subprocess.run(["bash", SCRIPT, "--probe", f.url, "2", "0", "--require-launcher"],
+                                 capture_output=True, text=True, timeout=60)
+            f.close()
+            self.assertEqual(out.returncode, expected, body)
+
+    def test_nothing_listening_is_not_healthy(self):
+        self.assertEqual(probe("http://127.0.0.1:9/healthz").returncode, 1)
+
+
 if __name__ == "__main__":
     unittest.main()
