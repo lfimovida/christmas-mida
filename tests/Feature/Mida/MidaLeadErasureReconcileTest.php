@@ -324,4 +324,32 @@ class MidaLeadErasureReconcileTest extends TestCase
         $this->artisan('mida:reconcile-erasures --limit=100')->assertSuccessful();
         $this->assertSame('Removido', $this->content($messages[100]));
     }
+
+    /** Revisão #65 — o pedido de outra pessoa com o mesmo telefone sobrevive ao apagamento e às corridas seguintes. */
+    public function test_reconcile_after_an_erasure_keeps_another_persons_enquiry_with_the_same_phone(): void
+    {
+        $user = $this->user();
+        Role::findOrCreate('RealEstateAgent', 'web');
+        $agent = User::factory()->create();
+        $agent->assignRole('RealEstateAgent');
+        $house = \App\Models\House::create(['title' => 'Casa sintética', 'listing_type' => 'buy', 'location' => 'Rua Teste 1', 'city' => 'Braga',
+            'property_type' => 'apartment', 'price' => 250000, 'bedrooms' => 3, 'bathrooms' => 2, 'area' => 120, 'agent_id' => $agent->id, 'is_active' => true]);
+        $enquiry = fn (string $name, string $email) => \App\Models\RealEstateLead::create(['house_id' => $house->id, 'agent_id' => $agent->id,
+            'name' => $name, 'email' => $email, 'phone' => '919990644', 'inquiry_date' => now()->toDateString(), 'status' => 'interested']);
+        $own = $enquiry('Pessoa Sintética', 'lf100644@invalid.example');
+        $lead = \App\Services\LeadCaptureService::captureFromRealEstate($own);
+        $other = $enquiry('Outra Pessoa', 'outra100644@invalid.example');
+        $this->assertSame($lead->id, \App\Services\LeadCaptureService::captureFromRealEstate($other)->id);
+
+        $this->actingAs($user)->delete(route('leads.destroy', $lead->id))->assertRedirect();
+        $erasedAt = DB::table('real_estate_leads')->where('id', $own->id)->value('erased_at');
+        $this->artisan('mida:reconcile-erasures')->assertSuccessful();
+        $this->artisan('mida:reconcile-erasures')->assertSuccessful();
+
+        $this->assertNotNull($erasedAt);
+        $this->assertSame($erasedAt, DB::table('real_estate_leads')->where('id', $own->id)->value('erased_at'));
+        $this->assertNull(DB::table('real_estate_leads')->where('id', $own->id)->value('email'));
+        $this->assertDatabaseHas('real_estate_leads', ['id' => $other->id, 'name' => 'Outra Pessoa',
+            'email' => 'outra100644@invalid.example', 'phone' => '919990644', 'erased_at' => null]);
+    }
 }

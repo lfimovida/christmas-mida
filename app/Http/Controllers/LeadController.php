@@ -1653,33 +1653,59 @@ class LeadController extends Controller
      * ligada. Por isso também saem os pedidos com o email ou o telefone desta
      * lead — menos os ligados a outra lead e os contactos que outra lead ainda
      * tem (esses pedidos podem ser dela).
+     *
+     * Revisão #65 — o dedupe junta por email OU telefone, e um telefone ou um
+     * email partilhado não prova que o pedido é desta pessoa. Um pedido não
+     * ligado só sai com dois de email/telefone/nome iguais aos da lead (um deles
+     * um contacto) e nenhum diferente; os outros ficam e vão para o log, para
+     * confirmação à mão (como as memórias por confirmar).
      */
     private function anonymiseRealEstateSource(Lead $lead): void
     {
         $ids = $lead->real_estate_lead_id ? [(int) $lead->real_estate_lead_id] : [];
 
         $others = Lead::query()->where('id', '!=', $lead->id);
-        $email = mb_strtolower(trim((string) $lead->email));
+        $leadEmail = $email = mb_strtolower(trim((string) $lead->email));
         if ($email !== '' && (clone $others)->whereRaw('LOWER(email) = ?', [$email])->exists()) {
             $email = '';
         }
-        $phone = Lead::normalisePhone($lead->phone);
+        $leadPhone = $phone = Lead::normalisePhone($lead->phone);
         if ($phone && (clone $others)->where('phone_normalized', $phone)->exists()) {
             $phone = null;
         }
 
+        $review = [];
         if ($email !== '' || $phone) {
+            $name = fn ($value) => mb_strtolower(trim(preg_replace('/\s+/u', ' ', (string) $value)));
             $linkedElsewhere = (clone $others)->whereNotNull('real_estate_lead_id')->pluck('real_estate_lead_id');
             DB::table('real_estate_leads')
-                ->whereNotIn('id', $linkedElsewhere->all())
+                ->whereNotIn('id', array_merge($linkedElsewhere->all(), $ids))
                 ->where(fn ($q) => $q->whereNotNull('email')->orWhereNotNull('phone'))
-                ->get(['id', 'email', 'phone'])
-                ->each(function ($row) use (&$ids, $email, $phone) {
-                    if (($email !== '' && mb_strtolower(trim((string) $row->email)) === $email)
-                        || ($phone && Lead::normalisePhone($row->phone) === $phone)) {
+                ->get(['id', 'name', 'email', 'phone'])
+                ->each(function ($row) use (&$ids, &$review, $email, $phone, $leadEmail, $leadPhone, $name, $lead) {
+                    $rowEmail = mb_strtolower(trim((string) $row->email));
+                    $rowPhone = (string) Lead::normalisePhone($row->phone);
+                    $emailHit = $email !== '' && $rowEmail === $email;
+                    $phoneHit = $phone && $rowPhone === $phone;
+                    if (! $emailHit && ! $phoneHit) {
+                        return;
+                    }
+                    $pairs = [[$leadEmail, $rowEmail], [(string) $leadPhone, $rowPhone], [$name($lead->name), $name($row->name)]];
+                    $conflict = collect($pairs)->contains(fn ($p) => $p[0] !== '' && $p[1] !== '' && $p[0] !== $p[1]);
+                    $nameHit = $pairs[2][0] !== '' && $pairs[2][0] === $pairs[2][1];
+                    if (! $conflict && $emailHit + $phoneHit + $nameHit >= 2) {
                         $ids[] = (int) $row->id;
+                    } else {
+                        $review[] = (int) $row->id;
                     }
                 });
+        }
+
+        if ($review !== []) {
+            Log::warning('LF-100644: pedidos imobiliários com um contacto da lead apagada ficaram por confirmar (a identidade não está provada)', [
+                'lead_id' => $lead->id,
+                'real_estate_lead_ids' => $review,
+            ]);
         }
 
         if ($ids === []) {

@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Http\Controllers\LeadController;
 use App\Models\AcademyCandidate;
 use App\Models\AcademyEmailHistory;
 use App\Models\CandidateNote;
@@ -17,6 +18,7 @@ use App\Services\LeadCaptureService;
 use App\Services\Mida\MidaToolEvidence;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Spatie\Permission\Models\Role;
 use Tests\Concerns\MakesProcessEmailFixtures;
 use Tests\TestCase;
@@ -164,6 +166,131 @@ class RgpdErasureCopiesTest extends TestCase
 
         $this->assertDatabaseHas('real_estate_leads', ['id' => $linkedRow->id, 'email' => 'lf100644@invalid.example']);
         $this->assertDatabaseHas('real_estate_leads', ['id' => $sharedRow->id, 'email' => 'partilhado100644@invalid.example']);
+    }
+
+    private const PERSONAL = ['name', 'email', 'phone', 'notes', 'ip_address', 'user_agent'];
+
+    /** Pedido de outra pessoa que o dedupe junta à lead da pessoa A. */
+    private function mergedEnquiry(User $agent, Lead $lead, array $overrides): RealEstateLead
+    {
+        $row = $this->realEstateLead($agent);
+        $row->update($overrides);
+        $this->assertSame($lead->id, LeadCaptureService::captureFromRealEstate($row)->id, 'o dedupe devia juntar o pedido à lead de A');
+
+        return $row;
+    }
+
+    private function assertKept(RealEstateLead $row): void
+    {
+        $now = DB::table('real_estate_leads')->where('id', $row->id)->first();
+        foreach (self::PERSONAL as $column) {
+            $this->assertSame($row->{$column}, $now->{$column}, "real_estate_leads.{$column} de outra pessoa foi apagado.");
+        }
+        $this->assertNull($now->erased_at);
+    }
+
+    private function assertErased(int $id): void
+    {
+        $row = DB::table('real_estate_leads')->where('id', $id)->first();
+        foreach (self::PERSONAL as $column) {
+            $this->assertNull($row->{$column}, "real_estate_leads.{$column} ficou com dados da pessoa apagada.");
+        }
+        $this->assertNotNull($row->erased_at);
+    }
+
+    private function assertFlagged(int $leadId, int $rowId): void
+    {
+        Log::shouldHaveReceived('warning')->withArgs(fn ($message, $context = []) => str_contains($message, 'LF-100644: pedidos imobiliários')
+            && ($context['lead_id'] ?? null) === $leadId && in_array($rowId, $context['real_estate_lead_ids'] ?? [], true))->once();
+    }
+
+    /** Revisão #65 (MEDIUM): o mesmo telefone não prova que é a mesma pessoa. */
+    public function test_another_person_sharing_only_the_phone_keeps_their_enquiry(): void
+    {
+        Log::spy();
+        $ceo = $this->userWithRole('CEO');
+        $agent = $this->userWithRole('RealEstateAgent');
+        $own = $this->realEstateLead($agent);
+        $lead = LeadCaptureService::captureFromRealEstate($own);
+        $other = $this->mergedEnquiry($agent, $lead, ['name' => 'Outra Pessoa', 'email' => 'outra100644@invalid.example', 'notes' => 'Nota de B']);
+
+        $this->actingAs($ceo)->delete(route('leads.destroy', $lead->id))->assertRedirect();
+
+        $this->assertErased($own->id);
+        $this->assertKept($other);
+        $this->assertFlagged($lead->id, $other->id);
+    }
+
+    /**
+     * Um pedido não ligado à lead só sai com dois identificadores iguais (um
+     * deles um contacto) e nenhum diferente; senão fica e é sinalizado.
+     */
+    public static function unlinkedEnquiries(): array
+    {
+        return [
+            'telefone e nome, sem email' => [['email' => null], true],
+            'email e nome, sem telefone' => [['phone' => null], true],
+            'telefone, sem email, outro nome' => [['email' => null, 'name' => 'Outra Pessoa'], false],
+            'telefone, sem email nem nome' => [['email' => null, 'name' => null], false],
+            'email partilhado, outro telefone' => [['phone' => '918880644'], false],
+            'email partilhado, sem telefone, outro nome' => [['phone' => null, 'name' => 'Outra Pessoa'], false],
+            'email partilhado, sem telefone nem nome' => [['phone' => null, 'name' => null], false],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('unlinkedEnquiries')]
+    public function test_an_unlinked_enquiry_needs_two_agreeing_identifiers_and_no_conflict(array $overrides, bool $erased): void
+    {
+        Log::spy();
+        $ceo = $this->userWithRole('CEO');
+        $agent = $this->userWithRole('RealEstateAgent');
+        $lead = LeadCaptureService::captureFromRealEstate($this->realEstateLead($agent));
+        $row = $this->mergedEnquiry($agent, $lead, $overrides);
+
+        $this->actingAs($ceo)->delete(route('leads.destroy', $lead->id))->assertRedirect();
+
+        if ($erased) {
+            $this->assertErased($row->id);
+        } else {
+            $this->assertKept($row);
+            $this->assertFlagged($lead->id, $row->id);
+        }
+    }
+
+    public function test_the_linked_enquiry_is_erased_even_when_its_contacts_differ_from_the_lead(): void
+    {
+        $ceo = $this->userWithRole('CEO');
+        $agent = $this->userWithRole('RealEstateAgent');
+        $own = $this->realEstateLead($agent);
+        $lead = LeadCaptureService::captureFromRealEstate($own);
+        $lead->update(['name' => 'Nome Corrigido', 'email' => 'corrigido100644@invalid.example']);
+
+        $this->actingAs($ceo)->delete(route('leads.destroy', $lead->id))->assertRedirect();
+
+        $this->assertErased($own->id);
+    }
+
+    /** O mida:reconcile-erasures recusa transações: ver MidaLeadErasureReconcileTest. */
+    public function test_a_repeated_erasure_keeps_the_other_person_and_the_fence(): void
+    {
+        Log::spy();
+        $ceo = $this->userWithRole('CEO');
+        $agent = $this->userWithRole('RealEstateAgent');
+        $own = $this->realEstateLead($agent);
+        $lead = LeadCaptureService::captureFromRealEstate($own);
+        $other = $this->mergedEnquiry($agent, $lead, ['name' => 'Outra Pessoa', 'email' => 'outra100644@invalid.example']);
+
+        $this->actingAs($ceo)->delete(route('leads.destroy', $lead->id))->assertRedirect();
+        $erasedAt = DB::table('real_estate_leads')->where('id', $own->id)->value('erased_at');
+        $this->travel(5)->minutes();
+        (new \ReflectionMethod(LeadController::class, 'anonymiseRealEstateSource'))->invoke(app(LeadController::class), $lead);
+
+        $this->assertErased($own->id);
+        $this->assertSame($erasedAt, DB::table('real_estate_leads')->where('id', $own->id)->value('erased_at'));
+        $this->assertKept($other);
+        // O pedido de B continua editável e sem a marca: não ficou atrás do trigger.
+        RealEstateLead::find($other->id)->update(['name' => 'Outra Pessoa Editada']);
+        $this->assertDatabaseHas('real_estate_leads', ['id' => $other->id, 'name' => 'Outra Pessoa Editada', 'erased_at' => null]);
     }
 
     private function leadReadBy(User $reader, array $attributes): Lead
