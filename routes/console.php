@@ -23,6 +23,16 @@ Schedule::command('mida:prune-write-actions')
     ->runInBackground()
     ->onFailure(fn () => Log::error('MIDA write-confirmation cleanup failed; retry required.'));
 
+// LF-1661 (D2) — anexos do chat da Mida nunca arquivados: 30 dias. Corre
+// sempre, também com MIDA_CHAT_UPLOADS_ENABLED desligada (só apaga).
+Schedule::command('mida:purge-attachments')
+    ->dailyAt('03:45')
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping(30)
+    ->runInBackground()
+    ->onFailure(fn () => Log::error('MIDA chat attachments cleanup failed; retry required.'));
+
 // Activation requires approved scope, a first dry-run and a runtime opt-in.
 Schedule::command('mida:prune-private-history')
     ->dailyAt('03:30')

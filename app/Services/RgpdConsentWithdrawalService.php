@@ -626,6 +626,12 @@ class RgpdConsentWithdrawalService
         // respostas do cliente são linhas de `documents` e já saíram acima.)
         \App\Services\ProcessClientEmailService::purgeFor($proposal);
 
+        // LF-1661: um Cartão de Cidadão enviado no chat da Mida e ligado a um
+        // titular deste processo (D5 b) é uma cópia de um documento do
+        // processo: ficheiro e texto saem (ficheiro primeiro; um delete
+        // recusado fica para o mida:purge-attachments, sem nome nem texto).
+        \App\Services\Mida\Attachments\MidaAttachmentStore::purgeForProposal((int) $proposal->id);
+
         // Rows that already ran (or were cancelled before) keep their audit
         // skeleton — status, when — but not their text: the note is whatever
         // the GC wrote about the client, the subject carries the holders' full
@@ -1198,6 +1204,10 @@ class RgpdConsentWithdrawalService
             ->whereIn('id', $ids)
             ->where('content', '!=', self::PURGED_PLACEHOLDER)
             ->get(['id', 'conversation_id', 'role', 'content']);
+
+        // LF-1661: os ficheiros anexados a uma pergunta deste processo saem com
+        // o texto dela (também os de mensagens já expurgadas antes).
+        \App\Services\Mida\Attachments\MidaAttachmentStore::purgeForMessages($ids);
 
         $derivedTitles = $messages->where('role', 'user')
             ->map(fn ($m) => [$m->conversation_id, Str::limit(trim((string) $m->content), 48)])
