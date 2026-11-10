@@ -193,14 +193,11 @@ steps:
       [[ -n "$APP_OK" ]] || { echo "##[error]$URL is not serving $TAG after the wait"; exit 1; }
       # LF-100689: the robot restarted with the stack; a robot that does not
       # come up (e.g. a missing PORTAL_ROBOT_STREAM_SECRET makes it exit) must
-      # turn the run red, not hide behind the app's green probe.
+      # turn the run red, not hide behind the app's green probe. Same /healthz
+      # reader as the wait above (LF-100692); a launcher reported down fails it.
       if [[ -n "$ROBOT_HOST" ]]; then
-        for i in $(seq 1 12); do
-          BODY=$(curl -s --max-time 10 "https://$ROBOT_HOST/healthz" | head -c 200 || true)
-          grep -q '"ok":true' <<<"$BODY" && { echo "##[section]https://$ROBOT_HOST/healthz -> $BODY"; exit 0; }
-          echo "[$i] portal robot /healthz -> '${BODY:0:80}'"; sleep 10
-        done
-        echo "##[error]the app is deployed but the portal robot does not answer on https://$ROBOT_HOST/healthz (see the portal-stream container log)"; exit 1
+        bash deploy/wait-portal-idle.sh --probe "https://$ROBOT_HOST/healthz" 12 10 && exit 0
+        echo "##[error]the app is deployed but the portal robot is not healthy on https://$ROBOT_HOST/healthz (see the portal-stream and portal-launcher container logs)"; exit 1
       fi
       exit 0
     displayName: 'Coolify deploy + probe'

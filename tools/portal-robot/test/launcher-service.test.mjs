@@ -1,0 +1,190 @@
+// LF-100699: the launcher service is the only holder of the Docker socket. These
+// tests run it with a fake `docker` (every call recorded, nothing executed) and
+// check that whoever reaches it can only start the same locked-down session
+// browser, by name, with a valid signature.
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { after, before, beforeEach, describe, test } from 'node:test';
+import { RemoteDockerLauncher, SESSION_LABEL, dockerRunArgs } from '../lib/stream/launcher.mjs';
+import { startLauncherService } from '../lib/stream/launcher-service.mjs';
+import { startStreamServer } from '../lib/stream/server.mjs';
+import { SIGNATURE_HEADER, launcherKey, signRequest } from '../lib/stream/sign.mjs';
+
+const SECRET = 's'.repeat(40);
+const KEY = launcherKey(SECRET);
+const CONFIG = { image: 'reg.example/lf-portal-session:dev-abc', network: 'lf-portal-sessions', proxyUrl: 'http://portal-egress:3128', memory: '768m', maxSeconds: 1200 };
+
+let calls = [];
+let fake = {};
+const run = async (cmd, args) => {
+    calls.push([cmd, ...args]);
+    if (fake.fail) throw new Error('docker is down');
+    if (args[0] === 'inspect') return { stdout: fake.ip ?? '' };
+    if (args[0] === 'ps') return { stdout: fake.ps ?? '' };
+    return { stdout: '' };
+};
+
+let svc;
+before(async () => { svc = await startLauncherService({ key: KEY, ...CONFIG, run, log: () => {} }); });
+after(() => svc.close());
+beforeEach(() => { calls = []; fake = {}; });
+
+async function call(method, path, payload, { key = KEY, header } = {}) {
+    const body = payload === undefined ? '' : (typeof payload === 'string' ? payload : JSON.stringify(payload));
+    const r = await fetch(`${svc.url}${path}`, {
+        method,
+        headers: { 'content-type': 'application/json', [SIGNATURE_HEADER]: header ?? signRequest(key, method, path, body) },
+        body: body === '' ? undefined : body,
+    });
+    const text = await r.text();
+    return { status: r.status, body: text ? JSON.parse(text) : null };
+}
+
+describe('LF-100699: the launcher service', () => {
+    test('healthz answers without a signature', async () => {
+        const r = await fetch(`${svc.url}/healthz`);
+        assert.equal(r.status, 200);
+        assert.deepEqual(await r.json(), { ok: true });
+    });
+
+    test('nothing reaches docker without the launcher signature', async () => {
+        for (const [method, path, payload] of [['POST', '/sessions', { name: 'lf1560-session-abc', instance: 'x' }], ['DELETE', '/sessions/lf1560-session-abc'], ['GET', '/sessions/lf1560-session-abc/ip'], ['POST', '/reap', { instance: 'x' }]]) {
+            assert.equal((await call(method, path, payload, { header: '' })).status, 401, `${method} ${path} unsigned`);
+            // the shared secret itself is not the launcher key: a Laravel/stream signature is refused
+            assert.equal((await call(method, path, payload, { key: SECRET })).status, 401, `${method} ${path} signed with the shared secret`);
+            // a signature from 10 minutes ago (replay) is refused
+            const body = payload === undefined ? '' : JSON.stringify(payload);
+            const old = signRequest(KEY, method, path, body, Date.now() - 600_000);
+            assert.equal((await call(method, path, payload, { header: old })).status, 401, `${method} ${path} old signature`);
+        }
+        assert.equal(calls.length, 0);
+    });
+
+    test('a session starts with the service own image, network and limits, whatever the request says', async () => {
+        const r = await call('POST', '/sessions', { name: 'lf1560-session-abc123', instance: 'stream-1', image: 'alpine', network: 'host', privileged: true, volumes: ['/:/host'] });
+        assert.equal(r.status, 201);
+        assert.equal(calls.length, 1);
+        const [cmd, ...args] = calls[0];
+        assert.equal(cmd, 'docker');
+        assert.deepEqual(args, dockerRunArgs({ name: 'lf1560-session-abc123', ...CONFIG, cpus: '1', instance: 'stream-1' }));
+        assert.ok(args.includes(CONFIG.image) && !args.includes('alpine'));
+        assert.ok(!args.includes('--privileged') && !args.includes('-v') && !args.includes('--volume') && !args.includes('host'));
+        assert.equal(args[args.indexOf('--network') + 1], CONFIG.network);
+        assert.ok(args.includes('--cap-drop') && args.includes('--read-only'));
+    });
+
+    test('only session names and plain instance ids are accepted', async () => {
+        for (const name of ['', 'x', 'lf1560-session-', 'lf1560-session-a/../../b', 'lf1560-session-a --privileged', 'other-container', `lf1560-session-${'a'.repeat(41)}`, 42, null]) {
+            assert.equal((await call('POST', '/sessions', { name, instance: 'stream-1' })).status, 400, `name ${JSON.stringify(name)}`);
+        }
+        for (const instance of ['', 'a b', 'a;rm -rf', 'x'.repeat(64), 7]) {
+            assert.equal((await call('POST', '/sessions', { name: 'lf1560-session-abc', instance })).status, 400, `instance ${JSON.stringify(instance)}`);
+        }
+        assert.equal((await call('POST', '/sessions', '[1,2]')).status, 400);
+        assert.equal((await call('POST', '/sessions', 'not json')).status, 400);
+        assert.equal((await call('DELETE', '/sessions/app-wqf4')).status, 400);
+        assert.equal((await call('GET', '/sessions/..%2f..%2fetc/ip')).status, 400);
+        assert.equal(calls.length, 0);
+    });
+
+    test('remove deletes only a labelled session container with exactly that name', async () => {
+        fake.ps = 'a1b2c3d4e5f6\n';
+        assert.equal((await call('DELETE', '/sessions/lf1560-session-abc')).status, 204);
+        assert.deepEqual(calls[0], ['docker', 'ps', '-aq', '--filter', `label=${SESSION_LABEL}`, '--filter', 'name=^/lf1560-session-abc$']);
+        assert.deepEqual(calls[1], ['docker', 'rm', '-fv', 'a1b2c3d4e5f6']);
+        calls = [];
+        fake.ps = '';
+        assert.equal((await call('DELETE', '/sessions/lf1560-session-gone')).status, 204);
+        assert.equal(calls.length, 1, 'no rm when no labelled container has that name');
+    });
+
+    test('the address comes from the session network only', async () => {
+        fake.ip = '172.30.0.7\n';
+        const r = await call('GET', '/sessions/lf1560-session-abc/ip');
+        assert.deepEqual(r, { status: 200, body: { ip: '172.30.0.7' } });
+        assert.ok(calls[0].join(' ').includes(`index .NetworkSettings.Networks "${CONFIG.network}"`));
+        fake.ip = 'garbage';
+        assert.deepEqual((await call('GET', '/sessions/lf1560-session-abc/ip')).body, { ip: null });
+    });
+
+    test('reap removes this instance leftovers and stuck containers, not another instance live ones', async () => {
+        const now = new Date();
+        const fmt = (d) => d.toISOString().replace('T', ' ').slice(0, 19) + ' +0000 UTC';
+        fake.ps = [
+            `aaaaaaaaaaaa\tstream-1\t${fmt(now)}`,
+            `bbbbbbbbbbbb\tstream-2\t${fmt(now)}`,
+            `cccccccccccc\tstream-2\t${fmt(new Date(now - 3 * 3600_000))}`,
+        ].join('\n');
+        const r = await call('POST', '/reap', { instance: 'stream-1' });
+        assert.deepEqual(r, { status: 200, body: { count: 2 } });
+        assert.deepEqual(calls.at(-1), ['docker', 'rm', '-fv', 'aaaaaaaaaaaa', 'cccccccccccc']);
+    });
+
+    test('a docker failure is a 500 for that request, the service stays up', async () => {
+        fake.fail = true;
+        assert.equal((await call('POST', '/sessions', { name: 'lf1560-session-abc', instance: 'stream-1' })).status, 500);
+        fake.fail = false;
+        assert.equal((await fetch(`${svc.url}/healthz`)).status, 200);
+        assert.equal((await call('POST', '/sessions', { name: 'lf1560-session-abc', instance: 'stream-1' })).status, 201);
+    });
+
+    test('an oversized body is refused, the service stays up', async () => {
+        const r = await call('POST', '/sessions', { name: 'lf1560-session-abc', instance: 'stream-1', pad: 'x'.repeat(5000) }).catch(() => ({ status: 'reset' }));
+        assert.ok(r.status === 500 || r.status === 'reset', `got ${r.status}`);
+        assert.equal((await fetch(`${svc.url}/healthz`)).status, 200);
+        assert.equal(calls.length, 0);
+    });
+});
+
+describe('LF-100699: the stream side (RemoteDockerLauncher)', () => {
+    test('launch asks the launcher, connects to the session browser, and kill removes it', async () => {
+        // a stand-in for the session browser DevTools endpoint
+        const cdp = http.createServer((req, res) => {
+            res.writeHead(200, { 'content-type': 'application/json' });
+            res.end(JSON.stringify({ webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/browser/xyz' }));
+        });
+        await new Promise((r) => cdp.listen(0, '127.0.0.1', r));
+        try {
+            fake.ip = '127.0.0.1';
+            const launcher = new RemoteDockerLauncher({ url: svc.url, key: KEY, instance: 'stream-1', cdpPort: cdp.address().port });
+            const h = await launcher.launch('0b0c3a52-1111-4222-8333-944445555666');
+            assert.equal(h.container, 'lf1560-session-0b0c3a52111142228333944445555666');
+            assert.equal(h.cdp, `ws://127.0.0.1:${cdp.address().port}/devtools/browser/xyz`);
+            assert.equal(calls[0][1], 'run');
+            fake.ps = 'deadbeef0001\n';
+            await h.kill();
+            await h.kill(); // idempotent
+            assert.deepEqual(calls.filter((c) => c[1] === 'rm'), [['docker', 'rm', '-fv', 'deadbeef0001']]);
+            fake.ps = '';
+            assert.equal(await launcher.reap(), 0);
+            assert.equal(await launcher.healthy(), true);
+        } finally {
+            await new Promise((r) => cdp.close(r));
+        }
+    });
+
+    test('a launcher refusal fails the launch', async () => {
+        const launcher = new RemoteDockerLauncher({ url: svc.url, key: SECRET, instance: 'stream-1' });
+        await assert.rejects(launcher.launch('abc'), /launcher refused the session \(401\)/);
+        assert.equal(calls.length, 0);
+    });
+
+    test('an unreachable launcher reports unhealthy', async () => {
+        assert.equal(await new RemoteDockerLauncher({ url: 'http://127.0.0.1:9', key: KEY }).healthy(), false);
+    });
+
+    test('the stream /healthz reports the launcher, and only when there is one to report', async () => {
+        for (const [launcher, expected] of [
+            [{ launch: async () => { throw new Error('no'); }, healthy: async () => true }, { ok: true, sessions: 0, launcher: 'up' }],
+            [{ launch: async () => { throw new Error('no'); }, healthy: async () => false }, { ok: true, sessions: 0, launcher: 'down' }],
+            [{ launch: async () => { throw new Error('no'); } }, { ok: true, sessions: 0 }],
+        ]) {
+            const s = await startStreamServer({ secret: SECRET, callbackBase: 'http://127.0.0.1:9', launcher, log: () => {} });
+            try {
+                assert.deepEqual(await (await fetch(`${s.url}/healthz`)).json(), expected);
+            } finally {
+                await s.close();
+            }
+        }
+    });
+});

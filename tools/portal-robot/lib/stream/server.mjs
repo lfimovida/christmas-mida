@@ -4,7 +4,7 @@
 //
 //   POST   /sessions          signed  {sid, portal, docs, allow_issue, year?}
 //   DELETE /sessions/<sid>    signed  ends and destroys a session
-//   GET    /healthz                   {ok, sessions}
+//   GET    /healthz                   {ok, sessions, launcher?: 'up'|'down'} (launcher: remote launcher only)
 //   WS     /ws                        first message {type:'hello', ticket}
 //
 // Callbacks: POST <callbackBase>/internal/portal-robot/sessions/<sid>/<kind>
@@ -140,7 +140,12 @@ export async function startStreamServer(o) {
         try {
             // LF-100690: inside the try, so a malformed request target is a 400, not a crash
             const url = new URL(req.url, 'http://localhost');
-            if (req.method === 'GET' && url.pathname === '/healthz') return json(res, 200, { ok: true, sessions: sessions.size });
+            if (req.method === 'GET' && url.pathname === '/healthz') {
+                // LF-100699: with the remote launcher, a robot is only usable when the launcher answers too
+                const body = { ok: true, sessions: sessions.size };
+                if (typeof o.launcher?.healthy === 'function') body.launcher = (await o.launcher.healthy()) ? 'up' : 'down';
+                return json(res, 200, body);
+            }
             const signed = (body) => verifyRequest(o.secret, req.headers[SIGNATURE_HEADER], req.method, url.pathname, body);
             if (req.method === 'POST' && url.pathname === '/sessions') {
                 const body = await readBody(req);

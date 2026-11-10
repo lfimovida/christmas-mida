@@ -1,10 +1,11 @@
-"""LF-100689 — deploy/coolify-compose.py, run on the repo's real compose files.
+"""LF-100689 / LF-100699 / LF-100691 — deploy/coolify-compose.py, run on the repo's real compose files.
 
 Run: python3 -m unittest discover -s deploy/tests   (needs PyYAML, as the pipeline agent has)
 """
 import os
 import subprocess
 import sys
+import tempfile
 import unittest
 
 import yaml
@@ -45,7 +46,9 @@ def coolify_service_networks(compose, stack):
             if key not in nets:
                 nets.append(key)
         nets.append(stack)
-        out[name] = [(top.get(k) or {}).get("name", k) if k in top else k for k in nets]
+        # Coolify keeps them in a keyed collection: a network listed twice is one network
+        names = [(top.get(k) or {}).get("name", k) if k in top else k for k in nets]
+        out[name] = list(dict.fromkeys(names))
     return out
 
 
@@ -58,6 +61,9 @@ class AppOnly(unittest.TestCase):
         self.assertEqual(compose["services"]["app"]["image"], APP + ":${IMAGE_TAG}")
         self.assertNotIn("build", compose["services"]["app"])
         self.assertNotIn("networks", compose)
+
+
+ROBOT_SERVICES = ("portal-stream", "portal-launcher", "portal-egress", "portal-session-image")
 
 
 class WithRobot(unittest.TestCase):
@@ -75,14 +81,17 @@ class WithRobot(unittest.TestCase):
     def test_every_robot_image_comes_from_the_registry_at_the_app_tag(self):
         self.assertEqual(self.s["portal-stream"]["image"], ROBOT + ":${IMAGE_TAG}")
         self.assertEqual(self.s["portal-egress"]["image"], ROBOT + ":${IMAGE_TAG}")
+        self.assertEqual(self.s["portal-launcher"]["image"], ROBOT + ":${IMAGE_TAG}")
         self.assertEqual(self.s["portal-session-image"]["image"], SESSION + ":${IMAGE_TAG}")
-        for name in ("portal-stream", "portal-egress", "portal-session-image"):
+        for name in ROBOT_SERVICES:
             self.assertNotIn("build", self.s[name], name)
             self.assertNotIn("pull_policy", self.s[name], name)
 
     def test_sessions_start_from_the_pulled_session_image(self):
-        env = self.s["portal-stream"]["environment"]
+        # LF-100699: the launcher starts the sessions, so the session image is its setting
+        env = self.s["portal-launcher"]["environment"]
         self.assertEqual(env["PORTAL_STREAM_IMAGE"], SESSION + ":${IMAGE_TAG}")
+        self.assertNotIn("PORTAL_STREAM_IMAGE", self.s["portal-stream"]["environment"])
         self.assertEqual(self.s["portal-session-image"]["entrypoint"], ["/bin/true"])
         self.assertNotIn("network_mode", self.s["portal-session-image"])
         self.assertEqual(self.s["portal-session-image"]["networks"], ["default"])
@@ -92,14 +101,22 @@ class WithRobot(unittest.TestCase):
         self.assertEqual(env["PORTAL_STREAM_SECRET"], "${PORTAL_ROBOT_STREAM_SECRET}")
         self.assertEqual(env["PORTAL_STREAM_CALLBACK_URL"], "${APP_URL}")
         self.assertEqual(env["PORTAL_STREAM_ALLOWED_ORIGIN"], "${APP_URL}")
+        # LF-100699: the stream asks the launcher; the launcher signs with a key derived from the same secret
+        self.assertEqual(env["PORTAL_STREAM_LAUNCHER"], "remote")
+        self.assertEqual(env["PORTAL_LAUNCHER_URL"], "http://portal-launcher:8791")
+        launcher = self.s["portal-launcher"]["environment"]
+        self.assertEqual(launcher["PORTAL_STREAM_SECRET"], "${PORTAL_ROBOT_STREAM_SECRET}")
         # kept from the robot's own compose
-        self.assertEqual(env["PORTAL_STREAM_NETWORK"], "lf-portal-sessions")
-        self.assertEqual(env["PORTAL_STREAM_EGRESS_URL"], "http://portal-egress:3128")
+        self.assertEqual(launcher["PORTAL_STREAM_NETWORK"], "lf-portal-sessions")
+        self.assertEqual(launcher["PORTAL_STREAM_EGRESS_URL"], "http://portal-egress:3128")
 
     def test_the_external_app_network_is_gone_and_the_session_network_stays_internal(self):
         self.assertNotIn("lfapp", self.s["portal-stream"]["networks"])
         self.assertNotIn("lfapp", self.compose["networks"])
-        self.assertEqual(self.compose["networks"], {"default": {"name": "lf-portal-sessions", "internal": True}})
+        self.assertEqual(self.compose["networks"], {"default": {"name": "lf-portal-sessions", "internal": True},
+                                                    STACK: {"name": STACK, "external": True}})
+        # the robot's own portal-stream <-> portal-launcher network is not needed inside the stack
+        self.assertNotIn("launcher", self.compose["networks"])
         self.assertNotIn("LF_APP_NETWORK", yaml.safe_dump(self.compose))
 
     def test_after_coolify_only_the_robot_is_on_the_session_network(self):
@@ -110,6 +127,9 @@ class WithRobot(unittest.TestCase):
         self.assertEqual(on_sessions, ["portal-egress", "portal-session-image", "portal-stream"])
         for name in ("app", "scheduler", "db"):
             self.assertEqual(nets[name], [STACK], name)
+        # LF-100699: the launcher (Docker socket) is never on the session network, where the browsers run
+        self.assertEqual(nets["portal-launcher"], [STACK])
+        self.assertEqual(self.s["portal-launcher"]["networks"], [STACK])
         # stream, egress and the app still share the stack network
         for name in ("portal-stream", "portal-egress"):
             self.assertIn(STACK, nets[name], name)
@@ -123,11 +143,15 @@ class WithRobot(unittest.TestCase):
         self.assertEqual(labels["traefik.docker.network"], STACK)
         self.assertEqual(labels[f"traefik.http.services.lf-portal-stream-{STACK}.loadbalancer.server.port"], "8790")
         self.assertNotIn("labels", self.s["portal-egress"])
+        self.assertNotIn("labels", self.s["portal-launcher"])
 
-    def test_caps_and_docker_socket_are_kept(self):
+    def test_caps_are_kept_and_only_the_launcher_has_the_docker_socket(self):
         self.assertEqual(self.s["portal-stream"]["mem_limit"], "512m")
         self.assertEqual(self.s["portal-egress"]["mem_limit"], "256m")
-        self.assertIn("/var/run/docker.sock:/var/run/docker.sock", self.s["portal-stream"]["volumes"])
+        self.assertEqual(self.s["portal-launcher"]["mem_limit"], "128m")
+        sock = "/var/run/docker.sock:/var/run/docker.sock"
+        with_socket = sorted(n for n, svc in self.s.items() if sock in (svc.get("volumes") or []))
+        self.assertEqual(with_socket, ["portal-launcher"])
 
 
 class Refusals(unittest.TestCase):
@@ -135,6 +159,30 @@ class Refusals(unittest.TestCase):
         out = generate("--portal-robot", "tools/portal-robot/docker-compose.yml", "--robot-image", ROBOT)
         self.assertNotEqual(out.returncode, 0)
         self.assertIn("--session-image", out.stderr)
+
+    def _robot_compose(self, mutate):
+        with open(os.path.join(ROOT, "tools/portal-robot/docker-compose.yml"), encoding="utf-8") as f:
+            robot = yaml.safe_load(f)
+        mutate(robot)
+        tmp = tempfile.NamedTemporaryFile("w", suffix=".yml", delete=False)
+        yaml.safe_dump(robot, tmp)
+        tmp.close()
+        self.addCleanup(os.unlink, tmp.name)
+        args = list(ROBOT_ARGS)
+        args[1] = tmp.name
+        return generate(*args)
+
+    def test_a_robot_service_the_generator_does_not_know_fails_the_deploy(self):
+        # LF-100691: it would run in a standalone install and silently never on DEV
+        out = self._robot_compose(lambda r: r["services"].__setitem__("portal-sidecar", {"image": "x"}))
+        self.assertNotEqual(out.returncode, 0)
+        self.assertIn("portal-sidecar", out.stderr)
+
+    def test_a_public_stream_with_the_docker_socket_fails_the_deploy(self):
+        # LF-100699: never again the socket on the container with the public route
+        out = self._robot_compose(lambda r: r["services"]["portal-stream"].__setitem__("volumes", ["/var/run/docker.sock:/var/run/docker.sock"]))
+        self.assertNotEqual(out.returncode, 0)
+        self.assertIn("Docker socket", out.stderr)
 
 
 if __name__ == "__main__":
