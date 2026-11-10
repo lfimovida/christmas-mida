@@ -44,6 +44,8 @@ const SOURCES = {
     client_reply: { label: "Emails", one: "Resposta do cliente", Icon: FaFileSignature, dot: "bg-violet-100 text-violet-700 ring-violet-200", bar: "border-violet-200" },
     platform: { label: "Automáticos", one: "Automático", Icon: FaPaperPlane, dot: "bg-neutral-100 text-neutral-600 ring-neutral-200", bar: "border-neutral-200" },
     // LF-1628: a entrada e a saída do robô dos portais (do histórico do processo)
+    // LF-1646: a permissão de WhatsApp dada/retirada (do histórico do processo)
+    whatsapp_consent: { label: "WhatsApp", one: "Consentimento WhatsApp", Icon: FaWhatsapp, dot: "bg-emerald-100 text-emerald-700 ring-emerald-200", bar: "border-emerald-200" },
     portal_robot: { label: "Automáticos", one: "Robô dos portais", Icon: FaRobot, dot: "bg-neutral-100 text-neutral-600 ring-neutral-200", bar: "border-neutral-200" },
 };
 

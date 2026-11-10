@@ -127,6 +127,7 @@ export default function Consents({ auth, consents, filters, states = [], can = {
                                         <span className={`text-xs font-semibold rounded-full px-2 py-1 ${STATE_BADGE[c.state] || STATE_BADGE.declined}`}>
                                             {c.state_label}
                                         </span>
+                                        {c.state_hint && <div className="text-xs text-neutral-500 mt-1">{c.state_hint}</div>}
                                     </td>
                                     {whole ? (
                                         <>
