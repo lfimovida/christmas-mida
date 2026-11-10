@@ -402,4 +402,23 @@ class MarketingConsentRegisterAlreadyConfirmedTest extends TestCase
         $this->assertSame(2, substr_count($register, 'dono@example.test'));
         $this->assertStringNotContainsString('Intruso Forjado', $register);
     }
+
+    /**
+     * LF-100723 (revisão) — o dono confirmou sem telefone na origem; o formulário
+     * forjado cria uma lead nova com esse email e o telefone do intruso. A linha
+     * herdada não vai buscar o telefone a essa lead.
+     */
+    public function test_the_inherited_row_never_takes_the_phone_of_a_later_lead_with_that_email(): void
+    {
+        $ceo = $this->ceo();
+        $this->confirmed('semtel@example.test', now()->subDays(5))->forceFill(['name' => 'Dono Sem Telefone'])->saveQuietly();
+
+        $forgedLead = Lead::create(['source' => 'centro_lf', 'name' => 'Intruso', 'email' => 'semtel@example.test', 'phone' => '939999777', 'interest' => 'seguro', 'status' => 'novo']);
+        MarketingConsent::record(MarketingConsent::SOURCE_CONTACT, 'semtel@example.test', true, $forgedLead, 'Intruso');
+
+        $admin = $this->actingAs($ceo)->get(route('admin.marketing-consents.export', ['status' => 'active']))->streamedContent();
+        $this->assertSame(2, substr_count($admin, 'semtel@example.test'));
+        $this->assertStringNotContainsString('939999777', $admin);
+        $this->assertStringNotContainsString('Intruso', $admin);
+    }
 }

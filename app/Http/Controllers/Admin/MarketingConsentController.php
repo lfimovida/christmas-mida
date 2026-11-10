@@ -282,10 +282,26 @@ class MarketingConsentController extends Controller
         $phone = $originPhones[$c->consentable_type . '#' . $c->consentable_id] ?? null;
         $phone = is_string($phone) ? trim($phone) : '';
 
-        return $phone !== '' ? $phone : ($leadPhones[$c->email] ?? null);
+        if ($phone !== '') {
+            return $phone;
+        }
+
+        // LF-100723 — só uma lead que já existia quando este consentimento foi
+        // confirmado (ou dado). Uma lead criada depois com o mesmo email pode
+        // ser um formulário público submetido por quem sabe o email, com o
+        // telefone dele: esse número nunca foi dado pelo dono do endereço.
+        $cutoff = $c->confirmed_at ?? $c->consented_at ?? $c->created_at;
+        $chosen = null;
+        foreach ($leadPhones[$c->email] ?? [] as [$createdAt, $leadPhone]) {
+            if ($cutoff === null || ($createdAt !== null && $createdAt->lte($cutoff))) {
+                $chosen = $leadPhone;
+            }
+        }
+
+        return $chosen;
     }
 
-    /** email => telefone da lead visível mais recente com esse email e telefone. */
+    /** email => [[created_at, telefone], ...] das leads visíveis com esse email e telefone, por id. */
     private function leadPhonesByEmail(User $user, $emails): array
     {
         $emails = collect($emails)->filter()->unique()->values();
@@ -299,8 +315,9 @@ class MarketingConsentController extends Controller
             ->whereNotNull('phone')
             ->where('phone', '<>', '')
             ->orderBy('id')
-            ->get(['id', 'email', 'phone'])
-            ->mapWithKeys(fn (Lead $l) => [mb_strtolower(trim((string) $l->email)) => $l->phone])
+            ->get(['id', 'email', 'phone', 'created_at'])
+            ->groupBy(fn (Lead $l) => mb_strtolower(trim((string) $l->email)))
+            ->map(fn ($leads) => $leads->map(fn (Lead $l) => [$l->created_at, $l->phone])->all())
             ->all();
     }
 
