@@ -33,7 +33,8 @@ class MidaNavigation
         'credit_simulator' => ['credit-simulator.internal', 'o simulador de crédito'],
         'policies' => ['proposal.review', 'as apólices'],
         'at_risk_policies' => ['reminders.at-risk', 'as apólices em risco'],
-        'leads' => ['leads.index', 'as leads'],
+        // LF-100712 — o nome que a plataforma dá ao ecrã (cartão da homepage).
+        'leads' => ['leads.index', 'o Centro de Leads'],
         'documents' => ['documents', 'os documentos'],
         'notifications' => ['notifications.index', 'as notificações'],
         'calendar' => ['calendar', 'o calendário'],
@@ -333,6 +334,47 @@ class MidaNavigation
             || preg_match('/\b' . $desire . '\b/', $normalised);
 
         return (bool) $asks && $this->requestedDestinations($text) !== [];
+    }
+
+    /**
+     * LF-100712 — a mensagem ATUAL do utilizador autoriza uma ação de página
+     * (navigate_platform ou open_page)?
+     *
+     * Guarda do servidor contra o modelo que repete a ação do turno anterior
+     * («A abrir o formulário «Nova lead»…» outra vez numa pergunta de contagem;
+     * DEV, conversa 443). Deliberadamente larga — só trava um turno em que nada
+     * na mensagem pede para abrir ou ir a algum lado:
+     *  • um verbo de abrir/mostrar/levar/ir/preparar/preencher/criar, ou um
+     *    substantivo de página («formulário», «página», «ecrã», «nova lead»);
+     *  • o navigationRequest() relaxado («quero saber o total do meu recibo»);
+     *  • para navigate_platform, o próprio destino nomeado sem pergunta de
+     *    instrução («as minhas comissões de outubro»);
+     *  • uma resposta curta de concordância («sim», «sim, abre», «pode ser») —
+     *    a aceitação de uma oferta da própria Mida nunca é travada.
+     */
+    public function actionAsked(string $tool, array $args, string $text): bool
+    {
+        $normalised = self::normalise($text);
+        if ($normalised === '') {
+            return false;
+        }
+        $asks = '(?:abr(?:e|es|a|am|ir|i|o)|mostr(?:a|as|e|em|ar|o)|lev(?:a|as|e|em|ar|o)|ver|veja|vejo'
+            . '|aced(?:e|es|a|er)|naveg(?:a|as|ar|o)|entr(?:a|ar)|ir|vai|vamos|va'
+            . '|prepar(?:a|as|e|em|ar|o)|preench(?:e|es|a|er|o)|cri(?:a|as|e|em|ar|o)|regist(?:a|ar|e)'
+            . '|formulario|pagina|ecra|ficha|nova lead)';
+        if (preg_match('/\b' . $asks . '\b/', $normalised) || $this->navigationRequest($text)) {
+            return true;
+        }
+        $question = (bool) preg_match('/\b(?:como|porque|por que|quando|qual|quais|quanto|quantos|quanta|quantas)\b/', $normalised);
+        if ($tool === 'navigate_platform' && ! $question
+            && in_array($args['destination'] ?? null, $this->requestedDestinations($text), true)) {
+            return true;
+        }
+
+        return ! $question && count(explode(' ', $normalised)) <= 6 && (MidaConfirmation::isConfirmation($text) || (bool) preg_match(
+            '/\b(?:sim|ok|okay|claro|pode|podes|pode ser|forca|avanca|isso|exato|perfeito|certo|boa|bora|quero|confirmo|faz|faca|esta bem|de acordo)\b/',
+            $normalised
+        ));
     }
 
     /**

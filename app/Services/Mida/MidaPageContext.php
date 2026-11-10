@@ -150,7 +150,10 @@ class MidaPageContext
             $lines[] = '- O utilizador está a ver '.self::recordPhrase($record).'.';
             $lines[] = '- Quando disser «aqui», «este processo», «esta casa» ou «esta lead», refere-se a esse registo: use esse id nas ferramentas. Se a ferramenta não receber id, o servidor usa esse registo.';
         }
-        $lines[] = '- Para levar o utilizador a um formulário pré-preenchido ou ao detalhe de um registo use open_page. A página abre para o utilizador rever: nunca diga que submeteu ou gravou nada com open_page.';
+        // LF-100712 — uma opção, não uma instrução: acabava sempre em «use
+        // open_page» e um modelo fraco abria outra vez o formulário numa
+        // pergunta de contagem.
+        $lines[] = '- open_page existe para levar o utilizador a um formulário pré-preenchido ou ao detalhe de um registo, mas só se o pedido atual pedir um formulário ou essa página; numa pergunta ou consulta responda sem abrir nada. A página abre para o utilizador rever: nunca diga que submeteu ou gravou nada com open_page.';
 
         return implode("\n", $lines);
     }
