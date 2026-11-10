@@ -9,13 +9,21 @@ import { cn } from "@/lib/utils";
 // A linha é decorativa (aria-hidden): quem lê com leitor de ecrã ouve o rótulo,
 // o valor, a variação e a nota — a mesma informação, por palavras.
 
-const DELTA_TONE = { up: "text-fg-positive", down: "text-fg-negative", flat: "text-fg-secondary" };
+// Por omissão subir é bom e descer é mau; `delta.tone` inverte quando não é
+// («Processos em atraso ▲ 3» → tone: "negative").
+const TONE_TEXT = { positive: "text-fg-positive", negative: "text-fg-negative", neutral: "text-fg-secondary" };
+const TONE_LINE = { positive: "stroke-status-positive", negative: "stroke-status-negative", neutral: "stroke-status-neutral" };
+const DEFAULT_TONE = { up: "positive", down: "negative", flat: "neutral" };
 const DELTA_ARROW = { up: "▲", down: "▼", flat: "–" };
 const DELTA_WORD = { up: "subiu", down: "desceu", flat: "sem variação" };
 
 /** Pontos da polilinha (0..W × 0..H, y invertido) para os valores dados; null se não houver 2 números. */
 export function sparklinePoints(values, width = 64, height = 24) {
-    const v = (Array.isArray(values) ? values : []).map(Number).filter(Number.isFinite);
+    // null/'' são «sem dado», não zero: saem antes do Number().
+    const v = (Array.isArray(values) ? values : [])
+        .filter((x) => x !== null && x !== undefined && x !== '')
+        .map(Number)
+        .filter(Number.isFinite);
     if (v.length < 2) return null;
     const min = Math.min(...v);
     const span = Math.max(...v) - min || 1;
@@ -31,7 +39,8 @@ export function sparklinePoints(values, width = 64, height = 24) {
 
 const KpiTile = React.forwardRef(({ label, value, note, delta, trend, className, ...props }, ref) => {
     const points = sparklinePoints(trend);
-    const dir = delta && DELTA_TONE[delta.direction] ? delta.direction : null;
+    const dir = delta && DEFAULT_TONE[delta.direction] ? delta.direction : null;
+    const tone = dir ? (TONE_TEXT[delta.tone] ? delta.tone : DEFAULT_TONE[dir]) : "neutral";
     return (
         <div
             ref={ref}
@@ -49,7 +58,7 @@ const KpiTile = React.forwardRef(({ label, value, note, delta, trend, className,
                         <polyline
                             points={points}
                             fill="none"
-                            className={dir === "down" ? "stroke-status-negative" : "stroke-status-positive"}
+                            className={TONE_LINE[tone]}
                             strokeWidth="1.5"
                             strokeLinecap="round"
                             strokeLinejoin="round"
@@ -60,7 +69,7 @@ const KpiTile = React.forwardRef(({ label, value, note, delta, trend, className,
             {(dir || note) && (
                 <p className="mt-1 text-xs leading-4 text-fg-secondary">
                     {dir && (
-                        <span className={cn("mr-1 font-medium", DELTA_TONE[dir])}>
+                        <span className={cn("mr-1 font-medium", TONE_TEXT[tone])}>
                             <span aria-hidden="true">{DELTA_ARROW[dir]} </span>
                             <span className="sr-only">{DELTA_WORD[dir]} </span>
                             {delta.value}

@@ -303,7 +303,9 @@ export function legacyColourClasses(src) {
     const out = [];
     const check = (node) => {
         for (const raw of src.slice(node.start, node.end).replace(/^[`'"]|[`'"]$/g, '').split(/\s+/)) {
-            const cls = raw.replace(/^(?:[a-z0-9-]+:|\[[^\]\s]+\]:)*/, '');
+            // Variantes: hover:, sm:, [&_svg]:, data-[state=open]:, min-[400px]:,
+            // group-hover/row:; e o `!` de important.
+            const cls = raw.replace(/^(?:[a-z0-9-]*(?:\[[^\]\s]+\])?(?:\/[a-z0-9-]+)?:)*!?/, '');
             if (COR_ANTIGA.test(cls)) out.push(`${raw} (linha ${node.loc.start.line})`);
         }
     };
@@ -312,10 +314,10 @@ export function legacyColourClasses(src) {
 }
 
 test('âncora: cores antigas ou da paleta do Tailwind são apanhadas; tokens 2.0 não', () => {
-    for (const s of ['"text-neutral-600"', '"hover:bg-accent"', '"focus-visible:ring-primary"', '"text-green-700"', '"bg-white"', '"border-t-neutral-200"', '"bg-black/50"']) {
+    for (const s of ['"text-neutral-600"', '"hover:bg-accent"', '"focus-visible:ring-primary"', '"text-green-700"', '"bg-white"', '"border-t-neutral-200"', '"bg-black/50"', '"data-[state=open]:bg-white"', '"aria-[current=page]:bg-accent"', '"group-hover/row:text-neutral-600"', '"!bg-white"', '"hover:!text-red-500"', '"supports-[backdrop-filter]:bg-white/80"', '"min-[400px]:text-neutral-500"']) {
         assert.equal(legacyColourClasses(`c = ${s}`).length, 1, `«${s}» devia ser apanhada`);
     }
-    for (const s of ['"bg-surface-raised text-fg-primary border-line-subtle"', '"hover:bg-action-secondary-hover ring-fg-primary ring-offset-surface-raised"', '"text-xs text-center border ring-2 shadow-sm outline-none"', '"stroke-status-positive bg-status-accent"']) {
+    for (const s of ['"bg-surface-raised text-fg-primary border-line-subtle"', '"hover:bg-action-secondary-hover ring-fg-primary ring-offset-surface-raised"', '"text-xs text-center border ring-2 shadow-sm outline-none"', '"stroke-status-positive bg-status-accent"', '"data-[state=active]:bg-surface-raised group-hover/row:text-fg-primary !text-fg-secondary"']) {
         assert.deepEqual(legacyColourClasses(`c = ${s}`), [], `«${s}» não devia ser apanhada`);
     }
 });

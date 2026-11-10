@@ -42,7 +42,10 @@ test('Card: sem título não há cabeçalho nem aria-labelledby; headingLevel mu
     assert.doesNotMatch(plain, /<header|aria-labelledby/);
     assert.match(html(h(ui.Card, { title: 'T', headingLevel: 3 })), /<h3 /);
     assert.match(html(h(ui.Card, { title: 'T', headingLevel: 1 })), /<h2 /, 'h1 é da página, nunca de um cartão');
-    assert.match(html(h(ui.Card, { as: 'div', title: 'T' })), /^<div/);
+    const div = html(h(ui.Card, { as: 'div', title: 'T' }));
+    assert.match(div, /^<div/);
+    assert.doesNotMatch(div, /aria-labelledby/, 'num <div> o nome não conta');
+    assert.match(html(h(ui.Card, { aside: 0 })), /<header[^>]*>.*>0</, 'uma contagem 0 aparece');
 });
 
 // ── KpiTile ─────────────────────────────────────────────────────────────────
@@ -53,6 +56,7 @@ test('KpiTile: rótulo, valor, nota; variação a subir verde com a palavra para
     assert.match(out, /Compromisso: 1 000 €/);
     assert.match(out, /class="[^"]*text-fg-positive[^"]*"/);
     assert.match(out, /<span class="sr-only">subiu <\/span>12%/);
+    assert.match(out, /<span aria-hidden="true">▲ <\/span>/, 'a seta é decorativa');
     assert.match(out, /<svg aria-hidden="true"[^>]*>.*stroke-status-positive/);
 });
 
@@ -64,12 +68,18 @@ test('KpiTile: a descer fica vermelho; sem tendência (ou com um só ponto) não
     assert.doesNotMatch(html(h(ui.KpiTile, { label: 'L', value: '1' })), /<svg/);
     assert.doesNotMatch(html(h(ui.KpiTile, { label: 'L', value: '1', trend: [7] })), /<svg/);
     assert.doesNotMatch(html(h(ui.KpiTile, { label: 'L', value: '1', delta: { direction: 'sideways', value: 'x' } })), /sr-only/);
+    const late = html(h(ui.KpiTile, { label: 'Processos em atraso', value: '9', delta: { direction: 'up', value: '3', tone: 'negative' }, trend: [1, 2, 3] }));
+    assert.match(late, /text-fg-negative/);
+    assert.match(late, /stroke-status-negative/);
+    assert.doesNotMatch(late, /fg-positive|status-positive/);
+    assert.match(html(h(ui.KpiTile, { label: 'L', value: '1', trend: [3, 1] })), /stroke-status-neutral/, 'sem variação, a linha é neutra');
 });
 
 test('sparklinePoints: escala ao rectângulo, y invertido, valores iguais não dividem por zero', () => {
     assert.equal(ui.sparklinePoints([0, 10], 64, 24), '0,22 64,2');
     assert.equal(ui.sparklinePoints([5, 5, 5], 64, 24), '0,22 32,22 64,22');
     assert.equal(ui.sparklinePoints(['a', null]), null);
+    assert.equal(ui.sparklinePoints([0, null, '', 10], 64, 24), '0,22 64,2', 'sem dado não é zero');
     assert.equal(ui.sparklinePoints(undefined), null);
 });
 
@@ -88,6 +98,10 @@ test('ActionRow com href: <li> com um <a> cujo nome diz a ação E a coisa, e fo
 test('ActionRow com onAction: <button type="button">; sem href nem onAction não há botão', () => {
     const out = html(h(ui.ActionRow, { title: 'Compromisso de novembro', actionLabel: 'Preencher', onAction() {} }));
     assert.match(out, /<button type="button" aria-label="Preencher: Compromisso de novembro"/);
+    const jsx = html(h(ui.ActionRow, { title: h('b', null, 'Ana'), actionLabel: 'Abrir', href: '/x' }));
+    assert.doesNotMatch(jsx, /aria-label/, 'sem texto para compor, fica o nome visível');
+    assert.doesNotMatch(jsx, /object Object/);
+    assert.match(html(h(ui.ActionRow, { title: h('b', null, 'Ana'), actionLabel: 'Abrir', actionAriaLabel: 'Abrir: Ana', href: '/x' })), /aria-label="Abrir: Ana"/);
     const info = html(h(ui.ActionRow, { title: 'Só informação', actionLabel: 'Abrir' }));
     assert.doesNotMatch(info, /<a |<button/);
 });

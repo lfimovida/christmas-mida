@@ -161,8 +161,8 @@ Só com tokens 2.0 (a guarda recusa cores antigas ou da paleta do Tailwind nesta
 | Componente | Para quê | Notas |
 |---|---|---|
 | `Card` | cartão 2.0: `surface-raised`, `rounded-2xl`, 16/20 px de folga; título, subtítulo e lado direito opcionais | `<section aria-labelledby>`; `headingLevel` 2–6 (o `h1` é da página) |
-| `KpiTile` | indicador: rótulo, valor, nota, variação (`up`/`down`/`flat`) e linha de tendência | a linha é decorativa; a variação diz-se por palavras ao leitor de ecrã |
-| `ActionRow` | linha do «Precisa de ti»: título, contexto e UM botão (`href` → Link, `onAction` → button) | nome acessível = «Ação: título» |
+| `KpiTile` | indicador: rótulo, valor, nota, variação (`up`/`down`/`flat`) e linha de tendência | a linha é decorativa; a variação diz-se por palavras ao leitor de ecrã; `delta.tone` (`positive`/`negative`/`neutral`) quando subir não é bom; sem variação, a linha é neutra |
+| `ActionRow` | linha do «Precisa de ti»: título, contexto e UM botão (`href` → Link, `onAction` → button) | nome acessível = «Ação: título» (só com texto; com JSX, `actionAriaLabel`) |
 | `StatusPill` | pastilha de estado: `positive`, `caution`, `negative`, `info`, `accent`, `neutral`; ponto opcional | texto ≥ 4,5:1 sobre o fundo de cada tom (testado) |
 | `WithAside` | coluna principal + lateral de 360 px a partir de `lg`; abaixo disso a lateral passa para baixo | ordem do HTML = ordem de leitura |
 

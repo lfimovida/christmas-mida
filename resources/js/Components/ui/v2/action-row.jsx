@@ -16,8 +16,12 @@ const ACTION_CLASS =
     "inline-flex min-h-8 shrink-0 items-center justify-center rounded-full bg-action-secondary px-3 py-1 text-sm font-semibold text-fg-primary transition-colors duration-150 motion-reduce:transition-none hover:bg-action-secondary-hover";
 
 const ActionRow = React.forwardRef(
-    ({ title, description, actionLabel, href, onAction, as: Comp = "li", className, ...props }, ref) => {
-        const name = actionLabel && title ? `${actionLabel}: ${typeof title === "string" ? title : ""}`.replace(/: $/, "") : undefined;
+    ({ title, description, actionLabel, actionAriaLabel, href, onAction, as: Comp = "li", className, ...props }, ref) => {
+        // Só se compõe com texto; com JSX no rótulo ou no título, quem chama
+        // passa `actionAriaLabel` (sem ele fica o texto visível do botão).
+        const name =
+            actionAriaLabel ??
+            (typeof actionLabel === "string" && typeof title === "string" ? `${actionLabel}: ${title}` : undefined);
         let action = null;
         if (actionLabel && href) {
             action = (

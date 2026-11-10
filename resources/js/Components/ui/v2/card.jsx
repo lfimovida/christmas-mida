@@ -15,11 +15,13 @@ const Card = React.forwardRef(
     ({ as: Comp = "section", title, subtitle, aside, headingLevel = 2, className, children, ...props }, ref) => {
         const titleId = React.useId();
         const Heading = `h${Math.min(Math.max(Number(headingLevel) || 2, 2), 6)}`;
-        const hasHeader = title || subtitle || aside;
+        const hasHeader = title || subtitle || aside != null;
+        // Só regiões com nome: num <div> genérico o aria-labelledby não conta (ARIA 1.2).
+        const named = title && ["section", "article", "aside", "nav"].includes(Comp);
         return (
             <Comp
                 ref={ref}
-                aria-labelledby={title ? titleId : undefined}
+                aria-labelledby={named ? titleId : undefined}
                 className={cn(
                     "rounded-2xl border border-line-subtle bg-surface-raised p-4 text-fg-primary shadow-sm sm:p-5",
                     className,
