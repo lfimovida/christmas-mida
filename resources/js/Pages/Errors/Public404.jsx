@@ -7,7 +7,7 @@ import GuestFooter from "@/Components/Guest/GuestFooter";
 // LF-100646: linkUnavailable — um link enviado ao cliente que deixou de valer.
 export default function Public404({ linkUnavailable = false }) {
     return (
-        <GuestLayout title="404">
+        <GuestLayout title={linkUnavailable ? "Link indisponível" : "404"}>
             <Head title={linkUnavailable ? "Link indisponível" : "404 - Página não encontrada"} />
             <div className="min-h-screen flex flex-col">
                 <div className="flex-1 flex items-center justify-center px-4 py-12 sm:py-16 md:py-20">

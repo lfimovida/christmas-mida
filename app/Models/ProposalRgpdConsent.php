@@ -281,16 +281,25 @@ class ProposalRgpdConsent extends Model
      * link novo, sem nenhum dado dele (o endereço pode estar mal escrito).
      * Numa caixa partilhada com outro titular não há link (LF-252).
      *
-     * @return string 'sent' | 'failed' | 'shared_address'
+     * @return string|null 'sent', 'failed', 'shared_address', or null if superseded
      */
-    public function sendLinkReissuedEmail(): string
+    public function sendLinkReissuedEmail(string $email): ?string
     {
         try {
-            $proposal = $this->proposal;
-            if (self::withdrawUrlForHolder($proposal, $this->account_holder_id) === null) {
+            $proposal = Proposal::find($this->proposal_id);
+            $consent = self::whereKey($this->id)->where('token', $this->token)->first();
+            // Fresh read after commit, outside any lock: a later correction/withdrawal makes this link
+            // stale, and the notice only ever goes to the address this request wrote.
+            if (! $proposal || ! $consent || $consent->superseded_at !== null || $consent->isRejected()
+                || strcasecmp(trim((string) $consent->currentEmail()), trim($email)) !== 0
+                || \App\Services\RgpdConsentWithdrawalService::isAnonymised($consent)
+                || $consent->withdrawalAlreadyRecorded()) {
+                return null;
+            }
+            if (self::withdrawUrlForHolder($proposal, $consent->account_holder_id) === null) {
                 return 'shared_address';
             }
-            if (! \App\Services\EmailNotificationService::addressesClient('rgpd_consent_confirmed', $proposal, (string) $this->currentEmail())) {
+            if (! \App\Services\EmailNotificationService::addressesClient('rgpd_consent_confirmed', $proposal, $email)) {
                 return 'failed';
             }
 
@@ -298,11 +307,11 @@ class ProposalRgpdConsent extends Model
                 'rgpd_consent_confirmed',
                 [
                     'link_reissued'     => true,
-                    'proposal_id'       => $this->proposal_id,
-                    'rgpd_withdraw_url' => route('public.rgpd.show', ['token' => $this->token]),
+                    'proposal_id'       => $consent->proposal_id,
+                    'rgpd_withdraw_url' => route('public.rgpd.show', ['token' => $consent->token]),
                 ],
                 $proposal,
-                $this->currentEmail()
+                $email
             ) ? 'sent' : 'failed';
         } catch (\Throwable $e) {
             \Illuminate\Support\Facades\Log::warning('Failed to send the reissued RGPD link', ['consent_id' => $this->id, 'error' => $e->getMessage()]);

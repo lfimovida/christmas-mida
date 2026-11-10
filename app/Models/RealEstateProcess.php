@@ -589,10 +589,10 @@ class RealEstateProcess extends Model
      * comprador); o RGPD por assinar já é substituído por quem chama.
      *
      * Um consentimento assinado não se pode reenviar, por isso o link de retirada
-     * novo vai para o endereço novo: devolve 'sent', 'failed' ou 'no_address', ou
-     * null quando não havia nada a enviar.
+     * novo vai para o endereço novo, depois do commit. Quem chama detém o lock
+     * do processo e a transação; devolve o consentimento a notificar.
      */
-    public function rotateOwnerLinks(?string $previousEmail): ?string
+    public function rotateOwnerLinks(?string $previousEmail): ?RealEstateRgpdConsent
     {
         $rotate = fn ($query, string $model) => $query->orderBy('id')->get()
             ->each(fn ($row) => $row->update(['token' => $model::generateUniqueToken()]));
@@ -615,12 +615,7 @@ class RealEstateProcess extends Model
             return null;
         }
 
-        // Sem endereço novo não há para onde mandar, e a caixa antiga é a errada.
-        if (blank($this->owner_email)) {
-            return 'no_address';
-        }
-
-        return $consent->sendLinkReissuedEmail((string) $this->owner_email) ? 'sent' : 'failed';
+        return $consent;
     }
 
     public function activeRgpdConsent(): ?RealEstateRgpdConsent

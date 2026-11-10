@@ -7,7 +7,7 @@ use App\Models\BusinessSector;
 use App\Models\Document;
 use App\Models\EmailNotificationType;
 use App\Models\FundingProposal;
-use App\Models\PortalRobotRun;
+use App\Models\PortalRobotSession;
 use App\Models\ProcessClientEmail;
 use App\Models\ProcessClientEmailLink;
 use App\Models\Proposal;
@@ -45,6 +45,7 @@ use Tests\TestCase;
 class ClientLinksLifetimeTest extends TestCase
 {
     use MakesRealEstateProcesses;
+    use \Tests\Concerns\MakesClientLinkProcesses;
     use RefreshDatabase;
 
     private User $ceo;
@@ -70,75 +71,9 @@ class ClientLinksLifetimeTest extends TestCase
         });
     }
 
-    private function makeCreditProcess(array $attrs = []): Proposal
-    {
-        BusinessSector::firstOrCreate(['id' => 2], ['name' => 'Crédito (teste)', 'slug' => 'credito-teste']);
-        $status = ProposalStatus::where('slug', 'funding-pending-validation')->first();
-        if (! $status) {
-            $status = new ProposalStatus;
-            $status->forceFill([
-                'slug' => 'funding-pending-validation',
-                'name' => 'Pendente de Validação',
-                'business_sector_id' => 2,
-            ])->save();
-        }
 
-        $proposal = Proposal::create($attrs + [
-            'business_sector_id' => 2,
-            'proposal_status_id' => $status->id,
-            'creator_id' => $this->ceo->id,
-            'stage' => 'Documentos requisitados',
-            'priority' => 'media',
-            'docs_request_token' => Str::random(64),
-            'bank_choice_token' => Str::random(64),
-            'docs_request_sent_at' => now(),
-        ]);
 
-        $details = FundingProposal::create([
-            'proposal_id' => $proposal->id,
-            'financing_type' => 'Crédito Pessoal',
-            'requested_capital' => 100000,
-        ]);
 
-        foreach ([['Primeiro', 'antigo@invalid.example', true], ['Segundo', 'segundo@invalid.example', false]] as [$name, $email, $first]) {
-            (new AccountHolder)->forceFill([
-                'funding_proposal_id' => $details->id,
-                'name' => $name,
-                'email' => $email,
-                'phone_number' => '912345678',
-                'first_holder' => $first,
-            ])->save();
-        }
-
-        return $proposal->fresh();
-    }
-
-    private function holder(Proposal $proposal, bool $first): AccountHolder
-    {
-        return AccountHolder::where('funding_proposal_id', FundingProposal::where('proposal_id', $proposal->id)->value('id'))
-            ->where('first_holder', $first)
-            ->firstOrFail();
-    }
-
-    private function signedConsent(Proposal $proposal, AccountHolder $holder): ProposalRgpdConsent
-    {
-        return ProposalRgpdConsent::create([
-            'proposal_id' => $proposal->id,
-            'account_holder_id' => $holder->id,
-            'client_email' => $holder->email,
-            'client_name' => $holder->name,
-            'sent_at' => now(),
-            'signed_at' => now(),
-        ]);
-    }
-
-    private function correctEmail(Proposal $proposal, AccountHolder $holder, string $email)
-    {
-        return $this->actingAs($this->ceo)->patch(
-            route('process.update-holder', ['proposalId' => $proposal->id, 'holderId' => $holder->id]),
-            ['name' => $holder->name, 'email' => $email, 'phone' => '912345678']
-        );
-    }
 
     private function assertLinkUnavailable(string $url): void
     {
@@ -368,24 +303,17 @@ class ClientLinksLifetimeTest extends TestCase
         $this->assertFalse($proposal->isLinkAddressee($this->holder($proposal, false)));
 
         // O template só mostra o link quando falhou algum documento.
-        $run = new PortalRobotRun;
-        $run->documents = [['doc' => 'x', 'outcome' => 'failed']];
-        $notify = (new \ReflectionClass(PortalRobotSessionService::class))->getMethod('notifyClient');
-        $notify->invoke(null, $proposal, $this->holder($proposal, false), $run);
-
-        $this->assertArrayHasKey('segundo@invalid.example', $this->sent);
-        $this->assertStringNotContainsString($proposal->docs_request_token, $this->sent['segundo@invalid.example']);
+        // Main now sends this through notifyClosed(), using closureData().
+        $session = new PortalRobotSession;
+        $session->forceFill(['portal' => 'at', 'status' => 'failed', 'reason' => 'collect_timeout', 'documents' => ['at_irs']]);
+        $firstData = PortalRobotSessionService::closureData($session, $proposal, $this->holder($proposal, true));
+        $secondData = PortalRobotSessionService::closureData($session, $proposal, $this->holder($proposal, false));
+        $this->assertSame(route('public.docs.show', ['token' => $proposal->docs_request_token]), $firstData['docs_url']);
+        $this->assertNull($secondData['docs_url']);
     }
 
     // ——— Lead 17: imobiliário ———
 
-    private function ownerProcess(): RealEstateProcess
-    {
-        $process = $this->makeProcess($this->userWithRole('Consultant'), ['stage' => 'Angariação do Imóvel']);
-        $this->signRgpd($process);
-
-        return $process->fresh();
-    }
 
     public function test_correcting_the_owner_email_kills_the_links_left_in_the_old_mailbox(): void
     {
@@ -741,17 +669,6 @@ class ClientLinksLifetimeTest extends TestCase
 
     // ——— Lead 32: contrato de angariação ———
 
-    private function openContract(RealEstateProcess $process): RealEstateListingContractRequest
-    {
-        $draft = Document::create([
-            'name' => 'preparado.pdf', 'path' => 'real-estate-processes/x/preparado.pdf', 'size' => 1, 'url' => '',
-            'is_public' => false, 'is_sensitive' => true, 'real_estate_process_id' => $process->id,
-        ]);
-        Storage::disk(DocumentStorageService::DISK)->put($draft->path, '%PDF-1.4');
-        $process->forceFill(['listing_contract_draft_document_id' => $draft->id])->save();
-
-        return RealEstateListingContractRequest::create(['real_estate_process_id' => $process->id, 'sent_at' => now()]);
-    }
 
     public function test_the_contract_link_closes_with_the_process_and_reopens_with_it(): void
     {

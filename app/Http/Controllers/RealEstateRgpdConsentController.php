@@ -94,7 +94,13 @@ class RealEstateRgpdConsentController extends Controller
 
             $marketingConsent = $request->boolean('marketing_consent');
 
-            DB::transaction(function () use ($consent, $validated, $request, $marketingConsent) {
+            $accepted = DB::transaction(function () use (&$consent, $token, $validated, $request, $marketingConsent) {
+                RealEstateProcess::whereKey($consent->real_estate_process_id)->lockForUpdate()->firstOrFail();
+                $consent = RealEstateRgpdConsent::with('process')->where('token', $token)
+                    ->whereNull('superseded_at')->lockForUpdate()->firstOrFail();
+                if (! $consent->isPending()) {
+                    return false;
+                }
                 $consent->update([
                     'client_name' => $validated['name'],
                     'client_email' => $validated['email'],
@@ -126,7 +132,12 @@ class RealEstateRgpdConsentController extends Controller
                         'description' => 'O proprietário assinou o consentimento RGPD na página pública.',
                     ]);
                 }
+                return true;
             });
+
+            if (! $accepted) {
+                return redirect()->route('public.real-estate-rgpd.show', ['token' => $consent->token]);
+            }
 
             $consent->refresh();
             $process = $consent->process?->fresh(['house']);
@@ -177,7 +188,13 @@ class RealEstateRgpdConsentController extends Controller
         $consent = RealEstateRgpdConsent::with('process')->where('token', $token)->firstOrFail();
 
         if ($consent->isPending()) {
-            DB::transaction(function () use ($consent, $request) {
+            $rejected = DB::transaction(function () use (&$consent, $token, $request) {
+                RealEstateProcess::whereKey($consent->real_estate_process_id)->lockForUpdate()->firstOrFail();
+                $consent = RealEstateRgpdConsent::with('process')->where('token', $token)
+                    ->whereNull('superseded_at')->lockForUpdate()->firstOrFail();
+                if (! $consent->isPending()) {
+                    return false;
+                }
                 $consent->update([
                     'rejected_at' => now(),
                     'rejected_ip' => $request->ip(),
@@ -199,9 +216,12 @@ class RealEstateRgpdConsentController extends Controller
                         'description' => 'O proprietário recusou explicitamente o RGPD na página pública.',
                     ]);
                 }
+                return true;
             });
 
-            $this->notifyConsultant($consent->process?->fresh(['house']), $consent->fresh(), true);
+            if ($rejected) {
+                $this->notifyConsultant($consent->process?->fresh(['house']), $consent->fresh(), true);
+            }
         }
 
         return redirect()->route('public.real-estate-rgpd.show', ['token' => $consent->token]);
@@ -236,7 +256,11 @@ class RealEstateRgpdConsentController extends Controller
             return back()->withErrors(['nif' => 'NIF não confere com o titular deste consentimento.']);
         }
 
-        $created = DB::transaction(function () use ($consent): bool {
+        $created = DB::transaction(function () use (&$consent, $token): bool {
+            RealEstateProcess::whereKey($consent->real_estate_process_id)->lockForUpdate()->firstOrFail();
+            $consent = RealEstateRgpdConsent::with('process')->where('token', $token)
+                ->whereNull('superseded_at')->lockForUpdate()->firstOrFail();
+            abort_unless($consent->isSigned() && ! $consent->isRejected(), 404);
             $process = $consent->process;
             $inserted = DB::table('rgpd_withdrawal_requests')->insertOrIgnore([
                 'kind' => RgpdConsentWithdrawalService::PARTIAL_KIND_REAL_ESTATE,

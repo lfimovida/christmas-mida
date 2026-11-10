@@ -1288,20 +1288,36 @@ class RealEstateProcessController extends Controller
             abort(403);
         }
 
-        $previousEmail = $process->owner_email;
-        // LF-100646: a assinatura pública grava o email como foi escrito.
-        $normaliseEmail = fn (?string $email) => mb_strtolower(trim((string) $email));
-        $emailChanged = $normaliseEmail($validated['owner_email'] ?? null) !== $normaliseEmail($previousEmail);
-        $process->fill($validated)->save();
+        [$linksChanged, $previousEmail, $process, $consent] = DB::transaction(function () use ($id, $validated) {
+            RealEstateProcess::whereKey($id)->lockForUpdate()->firstOrFail();
+            $process = $this->findVisible($id);
+            if (! $this->canEdit($process, 'owner')) {
+                abort(403);
+            }
+            $previousEmail = $process->owner_email;
+            $normaliseEmail = fn (?string $email) => mb_strtolower(trim((string) $email));
+            $rotate = $normaliseEmail($validated['owner_email'] ?? null) !== $normaliseEmail($previousEmail);
+            $process->fill($validated)->save();
+            $consent = null;
+            if ($rotate) {
+                RealEstateRgpdConsent::supersedePendingFor($process);
+                $consent = $process->rotateOwnerLinks($previousEmail);
+            }
+
+            return [$rotate, $previousEmail, $process, $consent];
+        });
 
         // Email novo com pedido RGPD pendente: o link antigo deixa de contar e
         // o consultor reenvia de propósito (como no crédito, superseded_at).
-        if ($emailChanged) {
-            RealEstateRgpdConsent::supersedePendingFor($process);
-
-            // LF-100646: os links já entregues ficaram na caixa antiga. Os novos
-            // seguem no próximo envio; o de retirada segue já.
-            $reissue = $process->rotateOwnerLinks($previousEmail);
+        if ($linksChanged) {
+            // The email and every revocation are committed before a notice can leave.
+            $reissue = match (true) {
+                ! $consent => null,
+                blank($process->owner_email) => 'no_address',
+                default => match ($consent->sendLinkReissuedEmail($process->owner_email)) {
+                    true => 'sent', false => 'failed', null => null,
+                },
+            };
             $sentNote = $reissue === 'sent' ? ' O novo link para consultar ou retirar o consentimento foi enviado para o novo endereço.' : '';
 
             return match (true) {

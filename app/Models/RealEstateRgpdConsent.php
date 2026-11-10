@@ -106,18 +106,25 @@ class RealEstateRgpdConsent extends Model
      * LF-100646 — o email do proprietário foi corrigido e o token rodou: o aviso
      * e o link novo, sem nenhum dado dele (o endereço pode estar mal escrito).
      */
-    public function sendLinkReissuedEmail(string $email): bool
+    public function sendLinkReissuedEmail(string $email): ?bool
     {
         try {
-            if (! EmailNotificationService::addressesClient('real_estate_rgpd_consent_confirmed', $this->process, $email)) {
+            $process = RealEstateProcess::find($this->real_estate_process_id);
+            $consent = self::whereKey($this->id)->where('token', $this->token)->first();
+            if (! $process || ! $consent || $consent->superseded_at !== null || $consent->isRejected()
+                || strcasecmp(trim((string) $process->owner_email), trim($email)) !== 0
+                || \App\Http\Controllers\RealEstateRgpdConsentController::withdrawnAt($consent) !== null) {
+                return null;
+            }
+            if (! EmailNotificationService::addressesClient('real_estate_rgpd_consent_confirmed', $process, $email)) {
                 return false;
             }
 
             return (bool) EmailNotificationService::send('real_estate_rgpd_consent_confirmed', [
                 'link_reissued' => true,
                 'email_brand' => 'real_estate',
-                'rgpd_withdraw_url' => route('public.real-estate-rgpd.show', ['token' => $this->token]),
-            ], $this->process, $email);
+                'rgpd_withdraw_url' => route('public.real-estate-rgpd.show', ['token' => $consent->token]),
+            ], $process, $email);
         } catch (\Throwable $e) {
             Log::warning('Novo link RGPD do proprietário não enviado', ['consent_id' => $this->id, 'error' => $e->getMessage()]);
 

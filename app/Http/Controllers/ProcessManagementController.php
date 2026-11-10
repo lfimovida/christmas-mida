@@ -6991,31 +6991,22 @@ class ProcessManagementController extends Controller
             abort(404);
         }
 
-        $holder = $details->accountHolders()->findOrFail($holderId);
-        $oldEmail = $holder->email;
-        $holder->name = $validated['name'];
-        $holder->email = $validated['email'];
-        $holder->phone_number = $validated['phone'];
-        $holder->birth_date = $birthDate;
-        $this->writeUnlessRgpdWithdrawn($proposal, function () use ($holder, $proposal, $validated, $request) {
-            // LF-1646 (race): the consent columns are re-read HERE, under the
-            // row lock, not taken from the copy loaded at the top of the
-            // request. The public RGPD toggle locks the same row, so the two
-            // writes are serialised, and whatever the client did before this
-            // point is what we compare against — never a stale in-memory value
-            // (which also wrote a «registou» line for a consent that the save
-            // did not, in fact, put back).
-            $consentColumns = [
-                'whatsapp_opt_in', 'whatsapp_opt_in_at', 'whatsapp_opt_in_by',
-                'whatsapp_opt_in_source', 'whatsapp_opt_in_text', 'whatsapp_opt_in_ip',
-            ];
-            $locked = \App\Models\AccountHolder::whereKey($holder->id)->lockForUpdate()->first($consentColumns);
-            if ($locked) {
-                foreach ($consentColumns as $column) {
-                    $holder->setAttribute($column, $locked->getAttributes()[$column] ?? null);
-                }
-                $holder->syncOriginalAttributes($consentColumns);
+        [$linksChanged, $consent] = $this->writeUnlessRgpdWithdrawn($proposal, function () use ($holderId, $proposal, $validated, $request, $birthDate) {
+            $proposal->unsetRelations()->refresh();
+            if (! $this->canEditProposal($proposal, 'account_holder')) {
+                abort(403, 'Não tem permissão para editar os dados do titular.');
             }
+            $proposal->loadProposalDetails();
+            if (! $proposal->proposalDetails instanceof FundingProposal) {
+                abort(404);
+            }
+            // Re-read email AND WhatsApp evidence under the same locks (LF-1646).
+            $holder = $proposal->proposalDetails->accountHolders()->whereKey($holderId)->lockForUpdate()->firstOrFail();
+            $rotate = strcasecmp(trim((string) $holder->email), trim($validated['email'])) !== 0;
+            $holder->name = $validated['name'];
+            $holder->email = $validated['email'];
+            $holder->phone_number = $validated['phone'];
+            $holder->birth_date = $birthDate;
             $stored = (bool) $holder->whatsapp_opt_in;
 
             // Only a change the person made on the card counts: the box differs
@@ -7057,13 +7048,9 @@ class ProcessManagementController extends Controller
                     (bool) $holder->whatsapp_opt_in,
                 );
             }
-        });
-
-        // If the email changed AND there's a pending consent for this holder,
-        // invalidate it. The old token still resolves but the previous consent
-        // is now in the wrong inbox — the consultant must click "Reenviar pedido"
-        // to send a fresh request to the new address.
-        if (strcasecmp(trim((string) $oldEmail), trim($validated['email'])) !== 0) {
+            if (! $rotate) {
+                return [false, null];
+            }
             \App\Models\ProposalRgpdConsent::where('proposal_id', $proposal->id)
                 ->where('account_holder_id', $holder->id)
                 ->whereNull('signed_at')
@@ -7071,9 +7058,12 @@ class ProcessManagementController extends Controller
                 ->whereNull('superseded_at')
                 ->update(['superseded_at' => now()]);
 
-            // LF-100646: os links já entregues ficaram na caixa antiga. Os novos
-            // seguem no próximo envio; o de retirada segue já.
-            $reissue = $proposal->rotateClientLinksFor($holder);
+            return [true, $proposal->rotateClientLinksFor($holder)];
+        });
+
+        if ($linksChanged) {
+            // The email and every revocation are committed before a notice can leave.
+            $reissue = $consent?->sendLinkReissuedEmail($validated['email']);
 
             return match ($reissue) {
                 'failed' => redirect()->back()->with('warning', 'Titular atualizado e links anteriores desativados, mas o email com o novo link de retirada do RGPD não saiu: o cliente não tem esse link até ao próximo email do processo. Verifique as Definições de Email e avise o cliente.'),

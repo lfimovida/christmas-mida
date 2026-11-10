@@ -771,7 +771,9 @@ final class PortalRobotSessionService
             'failed_documents'   => $failed,
             // a refusal by the process (closed, approved…) takes no upload; another portal account still can
             'can_upload'         => $outcome !== 'refused' || in_array($refusal, ['identity_mismatch', 'identity_unknown'], true),
-            'docs_url'           => $proposal->docs_request_token ? route('public.docs.show', ['token' => $proposal->docs_request_token]) : null,
+            'docs_url'           => $proposal->docs_request_token && $proposal->isLinkAddressee($holder)
+                ? route('public.docs.show', ['token' => $proposal->docs_request_token])
+                : null,
         ];
     }
 
