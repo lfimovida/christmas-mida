@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\GeneralSetting;
 use App\Models\Role;
 use App\Support\MarketingStudioAccess;
+use App\Support\MidaDailyLimit;
 use App\Support\MidaMeetingAccess;
 use App\Support\ProcessEmailAccess;
 use App\Support\VisibilityScope;
@@ -79,6 +80,12 @@ class GeneralSettingsController extends Controller
                 'role_quotas' => (object) MarketingStudioAccess::roleQuotas(),
                 'monthly_budget_eur' => MarketingStudioAccess::monthlyBudgetEur(),
             ],
+            // LF-100651 — limite diário de mensagens da Mida por pessoa (0 = sem limite).
+            'midaDailyLimit' => [
+                'current' => MidaDailyLimit::limit(),
+                'default' => MidaDailyLimit::DEFAULT_LIMIT,
+                'max' => MidaDailyLimit::MAX_LIMIT,
+            ],
             'visibilityScope' => [
                 'roles' => collect(VisibilityScope::ROLES)
                     ->map(fn ($label, $name) => ['name' => $name, 'label' => $label])
@@ -131,6 +138,9 @@ class GeneralSettingsController extends Controller
             'marketing_studio_role_quotas' => 'nullable|array',
             'marketing_studio_role_quotas.*' => 'nullable|integer|min:0|max:10000',
             'marketing_studio_monthly_budget_eur' => 'nullable|numeric|min:0|max:100000',
+            // LF-100651 — mensagens por pessoa e por dia; 0 = sem limite. Vazio é
+            // recusado (não quer dizer «sem limite» por engano).
+            'mida_daily_message_limit' => 'sometimes|required|integer|min:0|max:'.MidaDailyLimit::MAX_LIMIT,
             // LF-100309 — papel => propria_estrutura | rede_inteira.
             'visibility_scope' => 'nullable|array',
             'visibility_scope.*' => ['string', Rule::in(array_keys(VisibilityScope::VALUES))],
@@ -145,6 +155,13 @@ class GeneralSettingsController extends Controller
                 if (! is_string($version) || ! hash_equals(GeneralSetting::vhEuriborVersion($row), $version)) {
                     throw ValidationException::withMessages([
                         'vh_default_euribor' => 'A Euribor de Vida Habitação foi alterada ou o formulário está desatualizado. Recarregue a página e reveja a alteração. Nada foi guardado.',
+                    ]);
+                }
+                // LF-100579: a refused Euribor change is a message on the form, not a 500 that
+                // loses every other field the person changed without saying why.
+                if ($row->value !== (string) $validated['vh_default_euribor'] && ! GeneralSetting::vhEuriborWritable()) {
+                    throw ValidationException::withMessages([
+                        'vh_default_euribor' => 'A Euribor de Vida Habitação não pode ser alterada neste ambiente (a tabela de configurações não suporta a revisão). Reponha o valor anterior para guardar o resto. Nada foi guardado.',
                     ]);
                 }
                 GeneralSetting::setValue('vh_default_euribor', (string) $validated['vh_default_euribor']);
@@ -267,6 +284,14 @@ class GeneralSettingsController extends Controller
             GeneralSetting::updateOrCreate(
                 ['key' => MarketingStudioAccess::BUDGET_KEY],
                 ['value' => (string) round((float) $validated['marketing_studio_monthly_budget_eur'], 2), 'type' => 'string']
+            );
+        }
+        // LF-100651 — só gravado quando o pedido o traz: um formulário aberto antes
+        // deste campo não repõe nem tira o limite.
+        if (array_key_exists('mida_daily_message_limit', $validated)) {
+            GeneralSetting::updateOrCreate(
+                ['key' => MidaDailyLimit::SETTING_KEY],
+                ['value' => (string) (int) $validated['mida_daily_message_limit'], 'type' => 'integer']
             );
         }
 

@@ -8,6 +8,7 @@ import Modal from "@/Components/Modal";
 import { Button } from "@/Components/ui/button";
 import { maybeCompressImage } from "@/lib/compressImage";
 import { financingTypeLabel } from "@/lib/financingTypes";
+import PortalAutoFetch from "@/Components/PortalRobot/PortalAutoFetch";
 import { identityAllCc, identitySlotTargets, uploadsForTarget } from "@/lib/identitySlot";
 
 const MAX_UPLOAD_BYTES = 16 * 1024 * 1024; // 16MB — matches server max:16384 and PHP upload_max_filesize
@@ -133,7 +134,7 @@ function DocumentUploadSlot({ token, requiredDocId, holderId, holderLabel, holde
     };
 
     return (
-        <div className="flex flex-col gap-1">
+        <div className="flex flex-col gap-1 min-w-0">
             {holderLabel && (
                 <p className="text-xs text-neutral-600 font-medium">
                     {holderLabel}{holderName ? ` — ${holderName}` : ""}
@@ -257,6 +258,10 @@ function DocumentUploadSlot({ token, requiredDocId, holderId, holderLabel, holde
                                     <div className="flex items-center gap-3 flex-shrink-0">{actions}</div>
                                 )}
                             </div>
+                            {/* LF-1560: on its own line, so a truncated file name never hides it */}
+                            {f.origin_label && !rejected && (
+                                <p className="text-xs text-green-700 leading-snug">{f.origin_label}</p>
+                            )}
 
                             {/* Kept to one line: with every file approved this note
                                 repeats down the whole page. A single-file slot (the
@@ -441,6 +446,8 @@ export default function DocumentsRequest({
     holderNouns = { one: 'titular', many: 'titulares' },
     requiredDocuments,
     propertyRequest = null,
+    // LF-1560 (fatia 2) — «Obter automaticamente» (null = a página de sempre).
+    portalRobot = null,
     // LF-100551: o processo foi concluído — o servidor não manda nada do
     // processo (nem titulares, nem documentos) e a página diz só isso.
     linkUnavailable = false,
@@ -699,6 +706,14 @@ export default function DocumentsRequest({
                     </div>
                 )}
 
+                {/* LF-1560 (fatia 2) — obter das Finanças / SS: o cliente entra no
+                    portal real e o robô traz os documentos já submetidos.
+                    LF-100687: always above the document lists, also in the
+                    property phase (it used to sit below the «Imóvel» section). */}
+                {portalRobot && !awaitingRgpd && (
+                    <PortalAutoFetch token={token} portalRobot={portalRobot} />
+                )}
+
                 {/* LF-1460 — secção «Imóvel»: os documentos que o banco precisa
                     para a avaliação. Outro pedido, com as suas guardas: continua
                     aberta depois de a documentação da análise estar validada. */}
@@ -728,9 +743,12 @@ export default function DocumentsRequest({
                             </span>
                         </p>
 
-                        <div className="grid gap-4 sm:gap-6 mb-10">
+                        {/* minmax(0,1fr) + min-w-0, as in the property section: a long file
+                            name (or «· obtido automaticamente do portal») truncates instead of
+                            widening the page past a phone's screen. */}
+                        <div className="grid grid-cols-[minmax(0,1fr)] gap-4 sm:gap-6 mb-10">
                             {(requiredDocuments || []).map((req) => (
-                                <div key={req.id} className="bg-white border border-neutral-100 rounded-2xl p-4 sm:p-6 shadow-sm">
+                                <div key={req.id} className="min-w-0 bg-white border border-neutral-100 rounded-2xl p-4 sm:p-6 shadow-sm">
                                     <div className="flex items-start gap-4">
                                         <div className="text-accent-ink font-black text-4xl leading-none flex-shrink-0">
                                             {req.order}
@@ -775,7 +793,7 @@ export default function DocumentsRequest({
                                             )}
                                             {/* One column per holder; three or more (a company's
                                                 managing partners) get a third column on wide screens. */}
-                                            <div className={`grid gap-3 mt-4 ${req.slots.length > 2 ? 'sm:grid-cols-2 lg:grid-cols-3' : 'sm:grid-cols-2'}`}>
+                                            <div className={`grid grid-cols-[minmax(0,1fr)] gap-3 mt-4 ${req.slots.length > 2 ? 'sm:grid-cols-2 lg:grid-cols-3' : 'sm:grid-cols-2'}`}>
                                                 {req.slots.map((slot, idx) => (
                                                     req.is_cc ? (
                                                         req.slots.length > 1 ? (

@@ -19,7 +19,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import axios from "axios";
 import {
-    FaChevronDown, FaEnvelope, FaVideo, FaFileSignature, FaPaperclip, FaPaperPlane, FaReply, FaSearch, FaStickyNote, FaSpinner, FaWhatsapp,
+    FaChevronDown, FaEnvelope, FaVideo, FaFileSignature, FaPaperclip, FaPaperPlane, FaReply, FaRobot, FaSearch, FaStickyNote, FaSpinner, FaWhatsapp,
 } from "react-icons/fa";
 import { handleToast } from "@/Components/toast";
 import { useCollapseMemory } from "@/lib/collapseMemory";
@@ -43,6 +43,8 @@ const SOURCES = {
     client_email: { label: "Emails", one: "Email ao cliente", Icon: FaEnvelope, dot: "bg-sky-100 text-sky-700 ring-sky-200", bar: "border-sky-200" },
     client_reply: { label: "Emails", one: "Resposta do cliente", Icon: FaFileSignature, dot: "bg-violet-100 text-violet-700 ring-violet-200", bar: "border-violet-200" },
     platform: { label: "Automáticos", one: "Automático", Icon: FaPaperPlane, dot: "bg-neutral-100 text-neutral-600 ring-neutral-200", bar: "border-neutral-200" },
+    // LF-1628: a entrada e a saída do robô dos portais (do histórico do processo)
+    portal_robot: { label: "Automáticos", one: "Robô dos portais", Icon: FaRobot, dot: "bg-neutral-100 text-neutral-600 ring-neutral-200", bar: "border-neutral-200" },
 };
 
 // Os ícones dos filtros (as chaves de CHIPS).
@@ -644,7 +646,7 @@ export default function ProcessTimeline({
                         active={composer}
                         whatsappOk={whatsappOk}
                         whatsappHint={whatsappHint}
-                        emailBlocked={clientState?.refusal || (data.withdrawn ? `O ${holderNouns.one} retirou o consentimento RGPD.` : null)}
+                        emailBlocked={clientState?.refusal || (data.withdrawn ? (data.withdrawn_signed === false ? 'O consentimento RGPD deste processo expirou ou não foi dado.' : `O ${holderNouns.one} retirou o consentimento RGPD.`) : null)}
                         pendingSigned={clientEmail.pending}
                         onNote={() => setComposer("note")}
                         onWhatsApp={() => setComposer("whatsapp")}
@@ -746,7 +748,16 @@ export default function ProcessTimeline({
                                                 aiEnabled={!!emailCtx.ai_enabled && !data.withdrawn}
                                                 aiNotice={emailCtx.ai_notice}
                                                 proposalId={proposalId}
-                                                onDone={(s) => s?.day && setData((p) => (p.email ? { ...p, email: { ...p.email, summaries: { ...(p.email.summaries || {}), [s.day]: s } } } : p))}
+                                                onDone={(s) => {
+                                                    if (s?.day) {
+                                                        setData((p) => (p.email ? { ...p, email: { ...p.email, summaries: { ...(p.email.summaries || {}), [s.day]: s } } } : p));
+                                                        return;
+                                                    }
+                                                    // LF-1550: the pending poll calls onDone() with nothing; re-read the
+                                                    // first page, which carries email.summaries.
+                                                    const id = requestRef.current;
+                                                    fetchPage().then((d) => id === requestRef.current && setData((p) => ({ ...p, ...pickFirst(d), items: mergeFresh(p.items, d.items, !!d.next_cursor), counts: d.counts }))).catch(() => {});
+                                                }}
                                             />
                                         </div>
                                     )}
@@ -873,5 +884,6 @@ function pickFirst(d) {
         ...("email" in d ? { email: d.email } : {}),
         ...(d.candidates ? { candidates: d.candidates } : {}),
         ...("withdrawn" in d ? { withdrawn: d.withdrawn } : {}),
+        ...("withdrawn_signed" in d ? { withdrawn_signed: d.withdrawn_signed } : {}),
     };
 }

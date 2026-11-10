@@ -38,7 +38,7 @@ class EnsureUserIsActive
     {
         $user = Auth::user();
 
-        if (! $user || ! $user->hasRole(self::INACTIVE_ROLE)) {
+        if (! self::isInactive($user)) {
             return $next($request);
         }
 
@@ -50,7 +50,7 @@ class EnsureUserIsActive
             $request->session()->regenerateToken();
         }
 
-        if (! $this->routeRequiresAuth($request) && ! $request->routeIs('login')) {
+        if (! self::routeRequiresAuth($request) && ! $request->routeIs('login')) {
             return $next($request);
         }
 
@@ -70,8 +70,21 @@ class EnsureUserIsActive
             : $redirect;
     }
 
-    /** A rota tem `auth`/`auth:<guard>` (por alias ou pela classe). */
-    private function routeRequiresAuth(Request $request): bool
+    /**
+     * A regra da plataforma para «arquivado»: a que este middleware aplica a
+     * cada pedido. Pública para que o trabalho que corre fora de um pedido em
+     * nome de alguém (os resumos de email por lotes, #787) use esta mesma.
+     */
+    public static function isInactive(?\App\Models\User $user): bool
+    {
+        return $user !== null && $user->hasRole(self::INACTIVE_ROLE);
+    }
+
+    /**
+     * A rota tem `auth`/`auth:<guard>` (por alias ou pela classe). Pública
+     * para o EndSessionOnPasswordChange (LF-100648), que recusa da mesma forma.
+     */
+    public static function routeRequiresAuth(Request $request): bool
     {
         foreach ($request->route()?->gatherMiddleware() ?? [] as $middleware) {
             if (! is_string($middleware)) {

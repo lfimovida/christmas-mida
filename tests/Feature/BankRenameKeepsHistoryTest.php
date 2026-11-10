@@ -379,6 +379,21 @@ class BankRenameKeepsHistoryTest extends TestCase
         $this->assertSame('Gestora do Processo', $contact['gestor_nome']);
     }
 
+    /**
+     * LF-1570: a process the GC never sent to a bank, but where a reply was
+     * marked, used to crash the client-email modal (getKey() on string).
+     */
+    public function test_email_recipients_list_a_replying_bank_with_no_send_logged(): void
+    {
+        $this->bank('BPI', 'gestor@bpi-teste.pt');
+        $proposal = $this->makeProcess();
+        ProposalBankResponse::create(['proposal_id' => $proposal->id, 'bank_name' => 'BPI', 'responded_at' => now()]);
+
+        $recipients = (new \App\Http\Controllers\ProcessManagementController())->processBankRecipients($proposal);
+
+        $this->assertSame(['gestor@bpi-teste.pt'], array_column($recipients, 'email'));
+    }
+
     public function test_the_backfill_links_existing_rows_by_name_and_is_idempotent(): void
     {
         $bpi = $this->bank('BPI');

@@ -32,6 +32,19 @@ import { useSyncExternalStore } from 'react';
 /** Os props partilhados da página actual. */
 let currentProps = {};
 
+/**
+ * LF-1559 — o componente e o URL da página actual, para o contexto da página
+ * que a Mida manda com cada pergunta. Lido só no momento do envio (não é um
+ * hook): mudar de página não re-renderiza ninguém por causa disto.
+ */
+let currentPage = { component: null, url: null };
+
+function remember(page) {
+    if (page && typeof page === 'object') {
+        currentPage = { component: page.component ?? null, url: page.url ?? null };
+    }
+}
+
 /** Assinaturas (React) e cancelamento dos ouvintes do Inertia. */
 const listeners = new Set();
 let unsubscribeRouter = null;
@@ -62,7 +75,8 @@ const SHARED_PROPS_MARKER = 'authUserId';
 const hasSharedProps = (props) =>
     typeof props === 'object' && props !== null && SHARED_PROPS_MARKER in props;
 
-function publish(props) {
+function publish(props, page) {
+    remember(page);
     if (!hasSharedProps(props)) return;
 
     currentProps = props;
@@ -77,11 +91,12 @@ function publish(props) {
  */
 export function initLivePageProps(initialPage) {
     currentProps = initialPage?.props ?? {};
+    remember(initialPage);
 
     if (unsubscribeRouter) return;
 
-    const offNavigate = router.on('navigate', (event) => publish(event.detail?.page?.props));
-    const offSuccess = router.on('success', (event) => publish(event.detail?.page?.props));
+    const offNavigate = router.on('navigate', (event) => publish(event.detail?.page?.props, event.detail?.page));
+    const offSuccess = router.on('success', (event) => publish(event.detail?.page?.props, event.detail?.page));
 
     unsubscribeRouter = () => {
         offNavigate?.();
@@ -95,6 +110,12 @@ export function resetLivePageProps() {
     unsubscribeRouter?.();
     listeners.clear();
     currentProps = {};
+    currentPage = { component: null, url: null };
+}
+
+/** LF-1559 — a página actual: componente, URL e os props dela. */
+export function getLivePage() {
+    return { ...currentPage, props: currentProps };
 }
 
 /** Os props partilhados da página actual (não uma fotografia). */

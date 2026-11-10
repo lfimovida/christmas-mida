@@ -119,6 +119,8 @@ Route::middleware(['auth', 'proposal'])->group(function () {
         // CC Document upload routes
         Route::post('/upload-cc', [CCDocumentController::class, 'uploadDuringCreation'])->name('proposal.upload-cc');
         Route::delete('/delete-cc', [CCDocumentController::class, 'deleteDuringCreation'])->name('proposal.delete-cc');
+        // LF-1591 — o CC de um titular cujos dados mudaram demais: mantém ou remove.
+        Route::post('/confirmar-cc-titular', [CCDocumentController::class, 'confirmFundingHolderDocuments'])->name('proposal.funding-cc-confirm');
 
         // LF-1556 — o CC como primeiro passo de cada pessoa (com a leitura ativa).
         Route::post('/cc-primeiro/ler', [EmissionCitizenCardController::class, 'read'])->middleware('throttle:emission-cc-first-read')->name('proposal.cc-first.read');

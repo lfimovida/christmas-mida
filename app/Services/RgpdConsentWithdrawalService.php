@@ -326,6 +326,7 @@ class RgpdConsentWithdrawalService
         self::anonymiseProcessNotes($proposal);
         self::anonymiseStatusHistories($proposal);
         self::deleteSimulationMaps($proposal);
+        self::deletePortalRobotRuns($proposal);
         self::anonymiseSupportTickets($proposal);
         self::deleteStaffNotifications($proposal);
     }
@@ -1719,6 +1720,21 @@ class RgpdConsentWithdrawalService
             ]);
     }
 
+    /**
+     * LF-1560 — a auditoria do robô dos portais: só ids de documentos, estados
+     * e hashes dos PDFs (os ficheiros são `documents`, que o purgeDocuments
+     * trata). Sai com o processo: o hash identifica um documento do titular.
+     */
+    private static function deletePortalRobotRuns(?Proposal $proposal): void
+    {
+        if (! $proposal) {
+            return;
+        }
+        DB::table('portal_robot_runs')->where('proposal_id', $proposal->id)->delete();
+        // fatia 2: as sessões de login transmitido (ids, portal, estados)
+        DB::table('portal_robot_sessions')->where('proposal_id', $proposal->id)->delete();
+    }
+
     private static function deleteSimulationMaps(?Proposal $proposal): void
     {
         if (! $proposal) {
@@ -1764,7 +1780,11 @@ class RgpdConsentWithdrawalService
 
         SupportTicket::whereIn('id', $ids)->update([
             'mida_suggestion' => null,
-            'mida_automation' => null,
+            // LF-100391 Slice 2: a marker with no data, not NULL. NULL on a deferred ticket reads as
+            // «Mida never got to it», and the card fail-safe and the stale recovery would then hand
+            // the anonymised ticket to support (alert, card). «purged» leaves every Mida, escalation
+            // and card path; a ticket already escalated keeps its card through escalated_at.
+            'mida_automation' => json_encode(['state' => 'purged']),
             'title' => self::PURGED_PLACEHOLDER,
             'description' => self::PURGED_DESCRIPTION_NOTE,
             'page_url' => null,

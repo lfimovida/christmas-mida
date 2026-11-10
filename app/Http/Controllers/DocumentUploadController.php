@@ -249,6 +249,11 @@ class DocumentUploadController extends Controller
             // Filed by the team through "Outros Documentos" — the page hides the
             // remove button for these (deleteUpload refuses them server-side).
             'staff_upload'  => $d->created_by !== null,
+            // LF-1560 — «obtido automaticamente do portal» (o robô dos
+            // portais); null para o que o cliente ou a equipa carregaram.
+            'origin_label'  => $d->origin === \App\Services\PortalRobot\PortalRobotImportService::ORIGIN
+                ? \App\Services\PortalRobot\PortalRobotImportService::ORIGIN_LABEL
+                : null,
         ])->values()->all();
 
         $requiredDocsPayload = $requiredDocs->map(function ($req) use ($holders, $holderLabels, $holderTypes, $uploads, $ccIdentityByHolder, $mapUploads, $viewUrl) {
@@ -360,7 +365,52 @@ class DocumentUploadController extends Controller
             'requiredDocuments' => $requiredDocsPayload,
             // LF-1460 — secção «Imóvel»: só existe depois de o pedido sair.
             'propertyRequest' => self::propertyRequestPayload($proposal, $viewUrl),
+            // LF-1560 (fatia 2) — «Obter automaticamente» das Finanças / SS.
+            // null com a flag desligada ou o serviço por configurar.
+            'portalRobot' => self::portalRobotPayload($proposal, $holders, $holderLabels),
         ]);
+    }
+
+    /**
+     * LF-1560 (fatia 2) — o que a página oferece obter automaticamente (por
+     * titular e portal, só o que está pedido, aberto e vazio) e as sessões
+     * das últimas 24 h (para retomar uma aberta e mostrar o que falhou).
+     */
+    private static function portalRobotPayload(Proposal $proposal, $holders, $holderLabels): ?array
+    {
+        if (! \App\Services\PortalRobot\PortalRobotSessionService::available()) {
+            return null;
+        }
+        $service = \App\Services\PortalRobot\PortalRobotSessionService::class;
+        $offer = $service::offer($proposal);
+        $offers = [];
+        foreach ($holders as $holder) {
+            foreach ($service::PORTALS as $portal) {
+                $docs = $offer[$holder->id][$portal] ?? [];
+                if ($docs === []) {
+                    continue;
+                }
+                $offers[] = [
+                    'holder_id'    => $holder->id,
+                    'holder_label' => $holderLabels[$holder->id] ?? null,
+                    'holder_name'  => $holder->name,
+                    'portal'       => $portal,
+                    'portal_label' => $service::PORTAL_LABELS[$portal],
+                    'docs'         => array_map(fn ($d) => [
+                        'doc'   => $d,
+                        'label' => \App\Services\PortalRobot\PortalRobotImportService::DOC_LABELS[$d] ?? $d,
+                    ], $docs),
+                ];
+            }
+        }
+        $sessions = $service::pageSessions($proposal);
+
+        return ($offers === [] && $sessions === []) ? null : [
+            'offers'   => $offers,
+            // sem uuid (MED-1): a página só conhece a sessão que ela própria abriu
+            'sessions' => $sessions,
+            'consent'  => ['version' => $service::CONSENT_VERSION, 'text' => $service::CONSENT_TEXT],
+        ];
     }
 
     /**

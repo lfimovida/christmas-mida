@@ -115,11 +115,14 @@ class HouseController extends Controller
             'city' => 'required|string|max:255',
             'district' => 'nullable|string|max:255',
             'property_type' => 'required|string|max:255',
-            'price' => 'required|numeric|min:0',
-            'bedrooms' => 'required|integer|min:0',
-            'bathrooms' => 'required|integer|min:0',
-            'area' => 'required|numeric|min:0',
-            'lot_size' => 'nullable|numeric|min:0',
+            // LF-1579: tectos à medida das colunas (price decimal(12,2), area e
+            // lot_size decimal(8,2)), como em RealEstateProcessController — sem
+            // eles um valor grande chegava ao MySQL e dava 500 em vez de erro no campo.
+            'price' => 'required|numeric|min:0|max:999999999.99',
+            'bedrooms' => 'required|integer|min:0|max:50',
+            'bathrooms' => 'required|integer|min:0|max:50',
+            'area' => 'required|numeric|min:0|max:999999.99',
+            'lot_size' => 'nullable|numeric|min:0|max:999999.99',
             'year_built' => 'nullable|integer|min:1800|max:' . date('Y'),
             'energy_rating' => 'nullable|string|max:2',
             'description' => 'nullable|string',
@@ -344,11 +347,14 @@ class HouseController extends Controller
             'city' => 'required|string|max:255',
             'district' => 'nullable|string|max:255',
             'property_type' => 'required|string|max:255',
-            'price' => 'required|numeric|min:0',
-            'bedrooms' => 'required|integer|min:0',
-            'bathrooms' => 'required|integer|min:0',
-            'area' => 'required|numeric|min:0',
-            'lot_size' => 'nullable|numeric|min:0',
+            // LF-1579: tectos à medida das colunas (price decimal(12,2), area e
+            // lot_size decimal(8,2)), como em RealEstateProcessController — sem
+            // eles um valor grande chegava ao MySQL e dava 500 em vez de erro no campo.
+            'price' => 'required|numeric|min:0|max:999999999.99',
+            'bedrooms' => 'required|integer|min:0|max:50',
+            'bathrooms' => 'required|integer|min:0|max:50',
+            'area' => 'required|numeric|min:0|max:999999.99',
+            'lot_size' => 'nullable|numeric|min:0|max:999999.99',
             'year_built' => 'nullable|integer|min:1800|max:' . date('Y'),
             'energy_rating' => 'nullable|string|max:2',
             'description' => 'nullable|string',

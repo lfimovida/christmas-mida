@@ -205,6 +205,16 @@ final class EmissionCitizenCard
                     'titular_fingerprint' => CCDocumentController::insuranceTitularToken($step, $data),
                     'titular_name' => $data['name'] ?? null,
                 ];
+            } else {
+                // LF-1591 — o titular a quem o ficheiro pertence (ver
+                // reconcileFundingSessionDocuments); sem isto a página dos
+                // documentos descartava-o como de ninguém.
+                $document += [
+                    'titular_step' => $step,
+                    'titular_fingerprint' => CCDocumentController::fundingTitularToken($step, $data),
+                    'titular_name' => $data['name'] ?? null,
+                    'titular_holder' => CCDocumentController::fundingHolderFields($data),
+                ];
             }
             $proposal['cc_documents'][$key] = $document;
         }

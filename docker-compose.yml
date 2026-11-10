@@ -106,6 +106,7 @@ services:
       MIDA_RETENTION_PURGE_ENABLED: ${MIDA_RETENTION_PURGE_ENABLED:-false}
       # DEV opt-in. Leave false in production; releases are never copied between environments.
       MIDA_VISUAL_ASSETS_ENABLED: ${MIDA_VISUAL_ASSETS_ENABLED:-false}
+      MIDA_PLATFORM_ACTIONS_ENABLED: ${MIDA_PLATFORM_ACTIONS_ENABLED:-false}
       MIDA_PROVIDER: ${MIDA_PROVIDER}
       MIDA_AZURE_ENDPOINT: ${MIDA_AZURE_ENDPOINT}
       MIDA_AZURE_API_KEY: ${MIDA_AZURE_API_KEY}
@@ -115,6 +116,10 @@ services:
       MIDA_AI_PROVIDER: ${MIDA_AI_PROVIDER}
       MIDA_EMAIL_SUMMARY_PROVIDER: ${MIDA_EMAIL_SUMMARY_PROVIDER}
       MIDA_TICKET_DRAFTS_PROVIDER: ${MIDA_TICKET_DRAFTS_PROVIDER}
+      # LF-100612 — quem lê a FINE (fireworks por omissão, com recurso ao Azure).
+      MIDA_FINE_PROVIDER: ${MIDA_FINE_PROVIDER}
+      FINE_FIREWORKS_MAX_TOKENS: ${FINE_FIREWORKS_MAX_TOKENS}
+      FINE_FIREWORKS_TIMEOUT_SECONDS: ${FINE_FIREWORKS_TIMEOUT_SECONDS}
       MIDA_AI_FALLBACK_AZURE: ${MIDA_AI_FALLBACK_AZURE}
       FIREWORKS_API_KEY: ${FIREWORKS_API_KEY}
       FIREWORKS_BASE_URL: ${FIREWORKS_BASE_URL}
@@ -212,6 +217,13 @@ services:
       # LF-1469 — SÓ DEV: liga a caixa de testes (MAIL_USERNAME/MAIL_PASSWORD) a
       # todos os CEO/CreditManager/CreditTeamManager. Recusa em produção.
       PROCESS_EMAIL_DEV_AUTOLINK: ${PROCESS_EMAIL_DEV_AUTOLINK}
+      # Teto de logins falhados por servidor de email (config/mail_login_guard.php).
+      # Vazias = 2 por conta, 1 plataforma, 3 caixas, janela 3600 s. Mais alto
+      # (ex.: 5 / 3 / 10) só com a exceção do IP confirmada pelo alojamento.
+      MAIL_LOGIN_MAX_FAILURES_PER_ACCOUNT: ${MAIL_LOGIN_MAX_FAILURES_PER_ACCOUNT}
+      MAIL_LOGIN_MAX_FAILURES_PLATFORM: ${MAIL_LOGIN_MAX_FAILURES_PLATFORM}
+      MAIL_LOGIN_MAX_FAILURES_MAILBOXES: ${MAIL_LOGIN_MAX_FAILURES_MAILBOXES}
+      MAIL_LOGIN_WINDOW_SECONDS: ${MAIL_LOGIN_WINDOW_SECONDS}
     volumes:
       - storage:/var/www/html/storage
     depends_on:
@@ -334,6 +346,13 @@ services:
       # LF-1469 — SÓ DEV: liga a caixa de testes (MAIL_USERNAME/MAIL_PASSWORD) a
       # todos os CEO/CreditManager/CreditTeamManager. Recusa em produção.
       PROCESS_EMAIL_DEV_AUTOLINK: ${PROCESS_EMAIL_DEV_AUTOLINK}
+      # Teto de logins falhados por servidor de email (config/mail_login_guard.php).
+      # Vazias = 2 por conta, 1 plataforma, 3 caixas, janela 3600 s. Mais alto
+      # (ex.: 5 / 3 / 10) só com a exceção do IP confirmada pelo alojamento.
+      MAIL_LOGIN_MAX_FAILURES_PER_ACCOUNT: ${MAIL_LOGIN_MAX_FAILURES_PER_ACCOUNT}
+      MAIL_LOGIN_MAX_FAILURES_PLATFORM: ${MAIL_LOGIN_MAX_FAILURES_PLATFORM}
+      MAIL_LOGIN_MAX_FAILURES_MAILBOXES: ${MAIL_LOGIN_MAX_FAILURES_MAILBOXES}
+      MAIL_LOGIN_WINDOW_SECONDS: ${MAIL_LOGIN_WINDOW_SECONDS}
     volumes:
       - storage:/var/www/html/storage
     depends_on:

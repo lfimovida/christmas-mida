@@ -373,7 +373,7 @@ class SendDailyBankReminders extends Command
                 continue;
             }
             // LF-1100: the CC this process set for this bank goes along.
-            $cc = \App\Support\BankProcessCc::for($proposal->id, [$log->bank_name, $log->recipient_name], $email);
+            $cc = \App\Support\BankProcessCc::for($proposal->id, [$log->bank_name, $log->recipient_name], $email, $log->bank_id ? (int) $log->bank_id : null);
 
             try {
                 $messageId = BankEmailCorrelation::messageId($proposal);
@@ -503,6 +503,11 @@ class SendDailyBankReminders extends Command
         }
 
         if (!$gc || !filter_var($gc->email, FILTER_VALIDATE_EMAIL)) {
+            return;
+        }
+
+        // LF-100653 — gestora arquivada não recebe a escalada.
+        if (\App\Http\Middleware\EnsureUserIsActive::isInactive($gc)) {
             return;
         }
 

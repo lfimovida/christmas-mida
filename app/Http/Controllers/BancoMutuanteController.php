@@ -84,7 +84,7 @@ class BancoMutuanteController extends Controller
     {
         $data = $request->validate([
             'bank_name' => ['required', 'string', 'max:255'],
-            'logo' => ['nullable', 'image', 'max:16384'],
+            'logo' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:16384'],
         ]);
 
         $logoUrl = null;
@@ -123,7 +123,7 @@ class BancoMutuanteController extends Controller
             'rates.*.anos' => ['nullable', 'string', 'max:255'],
             'rates.*.valor' => ['nullable', 'string', 'max:255'],
             'rates.*.observacoes' => ['nullable', 'string', 'max:1000'],
-            'logo' => ['nullable', 'image', 'max:16384'],
+            'logo' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:16384'],
         ]);
 
         // Replace the logo when a new file is uploaded; keep the existing one

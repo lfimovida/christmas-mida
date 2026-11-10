@@ -32,8 +32,10 @@ use App\Services\Reminders\AtRiskPolicyService;
 use App\Services\Reminders\ClientContactVisibility;
 use App\Services\SimulationMapService;
 use App\Support\BankNameMatcher;
+use App\Support\GuidedTours;
 use App\Support\HierarchyFinanceScope;
 use App\Support\ProcessManagementAccess;
+use App\Support\ProcessReference;
 use App\Support\ReviewProposalsAccess;
 use App\Support\RouteRoleGate;
 use App\Support\VisualDesignerAccess;
@@ -150,6 +152,8 @@ class MidaToolRegistry
     private const TOOL_LABELS = [
         'get_process_email_context' => 'A consultar as comunicações do processo…',
         'navigate_platform' => 'A preparar a navegação…',
+        'open_page' => 'A preparar a página…',
+        'get_house' => 'A consultar a casa…',
         'get_current_user' => 'A confirmar quem és…',
         'list_processes' => 'A consultar os processos de crédito…',
         'get_process' => 'A abrir o processo…',
@@ -378,6 +382,14 @@ class MidaToolRegistry
             return array_values(array_unique(array_filter(array_map('intval', $result['process_links']))));
         }
 
+        if ($tool === 'open_page') {
+            // LF-1559 — só o processo que a Mida também lê para esta pessoa vem
+            // no resultado (MidaNavigation::openPage); é por ele que o turno se liga.
+            $id = (int) ($decoded['process_id'] ?? 0);
+
+            return $id > 0 ? [$id] : [];
+        }
+
         if ($argument = self::PROCESS_ARGUMENT[$tool] ?? null) {
             // O processo que a ferramenta RESOLVEU manda sobre o argumento: um
             // pedido por número («5011») não traz o id interno no argumento.
@@ -498,6 +510,10 @@ class MidaToolRegistry
             in_array($name, ['list_notifications', 'mark_notification_read'], true) => ! VisualDesignerAccess::restricts($user),
             // These are general sources or the caller's own assistant/profile.
             // MidaController enforces MidaAccess; no private business page is needed.
+            // LF-1559 — atrás da flag; cada destino de open_page verifica o
+            // seu próprio acesso (MidaNavigation::openPage), get_house a casa.
+            $name === 'open_page' => MidaPageContext::enabled(),
+            $name === 'get_house' => MidaPageContext::enabled() && \App\Support\HousingManagementAccess::allows($user),
             in_array($name, ['navigate_platform', 'get_current_user', 'remember', 'forget', 'search_user_manual',
                 'search_product_docs', 'search_internal_docs', 'search_dre', 'search_asf', 'search_bdp', 'search_impic'], true) => true,
             // LF-1163: the public credit simulator's own IMT + Selo formula (open to
@@ -567,6 +583,10 @@ class MidaToolRegistry
 
     public function executeForChat(string $name, #[\SensitiveParameter] array $args, User $user): array
     {
+        // LF-1559 — «aqui» / «este processo»: sem id, a ferramenta recebe o
+        // registo aberto, que o MidaChatService já verificou para esta pessoa.
+        // Antes de tudo, para a pré-visualização e a confirmação verem os mesmos argumentos.
+        $args = $this->effectiveArgs($name, $args);
         $store = app(MidaFragmentStore::class);
         // Lead mutations can also read a converted process. Capture that origin
         // before the tool runs, exactly as for direct process arguments.
@@ -981,6 +1001,8 @@ class MidaToolRegistry
 
             $result = match ($name) {
                 'navigate_platform' => app(MidaNavigation::class)->resolve($args, $user),
+                'open_page' => app(MidaNavigation::class)->openPage($args, $user, $this),
+                'get_house' => $this->getHouse($args, $user),
                 'get_current_user' => $this->getCurrentUser($user),
                 'list_processes' => $this->listProcesses($args, $user),
                 'get_process' => $this->getProcess($args, $user),
@@ -1205,6 +1227,7 @@ class MidaToolRegistry
             'number' => $p->number,
             'stage' => $p->stage,
             'priority' => $p->priority,
+            'priority_label' => self::priorityLabel($p->priority),
             // Derived (not the raw column) so Mida and the lateral card always
             // report the same side even after a raw-SQL stage advance. See
             // Proposal::effectivePendingSide().
@@ -1268,6 +1291,7 @@ class MidaToolRegistry
             'number' => $proposal->number,
             'stage' => $proposal->stage,
             'priority' => $proposal->priority,
+            'priority_label' => self::priorityLabel($proposal->priority),
             // Derived (not the raw column) so Mida and the lateral card always
             // report the same side even after a raw-SQL stage advance. See
             // Proposal::effectivePendingSide().
@@ -1421,18 +1445,44 @@ class MidaToolRegistry
             ]);
         }
 
-        $passages = array_map(fn ($r) => [
-            'source' => $r['citation'],
-            'title' => $r['title'],
-            'slug' => $r['slug'],
-            'relevance' => round($r['score'], 3),
-            'text' => $r['content'],
-        ], $results);
+        // LF-1553 — com GUIDED_TOURS_ENABLED, cada excerto leva o link do
+        // artigo e, quando o artigo tem uma visita guiada que esta pessoa pode
+        // receber (a página da visita abre para a função dela), o link da
+        // visita. Com o flag desligado a resposta fica exatamente como antes.
+        $guided = GuidedTours::enabled();
+        $offersTour = false;
+        $passages = array_map(function ($r) use ($user, $guided, &$offersTour) {
+            $passage = [
+                'source' => $r['citation'],
+                'title' => $r['title'],
+                'slug' => $r['slug'],
+                'relevance' => round($r['score'], 3),
+                'text' => $r['content'],
+            ];
+            if (! $guided) {
+                return $passage;
+            }
+            $passage['url'] = route('manual.show', $r['slug'], false);
+            $tour = GuidedTours::forArticle($user, $r['seed_slug'] ?? null, $r['slug']);
+            if ($tour !== null) {
+                $passage['tour_url'] = $tour['url'];
+                $offersTour = true;
+            }
+
+            return $passage;
+        }, $results);
+
+        $note = $guided
+            ? 'Responda apenas com base nestes excertos e cite o artigo do manual (título), com o link do artigo em Markdown: [título](url). Se não bastarem, diga-o.'
+            : 'Responda apenas com base nestes excertos e cite o artigo do manual (título). Se não bastarem, diga-o.';
+        if ($offersTour) {
+            $note .= ' Se o excerto em que se baseou tiver tour_url, termine com a pergunta «Quer que lhe mostre?» seguida do link [Ver visita guiada](tour_url), tal como vem. Nunca invente um tour_url.';
+        }
 
         return $this->ok([
             'returned' => count($passages),
             'passages' => $passages,
-            'note' => 'Responda apenas com base nestes excertos e cite o artigo do manual (título). Se não bastarem, diga-o.',
+            'note' => $note,
         ]);
     }
 
@@ -2071,13 +2121,10 @@ class MidaToolRegistry
      */
     public static function findProcessByReference(callable $scope, mixed $reference, bool $byNumberFirst): ?Proposal
     {
-        $reference = trim((string) $reference);
-        // Prefixos com que se fala do processo: «GC 5011», «processo nº 5011»,
-        // «Processo N° GC 5011» (o ° é o que a própria plataforma imprime), «#5011»,
-        // «Processo nº: 5011».
-        $reference = (string) preg_replace('/^(?:(?:gc|processo|proc\.?|n\.?\s*[º°o]\.?|nr\.?|numero|número)\s*|[#:]\s*)+/iu', '', $reference);
-        $reference = rtrim($reference, " \t.,;:!?");
-        if ($reference === '' || ! preg_match('/^[A-Za-z0-9][A-Za-z0-9.\-\/]*$/', $reference)) {
+        // Prefixos («GC 5011», «processo nº 5011», «#5011»…) e forma do número:
+        // ProcessReference, a mesma regra que o lembrete do manual lê.
+        $reference = ProcessReference::normalize($reference);
+        if ($reference === '') {
             return null;
         }
 
@@ -2478,6 +2525,38 @@ class MidaToolRegistry
 
     // ---------------------------------------------------------------- WRITE --
 
+    /**
+     * LF-1559 — uma casa da Gestão de Imóveis, com a regra da página de edição
+     * (readableHouse). Só o que o formulário mostra sobre o anúncio; as notas
+     * privadas e os contactos ficam de fora.
+     */
+    private function getHouse(array $args, User $user): array
+    {
+        $house = $this->readableHouse($user, self::positiveId($args['house_id'] ?? null) ?? 0);
+        if ($house === null) {
+            return $this->fail('Casa não encontrada ou sem acesso.');
+        }
+        $pending = is_array($house->pending_changes) ? $house->pending_changes : [];
+
+        return $this->ok([
+            'id' => $house->id,
+            'title' => $house->title,
+            'status' => $house->status ?? 'approved',
+            'is_active' => (bool) $house->is_active,
+            'pending_change_fields' => array_values(array_map('strval', array_keys($pending))),
+            'listing_type' => $house->listing_type,
+            'property_type' => $house->property_type,
+            'price' => $house->price !== null ? (float) $house->price : null,
+            'bedrooms' => $house->bedrooms,
+            'area' => $house->area !== null ? (float) $house->area : null,
+            'city' => $house->city,
+            'district' => $house->district,
+            'images' => $house->images()->count(),
+            'documents' => $house->documents()->count(),
+            'updated_at' => optional($house->updated_at)->toDateTimeString(),
+        ]);
+    }
+
     private function addLeadNote(array $args, User $user): array
     {
         $lead = Lead::find((int) ($args['lead_id'] ?? 0));
@@ -2841,14 +2920,14 @@ class MidaToolRegistry
         }
         $priority = (string) ($args['priority'] ?? '');
         if (! in_array($priority, ['alta', 'media', 'baixa'], true)) {
-            return $this->fail("Prioridade inválida. Use 'alta', 'media' ou 'baixa'.");
+            return $this->fail("Prioridade inválida. Use «Alta», «Média» ou «Baixa» (valores alta, media, baixa).");
         }
 
         if ($this->isDryRun($args)) {
             return $this->preview('update_process_priority', [
                 'process' => $proposal->number ?? $proposal->id,
-                'from' => $proposal->priority,
-                'to' => $priority,
+                'from' => self::priorityLabel($proposal->priority),
+                'to' => self::priorityLabel($priority),
             ]);
         }
 
@@ -3164,7 +3243,7 @@ class MidaToolRegistry
                 'valor_entrada' => $payload['down_payment'] !== null ? round((float) $payload['down_payment'], 2) : null,
                 'valor_aquisicao' => $payload['acquisition_value'] !== null ? round((float) $payload['acquisition_value'], 2) : null,
                 'tipo_financiamento' => $payload['financing_type'],
-                'prioridade' => $payload['priority'],
+                'prioridade' => self::priorityLabel($payload['priority']),
                 'notas' => $payload['notes'],
                 'segundo_titular' => $secondHolder ? $payload['second_holder_name'] : 'não',
                 'agente_associado' => $agent?->name,
@@ -3202,7 +3281,7 @@ class MidaToolRegistry
             'second_holder_email' => ['label' => 'Email do 2.º titular', 'required' => $secondHolder, 'hint' => 'Tem de ser diferente do email do 1.º titular.'],
             'second_holder_phone' => ['label' => 'Telefone do 2.º titular', 'required' => $secondHolder],
             'financing_type' => ['label' => 'Tipo de financiamento', 'type' => 'enum', 'allowed' => self::FINANCING_TYPES],
-            'priority' => ['label' => 'Prioridade', 'type' => 'enum', 'allowed' => ['alta', 'media', 'baixa'], 'hint' => 'Por omissão «media».'],
+            'priority' => ['label' => 'Prioridade', 'type' => 'enum', 'allowed' => ['alta', 'media', 'baixa'], 'hint' => 'Por omissão «Média».'],
             'down_payment' => ['label' => 'Valor de entrada (€)', 'type' => 'number'],
             'acquisition_value' => ['label' => 'Valor de aquisição (€)', 'type' => 'number'],
             'notes' => ['label' => 'Observações', 'type' => 'string'],
@@ -3235,6 +3314,7 @@ class MidaToolRegistry
             'process_number' => $proposal?->number,
             'stage' => $proposal?->stage,
             'priority' => $proposal?->priority,
+            'priority_label' => self::priorityLabel($proposal?->priority),
             'url' => '/processos/detalhe/'.$proposal->detailKey(),
         ]);
     }
@@ -3473,6 +3553,74 @@ class MidaToolRegistry
         return $this->processLookupQuery($user, false)->whereKey($processId)
             ->where('stage', '!=', 'Recusado RGPD')->exists()
             && app(MidaFragmentStore::class)->withdrawnProcessIds([$processId]) === [];
+    }
+
+    /**
+     * LF-1559 (revisão #794) — um id de registo vindo do modelo: um inteiro
+     * positivo ou uma string só de dígitos. `[42]`, `true`, `"42abc"` e `42.9`
+     * passavam por (int) ou FILTER_VALIDATE_INT e abriam o registo 1 ou 42.
+     */
+    public static function positiveId(mixed $value): ?int
+    {
+        if (is_string($value) && preg_match('/^[0-9]{1,18}$/D', $value) === 1) {
+            $value = (int) $value;
+        }
+
+        return is_int($value) && $value > 0 ? $value : null;
+    }
+
+    /**
+     * LF-1559 (revisão #794) — o processo que open_page pode abrir: a regra do
+     * detalhe da plataforma (/processos/por-id, ProcessManagementAccess), e não
+     * a capacidade get_process — um Coordenador Norte/Sul abre lá os processos
+     * da sua estrutura, mesmo sem a Mida os ler por ele. Tal como no resto da
+     * Mida, um processo retirado (RGPD) ou «Recusado RGPD» não se abre por aqui.
+     */
+    public function canOpenProcess(User $user, int $processId): bool
+    {
+        if ($processId < 1 || ! ProcessManagementAccess::allows($user)) {
+            return false;
+        }
+
+        return ProcessManagementAccess::proposalsQuery($user)->whereKey($processId)
+            ->where('stage', '!=', 'Recusado RGPD')->exists()
+            && app(MidaFragmentStore::class)->withdrawnProcessIds([$processId]) === [];
+    }
+
+    /**
+     * Os argumentos que a ferramenta recebe de facto neste turno: com o registo
+     * aberto no lugar do id que o modelo não deu (MidaPageContext). A
+     * proveniência e as ligações RGPD do MidaChatService usam estes, não os do modelo.
+     */
+    public function effectiveArgs(string $name, #[\SensitiveParameter] array $args): array
+    {
+        return MidaPageContext::withRecordDefault($name, $args, $this->turnClient['page_record'] ?? null);
+    }
+
+    /**
+     * LF-1559 — a lead que a Mida pode ler para esta pessoa: o Centro de Leads
+     * que a plataforma lhe oferece e a mesma visibilidade das ferramentas de
+     * leads (Lead::visibleTo, sem as leads em retirada).
+     */
+    public function canReadLead(User $user, int $leadId): bool
+    {
+        return $leadId > 0 && \App\Support\HomepageNavigationAccess::leadCentre($user)
+            && $this->visibleLeadsQuery($user)->whereKey($leadId)->exists();
+    }
+
+    /**
+     * LF-1559 — a casa da Gestão de Imóveis que esta pessoa abre: a rota
+     * (HousingManagementAccess) e, dentro dela, HousePolicy::update (a gestão
+     * vê todas; o Agente Imobiliário só as suas).
+     */
+    public function readableHouse(User $user, int $houseId): ?\App\Models\House
+    {
+        if ($houseId < 1 || ! \App\Support\HousingManagementAccess::allows($user)) {
+            return null;
+        }
+        $house = \App\Models\House::find($houseId);
+
+        return $house !== null && app(\App\Policies\HousePolicy::class)->update($user, $house)->allowed() ? $house : null;
     }
 
     /** The same role/team scope as canReadProcess, resolved once for a history. */
@@ -3885,12 +4033,7 @@ class MidaToolRegistry
         } catch (HttpExceptionInterface $e) {
             if ($e->getStatusCode() === 403 && ($e->getHeaders()['X-Refusal-Reason'] ?? null) === '1') {
                 $reason = $e->getMessage();
-                if (in_array($reason, [
-                    ProcessManagementController::RGPD_WITHDRAWN_REFUSAL,
-                    ProcessManagementController::TYPE_CHANGE_STAGE_LOCKED_REFUSAL,
-                    ProcessManagementController::TYPE_CHANGE_BANK_STAGE_REFUSAL,
-                    ProcessManagementController::RESEND_RETURN_BANK_STAGE_REFUSAL,
-                ], true)) {
+                if (self::isShareableRefusal($reason)) {
                     return $this->fail($reason);
                 }
                 if (str_starts_with($reason, 'Apenas o CEO, a Super Gestor(a) de Crédito e a Gestor(a) de Crédito podem pôr um processo em «')) {
@@ -3900,6 +4043,20 @@ class MidaToolRegistry
 
             return $this->fail('Pedido rejeitado (HTTP '.$e->getStatusCode().').');
         }
+    }
+
+    /** Refusals whose own text is safe and useful to read back to the user. */
+    public static function isShareableRefusal(string $reason): bool
+    {
+        return in_array($reason, [
+            ProcessManagementController::RGPD_WITHDRAWN_REFUSAL,
+            \App\Models\Proposal::RGPD_CLOSED_REFUSAL_NOT_GIVEN,
+            \App\Models\Proposal::RGPD_WRITE_REFUSAL_WITHDRAWN,
+            \App\Models\Proposal::RGPD_WRITE_REFUSAL_NOT_GIVEN,
+            ProcessManagementController::TYPE_CHANGE_STAGE_LOCKED_REFUSAL,
+            ProcessManagementController::TYPE_CHANGE_BANK_STAGE_REFUSAL,
+            ProcessManagementController::RESEND_RETURN_BANK_STAGE_REFUSAL,
+        ], true);
     }
 
     /** Messages currently sitting in the flashed error bag, if any. */
@@ -4014,6 +4171,19 @@ class MidaToolRegistry
         return ($args['dry_run'] ?? true) !== false;
     }
 
+    /**
+     * LF-1594 — a prioridade como se lê no ecrã. O valor gravado (alta / media /
+     * baixa / urgente) continua o mesmo; só o que o utilizador vê muda.
+     */
+    public static function priorityLabel(?string $priority): ?string
+    {
+        if ($priority === null || $priority === '') {
+            return null;
+        }
+
+        return ['baixa' => 'Baixa', 'media' => 'Média', 'alta' => 'Alta', 'urgente' => 'Urgente'][$priority] ?? $priority;
+    }
+
     private function preview(string $tool, array $payload): array
     {
         return $this->ok([
@@ -4110,6 +4280,37 @@ class MidaToolRegistry
                             'destination' => ['type' => 'string', 'enum' => array_keys(MidaNavigation::DESTINATIONS)],
                             'month' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 12],
                             'year' => ['type' => 'integer', 'minimum' => 2000, 'maximum' => 2100],
+                        ],
+                        'additionalProperties' => false,
+                    ],
+                ],
+            ],
+            'open_page' => [
+                'roles' => '*',
+                'def' => [
+                    'name' => 'open_page',
+                    'description' => 'Abre para o utilizador REVER uma página da plataforma: um formulário pré-preenchido (form) ou o detalhe de um registo (record_type + record_id). Nunca submete nem grava: o utilizador revê e submete ele próprio. Use quando o utilizador pedir para abrir/preparar um formulário («prepara-me uma lead para a Ana, 912…») ou abrir um processo, lead ou casa concretos. Para as páginas gerais use navigate_platform.',
+                    'parameters' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'form' => ['type' => 'string', 'enum' => array_keys(MidaNavigation::PREFILL_FORMS), 'description' => 'lead_create: o formulário «Nova lead» do Centro de Leads.'],
+                            'prefill' => ['type' => 'object', 'description' => 'Valores para o formulário. lead_create: name, phone, email, interest, source, notes. Só o que o utilizador disse; nunca invente.'],
+                            'record_type' => ['type' => 'string', 'enum' => array_keys(MidaNavigation::RECORD_PAGES)],
+                            'record_id' => ['type' => 'integer', 'minimum' => 1],
+                        ],
+                        'additionalProperties' => false,
+                    ],
+                ],
+            ],
+            'get_house' => [
+                'roles' => '*',
+                'def' => [
+                    'name' => 'get_house',
+                    'description' => 'Consulta UMA casa da Gestão de Imóveis: estado de aprovação, se está ativa, alterações pendentes de aprovação, preço, tipologia, localização, número de fotografias e documentos. Apenas leitura. Use para «como está esta casa?» ou «o que falta nesta casa?».',
+                    'parameters' => [
+                        'type' => 'object', 'required' => ['house_id'],
+                        'properties' => [
+                            'house_id' => ['type' => 'integer', 'minimum' => 1],
                         ],
                         'additionalProperties' => false,
                     ],

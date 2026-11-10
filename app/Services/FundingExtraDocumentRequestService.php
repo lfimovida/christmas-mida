@@ -169,7 +169,7 @@ final class FundingExtraDocumentRequestService
                 'client_name'       => $firstHolder->name,
                 'financing_type'    => $details?->financing_type,
                 'proposal_id'       => $proposal->id,
-                'upload_url'        => route('public.docs.show', ['token' => $proposal->docs_request_token]),
+                'upload_url'        => \App\Support\AppUrl::route('public.docs.show', ['token' => $proposal->docs_request_token]),
                 'documents'         => $requests->map(fn ($r) => ['title' => $r->title])->values()->all(),
                 'rgpd_withdraw_url' => ProposalRgpdConsent::withdrawUrlForProposal($proposal),
             ],

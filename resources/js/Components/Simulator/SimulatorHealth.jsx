@@ -251,7 +251,7 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false,
                                     <MonetaryInput
                                         name="amount"
                                         value={formData.amount}
-                                        onChange={handleInputChange}
+                                        onChange={(e) => setFormData((prev) => ({ ...prev, amount: e.target.value }))}
                                         className={` font-semibold bg-neutral-50 text-primary p-2 placeholder:text-primary placeholder:font-light w-full md:w-1/2`}
                                     />
                                 </div>

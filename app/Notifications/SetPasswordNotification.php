@@ -23,10 +23,12 @@ class SetPasswordNotification extends Notification
 
     public function toMail($notifiable)
     {
-        $url = url(route('password.reset', [
+        // LF-100648 — a origem vem do APP_URL, nunca do Host do pedido
+        // (um Host forjado levaria o token para outro domínio).
+        $url = rtrim(config('app.url'), '/').route('password.reset', [
             'token' => $this->token,
             'email' => $notifiable->getEmailForPasswordReset(),
-        ], false));
+        ], false);
 
         $template = $this->isAcademy 
             ? 'emails.notifications.set-password-academy' 

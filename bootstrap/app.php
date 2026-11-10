@@ -15,6 +15,8 @@ return Application::configure(basePath: dirname(__DIR__))
         // (ver o ficheiro).
         then: function () {
             \Illuminate\Support\Facades\Route::group([], __DIR__.'/../routes/mida_meet_callbacks.php');
+            // LF-1560 — callbacks do serviço de sessões dos portais (idem).
+            \Illuminate\Support\Facades\Route::group([], __DIR__.'/../routes/portal_robot_callbacks.php');
             // LF-100445 — o worker dos vídeos de formação, pelo mesmo motivo.
             \Illuminate\Support\Facades\Route::group([], __DIR__.'/../routes/academy_video_callbacks.php');
         },
@@ -91,6 +93,9 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
 
         $middleware->web(append: [
+            // LF-100648 — uma sessão (ou um cookie «lembrar-me») aberta com a
+            // password anterior acaba no pedido seguinte à mudança/reposição.
+            \App\Http\Middleware\EndSessionOnPasswordChange::class,
             // LF-100349 — um Inactive (arquivado) com sessão aberta ou cookie
             // «lembrar-me» é desligado aqui, em QUALQUER rota web, antes de o
             // Inertia partilhar dados com ele.
@@ -113,6 +118,9 @@ return Application::configure(basePath: dirname(__DIR__))
             \App\Http\Middleware\EnsureApiSession::class, // Ensure session is available for API routes
             \Illuminate\Routing\Middleware\ThrottleRequests::class.':api', // Rate limiting
             \Laravel\Sanctum\Http\Middleware\EnsureFrontendRequestsAreStateful::class, // For session-based API auth (Sanctum)
+            // LF-100648 — as rotas `auth:web` do grupo api também recusam uma
+            // sessão aberta com a password anterior.
+            \App\Http\Middleware\EndSessionOnPasswordChange::class,
             // LF-100349 — as rotas `auth:web` do grupo api (/api/news,
             // /api/commission-policies, /api/commission-summary, mock-mode)
             // também autenticam pela sessão: um Inactive não passa delas.

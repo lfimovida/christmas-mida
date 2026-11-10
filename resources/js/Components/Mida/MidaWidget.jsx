@@ -2,12 +2,15 @@ import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { router } from "@inertiajs/react";
 import { navigationUrl } from "./navigation.js";
+import { midaPageContext } from "./pageContext.js";
+import { stashPrefill } from "./prefill.js";
+import { getLivePage } from "@/lib/livePageProps";
 import { actionReferences, lastShownAnswerId } from "./confirmation.js";
 import { FaMicrophone, FaMicrophoneSlash, FaVolumeUp, FaVolumeMute, FaHeadset, FaExpand, FaCompress, FaHistory, FaPen, FaTrash } from "react-icons/fa";
 import { IoSend } from "react-icons/io5";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/Components/ui/sheet";
 import { apiUrl } from "@/Utils/apiUrl";
-import MidaMessage from "./MidaMessage";
+import MidaMessage, { MIDA_CLOSE_EVENT } from "./MidaMessage";
 import { useMidaVoice } from "./useMidaVoice";
 import { useMidaAzureVoice } from "./useMidaAzureVoice";
 import MidaAvatar from "./Avatar/MidaAvatar";
@@ -155,6 +158,13 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
         if (!nextOpen) setStage(false);
         setOpen(nextOpen);
     }, []);
+    // LF-1553 — o link «Ver visita guiada» de uma resposta fecha a Mida: a
+    // visita espera que não haja nenhum diálogo à frente da página.
+    useEffect(() => {
+        const onClose = () => handleOpenChange(false);
+        window.addEventListener(MIDA_CLOSE_EVENT, onClose);
+        return () => window.removeEventListener(MIDA_CLOSE_EVENT, onClose);
+    }, [handleOpenChange]);
     const [conversationId, setConversationId] = useState(null);
     const [conversations, setConversations] = useState([]);
     const [historyOpen, setHistoryOpen] = useState(false);
@@ -174,6 +184,9 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
     const navigate = useCallback((action) => {
         const url = navigationUrl(action, window.location.origin);
         if (!url) return;
+        // LF-1559 — open_page: o formulário de destino lê estes valores ao
+        // montar e abre-se preenchido para a pessoa rever. Nunca submete.
+        stashPrefill(action.prefill);
         setStage(false);
         // Mida is mounted outside Inertia's page component, so its conversation survives.
         router.visit(url, { method: 'get', preserveScroll: false });
@@ -265,6 +278,10 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
         const turnVoice = lastInputVoiceRef.current;
         lastInputVoiceRef.current = false;
         const client = { shown_message_id: lastShownAnswerId(messagesRef.current), voice: turnVoice };
+        // LF-1559 — a página em que a pessoa está (o servidor verifica o registo).
+        // Com a flag desligada não sai nada da página (prop partilhado midaPlatformActions).
+        const livePage = getLivePage();
+        if (livePage.props?.midaPlatformActions) client.page = midaPageContext(livePage);
 
         setInput("");
         setMessages((m) => [...m, { id: `u-${Date.now()}`, role: "user", content: text }]);
@@ -313,9 +330,16 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
      * Consume the server-sent stream of a reply. Returns false when the endpoint is not available,
      * so the caller can fall back. Events: `tool` (progress), `delta` (text), `done`, `error` —
      * the contract the backend implements.
+     *
+     * LF-100651 — the fallback repeats the question by the normal route, and each route spends
+     * one message of the daily limit (and one provider call). So it only happens when the stream
+     * request cannot have reached the turn: no streaming support (checked BEFORE sending), a 4xx
+     * (refused before the turn: access, validation, CSRF, throttling) or a non-SSE answer (a
+     * redirect, e.g. a lost session). A network failure or a 5xx may come after the server
+     * already counted the message: that is an error for the person, never a second request.
      */
     const sendStreaming = useCallback(async (conversationId, text, gen, client) => {
-        if (typeof window.fetch !== "function" || typeof TextDecoder === "undefined") return false;
+        if (typeof window.fetch !== "function" || typeof TextDecoder === "undefined" || typeof ReadableStream === "undefined") return false;
         let response;
         const controller = new AbortController();
         streamAbortRef.current = controller;
@@ -334,8 +358,14 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                 },
                 body: JSON.stringify({ message: text, ...client }),
             });
-        } catch {
-            return gen !== turnGenRef.current;
+        } catch (error) {
+            if (gen !== turnGenRef.current) return true;
+            throw error;
+        }
+        if (response.status >= 500) {
+            const failure = new Error(`Mida stream ${response.status}`);
+            failure.response = { status: response.status, data: await response.json().catch(() => ({})) };
+            throw failure;
         }
         if (!response.ok || !response.body || !/text\/event-stream/.test(response.headers.get("content-type") || "")) {
             return false;
@@ -803,6 +833,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                     // aqui só se declara a distância base ao fundo. Um `bottom`
                     // inline ganharia à regra e a Mida voltava a ficar tapada.
                     ref={fabRef}
+                    data-tour="mida"
                     // print:hidden — the assistant never belongs on paper (it
                     // was printing in the corner of every flyer, LF-100243).
                     className="fixed z-40 lf-lift-above-cookies print:hidden"

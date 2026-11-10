@@ -74,6 +74,8 @@ class MicrositeController extends Controller
                 'name' => $agent->name,
                 'photo' => $agent->photo,
                 'slug' => $agent->microsite_slug,
+                // LF-1594 — o cargo real, não «Consultor Exclusivo» para todos.
+                'roleLabel' => $agent->micrositeRoleLabel(),
                 // LF-100313 — o botão WhatsApp fala com o dono da página: o
                 // telefone do perfil, já só em dígitos para o wa.me; sem
                 // número utilizável, o da empresa. Nenhum outro campo do

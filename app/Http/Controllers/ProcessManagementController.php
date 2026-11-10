@@ -295,6 +295,9 @@ class ProcessManagementController extends Controller
         $identity = \App\Support\BankIdentity::forProposal($proposal->id);
         $names = \App\Models\ProposalEmailLog::where('proposal_id', $proposal->id)
             ->where('email_type_key', 'documents_sent_to_bank')->get()
+            // LF-1570: base collection — an empty Eloquent one would merge() the
+            // plain bank names below through getKey() and throw.
+            ->toBase()
             ->map(fn ($l) => $identity->currentName($l->recipient_name, $l->bank_contact_id))
             ->merge(\App\Models\ProposalBankManager::where('proposal_id', $proposal->id)->pluck('bank_name'))
             ->merge(\App\Models\ProposalBankResponse::where('proposal_id', $proposal->id)->pluck('bank_name')
@@ -1683,7 +1686,7 @@ class ProcessManagementController extends Controller
             // reescreveria o review_note e mandaria a nota ao titular de um
             // processo já expurgado.
             if (Proposal::whereKey($proposal->id)->lockForUpdate()->value('stage') === 'Recusado RGPD') {
-                abort(403, self::RGPD_WITHDRAWN_REFUSAL, self::REFUSAL_REASON_HEADER);
+                abort(403, Proposal::rgpdClosedRefusalFor((int) $proposal->id), self::REFUSAL_REASON_HEADER);
             }
 
             $locked = Proposal::where('business_sector_id', 2)
@@ -3564,6 +3567,8 @@ class ProcessManagementController extends Controller
             // (entregue/lido) mexem a assinatura e trazem-na sem F5.
             $agg(\App\Models\ProcessNote::where('proposal_id', $proposal->id)),
             $agg(\App\Models\WhatsAppMessage::where('proposal_id', $proposal->id)),
+            // LF-1628: the portal robot's entry/exit rows reach the timeline without an F5
+            $agg(ProposalStatusHistory::where('proposal_id', $proposal->id)),
             // LF-100372: an email read from a mailbox (or saved as a document)
             // reaches an open «Email do processo» card without an F5.
             $agg(\App\Models\ProcessEmail::where('proposal_id', $proposal->id)),
@@ -3647,7 +3652,7 @@ class ProcessManagementController extends Controller
 
         $data = $request->validate([
             'sources'   => 'nullable|array|max:6',
-            'sources.*' => 'string|in:note,whatsapp,email,client_email,client_reply,platform',
+            'sources.*' => 'string|in:note,whatsapp,email,client_email,client_reply,platform,portal_robot',
             'direction' => 'nullable|string|in:' . implode(',', \App\Services\ProcessTimeline\TimelineQuery::DIRECTIONS),
             'person'    => 'nullable|integer|min:1',
             'from'      => 'nullable|date_format:Y-m-d',
@@ -3712,6 +3717,8 @@ class ProcessManagementController extends Controller
                 ? \App\Services\ProcessEmail\EmailTriage::timelineCandidates($user, $proposal)
                 : [];
             $response['withdrawn'] = $proposal->stage === 'Recusado RGPD';
+            // LF-100600: «retirou» só se assinou e depois saiu; senão expirou/não foi dado.
+            $response['withdrawn_signed'] = $response['withdrawn'] && Proposal::rgpdClosedRefusalFor((int) $proposal->id) === Proposal::RGPD_CLOSED_REFUSAL_WITHDRAWN;
         }
 
         return response()->json($response);
@@ -8935,7 +8942,7 @@ class ProcessManagementController extends Controller
         $failureReasons = [];
         foreach ($recipients as $r) {
             // LF-1100: the CC this process set for this bank (none = TO only).
-            $cc = \App\Support\BankProcessCc::for($proposal->id, [$r['bank_name'] ?? null], $r['email'] ?? null);
+            $cc = \App\Support\BankProcessCc::for($proposal->id, [$r['bank_name'] ?? null], $r['email'] ?? null, isset($r['bank_contact_id']) ? (int) $r['bank_contact_id'] : null);
             try {
                 // Minted here, before the send, so it is known whatever the
                 // transport does with it — this is the id a bank's reply quotes
@@ -8987,7 +8994,7 @@ class ProcessManagementController extends Controller
                 self::logBankEmail($proposal, [
                     'recipient_email' => $r['email'],
                     'recipient_name'  => $r['bank_name'],
-                    'bank_contact_id' => $bankIdentity->idFor($r['bank_name']),
+                    'bank_contact_id' => $r['bank_contact_id'] ?? $bankIdentity->idFor($r['bank_name']),
                     'subject'         => $subject,
                     'context'         => [
                         'bank_name' => $r['bank_name'],
@@ -9054,7 +9061,7 @@ class ProcessManagementController extends Controller
                 self::logBankEmail($proposal, [
                     'recipient_email' => $r['email'],
                     'recipient_name'  => $r['bank_name'],
-                    'bank_contact_id' => $bankIdentity->idFor($r['bank_name']),
+                    'bank_contact_id' => $r['bank_contact_id'] ?? $bankIdentity->idFor($r['bank_name']),
                     'subject'         => $subject,
                     'context'         => [
                         'bank_name'      => $r['bank_name'],
@@ -9508,7 +9515,9 @@ class ProcessManagementController extends Controller
                 // by validate() and forgotten, so a scheduled custom email went out
                 // hours later under the generic subject she had replaced.
                 'subject' => $data['subject'] ?? null,
-                'recipients' => $data['recipients'],
+                // LF-1100: the bank's id travels with its name, so a rename
+                // between scheduling and sending does not lose its CC.
+                'recipients' => $this->withBankContactIds($proposal, $data['recipients']),
                 'document_ids' => $data['document_ids'] ?? [],
                 // Parked on the private disk now so they are still there when the
                 // scheduled hour arrives (LF-356).
@@ -10216,14 +10225,14 @@ class ProcessManagementController extends Controller
      * Assim, uma mensagem só chega ao utilizador quando quem a escreveu o
      * decidiu.
      */
-    public const RGPD_WITHDRAWN_REFUSAL = 'O titular retirou o consentimento RGPD: este processo já não aceita dados novos do cliente.';
+    public const RGPD_WITHDRAWN_REFUSAL = Proposal::RGPD_CLOSED_REFUSAL_WITHDRAWN;
 
     private const REFUSAL_REASON_HEADER = ['X-Refusal-Reason' => '1'];
 
     private function assertNotRgpdWithdrawn(Proposal $proposal): void
     {
         if ($proposal->stage === 'Recusado RGPD') {
-            abort(403, self::RGPD_WITHDRAWN_REFUSAL, self::REFUSAL_REASON_HEADER);
+            abort(403, Proposal::rgpdClosedRefusalFor((int) $proposal->id), self::REFUSAL_REASON_HEADER);
         }
     }
 
@@ -10329,7 +10338,7 @@ class ProcessManagementController extends Controller
     {
         return DB::transaction(function () use ($proposal, $write) {
             if (Proposal::whereKey($proposal->id)->lockForUpdate()->value('stage') === 'Recusado RGPD') {
-                abort(403, self::RGPD_WITHDRAWN_REFUSAL, self::REFUSAL_REASON_HEADER);
+                abort(403, Proposal::rgpdClosedRefusalFor((int) $proposal->id), self::REFUSAL_REASON_HEADER);
             }
 
             return $write();
@@ -10365,6 +10374,24 @@ class ProcessManagementController extends Controller
 
             return $bc;
         })->values();
+    }
+
+    /**
+     * LF-1100: each scheduled recipient carries its bank's registry id next to
+     * the name, so a rename before the scheduled hour still finds the bank.
+     *
+     * @param  array<int, array<string, mixed>>  $recipients
+     * @return array<int, array<string, mixed>>
+     */
+    private function withBankContactIds(Proposal $proposal, array $recipients): array
+    {
+        $identity = \App\Support\BankIdentity::forProposal($proposal->id);
+
+        return array_map(function ($r) use ($identity) {
+            $r['bank_contact_id'] = $identity->idFor($r['bank_name'] ?? null);
+
+            return $r;
+        }, $recipients);
     }
 
     /**
@@ -12467,7 +12494,7 @@ class ProcessManagementController extends Controller
                 // mapa: o canEditProposal() acima é uma leitura feita no início do
                 // pedido e a retirada pode ter terminado entretanto (LF-100200).
                 if (Proposal::whereKey($proposal->id)->lockForUpdate()->value('stage') === 'Recusado RGPD') {
-                    abort(403, self::RGPD_WITHDRAWN_REFUSAL, self::REFUSAL_REASON_HEADER);
+                    abort(403, Proposal::rgpdClosedRefusalFor((int) $proposal->id), self::REFUSAL_REASON_HEADER);
                 }
 
                 if ($expectedVersion !== null) {
@@ -12946,6 +12973,8 @@ class ProcessManagementController extends Controller
                     // Um bloco por cenário descrito na FINE (LF-343).
                     'scenarios' => $result['scenarios'] ?? [],
                     'raw_response' => $result['raw_response'],
+                    // LF-100612 — quem leu: fireworks, azure ou azure_fallback.
+                    'ai_provider' => $result['ai_provider'] ?? null,
                 ]);
 
                 return true;
@@ -13011,6 +13040,9 @@ class ProcessManagementController extends Controller
                     'status' => 'failed',
                     'error_message' => $e->getMessage(),
                     'stored_path' => null,
+                    // LF-100612 — quem falhou por último (o recurso, se o houve).
+                    // (rescue: um duplo de teste do serviço não conhece o método.)
+                    'ai_provider' => isset($service) ? rescue(fn () => $service->providerUsed(), null, false) : null,
                 ]);
 
             return response()->json([
@@ -14202,7 +14234,8 @@ class ProcessManagementController extends Controller
 
             $fundingProposal = new FundingProposal();
             $fundingProposal->requested_capital = $requestedCapital;
-            $fundingProposal->loan_capital = max(0, $requestedCapital - $downPayment);
+            // LF-1588: o «Capital requisitado» é o empréstimo; a entrada não se subtrai.
+            $fundingProposal->loan_capital = $requestedCapital;
             $fundingProposal->financing_type = !empty($validated['financing_type']) ? $validated['financing_type'] : null;
             $fundingProposal->notes = $validated['notes'] ?? null;
             $fundingProposal->down_payment = $downPayment > 0 ? $downPayment : null;
@@ -14329,7 +14362,7 @@ class ProcessManagementController extends Controller
         // Build mock process structure
         $requestedCapital = (float) ($validated['requested_capital'] ?? 0);
         $downPayment = isset($validated['down_payment']) && $validated['down_payment'] !== '' ? (float) $validated['down_payment'] : 0;
-        $loanCapital = max(0, $requestedCapital - $downPayment);
+        $loanCapital = $requestedCapital; // LF-1588: sem subtrair a entrada
 
         $mockProcess = [
             'business_sector_id' => 2, // Funding

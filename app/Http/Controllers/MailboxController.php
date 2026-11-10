@@ -157,6 +157,8 @@ class MailboxController extends Controller
             'send'     => self::sendState($mailbox),
             'aiEnabled' => ProcessEmailSummarizer::enabled(),
             'aiNotice' => EmailAiSummaryController::AI_NOTICE,
+            // #787 review MED-4 — the summaries read the synced index only: since when.
+            'indexSince' => ProcessEmailSummarizer::enabled() ? \App\Services\ProcessEmail\EmailAiSummarizer::indexedSince($user) : null,
             'summaryPeriod' => ProcessEmailSummarizer::enabled() || config('services.mida.email_context_enabled', false)
                 ? EmailAiSummaryController::visit((int) $user->id, $request->query('summary_visit'))
                 : null,
@@ -191,7 +193,7 @@ class MailboxController extends Controller
         $proposal = self::processRoute($user, $original);
         if ($proposal) {
             if ($proposal->stage === 'Recusado RGPD') {
-                abort(403, 'O titular retirou o consentimento RGPD: este processo já não aceita dados novos do cliente.', ['X-Refusal-Reason' => '1']);
+                abort(403, \App\Models\Proposal::rgpdClosedRefusalFor((int) $proposal->id), ['X-Refusal-Reason' => '1']);
             }
             $email = $processSender->send(
                 $user,
@@ -569,9 +571,13 @@ class MailboxController extends Controller
             'truncated'  => (bool) $e->truncated,
             'date_label' => $e->sent_at?->format('d-m-Y H:i'),
             'can_reply'  => ! $withdrawn,
-            'can_summarize' => ProcessEmailSummarizer::enabled() && ! $withdrawn
-                && $e->purged_at === null && trim((string) $e->body_text) !== ''
-                && ProcessEmailAccess::allows($user, $proposal),
+            // LF-1551 — também um email do índice (sem processo), com o texto
+            // que o servidor acabou de dar (lê-se outra vez, na hora, ao
+            // resumir). Um email ligado segue a regra do processo.
+            'can_summarize' => ProcessEmailSummarizer::enabled() && ! $withdrawn && $e->purged_at === null
+                && ($e->proposal_id === null
+                    ? $live !== null && trim((string) $live->text) !== ''
+                    : trim((string) $e->body_text) !== '' && ProcessEmailAccess::allows($user, $proposal)),
             // O estado de envio DESTE email (o interruptor do caminho por onde
             // a resposta sai), o mesmo que o send() aplica.
             'send'       => self::sendState(

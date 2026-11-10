@@ -25,8 +25,9 @@ use SensitiveParameter;
  * optional $model, so MidaProviderFactory can build the FIREWORKS_FALLBACK_MODEL
  * leg of the chain from the same options.
  *
- * Stays on Azure on purpose: FINE extraction and CC OCR (vision) and the
- * embeddings (the stored vectors only match Azure's embedding model).
+ * Stays on Azure on purpose: CC OCR (vision) and the embeddings (the stored
+ * vectors only match Azure's embedding model). LF-100612 — the FINE extraction
+ * reads here by default, with Azure as its fallback (MidaProviderFactory::forFine).
  */
 class FireworksProvider extends AzureOpenAIProvider
 {

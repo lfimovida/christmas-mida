@@ -4,6 +4,8 @@ import { FaChevronDown, FaEnvelope, FaPaperclip, FaReply } from "react-icons/fa"
 import Modal from "@/Components/Modal";
 import { handleToast } from "@/Components/toast";
 import AiSummary from "@/Components/ProcessEmail/AiSummary";
+import PrimaryButton from "@/Components/PrimaryButton";
+import SecondaryButton from "@/Components/SecondaryButton";
 import {
     splitQuoted,
     parseRecipients,
@@ -14,7 +16,7 @@ import {
     dayLabel,
 } from "@/lib/processEmail";
 import { useHolderNouns } from "@/lib/holderNouns";
-import { EMAIL_SUMMARY_NOTICE } from "@/lib/emailAiSummary";
+import { EMAIL_SUMMARY_LIMITS, EMAIL_SUMMARY_NOTICE } from "@/lib/emailAiSummary";
 
 // LF-100372 + LF-100393 — o email do processo, nos dois sentidos.
 //
@@ -317,6 +319,16 @@ export function SaveDocumentModal({ attachment, data, proposalId, onClose, onSav
 // onDone recebe o resumo novo que o servidor devolveu.
 export function DaySummary({ day, summary, aiEnabled, aiNotice, proposalId, onDone }) {
     const [loading, setLoading] = useState(false);
+    // LF-1550 — a day with more than one batch is prepared after the response:
+    // re-read the thread at 5 s, then backing off to 15 s.
+    const pending = summary?.status === "pending";
+    const polls = useRef(0);
+    useEffect(() => {
+        if (!pending) { polls.current = 0; return undefined; }
+        const delay = Math.min(5000 + polls.current * 5000, 15000);
+        const timer = setTimeout(() => { polls.current += 1; onDone(); }, delay);
+        return () => clearTimeout(timer);
+    }, [pending, summary, onDone]);
 
     const run = async () => {
         setLoading(true);
@@ -332,20 +344,56 @@ export function DaySummary({ day, summary, aiEnabled, aiNotice, proposalId, onDo
 
     if (!summary && !aiEnabled) return null;
 
+    const failed = summary?.status === "failed";
+    const coverage = summary?.coverage || null;
+    const progress = pending && Number(coverage?.progress?.batches) > 1 ? coverage.progress : null;
+    const missing = Array.isArray(summary?.missing) ? summary.missing : [];
+    const notRead = Number(coverage?.failed) > 0 ? Number(coverage.failed) : 0;
+    // #787 review — past the daily cap (MED-1), saved before LF-1550 with the old limit (MED-3).
+    const overLimit = Number(coverage?.over_limit) > 0 ? Number(coverage.over_limit) : 0;
+    const legacy = !!coverage?.legacy;
+    const completed = !!summary && !pending && !failed;
+    // MED-2 — a batch the AI service failed: ask again with no new email.
+    const retryPartial = completed && notRead > 0;
+    const DayAction = failed ? PrimaryButton : SecondaryButton;
+    const coverageLine = !coverage || !(Number(coverage.total) > 0) ? null
+        : legacy ? `Resumo antigo: só foram analisados até ${coverage.selected} dos ${coverage.total} emails do dia (o limite de então). Resume de novo para os incluir todos.`
+        : notRead === 0 && overLimit === 0 ? `${coverage.total} ${Number(coverage.total) === 1 ? "email analisado" : "emails analisados"}.`
+        : `${coverage.selected} de ${coverage.total} emails analisados — ${[
+            notRead > 0 ? `${notRead === 1 ? "1 email não foi analisado" : `${notRead} emails não foram analisados`} porque o serviço de IA falhou nessa parte do resumo` : null,
+            overLimit > 0 ? `${overLimit === 1 ? "1 email ficou de fora" : `${overLimit} emails ficaram de fora`} pelo limite de ${EMAIL_SUMMARY_LIMITS.perDay} emails por resumo diário` : null,
+        ].filter(Boolean).join("; ")}.`;
+
     return (
         <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-            {summary ? (
+            {(pending || failed) && summary?.previous && (
                 <>
-                    <p className="font-bold">Resumo do dia da MIDA{summary.stale ? " — há emails novos desde este resumo" : ""}</p>
+                    <p className="font-bold">Último resumo do dia da MIDA</p>
+                    <p className="mt-1 font-semibold">{EMAIL_SUMMARY_NOTICE}</p>
+                    <p className="mt-1 mb-1 whitespace-pre-wrap">{summary.previous}</p>
+                </>
+            )}
+            {pending ? (
+                <p role="status" className="font-semibold">A MIDA está a preparar o resumo…{progress ? ` (parte ${Math.min(Number(progress.done) + 1, Number(progress.batches))} de ${Number(progress.batches)})` : ""}</p>
+            ) : failed ? (
+                <p role="alert" className="font-semibold">Não foi possível gerar o resumo deste dia.</p>
+            ) : summary ? (
+                <>
+                    <p className="font-bold">Resumo do dia da MIDA{summary.stale && !legacy ? " — há emails novos desde este resumo" : ""}</p>
                     <p className="mt-1 font-semibold">{EMAIL_SUMMARY_NOTICE}</p>
                     <p className="mt-1 whitespace-pre-wrap">{summary.text}</p>
+                    {coverageLine && <p className="mt-1">{coverageLine}</p>}
+                    {missing.length > 0 && <ul className="mt-1 list-disc pl-5">{missing.map((m, i) => <li key={i} className="break-words">{m.at ? `${m.at} — ` : ""}{m.subject || "(sem assunto)"}</li>)}</ul>}
                 </>
             ) : null}
-            {aiEnabled && (!summary || summary.stale) && (
-                <button type="button" onClick={run} disabled={loading} className="mt-1 font-bold underline disabled:opacity-60" title={aiNotice}>
-                    {loading ? "A resumir…" : summary ? "Resumir de novo" : "Resumir os emails deste dia"}
-                </button>
-            )}
+            {aiEnabled && !pending && (!summary || summary.stale || failed || retryPartial) && (<>
+                {/* LF-100609 — the same button as «Resumir este email com a MIDA» (AiSummary), not a small link. */}
+                <DayAction type="button" onClick={run} disabled={loading} loading={loading} loadingLabel="A resumir…" disableHoverScale title={aiNotice}
+                    className={`${summary ? "mt-2" : ""} min-h-[32px] max-w-full text-xs whitespace-normal focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary`}>
+                    {failed ? "Tentar novamente" : retryPartial && !summary.stale ? "Tentar de novo" : summary ? "Resumir de novo" : "Resumir os emails deste dia"}
+                </DayAction>
+                <p className="mt-1 text-[11px] text-amber-800">Resume até {EMAIL_SUMMARY_LIMITS.perDay} emails por dia; o texto de cada email é cortado a {EMAIL_SUMMARY_LIMITS.bodyChars} caracteres.</p>
+            </>)}
         </div>
     );
 }

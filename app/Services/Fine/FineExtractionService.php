@@ -37,6 +37,9 @@ class FineExtractionService
     /** O modelo não devolveu JSON que se leia. */
     public const INVALID_RESPONSE_MESSAGE = 'O serviço de IA não devolveu um resultado válido para a FINE.';
 
+    /** LF-1165 — o modelo esgotou o limite de resposta (finish_reason=length). */
+    public const TRUNCATED_MESSAGE = 'A resposta do serviço de IA foi cortada antes do fim (a FINE tem mais cenários do que o limite de resposta permite). Avisa a equipa técnica — limite FINE_MAX_TOKENS.';
+
     /**
      * LF-100447 — nem o texto nem as imagens das páginas deram uma FINE: o que
      * a GC pode fazer a seguir.
@@ -83,17 +86,62 @@ class FineExtractionService
     private readonly Closure $sleeper;
 
     /**
+     * LF-100612 — quem lê agora: $provider até ele falhar, depois
+     * $fallbackProvider até ao fim desta extração (as partes seguintes já não
+     * voltam ao primeiro: uma FINE lida por dois modelos às fatias seria
+     * pior do que uma lida por um).
+     */
+    private MidaProvider $reader;
+
+    /** LF-100612 — o $provider falhou nesta extração e o $fallbackProvider leu o resto. */
+    private bool $fellBack = false;
+
+    /** LF-100612 — esta extração chegou a chamar um modelo (antes disso, ninguém leu). */
+    private bool $called = false;
+
+    /**
+     * LF-100612 (revisão #879) — segundos gastos na tentativa falhada do
+     * $provider: não contam como tempo de leitura (duração das partes, janela
+     * das imagens depois do OCR), só o prazo total da extração os vê.
+     */
+    private float $wastedSeconds = 0.0;
+
+    /** Segundos da última chamada que DEU resposta (sem a tentativa falhada). */
+    private float $lastCallSeconds = 0.0;
+
+    /**
      * @param  Closure(float): void|null  $sleeper  Espera em segundos entre partes
      *   (FINE_TOKENS_PER_MINUTE); os testes injetam um que só regista.
+     * @param  MidaProvider|null  $fallbackProvider  LF-100612 — quem repete a
+     *   leitura quando o $provider falha (resposta cortada, erro HTTP ou de
+     *   ligação, tempo esgotado, JSON inválido). null = sem recurso, como antes.
      */
     public function __construct(
         private readonly MidaProvider $provider,
         private readonly FineFieldMapper $mapper,
         ?Closure $sleeper = null,
+        private readonly ?MidaProvider $fallbackProvider = null,
     ) {
         $this->sleeper = $sleeper ?? static function (float $seconds): void {
             usleep((int) round(max(0.0, $seconds) * 1_000_000));
         };
+        $this->reader = $provider;
+    }
+
+    /**
+     * LF-100612 — quem leu a última extração (também depois de uma falha):
+     * o nome do provider (`fireworks`, `azure`), ou `<recurso>_fallback`
+     * (`azure_fallback`) quando o primeiro falhou e o recurso leu. Fica em
+     * fine_extractions.ai_provider.
+     */
+    public function providerUsed(): ?string
+    {
+        if (! $this->called) {
+            // Falhou antes de qualquer chamada (PDF ilegível, OCR…): ninguém leu.
+            return null;
+        }
+
+        return $this->fellBack ? $this->reader->name() . '_fallback' : $this->reader->name();
     }
 
     /**
@@ -106,22 +154,40 @@ class FineExtractionService
     public function extractFromPdf(string $absolutePath, array $process = []): array
     {
         $this->process = $process;
+        $this->reader = $this->provider;
+        $this->fellBack = false;
+        $this->called = false;
+        $this->wastedSeconds = 0.0;
+        $this->lastCallSeconds = 0.0;
         $budget = (int) config('services.fine.total_budget_seconds', 240);
         $this->deadline = $budget > 0 ? microtime(true) + $budget : INF;
         // Revisão #762 (MED) — o prazo vale também DENTRO de cada pedido: o
         // provider limita o tempo limite HTTP e as esperas de 429 ao que falta.
-        if ($this->provider instanceof MidaDeadlineProvider) {
-            $this->provider->setDeadline(is_finite($this->deadline) ? $this->deadline : null);
+        foreach ($this->providers() as $provider) {
+            if ($provider instanceof MidaDeadlineProvider) {
+                $provider->setDeadline(is_finite($this->deadline) ? $this->deadline : null);
+            }
         }
         try {
-            return $this->read($absolutePath);
+            $result = $this->read($absolutePath);
+            $result['ai_provider'] = $this->providerUsed();
+
+            return $result;
         } finally {
             $this->process = [];
             $this->deadline = INF;
-            if ($this->provider instanceof MidaDeadlineProvider) {
-                $this->provider->setDeadline(null);
+            foreach ($this->providers() as $provider) {
+                if ($provider instanceof MidaDeadlineProvider) {
+                    $provider->setDeadline(null);
+                }
             }
         }
+    }
+
+    /** @return list<MidaProvider> */
+    private function providers(): array
+    {
+        return array_values(array_filter([$this->provider, $this->fallbackProvider]));
     }
 
     /** O caminho de leitura (texto, OCR ou imagens) de extractFromPdf. */
@@ -202,7 +268,9 @@ class FineExtractionService
      */
     private function assertTimeForImages(float $started): void
     {
-        $elapsed = microtime(true) - $started;
+        // LF-100612 — a tentativa falhada do Fireworks não conta: a janela é a
+        // do tempo de leitura; o prazo total da extração continua a valer.
+        $elapsed = microtime(true) - $started - $this->wastedSeconds;
         if ($elapsed > (int) config('services.fine.vision_after_ocr_seconds', 90)) {
             Log::warning('FINE extraction: no time left for the images', ['seconds' => round($elapsed, 1)]);
 
@@ -337,12 +405,12 @@ class FineExtractionService
                 break;
             }
 
-            $startedPart = microtime(true);
-            $call = $this->callPart($messages, ['path' => $path, 'part' => $n + 1, 'parts' => count($chunks), 'pages' => $chunk['from'] . '-' . $chunk['to']], $n);
+            $call = $this->callPart($messages, ['path' => $path, 'part' => $n + 1, 'parts' => count($chunks), 'pages' => $chunk['from'] . '-' . $chunk['to']], $n, $estimate, $notBefore);
             if ($call === null) {
                 break;
             }
-            $durations[] = microtime(true) - $startedPart;
+            // LF-100612 — só a chamada que respondeu (sem uma tentativa falhada do Fireworks).
+            $durations[] = $this->lastCallSeconds;
 
             $prompt = (int) ($call['response']['prompt_tokens'] ?? 0);
             if ($prompt > 0) {
@@ -644,7 +712,9 @@ class FineExtractionService
     private function pace(int $estimate, float $partSeconds, float &$notBefore): bool
     {
         $tpm = (int) config('services.fine.tokens_per_minute', 0);
-        if ($tpm <= 0) {
+        // LF-100612 — a fatia é da quota do deployment do AZURE: com o
+        // Fireworks a ler só acrescentava esperas (fine-benchmark de 04/11).
+        if ($tpm <= 0 || $this->reader->name() === 'fireworks') {
             return true;
         }
 
@@ -851,11 +921,10 @@ class FineExtractionService
                 if ($index === 0) {
                     $this->pace($estimate, 0.0, $notBefore);
                 }
-                $startedPart = microtime(true);
                 $call = $this->callPart([
                     ['role' => 'system', 'content' => $this->systemPrompt()],
                     ['role' => 'user', 'content' => $this->imageContent($images, $from, $to, $previous)],
-                ], ['path' => 'vision', 'part' => $index + 1, 'parts' => count($parts), 'pages' => $to - $from], $index);
+                ], ['path' => 'vision', 'part' => $index + 1, 'parts' => count($parts), 'pages' => $to - $from], $index, $estimate, $notBefore);
             }
             if ($call === null) {
                 Log::warning('FINE vision: time budget reached — later pages not read', [
@@ -864,7 +933,7 @@ class FineExtractionService
                 break;
             }
             $last = $call;
-            $durations[] = microtime(true) - $startedPart;
+            $durations[] = $this->lastCallSeconds;
             $read = $to;
             $done = $index + 1;
 
@@ -985,10 +1054,10 @@ class FineExtractionService
      * leu, e o resultado diz até que página (null). Qualquer outra falha —
      * incluindo um 429 com tempo, já esperado no provider — falha tudo, como antes.
      */
-    private function callPart(array $messages, array $context, int $index): ?array
+    private function callPart(array $messages, array $context, int $index, ?int $estimate = null, ?float &$notBefore = null): ?array
     {
         try {
-            return $this->callModel($messages, $context);
+            return $this->callModel($messages, $context, $estimate, $notBefore);
         } catch (MidaProviderException $e) {
             if ($index === 0 || $e->status !== 408) {
                 throw $e;
@@ -1002,11 +1071,68 @@ class FineExtractionService
     /**
      * Uma chamada ao modelo: a resposta, cortada ou não, e o JSON descodificado.
      *
+     * @param  int|null  $estimate  tokens da parte, quando quem chama a mede na
+     *   quota por minuto (leitura por partes): o recurso (Azure) reserva-os antes
+     *   de ler — com o Fireworks a ler, pace() não reservou nada.
      * @return array{fields: array, raw: string, response: array}
      */
-    private function callModel(array $messages, array $context): array
+    private function callModel(array $messages, array $context, ?int $estimate = null, ?float &$notBefore = null): array
     {
-        $response = $this->provider->chat($messages);
+        $this->called = true;
+        $startedAt = microtime(true);
+        try {
+            $call = $this->callModelOn($this->reader, $messages, $context);
+            $this->lastCallSeconds = microtime(true) - $startedAt;
+
+            return $call;
+        } catch (\Throwable $e) {
+            // LF-100612 (decisão André, 04/11) — o primeiro falhou (resposta
+            // cortada, erro HTTP ou de ligação, 429, tempo esgotado, JSON
+            // inválido, sem chave): a MESMA leitura repete-se no recurso, que
+            // fica até ao fim desta extração. Nada aqui depende do conteúdo da
+            // FINE («não é uma FINE», bancos diferentes): isso decide-se depois.
+            // O prazo da extração esgotado (408) vale para os dois: o recurso
+            // também não teria tempo, e uma parte seguinte acaba aqui (callPart).
+            if ($this->fallbackProvider === null || $this->fellBack || self::isDeadline($e)) {
+                throw $e;
+            }
+            Log::warning('FINE extraction: provider failed — reading again with the fallback', $context + [
+                'from_provider' => $this->reader->name(),
+                'to_provider' => $this->fallbackProvider->name(),
+                'error' => $e::class,
+                'status' => $e instanceof MidaProviderException ? $e->status : null,
+                'truncated' => $e->getMessage() === self::TRUNCATED_MESSAGE,
+                'invalid_json' => $e->getMessage() === self::INVALID_RESPONSE_MESSAGE,
+            ]);
+            $this->wastedSeconds += microtime(true) - $startedAt;
+            $this->reader = $this->fallbackProvider;
+            $this->fellBack = true;
+
+            // Revisão #879 — o deployment do Azure é partilhado: esta parte entra
+            // na janela de FINE_TOKENS_PER_MINUTE como qualquer outra parte do Azure.
+            if ($estimate !== null) {
+                $clock = $notBefore ?? 0.0;
+                $this->pace($estimate, 0.0, $clock);
+                $notBefore = $clock;
+            }
+            $startedAt = microtime(true);
+            $call = $this->callModelOn($this->reader, $messages, $context);
+            $this->lastCallSeconds = microtime(true) - $startedAt;
+
+            return $call;
+        }
+    }
+
+    private static function isDeadline(\Throwable $e): bool
+    {
+        return $e instanceof MidaProviderException && $e->status === 408
+            && $e->getMessage() === \App\Services\Mida\AzureOpenAIProvider::DEADLINE_MESSAGE;
+    }
+
+    /** @return array{fields: array, raw: string, response: array} */
+    private function callModelOn(MidaProvider $provider, array $messages, array $context): array
+    {
+        $response = $provider->chat($messages);
 
         $raw = (string) ($response['content'] ?? '');
 
@@ -1017,8 +1143,9 @@ class FineExtractionService
             Log::error('FINE extraction truncated by the model output limit', [
                 'completion_tokens' => $response['completion_tokens'] ?? null,
                 'raw_chars' => strlen($raw),
+                'provider' => $provider->name(),
             ] + $context);
-            throw new RuntimeException('A resposta do serviço de IA foi cortada antes do fim (a FINE tem mais cenários do que o limite de resposta permite). Avisa a equipa técnica — limite FINE_MAX_TOKENS.');
+            throw new RuntimeException(self::TRUNCATED_MESSAGE);
         }
 
         return ['fields' => $this->decodeStrictJson($raw), 'raw' => $raw, 'response' => $response];
@@ -1041,6 +1168,7 @@ class FineExtractionService
 
         Log::info('FINE extraction completed', $context + $tokens + [
             'pages_read' => $coverage['pages_read'], 'pages_total' => $coverage['pages_total'],
+            'provider' => $this->providerUsed(),
         ]);
 
         $normalized['raw_response'] = $raw;
@@ -1712,6 +1840,12 @@ Campos de CADA cenário (usa exatamente estas chaves):
 - indexante: identificação do indexante (ex.: "Euribor a 6 meses")
 - tan: TAN do período INICIAL em percentagem (Secção 4) — a CONTRATADA
 - prestacao: montante da prestação do período INICIAL (Secção 6), valor numérico
+  — a prestação de capital e juros COM o Imposto do Selo sobre os juros, mas SEM
+  seguros nem comissões. Quando a FINE mostra duas colunas («Prestação» /
+  «Prestação inicial» e «Prestação total» / «com Imposto do Selo»),
+  usa a segunda (a com imposto); se só mostra a prestação sem imposto e o imposto à
+  parte, não somes tu — usa a que o documento apresenta. Os seguros e as
+  comissões têm campos próprios
 - seguro_multirriscos: prémio do seguro multirriscos exigido (Secção 8), TAL
   COMO está no documento, sempre com a chave "basis" — ver "Seguro multirriscos"
 - despesas_escritura: despesas da escritura/registo suportadas pelo cliente (o

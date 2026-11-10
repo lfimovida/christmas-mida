@@ -307,14 +307,15 @@ class MidaPlatformMapTest extends TestCase
         $this->assertFalse($has($mapFor('Consultant', null)));
         $this->assertFalse($has($mapFor('CEO', null)));
         $this->assertStringNotContainsString('O Meu Contrato', $mapFor('CEO', null));
-        // O formando abre a página (ConsultantContractAccess::allows), mas a sua
-        // página inicial não tem o cartão (showMyContract=false): sem a linha.
+        // LF-1592 — o formando abre a página (ConsultantContractAccess::allows) e
+        // a página inicial dele desenha o cartão (TraineeResponsibilities.jsx):
+        // a linha tem de estar no mapa.
         \Spatie\Permission\Models\Role::findOrCreate('Trainee', 'web');
         $trainee = \App\Models\User::factory()->create();
         $trainee->assignRole('Trainee');
         $this->assertTrue(\App\Support\ConsultantContractAccess::allows($trainee));
-        $this->assertFalse($has(MidaSystemPrompt::platformMap($trainee)));
-        $this->assertStringNotContainsString('O Meu Contrato', MidaSystemPrompt::platformMap($trainee));
+        $this->assertTrue($has(MidaSystemPrompt::platformMap($trainee)));
+        $this->assertStringContainsString('O Meu Contrato', MidaSystemPrompt::platformMap($trainee));
 
         $this->assertContains('/academia/contrato', $this->getRoutes());
     }
