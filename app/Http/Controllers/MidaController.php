@@ -248,19 +248,21 @@ class MidaController extends Controller
         'page' => 'sometimes|nullable|array',
         // LF-100712 — what the repeat guard reads (MidaChatService::targetStillOpen):
         // the prefillable form open on screen, the month/year of the URL, and a
-        // values-free flag for any other filter. MidaPageContext still types
-        // and ranges them; these rules only keep the shapes sane.
+        // values-free flag for any other filter. Listed WITHOUT type rules: a
+        // malformed key must never cost the user their message (422). client()
+        // and MidaPageContext type and range them, and drop what is invalid
+        // (the guard then fails open).
         // With nested rules, validated() keeps only the listed keys: path and
         // record are listed without constraints so they still pass untouched.
         'page.path' => 'sometimes|nullable',
         'page.record' => 'sometimes|nullable',
         'page.record.type' => 'sometimes|nullable',
         'page.record.id' => 'sometimes|nullable',
-        'page.open_form' => 'sometimes|nullable|string|max:40',
-        'page.query' => 'sometimes|nullable|array',
-        'page.query.month' => 'sometimes|nullable|integer',
-        'page.query.year' => 'sometimes|nullable|integer',
-        'page.other_query' => 'sometimes|boolean',
+        'page.open_form' => 'sometimes|nullable',
+        'page.query' => 'sometimes|nullable',
+        'page.query.month' => 'sometimes|nullable',
+        'page.query.year' => 'sometimes|nullable',
+        'page.other_query' => 'sometimes|nullable',
     ];
 
     private static function client(array $validated): array

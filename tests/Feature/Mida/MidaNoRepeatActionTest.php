@@ -604,6 +604,39 @@ class MidaNoRepeatActionTest extends TestCase
         $this->assertNull($this->postMessage($ceo, $conversation, 'e quanto foi?', ['path' => '/comissoes', 'query' => ['month' => 10, 'year' => 2026]])['navigation'], 'o mesmo mês no ecrã');
     }
 
+    public function test_through_http_malformed_page_keys_never_cost_the_message(): void
+    {
+        $ceo = $this->staff('CEO', 'norepeat-http-bad@synthetic.test');
+        $provider = (new MidaFakeProvider)
+            ->willCallTool('open_page', ['form' => 'lead_create', 'prefill' => self::PREFILL]);
+        $conversation = $this->httpReady($ceo, $provider);
+        $this->assertNotNull($this->postMessage($ceo, $conversation, self::OPEN_FORM, self::FORM_CLOSED)['navigation']);
+
+        foreach ([
+            ['path' => '/leads', 'other_query' => 'true', 'query' => ['month' => 10.5, 'year' => 'x'], 'open_form' => 123],
+            ['path' => '/leads', 'other_query' => null, 'query' => 'month=10', 'open_form' => str_repeat('a', 41)],
+        ] as $i => $page) {
+            $provider->willCallTool('open_page', ['form' => 'lead_create', 'prefill' => self::PREFILL], 'call_bad'.$i);
+            $answer = $this->postMessage($ceo, $conversation, self::COUNT_QUESTION, $page);
+            // Respondida (200), e sem formulário aberto válido a guarda falha aberta.
+            $this->assertNotNull($answer['navigation'], json_encode($page));
+        }
+    }
+
+    public function test_through_http_the_open_record_reaches_the_page_context(): void
+    {
+        $ceo = $this->staff('CEO', 'norepeat-http-record@synthetic.test');
+        [$process] = $this->creditProcess($ceo, 'LFS.10.976');
+        $provider = (new MidaFakeProvider)->willAnswer('Está na etapa inicial.');
+        $conversation = $this->httpReady($ceo, $provider);
+
+        // A forma que o pageContext.js manda.
+        $this->postMessage($ceo, $conversation, 'Em que etapa está?', ['path' => '/processos/detalhe/LFS.10.976', 'record' => ['type' => 'process', 'id' => $process->id]]);
+
+        $system = implode("\n", array_map(fn ($m) => (string) $m['content'], $provider->messagesWithRole('system')));
+        $this->assertStringContainsString('o processo de crédito «LFS.10.976» (id '.$process->id.')', $system);
+    }
+
     public function test_through_the_stream_route_the_page_keys_reach_the_guard(): void
     {
         $ceo = $this->staff('CEO', 'norepeat-sse@synthetic.test');
