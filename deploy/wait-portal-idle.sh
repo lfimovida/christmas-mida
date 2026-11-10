@@ -5,7 +5,8 @@
 # probe uses --probe below, so both checks agree on what «healthy» means.
 #
 # Usage: wait-portal-idle.sh <healthz url> [max seconds = 600] [interval = 20]
-#        wait-portal-idle.sh --probe <healthz url> [tries = 12] [interval = 10] [--require-launcher]
+#        wait-portal-idle.sh --probe <healthz url> [tries = 12] [interval = 10]
+#                            [--require-launcher] [--expect-version <tag>]   (options in any order)
 #
 # GET /healthz answers {"ok":true,"sessions":N[,"launcher":"up"|"down"]}
 # (tools/portal-robot/lib/stream/server.mjs). An answer counts only with ok:true
@@ -25,11 +26,13 @@
 #
 # Probe (--probe): exits 0 as soon as the robot is healthy (a valid answer and,
 # when it reports one, launcher "up"; with --require-launcher the answer MUST
-# report launcher "up", as the DEV stack runs the remote launcher); exits 1
-# after <tries> without that.
+# report launcher "up", as the DEV stack runs the remote launcher; with
+# --expect-version the answer MUST report that version, so the old robot still
+# answering during a restart is not taken for the new one); exits 1 after
+# <tries> without that.
 set -uo pipefail
 
-# Prints "<sessions> <launcher>" for a valid answer (launcher "-" when absent), else nothing.
+# Prints "<sessions> <launcher> <version>" for a valid answer ("-" for an absent launcher or version), else nothing.
 read_health() {
     local body
     body=$(curl -s --max-time 10 "$1" 2>/dev/null || true)
@@ -39,7 +42,9 @@ try:
     n = d.get("sessions") if isinstance(d, dict) and d.get("ok") is True else None
     if isinstance(n, int) and not isinstance(n, bool) and n >= 0:
         l = d.get("launcher")
-        print(n, l if l in ("up", "down") else "-")
+        v = d.get("version")
+        v = v if isinstance(v, str) and v and all(c.isalnum() or c in "_.-" for c in v) else "-"
+        print(n, l if l in ("up", "down") else "-", v)
 except Exception:
     pass' 2>/dev/null
 }
@@ -48,12 +53,22 @@ if [[ "${1:-}" == "--probe" ]]; then
     URL="${2:?healthz url}"
     TRIES="${3:-12}"
     EVERY="${4:-10}"
-    REQUIRE="${5:-}"
+    REQUIRE_LAUNCHER=""
+    EXPECT_VERSION=""
+    shift $(( $# < 4 ? $# : 4 ))
+    while (( $# )); do
+        case "$1" in
+            --require-launcher) REQUIRE_LAUNCHER=1 ;;
+            --expect-version) EXPECT_VERSION="${2:?--expect-version needs a value}"; shift ;;
+            *) echo "unknown probe option: $1" >&2; exit 64 ;;
+        esac
+        shift
+    done
     for ((i = 1; i <= TRIES; i++)); do
         H=$(read_health "$URL")
-        L="${H#* }"
-        if [[ -n "$H" && "$L" != "down" && ( "$REQUIRE" != "--require-launcher" || "$L" == "up" ) ]]; then
-            echo "##[section]$URL -> healthy (sessions ${H% *}, launcher ${H#* })"
+        read -r N L V <<<"${H:-- - -}"
+        if [[ -n "$H" && "$L" != "down" && ( -z "$REQUIRE_LAUNCHER" || "$L" == "up" ) && ( -z "$EXPECT_VERSION" || "$V" == "$EXPECT_VERSION" ) ]]; then
+            echo "##[section]$URL -> healthy (sessions $N, launcher $L, version $V)"
             exit 0
         fi
         echo "[$i] portal robot $URL -> ${H:-no valid answer}"
@@ -72,7 +87,7 @@ MISSES=0
 
 while :; do
     H=$(read_health "$URL")
-    N="${H% *}"
+    N="${H%% *}"
     if [[ -z "$H" ]]; then
         MISSES=$((MISSES + 1))
         if (( MISSES >= MISSES_NEEDED )); then
