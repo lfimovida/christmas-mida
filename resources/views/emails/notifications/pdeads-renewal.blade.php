@@ -71,7 +71,7 @@
 
     <tr>
         <td align="center" style="padding: 16px 32px 0;">
-            <p style="margin: 0; color: #888888; font-size: 12px; line-height: 1.5;">Cada pessoa é avisada uma vez por data de validade. Quando a pessoa renovar o curso, grave a nova data na ficha dela (na plataforma, Equipa → ficha → Curso PDEADS); a partir daí os avisos voltam a contar.</p>
+            <p style="margin: 0; color: #888888; font-size: 12px; line-height: 1.5;">Cada pessoa é avisada uma vez por data de validade. Quando a pessoa renovar o curso, grave a nova data na ficha dela: na lista de renovação, «Abrir ficha» leva ao campo Curso PDEADS. A partir daí os avisos voltam a contar.</p>
         </td>
     </tr>
 @endsection
