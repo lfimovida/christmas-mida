@@ -1,5 +1,6 @@
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Head, Link } from "@inertiajs/react";
+import { useState } from "react";
 
 // LF-1654 — as datas chegam em ISO (Y-m-d); mostradas como dd/mm/aaaa.
 export const formatIsoDate = (iso) => {
@@ -74,9 +75,18 @@ function RenewalTable({ title, description, rows, emptyText, showExpiry = true, 
 
 export default function PdeadsEligible({ auth, consultants, renewals }) {
     const items = consultants.data ?? [];
-    const expired = renewals?.expired ?? [];
-    const expiring = renewals?.expiring ?? [];
-    const undated = renewals?.undated ?? [];
+    const [renewalStatus, setRenewalStatus] = useState("all");
+    const [renewalSearch, setRenewalSearch] = useState("");
+    const normalizeSearch = (value) =>
+        String(value ?? "")
+            .normalize("NFD")
+            .replace(/[\u0300-\u036f]/g, "")
+            .toLocaleLowerCase("pt-PT");
+    const search = normalizeSearch(renewalSearch.trim());
+    const matchesSearch = (row) => normalizeSearch(row.name).includes(search);
+    const expired = (renewals?.expired ?? []).filter(matchesSearch);
+    const expiring = (renewals?.expiring ?? []).filter(matchesSearch);
+    const undated = (renewals?.undated ?? []).filter(matchesSearch);
     const validityMonths = renewals?.validity_months ?? 12;
     const warningDays = renewals?.warning_days ?? 60;
 
@@ -182,29 +192,74 @@ export default function PdeadsEligible({ auth, consultants, renewals }) {
                                 O curso é válido durante {validityMonths} meses a contar da data do curso. Contam as pessoas ativas marcadas com «já fez o curso» na ficha. A Diretora Financeira é avisada quando alguém entra nos últimos {warningDays} dias e quando o curso expira. A nova data do curso é registada na ficha da pessoa, pela Diretora Financeira ou por quem gere a equipa; «Abrir ficha» leva lá.
                             </p>
                         </div>
+                        <div className="mb-6 flex flex-col gap-4 sm:flex-row">
+                            <div>
+                                <label
+                                    htmlFor="renewal-status"
+                                    className="mb-1 block text-sm font-medium text-neutral-900"
+                                >
+                                    Estado do curso
+                                </label>
+                                <select
+                                    id="renewal-status"
+                                    value={renewalStatus}
+                                    onChange={(event) => setRenewalStatus(event.target.value)}
+                                    className="rounded-md border-neutral-300"
+                                >
+                                    <option value="all">Todos</option>
+                                    <option value="expired">Curso expirado</option>
+                                    <option value="expiring">
+                                        Expira nos próximos {warningDays} dias
+                                    </option>
+                                    <option value="undated">Feito sem data</option>
+                                </select>
+                            </div>
 
-                        <RenewalTable
-                            title="Curso expirado"
-                            description="Já passaram os meses de validade: precisam de voltar a fazer o curso."
-                            rows={expired}
-                            emptyText="Ninguém com o curso expirado."
-                            badgeClass="bg-red-100 text-red-800"
-                        />
-                        <RenewalTable
-                            title={`Expira nos próximos ${warningDays} dias`}
-                            description="Ainda válido, mas a renovação está próxima."
-                            rows={expiring}
-                            emptyText="Ninguém a expirar nesta janela."
-                            badgeClass="bg-amber-100 text-amber-800"
-                        />
-                        <RenewalTable
-                            title="Feito sem data"
-                            description="Marcados com «já fez o curso» mas sem data do curso: a validade é desconhecida. A data é registada na ficha da pessoa («Abrir ficha»)."
-                            rows={undated}
-                            emptyText="Todas as pessoas com o curso feito têm data registada."
-                            showExpiry={false}
-                            badgeClass="bg-neutral-100 text-neutral-800"
-                        />
+                            <div className="sm:flex-1">
+                                <label
+                                    htmlFor="renewal-search"
+                                    className="mb-1 block text-sm font-medium text-neutral-900"
+                                >
+                                    Pesquisar por nome
+                                </label>
+                                <input
+                                    id="renewal-search"
+                                    type="search"
+                                    value={renewalSearch}
+                                    onChange={(event) => setRenewalSearch(event.target.value)}
+                                    placeholder="Nome da pessoa"
+                                    className="w-full rounded-md border-neutral-300"
+                                />
+                            </div>
+                        </div>
+                        {(renewalStatus === "all" || renewalStatus === "expired") && (
+                            <RenewalTable
+                                title="Curso expirado"
+                                description="Já passaram os meses de validade: precisam de voltar a fazer o curso."
+                                rows={expired}
+                                emptyText={search ? "Nenhuma pessoa corresponde à pesquisa." : "Ninguém com o curso expirado."}
+                                badgeClass="bg-red-100 text-red-800"
+                            />
+                        )}
+                        {(renewalStatus === "all" || renewalStatus === "expiring") && (
+                            <RenewalTable
+                                title={`Expira nos próximos ${warningDays} dias`}
+                                description="Ainda válido, mas a renovação está próxima."
+                                rows={expiring}
+                                emptyText={search ? "Nenhuma pessoa corresponde à pesquisa." : "Ninguém a expirar nesta janela."}
+                                badgeClass="bg-amber-100 text-amber-800"
+                            />
+                        )}
+                        {(renewalStatus === "all" || renewalStatus === "undated") && (
+                            <RenewalTable
+                                title="Feito sem data"
+                                description="Marcados com «já fez o curso» mas sem data do curso: a validade é desconhecida. A data é registada na ficha da pessoa («Abrir ficha»)."
+                                rows={undated}
+                                emptyText={search ? "Nenhuma pessoa corresponde à pesquisa." : "Todas as pessoas com o curso feito têm data registada."}
+                                showExpiry={false}
+                                badgeClass="bg-neutral-100 text-neutral-800"
+                            />
+                        )}
                     </div>
                 </div>
             </AuthenticatedLayout>
