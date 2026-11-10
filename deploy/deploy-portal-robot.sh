@@ -90,7 +90,11 @@ coolify() {
 # compose reads (it is its own stack: they do NOT come from the app). Coolify creates
 # the variables a saved compose reads, EMPTY: so the values must be non-empty
 # (never printed). IMAGE_TAG must exist (any value): the PATCH below only updates it.
-# Prints "<key>=set|empty" per variable.
+# Prints "<key>=set|empty|hidden" per variable. "hidden": Coolify leaves `value` out of the
+# listing for a token without the read:sensitive ability (the prod pipeline token, run
+# 12604): the check then falls back to "the variable exists" and the probe after the
+# restart is the guard (an empty or short PORTAL_STREAM_SECRET stops the launcher, so
+# --require-launcher fails the step).
 STATE=$(coolify -H 'Accept: application/json' "$COOLIFY_BASE/services/$ROBOT_SVC/envs" | python3 -c 'import json,sys
 try:
     d = json.load(sys.stdin)
@@ -98,10 +102,18 @@ except Exception:
     d = []
 for e in d if isinstance(d, list) else []:
     if isinstance(e, dict) and e.get("key"):
-        print(str(e["key"]) + "=" + ("set" if str(e.get("value") or "").strip() else "empty"))')
+        if "value" not in e:
+            print(str(e["key"]) + "=hidden")
+        else:
+            print(str(e["key"]) + "=" + ("set" if str(e.get("value") or "").strip() else "empty"))')
+HIDDEN=""
 for k in PORTAL_ROBOT_STREAM_SECRET APP_URL PORTAL_STREAM_MAX_SESSIONS; do
+    if grep -qx "$k=hidden" <<<"$STATE"; then HIDDEN="$HIDDEN $k"; continue; fi
     grep -qx "$k=set" <<<"$STATE" || { echo "##[error]portal robot: the robot's Coolify Service has no value for $k: robot not deployed (nothing changed)"; exit 1; }
 done
+if [[ -n "$HIDDEN" ]]; then
+    echo "##[warning]portal robot: the Coolify token cannot read variable values (no read:sensitive ability):$HIDDEN exist but their values were not checked; the health probe after the restart catches an empty one"
+fi
 grep -q '^IMAGE_TAG=' <<<"$STATE" || { echo "##[error]portal robot: the robot's Coolify Service has no IMAGE_TAG variable: robot not deployed (nothing changed)"; exit 1; }
 
 coolify -H 'Content-Type: application/json' -X PATCH --data @"$BODY" "$COOLIFY_BASE/services/$ROBOT_SVC" >/dev/null
