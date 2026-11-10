@@ -150,4 +150,11 @@ return [
     */
     'seed_user_password' => EnvDefault::get('SEED_USER_PASSWORD'),
 
+    /*
+    | Endereço das avaliações Google da L&F, pedido nos emails ao cliente
+    | (financiamento escriturado, apólice criada). LF-100657 (auditoria #59):
+    | é o único URL de fora do nosso host que o /copiar-link aceita.
+    */
+    'google_review_url' => 'https://g.page/r/CQLkQnd1G_lBEBI/review',
+
 ];

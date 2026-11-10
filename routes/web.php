@@ -86,7 +86,8 @@ Route::get('/favoritos', [RealEstateController::class, 'favorites'])->name('favo
 // Email copy-link helper — auto-copies a URL to clipboard when opened in browser
 Route::get('/copiar-link', function (\Illuminate\Http\Request $request) {
     $url = $request->query('url', '');
-    if (!filter_var($url, FILTER_VALIDATE_URL) || !in_array(parse_url($url, PHP_URL_SCHEME), ['http', 'https'])) {
+    // LF-100657 (auditoria #59): só para os nossos hosts ou um URL exato da lista.
+    if (! \App\Support\CopyLinkDestination::isAllowed($url, $request)) {
         abort(400);
     }
     return view('copy-link', ['url' => $url]);
