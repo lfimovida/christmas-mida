@@ -38,14 +38,11 @@ test.describe("Mida — responde a uma pergunta", { tag: "@predeploy" }, () => {
         await panel.getByRole("button", { name: "Enviar" }).click();
 
         const response = await reply;
-        // 429 = o deployment partilhado de dev/staging (30k TPM) está cheio: infra,
-        // não Mida. O predeploy.sh repete os falhados uma vez ao fim de ~90 s.
-        expect(
-            response.status(),
-            response.status() === 429
-                ? "Azure 429 (quota partilhada) — infra"
-                : "o pedido à Mida falhou",
-        ).toBe(200);
+        // O pedido em si tem de ser aceite. No endpoint de streaming um erro do
+    // fornecedor (ex.: 429 do deployment partilhado de dev/staging, 30k TPM) chega
+    // como HTTP 200 + `event: error`: é a verificação dos números, abaixo, que o
+    // apanha. O predeploy.sh repete os ficheiros falhados uma vez ao fim de ~90 s.
+    expect(response.status(), 'o pedido à Mida falhou').toBe(200);
 
         // A pergunta fica no painel e, a seguir, uma resposta da Mida com texto.
         await expect(panel.getByText(question)).toBeVisible();
