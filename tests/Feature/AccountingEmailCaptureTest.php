@@ -818,6 +818,25 @@ class AccountingEmailCaptureTest extends TestCase
         $this->assertSame(AccountingDocument::EMAIL_REJECTED, $second->fresh()->email_status);
     }
 
+    public function test_a_double_click_on_exclude_or_include_is_not_reported_as_an_error(): void
+    {
+        // Revisão adversarial r2: o MariaDB devolve 0 linhas num UPDATE que não
+        // muda nada; o segundo clique no mesmo segundo dizia «já não está no pacote».
+        $df = $this->financialDirector();
+        $this->connectMailbox($df);
+        $this->imap->deliver($df->email, $this->invoiceEmail(AccountingPackTest::pdf('Duplo')));
+        $this->poll();
+        $this->readQueued();
+        $doc = AccountingDocument::sole();
+
+        $this->actingAs($df)->post(route('accounting.exclude', $doc->id))->assertSessionHas('success');
+        $this->actingAs($df)->post(route('accounting.exclude', $doc->id))->assertSessionHas('success')->assertSessionMissing('error');
+        $this->assertNotNull($doc->fresh()->excluded_at);
+        $this->actingAs($df)->post(route('accounting.include', $doc->id))->assertSessionHas('success');
+        $this->actingAs($df)->post(route('accounting.include', $doc->id))->assertSessionHas('success')->assertSessionMissing('error');
+        $this->assertNull($doc->fresh()->excluded_at);
+    }
+
     public function test_her_uploads_are_read_before_email_captures(): void
     {
         \Illuminate\Support\Facades\Queue::fake();

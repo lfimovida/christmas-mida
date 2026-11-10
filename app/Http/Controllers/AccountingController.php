@@ -223,7 +223,7 @@ class AccountingController extends Controller
         $done = AccountingDocument::whereKey($document->id)->visible()
             ->update(['excluded_at' => now(), 'excluded_by' => $request->user()->id, 'updated_at' => now()]);
 
-        return $done === 1
+        return $done === 1 || $this->stillVisible($document)
             ? back()->with('success', 'Documento excluído do pacote.')
             : back()->with('error', 'Este documento já não está no pacote.');
     }
@@ -234,7 +234,7 @@ class AccountingController extends Controller
         $done = AccountingDocument::whereKey($document->id)->visible()
             ->update(['excluded_at' => null, 'excluded_by' => null, 'updated_at' => now()]);
 
-        return $done === 1
+        return $done === 1 || $this->stillVisible($document)
             ? back()->with('success', 'Documento incluído no pacote.')
             : back()->with('error', 'Este documento já não está no pacote.');
     }
@@ -378,6 +378,15 @@ class AccountingController extends Controller
                 .' e não foi guardado. Se esperava uma fatura por email, peça-a outra vez ou carregue-a aqui.',
             'document_ids' => [],
         ]];
+    }
+
+    /**
+     * 0 linhas não quer dizer «rejeitado»: o MariaDB conta só as linhas que
+     * MUDARAM, e um duplo clique em «Excluir» no mesmo segundo não muda nada.
+     */
+    private function stillVisible(AccountingDocument $document): bool
+    {
+        return AccountingDocument::whereKey($document->id)->visible()->exists();
     }
 
     private function assertPeriod(int $year, int $month): void
