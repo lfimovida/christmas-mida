@@ -16,8 +16,15 @@ use PhpOffice\PhpSpreadsheet\IOFactory;
  * DIFFERENT concepts — do not conflate them:
  *
  *  - Comissoes em atraso 2026.xlsx    -> DÍVIDA de cancelados
- *      Per-agent commissions in arrears ("o agente deve ao LF"). Imported into
+ *      Per-agent commissions in arrears. Imported into
  *      `cancellation_debt_balances` with entry_type='imported'.
+ *      DESATUALIZADO (LF-1651): este comando grava o valor como DÍVIDA
+ *      (positivo, «o agente deve ao LF»), mas um valor positivo neste Excel é
+ *      comissão que a empresa ainda deve ao consultor. A 11/06 as entradas
+ *      importadas foram corrigidas para CRÉDITO (valor negativo, «a empresa
+ *      deve ao consultor»); só a dívida real de cancelados (o 2.º bloco do
+ *      Excel) ficou positiva. A página «Comissões a guardar» lê o crédito
+ *      assim. Não voltar a correr sem rever o sinal.
  *
  *  - Saldos dos Canselados 2026.xlsx  -> FUNDO DE RETENÇÃO histórico
  *      Per-agent accumulated retention fund (5% withheld every month, capped at

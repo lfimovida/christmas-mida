@@ -107,6 +107,8 @@ class CapabilitiesSeeder extends Seeder
         'comissoes.rever_publicar' => self::FINANCE,
         'comissoes.pagar' => self::FINANCE,
         'comissoes.em_atraso' => self::FINANCE,
+        // LF-1651 — CommissionSavingsController::ROLES
+        'comissoes.a_guardar' => self::FINANCE,
         'comissoes.diagnostico' => self::FINANCE,
         // ComissoesController::FINANCIAL_ROLES
         'comissoes.ver_financeiro' => self::FINANCE,

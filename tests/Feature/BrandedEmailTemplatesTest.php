@@ -159,6 +159,10 @@ class BrandedEmailTemplatesTest extends TestCase
             'pdeads-eligible' => ['emails.notifications.pdeads-eligible', [
                 'data' => ['consultant_name' => 'Ana', 'active_policies_count' => 5, 'eligible_since' => '01/01/2026'],
             ]],
+            // LF-1654
+            'pdeads-renewal' => ['emails.notifications.pdeads-renewal', [
+                'data' => ['expired' => [['name' => 'Ana', 'role' => 'Consultor', 'course_on' => '01/09/2025', 'expires_on' => '01/09/2026']], 'entering' => [], 'validity_months' => 12, 'warning_days' => 60, 'url' => 'https://x'],
+            ]],
             'gc-process-assigned' => ['emails.notifications.gc-process-assigned', [
                 'data' => ['proposal_number' => 'LFS.01.001', 'client_name' => 'Ana', 'gc_name' => 'Rui', 'assigned_by_name' => 'CM', 'detail_url' => 'https://x'],
             ]],
