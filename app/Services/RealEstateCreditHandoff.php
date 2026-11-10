@@ -226,6 +226,7 @@ class RealEstateCreditHandoff
             ->where(fn ($q) => $q->whereNotNull('user_id')
                 ->orWhereNull('description')
                 ->orWhere('description', 'not like', addcslashes(\App\Services\PortalRobot\PortalRobotHistory::PREFIX, '\\%_') . '%'))
+            ->where(fn ($q) => \App\Services\WhatsAppConsentHistory::excludePrefixes($q, [\App\Services\WhatsAppConsentHistory::PREFIX]))
             ->latest('id')->first();
 
         return [

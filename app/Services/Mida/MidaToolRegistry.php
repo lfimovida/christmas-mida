@@ -1687,10 +1687,10 @@ class MidaToolRegistry
      * company has published (GeneralSetting::isCommissionMonthPublished), exactly
      * like /comissoes.
      *
-     * The headline figures follow the UI, not the raw columns: gross is the
-     * ACTIVE-ONLY gross (Commission::getActiveOnlyGrossCommission) and net is
-     * net_amount plus adjustments — the same arithmetic the PDF and the
-     * cancellation-debt page do.
+     * The headline figures follow the UI: gross is the stored gross
+     * (Commission::displayedGross, LF-1599 — the one the net is computed
+     * from) and net is net_amount plus adjustments — the same numbers the
+     * page, the PDF and the cancellation-debt page show.
      */
     private function getCommissionSummary(array $args, User $user): array
     {
@@ -1730,7 +1730,7 @@ class MidaToolRegistry
             'status' => optional($commission->commissionStatus)->name,
             'status_slug' => optional($commission->commissionStatus)->slug,
             'total_api' => round((float) $commission->total_api, 2),
-            'gross_commission' => $commission->getActiveOnlyGrossCommission(),
+            'gross_commission' => $commission->displayedGross(),
             'adjustments' => round((float) $commission->adjustments->sum('amount'), 2),
             'net_amount' => round((float) $commission->net_amount + (float) $commission->adjustments->sum('amount'), 2),
             'retention_fund' => round((float) $commission->retention_fund, 2),
@@ -2698,11 +2698,14 @@ class MidaToolRegistry
 
     private function recordLeadContactAttempt(array $args, User $user): array
     {
-        // recordAttempt uses findScopedLead, so a pool lead the caller can see is
-        // enough — the same rule as the button on the Centro de Leads card.
-        $lead = $this->visibleLeadsQuery($user)->find((int) ($args['lead_id'] ?? 0));
-        if (! $lead) {
-            return $this->fail('Lead não encontrada ou sem acesso.');
+        // LF-100657 (auditoria #48): recordAttempt uses findOwnedLead, so the
+        // lead must be in the caller's structure — an unclaimed pool lead is
+        // claimed first (claim_lead). Same rule as the card, which only offers
+        // the attempt form on an assigned lead; without it Mida previewed the
+        // write and the confirm then got a 403.
+        $lead = Lead::find((int) ($args['lead_id'] ?? 0));
+        if (! $lead || ! $this->ownsLead($lead, $user)) {
+            return $this->fail('Lead não encontrada ou fora da sua estrutura. Uma lead do Centro de Leads tem de ser apanhada (claim_lead) antes de registar uma tentativa.');
         }
 
         if ($form = $this->collectFields('record_lead_contact_attempt', [
@@ -4470,7 +4473,7 @@ class MidaToolRegistry
                 'roles' => '*',
                 'def' => [
                     'name' => 'get_commission_summary',
-                    'description' => 'Resumo da comissão de um mês do próprio utilizador: total API, comissão bruta (só apólices ativas), acertos, líquido a receber, fundo de retenção, dívida de cancelados e estado (pendente de recibo / pendente de pagamento / pago). Omita year/month para obter o mês mais recente já publicado. Só CEO e Diretor Financeiro podem indicar user_id de outro colaborador; os restantes vêem apenas os seus meses publicados.',
+                    'description' => 'Resumo da comissão de um mês do próprio utilizador: total API, comissão bruta (a gravada no mês, já com a comissão e o rappel a devolver descontados: a mesma de onde sai o líquido), acertos, líquido a receber, fundo de retenção, dívida de cancelados e estado (pendente de recibo / pendente de pagamento / pago). Omita year/month para obter o mês mais recente já publicado. Só CEO e Diretor Financeiro podem indicar user_id de outro colaborador; os restantes vêem apenas os seus meses publicados.',
                     'parameters' => [
                         'type' => 'object',
                         'properties' => [
@@ -5045,6 +5048,7 @@ class MidaToolRegistry
                     'name' => 'record_lead_contact_attempt',
                     'description' => 'Regista uma TENTATIVA DE CONTACTO a uma lead com o respectivo resultado (atendeu, nao_atendeu, sem_interesse, agendado) e uma nota opcional. '
                         .'É diferente de add_lead_note: esta conta para o histórico de tentativas do Centro de Leads e pode fazer a lead ser resgatada. '
+                        .'Só em leads da estrutura de quem pede (dono ou consultor atribuído); uma lead do Centro de Leads por apanhar tem de ser apanhada primeiro (claim_lead). '
                         .'ESCRITA: dry_run=true primeiro, dry_run=false após confirmação.',
                     'parameters' => [
                         'type' => 'object',

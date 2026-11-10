@@ -24,6 +24,11 @@ use Tests\TestCase;
  * excluded out, like the stored net does. Excluding or restoring a row only
  * changes the stored totals at the next generation, so until then the
  * summary says so (`exclusions_pending`).
+ *
+ * LF-1599 — the gross shown is now the STORED gross (Commission::
+ * displayedGross), the one the net is computed from: between an exclusion
+ * and the next generation gross and net stay together (both still count the
+ * row) instead of the gross dropping alone below the net.
  */
 class CommissionDisplayedGrossExclusionTest extends TestCase
 {
@@ -131,8 +136,10 @@ class CommissionDisplayedGrossExclusionTest extends TestCase
 
         $summary = $this->summary($commission);
         $this->assertTrue($summary->json('exclusions_pending'));
-        $this->assertEqualsWithDelta(60.00, $summary->json('gross_commission'), 0.001);
+        // LF-1599: gross and net move together at the next generation.
+        $this->assertEqualsWithDelta(100.00, $summary->json('gross_commission'), 0.001, 'Excluding does not recalculate the stored gross.');
         $this->assertEqualsWithDelta(100.00, $summary->json('net_amount'), 0.001, 'Excluding does not recalculate the stored net.');
+        $this->assertSame(1, CommissionPolicy::where('commission_id', $commission->id)->whereNotNull('excluded_at')->count(), 'The PDF lines drop the excluded row (detail).');
 
         $this->assertFalse($this->summary($this->generate())->json('exclusions_pending'));
     }
@@ -148,7 +155,8 @@ class CommissionDisplayedGrossExclusionTest extends TestCase
 
         $summary = $this->summary($commission);
         $this->assertTrue($summary->json('exclusions_pending'));
-        $this->assertEqualsWithDelta(100.00, $summary->json('gross_commission'), 0.001);
+        // LF-1599: gross and net move together at the next generation.
+        $this->assertEqualsWithDelta(60.00, $summary->json('gross_commission'), 0.001, 'Restoring does not recalculate the stored gross.');
         $this->assertEqualsWithDelta(57.00, $summary->json('net_amount'), 0.001, 'Restoring does not recalculate the stored net.');
 
         $summary = $this->summary($this->generate());

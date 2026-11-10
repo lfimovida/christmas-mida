@@ -34,6 +34,15 @@ use App\Models\User;
  *
  * O âmbito do que cada um vê (a própria estrutura ou a rede inteira) continua
  * a ser da VisibilityScope; esta classe só decide se entra.
+ *
+ * LF-100694 (André 09/11, validação do cliente de 05/11, ponto 7) — o
+ * Formando e o Consultor sem equipa deixam de ver o organograma. Com o âmbito
+ * `propria_estrutura` a página só lhes mostrava o superior e eles próprios.
+ * Os papéis de TEAM_ONLY_ROLES leem só quando têm alguém ativo abaixo deles
+ * ou quando a definição de âmbito lhes dá a rede inteira (decisão da L&F em
+ * Definições Gerais, sem PR). Fica dentro de allows(), por isso o
+ * controlador, o cartão e o mapa da Mida seguem juntos. Um papel fora desta
+ * lista (DE, Coordenador…) continua a abrir pela união de papéis.
  */
 final class OrganogramaAccess
 {
@@ -53,15 +62,77 @@ final class OrganogramaAccess
         'JuniorDistrictDirector',
     ];
 
+    /**
+     * LF-100694 — leem só com equipa (alguém ativo abaixo) ou com a definição
+     * de âmbito em `rede_inteira`. Continuam em roles(): a entrada é por
+     * pessoa, não por papel (o manual filtra por papel e mantém o artigo).
+     */
+    public const TEAM_ONLY_ROLES = ['Consultant', 'Trainee'];
+
     /** @return list<string> STAFF_ROLES ∪ os papéis da definição de âmbito. */
     public static function roles(): array
     {
         return array_values(array_unique([...self::STAFF_ROLES, ...array_keys(VisibilityScope::ROLES)]));
     }
 
-    /** União de papéis (hasAnyRole), como StaffManagementAccess. */
+    /**
+     * As duas partes: o papel (roleAllows, que a capacidade organograma.ver
+     * substitui no LF-100668) e a condição por pessoa (LF-100694).
+     */
     public static function allows(?User $user): bool
     {
+        return self::roleAllows($user) && self::passesTeamCondition($user);
+    }
+
+    /** A parte por papel: união de papéis (hasAnyRole), como StaffManagementAccess. */
+    public static function roleAllows(?User $user): bool
+    {
         return $user !== null && $user->hasAnyRole(self::roles());
+    }
+
+    /**
+     * LF-100694 — a parte por pessoa, como o âmbito por registo (fica
+     * verificação de código, não capacidade). Verdadeira para quem tem um papel
+     * que lê sem condição; para os de TEAM_ONLY_ROLES, só com a definição em
+     * `rede_inteira` ou com alguém ativo abaixo.
+     */
+    public static function passesTeamCondition(?User $user): bool
+    {
+        if ($user === null) {
+            return false;
+        }
+
+        $unconditional = array_values(array_diff(self::roles(), self::TEAM_ONLY_ROLES));
+        if ($user->hasAnyRole($unconditional)) {
+            return true;
+        }
+
+        return ! VisibilityScope::restrictsToOwnStructure($user, self::roles())
+            || self::hasActiveTeam($user);
+    }
+
+    /**
+     * Alguém ativo abaixo, como o organograma o desenha: um subordinado
+     * inativo não conta, mas a pessoa ativa por baixo dele sim (LF-100323).
+     * Uma consulta no caso comum (ninguém abaixo); a árvore só quando há.
+     */
+    private static function hasActiveTeam(User $user): bool
+    {
+        // Por gravar não tem ninguém abaixo na BD (e com id null a consulta
+        // seria `supervisor_id IS NULL`: toda a gente sem superior contaria).
+        if (! $user->exists) {
+            return false;
+        }
+
+        if (! User::query()->where('supervisor_id', $user->id)->exists()) {
+            return false;
+        }
+
+        $below = array_values(array_diff(SupervisionHistory::descendantIds($user->id), [$user->id]));
+
+        return $below !== [] && User::query()
+            ->whereIn('id', $below)
+            ->whereDoesntHave('roles', fn ($q) => $q->where('name', 'Inactive'))
+            ->exists();
     }
 }

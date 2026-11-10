@@ -100,6 +100,7 @@ final class RouteCapabilities
         'commissions.generate-post' => 'comissoes.gerar',
         'commissions.overdue' => 'comissoes.em_atraso',
         'commissions.dashboard' => 'comissoes.painel',
+        'commissions.savings*' => 'comissoes.a_guardar',
         'commissions.test' => 'comissoes.diagnostico',
         'commissions.team*' => 'comissoes.ver_equipa',
         'uri:api/commissions/*' => 'comissoes.pagar',
