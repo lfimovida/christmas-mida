@@ -5,6 +5,7 @@ namespace App\Services\Mida;
 use App\Models\MidaConversation;
 use App\Models\MidaMessage;
 use App\Models\User;
+use App\Services\Mida\Attachments\MidaAttachmentPrompt;
 use App\Services\Mida\Contracts\MidaConfiguredProvider;
 use App\Services\Mida\Contracts\MidaProvider;
 use App\Services\Mida\Contracts\MidaStreamingProvider;
@@ -52,6 +53,16 @@ class MidaChatService
      * looking at a screen, and others are listening), and a spoken style.
      */
     private bool $meetingTurn = false;
+
+    /**
+     * LF-1661 — the text extracted on the server from the files attached to
+     * this conversation (MidaAttachmentPrompt), marked as untrusted document
+     * content, or null. Never the raw file; never persisted in the history.
+     */
+    private ?string $attachmentsBlock = null;
+
+    /** LF-1661 — a server-owned line about the attachments (the CC question, D5 b), or null. */
+    private ?string $attachmentsNotice = null;
 
     /** Tools a meeting turn never offers. */
     private const MEETING_EXCLUDED_TOOLS = ['navigate_platform', 'remember', 'forget'];
@@ -289,6 +300,9 @@ class MidaChatService
         }
 
         $this->meetingTurn = ! empty($client['meeting']);
+        $this->attachmentsBlock = is_string($client['attachments_block'] ?? null) && $client['attachments_block'] !== '' ? $client['attachments_block'] : null;
+        $this->attachmentsNotice = is_string($client['attachments_notice'] ?? null) && $client['attachments_notice'] !== '' ? $client['attachments_notice'] : null;
+        unset($client['attachments_block'], $client['attachments_notice']);
 
         // Keep the authorising identity independent of a caller/provider that
         // mutates its User instance while a turn is in flight.
@@ -390,7 +404,8 @@ class MidaChatService
         $this->tools->forTurn($userText, $client);
         // Preview id => the action block the server renders into the answer.
         $writeActions = [];
-        $untrustedTool = false;
+        // LF-1661 — a document in the prompt may carry planted instructions.
+        $untrustedTool = $this->attachmentsBlock !== null;
 
         $maxIterations = (int) config('services.mida.max_tool_iterations', 6);
         $deadline = microtime(true) + (int) config('services.mida.timeout_seconds', 90);
@@ -517,7 +532,11 @@ class MidaChatService
                 foreach ($requiredVersions as $id => $_) {
                     $requiredVersions[$id] = $snapshots[$id] ?? 0;
                 }
-                if ($tc['name'] === 'remember' && ($requiredVersions !== [] || $toolEvidence !== [])) {
+                if ($tc['name'] === 'remember' && $this->attachmentsBlock !== null) {
+                    // LF-1661 — a client's document is not a source of preferences.
+                    $notice = 'Não guardo memórias numa conversa com documentos anexados. Para guardar uma preferência, use uma conversa sem anexos.';
+                    $runTool = static fn () => ['ok' => false, 'content' => json_encode(['error' => $notice], JSON_UNESCAPED_UNICODE), 'privacy_notice' => $notice];
+                } elseif ($tc['name'] === 'remember' && ($requiredVersions !== [] || $toolEvidence !== [])) {
                     // Preferences must not be learned from a prompt containing client/process data.
                     $notice = 'Não guardo memórias a partir de dados de processos. Para guardar uma preferência de trabalho, use uma conversa sem contexto de processos.';
                     $runTool = static fn () => ['ok' => false, 'content' => json_encode(['error' => $notice], JSON_UNESCAPED_UNICODE), 'privacy_notice' => $notice];
@@ -669,7 +688,7 @@ class MidaChatService
         }
         // Server-owned lines, ahead of whatever the model wrote: what a
         // confirmed write did, or which shown previews this message cancelled.
-        $serverNotice = implode("\n\n", array_filter([MidaWriteGate::executedNotice($this->tools->committedWrites()), $cancelled]));
+        $serverNotice = implode("\n\n", array_filter([MidaWriteGate::executedNotice($this->tools->committedWrites()), $cancelled, $this->attachmentsNotice]));
         $toolMetadata = ['source_role' => MidaProvenance::roleFingerprint($user), 'tool_evidence' => $toolEvidence,
             'tool_lead_ids' => app(MidaToolEvidence::class)->leadIds($toolEvidence)];
         // Later turns must not learn memories from an untrusted answer. Always
@@ -950,6 +969,14 @@ class MidaChatService
         $sent = self::withinBudget($history, (int) config('services.mida.history_max_tokens', 16000));
         $omitted = count($history) - count($sent);
         $history = $sent;
+        if ($this->attachmentsBlock !== null) {
+            // LF-1661 — right before the question, outside the history budget
+            // (MidaAttachmentPrompt already cut each file), and never persisted.
+            $question = array_pop($history);
+            $history[] = ['role' => 'system', 'content' => MidaAttachmentPrompt::RULE];
+            $history[] = ['role' => 'user', 'content' => $this->attachmentsBlock];
+            $history[] = $question;
+        }
 
         // Long-term memory is part of the prompt, not part of the history: it has
         // to survive the end of a conversation, which the history never does.

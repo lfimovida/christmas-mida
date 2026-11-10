@@ -16,16 +16,18 @@ class MidaExternalPdfExtractor
      * de páginas ou de tempo da FINE): o sync guarda o texto mas não o dá como
      * lido, para voltar a tentar na semana seguinte.
      *
+     * $maxPages (LF-1661, anexos do chat): só as primeiras N páginas (pdftotext -l).
+     *
      * @return array{text: string, page_count: int, complete: bool}
      */
-    public function extract(string $pdfPath): array
+    public function extract(string $pdfPath, ?int $maxPages = null): array
     {
         if (! is_file($pdfPath)) {
             throw new RuntimeException("Documento oficial não encontrado: {$pdfPath}");
         }
 
         $binary = trim((string) config('services.mida.external.pdftotext_bin', 'pdftotext')) ?: 'pdftotext';
-        $pages = $this->pages($binary, $pdfPath);
+        $pages = $this->pages($binary, $pdfPath, $maxPages);
         $complete = true;
 
         // LF-1519 — um PDF digitalizado (ex.: Circular Informativa n.º 02/IMPIC/2020,
@@ -37,7 +39,7 @@ class MidaExternalPdfExtractor
             // FineOcr chama isto UMA VEZ POR LOTE (FINE_OCR_BATCH_PAGES): as
             // páginas acumulam-se, senão só ficava o último lote (revisão #844).
             $this->ocr->searchableText($pdfPath, function (string $ocrPdf) use ($binary, &$ocrPages) {
-                $batch = $this->pages($binary, $ocrPdf);
+                $batch = $this->pages($binary, $ocrPdf, $maxPages);
                 $ocrPages = [...$ocrPages, ...$batch];
 
                 return implode("\f", $batch)."\f";
@@ -57,9 +59,10 @@ class MidaExternalPdfExtractor
     }
 
     /** @return list<string> páginas com texto */
-    private function pages(string $binary, string $pdfPath): array
+    private function pages(string $binary, string $pdfPath, ?int $maxPages = null): array
     {
-        $result = Process::timeout(180)->run([$binary, '-layout', '-enc', 'UTF-8', $pdfPath, '-']);
+        $limit = $maxPages !== null && $maxPages > 0 ? ['-l', (string) $maxPages] : [];
+        $result = Process::timeout(180)->run([$binary, '-layout', '-enc', 'UTF-8', ...$limit, $pdfPath, '-']);
         if (! $result->successful()) {
             throw new RuntimeException('pdftotext falhou no documento oficial: '.trim($result->errorOutput()));
         }

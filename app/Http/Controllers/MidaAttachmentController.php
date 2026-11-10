@@ -1,0 +1,172 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\MidaAttachment;
+use App\Models\MidaConversation;
+use App\Services\Mida\Attachments\MidaAttachmentCitizenCard;
+use App\Services\Mida\Attachments\MidaAttachmentStore;
+use App\Support\MidaAccess;
+use App\Support\MidaUploadLimit;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Log;
+use Symfony\Component\HttpFoundation\Response;
+
+/**
+ * LF-1661 — anexos do chat da Mida (fatia A, só servidor): carregar, descarregar
+ * (só o dono) e indicar o processo/titular de um Cartão de Cidadão (D5 b).
+ *
+ * Atrás de MIDA_CHAT_UPLOADS_ENABLED (desligada: 404) e da mesma visibilidade
+ * da Mida que o MidaController. Cada anexo só existe para o seu dono: o anexo
+ * de outra pessoa responde como um que não existe (404).
+ */
+class MidaAttachmentController extends Controller
+{
+    /**
+     * Em cada ação, e não no construtor: o router reutiliza a instância do
+     * controlador entre pedidos do mesmo processo (testes, Octane), e a flag ou
+     * a visibilidade podem ter mudado entretanto.
+     */
+    private function gate(Request $request): void
+    {
+        if (! self::enabled() || ! MidaAccess::chatForUser($request->user(), $request)) {
+            abort(404);
+        }
+    }
+
+    public static function enabled(): bool
+    {
+        return filter_var(config('services.mida.chat_uploads_enabled', false), FILTER_VALIDATE_BOOLEAN);
+    }
+
+    /** POST /web-api/mida/conversations/{id}/attachments (multipart: files[]). */
+    public function store(Request $request, int $id, MidaAttachmentStore $store): JsonResponse
+    {
+        $this->gate($request);
+        $conversation = $this->ownedConversation($id);
+
+        $request->validate([
+            'files' => 'required|array|min:1|max:'.MidaUploadLimit::PER_MESSAGE,
+            'files.*' => 'required|file',
+        ], [
+            'files.max' => 'Pode enviar até '.MidaUploadLimit::PER_MESSAGE.' ficheiros de cada vez.',
+        ]);
+        $files = array_values((array) $request->file('files'));
+
+        // Tudo ou nada: um ficheiro recusado recusa o pedido, antes de gastar o limite.
+        $errors = [];
+        foreach ($files as $index => $file) {
+            if (($reason = MidaAttachmentStore::refusal($file)) !== null) {
+                $errors["files.{$index}"] = [$reason];
+            }
+        }
+        if ($errors !== []) {
+            return response()->json(['message' => reset($errors)[0], 'errors' => $errors], 422);
+        }
+
+        $user = Auth::user();
+        if (! MidaUploadLimit::consume($user, count($files))) {
+            return response()->json(['message' => MidaUploadLimit::MESSAGE, 'limit_reached' => true], 429);
+        }
+
+        $stored = [];
+        try {
+            foreach ($files as $file) {
+                $stored[] = $store->store($file, $conversation, $user);
+            }
+        } catch (\Throwable $e) {
+            MidaUploadLimit::refund($user, count($files) - count($stored));
+            Log::warning('Mida: falha ao guardar um anexo', ['conversation_id' => (int) $conversation->id, 'error_class' => $e::class]);
+
+            return response()->json([
+                'message' => 'Não foi possível guardar o ficheiro. Tente novamente.',
+                'attachments' => array_map(fn ($a) => self::present($a), $stored),
+            ], 500);
+        }
+
+        return response()->json(['attachments' => array_map(fn ($a) => self::present($a), $stored)], 201);
+    }
+
+    /** GET /web-api/mida/attachments/{attachment}/ficheiro — só o dono, só PDF/JPEG/PNG, inline. */
+    public function show(Request $request, int $attachment): Response
+    {
+        $this->gate($request);
+        $row = $this->ownedAttachment($attachment);
+        $ext = MidaAttachmentStore::ALLOWED[$row->mime] ?? null;
+        $bytes = $ext === null ? null : MidaAttachmentStore::contents($row);
+        abort_if($bytes === null, 404);
+
+        $name = rawurlencode(pathinfo((string) $row->original_name, PATHINFO_FILENAME).'.'.$ext);
+
+        return response($bytes, 200, [
+            'Content-Type' => $row->mime,
+            'Content-Disposition' => "inline; filename=\"documento.{$ext}\"; filename*=UTF-8''{$name}",
+            'X-Content-Type-Options' => 'nosniff',
+            'Content-Security-Policy' => "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox",
+            'Cache-Control' => 'private, no-store',
+        ]);
+    }
+
+    /**
+     * POST /web-api/mida/attachments/{attachment}/titular — D5 b: o processo e
+     * o titular de um anexo que parece um Cartão de Cidadão. Com o
+     * consentimento desse titular assinado, o CC é lido e o texto guardado;
+     * sem ele, recusa com a frase da regra do OCR e nada fica guardado.
+     */
+    public function linkCitizenCard(Request $request, int $attachment, MidaAttachmentCitizenCard $cc, MidaAttachmentStore $store): JsonResponse
+    {
+        $this->gate($request);
+        $row = $this->ownedAttachment($attachment);
+        $validated = $request->validate([
+            'proposal_id' => 'required|integer|min:1',
+            'account_holder_id' => 'required|integer|min:1',
+        ]);
+        if (! $row->cc_suspected) {
+            return response()->json(['message' => 'Este ficheiro não parece um Cartão de Cidadão.'], 422);
+        }
+
+        [$refusal, $status] = $cc->refusal(Auth::user(), (int) $validated['proposal_id'], (int) $validated['account_holder_id']);
+        if ($refusal !== null) {
+            return response()->json(['message' => $refusal, 'read' => false], $status);
+        }
+
+        $row = $store->unlockCitizenCard($row, (int) $validated['proposal_id'], (int) $validated['account_holder_id']);
+
+        return response()->json(['attachment' => self::present($row), 'read' => true]);
+    }
+
+    /** O que o browser recebe: nunca o caminho, o hash nem o texto. */
+    public static function present(MidaAttachment $attachment): array
+    {
+        return [
+            'id' => (int) $attachment->id,
+            'name' => (string) $attachment->original_name,
+            'mime' => $attachment->mime,
+            'size' => (int) $attachment->size,
+            'pages' => $attachment->page_count,
+            'detected_type' => $attachment->detected_type,
+            'cc_suspected' => (bool) $attachment->cc_suspected,
+            'cc_locked' => $attachment->ccLocked(),
+        ];
+    }
+
+    private function ownedConversation(int $id): MidaConversation
+    {
+        $conversation = MidaConversation::findOrFail($id);
+        if ($conversation->user_id !== Auth::id()) {
+            abort(403, 'Esta conversa não lhe pertence.');
+        }
+
+        return $conversation;
+    }
+
+    private function ownedAttachment(int $id): MidaAttachment
+    {
+        $attachment = MidaAttachment::whereKey($id)->where('user_id', Auth::id())->first();
+        abort_if($attachment === null, 404);
+
+        return $attachment;
+    }
+}
