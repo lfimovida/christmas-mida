@@ -115,7 +115,12 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
 
         $middleware->group('api', [
-            \App\Http\Middleware\EnsureApiSession::class, // Ensure session is available for API routes
+            // LF-100657 (auditoria #14): o EnsureApiSession saiu. Lia o cookie de
+            // sessão ANTES do EncryptCookies e usava-o como id: o cookie de um
+            // browser (encriptado) nunca passava, só um id em claro copiado da
+            // tabela `sessions` — sem APP_KEY e sem CSRF. A sessão do grupo api
+            // vem só do Sanctum stateful (Referer/Origin do APP_URL), que
+            // desencripta o cookie e valida o CSRF.
             \Illuminate\Routing\Middleware\ThrottleRequests::class.':api', // Rate limiting
             \Laravel\Sanctum\Http\Middleware\EnsureFrontendRequestsAreStateful::class, // For session-based API auth (Sanctum)
             // LF-100648 — as rotas `auth:web` do grupo api também recusam uma
