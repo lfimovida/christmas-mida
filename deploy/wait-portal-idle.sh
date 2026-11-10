@@ -5,7 +5,7 @@
 # probe uses --probe below, so both checks agree on what «healthy» means.
 #
 # Usage: wait-portal-idle.sh <healthz url> [max seconds = 600] [interval = 20]
-#        wait-portal-idle.sh --probe <healthz url> [tries = 12] [interval = 10]
+#        wait-portal-idle.sh --probe <healthz url> [tries = 12] [interval = 10] [--require-launcher]
 #
 # GET /healthz answers {"ok":true,"sessions":N[,"launcher":"up"|"down"]}
 # (tools/portal-robot/lib/stream/server.mjs). An answer counts only with ok:true
@@ -24,7 +24,9 @@
 #   Always exits 0: it only delays the deploy, never stops it.
 #
 # Probe (--probe): exits 0 as soon as the robot is healthy (a valid answer and,
-# when it reports one, launcher "up"); exits 1 after <tries> without that.
+# when it reports one, launcher "up"; with --require-launcher the answer MUST
+# report launcher "up", as the DEV stack runs the remote launcher); exits 1
+# after <tries> without that.
 set -uo pipefail
 
 # Prints "<sessions> <launcher>" for a valid answer (launcher "-" when absent), else nothing.
@@ -46,9 +48,11 @@ if [[ "${1:-}" == "--probe" ]]; then
     URL="${2:?healthz url}"
     TRIES="${3:-12}"
     EVERY="${4:-10}"
+    REQUIRE="${5:-}"
     for ((i = 1; i <= TRIES; i++)); do
         H=$(read_health "$URL")
-        if [[ -n "$H" && "${H#* }" != "down" ]]; then
+        L="${H#* }"
+        if [[ -n "$H" && "$L" != "down" && ( "$REQUIRE" != "--require-launcher" || "$L" == "up" ) ]]; then
             echo "##[section]$URL -> healthy (sessions ${H% *}, launcher ${H#* })"
             exit 0
         fi

@@ -152,6 +152,9 @@ class WithRobot(unittest.TestCase):
         sock = "/var/run/docker.sock:/var/run/docker.sock"
         with_socket = sorted(n for n, svc in self.s.items() if sock in (svc.get("volumes") or []))
         self.assertEqual(with_socket, ["portal-launcher"])
+        # the launcher enforces the same session cap as the stream, on its own
+        self.assertEqual(self.s["portal-launcher"]["environment"]["PORTAL_STREAM_MAX_SESSIONS"],
+                         self.s["portal-stream"]["environment"]["PORTAL_STREAM_MAX_SESSIONS"])
 
 
 class Refusals(unittest.TestCase):
@@ -179,10 +182,24 @@ class Refusals(unittest.TestCase):
         self.assertIn("portal-sidecar", out.stderr)
 
     def test_a_public_stream_with_the_docker_socket_fails_the_deploy(self):
-        # LF-100699: never again the socket on the container with the public route
-        out = self._robot_compose(lambda r: r["services"]["portal-stream"].__setitem__("volumes", ["/var/run/docker.sock:/var/run/docker.sock"]))
-        self.assertNotEqual(out.returncode, 0)
-        self.assertIn("Docker socket", out.stderr)
+        # LF-100699: never again the socket on the container with the public route, in any form
+        forms = [
+            ("volumes", ["/var/run/docker.sock:/var/run/docker.sock"]),
+            ("volumes", ["/var/run/docker.sock:/var/run/docker.sock:ro"]),
+            ("volumes", ["/run/docker.sock:/var/run/docker.sock"]),
+            ("volumes", [{"type": "bind", "source": "/var/run/docker.sock", "target": "/var/run/docker.sock"}]),
+            ("environment", {"DOCKER_HOST": "tcp://portal-launcher:2375"}),
+        ]
+        for key, value in forms:
+            def mutate(r, key=key, value=value):
+                svc = r["services"]["portal-stream"]
+                if key == "environment":
+                    svc["environment"].update(value)
+                else:
+                    svc[key] = value
+            out = self._robot_compose(mutate)
+            self.assertNotEqual(out.returncode, 0, value)
+            self.assertIn("Docker", out.stderr, value)
 
 
 if __name__ == "__main__":

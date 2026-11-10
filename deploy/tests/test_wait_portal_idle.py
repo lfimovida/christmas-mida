@@ -143,6 +143,16 @@ class Probe(unittest.TestCase):
         self.assertEqual(out.returncode, 0)
         self.assertEqual(f.hits, 3)
 
+    def test_the_dev_deploy_requires_the_launcher_to_be_reported_up(self):
+        # review of PR 1: a stream that fell back to another launcher mode reports no launcher at all
+        for body, expected in (('{"ok":true,"sessions":0}', 1), ('{"ok":true,"sessions":0,"launcher":"down"}', 1),
+                               ('{"ok":true,"sessions":0,"launcher":"up"}', 0)):
+            f = FakeHealthz([body])
+            out = subprocess.run(["bash", SCRIPT, "--probe", f.url, "2", "0", "--require-launcher"],
+                                 capture_output=True, text=True, timeout=60)
+            f.close()
+            self.assertEqual(out.returncode, expected, body)
+
     def test_nothing_listening_is_not_healthy(self):
         self.assertEqual(probe("http://127.0.0.1:9/healthz").returncode, 1)
 

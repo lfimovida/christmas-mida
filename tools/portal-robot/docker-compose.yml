@@ -76,6 +76,8 @@ services:
       PORTAL_STREAM_NETWORK: lf-portal-sessions
       PORTAL_STREAM_EGRESS_URL: http://portal-egress:3128
       PORTAL_STREAM_MEMORY: 768m
+      # the cap the launcher enforces on its own; keep it equal to portal-stream's
+      PORTAL_STREAM_MAX_SESSIONS: "3"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
     networks:

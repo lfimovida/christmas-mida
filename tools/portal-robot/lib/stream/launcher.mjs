@@ -412,20 +412,43 @@ async function launcherCall(url, key, method, path, payload) {
  * names the session.
  */
 export class RemoteDockerLauncher {
-    constructor({ url, key, instance = defaultInstance(), cdpPort = 9222 }) {
+    constructor({ url, key, instance = defaultInstance(), cdpPort = 9222, retryMs = 1_000 }) {
         if (!url || !key) throw new Error('RemoteDockerLauncher needs the launcher url and key');
-        Object.assign(this, { url: String(url).replace(/\/+$/, ''), key, instance, cdpPort });
+        Object.assign(this, { url: String(url).replace(/\/+$/, ''), key, instance, cdpPort, retryMs });
+    }
+
+    /**
+     * Asks the launcher to remove a session container. The launcher is a separate
+     * service that can be restarting, so a failure is retried: a container left
+     * behind would hold its memory until its hard lifetime ends.
+     */
+    async remove(name, attempts = 3) {
+        for (let i = 1; i <= attempts; i++) {
+            const r = await launcherCall(this.url, this.key, 'DELETE', `/sessions/${name}`).catch(() => ({ status: 0 }));
+            if (r.status === 204) return true;
+            if (i < attempts) await new Promise((res) => setTimeout(res, this.retryMs * i));
+        }
+        return false;
     }
 
     async launch(sid) {
         const name = sessionContainerName(sid);
-        const created = await launcherCall(this.url, this.key, 'POST', '/sessions', { name, instance: this.instance });
-        if (created.status !== 201) throw new Error(`launcher refused the session (${created.status})`);
+        let created;
+        try {
+            created = await launcherCall(this.url, this.key, 'POST', '/sessions', { name, instance: this.instance });
+        } catch (e) {
+            created = { status: 0 };
+        }
+        if (created.status !== 201) {
+            // `docker run -d` can create the container and still fail or time out: never leave it behind
+            if (created.status === 0 || created.status >= 500) await this.remove(name);
+            throw new Error(`launcher refused the session (${created.status})`);
+        }
         let killed = false;
         const kill = async () => {
             if (killed) return;
             killed = true;
-            await launcherCall(this.url, this.key, 'DELETE', `/sessions/${name}`).catch(() => {});
+            await this.remove(name);
         };
         const getIp = async () => {
             const r = await launcherCall(this.url, this.key, 'GET', `/sessions/${name}/ip`);

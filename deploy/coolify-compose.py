@@ -35,6 +35,18 @@ def app_services(compose, image):
     return compose
 
 
+def reaches_docker(service):
+    """True when a service mounts a Docker socket in any volume form, or is
+    pointed at a Docker daemon (DOCKER_HOST)."""
+    for volume in service.get("volumes") or []:
+        text = " ".join(str(v) for v in volume.values()) if isinstance(volume, dict) else str(volume)
+        if "docker.sock" in text:
+            return True
+    env = service.get("environment") or {}
+    names = env.keys() if isinstance(env, dict) else [str(e).split("=", 1)[0] for e in env]
+    return "DOCKER_HOST" in names
+
+
 def portal_robot_services(robot, robot_image, session_image, host, stack_network):
     """The robot's compose, adapted to run inside the app's Coolify stack.
 
@@ -83,8 +95,8 @@ def portal_robot_services(robot, robot_image, session_image, host, stack_network
         "PORTAL_STREAM_CALLBACK_URL": "${APP_URL}",
         "PORTAL_STREAM_ALLOWED_ORIGIN": "${APP_URL}",
     })
-    if "/var/run/docker.sock:/var/run/docker.sock" in (stream.get("volumes") or []):
-        raise SystemExit("portal-stream is public: it must not mount the Docker socket (LF-100699)")
+    if reaches_docker(stream):
+        raise SystemExit("portal-stream is public: it must not reach the Docker socket (LF-100699)")
     stream["networks"] = ["default"]
     router = "lf-portal-stream-" + stack_network
     rule = "Host(`" + host + "`) && (Path(`/ws`) || Path(`/healthz`))"

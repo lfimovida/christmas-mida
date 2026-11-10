@@ -57,16 +57,20 @@ if (launcherMode === 'remote') {
         process.exit(64);
     }
     launcher = new RemoteDockerLauncher({ url: env.PORTAL_LAUNCHER_URL, key: launcherKey(secret) });
-    // the launcher may still be starting: try for ~30 s, then go on (sessions fail until it answers)
-    for (let i = 0; i < 10; i++) {
-        try {
-            log('startup_reap', { count: await launcher.reap() });
-            break;
-        } catch (e) {
-            if (i === 9) log('startup_reap_failed', { reason: safeErrorNote(e) });
-            else await new Promise((r) => setTimeout(r, 3_000));
+    // In the background: the service must answer (healthz, Laravel) even while the
+    // launcher is still starting or slow. Retried until the launcher takes it, so
+    // this instance's leftovers never wait for their hard lifetime.
+    (async () => {
+        for (let i = 1; ; i++) {
+            try {
+                log('startup_reap', { count: await launcher.reap() });
+                return;
+            } catch (e) {
+                if (i === 1 || i % 10 === 0) log('startup_reap_failed', { reason: safeErrorNote(e), count: i });
+                await new Promise((r) => setTimeout(r, Math.min(30_000, 3_000 * i)));
+            }
         }
-    }
+    })();
 } else if (launcherMode === 'docker') {
     // only this instance's leftovers and containers past their lifetime: a rolling deploy keeps the old instance's live sessions
     log('startup_reap', { count: await reapOrphanContainers({ maxSeconds }) });

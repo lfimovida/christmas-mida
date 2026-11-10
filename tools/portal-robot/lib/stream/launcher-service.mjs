@@ -9,7 +9,14 @@
 //   GET    /sessions/<name>/ip                    its address on the session network → 200 {ip|null}
 //   DELETE /sessions/<name>                       remove it (only a labelled session container) → 204
 //   POST   /reap                {instance}        startup clean-up (reapOrphanContainers) → 200 {count}
-//   GET    /healthz                               unsigned → 200 {ok:true}
+//   GET    /healthz                               unsigned → 200 {ok:true} | 503 {ok:false}
+//
+// The health check asks Docker for the session image and network (cached a few
+// seconds: it is reachable through the public /healthz of portal-stream), so a
+// launcher without the socket, the image or the network never looks healthy.
+// At most `maxSessions` session containers live at once, whoever asks: a
+// compromised portal-stream holds the key, and must not be able to fill the
+// host's memory with session browsers.
 //
 // Image, network, egress proxy, memory, CPUs and lifetime come from this
 // service's own configuration, never from the request: whoever reaches it can
@@ -50,7 +57,8 @@ const json = (res, status, body) => {
 
 /**
  * @param {{key: string, image: string, network: string, proxyUrl: string, memory?: string, cpus?: string,
- *          maxSeconds?: number, docker?: string, run?: Function, port?: number, host?: string, log?: Function}} o
+ *          maxSeconds?: number, maxSessions?: number, healthTtlMs?: number, docker?: string, run?: Function,
+ *          port?: number, host?: string, log?: Function}} o
  */
 export async function startLauncherService(o) {
     if (!o.key || !o.image || !o.network || !o.proxyUrl) throw new Error('launcher service needs key, image, network and proxyUrl');
@@ -60,10 +68,29 @@ export async function startLauncherService(o) {
     const memory = o.memory || '768m';
     const cpus = o.cpus || '1';
     const maxSeconds = Number(o.maxSeconds) || 1200;
+    const maxSessions = Number(o.maxSessions) || 3;
+    const healthTtlMs = o.healthTtlMs ?? 10_000;
+    let health = { ok: false, at: -Infinity };
+
+    async function healthy() {
+        if (Date.now() - health.at < healthTtlMs) return health.ok;
+        let ok = true;
+        try {
+            await run(docker, ['image', 'inspect', o.image], { timeout: 10_000 });
+            await run(docker, ['network', 'inspect', o.network], { timeout: 10_000 });
+        } catch {
+            ok = false;
+        }
+        health = { ok, at: Date.now() };
+        return ok;
+    }
 
     async function handle(req, res) {
         const url = new URL(req.url, 'http://localhost');
-        if (req.method === 'GET' && url.pathname === '/healthz') return json(res, 200, { ok: true });
+        if (req.method === 'GET' && url.pathname === '/healthz') {
+            const ok = await healthy();
+            return json(res, ok ? 200 : 503, { ok });
+        }
         const body = req.method === 'POST' ? await readBody(req) : '';
         if (!verifyRequest(o.key, req.headers[SIGNATURE_HEADER], req.method, url.pathname, body)) {
             log('launcher_refused', { step: 'signature' });
@@ -83,6 +110,12 @@ export async function startLauncherService(o) {
             const { name, instance } = data;
             if (typeof name !== 'string' || !SESSION_NAME_RE.test(name) || typeof instance !== 'string' || !INSTANCE_RE.test(instance)) {
                 return json(res, 400, { error: 'name' });
+            }
+            const { stdout } = await run(docker, ['ps', '-q', '--filter', `label=${SESSION_LABEL}`], { timeout: 10_000 });
+            const live = String(stdout).split('\n').filter((s) => s.trim()).length;
+            if (live >= maxSessions) {
+                log('launcher_refused', { step: 'busy', count: live });
+                return json(res, 429, { error: 'busy' });
             }
             const args = dockerRunArgs({ name, network: o.network, image: o.image, proxyUrl: o.proxyUrl, memory, cpus, maxSeconds, instance });
             await run(docker, args, { timeout: 30_000 });

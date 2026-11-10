@@ -9,6 +9,7 @@
 //   PORTAL_STREAM_EGRESS_URL   the egress proxy the session containers use
 //   PORTAL_STREAM_MEMORY       per session container (default 768m)
 //   PORTAL_STREAM_MAX_SECONDS  hard lifetime of a session container (default 1200)
+//   PORTAL_STREAM_MAX_SESSIONS most session containers alive at once (default 3; same value as portal-stream)
 //   PORTAL_LAUNCHER_PORT       default 8791; PORTAL_LAUNCHER_HOST default 0.0.0.0
 import { startLauncherService } from './lib/stream/launcher-service.mjs';
 import { launcherKey } from './lib/stream/sign.mjs';
@@ -35,6 +36,7 @@ const service = await startLauncherService({
     proxyUrl: env.PORTAL_STREAM_EGRESS_URL,
     memory: env.PORTAL_STREAM_MEMORY || '768m',
     maxSeconds: Number(env.PORTAL_STREAM_MAX_SECONDS || 1200),
+    maxSessions: Number(env.PORTAL_STREAM_MAX_SESSIONS || 3),
     port: Number(env.PORTAL_LAUNCHER_PORT || 8791),
     host: env.PORTAL_LAUNCHER_HOST || '0.0.0.0',
     log,

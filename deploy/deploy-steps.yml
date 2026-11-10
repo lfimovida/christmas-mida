@@ -196,7 +196,7 @@ steps:
       # turn the run red, not hide behind the app's green probe. Same /healthz
       # reader as the wait above (LF-100692); a launcher reported down fails it.
       if [[ -n "$ROBOT_HOST" ]]; then
-        bash deploy/wait-portal-idle.sh --probe "https://$ROBOT_HOST/healthz" 12 10 && exit 0
+        bash deploy/wait-portal-idle.sh --probe "https://$ROBOT_HOST/healthz" 12 10 --require-launcher && exit 0
         echo "##[error]the app is deployed but the portal robot is not healthy on https://$ROBOT_HOST/healthz (see the portal-stream and portal-launcher container logs)"; exit 1
       fi
       exit 0

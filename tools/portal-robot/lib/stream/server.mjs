@@ -66,6 +66,7 @@ export async function startStreamServer(o) {
     const doFetch = o.fetch || fetch;
     const sessions = new Map();
     const usedNonces = new Map(); // nonce → exp
+    let launcherHealth = { up: false, at: -Infinity };
     const allowedOrigins = new Set((o.allowedOrigins || []).map((s) => new URL(s).origin));
 
     async function callback(sid, kind, payload) {
@@ -141,9 +142,15 @@ export async function startStreamServer(o) {
             // LF-100690: inside the try, so a malformed request target is a 400, not a crash
             const url = new URL(req.url, 'http://localhost');
             if (req.method === 'GET' && url.pathname === '/healthz') {
-                // LF-100699: with the remote launcher, a robot is only usable when the launcher answers too
+                // LF-100699: with the remote launcher, a robot is only usable when the launcher answers too.
+                // Cached: this route is public, and must not turn into one launcher call per request.
                 const body = { ok: true, sessions: sessions.size };
-                if (typeof o.launcher?.healthy === 'function') body.launcher = (await o.launcher.healthy()) ? 'up' : 'down';
+                if (typeof o.launcher?.healthy === 'function') {
+                    if (Date.now() - launcherHealth.at >= (o.launcherHealthTtlMs ?? 10_000)) {
+                        launcherHealth = { up: await o.launcher.healthy(), at: Date.now() };
+                    }
+                    body.launcher = launcherHealth.up ? 'up' : 'down';
+                }
                 return json(res, 200, body);
             }
             const signed = (body) => verifyRequest(o.secret, req.headers[SIGNATURE_HEADER], req.method, url.pathname, body);
