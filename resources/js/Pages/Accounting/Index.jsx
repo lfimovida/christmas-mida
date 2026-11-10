@@ -1,10 +1,11 @@
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import InputError from "@/Components/InputError";
+import AccountingFlash from "@/Components/Accounting/AccountingFlash";
 import { Head, Link, useForm } from "@inertiajs/react";
 
 // LF-1656 — «Contabilidade»: a lista dos pacotes mensais e o carregamento sem
 // mês escolhido (cada documento vai para o mês da data que a IA ler).
-export default function AccountingIndex({ auth, months = [], maxFiles = 60 }) {
+export default function AccountingIndex({ auth, months = [], maxFiles = 60, flash = {} }) {
     const form = useForm({ files: [] });
 
     const submit = (e) => {
@@ -33,6 +34,8 @@ export default function AccountingIndex({ auth, months = [], maxFiles = 60 }) {
                                 (ZIP + Excel).
                             </p>
                         </div>
+
+                        <AccountingFlash flash={flash} />
 
                         <form onSubmit={submit} className="bg-white rounded-lg shadow-sm p-6 space-y-3">
                             <h2 className="font-semibold text-neutral-900">Carregar documentos</h2>
