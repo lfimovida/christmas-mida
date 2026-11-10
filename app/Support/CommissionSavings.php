@@ -30,11 +30,11 @@ use Illuminate\Support\Collection;
  *   A dívida de cancelados em aberto (o consultor deve à empresa) mostra-se
  *   ao lado, mas NÃO é dinheiro a guardar e não entra no total.
  *
- * Dívida em aberto até ao mês = soma dos lançamentos que não são crédito de
+ * Dívida em aberto até ao mês = saldo dos lançamentos que não são crédito de
  * abertura (dívida importada, gerada, descontada, abatida), contados pelo mês
  * do extrato a que pertencem (ou, sem extrato, pela data do lançamento; a
- * dívida importada é anterior à plataforma e entra sempre), nunca abaixo de 0
- * — a mesma regra de corte a zero do livro.
+ * dívida importada é anterior à plataforma e entra sempre), por ordem de id,
+ * com corte a zero após cada movimento — a mesma regra do livro.
  */
 final class CommissionSavings
 {
@@ -76,6 +76,7 @@ final class CommissionSavings
 
         $this->ledger = CancellationDebtBalance::query()
             ->leftJoin('commissions', 'commissions.id', '=', 'cancellation_debt_balances.commission_id')
+            ->orderBy('cancellation_debt_balances.id')
             ->get([
                 'cancellation_debt_balances.user_id',
                 'cancellation_debt_balances.entry_type',
@@ -137,8 +138,15 @@ final class CommissionSavings
             $openingCredit = round(-(float) $entries->where('credit', true)->sum('amount'), 2);
             $overdue = round($pendingReceipt + $pendingPayment + $openingCredit, 2);
             $fund = isset($this->retention[$id]) ? round(RetentionFund::accumulated($this->retention[$id], $ym), 2) : 0.0;
-            $debtSum = (float) $entries->filter(fn ($e) => ! $e->credit && ($e->ym === null || $e->ym <= $ym))->sum('amount');
-            $debt = round(max(0.0, $debtSum), 2);
+            $debt = 0.0;
+            foreach ($entries as $entry) {
+                if ($entry->credit || ($entry->ym !== null && $entry->ym > $ym)) {
+                    continue;
+                }
+
+                $debt = max(0.0, $debt + $entry->amount);
+            }
+            $debt = round($debt, 2);
 
             $values = [$pendingReceipt, $pendingPayment, $openingCredit, $fund, $debt];
             if (max(array_map('abs', $values)) < 0.005) {

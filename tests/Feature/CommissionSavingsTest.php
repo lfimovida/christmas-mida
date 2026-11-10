@@ -303,6 +303,63 @@ class CommissionSavingsTest extends TestCase
                     && $this->rowFor(collect($rows)->all(), $u)['to_keep'] == 40));
     }
 
+    public function test_new_debt_after_excess_recovery_matches_the_ledger_and_export(): void
+    {
+        $this->travelTo(now()->setDate(2026, 11, 10));
+        $u = $this->user('Consultant', ['agent_code' => '1501']);
+
+        // Saldo inicial corrigido de 100 para 50, mantendo o abate de 100.
+        $this->ledger($u, 'imported', 50);
+        $this->ledger($u, 'manual_recovery', -100);
+        $this->ledger($u, 'debt_created', 30);
+        CancellationDebtBalance::recalculateBalancesFor($u->id);
+
+        $this->assertSame(30.0, CancellationDebtBalance::latestBalanceFor($u->id));
+
+        $ceo = $this->user('CEO');
+        $this->actingAs($ceo)
+            ->get(route('commissions.savings', ['mes' => '2026-11']))
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $p) => $p
+                ->where('totals.cancellation_debt', 30)
+                ->where('totals.to_keep', 0)
+                ->where('rows', fn ($rows) =>
+                    $this->rowFor(collect($rows)->all(), $u)['cancellation_debt'] == 30)
+                ->where('series', function ($series) {
+                    $series = collect($series)->keyBy('period');
+                    $this->assertEquals(50.0, $series['2026-10']['cancellation_debt']);
+                    $this->assertEquals(30.0, $series['2026-11']['cancellation_debt']);
+
+                    return true;
+                }));
+
+        $response = $this->actingAs($ceo)
+            ->get(route('commissions.savings.export', ['mes' => '2026-11']))
+            ->assertOk();
+        $path = tempnam(sys_get_temp_dir(), 'lf1651');
+        try {
+            file_put_contents($path, $response->streamedContent());
+            $book = IOFactory::load($path);
+            $sheet = $book->getSheetByName('Por pessoa')->toArray(null, false, false, false);
+            $person = collect($sheet)->first(fn ($r) => ($r[0] ?? null) === '1501');
+            $total = collect($sheet)->first(fn ($r) => ($r[1] ?? null) === 'TOTAL');
+            $this->assertNotNull($person);
+            $this->assertNotNull($total);
+            $this->assertEquals(30.0, (float) $person[8]);
+            $this->assertEquals(30.0, (float) $total[8]);
+
+            $series = $book->getSheetByName('Acumulado por mês')->toArray(null, false, false, false);
+            $oct = collect($series)->first(fn ($r) => ($r[0] ?? null) === '2026-10');
+            $nov = collect($series)->first(fn ($r) => ($r[0] ?? null) === '2026-11');
+            $this->assertNotNull($oct);
+            $this->assertNotNull($nov);
+            $this->assertEquals(50.0, (float) $oct[4]);
+            $this->assertEquals(30.0, (float) $nov[4]);
+        } finally {
+            @unlink($path);
+        }
+    }
+
     /** Insere $people pessoas com $months extratos por pagar cada (sem eventos de modelo, depressa). */
     private function bulk(int $people, int $months): void
     {
