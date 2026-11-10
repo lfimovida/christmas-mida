@@ -75,7 +75,8 @@ test.describe('Super Gestora de Crédito — cria, esbarra no RGPD, atribui', ()
     test.skip(!consultant, 'Sem credenciais do Consultor (o processo é associado a ele)');
 
     await gotoReady(page, '/processos/criar');
-    await expect(page.getByText('CRIAR NOVO PROCESSO DE CRÉDITO')).toBeVisible();
+    // LF-100693: o texto também está na migalha de pão; afirma-se o título.
+    await expect(page.getByRole('heading', { level: 1, name: 'CRIAR NOVO PROCESSO DE CRÉDITO' })).toBeVisible();
 
     // «Associar Agente»: a lista traz nome + email. Procura-se pelo email da
     // conta de teste (lido do ambiente) — um só resultado, sem depender do nome.

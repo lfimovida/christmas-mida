@@ -24,6 +24,12 @@ também «passa» — por isso as falhas de ambiente aparecem noutros testes.
 | A1/A2 | `regression/public/a11y.spec.ts` — contraste suficiente | 27/10 (main `4d9f14374`): em /inicio já só falha `link-in-text-block` (A2: o link para www.asf.com.pt distingue-se só pela cor); o teste pára na 1.ª página, /simular-credito e /financiamento por re-medir |
 | E7 | `regression/mobile/public-mobile.spec.ts` — aviso de cookies ≤ 30 % do ecrã | 27/10: 338 px de 844 (40 %); era ~45–51 % |
 
+## Backoffice
+
+| Id | Teste | O que falha hoje |
+|---|---|---|
+| LF-100694 | `smoke/rede.smoke.spec.ts` — Formando(a) › «LF-100694 — a página inicial não oferece /organograma» (de `KNOWN_WRONG_HOME_LINKS` em `smoke/access.ts`) | 09/11 (main 28a63449e): o cartão «Organograma» aparece ao Formando (entra por `VisibilityScope::ROLES`); o André disse que não é intencional. Quando o card fechar, apagar a entrada de `KNOWN_WRONG_HOME_LINKS` e esta linha |
+
 ## Corrigidos (saíram desta lista a 27/10/2026, LF-100566)
 
 Todos corrigidos no LF-100369 (auditoria de UI v2) e medidos verdes na staging
