@@ -19,7 +19,7 @@ test.describe('Centro de Leads — criar, persistir, apagar', () => {
   const phone = e2ePhone();
   let leadPath = '';
 
-  test('Consultor cria uma lead e ela aparece na lista', async ({ page, pageErrors }) => {
+  test('Consultor cria uma lead e ela aparece na lista', { tag: '@predeploy' }, async ({ page, pageErrors }) => {
     await gotoReady(page, '/leads');
     await page.getByRole('button', { name: '+ Nova lead' }).click();
 
@@ -40,7 +40,7 @@ test.describe('Centro de Leads — criar, persistir, apagar', () => {
     expectNoPageErrors(pageErrors);
   });
 
-  test('a lead persiste depois de recarregar e abre no detalhe', async ({ page }) => {
+  test('a lead persiste depois de recarregar e abre no detalhe', { tag: '@predeploy' }, async ({ page }) => {
     await gotoReady(page, '/leads');
     await page.reload();
     leadPath = await openLeadByName(page, leadName);
@@ -64,7 +64,7 @@ test.describe('Centro de Leads — criar, persistir, apagar', () => {
     await ctx.close();
   });
 
-  test('Gestora de Crédito apaga a lead (RGPD) e o detalhe deixa de existir', async ({ browser }) => {
+  test('Gestora de Crédito apaga a lead (RGPD) e o detalhe deixa de existir', { tag: '@predeploy' }, async ({ browser }) => {
     test.skip(!canDeleteLeads(), 'Sem credenciais de Gestor(a) de Crédito: a lead fica na staging com o prefixo E2E');
     expect(leadPath, 'o teste anterior tem de ter aberto o detalhe').toMatch(/^\/leads\/\d+$/);
     await deleteLeadViaUi(browser, leadPath, leadName);
