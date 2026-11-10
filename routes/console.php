@@ -33,6 +33,14 @@ Schedule::command('mida:prune-private-history')
     ->runInBackground()
     ->onFailure(fn () => Log::error('MIDA retention cleanup failed; retry required.'));
 
+// LF-1628: portal robot sessions the stream service never reported back on
+// (past the 20-minute ceiling, or no `closed` 5 minutes after the end) get
+// their history row and the client email.
+Schedule::command('portal-robot:sweep')
+    ->everyMinute()
+    ->onOneServer()
+    ->withoutOverlapping(5);
+
 // #691 F5: crash leftovers of the OCR/FINE temp dirs (client document pages),
 // swept even when no later OCR run would do it. Per server: the dirs are local.
 Schedule::command('fine:sweep-ocr-temp')
@@ -100,8 +108,19 @@ Schedule::command('reminders:credit-process')
 // Client birthday reminders. Runs daily; the command itself applies the
 // weekend/holiday "previous business day" shift and the lead + day-of offsets,
 // and is idempotent via the reminder_logs ledger.
+// LF-1635: hourly through the day, so an email postponed because the mail server
+// was down at 07:15 goes out when it returns (the reminder is only due that day).
 Schedule::command('reminders:send-birthdays')
-    ->dailyAt('07:15')
+    ->cron('15 7-20 * * *') // 07:15 (as before), then hourly until 20:15
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping(55);
+
+// LF-1654 — curso PDEADS: aviso à Diretora Financeira de quem entrou na janela
+// de renovação e de quem expirou. Idempotente (uma vez por pessoa e por data de
+// curso, ver o comando); sem novidades não sai nada.
+Schedule::command('pdeads:renewal-alerts')
+    ->dailyAt('08:00')
     ->timezone('Europe/Lisbon')
     ->onOneServer()
     ->withoutOverlapping();

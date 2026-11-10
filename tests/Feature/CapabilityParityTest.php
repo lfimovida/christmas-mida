@@ -123,6 +123,7 @@ class CapabilityParityTest extends TestCase
         'rvsSync' => 'rvs.sincronizar',
         'paymentsInternal' => 'pagamentos.internos',
         'paymentsConsultant' => 'pagamentos.consultores',
+        'consultantContracts' => 'contratos_consultores.gerir',
         'processEmail' => 'email_processos.usar',
         'midaMeetings' => 'mida.reunioes',
         'midaMeetingFinance' => 'mida.reunioes_financeiro',
@@ -495,6 +496,11 @@ class CapabilityParityTest extends TestCase
 
             foreach (self::ROUTE_ACCESS as $key => $capability) {
                 $new = $this->capabilityAnswer($user, $capability) && ! VisualDesignerAccess::restricts($user);
+                // LF-100694: o cartão também pede a condição de equipa, que é por
+                // pessoa e não de papel (estes utilizadores não têm equipa).
+                if ($key === 'organograma') {
+                    $new = $new && OrganogramaAccess::passesTeamCondition($user);
+                }
                 if ((bool) $shared[$key] !== $new) {
                     $mismatches[] = "{$role} × routeAccess.{$key} ({$capability})";
                 }
@@ -780,7 +786,9 @@ class CapabilityParityTest extends TestCase
             'leads.ver_todas' => $any(Lead::COMPANY_WIDE_ROLES),
             'leads.distribuir' => $any(self::constant(LeadController::class, 'DISTRIBUTOR_ROLES')),
             'leads.administrar' => $any(self::constant(LeadController::class, 'LEAD_ADMIN_ROLES')),
-            'organograma.ver' => fn (User $u) => OrganogramaAccess::allows($u),
+            // LF-100694: a parte por papel; a condição de equipa é por pessoa
+            // (OrganogramaReadAccessTest).
+            'organograma.ver' => fn (User $u) => OrganogramaAccess::roleAllows($u),
             'organograma.mudar_supervisor' => $any(self::constant(OrganogramaController::class, 'EDIT_ROLES')),
             'staff.ver' => $any(StaffManagementAccess::ROLES),
             'staff.registar' => fn (User $u) => StaffManagementAccess::canRegister($u),

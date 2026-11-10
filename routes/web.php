@@ -86,7 +86,8 @@ Route::get('/favoritos', [RealEstateController::class, 'favorites'])->name('favo
 // Email copy-link helper — auto-copies a URL to clipboard when opened in browser
 Route::get('/copiar-link', function (\Illuminate\Http\Request $request) {
     $url = $request->query('url', '');
-    if (!filter_var($url, FILTER_VALIDATE_URL) || !in_array(parse_url($url, PHP_URL_SCHEME), ['http', 'https'])) {
+    // LF-100657 (auditoria #59): só para os nossos hosts ou um URL exato da lista.
+    if (! \App\Support\CopyLinkDestination::isAllowed($url, $request)) {
         abort(400);
     }
     return view('copy-link', ['url' => $url]);
@@ -202,8 +203,15 @@ Route::group(['prefix' => 'simular'], function () {
     Route::get('/', [SimulateController::class, 'index'])->name('simulate');
 
     // Data-lookup routes used by both public and authenticated simulators
-    Route::get('/acidentes-pessoais/profissoes', [SimulateController::class, 'getPersonalAccidentsProfessions'])->name('simulate-personal-accidents-professions');
-    Route::get('/acidentes-pessoais/perguntas/{professionId}', [SimulateController::class, 'getPersonalAccidentsQuestions'])->name('simulate-personal-accidents-questions');
+    // LF-100649 — anónimas e a falar com a Real Vida: limite próprio (por
+    // utilizador ou IP), e o id da profissão só com dígitos (entra no URL da
+    // seguradora).
+    Route::middleware('throttle:simulator-lookups')->group(function () {
+        Route::get('/acidentes-pessoais/profissoes', [SimulateController::class, 'getPersonalAccidentsProfessions'])->name('simulate-personal-accidents-professions');
+        Route::get('/acidentes-pessoais/perguntas/{professionId}', [SimulateController::class, 'getPersonalAccidentsQuestions'])
+            ->whereNumber('professionId')
+            ->name('simulate-personal-accidents-questions');
+    });
 
     // LF-100175 — o simulador de saúde estático (`saude-rvs`) foi retirado:
     // fica só o `/simular/saude`, o único com escolha de coberturas e com o
@@ -379,6 +387,8 @@ Route::group(['prefix' => 'publico'], function () {
     // login em si vai da página diretamente para o serviço de sessões.
     Route::middleware('throttle:public-portal-robot')->group(function () {
         Route::post('/docs/{token}/portais/sessoes', [\App\Http\Controllers\PortalRobotSessionController::class, 'start'])->name('public.docs.portal.start');
+        // LF-1629: the page re-reads its sessions while one runs (no uuid, like the page props)
+        Route::get('/docs/{token}/portais/sessoes', [\App\Http\Controllers\PortalRobotSessionController::class, 'index'])->name('public.docs.portal.index');
         Route::get('/docs/{token}/portais/sessoes/{uuid}', [\App\Http\Controllers\PortalRobotSessionController::class, 'show'])->whereUuid('uuid')->name('public.docs.portal.show');
         Route::post('/docs/{token}/portais/sessoes/{uuid}/bilhete', [\App\Http\Controllers\PortalRobotSessionController::class, 'ticket'])->whereUuid('uuid')->name('public.docs.portal.ticket');
         Route::post('/docs/{token}/portais/sessoes/{uuid}/cancelar', [\App\Http\Controllers\PortalRobotSessionController::class, 'cancel'])->whereUuid('uuid')->name('public.docs.portal.cancel');
@@ -560,8 +570,11 @@ Route::middleware('auth')->group(function () {
 
     // "Consulta de Contratos" — reached from the CONTRATOS dashboard cards.
     // Lists every consultant and holds one contract file per consultant.
-    // Same audience as the CONTRATOS tab: CEO and Coordenadora Administrativa.
-    Route::middleware(['role:CEO|AdministrativeCoordinator'])
+    // Audience: CEO, Coordenadora Administrativa and, since LF-1653 (André,
+    // 08/11/2026), the Diretora Financeira. This `role:` is the one rule: the
+    // homepage card and the link in her CONTRATOS tab read it through
+    // RouteRoleGate (routeAccess.consultantContracts).
+    Route::middleware(['role:CEO|AdministrativeCoordinator|FinancialDirector'])
         ->prefix('painel/consulta-contratos')
         ->group(function () {
             Route::get('/', [\App\Http\Controllers\ConsultantContractController::class, 'index'])->name('consultant-contracts.index');
@@ -595,7 +608,7 @@ Route::middleware('auth')->group(function () {
         Route::patch('/{id}/sinalizar', [\App\Http\Controllers\LeadController::class, 'updateFlags'])->middleware('authz:findOwnedLead')->whereNumber('id')->name('leads.flags');
         Route::post('/{id}/apanhar', [\App\Http\Controllers\LeadController::class, 'claim'])->middleware('authz:findScopedLead')->whereNumber('id')->name('leads.claim');
         Route::post('/{id}/distribuir', [\App\Http\Controllers\LeadController::class, 'distribute'])->middleware('authz:canDistribute')->whereNumber('id')->name('leads.distribute');
-        Route::post('/{id}/tentativa', [\App\Http\Controllers\LeadController::class, 'recordAttempt'])->middleware('authz:findScopedLead')->whereNumber('id')->name('leads.attempt');
+        Route::post('/{id}/tentativa', [\App\Http\Controllers\LeadController::class, 'recordAttempt'])->middleware('authz:findOwnedLead')->whereNumber('id')->name('leads.attempt');
         Route::post('/{id}/resgatar', [\App\Http\Controllers\LeadController::class, 'rescue'])->middleware('authz:findScopedLead')->whereNumber('id')->name('leads.rescue');
         Route::post('/{id}/nota', [\App\Http\Controllers\LeadController::class, 'addNote'])->middleware('authz:findOwnedLead')->whereNumber('id')->name('leads.note');
         Route::post('/{id}/converter', [\App\Http\Controllers\LeadController::class, 'convertToProposal'])->middleware('authz:findOwnedLead')->whereNumber('id')->name('leads.convert');
@@ -1360,6 +1373,13 @@ Route::middleware('auth')->group(function () {
         ->middleware(['role:CEO|FinancialDirector|Coordinator|NationalCoordinator|NorthCoordinator|SouthCoordinator'])
         ->name('commissions.dashboard');
 
+    // LF-1651 — comissões a guardar (em atraso + fundo dos cancelados), por
+    // pessoa e acumulado até ao mês. O `role:` é CommissionSavingsController::ROLES.
+    Route::middleware(['role:'.implode('|', \App\Http\Controllers\CommissionSavingsController::ROLES)])->group(function () {
+        Route::get('/comissoes/a-guardar', [\App\Http\Controllers\CommissionSavingsController::class, 'index'])->name('commissions.savings');
+        Route::get('/comissoes/a-guardar/exportar', [\App\Http\Controllers\CommissionSavingsController::class, 'export'])->name('commissions.savings.export');
+    });
+
     // Cancellation debt management (CEO and FinancialDirector only)
     Route::middleware(['role:CEO|FinancialDirector'])->prefix('comissoes/divida-cancelados')->group(function () {
         Route::get('/importar', [CancellationDebtController::class, 'importPage'])->name('cancellation-debt.import');
@@ -1494,6 +1514,8 @@ Route::middleware('auth')->group(function () {
         Route::match(['put', 'post'], '/{id}', [\App\Http\Controllers\Admin\HouseController::class, 'update'])->name('admin.houses.update');
         Route::delete('/{id}', [\App\Http\Controllers\Admin\HouseController::class, 'destroy'])->name('admin.houses.destroy');
         Route::patch('/{id}/alternar-ativo', [\App\Http\Controllers\Admin\HouseController::class, 'toggleActive'])->name('admin.houses.toggle-active');
+        // LF-100650 — a gestão fica com a suspensão de um processo.
+        Route::patch('/{id}/manter-desligada', [\App\Http\Controllers\Admin\HouseController::class, 'keepOff'])->name('admin.houses.keep-off');
         Route::post('/{id}/documents', [\App\Http\Controllers\Admin\HouseController::class, 'uploadDocument'])->name('admin.houses.documents.upload');
         Route::delete('/{id}/documents/{documentId}', [\App\Http\Controllers\Admin\HouseController::class, 'deleteDocument'])->name('admin.houses.documents.delete');
         Route::post('/{id}/aprovar', [\App\Http\Controllers\Admin\HouseController::class, 'approve'])->name('admin.houses.approve');

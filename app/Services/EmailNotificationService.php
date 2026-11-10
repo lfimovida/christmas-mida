@@ -463,6 +463,16 @@ class EmailNotificationService
                     && !($relatedModel instanceof User && $relatedModel->is($recipient))) {
                     continue;
                 }
+                // LF-100653 — quem foi arquivado (papel Inactive) deixa de receber
+                // dados de clientes por email, venha como cargo, campo do registo,
+                // responsável hierárquico, atribuído ou gestora de crédito. Mesma
+                // regra da plataforma (EnsureUserIsActive::isInactive). Os emails
+                // escritos à mão (strings) não passam por aqui; só os emails sobre
+                // a própria pessoa (o modelo relacionado é ela) lhe chegam.
+                if (\App\Http\Middleware\EnsureUserIsActive::isInactive($recipient)
+                    && !($relatedModel instanceof User && $relatedModel->is($recipient))) {
+                    continue;
+                }
                 if (!in_array($recipient->email, $seenEmails)) {
                     $uniqueRecipients[] = $recipient;
                     $seenEmails[] = $recipient->email;

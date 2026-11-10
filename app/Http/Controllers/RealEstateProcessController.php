@@ -1339,19 +1339,18 @@ class RealEstateProcessController extends Controller
         $house = $process->house;
         $data = $validated + ['bedrooms' => $validated['bedrooms'] ?? 0, 'bathrooms' => $validated['bathrooms'] ?? 0];
 
-        // Um imóvel já aprovado (publicado no site) não se reescreve a partir do
-        // processo: as alterações seguem o MESMO circuito de aprovação que o
-        // agente imobiliário tem em Gestão de Imóveis (Admin\HouseController::update
-        // → pending_changes + status pending → approve()). Quem gere imóveis
-        // aprova lá. Os imóveis ainda não aprovados (os criados a partir do
-        // processo) editam-se directamente.
-        if ($house->status === 'approved') {
-            $pending = [];
-            foreach ($data as $key => $value) {
-                if ($house->$key != $value) {
-                    $pending[$key] = ['old' => $house->$key, 'new' => $value];
-                }
-            }
+        // Um imóvel que já foi revisto, que está no site ou que já tem
+        // alterações à espera não se reescreve a partir do processo: as
+        // alterações seguem o MESMO circuito de aprovação que o agente
+        // imobiliário tem em Gestão de Imóveis (Admin\HouseController::update
+        // → pending_changes + status pending → approve()), com a mesma regra e
+        // a mesma junção. LF-100650: a regra antiga só olhava para «approved»,
+        // e uma segunda edição (a casa já «pending» mas ainda no ar) ia
+        // directa ao anúncio. Quem gere imóveis aprova lá. Só um imóvel nunca
+        // revisto e fora do site (os criados a partir do processo) se edita
+        // directamente.
+        if ($house->editsNeedApproval()) {
+            $pending = $house->mergePendingChanges($data);
             if ($pending) {
                 $house->update(['pending_changes' => $pending, 'status' => 'pending']);
             }
@@ -3144,10 +3143,26 @@ class RealEstateProcessController extends Controller
             // Only the process that is putting the house on the site can take
             // it off; only a process in an advertising stage can put it back.
             'can_suspend' => $published && $thisOne,
-            'can_resume' => $thisOne && $house && ! $house->is_active,
+            // LF-100650: only what THIS process suspended (or a house nobody
+            // reviewed yet, which the stage approves). A house management
+            // switched off or rejected goes back on in Gestão de Imóveis.
+            'can_resume' => $resumable = ($thisOne && $house && ! $house->is_active
+                && ($house->resumableByProcess($process) || $house->awaitsFirstApproval())),
+            // …and when it is not, the sentence that says whose it is.
+            'resume_refusal' => $thisOne && $house && ! $house->is_active && ! $resumable
+                ? $this->resumeRefusal($house, $process)
+                : null,
             // What entering the advertising stage will do to the site, for the
             // confirmation before the move (see Detail.jsx saveStage).
-            'house_vetoed' => (bool) ($house && ! $house->is_active && ! ($house->status === 'pending' && ! $house->hasPendingChanges())),
+            'house_vetoed' => (bool) ($house && ! $house->is_active && ! $house->awaitsFirstApproval()),
+            // …and whether this process can put it back later (LF-100650).
+            'house_veto_resumable' => (bool) ($house && $house->resumableByProcess($process)),
+            // …and when it cannot, whose it is: the same sentence the resume
+            // refusal uses (rejected / management / another process).
+            'house_veto_reason' => $house && ! $house->is_active && ! $house->awaitsFirstApproval()
+                && ! $house->resumableByProcess($process)
+                ? $this->resumeRefusal($house, $process)
+                : null,
         ];
     }
 
@@ -3183,7 +3198,9 @@ class RealEstateProcessController extends Controller
         }
 
         DB::transaction(function () use ($process, $house, $validated) {
-            $house->update(['is_active' => false]);
+            // LF-100650: recorded as THIS process's suspension, the only
+            // switch-off its «Voltar a publicar» may undo.
+            $house->deactivate(House::DEACTIVATED_BY_PROCESS, (int) $process->id);
             RealEstateProcessNote::create([
                 'real_estate_process_id' => $process->id,
                 'user_id' => Auth::id(),
@@ -3213,15 +3230,24 @@ class RealEstateProcessController extends Controller
             ]);
         }
 
+        // LF-100650: the process only undoes its own «Suspender anúncio». A
+        // house management switched off or rejected is management's to put
+        // back; a house nobody reviewed yet is approved on the way, like
+        // entering the stage does.
+        $neverReviewed = $house->awaitsFirstApproval();
+        if (! $neverReviewed && ! $house->resumableByProcess($process)) {
+            throw ValidationException::withMessages(['reason' => $this->resumeRefusal($house, $process)]);
+        }
+
         // LF-1502: voltar ao site é passar a publicada — o mesmo certificado.
         if (! $house->mayBePublished()) {
             throw ValidationException::withMessages(['reason' => House::ENERGY_CERTIFICATE_STAGE_REFUSAL]);
         }
 
-        DB::transaction(function () use ($process, $house) {
-            // A never-reviewed house is approved on the way, like entering the
-            // stage does; otherwise only the switch goes back on.
-            if (! $house->approveForAdvertising()) {
+        DB::transaction(function () use ($process, $house, $neverReviewed) {
+            if ($neverReviewed) {
+                $house->approveForAdvertising();
+            } else {
                 $house->update(['is_active' => true]);
             }
             RealEstateProcessNote::create([
@@ -3232,6 +3258,28 @@ class RealEstateProcessController extends Controller
         });
 
         return redirect()->back()->with('success', 'Anúncio retomado. O imóvel voltou ao site público.');
+    }
+
+    /** Why «Voltar a publicar» is not this process's to press (LF-100650). */
+    private function resumeRefusal(House $house, RealEstateProcess $process): string
+    {
+        if ($house->status === 'rejected' || $house->deactivated_by === House::DEACTIVATED_BY_REJECTION) {
+            return 'O imóvel foi rejeitado em Gestão de Imóveis. Só a gestão o pode aprovar e voltar a pôr no site.';
+        }
+
+        if ($house->deactivated_by === House::DEACTIVATED_BY_PROCESS
+            && (int) $house->deactivated_by_process_id !== (int) $process->id) {
+            // LF-100650 (validation): a house has one active process at a time,
+            // so the one that suspended it is usually closed (or deleted) and can
+            // no longer resume it; then only management can.
+            $suspender = RealEstateProcess::find($house->deactivated_by_process_id);
+
+            return $suspender && $suspender->advertises()
+                ? 'O anúncio foi suspenso por outro processo deste imóvel; só esse processo o pode retomar.'
+                : 'O anúncio foi suspenso por um processo anterior deste imóvel, que já não está ativo. Só a gestão o pode voltar a ativar, em Gestão de Imóveis.';
+        }
+
+        return 'O imóvel está desativado em Gestão de Imóveis. Só a gestão o pode voltar a ativar.';
     }
 
     /**

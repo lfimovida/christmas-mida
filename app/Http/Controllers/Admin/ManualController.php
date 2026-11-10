@@ -274,7 +274,7 @@ class ManualController extends Controller
     {
         $validated = $request->validate([
             'article_id' => 'nullable|exists:manual_articles,id',
-            'image' => 'required|image|max:16384',
+            'image' => 'required|image|mimes:jpg,jpeg,png,webp|max:16384',
             'alt' => 'nullable|string|max:255',
         ]);
 

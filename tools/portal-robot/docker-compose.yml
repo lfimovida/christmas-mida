@@ -1,5 +1,13 @@
 # LF-100608 — the portal stream service of LF-1560 as a Coolify resource.
 #
+# Since LF-100689 the DEV pipeline adds these services to the app's own Coolify
+# stack (deploy/coolify-compose.py --portal-robot): images from the registry at
+# the app's tag, the app's PORTAL_ROBOT_STREAM_SECRET / APP_URL, no LF_APP_NETWORK.
+# LF-100699: portal-stream (public: /ws, /healthz) has no Docker socket;
+# portal-launcher, internal only, is the one container that holds it.
+# This file stays the single source of the services; the notes below describe
+# the standalone resource it was first installed as.
+#
 # SCOPE: DEV ONLY (lf.outsmartis.dev, next to the Coolify app `lf-seguros-dev`).
 # Production (lfimovida.pt) is a separate step, taken only after LF-1560 has
 # passed `verify` on DEV and the legal sign-off (LF-1372); nothing here is set
@@ -26,32 +34,55 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    # one build, shared with portal-egress (same Dockerfile, another command)
+    # one build, shared with portal-egress and portal-launcher (same Dockerfile, another command)
     image: lf-portal-robot:latest
     restart: unless-stopped
-    # the dev box is shared: hard caps (each session browser has its own: --memory 768m, DockerLauncher)
+    # the dev box is shared: hard caps (each session browser has its own: PORTAL_STREAM_MEMORY on the launcher)
     mem_limit: 512m
     memswap_limit: 512m
     environment:
       PORTAL_STREAM_SECRET: ${PORTAL_STREAM_SECRET}
       PORTAL_STREAM_CALLBACK_URL: ${PORTAL_STREAM_CALLBACK_URL}
       PORTAL_STREAM_ALLOWED_ORIGIN: ${PORTAL_STREAM_ALLOWED_ORIGIN}
-      PORTAL_STREAM_LAUNCHER: docker
-      PORTAL_STREAM_IMAGE: lf-portal-session:latest
-      PORTAL_STREAM_NETWORK: lf-portal-sessions
-      PORTAL_STREAM_EGRESS_URL: http://portal-egress:3128
+      # LF-100699: this service talks to the internet, so it has NO Docker socket;
+      # portal-launcher starts and removes the session containers for it
+      PORTAL_STREAM_LAUNCHER: remote
+      PORTAL_LAUNCHER_URL: http://portal-launcher:8791
       PORTAL_STREAM_HOST: 0.0.0.0
       PORTAL_STREAM_PORT: "8790"
       PORTAL_STREAM_MAX_SESSIONS: "3"
-    # the service starts one session container per streamed login
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
     networks:
       - default
       - sessions
+      - launcher
       - lfapp
     depends_on:
       - portal-egress
+      - portal-launcher
+
+  # LF-100699: the only container with the Docker socket. Internal only (never a
+  # public route, never on the session network): it starts the locked-down
+  # session browser and nothing else (lib/stream/launcher-service.mjs).
+  portal-launcher:
+    image: lf-portal-robot:latest
+    pull_policy: never
+    command: ["node", "launch.mjs"]
+    restart: unless-stopped
+    mem_limit: 128m
+    memswap_limit: 128m
+    environment:
+      PORTAL_STREAM_SECRET: ${PORTAL_STREAM_SECRET}
+      PORTAL_STREAM_IMAGE: lf-portal-session:latest
+      PORTAL_STREAM_NETWORK: lf-portal-sessions
+      PORTAL_STREAM_EGRESS_URL: http://portal-egress:3128
+      PORTAL_STREAM_MEMORY: 768m
+      # the cap the launcher enforces on its own; keep it equal to portal-stream's
+      PORTAL_STREAM_MAX_SESSIONS: "3"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks:
+      - launcher
+    depends_on:
       - portal-session-image
 
   # the only way out of the session network: the AT / SS allowlist (lib/stream/egress.mjs)
@@ -79,6 +110,9 @@ services:
 networks:
   sessions:
     name: lf-portal-sessions
+    internal: true
+  # portal-stream ↔ portal-launcher only
+  launcher:
     internal: true
   lfapp:
     external: true

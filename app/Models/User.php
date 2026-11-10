@@ -152,17 +152,23 @@ class User extends Authenticatable implements MustVerifyEmail
      * utilizador com o driver `database`, o de dev e o do docker-compose) e
      * roda o remember_token, o que invalida todos os cookies «lembrar-me»
      * já emitidos (o SessionGuard compara o token do cookie com o da BD).
+     * LF-100648 — $exceptSessionId mantém viva a sessão de quem mudou a
+     * própria password (as outras acabam).
      */
-    public function endAllSessions(): void
+    public function endAllSessions(?string $exceptSessionId = null): void
     {
+        // LF-100648 — primeiro o token: a partir daqui nenhum cookie antigo
+        // abre sessões novas, e só depois se apagam as que existem. Os pedidos
+        // que já estavam em curso ficam a cargo do EndSessionOnPasswordChange.
+        $this->forceFill(['remember_token' => \Illuminate\Support\Str::random(60)])->saveQuietly();
+
         if (config('session.driver') === 'database') {
             \Illuminate\Support\Facades\DB::connection(config('session.connection'))
                 ->table(config('session.table', 'sessions'))
                 ->where('user_id', $this->getKey())
+                ->when($exceptSessionId !== null, fn ($q) => $q->where('id', '!=', $exceptSessionId))
                 ->delete();
         }
-
-        $this->forceFill(['remember_token' => \Illuminate\Support\Str::random(60)])->saveQuietly();
     }
 
     /**
@@ -385,6 +391,9 @@ class User extends Authenticatable implements MustVerifyEmail
             'pdeads_course_done' => 'boolean',
             'pdeads_course_on' => 'date',
             'pdeads_course_marked_at' => 'datetime',
+            // LF-1654 — a VALIDADE a que o último aviso disse respeito.
+            'pdeads_renewal_warned_expiry' => 'date',
+            'pdeads_expiry_notified_on' => 'date',
         ];
     }
 
@@ -415,6 +424,8 @@ class User extends Authenticatable implements MustVerifyEmail
             \Illuminate\Support\Facades\DB::table('mida_meetings')
                 ->where('requested_by', $user->getKey())
                 ->update(['requested_by' => null]);
+            // LF-100651 — contadores do limite diário da Mida (sem FK, mida_*).
+            \Illuminate\Support\Facades\DB::table('mida_daily_usage')->where('user_id', $user->getKey())->delete();
             // LF-324 — os rascunhos da emissão levam dados de clientes; o dev
             // tem MyISAM, onde o cascadeOnDelete da FK não faz nada.
             \App\Models\ProposalDraft::query()->where('user_id', $user->getKey())->delete();

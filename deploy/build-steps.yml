@@ -6,6 +6,16 @@
 parameters:
   - name: tagPrefix
     type: string
+  # LF-100689: also build the portal robot (tools/portal-robot) at the same tag,
+  # so the deploy runs app and robot from the same commit.
+  - name: portalRobot
+    type: boolean
+    default: false
+  # LF-100614: false = the portal robot images only (prod builds its app on the
+  # server, from source; only the robot's images come from the pipeline)
+  - name: appImage
+    type: boolean
+    default: true
 
 steps:
   - checkout: self
@@ -16,25 +26,46 @@ steps:
       printf '{"auths":{"%s":{"auth":"%s"}}}' "$(GITEA_REGISTRY)" "$(printf '%s:%s' "$(GITEA_PUSH_USER)" "$GITEA_PUSH_TOKEN" | base64 -w0)" > "$(Agent.TempDirectory)/docker/config.json"
     displayName: 'registry login gitea'
     env: { GITEA_PUSH_TOKEN: $(GITEA_PUSH_TOKEN) }
-  - script: |
-      set -euo pipefail
-      TAG="${{ parameters.tagPrefix }}-$(Build.SourceVersion)"
-      IMG="$(GITEA_REGISTRY)/outsmartis/$(imageRepo):$TAG"
-      # The deploy reads this file to confirm the new image is the one serving
-      # the domain, and not an old container still up behind it.
-      echo "$TAG" > "$(Build.SourcesDirectory)/public/versao.txt"
+  - ${{ if eq(parameters.appImage, true) }}:
+    - script: |
+        set -euo pipefail
+        TAG="${{ parameters.tagPrefix }}-$(Build.SourceVersion)"
+        IMG="$(GITEA_REGISTRY)/outsmartis/$(imageRepo):$TAG"
+        # The deploy reads this file to confirm the new image is the one serving
+        # the domain, and not an old container still up behind it.
+        echo "$TAG" > "$(Build.SourcesDirectory)/public/versao.txt"
 
-      # A variable missing from the group reaches the script as the literal
-      # "$(NAME)"; treat that as empty (the app falls back to its default).
-      arg() { local v="$2"; [[ "$v" == '$('* ]] && v=""; printf -- '--opt\0build-arg:%s=%s\0' "$1" "$v"; }
-      mapfile -d '' ARGS < <(
-        arg VITE_APP_NAME "$(VITE_APP_NAME)"
-        arg VITE_SENTRY_DSN "$(VITE_SENTRY_DSN)"
-        arg VITE_SENTRY_ENVIRONMENT "$(VITE_SENTRY_ENVIRONMENT)"
-        arg VITE_SENTRY_TRACES_SAMPLE_RATE "$(VITE_SENTRY_TRACES_SAMPLE_RATE)"
-      )
-      DOCKER_CONFIG="$(Agent.TempDirectory)/docker" buildctl --addr tcp://ado-buildkit:1234 build \
-        --progress=plain --frontend dockerfile.v0 --opt platform=linux/amd64 "${ARGS[@]}" \
-        --local context="$(Build.SourcesDirectory)" --local dockerfile="$(Build.SourcesDirectory)" \
-        --output "type=image,name=$IMG,push=true"
-    displayName: 'Build + push image'
+        # A variable missing from the group reaches the script as the literal
+        # "$(NAME)"; treat that as empty (the app falls back to its default).
+        arg() { local v="$2"; [[ "$v" == '$('* ]] && v=""; printf -- '--opt\0build-arg:%s=%s\0' "$1" "$v"; }
+        mapfile -d '' ARGS < <(
+          arg VITE_APP_NAME "$(VITE_APP_NAME)"
+          arg VITE_SENTRY_DSN "$(VITE_SENTRY_DSN)"
+          arg VITE_SENTRY_ENVIRONMENT "$(VITE_SENTRY_ENVIRONMENT)"
+          arg VITE_SENTRY_TRACES_SAMPLE_RATE "$(VITE_SENTRY_TRACES_SAMPLE_RATE)"
+        )
+        DOCKER_CONFIG="$(Agent.TempDirectory)/docker" buildctl --addr tcp://ado-buildkit:1234 build \
+          --progress=plain --frontend dockerfile.v0 --opt platform=linux/amd64 "${ARGS[@]}" \
+          --local context="$(Build.SourcesDirectory)" --local dockerfile="$(Build.SourcesDirectory)" \
+          --output "type=image,name=$IMG,push=true"
+      displayName: 'Build + push image'
+  - ${{ if eq(parameters.portalRobot, true) }}:
+    - script: |
+        set -euo pipefail
+        TAG="${{ parameters.tagPrefix }}-$(Build.SourceVersion)"
+        CTX="$(Build.SourcesDirectory)/tools/portal-robot"
+        # One image for portal-stream + portal-egress (Dockerfile), one for the
+        # session browser that portal-stream starts per login (session.Dockerfile).
+        for pair in "lf-portal-robot:Dockerfile" "lf-portal-session:session.Dockerfile"; do
+          REPO="${pair%%:*}"; FILE="${pair#*:}"
+          IMG="$(GITEA_REGISTRY)/outsmartis/$REPO:$TAG"
+          DOCKER_CONFIG="$(Agent.TempDirectory)/docker" buildctl --addr tcp://ado-buildkit:1234 build \
+            --progress=plain --frontend dockerfile.v0 --opt platform=linux/amd64 --opt filename="$FILE" \
+            --local context="$CTX" --local dockerfile="$CTX" \
+            --output "type=image,name=$IMG,push=true"
+          echo "##[section]pushed $IMG"
+        done
+        # LF-100614: the prod deploy reads this; no output = no robot images in this run
+        echo "##vso[task.setvariable variable=REGISTRY;isOutput=true]$(GITEA_REGISTRY)"
+      name: robotImages
+      displayName: 'Build + push portal robot images'
