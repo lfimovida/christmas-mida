@@ -116,11 +116,20 @@ class ProcessErasureService
 
         $consentIds = $collected['consent_ids'];
         if ($consentIds !== []) {
-            MarketingConsent::query()
+            $creditRows = MarketingConsent::query()
                 ->where('source', MarketingConsent::SOURCE_CREDIT_PROCESS)
                 ->where('consentable_type', (new ProposalRgpdConsent)->getMorphClass())
-                ->whereIn('consentable_id', $consentIds)
-                ->delete();
+                ->whereIn('consentable_id', $consentIds);
+            $affectedEmails = (clone $creditRows)->pluck('email')->all();
+            $creditRows->delete();
+
+            // LF-1648 — o consentimento apagado podia estar a dispensar o email
+            // de confirmação de um pedido posterior do mesmo endereço. Só depois
+            // do commit: com um rollback não sai email por um apagamento que não
+            // aconteceu (nem fica o SMTP a correr com as linhas bloqueadas).
+            // Só no apagamento do processo, não na retirada RGPD: aí o email
+            // pode ser um endereço antigo da pessoa que acabou de retirar.
+            DB::afterCommit(fn () => MarketingConsent::sendHeldConfirmations($affectedEmails));
 
             ProposalRgpdConsent::whereIn('id', $consentIds)->delete();
         }
