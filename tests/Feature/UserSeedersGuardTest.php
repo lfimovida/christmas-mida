@@ -141,7 +141,9 @@ class UserSeedersGuardTest extends TestCase
             $source = file_get_contents((new \ReflectionClass($seeder))->getFileName());
 
             foreach (['taxpayer_number', 'iban', 'phone_number', 'birth_date', '@lfimovida.pt'] as $needle) {
-                $this->assertStringNotContainsString($needle, $source, "{$seeder} ainda contém {$needle}.");
+                // assertFalse e não assertStringNotContainsString: uma falha não pode
+                // imprimir o ficheiro (os dados pessoais antigos) no output.
+                $this->assertFalse(str_contains($source, $needle), "{$seeder} ainda contém {$needle}.");
             }
         }
     }
