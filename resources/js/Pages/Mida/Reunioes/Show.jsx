@@ -148,8 +148,11 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, financ
                                 <span className="font-semibold">Estado da captação: </span>{captureLabel}
                                 <p className="mt-1 text-neutral-600">Silenciar só suspende as respostas da MIDA; não para a recolha.</p>
                                 {["joining", "awaiting_authorization"].includes(capture.state) && <span className="ml-2 text-neutral-600">O início da recolha ainda não foi autorizado.</span>}
+                                {/* The worker stops (and when blocked, leaves the call) in these states: capture cannot restart in this generation. */}
+                                {["blocked", "stopped"].includes(meeting.capture?.state) && !meeting.is_finished && <p className="mt-1 text-neutral-600">A captação não pode ser retomada nesta reunião. Para gravar, crie uma nova reunião.</p>}
                                 <div className="mt-2 flex gap-2">
-                                    {["blocked", "stopped"].includes(capture.state) && !meeting.is_finished && <SecondaryButton type="button" disabled={busy || !workerConfigured} onClick={captureStart}>Repetir captura</SecondaryButton>}
+                                    {/* The only state the worker accepts a start from (capture-control.js start()). */}
+                                    {capture.state === "awaiting_authorization" && !meeting.is_finished && <SecondaryButton type="button" disabled={busy || !workerConfigured} onClick={captureStart}>Iniciar captação</SecondaryButton>}
                                     <DangerButton type="button" disabled={busy || !workerConfigured || (!captureConfirmed && !["starting", "stopping", "blocked"].includes(capture.state))} onClick={captureStop}>Parar captação</DangerButton>
                                 </div>
                             </div>

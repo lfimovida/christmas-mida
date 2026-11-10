@@ -43,7 +43,7 @@ test('Show: polling ao /estado enquanto a reunião não terminou, e os artefacto
     assert.ok(show.includes('maxLength={sayMax}'));
     assert.ok(show.includes('Diagnóstico técnico') && !show.includes('Decisões e intervenções relevantes'), 'decisões técnicas só em diagnóstico');
     for (const tab of ['"ata", "Ata"', '"transcricao", "Transcrição"', '"consumos", "Consumos"']) assert.ok(show.includes(tab), `falta o separador ${tab}`);
-    assert.ok(show.includes('Repetir captura') && !show.includes('Pedir verificação'), 'a captura arranca sozinha; o botão só repete após falha');
+    assert.ok(show.includes('Iniciar captação') && !show.includes('Repetir captura') && !show.includes('Pedir verificação'), 'o início manual só existe onde o worker o aceita (a aguardar autorização)');
     assert.ok(show.includes('estimado') && show.includes('medido localmente'), 'o consumo distingue estimativas de medições locais');
 });
 
