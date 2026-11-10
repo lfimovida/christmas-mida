@@ -284,12 +284,14 @@ class VisibilityScopeTest extends TestCase
 
     public function test_org_chart_consultant_sees_its_direct_superior_and_itself_only(): void
     {
+        // LF-100694 — o Consultor só lê com equipa.
+        $team = $this->person('Formando da Equipa', 'Trainee', $this->siblingConsultant);
         $props = $this->orgChart($this->siblingConsultant);
 
-        // Âncora: o DE dele no topo e ele por baixo — dois nós, nenhum par.
+        // Âncora: o DE dele no topo, ele por baixo e a equipa dele — nenhum par.
         $this->assertSame($this->siblingDe->id, $props['tree'][0]['id']);
         $this->assertSame($this->siblingConsultant->id, $props['tree'][0]['children'][0]['id']);
-        $this->assertSame($this->ids($this->siblingDe, $this->siblingConsultant), $this->treeIds($props['tree']));
+        $this->assertSame($this->ids($this->siblingDe, $this->siblingConsultant, $team), $this->treeIds($props['tree']));
         $this->assertSame([], $props['unlinked']);
         $this->assertSame('propria_estrutura', $props['scope']);
     }
@@ -308,11 +310,15 @@ class VisibilityScopeTest extends TestCase
         $this->assertSame('rede_inteira', $props['scope']);
     }
 
-    public function test_org_chart_consultant_without_supervisor_sees_only_itself(): void
+    public function test_org_chart_consultant_without_supervisor_or_team_is_refused_and_with_a_team_sees_only_its_own(): void
     {
+        // LF-100694 — sem equipa e sem superior a página só o mostrava a ele.
+        $this->actingAs($this->loose)->get(route('organograma.index'))->assertNotFound();
+
+        $team = $this->person('Formando do Solto', 'Trainee', $this->loose);
         $props = $this->orgChart($this->loose);
 
-        $this->assertSame([$this->loose->id], $this->treeIds($props['tree']));
+        $this->assertSame($this->ids($this->loose, $team), $this->treeIds($props['tree']));
         $this->assertSame([], $props['unlinked']);
     }
 
@@ -320,15 +326,12 @@ class VisibilityScopeTest extends TestCase
     {
         $trainee = $this->person('Formando Sul', 'Trainee', $this->deSouth);
 
-        $props = $this->orgChart($trainee);
-
-        // Âncora: o superior e o próprio; o Consultor Sul (par) não aparece.
-        $this->assertSame($this->deSouth->id, $props['tree'][0]['id']);
-        $this->assertSame($this->ids($this->deSouth, $trainee), $this->treeIds($props['tree']));
+        // LF-100694 — o Formando sem equipa não entra por omissão.
+        $this->actingAs($trainee)->get(route('organograma.index'))->assertNotFound();
 
         // O Consultor na rede inteira não abre nada ao Formando.
         $this->setScope('Consultant', VisibilityScope::WHOLE_NETWORK);
-        $this->assertSame($this->ids($this->deSouth, $trainee), $this->treeIds($this->orgChart($trainee)['tree']));
+        $this->actingAs($trainee)->get(route('organograma.index'))->assertNotFound();
 
         $this->setScope('Trainee', VisibilityScope::WHOLE_NETWORK);
         $this->assertContains($this->ceo->id, $this->treeIds($this->orgChart($trainee)['tree']));
@@ -352,11 +355,12 @@ class VisibilityScopeTest extends TestCase
     {
         // O DE Irmão sai: o superior ativo do Consultor Irmão passa a ser o DDJ Norte.
         $this->siblingDe->syncRoles(['Inactive']);
+        $team = $this->person('Formando da Equipa', 'Trainee', $this->siblingConsultant);
 
         $props = $this->orgChart($this->siblingConsultant);
 
         $this->assertSame($this->ddj->id, $props['tree'][0]['id']);
-        $this->assertSame($this->ids($this->ddj, $this->siblingConsultant), $this->treeIds($props['tree']));
+        $this->assertSame($this->ids($this->ddj, $this->siblingConsultant, $team), $this->treeIds($props['tree']));
     }
 
     public function test_org_chart_restricted_survives_a_cycle_of_inactive_supervisors(): void
@@ -366,10 +370,11 @@ class VisibilityScopeTest extends TestCase
         $b = $this->person('Inativo B', 'Inactive', $a);
         $a->forceFill(['supervisor_id' => $b->id])->save();
         $this->consultantSouth->forceFill(['supervisor_id' => $a->id])->save();
+        $team = $this->person('Formando da Equipa', 'Trainee', $this->consultantSouth);
 
         $props = $this->orgChart($this->consultantSouth);
 
-        $this->assertSame([$this->consultantSouth->id], $this->treeIds($props['tree']));
+        $this->assertSame($this->ids($this->consultantSouth, $team), $this->treeIds($props['tree']));
     }
 
     public function test_a_consultant_setting_does_not_widen_a_screen_the_consultant_cannot_read(): void
@@ -460,6 +465,8 @@ class VisibilityScopeTest extends TestCase
         // Um par (mesmo DE) — sem ele um organograma que mostrasse os colegas
         // continuava com dois nós e nenhum teste o via.
         $peer = $this->person('Consultor Par', 'Consultant', $this->siblingDe);
+        // LF-100694 — o Consultor só lê com equipa; a equipa dele é dele, não terceiros.
+        $team = $this->person('Formando da Equipa', 'Trainee', $this->siblingConsultant);
 
         $everyone = User::all();
         foreach ($everyone as $u) {
@@ -467,7 +474,7 @@ class VisibilityScopeTest extends TestCase
         }
 
         $props = $this->orgChart($this->siblingConsultant);
-        $this->assertSame($this->ids($this->siblingDe, $this->siblingConsultant), $this->treeIds($props['tree']));
+        $this->assertSame($this->ids($this->siblingDe, $this->siblingConsultant, $team), $this->treeIds($props['tree']));
 
         $strings = $this->orgChartStrings($this->siblingConsultant);
 
@@ -476,7 +483,7 @@ class VisibilityScopeTest extends TestCase
         $this->assertContains('Consultor Irmão', $strings);
 
         foreach ($everyone as $u) {
-            if (in_array($u->id, [$this->siblingDe->id, $this->siblingConsultant->id], true)) {
+            if (in_array($u->id, [$this->siblingDe->id, $this->siblingConsultant->id, $team->id], true)) {
                 continue;
             }
             $u->refresh();
@@ -494,13 +501,14 @@ class VisibilityScopeTest extends TestCase
         // pode aparecer ao Consultor Irmão, nem o nome do inativo.
         $peer = $this->person('Consultor Par', 'Consultant', $this->siblingDe);
         $this->siblingDe->syncRoles(['Inactive']);
+        $team = $this->person('Formando da Equipa', 'Trainee', $this->siblingConsultant);
 
         $props = $this->orgChart($this->siblingConsultant);
 
         // Âncora: o primeiro superior ativo no topo e o próprio por baixo.
         $this->assertSame($this->ddj->id, $props['tree'][0]['id']);
         $this->assertSame([$this->siblingConsultant->id], array_column($props['tree'][0]['children'], 'id'));
-        $this->assertSame($this->ids($this->ddj, $this->siblingConsultant), $this->treeIds($props['tree']));
+        $this->assertSame($this->ids($this->ddj, $this->siblingConsultant, $team), $this->treeIds($props['tree']));
 
         $strings = $this->orgChartStrings($this->siblingConsultant);
         $this->assertContains('DDJ Norte', $strings);
