@@ -147,6 +147,26 @@ class PortalRobotMonitorTest extends TestCase
         $this->assertSame(1, substr_count($this->posts()[1], '· sessão '), 'only the new session');
     }
 
+    public function test_an_entry_known_only_from_the_history_still_counts_for_an_unconfirmed_exit(): void
+    {
+        // the `authenticated` callback was lost: result() logged the entry, then `closed` was lost too
+        $lostAuth = $this->robotSession(['authenticated_at' => null, 'entry_logged_at' => now()->subMinutes(30), 'finished_at' => now()->subMinutes(20), 'exit_logged_at' => now()->subMinutes(10), 'logout_status' => null]);
+        // entered, but the service said there was no portal session to end
+        $none = $this->robotSession(['authenticated_at' => now()->subMinutes(30), 'exit_logged_at' => now(), 'logout_status' => 'none']);
+        // never entered, nothing to end: not an alert
+        $this->robotSession(['status' => 'cancelled', 'exit_logged_at' => now(), 'logout_status' => 'none']);
+
+        $this->monitor();
+
+        $this->assertCount(1, $this->posts());
+        $this->assertStringContainsString(substr($lostAuth->uuid, 0, 8), $this->posts()[0]);
+        $this->assertStringContainsString(substr($none->uuid, 0, 8), $this->posts()[0]);
+        $this->assertSame(2, substr_count($this->posts()[0], '· sessão '));
+
+        $this->monitor(['--digest' => true]);
+        $this->assertStringContainsString('saídas não confirmadas / logout falhado: 2', $this->posts()[1]);
+    }
+
     public function test_sessions_that_do_not_open_alert_from_two_in_fifteen_minutes_and_recover(): void
     {
         $one = $this->robotSession(['status' => 'failed', 'reason' => 'start_failed', 'finished_at' => now()->subMinutes(3)]);
@@ -162,7 +182,7 @@ class PortalRobotMonitorTest extends TestCase
         $this->travel(20)->minutes();
         $this->monitor();
         $this->assertCount(2, $this->posts());
-        $this->assertStringContainsString('voltaram a abrir', $this->posts()[1]);
+        $this->assertStringContainsString('sem novas falhas de arranque', $this->posts()[1]);
     }
 
     public function test_the_same_document_on_an_unexpected_screen_in_two_sessions_means_the_portal_changed(): void
@@ -229,7 +249,7 @@ class PortalRobotMonitorTest extends TestCase
         $this->assertStringContainsString('at_irs 1 ok / 0 falhou', $digest);
         $this->assertStringContainsString('at_domicilio 0 ok / 1 falhou', $digest);
         $this->assertStringContainsString('login_timeout 1', $digest);
-        $this->assertStringContainsString('emails de fecho ao cliente: 1 enviados, 0 falhados', $digest);
+        $this->assertStringContainsString('emails de fecho ao cliente: 1 tentados, 0 falhados', $digest);
         $holder = $this->proposal->proposalDetails()->first()->accountHolders()->first();
         foreach (array_filter([$holder?->nif, $holder?->email, $holder?->name]) as $pii) {
             $this->assertStringNotContainsString((string) $pii, $digest);
@@ -239,13 +259,24 @@ class PortalRobotMonitorTest extends TestCase
     public function test_dry_run_prints_without_sending_or_keeping_state(): void
     {
         $this->streamDown = true;
-        config(['portal_robot.enabled' => false]);
+        $this->robotSession(['authenticated_at' => now(), 'exit_logged_at' => now(), 'logout_status' => 'failed']);
+        $this->robotSession(['status' => 'failed', 'reason' => 'busy', 'finished_at' => now()]);
+        $this->robotSession(['status' => 'failed', 'reason' => 'busy', 'finished_at' => now()]);
 
         $this->artisan('portal-robot:monitor', ['--dry-run' => true])
             ->expectsOutputToContain('a plataforma não chega ao serviço')
+            ->expectsOutputToContain('saída da conta do portal não confirmada')
+            ->expectsOutputToContain('sessões que não abrem')
             ->assertExitCode(0);
 
-        $this->assertSame([], $this->posts());
+        $this->assertSame([], $this->posts(), 'nothing reaches Discord');
+        foreach (['health', 'exits', 'no_start', 'identity', 'portal_changes'] as $key) {
+            $this->assertNull(\App\Support\MailGuardStore::cache()->get('portal_robot_monitor:' . $key), "no state for {$key}");
+        }
+
+        // and the real run afterwards still alerts: dry-run did not mark anything as alerted
+        $this->monitor();
+        $this->assertNotEmpty(collect($this->posts())->filter(fn ($p) => str_contains($p, 'saída da conta do portal não confirmada')));
     }
 
     public function test_it_is_scheduled_every_five_minutes_and_the_digest_at_eight_lisbon(): void

@@ -9,7 +9,8 @@ use Illuminate\Console\Command;
  * LF-100706 — avisos do robô dos portais no Discord lf-alerts (a cada 5 min)
  * e o resumo diário (--digest, 08:00 Lisboa). Calado com PORTAL_ROBOT_ENABLED
  * desligado ou sem DISCORD_ALERTS_WEBHOOK. --dry-run mostra as mensagens sem
- * enviar nem gravar estado (validação em DEV).
+ * enviar ao Discord nem gravar estado (validação em DEV); corre à mão e faz o
+ * GET ao /healthz interno do serviço quando ele está configurado.
  */
 class PortalRobotMonitorCommand extends Command
 {

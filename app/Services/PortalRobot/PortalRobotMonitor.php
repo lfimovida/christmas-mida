@@ -67,7 +67,7 @@ final class PortalRobotMonitor
     {
         $this->health();
         $this->unconfirmedExits();
-        $this->windowed('no_start', $this->noStart(), ':red_circle: **Robô dos portais: sessões que não abrem**', ':green_circle: **Robô dos portais: as sessões voltaram a abrir**');
+        $this->windowed('no_start', $this->noStart(), ':red_circle: **Robô dos portais: sessões que não abrem**', ':green_circle: **Robô dos portais: sem novas falhas de arranque nos últimos 15 min**');
         $this->portalChanges();
         $this->windowed('identity', $this->identityRefusals(), ':orange_circle: **Robô dos portais: identidade recusada várias vezes**', ':green_circle: **Robô dos portais: identidade sem recusas repetidas**');
 
@@ -150,7 +150,11 @@ final class PortalRobotMonitor
             substr($s->uuid, 0, 8),
             $s->proposal_id,
             strtoupper($s->portal),
-            $s->logout_status === 'failed' ? 'logout falhou' : 'saída não confirmada pelo serviço',
+            match ($s->logout_status) {
+                'failed' => 'logout falhou',
+                'none'   => 'o serviço não encontrou sessão a terminar depois da entrada',
+                default  => 'saída não confirmada pelo serviço',
+            },
             $s->exit_logged_at->clone()->setTimezone('Europe/Lisbon')->format('d-m H:i'),
         ))->implode("\n");
         $more = $new->count() > 10 ? "\n… e mais " . ($new->count() - 10) : '';
@@ -273,6 +277,7 @@ final class PortalRobotMonitor
 
         $reasons = $sessions->pluck('reason')->filter()->all();
         $unconfirmed = self::unconfirmed()->where('exit_logged_at', '>=', $from)->count();
+        // client_notified_at marca a tentativa (é posto antes do envio): «tentados», não «entregues»
         $notified = PortalRobotSession::query()->where('client_notified_at', '>=', $from)->count();
         $mailFailed = ProposalEmailLog::query()->where('email_type_key', ProposalEmailLog::CLIENT_EMAIL_FAILED_TYPE)
             ->where('sent_at', '>=', $from)->get(['context'])
@@ -282,7 +287,7 @@ final class PortalRobotMonitor
             ->values()->all();
 
         $text = sprintf(
-            ":bar_chart: **Robô dos portais: resumo das últimas 24 h** · %s\n%s\n%s\n· razões: %s\n· saídas não confirmadas / logout falhado: %d\n· emails de fecho ao cliente: %d enviados, %d falhados%s",
+            ":bar_chart: **Robô dos portais: resumo das últimas 24 h** · %s\n%s\n%s\n· razões: %s\n· saídas não confirmadas / logout falhado: %d\n· emails de fecho ao cliente: %d tentados, %d falhados%s",
             app()->environment(),
             implode("\n", $lines),
             $docLine,
@@ -299,14 +304,22 @@ final class PortalRobotMonitor
 
     // -- apoio ----------------------------------------------------------------
 
-    /** A3: logout falhado, ou fechada (pelo sweep) depois da entrada sem o serviço confirmar a saída. */
+    /**
+     * A3: logout falhado; ou, depois da entrada, fechada sem o serviço confirmar
+     * a saída (sweep, logout null) ou com o serviço a dizer que não havia sessão
+     * a terminar (`none`, o que closureData() também lê como não fechada). A
+     * entrada conta por `authenticated_at` OU `entry_logged_at`: com o callback
+     * `authenticated` perdido, result() regista só a entrada no histórico.
+     */
     private static function unconfirmed()
     {
         return PortalRobotSession::query()
             ->whereNotNull('exit_logged_at')
             ->where(function ($q) {
                 $q->where('logout_status', 'failed')
-                    ->orWhere(fn ($q) => $q->whereNull('logout_status')->whereNotNull('authenticated_at'));
+                    ->orWhere(fn ($q) => $q
+                        ->where(fn ($q) => $q->whereNull('logout_status')->orWhere('logout_status', 'none'))
+                        ->where(fn ($q) => $q->whereNotNull('authenticated_at')->orWhereNotNull('entry_logged_at')));
             });
     }
 
