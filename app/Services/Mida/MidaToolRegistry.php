@@ -2698,11 +2698,14 @@ class MidaToolRegistry
 
     private function recordLeadContactAttempt(array $args, User $user): array
     {
-        // recordAttempt uses findScopedLead, so a pool lead the caller can see is
-        // enough — the same rule as the button on the Centro de Leads card.
-        $lead = $this->visibleLeadsQuery($user)->find((int) ($args['lead_id'] ?? 0));
-        if (! $lead) {
-            return $this->fail('Lead não encontrada ou sem acesso.');
+        // LF-100657 (auditoria #48): recordAttempt uses findOwnedLead, so the
+        // lead must be in the caller's structure — an unclaimed pool lead is
+        // claimed first (claim_lead). Same rule as the card, which only offers
+        // the attempt form on an assigned lead; without it Mida previewed the
+        // write and the confirm then got a 403.
+        $lead = Lead::find((int) ($args['lead_id'] ?? 0));
+        if (! $lead || ! $this->ownsLead($lead, $user)) {
+            return $this->fail('Lead não encontrada ou fora da sua estrutura. Uma lead do Centro de Leads tem de ser apanhada (claim_lead) antes de registar uma tentativa.');
         }
 
         if ($form = $this->collectFields('record_lead_contact_attempt', [
@@ -5045,6 +5048,7 @@ class MidaToolRegistry
                     'name' => 'record_lead_contact_attempt',
                     'description' => 'Regista uma TENTATIVA DE CONTACTO a uma lead com o respectivo resultado (atendeu, nao_atendeu, sem_interesse, agendado) e uma nota opcional. '
                         .'É diferente de add_lead_note: esta conta para o histórico de tentativas do Centro de Leads e pode fazer a lead ser resgatada. '
+                        .'Só em leads da estrutura de quem pede (dono ou consultor atribuído); uma lead do Centro de Leads por apanhar tem de ser apanhada primeiro (claim_lead). '
                         .'ESCRITA: dry_run=true primeiro, dry_run=false após confirmação.',
                     'parameters' => [
                         'type' => 'object',

@@ -59,7 +59,7 @@ return Application::configure(basePath: dirname(__DIR__))
 
         // Exclude simulation routes from CSRF protection
         // Public simulators should work without authentication/CSRF tokens
-        // Authenticated simulators are also excepted for API/testing purposes
+        // Authenticated simulators are NOT excepted (LF-100657, audit #46)
         $middleware->validateCsrfTokens(except: [
             // Public simulator routes (no authentication required)
             'publico/simular/vida-pleno',
@@ -74,13 +74,15 @@ return Application::configure(basePath: dirname(__DIR__))
             'publico/simulacoes',
             'publico/simulacoes/*',
 
-            // Authenticated simulator routes (for API/testing)
-            'simular/vida-pleno',
-            'simular/vida-habitacao',
-            'simular/saude',
-            // LF-100175 — idem, o par autenticado.
+            // LF-100657 (auditoria #46): os simuladores AUTENTICADOS
+            // (simular/vida-pleno, vida-habitacao, saude, acidentes-pessoais)
+            // saíram desta lista — correm com a sessão do colaborador, por isso
+            // validam o CSRF como qualquer outra escrita (o frontend já manda o
+            // X-XSRF-TOKEN via fetchWithCsrfRetry). Nenhuma entrada desta lista
+            // pode cair numa rota com `auth` (SimulatorCsrfTest).
+            // LF-100175 — `simular/saude-rvs` fica: está FORA do grupo auth e
+            // só devolve o 308 para `simular/saude`.
             'simular/saude-rvs',
-            'simular/acidentes-pessoais',
 
             // RGPD consent token endpoint (public, no session)
             'publico/rgpd/*',
@@ -115,7 +117,12 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
 
         $middleware->group('api', [
-            \App\Http\Middleware\EnsureApiSession::class, // Ensure session is available for API routes
+            // LF-100657 (auditoria #14): o EnsureApiSession saiu. Lia o cookie de
+            // sessão ANTES do EncryptCookies e usava-o como id: o cookie de um
+            // browser (encriptado) nunca passava, só um id em claro copiado da
+            // tabela `sessions` — sem APP_KEY e sem CSRF. A sessão do grupo api
+            // vem só do Sanctum stateful (Referer/Origin do APP_URL), que
+            // desencripta o cookie e valida o CSRF.
             \Illuminate\Routing\Middleware\ThrottleRequests::class.':api', // Rate limiting
             \Laravel\Sanctum\Http\Middleware\EnsureFrontendRequestsAreStateful::class, // For session-based API auth (Sanctum)
             // LF-100648 — as rotas `auth:web` do grupo api também recusam uma
