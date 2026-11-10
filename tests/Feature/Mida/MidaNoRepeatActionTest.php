@@ -8,7 +8,6 @@ use App\Models\MidaMessage;
 use App\Models\User;
 use App\Services\Mida\Contracts\MidaProvider;
 use App\Services\Mida\MidaChatService;
-use App\Services\Mida\MidaNavigation;
 use App\Services\Mida\MidaPageContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -27,8 +26,9 @@ use Tests\TestCase;
  *  • o turno de ação guarda uma marca (ferramenta + rótulo, nunca valores) e o
  *    histórico repõe-no como ação concluída, não como «A abrir…» solto;
  *  • o prompt e o bloco da página deixam de mandar abrir sem pedido atual;
- *  • o servidor recusa open_page/navigate_platform numa mensagem que não pede
- *    para abrir nada, e o ciclo segue para a ferramenta de consulta.
+ *  • o servidor recusa só a repetição exata da ação anterior (mesma
+ *    ferramenta, mesmo alvo, sem pedido de reabrir nem valor novo), e o ciclo
+ *    segue para a ferramenta de consulta.
  */
 class MidaNoRepeatActionTest extends TestCase
 {
@@ -93,7 +93,8 @@ class MidaNoRepeatActionTest extends TestCase
         $this->assertStringNotContainsString('A abrir', (string) $second->content);
         $refusal = $provider->toolResults(2);
         $this->assertCount(1, $refusal);
-        $this->assertStringContainsString('não pediu para abrir nenhuma página nesta mensagem', $refusal[0]['error']);
+        $this->assertStringContainsString('já foi feita na mensagem anterior', $refusal[0]['error']);
+        $this->assertStringNotContainsString('Rui', $refusal[0]['error']);
         $this->assertSame(0, Lead::count());
 
         // O histórico do 2.º turno: a ação marcada como concluída, sem o «A abrir…» solto.
@@ -132,7 +133,7 @@ class MidaNoRepeatActionTest extends TestCase
         $answer = $this->send($ceo, $provider, $this->conversation($ceo), self::OPEN_FORM);
 
         $row = MidaMessage::findOrFail($answer->id);
-        $this->assertSame(['tool' => 'open_page', 'label' => 'o formulário «Nova lead»'], $row->tool_calls['action_done']);
+        $this->assertSame(['tool' => 'open_page', 'target' => 'form:lead_create', 'label' => 'o formulário «Nova lead»', 'confirmation' => true], $row->tool_calls['action_done']);
         $stored = (string) DB::table('mida_messages')->where('id', $answer->id)->value('tool_calls');
         foreach (self::PREFILL as $value) {
             $this->assertStringNotContainsString($value, $stored);
@@ -150,7 +151,7 @@ class MidaNoRepeatActionTest extends TestCase
 
         $this->assertSame('A abrir o processo «LFS.10.971»…', $answer->content);
         $row = MidaMessage::findOrFail($answer->id);
-        $this->assertSame(['tool' => 'open_page', 'label' => 'o processo'], $row->tool_calls['action_done']);
+        $this->assertSame(['tool' => 'open_page', 'target' => 'record:process', 'label' => 'o processo', 'confirmation' => true], $row->tool_calls['action_done']);
         $this->assertStringNotContainsString('LFS.10.971', json_encode($row->tool_calls, JSON_UNESCAPED_UNICODE));
     }
 
@@ -162,7 +163,7 @@ class MidaNoRepeatActionTest extends TestCase
 
         $first = $this->send($ceo, $provider, $conversation, 'abre o calendário');
         $this->assertSame('A abrir o calendário…', $first->content);
-        $this->assertSame(['tool' => 'navigate_platform', 'label' => 'o calendário'], MidaMessage::findOrFail($first->id)->tool_calls['action_done']);
+        $this->assertSame(['tool' => 'navigate_platform', 'target' => 'destination:calendar', 'label' => 'o calendário', 'confirmation' => true], MidaMessage::findOrFail($first->id)->tool_calls['action_done']);
 
         $this->send($ceo, $provider, $conversation, 'Quantas notificações tenho por ler?');
         $assistant = array_values(array_filter($this->history($provider, 0), fn ($m) => $m['role'] === 'assistant'));
@@ -187,47 +188,145 @@ class MidaNoRepeatActionTest extends TestCase
 
     // ---------------------------------------------- d) a guarda do servidor
 
-    public function test_the_guard_lets_the_legitimate_requests_through(): void
+    /** Abre o formulário no 1.º turno e devolve a conversa. */
+    private function formOpened(User $ceo, MidaFakeProvider $provider): MidaConversation
     {
-        $navigation = app(MidaNavigation::class);
-        $form = ['form' => 'lead_create'];
-        foreach ([
-            self::OPEN_FORM,
-            'Prepara-me uma lead para o Rui, rui@cliente.test',
-            'Nova lead: Rui Sintético, 912345678',
-            'sim, abre',
-            'sim',
-            'Pode ser.',
-            'ok, por favor',
-            'Mostra-me a ficha da lead',
-        ] as $text) {
-            $this->assertTrue($navigation->actionAsked('open_page', $form, $text), $text);
-        }
-        foreach ([
-            ['leva-me aos processos', 'processes'],
-            ['Podes levar-me até aos documentos?', 'documents'],
-            ['Quero ver o meu recibo de setembro de 2026', 'monthly_receipts'],
-            ['quero saber o total do meu recibo', 'monthly_receipts'],
-            ['as minhas comissões de outubro', 'commissions'],
-            ['leva-me lá', 'calendar'],
-            ['sim, vamos', 'calendar'],
-        ] as [$text, $destination]) {
-            $this->assertTrue($navigation->actionAsked('navigate_platform', ['destination' => $destination], $text), $text);
-        }
+        $conversation = $this->conversation($ceo);
+        $provider->willCallTool('open_page', ['form' => 'lead_create', 'prefill' => self::PREFILL]);
+        $this->assertNotNull($this->send($ceo, $provider, $conversation, self::OPEN_FORM)->navigation);
+
+        return $conversation;
     }
 
-    public function test_the_guard_refuses_a_question_that_asks_to_open_nothing(): void
+    public function test_ok_thanks_after_the_form_opened_does_not_open_it_again(): void
     {
-        $navigation = app(MidaNavigation::class);
-        foreach ([
-            self::COUNT_QUESTION,
-            'Quanto é isso?',
-            'Qual é o estado da lead do Rui?',
-            'E quantas leads novas tenho esta semana?',
-        ] as $text) {
-            $this->assertFalse($navigation->actionAsked('open_page', ['form' => 'lead_create'], $text), $text);
-            $this->assertFalse($navigation->actionAsked('navigate_platform', ['destination' => 'processes'], $text), $text);
+        $ceo = $this->staff('CEO', 'norepeat-thanks@synthetic.test');
+        $provider = new MidaFakeProvider;
+        $conversation = $this->formOpened($ceo, $provider);
+        $provider->willCallTool('open_page', ['form' => 'lead_create', 'prefill' => self::PREFILL], 'call_2')
+            ->alwaysAnswers('De nada!');
+
+        $answer = $this->send($ceo, $provider, $conversation, 'ok obrigado');
+
+        $this->assertNull($answer->navigation);
+        $this->assertSame('De nada!', $answer->content);
+    }
+
+    public function test_a_correction_with_a_new_phone_reopens_the_form(): void
+    {
+        $ceo = $this->staff('CEO', 'norepeat-fix@synthetic.test');
+        $provider = new MidaFakeProvider;
+        $conversation = $this->formOpened($ceo, $provider);
+        $prefill = ['phone' => '913333333'] + self::PREFILL;
+        $provider->willCallTool('open_page', ['form' => 'lead_create', 'prefill' => $prefill], 'call_2');
+
+        $answer = $this->send($ceo, $provider, $conversation, 'Muda o telefone para 913 333 333');
+
+        $this->assertSame('913333333', $answer->navigation['prefill']['values']['phone']);
+    }
+
+    public function test_an_explicit_reopen_is_allowed(): void
+    {
+        $ceo = $this->staff('CEO', 'norepeat-again@synthetic.test');
+        $provider = new MidaFakeProvider;
+        $conversation = $this->formOpened($ceo, $provider);
+        $provider->willCallTool('open_page', ['form' => 'lead_create', 'prefill' => self::PREFILL], 'call_2');
+
+        $answer = $this->send($ceo, $provider, $conversation, 'Fechei sem querer, abre outra vez o formulário');
+
+        $this->assertSame('A abrir o formulário «Nova lead»…', $answer->content);
+        $this->assertNotNull($answer->navigation);
+    }
+
+    public function test_a_different_target_right_after_an_action_is_allowed(): void
+    {
+        $ceo = $this->staff('CEO', 'norepeat-other@synthetic.test');
+        [$process] = $this->creditProcess($ceo, 'LFS.10.972');
+        $provider = new MidaFakeProvider;
+        $conversation = $this->formOpened($ceo, $provider);
+
+        $provider->willCallTool('navigate_platform', ['destination' => 'calendar'], 'call_2');
+        $calendar = $this->send($ceo, $provider, $conversation, 'agora leva-me ao calendário');
+        $this->assertSame('/calendario', $calendar->navigation['url']);
+
+        $provider->willCallTool('open_page', ['record_type' => 'process', 'record_id' => $process->id], 'call_3');
+        $record = $this->send($ceo, $provider, $conversation, 'processo '.$process->id);
+        $this->assertSame('A abrir o processo «LFS.10.972»…', $record->content);
+    }
+
+    public function test_a_slot_answer_to_midas_question_opens_the_form(): void
+    {
+        $ceo = $this->staff('CEO', 'norepeat-slot@synthetic.test');
+        $conversation = $this->conversation($ceo);
+        $provider = (new MidaFakeProvider)
+            ->willAnswer('Qual é o telefone do Rui?')
+            ->willCallTool('open_page', ['form' => 'lead_create', 'prefill' => self::PREFILL]);
+
+        $this->send($ceo, $provider, $conversation, 'Prepara-me uma lead para o Rui Sintético');
+        $answer = $this->send($ceo, $provider, $conversation, 'O telefone é 912345678');
+
+        $this->assertSame(self::PREFILL, $answer->navigation['prefill']['values']);
+    }
+
+    public function test_a_second_repeat_in_the_same_turn_ends_with_a_server_sentence(): void
+    {
+        $ceo = $this->staff('CEO', 'norepeat-twice@synthetic.test');
+        $provider = new MidaFakeProvider;
+        $conversation = $this->formOpened($ceo, $provider);
+        $logged = [];
+        \Illuminate\Support\Facades\Log::spy();
+        foreach (['debug', 'info', 'notice', 'warning', 'error', 'critical'] as $level) {
+            \Illuminate\Support\Facades\Log::shouldReceive($level)->andReturnUsing(function ($message, $context = []) use (&$logged) {
+                $logged[] = ['message' => $message, 'context' => $context];
+            });
         }
+        $provider->willCallTool('open_page', ['form' => 'lead_create', 'prefill' => self::PREFILL], 'call_2')
+            ->willCallTool('open_page', ['form' => 'lead_create', 'prefill' => self::PREFILL], 'call_3')
+            ->alwaysAnswers('NUNCA_CHAMADO');
+
+        $answer = $this->send($ceo, $provider, $conversation, self::COUNT_QUESTION);
+
+        $this->assertSame('O formulário «Nova lead» já está aberto. Em que posso ajudar?', $answer->content);
+        $this->assertNull($answer->navigation);
+        $this->assertSame(3, $provider->turns(), 'um turno no 1.º pedido, dois no 2.º: sem gastar as iterações');
+        $turns = array_values(array_filter($logged, fn ($l) => $l['message'] === 'Mida turn telemetry'));
+        $last = end($turns)['context'];
+        $this->assertSame(['repeat_action', 'repeat_action'], array_column($last['tool_calls'], 'refused'));
+        $this->assertStringNotContainsString('Rui', json_encode($last, JSON_UNESCAPED_UNICODE));
+    }
+
+    // ------------------------------------- a) os outros caminhos da marca
+
+    public function test_a_page_the_server_opened_for_a_claim_is_marked_and_the_model_text_kept(): void
+    {
+        $ceo = $this->staff('CEO', 'norepeat-claim@synthetic.test');
+        $conversation = $this->conversation($ceo);
+        $provider = (new MidaFakeProvider)
+            ->willAnswer('A abrir as comissões… Depois escolha o mês no topo.')
+            ->willAnswer('Tem 3 notificações.');
+
+        $first = $this->send($ceo, $provider, $conversation, 'quero ver as comissões deste ano');
+        $this->assertStringStartsWith('/comissoes', $first->navigation['url']);
+        $this->assertSame(['tool' => 'navigate_platform', 'target' => 'destination:commissions', 'label' => 'as comissões', 'confirmation' => false],
+            MidaMessage::findOrFail($first->id)->tool_calls['action_done']);
+
+        $this->send($ceo, $provider, $conversation, 'Quantas notificações tenho por ler?');
+        $assistant = array_values(array_filter($this->history($provider, 1), fn ($m) => $m['role'] === 'assistant'));
+        // O texto do modelo nunca é cortado: só sai a confirmação que o servidor gerou.
+        $this->assertSame("[Ação concluída num pedido anterior: abri as comissões. Já está feito; não repetir.]\n\nA abrir as comissões… Depois escolha o mês no topo.", $assistant[0]['content']);
+    }
+
+    public function test_a_navigation_turn_with_recalled_memory_is_marked_too(): void
+    {
+        $ceo = $this->staff('CEO', 'norepeat-memory@synthetic.test');
+        app(\App\Services\Mida\MidaMemoryService::class)->remember($ceo, 'style', 'Respostas curtas.');
+        $provider = (new MidaFakeProvider)->willCallTool('open_page', ['form' => 'lead_create', 'prefill' => self::PREFILL]);
+
+        $answer = $this->send($ceo, $provider, $this->conversation($ceo), self::OPEN_FORM);
+
+        $row = MidaMessage::findOrFail($answer->id);
+        $this->assertNotEmpty($row->tool_calls['memory_versions'], 'a resposta passou pelo legacyTurn (memória recordada)');
+        $this->assertSame('form:lead_create', $row->tool_calls['action_done']['target']);
     }
 
     public function test_a_short_yes_to_midas_own_offer_still_opens_the_form(): void

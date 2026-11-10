@@ -360,7 +360,7 @@ class MidaChatService
             $assistant = $conversation->messages()->create([
                 'role' => 'assistant', 'content' => $content, 'tokens_used' => 0,
                 'tool_calls' => ['memory_ids' => [], 'memory_versions' => [], 'untrusted_content' => false]
-                    + ($navigation ? ['action_done' => self::actionDone('navigate_platform', $command)] : []),
+                    + ($navigation ? ['action_done' => self::actionDone('navigate_platform', $command, true)] : []),
             ]);
             $assistant->navigation = $navigation;
             $this->maybeAutoTitle($conversation, $carried === [] ? $userText : 'Consulta de processos');
@@ -402,8 +402,11 @@ class MidaChatService
         $final = null;
         $processIds = [];
         $navigation = null;
-        // LF-100712 — a ação de página executada neste turno, para o histórico.
+        // LF-100712 — a ação de página executada neste turno, para o histórico,
+        // e a do turno anterior (a única que a guarda de repetição compara).
         $actionDone = null;
+        $previousAction = $this->meetingTurn ? null : $this->previousAction($conversation);
+        $refusedRepeats = 0;
         $navigationWasEmitted = false;
         $bufferedDeltas = [];
         $liveDeltas = false;
@@ -520,13 +523,24 @@ class MidaChatService
                 foreach ($requiredVersions as $id => $_) {
                     $requiredVersions[$id] = $snapshots[$id] ?? 0;
                 }
-                if (in_array($tc['name'], ['navigate_platform', 'open_page'], true) && ! $this->meetingTurn
-                    && ! app(MidaNavigation::class)->actionAsked($tc['name'], is_array($args) ? $args : [], $userText)) {
-                    // LF-100712 — o modelo repetia a ação do turno anterior (o
-                    // formulário «Nova lead» outra vez numa pergunta de contagem).
-                    // Sem pedido de abrir/ir nesta mensagem, nada se executa: o
-                    // modelo recebe a recusa e o ciclo continua para a resposta.
-                    $refusal = 'O utilizador não pediu para abrir nenhuma página nesta mensagem; as ações de mensagens anteriores já estão feitas. Não abra nada: responda à pergunta atual, com as ferramentas de consulta se precisar.';
+                $refused = null;
+                if ($previousAction !== null && in_array($tc['name'], ['navigate_platform', 'open_page'], true)
+                    && MidaNavigation::repeatsAction($previousAction, $tc['name'], is_array($args) ? $args : [], $userText)) {
+                    // LF-100712 — o modelo repetia, tal e qual, a ação do turno
+                    // anterior (o formulário «Nova lead» outra vez numa pergunta de
+                    // contagem; DEV, conversa 443). Só essa repetição exata é
+                    // travada: outro destino, um pedido para reabrir ou um valor
+                    // novo da mensagem atual passam.
+                    $refused = 'repeat_action';
+                    if (++$refusedRepeats > 1) {
+                        // Insistiu no mesmo turno: o servidor responde, sem gastar as iterações.
+                        $final = ['content' => self::alreadyOpen((string) $previousAction['label'])];
+                        if (isset($this->turnTelemetry['started_at'])) {
+                            $this->turnTelemetry['tool_calls'][] = ['name' => $tc['name'], 'duration_ms' => 0, 'result_bytes' => 0, 'ok' => false, 'refused' => $refused];
+                        }
+                        break 2;
+                    }
+                    $refusal = 'Esta ação ('.$previousAction['label'].') já foi feita na mensagem anterior e a página já está aberta. Não a repita: responda à mensagem atual do utilizador, com as ferramentas de consulta se precisar.';
                     $runTool = static fn () => ['ok' => false, 'content' => json_encode(['error' => $refusal], JSON_UNESCAPED_UNICODE)];
                 } elseif ($tc['name'] === 'remember' && ($requiredVersions !== [] || $toolEvidence !== [])) {
                     // Preferences must not be learned from a prompt containing client/process data.
@@ -552,7 +566,7 @@ class MidaChatService
                         'duration_ms' => (int) round((microtime(true) - $toolStartedAt) * 1000),
                         'result_bytes' => strlen((string) ($result['content'] ?? '')),
                         'ok' => (bool) ($result['ok'] ?? false),
-                    ];
+                    ] + ($refused !== null ? ['refused' => $refused] : []);
                 }
                 if (! empty($result['superseded_action_ids'])) {
                     // Our own confirmed write made these sibling previews stale;
@@ -616,7 +630,7 @@ class MidaChatService
                 }
                 if (in_array($tc['name'], ['navigate_platform', 'open_page'], true) && $result['ok'] && isset($result['navigation'])) {
                     $navigation = $result['navigation'];
-                    $actionDone = self::actionDone($tc['name'], is_array($args) ? $args : []);
+                    $actionDone = self::actionDone($tc['name'], is_array($args) ? $args : [], true);
                     $final = ['content' => 'A abrir '.$navigation['label'].'…'];
                     if ($emit) {
                         if ($processIds === [] && $carried === [] && $memoryVersions === []) {
@@ -785,7 +799,8 @@ class MidaChatService
                 $result = $this->tools->execute('navigate_platform', ['destination' => $claim['destination']], $user);
                 if (($result['ok'] ?? false) && isset($result['navigation'])) {
                     $navigation = $result['navigation'];
-                    $actionDone = self::actionDone('navigate_platform', ['destination' => $claim['destination']]);
+                    // O texto é do modelo: nenhuma frase do servidor a retirar no histórico.
+                    $actionDone = self::actionDone('navigate_platform', ['destination' => $claim['destination']], false);
                     $fulfilled = $index;
                 } else {
                     $edits[$index] = json_decode($result['content'], true)['error']
@@ -876,15 +891,18 @@ class MidaChatService
 
     /**
      * LF-100712 — a marca de ação de página concluída, guardada nos metadados
-     * da resposta. Só a ferramenta e um rótulo do catálogo («o formulário «Nova
-     * lead»», «o calendário», «o processo»): nunca os valores pré-preenchidos
-     * nem a referência do registo, que a retirada RGPD tem de poder apagar com
-     * o conteúdo (os metadados ficavam).
+     * da resposta: a ferramenta, o alvo do catálogo (form:lead_create,
+     * destination:calendar, record:process), o rótulo do catálogo («o
+     * formulário «Nova lead»», «o calendário», «o processo») e se a última
+     * parte da resposta é a confirmação «A abrir …» gerada pelo servidor.
+     * Nunca os valores pré-preenchidos nem a referência do registo, que a
+     * retirada RGPD tem de poder apagar com o conteúdo (os metadados ficavam).
      *
-     * @return array{tool: string, label: string}
+     * @return array{tool: string, target: string, label: string, confirmation: bool}
      */
-    private static function actionDone(string $tool, array $args): array
+    private static function actionDone(string $tool, array $args, bool $serverConfirmation): array
     {
+        $tool = $tool === 'open_page' ? 'open_page' : 'navigate_platform';
         $label = null;
         if ($tool === 'open_page') {
             $label = is_string($args['form'] ?? null) ? (MidaNavigation::PREFILL_FORMS[$args['form']]['label'] ?? null)
@@ -893,7 +911,30 @@ class MidaChatService
             $label = MidaNavigation::DESTINATIONS[$args['destination']][1] ?? null;
         }
 
-        return ['tool' => $tool === 'open_page' ? 'open_page' : 'navigate_platform', 'label' => $label ?? 'a página pedida'];
+        return ['tool' => $tool, 'target' => MidaNavigation::actionTarget($tool, $args), 'label' => $label ?? 'a página pedida',
+            'confirmation' => $serverConfirmation];
+    }
+
+    /** A marca action_done da última resposta desta conversa, ou null. */
+    private function previousAction(MidaConversation $conversation): ?array
+    {
+        $last = $conversation->messages()->where('role', 'assistant')->orderByDesc('id')->first();
+        $done = $last?->tool_calls['action_done'] ?? null;
+
+        return is_array($done) && is_string($done['target'] ?? null) && is_string($done['label'] ?? null) ? $done : null;
+    }
+
+    /** «O formulário «Nova lead» já está aberto. Em que posso ajudar?» — rótulo do catálogo, sem valores. */
+    private static function alreadyOpen(string $label): string
+    {
+        $participle = match (true) {
+            str_starts_with($label, 'os ') => 'abertos',
+            str_starts_with($label, 'as ') => 'abertas',
+            str_starts_with($label, 'a ') => 'aberta',
+            default => 'aberto',
+        };
+
+        return Str::ucfirst($label).' já está'.(in_array($participle, ['abertos', 'abertas'], true) ? 'ão' : '').' '.$participle.'. Em que posso ajudar?';
     }
 
     /**
@@ -901,8 +942,9 @@ class MidaChatService
      * executou uma ação de página (marca action_done) é reposta como ação
      * concluída: só com «A abrir …» ao lado do pedido com todos os argumentos,
      * um modelo que copia padrões repetia a chamada (LF-100712, DEV conversa
-     * 443). A confirmação «A abrir …» sai; o resto (avisos do servidor) fica.
-     * Mensagens sem a marca (conversas antigas) ficam como estavam.
+     * 443). Só sai a confirmação que o próprio servidor gerou para essa
+     * resposta (o último parágrafo, quando a marca o diz); o texto do modelo e
+     * os avisos do servidor ficam. Mensagens sem a marca ficam como estavam.
      */
     private static function historyContent(MidaMessage $message): string
     {
@@ -914,7 +956,16 @@ class MidaChatService
         $marker = '[Ação concluída num pedido anterior: abri '.$done['label']
             .(($done['tool'] ?? null) === 'open_page' ? ' para o utilizador rever' : '')
             .'. Já está feito; não repetir.]';
-        $rest = trim((string) preg_replace('/A abrir [^\n]*?…/u', '', $content));
+        $rest = $content;
+        if (($done['confirmation'] ?? false) === true) {
+            $paragraphs = explode("\n\n", $content);
+            $last = (string) end($paragraphs);
+            if (str_starts_with($last, 'A abrir ') && str_ends_with($last, '…') && ! str_contains($last, "\n")) {
+                array_pop($paragraphs);
+                $rest = implode("\n\n", $paragraphs);
+            }
+        }
+        $rest = trim($rest);
 
         return $rest === '' ? $marker : $marker."\n\n".$rest;
     }
