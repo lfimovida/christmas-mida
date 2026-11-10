@@ -1045,6 +1045,11 @@ final class MidaFragmentStore
                 if ($kept === $original) {
                     continue;
                 }
+                // LF-100644 — the receipt is the only pointer a retry has: clear
+                // the title and the bytes first, drop the receipt last. Each
+                // statement commits on its own (MyISAM/legacy tables), so a
+                // failure in between leaves the receipt for the reconcile.
+                DB::table('mida_conversations')->where('id', $message->conversation_id)->update(['title' => 'Removido']);
                 if ($message->content_format !== 'fragments') {
                     DB::table('mida_messages')->where('id', $message->id)->update(['content' => 'Removido', 'tool_calls' => null]);
                 } else {
@@ -1062,7 +1067,6 @@ final class MidaFragmentStore
                     $meta['tool_lead_ids'] = $evidence->leadIds($kept);
                     DB::table('mida_messages')->where('id', $message->id)->update(['tool_calls' => json_encode($meta, JSON_THROW_ON_ERROR)]);
                 }
-                DB::table('mida_conversations')->where('id', $message->conversation_id)->update(['title' => 'Removido']);
             }
         }, [], $owners);
     }

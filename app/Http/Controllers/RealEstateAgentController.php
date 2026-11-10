@@ -202,11 +202,16 @@ class RealEstateAgentController extends Controller
             abort(403, \App\Models\Lead::RGPD_REFUSED_EDIT_REFUSAL, ['X-Refusal-Reason' => '1']);
         }
 
+        // LF-100644: um pedido apagado no Centro de Leads já não tem pessoa. O
+        // trigger real_estate_leads_erased_fence põe nome/email/telefone/notas a
+        // nulo em qualquer escrita (também a de um formulário antigo); aqui só
+        // se deixa de os exigir, para o estado e as datas continuarem editáveis.
+        $personal = $lead->erased_at ? 'nullable' : 'required';
         $request->merge(['email' => $request->email ? Str::lower($request->email) : '']);
         $validated = $request->validate([
-            'name' => 'required|string|max:255',
-            'email' => 'required|string|email|max:255',
-            'phone' => 'required|string|max:255',
+            'name' => $personal.'|string|max:255',
+            'email' => $personal.'|string|email|max:255',
+            'phone' => $personal.'|string|max:255',
             'inquiry_date' => 'required|date',
             'status' => 'required|in:interested,viewing,offer,closed,lost',
             'notes' => 'nullable|string',

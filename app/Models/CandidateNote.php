@@ -16,6 +16,12 @@ class CandidateNote extends Model
         'note',
     ];
 
+    /** LF-100644 — nunca uma nota para um candidato já apagado (AcademyCandidate::whileExists). */
+    public function save(array $options = [])
+    {
+        return AcademyCandidate::whileExists((int) $this->candidate_id, fn () => parent::save($options));
+    }
+
     /**
      * Get the candidate that owns the note
      */

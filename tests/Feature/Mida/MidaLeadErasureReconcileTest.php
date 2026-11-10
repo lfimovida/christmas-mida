@@ -233,7 +233,7 @@ class MidaLeadErasureReconcileTest extends TestCase
             $this->assertDatabaseMissing('leads', ['id' => $leadId]);
             $this->assertDatabaseHas('mida_memories', ['id' => $memory->id]);
             $stored = DB::table('lead_deletions')->where('lead_id', $leadId)->value('mida_memory_ids');
-            $this->assertSame([$memory->id], json_decode($stored, true));
+            $this->assertSame([$memory->id], array_keys(json_decode($stored, true)));
 
             $this->artisan('mida:reconcile-erasures')
                 ->expectsOutput('Erased leads with Mida text: 0; purged: 0; retry: 1.')->assertFailed();

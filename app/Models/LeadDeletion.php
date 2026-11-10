@@ -34,6 +34,7 @@ class LeadDeletion extends Model
         'created_at',
         'mida_purged_at',
         'mida_memory_ids',
+        'mida_memory_review_ids',
     ];
 
     protected $casts = [
@@ -42,23 +43,66 @@ class LeadDeletion extends Model
         'created_at' => 'datetime',
         'mida_purged_at' => 'datetime',
         'mida_memory_ids' => 'array',
+        'mida_memory_review_ids' => 'array',
     ];
 
     /**
-     * LF-100644 — apaga as memórias da Mida guardadas nesta linha (só ids) e só
-     * depois limpa a lista: se falhar, o mida:reconcile-erasures repete.
+     * LF-100644 — o que identifica a memória que foi escolhida para apagar:
+     * dona, chave e texto, num HMAC com a chave da app (o ledger não guarda o
+     * texto, nem um hash dele que se adivinhe a partir de um telefone).
+     */
+    public static function memoryFingerprint(object $memory): string
+    {
+        return hash_hmac('sha256', $memory->user_id."\0".$memory->key."\0".$memory->value, (string) config('app.key'));
+    }
+
+    /**
+     * LF-100644 — apaga as memórias da Mida guardadas nesta linha (id => HMAC)
+     * e só depois limpa a lista: se falhar, o mida:reconcile-erasures repete.
+     *
+     * O id sozinho não prova nada: entre a escolha e o retry, o remember pode
+     * ter posto outra preferência na mesma linha. Debaixo da tranca da dona (a
+     * mesma do remember/forget), só sai a memória que ainda é a escolhida; a que
+     * mudou fica, sem ser revogada, em mida_memory_review_ids — o texto
+     * escolhido já não existe, e o novo não é desta lead.
      */
     public function eraseMidaMemories(): void
     {
-        $ids = array_map('intval', $this->mida_memory_ids ?? []);
-        if ($ids === []) {
+        $selected = $this->mida_memory_ids ?? [];
+        if ($selected === []) {
             return;
         }
 
-        \App\Services\Mida\MidaPrivateQueries::run(fn () => app(\App\Services\Mida\MidaFragmentStore::class)
-            ->mutateMemories($ids, fn () => \Illuminate\Support\Facades\DB::table('mida_memories')->whereIn('id', $ids)->delete()));
+        $store = app(\App\Services\Mida\MidaFragmentStore::class);
+        $superseded = \App\Services\Mida\MidaPrivateQueries::run(function () use ($store, $selected): array {
+            $superseded = [];
+            $owners = \Illuminate\Support\Facades\DB::table('mida_memories')->whereIn('id', array_keys($selected))->pluck('user_id')->unique();
+            foreach ($owners as $ownerId) {
+                $erase = function () use ($store, $selected, $ownerId, &$superseded): void {
+                    $same = [];
+                    foreach (\Illuminate\Support\Facades\DB::table('mida_memories')->where('user_id', $ownerId)->whereIn('id', array_keys($selected))->get(['id', 'user_id', 'key', 'value']) as $row) {
+                        if (hash_equals((string) $selected[$row->id], self::memoryFingerprint($row))) {
+                            $same[] = (int) $row->id;
+                        } else {
+                            $superseded[] = (int) $row->id;
+                        }
+                    }
+                    if ($same !== []) {
+                        $store->mutateMemories($same, fn () => \Illuminate\Support\Facades\DB::table('mida_memories')->whereIn('id', $same)->delete());
+                    }
+                };
+                // Sem dona não há remember que mude a linha entretanto.
+                ($owner = User::find($ownerId)) ? $store->memoryTool([], $owner, $erase) : $erase();
+            }
 
-        $this->update(['mida_memory_ids' => null]);
+            return $superseded;
+        });
+
+        $review = array_values(array_unique(array_merge($this->mida_memory_review_ids ?? [], $superseded)));
+        $this->update(['mida_memory_ids' => null, 'mida_memory_review_ids' => $review ?: null]);
+        if ($superseded !== []) {
+            \Illuminate\Support\Facades\Log::warning('LF-100644: memórias da Mida mudaram antes do apagamento; ficam para confirmação', ['lead_id' => $this->lead_id, 'memory_ids' => $superseded]);
+        }
     }
 
     public function deletedBy()

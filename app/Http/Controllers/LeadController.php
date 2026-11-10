@@ -1695,6 +1695,9 @@ class LeadController extends Controller
                 'notes' => null,
                 'ip_address' => null,
                 'user_agent' => null,
+                // LF-100644 — a marca e os nulos no mesmo UPDATE: o trigger
+                // real_estate_leads_erased_fence não deixa um writer repô-los.
+                'erased_at' => now(),
                 'updated_at' => now(),
             ]);
     }
@@ -1725,14 +1728,24 @@ class LeadController extends Controller
             ->map(fn ($id) => (int) $id)
             ->all();
 
-        $memoryIds = \App\Services\Mida\MidaPrivateQueries::run(function () use ($messageIds, $identifiers, $names): array {
+        // LF-100644 — id => HMAC do que foi escolhido (LeadDeletion::eraseMidaMemories
+        // só apaga a linha se ainda for esta); as que o nome não prova ficam
+        // para confirmação, sem apagar.
+        [$memories, $review] = \App\Services\Mida\MidaPrivateQueries::run(function () use ($messageIds, $identifiers, $names): array {
             $scoped = DB::table('mida_messages')->whereIn('id', $messageIds())->pluck('conversation_id')->unique()->values();
+            [$ids, $review] = \App\Services\RgpdConsentWithdrawalService::midaMemoryIdsMentioning($identifiers, $names, $scoped);
 
-            return \App\Services\RgpdConsentWithdrawalService::midaMemoryIdsMentioning($identifiers, $names, $scoped)
-                ->map(fn ($id) => (int) $id)->all();
+            return [
+                DB::table('mida_memories')->whereIn('id', $ids)->get(['id', 'user_id', 'key', 'value'])
+                    ->mapWithKeys(fn ($m) => [(int) $m->id => LeadDeletion::memoryFingerprint($m)])->all(),
+                $review->map(fn ($id) => (int) $id)->all(),
+            ];
         });
-        if ($memoryIds !== []) {
-            $deletion->update(['mida_memory_ids' => $memoryIds]);
+        if ($memories !== [] || $review !== []) {
+            $deletion->update(['mida_memory_ids' => $memories ?: null, 'mida_memory_review_ids' => $review ?: null]);
+        }
+        if ($review !== []) {
+            Log::warning('LF-100644: memórias da Mida com o nome da lead ficam para confirmação', ['lead_id' => $leadId, 'memory_ids' => $review]);
         }
 
         DB::afterCommit(function () use ($deletion, $messageIds, $leadId): void {

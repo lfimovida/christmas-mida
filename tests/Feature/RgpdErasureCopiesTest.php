@@ -229,14 +229,19 @@ class RgpdErasureCopiesTest extends TestCase
         $longer = MidaMemory::create(['user_id' => $ceo->id, 'key' => 'a', 'value' => 'Falar com Ana Silva Costa amanhã']);
         $particle = MidaMemory::create(['user_id' => $ceo->id, 'key' => 'b', 'value' => 'Falar com Ana Silva da Costa amanhã']);
         $prefixed = MidaMemory::create(['user_id' => $ceo->id, 'key' => 'c', 'value' => 'Falar com Maria Ana Silva amanhã']);
-        $whole = MidaMemory::create(['user_id' => $ceo->id, 'key' => 'd', 'value' => 'falar com ana silva amanhã']);
+        $whole = MidaMemory::create(['user_id' => $ceo->id, 'key' => 'd', 'value' => 'Falar com Ana Silva amanhã']);
+        // LF-100644 (F5): em minúsculas não se distingue «ana silva amanhã» de
+        // «ana silva costa»; a memória fica e vai para confirmação.
+        $lower = MidaMemory::create(['user_id' => $ceo->id, 'key' => 'e', 'value' => 'falar com ana silva amanhã']);
 
         $this->actingAs($ceo)->delete(route('leads.destroy', $lead->id))->assertRedirect();
 
-        foreach ([$longer, $particle, $prefixed] as $memory) {
+        foreach ([$longer, $particle, $prefixed, $lower] as $memory) {
             $this->assertDatabaseHas('mida_memories', ['id' => $memory->id]);
         }
         $this->assertDatabaseMissing('mida_memories', ['id' => $whole->id]);
+        $review = json_decode((string) \Illuminate\Support\Facades\DB::table('lead_deletions')->where('lead_id', $lead->id)->value('mida_memory_review_ids'), true);
+        $this->assertEqualsCanonicalizing([$longer->id, $particle->id, $prefixed->id, $lower->id], $review);
     }
 
     public function test_a_placeholder_or_shared_name_deletes_no_memory(): void

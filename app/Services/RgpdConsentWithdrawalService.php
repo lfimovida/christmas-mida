@@ -1279,25 +1279,38 @@ class RgpdConsentWithdrawalService
      * nome só nas contas das conversas que leram a lead.
      * Quem chama garante que os termos são só desta pessoa
      * (LeadController::midaMemoryTerms).
+     *
+     * Devolve [a apagar, a confirmar]: uma memória que a procura apanhou só
+     * pelo nome sem provar que é desta pessoa fica, e vai para confirmação.
+     *
+     * @return array{0: \Illuminate\Support\Collection<int, int>, 1: \Illuminate\Support\Collection<int, int>}
      */
-    public static function midaMemoryIdsMentioning(array $identifiers, array $names, $scopedConversations): \Illuminate\Support\Collection
+    public static function midaMemoryIdsMentioning(array $identifiers, array $names, $scopedConversations): array
     {
         $ids = self::midaMemoryIds($identifiers, $names, $scopedConversations);
         if ($names === [] || $ids->isEmpty()) {
-            return $ids;
+            return [$ids, collect()];
         }
 
-        return DB::table('mida_memories')->whereIn('id', $ids)->get(['id', 'value'])
+        $confirmed = DB::table('mida_memories')->whereIn('id', $ids)->get(['id', 'value'])
             ->filter(fn ($memory) => self::mentionsAny((string) $memory->value, $identifiers)
                 || self::mentionsWholeName((string) $memory->value, $names))
             ->pluck('id')->values();
+
+        return [$confirmed, $ids->diff($confirmed)->values()];
     }
 
     /**
-     * «Ana Silva» não é «Ana Silva Costa» nem «Maria Ana Silva». Sem separar
-     * nomes de frases, uma palavra com maiúscula colada ao nome (ou ligada por
-     * de/da/do/dos/das) conta como parte de um nome mais longo. «Cliente Ana
-     * Silva» também cai aqui: uma memória que fica é reparável, uma apagada não.
+     * «Ana Silva» não é «Ana Silva Costa», «Ana Silva-Costa», «Ana Silva e
+     * Costa» nem «Maria Ana Silva». Sem separar nomes de frases, uma palavra com
+     * maiúscula colada ao nome (ou ligada por de/da/do/dos/das/e, hífen ou
+     * apóstrofo) conta como parte de um nome mais longo. «Cliente Ana Silva»
+     * também cai aqui: uma memória que fica é reparável, uma apagada não.
+     *
+     * Essa regra só se lê com as maiúsculas de um nome: em «ana silva costa» ou
+     * «ANA SILVA COSTA» não se distingue a continuação do nome de uma frase
+     * («ana silva amanhã»). Sem «Ana Silva» escrito como nome, o texto não
+     * prova a identidade e a memória fica.
      *
      * @param  array<int, string>  $names
      */
@@ -1311,9 +1324,13 @@ class RgpdConsentWithdrawalService
                 continue;
             }
             foreach ($matches[0] as [$match, $offset]) {
+                if (! preg_match('/^(?:[A-Z][a-z]\S*|[A-Z]|d[aeo]s?|e)(?:\s+(?:[A-Z][a-z]\S*|[A-Z]|d[aeo]s?|e))*$/', $match)) {
+                    continue;
+                }
                 $before = substr($text, 0, $offset);
                 $after = substr($text, $offset + strlen($match));
-                if (! preg_match('/^\s+(?:d[aeo]s?\s+)?[A-Z]/', $after) && ! preg_match('/(?:^|[^\p{L}])[A-Z]\p{L}*\s+(?:d[aeo]s?\s+)?$/u', $before)) {
+                if (! preg_match('/^(?:\s+(?:(?:d[aeo]s?|e)\s+|d[\'`])?[A-Z]|\s*[-\'`]\s*\p{L})/u', $after)
+                    && ! preg_match('/(?:(?:^|[^\p{L}])[A-Z]\p{L}*\s+(?:d[aeo]s?\s+)?|\p{L}\s*[-\'`]\s*)$/u', $before)) {
                     return true;
                 }
             }

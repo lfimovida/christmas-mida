@@ -113,6 +113,9 @@ class ReconcileMidaErasures extends Command
             foreach ($rows as $row) {
                 try {
                     $row->eraseMidaMemories();
+                    if ($row->mida_memory_review_ids) {
+                        $this->warn(sprintf('Mida memories kept for review for erased lead ID %d: %d.', (int) $row->lead_id, count($row->mida_memory_review_ids)));
+                    }
                 } catch (\Throwable) {
                     $failed++;
                     $blocked[$row->lead_id] = true;
