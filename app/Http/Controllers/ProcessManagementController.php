@@ -14838,7 +14838,8 @@ class ProcessManagementController extends Controller
                 }
 
                 // Delete all documents related to the proposal
-                $documents = Document::where('proposal_id', $proposal->id)->get();
+                // LF-100657 (#66): também os ligados só a um titular deste processo.
+                $documents = Document::ofProcess($proposal)->get();
                 foreach ($documents as $document) {
                     DocumentStorageService::deleteDocument($document);
                 }

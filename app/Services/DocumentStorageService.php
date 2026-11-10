@@ -315,19 +315,26 @@ class DocumentStorageService
     /**
      * Delete a stored file from BOTH disks. Deleting only the private one would
      * leave a pre-LF-100089 public copy serving at /storage/... forever.
+     *
+     * Returns false when a disk refused the delete (disks are configured not
+     * to throw, so a failed delete is only a false) — LF-100657: a caller that
+     * records the file as gone must check it.
      */
-    public static function deleteFile(?string $path): void
+    public static function deleteFile(?string $path): bool
     {
         if (!$path) {
-            return;
+            return true;
         }
 
+        $ok = true;
         foreach ([self::DISK, 'public'] as $disk) {
             if (Storage::disk($disk)->exists($path) && Storage::disk($disk)->delete($path) === false) {
-                // Disks are configured not to throw: a failed delete is only a false.
                 Log::warning('Could not delete stored file', ['disk' => $disk, 'path' => $path]);
+                $ok = false;
             }
         }
+
+        return $ok;
     }
 
     /**

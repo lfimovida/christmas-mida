@@ -541,21 +541,37 @@ class RgpdConsentWithdrawalService
         if (! $proposal) {
             return;
         }
-        Document::where('proposal_id', $proposal->id)
+        // LF-100657 (auditoria #66): também os documentos ligados só a um
+        // titular deste processo (proposal_id nulo). Os titulares já foram
+        // anonimizados mas mantêm o id, por isso a seleção ainda os encontra.
+        Document::ofProcess($proposal)
             ->whereNull('purged_at')
             ->each(function ($doc) {
+                $deleted = true;
                 if ($doc->path) {
                     try {
                         // Both disks: an erasure that left the pre-LF-100089
                         // public copy in place would keep serving the document
                         // at /storage/... after the client withdrew consent.
-                        DocumentStorageService::deleteFile($doc->path);
+                        // Disks do not throw: a refused delete is a false.
+                        $deleted = DocumentStorageService::deleteFile($doc->path);
                     } catch (Throwable $e) {
+                        $deleted = false;
                         Log::warning('RGPD withdraw: failed to delete document file', [
                             'document_id' => $doc->id,
                             'error_class' => $e::class,
                         ]);
                     }
+                }
+                if (! $deleted) {
+                    // LF-100657: the file is still on disk, so the row must not
+                    // say it was purged. The name and note go now; the path and
+                    // a null purged_at stay, so the next purge or process delete
+                    // still finds the file.
+                    Log::warning('RGPD withdraw: document file kept, row left unpurged', ['document_id' => $doc->id]);
+                    $doc->update(['name' => self::PURGED_PLACEHOLDER, 'review_note' => null]);
+
+                    return;
                 }
                 $doc->update([
                     'name' => self::PURGED_PLACEHOLDER,
