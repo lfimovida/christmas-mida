@@ -18,6 +18,23 @@ export const RECORD_PAGES = {
     'Leads/Show': ['lead', 'lead'],
 };
 
+// LF-100712 — só os filtros que a navegação da Mida produz (mês/ano dos
+// recibos), para o servidor saber se o mesmo mês ainda está no ecrã. Nada mais
+// do URL sai (pesquisas e outros filtros ficam no browser).
+const QUERY_KEYS = ['month', 'year'];
+
+function queryOf(url) {
+    const raw = typeof url === 'string' ? url.split('#')[0].split('?')[1] : null;
+    if (!raw) return null;
+    const params = new URLSearchParams(raw);
+    const out = {};
+    for (const key of QUERY_KEYS) {
+        const value = params.get(key);
+        if (value !== null && /^\d{1,4}$/.test(value)) out[key] = Number(value);
+    }
+    return Object.keys(out).length > 0 ? out : null;
+}
+
 function pathOf(url) {
     if (typeof url !== 'string' || !url.startsWith('/') || url.startsWith('//')) return null;
     const path = url.split(/[?#]/)[0];
@@ -37,6 +54,10 @@ export function midaPageContext(page) {
         if (Number.isInteger(id) && id > 0) record = { type, id };
     }
     // LF-100712 — só quando há um formulário aberto (o servidor valida a chave).
+    const context = { path, record };
+    const query = queryOf(page?.url);
+    if (query) context.query = query;
     const form = currentOpenForm();
-    return form ? { path, record, open_form: form } : { path, record };
+    if (form) context.open_form = form;
+    return context;
 }

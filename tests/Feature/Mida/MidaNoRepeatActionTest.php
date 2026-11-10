@@ -346,7 +346,12 @@ class MidaNoRepeatActionTest extends TestCase
         $october = $this->send($ceo, $provider, $conversation, 'E o de outubro?');
         $this->assertStringContainsString('month=10', $october->navigation['url']);
 
-        $again = $this->send($ceo, $provider, $conversation, 'E quanto recebi nesse mês?', ['path' => '/comissoes']);
+        // «Ver todos os meses»: /comissoes sem filtro — o recibo de outubro já não está no ecrã.
+        $provider->willCallTool('navigate_platform', ['destination' => 'monthly_receipts', 'month' => 10, 'year' => 2026], 'call_all');
+        $all = $this->send($ceo, $provider, $conversation, 'Mostra-me só o recibo de outubro', ['path' => '/comissoes']);
+        $this->assertStringContainsString('month=10', $all->navigation['url']);
+
+        $again = $this->send($ceo, $provider, $conversation, 'E quanto recebi nesse mês?', ['path' => '/comissoes', 'query' => ['month' => 10, 'year' => 2026]]);
         $this->assertNull($again->navigation);
         $this->assertSame('Os recibos do mês já estão abertos. Em que posso ajudar?', $again->content);
     }

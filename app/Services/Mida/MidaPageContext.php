@@ -62,7 +62,16 @@ class MidaPageContext
         $form = $page['open_form'] ?? null;
         $openForm = is_string($form) && isset(MidaNavigation::PREFILL_FORMS[$form]) ? $form : null;
 
-        return $route === null && $record === null ? null : ['route' => $route, 'record' => $record, 'open_form' => $openForm];
+        // LF-100712 — o mês/ano do URL (só estas chaves, só inteiros plausíveis).
+        $query = [];
+        foreach (['month' => [1, 12], 'year' => [2000, 2100]] as $key => [$min, $max]) {
+            $value = filter_var($page['query'][$key] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => $min, 'max_range' => $max]]);
+            if ($value !== false) {
+                $query[$key] = $value;
+            }
+        }
+
+        return $route === null && $record === null ? null : ['route' => $route, 'record' => $record, 'open_form' => $openForm, 'query' => $query];
     }
 
     /** O nome da rota GET que serve este caminho, ou null. */

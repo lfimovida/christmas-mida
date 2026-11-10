@@ -971,7 +971,22 @@ class MidaChatService
         $resolved = app(MidaNavigation::class)->resolve($args, $user);
         $url = ($resolved['ok'] ?? false) ? ($resolved['navigation']['url'] ?? null) : null;
 
-        return is_string($url) && MidaPageContext::routeForPath(parse_url($url, PHP_URL_PATH) ?: null) === $page['route'];
+        if (! is_string($url) || MidaPageContext::routeForPath(parse_url($url, PHP_URL_PATH) ?: null) !== $page['route']) {
+            return false;
+        }
+        // Um URL com filtros (mês/ano) só está à frente da pessoa se a página
+        // mostrar os mesmos: «Ver todos os meses» não é o recibo de outubro.
+        // Um filtro que o widget não manda: falha aberta.
+        parse_str((string) parse_url($url, PHP_URL_QUERY), $wanted);
+        if (array_diff(array_keys($wanted), ['month', 'year']) !== []) {
+            return false;
+        }
+        $wanted = array_map('intval', $wanted);
+        $shown = (array) ($page['query'] ?? []);
+        ksort($wanted);
+        ksort($shown);
+
+        return $wanted === $shown;
     }
 
     /**

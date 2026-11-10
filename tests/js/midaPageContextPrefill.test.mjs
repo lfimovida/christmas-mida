@@ -9,7 +9,7 @@
 //   node --test tests/js/midaPageContextPrefill.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { midaPageContext } from '../../resources/js/Components/Mida/pageContext.js';
@@ -110,4 +110,25 @@ test('o contexto diz que formulário está aberto, e deixa de o dizer ao fechar'
 test('o ecrã das leads marca o formulário aberto enquanto o modal está montado', () => {
     const leads = source('resources/js/Pages/Leads/Index.jsx');
     assert.match(leads, /markFormOpen\("lead_create", showCreate\);\s*return \(\) => markFormOpen\("lead_create", false\);\s*\}, \[showCreate\]\);/);
+});
+
+test('o contexto leva só o mês/ano do URL, e só inteiros', () => {
+    assert.deepEqual(midaPageContext({ component: 'Comissoes/Consultor', url: '/comissoes?month=10&year=2026&search=Rui', props: {} }),
+        { path: '/comissoes', record: null, query: { month: 10, year: 2026 } });
+    assert.deepEqual(midaPageContext({ component: 'Comissoes/Consultor', url: '/comissoes?month=x', props: {} }), { path: '/comissoes', record: null });
+});
+
+// LF-100712 — cada formulário que o open_page pode preencher tem de dizer à
+// Mida quando está aberto; senão a guarda de repetição fica cega para ele.
+test('cada formulário de PREFILL_FORMS marca markFormOpen num ecrã', () => {
+    const php = source('app/Services/Mida/MidaNavigation.php');
+    const block = php.slice(php.indexOf('public const PREFILL_FORMS'), php.indexOf('public const RECORD_PAGES'));
+    const forms = [...block.matchAll(/'(\w+)' => \[\s*'route'/g)].map((m) => m[1]);
+    assert.ok(forms.length > 0, 'leu o catálogo');
+    const pages = readdirSync(resolve(root, 'resources/js/Pages'), { recursive: true })
+        .filter((f) => /\.(jsx|js|tsx)$/.test(f))
+        .map((f) => source('resources/js/Pages/' + f));
+    for (const form of forms) {
+        assert.ok(pages.some((code) => code.includes(`markFormOpen("${form}"`)), `${form} sem markFormOpen`);
+    }
 });
