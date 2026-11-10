@@ -35,6 +35,12 @@ function queryOf(url) {
     return Object.keys(out).length > 0 ? out : null;
 }
 
+function hasOtherQuery(url) {
+    const raw = typeof url === 'string' ? url.split('#')[0].split('?')[1] : null;
+    if (!raw) return false;
+    return [...new URLSearchParams(raw).keys()].some((key) => !QUERY_KEYS.includes(key));
+}
+
 function pathOf(url) {
     if (typeof url !== 'string' || !url.startsWith('/') || url.startsWith('//')) return null;
     const path = url.split(/[?#]/)[0];
@@ -57,6 +63,8 @@ export function midaPageContext(page) {
     const context = { path, record };
     const query = queryOf(page?.url);
     if (query) context.query = query;
+    // Outros filtros (pesquisa, consultor, estado…): só a marca, nunca os valores.
+    if (hasOtherQuery(page?.url)) context.other_query = true;
     const form = currentOpenForm();
     if (form) context.open_form = form;
     return context;

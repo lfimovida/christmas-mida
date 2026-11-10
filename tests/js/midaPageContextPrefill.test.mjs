@@ -18,7 +18,8 @@ import { markFormOpen, stashPrefill, takePrefill } from '../../resources/js/Comp
 test('o detalhe de um processo manda o caminho e o id do processo', () => {
     assert.deepEqual(
         midaPageContext({ component: 'ProcessManagement/Detail', url: '/processos/detalhe/LFS.10.1?tab=docs', props: { proposal: { id: 42, number: 'LFS.10.1' } } }),
-        { path: '/processos/detalhe/LFS.10.1', record: { type: 'process', id: 42 } },
+        // LF-100712 — «?tab=docs» só deixa a marca other_query (sem o valor).
+        { path: '/processos/detalhe/LFS.10.1', record: { type: 'process', id: 42 }, other_query: true },
     );
 });
 
@@ -114,6 +115,8 @@ test('o ecrã das leads marca o formulário aberto enquanto o modal está montad
 
 test('o contexto leva só o mês/ano do URL, e só inteiros', () => {
     assert.deepEqual(midaPageContext({ component: 'Comissoes/Consultor', url: '/comissoes?month=10&year=2026&search=Rui', props: {} }),
+        { path: '/comissoes', record: null, query: { month: 10, year: 2026 }, other_query: true });
+    assert.deepEqual(midaPageContext({ component: 'Comissoes/Consultor', url: '/comissoes?month=10&year=2026', props: {} }),
         { path: '/comissoes', record: null, query: { month: 10, year: 2026 } });
     assert.deepEqual(midaPageContext({ component: 'Comissoes/Consultor', url: '/comissoes?month=x', props: {} }), { path: '/comissoes', record: null });
 });

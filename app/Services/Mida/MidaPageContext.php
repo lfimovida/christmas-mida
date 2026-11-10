@@ -71,7 +71,10 @@ class MidaPageContext
             }
         }
 
-        return $route === null && $record === null ? null : ['route' => $route, 'record' => $record, 'open_form' => $openForm, 'query' => $query];
+        // A página tem outros filtros (só a marca booleana, sem valores).
+        $otherQuery = ($page['other_query'] ?? false) === true;
+
+        return $route === null && $record === null ? null : ['route' => $route, 'record' => $record, 'open_form' => $openForm, 'query' => $query, 'other_query' => $otherQuery];
     }
 
     /** O nome da rota GET que serve este caminho, ou null. */

@@ -965,7 +965,8 @@ class MidaChatService
             return $record !== null && $record['type'] === ($args['record_type'] ?? null)
                 && (int) $record['id'] === (int) MidaToolRegistry::positiveId($args['record_id'] ?? null);
         }
-        if (($page['route'] ?? null) === null) {
+        // Uma página filtrada (pesquisa, consultor…) não é a página que a Mida abriu.
+        if (($page['route'] ?? null) === null || ($page['other_query'] ?? false) === true) {
             return false;
         }
         $resolved = app(MidaNavigation::class)->resolve($args, $user);

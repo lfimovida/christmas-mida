@@ -460,6 +460,24 @@ class MidaNoRepeatActionTest extends TestCase
         $this->assertNull($this->send($ceo, $provider, $conversation, 'leva-me ao calendário', ['path' => '/calendario'])->navigation);
     }
 
+    public function test_a_filtered_page_is_not_the_page_mida_opened(): void
+    {
+        $ceo = $this->staff('Consultant', 'norepeat-filtered@synthetic.test');
+        $conversation = $this->conversation($ceo);
+        $documents = ['destination' => 'documents'];
+        $provider = (new MidaFakeProvider)
+            ->willCallTool('navigate_platform', $documents)
+            ->willCallTool('navigate_platform', $documents, 'call_2')
+            ->willCallTool('navigate_platform', $documents, 'call_3')
+            ->alwaysAnswers('Já está nos documentos.');
+
+        $this->assertNotNull($this->send($ceo, $provider, $conversation, 'leva-me aos documentos', self::FORM_CLOSED)->navigation);
+        // Filtrou a página (pesquisa): «mostra-me todos» volta à página sem filtro.
+        $this->assertNotNull($this->send($ceo, $provider, $conversation, 'mostra-me todos os documentos', ['path' => '/documentos', 'other_query' => true])->navigation);
+        // Sem filtro, a mesma chamada é repetição.
+        $this->assertNull($this->send($ceo, $provider, $conversation, 'mostra-me todos os documentos', ['path' => '/documentos'])->navigation);
+    }
+
     public function test_a_closed_form_reopens_without_a_reopen_verb(): void
     {
         $ceo = $this->staff('CEO', 'norepeat-closed@synthetic.test');
