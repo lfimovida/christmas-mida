@@ -806,6 +806,11 @@ final class MidaFragmentStore
                     $evidence = app(MidaToolEvidence::class);
                     $meta['tool_evidence'] = $evidence->withoutProcess($meta['tool_evidence'] ?? [], $processId);
                     $meta['tool_lead_ids'] = $evidence->leadIds($meta['tool_evidence']);
+                    // LF-100712 — a impressão da ação de página (HMAC que inclui o
+                    // id do processo aberto) sai com a retirada; fica só a marca.
+                    if (is_array($meta['action_done'] ?? null)) {
+                        unset($meta['action_done']['args_hash']);
+                    }
                     $positions = [];
                     foreach ((array) ($meta['fragment_sources'] ?? []) as $position => $source) {
                         if (array_key_exists((string) $processId, (array) ($source['process_versions'] ?? []))) {

@@ -898,7 +898,10 @@ class MidaChatService
      * Nunca os valores pré-preenchidos nem a referência do registo, que a
      * retirada RGPD tem de poder apagar com o conteúdo (os metadados ficavam).
      *
-     * @return array{tool: string, target: string, label: string, confirmation: bool}
+     * args_hash é um HMAC (chave da APP_KEY) da chamada, só para comparar por
+     * igualdade (MidaNavigation::repeatsAction).
+     *
+     * @return array{tool: string, target: string, label: string, confirmation: bool, args_hash: string}
      */
     private static function actionDone(string $tool, array $args, bool $serverConfirmation): array
     {
@@ -912,29 +915,38 @@ class MidaChatService
         }
 
         return ['tool' => $tool, 'target' => MidaNavigation::actionTarget($tool, $args), 'label' => $label ?? 'a página pedida',
-            'confirmation' => $serverConfirmation];
+            'confirmation' => $serverConfirmation, 'args_hash' => MidaNavigation::actionHash($tool, $args)];
     }
 
-    /** A marca action_done da última resposta desta conversa, ou null. */
+    /**
+     * A ação concluída mais recente entre as últimas 5 respostas desta conversa,
+     * ou null. Um turno recusado ou só de texto não a apaga: a repetição dois
+     * turnos depois continua a ser repetição.
+     */
     private function previousAction(MidaConversation $conversation): ?array
     {
-        $last = $conversation->messages()->where('role', 'assistant')->orderByDesc('id')->first();
-        $done = $last?->tool_calls['action_done'] ?? null;
+        foreach ($conversation->messages()->where('role', 'assistant')->orderByDesc('id')->limit(5)->get() as $row) {
+            $done = $row->tool_calls['action_done'] ?? null;
+            if (is_array($done) && is_string($done['target'] ?? null) && is_string($done['label'] ?? null)) {
+                return $done;
+            }
+        }
 
-        return is_array($done) && is_string($done['target'] ?? null) && is_string($done['label'] ?? null) ? $done : null;
+        return null;
     }
 
     /** «O formulário «Nova lead» já está aberto. Em que posso ajudar?» — rótulo do catálogo, sem valores. */
     private static function alreadyOpen(string $label): string
     {
-        $participle = match (true) {
-            str_starts_with($label, 'os ') => 'abertos',
-            str_starts_with($label, 'as ') => 'abertas',
-            str_starts_with($label, 'a ') => 'aberta',
-            default => 'aberto',
+        // O artigo do rótulo do catálogo dá o género e o número.
+        $state = match (true) {
+            str_starts_with($label, 'os ') => 'já estão abertos',
+            str_starts_with($label, 'as ') => 'já estão abertas',
+            str_starts_with($label, 'a ') => 'já está aberta',
+            default => 'já está aberto',
         };
 
-        return Str::ucfirst($label).' já está'.(in_array($participle, ['abertos', 'abertas'], true) ? 'ão' : '').' '.$participle.'. Em que posso ajudar?';
+        return Str::ucfirst($label).' '.$state.'. Em que posso ajudar?';
     }
 
     /**

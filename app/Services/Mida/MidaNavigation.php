@@ -351,53 +351,84 @@ class MidaNavigation
     }
 
     /**
-     * LF-100712 — esta chamada repete, tal e qual, a ação do turno anterior?
+     * LF-100712 — a impressão digital de uma chamada: HMAC-SHA256 (chave
+     * derivada da APP_KEY) da ferramenta, do alvo e dos argumentos
+     * canonicalizados. Só serve para comparar duas chamadas por igualdade;
+     * nem os argumentos nem os valores ficam guardados.
+     */
+    public static function actionHash(string $tool, array $args): string
+    {
+        $payload = json_encode([$tool, self::actionTarget($tool, $args), self::canonicalArgs($args)], JSON_UNESCAPED_UNICODE);
+
+        return hash_hmac('sha256', (string) $payload, 'mida-action|'.config('app.key'));
+    }
+
+    /**
+     * Chaves ordenadas; texto aparado, minúsculo, sem acentos e com espaços
+     * colapsados; telefones pelos últimos 9 dígitos; vazios e nulos largados.
+     */
+    private static function canonicalArgs(array $args): array
+    {
+        $out = [];
+        foreach ($args as $key => $value) {
+            if (is_array($value)) {
+                $value = self::canonicalArgs($value);
+                if ($value === []) {
+                    continue;
+                }
+            } elseif (is_string($value) || is_int($value) || is_float($value)) {
+                $value = Str::squish(Str::lower(Str::ascii(trim((string) $value))));
+                $compact = (string) preg_replace('/[\s().+\-]+/', '', $value);
+                if (strlen($compact) >= 9 && ctype_digit($compact)) {
+                    $value = substr($compact, -9);
+                }
+                if ($value === '') {
+                    continue;
+                }
+            } elseif ($value === null) {
+                continue;
+            }
+            $out[(string) $key] = $value;
+        }
+        ksort($out, SORT_STRING);
+
+        return $out;
+    }
+
+    /**
+     * Um pedido explícito para (re)abrir: abre/abrir/reabre, «volta a abrir»,
+     * «de novo», «novamente», ou «outra vez» junto de um formulário/página.
+     * «Mostra-me…», «vamos ver…» ou «leva-me…» não contam: são perguntas ou
+     * navegação para onde a pessoa já está.
+     */
+    public static function reopenRequested(string $text): bool
+    {
+        $text = self::normalise($text);
+        $noun = '(?:formulario|pagina|ecra|ficha)';
+
+        return (bool) preg_match('/\b(?:abr(?:e|es|a|ir)|reabr(?:e|es|a|ir)|de novo|novamente)\b/', $text)
+            || (bool) preg_match('/\b'.$noun.'\b.{0,30}\boutra vez\b|\boutra vez\b.{0,30}\b'.$noun.'\b/', $text);
+    }
+
+    /**
+     * LF-100712 — esta chamada repete, tal e qual, uma ação já feita?
      *
      * A guarda visa só o bug medido (DEV, conversa 443: o formulário «Nova
-     * lead» aberto outra vez numa pergunta de contagem). É repetição quando
-     * TUDO se verifica:
-     *  • a resposta anterior executou a mesma ferramenta no mesmo alvo do
-     *    catálogo (action_done.target);
-     *  • a mensagem atual não tem um verbo explícito de (re)abrir/ir;
-     *  • nenhum valor dos argumentos desta chamada (texto com 3+ caracteres,
-     *    sem maiúsculas nem acentos; telefones só pelos dígitos) aparece na
-     *    mensagem atual — uma correção («muda o telefone para 913…») ou a
-     *    resposta a um campo em falta reabre o formulário.
-     * Tudo o resto passa: outro alvo, ofertas, novos pedidos.
+     * lead» aberto outra vez numa pergunta de contagem): recusa quando a
+     * chamada é idêntica à última ação concluída (mesma ferramenta, mesmo
+     * alvo, mesmos argumentos — args_hash) e a mensagem não pede para reabrir.
+     * Qualquer argumento diferente (outro registo, outro mês, um campo tirado
+     * ou corrigido) passa.
      *
-     * @param  array{tool?: string, target?: string}  $previous  a marca action_done da resposta anterior
+     * @param  array{tool?: string, target?: string, args_hash?: string}  $previous  a marca action_done
      */
     public static function repeatsAction(array $previous, string $tool, array $args, string $text): bool
     {
-        if (($previous['tool'] ?? null) !== $tool || ($previous['target'] ?? null) !== self::actionTarget($tool, $args)) {
-            return false;
-        }
-        $normalised = self::normalise($text);
-        $reopen = '(?:abr(?:e|es|a|am|ir|o)|reabr(?:e|a|ir)|mostr(?:a|e|ar)|lev(?:a|e|ar)|vai|vamos|ir|volta|voltar|naveg(?:a|ar))'
-            . '|outra vez|de novo|novamente';
-        if (preg_match('/\b(?:'.$reopen.')\b/', $normalised)) {
-            return false;
-        }
-        $digits = (string) preg_replace('/\D+/', '', $text);
-        $values = [];
-        array_walk_recursive($args, function ($value, $key) use (&$values) {
-            // As chaves do catálogo (form, record_type, destination) não são valores do utilizador.
-            if ((is_string($value) || is_int($value)) && ! in_array($key, ['form', 'record_type', 'destination'], true)) {
-                $values[] = (string) $value;
-            }
-        });
-        foreach ($values as $value) {
-            $plain = self::normalise($value);
-            if (mb_strlen($plain) >= 3 && preg_match('/(?<![a-z0-9])'.preg_quote($plain, '/').'(?![a-z0-9])/', $normalised)) {
-                return false;
-            }
-            $valueDigits = (string) preg_replace('/\D+/', '', $value);
-            if (strlen($valueDigits) >= 3 && strlen($valueDigits) >= strlen(trim($value)) - 4 && str_contains($digits, $valueDigits)) {
-                return false;
-            }
-        }
-
-        return true;
+        return ($previous['tool'] ?? null) === $tool
+            && ($previous['target'] ?? null) === self::actionTarget($tool, $args)
+            && is_string($previous['args_hash'] ?? null)
+            && hash_equals($previous['args_hash'], self::actionHash($tool, $args))
+            && ! self::reopenRequested($text);
     }
 
     /**
