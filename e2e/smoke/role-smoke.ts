@@ -3,7 +3,15 @@ import { RoleDef, ROLES, roleDef, RoleKey } from '../helpers/env';
 import { expectPageLoads, expectRefused, homepageTargets } from '../helpers/smoke.helper';
 import { dismissHomepagePopups } from '../helpers/homepage.helper';
 import { gotoReady } from '../helpers/wait.helper';
-import { ACCESS, HOMEPAGE_EXTRA, IGNORED_HOME_LINKS, REFUSAL_SHAPE, SETTINGS_OPEN, SETTINGS_PAGES } from './access';
+import {
+  ACCESS,
+  HOMEPAGE_EXTRA,
+  IGNORED_HOME_LINKS,
+  KNOWN_WRONG_HOME_LINKS,
+  REFUSAL_SHAPE,
+  SETTINGS_OPEN,
+  SETTINGS_PAGES,
+} from './access';
 
 /**
  * Gera o smoke de um grupo de papéis (um ficheiro `<grupo>.smoke.spec.ts`
@@ -19,6 +27,7 @@ export function roleSmoke(group: NonNullable<RoleDef['group']>): void {
   for (const role of roles) {
     const base = ACCESS[role];
     const access = { ...base, allowed: [...new Set([...base.allowed, ...(HOMEPAGE_EXTRA[role] ?? [])])] };
+    const knownWrong = KNOWN_WRONG_HOME_LINKS[role] ?? [];
     test.describe(`${roleDef(role).label}${access.measured ? '' : ' (matriz não medida)'}`, () => {
       test.use({ role });
 
@@ -68,10 +77,24 @@ export function roleSmoke(group: NonNullable<RoleDef['group']>): void {
           (l) =>
             !access.allowed.includes(l) &&
             !(l in (access.redirects ?? {})) &&
+            !knownWrong.some((k) => k.path === l) &&
             !IGNORED_HOME_LINKS.some((i) => i.pattern.test(l)),
         );
         expect(outside, 'link da página inicial fora da matriz (acrescenta a access.ts)').toEqual([]);
       });
+
+      // Defeito conhecido (e2e/KNOWN-BUGS.md): a página inicial oferece hoje
+      // este link e não devia. Teste normal que afirma o defeito (não test.fail:
+      // esse aceitaria QUALQUER erro como a falha esperada — revisão do #969).
+      // Fica vermelho quando o defeito for corrigido: apaga a entrada.
+      for (const { path, id } of knownWrong) {
+        test(`${id} — defeito conhecido: a página inicial ainda oferece ${path}`, async ({ page }) => {
+          await gotoReady(page, '/pagina-inicial');
+          await dismissHomepagePopups(page);
+          const links = await homepageTargets(page);
+          expect(links, `${id} corrigido? apaga a entrada de KNOWN_WRONG_HOME_LINKS e de e2e/KNOWN-BUGS.md`).toContain(path);
+        });
+      }
     });
   }
 }
