@@ -302,7 +302,7 @@ class MidaNoRepeatActionTest extends TestCase
         $ceo = $this->staff('CEO', 'norepeat-claim@synthetic.test');
         $conversation = $this->conversation($ceo);
         $provider = (new MidaFakeProvider)
-            ->willAnswer('A abrir as comissões… Depois escolha o mês no topo.')
+            ->willAnswer("Claro, já trato disso.\n\nA abrir as comissões…")
             ->willAnswer('Tem 3 notificações.');
 
         $first = $this->send($ceo, $provider, $conversation, 'quero ver as comissões deste ano');
@@ -313,7 +313,7 @@ class MidaNoRepeatActionTest extends TestCase
         $this->send($ceo, $provider, $conversation, 'Quantas notificações tenho por ler?');
         $assistant = array_values(array_filter($this->history($provider, 1), fn ($m) => $m['role'] === 'assistant'));
         // O texto do modelo nunca é cortado: só sai a confirmação que o servidor gerou.
-        $this->assertSame("[Ação concluída num pedido anterior: abri as comissões. Já está feito; não repetir.]\n\nA abrir as comissões… Depois escolha o mês no topo.", $assistant[0]['content']);
+        $this->assertSame("[Ação concluída num pedido anterior: abri as comissões. Já está feito; não repetir.]\n\nClaro, já trato disso.\n\nA abrir as comissões…", $assistant[0]['content']);
     }
 
     public function test_a_navigation_turn_with_recalled_memory_is_marked_too(): void
