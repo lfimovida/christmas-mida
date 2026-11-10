@@ -5,7 +5,8 @@ import { expectNoPageErrors } from "../../../helpers/page-errors.helper";
 
 // LF-100700 — smoke pré-deploy: a Mida responde a uma pergunta (uma chamada
 // ao fornecedor de IA, conta de uma mensagem no limite diário do CEO de
-// teste). Só na staging (escrita): enviar uma mensagem é um POST.
+// teste). Só na staging (escrita): enviar uma mensagem é um POST. MIDA_ENABLED=true
+// na lf-staging-authz desde 10/11 (Release & Ops); chave Azure partilhada dev/staging.
 test.describe("Mida — responde a uma pergunta", { tag: "@predeploy" }, () => {
     // Na staging a Mida vê-se só por CEO/SuperAdmin/Marketing/3D Designer.
     test.use({ role: "ceo" });
@@ -14,11 +15,6 @@ test.describe("Mida — responde a uma pergunta", { tag: "@predeploy" }, () => {
         page,
         pageErrors,
     }) => {
-        // MIDA_ENABLED está desligado na staging (10/11); liga-se com E2E_MIDA=1 quando a Mida estiver ligada lá.
-        test.skip(
-            process.env.E2E_MIDA !== "1",
-            "Mida desligada na staging (MIDA_ENABLED=false): E2E_MIDA=1 para correr",
-        );
         await gotoReady(page, "/pagina-inicial");
         await dismissHomepagePopups(page);
 
