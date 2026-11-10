@@ -24,7 +24,7 @@ class EnsureProposalSessionExists
         // Check if the proposal session exists
         if (!$request->session()->has('proposal')) {
             return redirect()->route('proposal.business-sector')
-                             ->with('error', 'Your session has expired. Please start again.');
+                             ->with('error', 'A sessão da proposta expirou. Por favor, recomece.');
         }
 
         return $next($request);
