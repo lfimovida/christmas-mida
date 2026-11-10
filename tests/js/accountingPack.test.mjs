@@ -217,3 +217,66 @@ test('the homepage card is drawn only when routeAccess.accounting is true', asyn
         else assert.equal(text, '');
     }
 });
+
+// ---- Vitor 10/11 (FAIL do #949) ----
+
+test('a refused upload shows its reason on the month page and on the index (flash drawn by the page)', async () => {
+    // O Inertia 1.x não dispara `navigate` quando o redirect volta ao MESMO URL
+    // (setPage com replace), e é do `navigate` que sai o toast global do flash:
+    // o «Não aceites: …» do servidor nunca aparecia. A página desenha-o.
+    const reason = 'Não aceites: notas.txt: Tipo de ficheiro não aceite (só PDF, JPG ou PNG).';
+    const month = plain(renderPage(Month, monthProps({ flash: { error: reason } })));
+    assert.match(month, /Não aceites: notas\.txt: Tipo de ficheiro não aceite/);
+    const html = renderPage(Month, monthProps({ flash: { warning: '1 documento carregado. Não aceites: x.txt: tipo' } }));
+    assert.match(html, /role="alert"/);
+    assert.match(plain(html), /1 documento carregado\. Não aceites: x\.txt/);
+    assert.match(plain(renderPage(Month, monthProps({ flash: { success: '2 documentos carregados.' } }))), /2 documentos carregados\./);
+    assert.doesNotMatch(plain(renderPage(Month, monthProps({ flash: {} }))), /Não aceites/);
+
+    const index = plain(renderPage(Index, { auth: { user: { id: 1 } }, months: [], maxFiles: 60, flash: { error: reason } }));
+    assert.match(index, /Não aceites: notas\.txt/);
+
+    // Desenhado pela página: o toast global não o repete quando o `navigate` dispara.
+    const { INLINE_FLASH, globalFlashToasts } = await import('../../resources/js/lib/flashToast.js');
+    for (const page of ['Accounting/Index', 'Accounting/Month']) {
+        assert.deepEqual([...INLINE_FLASH[page]].sort(), ['error', 'success', 'warning']);
+        assert.deepEqual(globalFlashToasts({ component: page, props: { flash: { error: reason, success: 'x', warning: 'y' } } }), []);
+    }
+});
+
+test('the auto-refresh keeps polling when a poll returns the same read states (backing off), and stops when nothing is busy', async () => {
+    const { createAutoReload } = await import('../../resources/js/lib/accounting.js');
+    const timers = [];
+    const cancelled = [];
+    let reloads = 0;
+    const auto = createAutoReload({
+        schedule: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
+        cancel: (id) => cancelled.push(id),
+        reload: () => { reloads++; },
+    });
+    const queued = () => [doc({ id: 1, read_status: 'pending' }), doc({ id: 2 })];
+
+    assert.equal(auto.onProps(queued(), true), RELOAD_MIN_MS);
+    timers.at(-1).fn();
+    assert.equal(reloads, 1);
+    // A recarga volta com os MESMOS estados (array novo, igual): agenda outra, mais devagar.
+    assert.equal(auto.onProps(queued(), true), RELOAD_MIN_MS * 2);
+    assert.equal(auto.onProps(queued(), true), RELOAD_MIN_MS * 4);
+    assert.equal(timers.length, 3);
+    // Progresso: volta aos 15 s.
+    assert.equal(auto.onProps([doc({ id: 1, read_status: 'processing' }), doc({ id: 2 })], true), RELOAD_MIN_MS);
+    // Uma resposta nova cancela o temporizador anterior (nunca dois em paralelo).
+    assert.deepEqual(cancelled, [1, 2, 3]);
+    // Nada em curso, ou sem IA: pára.
+    assert.equal(auto.onProps([doc()], true), null);
+    assert.equal(auto.onProps(queued(), false), null);
+    assert.equal(timers.length, 4);
+    auto.stop();
+
+    // A página chama-o a cada resposta (dependência `documents`, um array novo
+    // em cada recarga), não só quando o progressKey muda — era isso que parava.
+    const { readFileSync } = await import('node:fs');
+    const source = readFileSync(new URL('../../resources/js/Pages/Accounting/Month.jsx', import.meta.url), 'utf8');
+    assert.match(source, /onProps\(documents, aiConfigured\);?\s*\}, \[documents, aiConfigured\]\)/);
+    assert.doesNotMatch(source, /\}, \[key, aiConfigured\]\)/);
+});

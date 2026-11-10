@@ -179,10 +179,17 @@ class AccountingController extends Controller
             }
         }
 
-        $document->update($fields + [
-            'reviewed_fields' => array_values(array_unique([...($document->reviewed_fields ?? []), ...array_keys($fields)])),
-        ]);
-        AccountingExtraction::followDate($document);
+        // Relido com bloqueio: a cópia do route binding pode ser anterior a
+        // outra correção gravada entretanto (outro separador, duplo clique), e
+        // juntar as marcas «revisto» a essa cópia apagava as dela — uma
+        // releitura escrevia depois por cima do campo já corrigido.
+        DB::transaction(function () use ($document, $fields) {
+            $fresh = AccountingDocument::whereKey($document->id)->lockForUpdate()->firstOrFail();
+            $fresh->update($fields + [
+                'reviewed_fields' => array_values(array_unique([...($fresh->reviewed_fields ?? []), ...array_keys($fields)])),
+            ]);
+            AccountingExtraction::followDate($fresh);
+        });
 
         return back()->with('success', 'Documento atualizado.');
     }

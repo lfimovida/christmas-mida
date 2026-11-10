@@ -69,6 +69,35 @@ export function nextReloadDelay(documents, previousDelay, progressed) {
     return Math.min(RELOAD_MAX_MS, previousDelay * 2);
 }
 
+/**
+ * A recarga automática da página do mês, fora do React para ser testada.
+ * `onProps` corre a CADA resposta do servidor — também quando a recarga traz os
+ * mesmos estados (Vitor 10/11: o efeito dependia só do progressKey, e uma
+ * recarga sem mudanças nunca agendava a seguinte: a página parava de se
+ * atualizar com documentos ainda na fila). Cancela o temporizador anterior,
+ * por isso nunca há dois em paralelo. Devolve o atraso agendado, ou null.
+ */
+export function createAutoReload({ schedule, cancel, reload }) {
+    let state = { key: null, delay: null };
+    let timer = null;
+    const clear = () => {
+        if (timer !== null) cancel(timer);
+        timer = null;
+    };
+    return {
+        onProps(documents, aiConfigured) {
+            clear();
+            const key = progressKey(documents);
+            const progressed = state.key !== null && state.key !== key;
+            const delay = aiConfigured ? nextReloadDelay(documents, state.delay, progressed) : null;
+            state = { key, delay };
+            if (delay !== null) timer = schedule(reload, delay);
+            return delay;
+        },
+        stop: clear,
+    };
+}
+
 /** Documentos que «Ler outra vez» do mês apanha: por ler (menos os que não mudam) ou parados. */
 export const retryable = (documents) => documents.filter((doc) => !doc.excluded && (
     (doc.read_status === "failed" && !doc.not_retryable) || (readStatus(doc).label === "Parado")

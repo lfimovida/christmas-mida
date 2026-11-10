@@ -454,6 +454,52 @@ class AccountingPackTest extends TestCase
         $this->assertNotNull($ref->fresh()->excluded_at);
     }
 
+    public function test_a_receipt_the_agent_withdrew_is_listed_in_the_zip_as_missing(): void
+    {
+        // Vitor 10/11: retirado o recibo, os totais corrigiam-se mas o ZIP não
+        // trazia o «FICHEIROS EM FALTA.txt» que a spec pede. O agente retira-o
+        // pelo ecrã das comissões (a rota verdadeira, não Tinker).
+        $df = $this->user('FinancialDirector');
+        $receipt = $this->receipt('2026-09-15 10:00:00', self::pdf('Recibo retirado'), 25);
+        $this->doc(['entity_name' => 'Fornecedor', 'doc_date' => '2026-09-01', 'direction' => 'despesa', 'total' => '5.00']);
+        $this->assertEquals(['out' => 30, 'in' => 0, 'profit' => -30], $this->monthProps($df)['totals']);
+
+        $agent = User::findOrFail($receipt->user_id);
+        $this->actingAs($agent)->deleteJson('/api/commissions/'.$receipt->commission_id.'/receipt')->assertOk();
+        $this->assertNull(CommissionReceipt::find($receipt->id));
+
+        $response = $this->actingAs($df)->get(route('accounting.export.zip', [2026, 9]));
+        $response->assertOk();
+        $zip = new ZipArchive;
+        $zip->open($response->baseResponse->getFile()->getPathname());
+        $list = $zip->getFromName('FICHEIROS EM FALTA.txt');
+        $names = [];
+        for ($i = 0; $i < $zip->numFiles; $i++) {
+            $names[] = $zip->getNameIndex($i);
+        }
+        $zip->close();
+
+        $this->assertNotFalse($list, 'o ZIP tem de trazer a lista');
+        $this->assertStringContainsString('retirados da plataforma pelo agente', $list);
+        $this->assertStringContainsString('Agente Sintético — 25,00 € — recibo-verde.pdf', $list);
+        $this->assertStringNotContainsString('já não está no servidor', $list, 'nenhum ficheiro do pacote falta');
+        $this->assertSame(['Despesas Setembro 2026.xlsx', 'documentos/2026-09-01 Fornecedor.pdf', 'FICHEIROS EM FALTA.txt'], $names);
+        $this->assertEquals(['out' => 5, 'in' => 0, 'profit' => -5], $this->monthProps($df)['totals']);
+    }
+
+    public function test_the_zip_has_no_missing_list_when_nothing_is_missing_or_withdrawn(): void
+    {
+        $ceo = $this->user('CEO');
+        $this->receipt('2026-09-15 10:00:00', self::pdf('Recibo'), 25);
+        $this->doc(['entity_name' => 'Fornecedor', 'direction' => 'despesa', 'total' => '5.00']);
+
+        $response = $this->actingAs($ceo)->get(route('accounting.export.zip', [2026, 9]));
+        $zip = new ZipArchive;
+        $zip->open($response->baseResponse->getFile()->getPathname());
+        $this->assertFalse($zip->getFromName('FICHEIROS EM FALTA.txt'));
+        $zip->close();
+    }
+
     public function test_the_export_syncs_receipts_first_without_opening_the_month(): void
     {
         $ceo = $this->user('CEO');
@@ -620,6 +666,43 @@ class AccountingPackTest extends TestCase
         $this->assertSame('Nome Certo', $doc->entity_name);
         $this->assertSame('12.50', $doc->total);
         $this->assertSame('fatura', $doc->doc_type, 'os campos não revistos seguem a leitura');
+    }
+
+    public function test_two_corrections_at_the_same_time_keep_both_reviewed_marks(): void
+    {
+        // Vitor 10/11 (revisão de código): a correção juntava as marcas «revisto»
+        // à cópia do route binding. Outra correção gravada entre essa leitura e
+        // a escrita (outro separador, duplo clique) perdia a sua marca, e a
+        // releitura seguinte escrevia por cima do campo já corrigido.
+        Queue::fake();
+        $df = $this->user('FinancialDirector');
+        $doc = $this->doc(['path' => 'accounting/r.pdf', 'entity_name' => 'Lido Mal', 'total' => '10.00', 'doc_type' => 'outro']);
+        Storage::disk('private')->put('accounting/r.pdf', Crypt::encrypt(self::pdf()));
+
+        // O pedido B («IVA») carrega o documento; logo a seguir o pedido A
+        // («Total») grava a sua correção, antes de B escrever.
+        $raced = false;
+        AccountingDocument::retrieved(function (AccountingDocument $loaded) use (&$raced, $doc) {
+            if ($raced || $loaded->id !== $doc->id) {
+                return;
+            }
+            $raced = true;
+            \Illuminate\Support\Facades\DB::table('accounting_documents')->where('id', $doc->id)
+                ->update(['total' => '12.50', 'reviewed_fields' => json_encode(['total'])]);
+        });
+        $this->actingAs($df)->patch(route('accounting.update', $doc->id), ['vat' => '2.30'])->assertSessionHas('success');
+        $this->assertTrue($raced);
+
+        $doc->refresh();
+        $this->assertEqualsCanonicalizing(['total', 'vat'], $doc->reviewed_fields);
+        $this->assertSame(['12.50', '2.30'], [$doc->total, $doc->vat]);
+
+        // A releitura não toca em nenhum dos dois.
+        $this->actingAs($df)->post(route('accounting.retry', $doc->id))->assertRedirect();
+        $this->aiAnswer = ['type' => 'fatura', 'direction' => 'despesa', 'entity_name' => 'IA', 'total' => 99, 'vat' => 9, 'confidence' => 0.9];
+        (new ReadAccountingDocument($doc->id))->handle(app(AccountingExtraction::class));
+        $doc->refresh();
+        $this->assertSame(['12.50', '2.30', 'fatura'], [$doc->total, $doc->vat, $doc->doc_type]);
     }
 
     public function test_a_correction_made_while_the_ai_is_reading_survives_the_read(): void

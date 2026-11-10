@@ -145,10 +145,21 @@ class AccountingExport
                 $zip->addFromString('documentos/'.self::fileName($doc, $used), $bytes);
             }
             // Um ficheiro em falta nunca desaparece em silêncio: a lista vai no
-            // ZIP (e o ecrã do mês já a mostra nas verificações).
-            if ($missing !== []) {
-                $zip->addFromString('FICHEIROS EM FALTA.txt', "Documentos do pacote cujo ficheiro já não está no servidor:\r\n- "
-                    .implode("\r\n- ", $missing)."\r\n");
+            // ZIP (e o ecrã do mês já a mostra nas verificações). Também os
+            // recibos que o agente retirou da plataforma: saíram do pacote e
+            // dos totais, e a contabilidade tem de saber porquê (spec LF-1656).
+            $withdrawn = $this->withdrawnReceipts($year, $month);
+            if ($missing !== [] || $withdrawn !== []) {
+                $text = '';
+                if ($missing !== []) {
+                    $text .= "Documentos do pacote cujo ficheiro já não está no servidor:\r\n- ".implode("\r\n- ", $missing)."\r\n";
+                }
+                if ($withdrawn !== []) {
+                    $text .= ($text === '' ? '' : "\r\n")
+                        ."Recibos de agentes retirados da plataforma pelo agente (fora do pacote, do Excel e dos totais):\r\n- "
+                        .implode("\r\n- ", $withdrawn)."\r\n";
+                }
+                $zip->addFromString('FICHEIROS EM FALTA.txt', $text);
             }
             if (! $zip->close()) {
                 throw new RuntimeException('Não foi possível gravar o ZIP.');
@@ -159,6 +170,28 @@ class AccountingExport
         @chmod($path, 0600);
 
         return $path;
+    }
+
+    /**
+     * Os recibos de agentes deste mês que o agente retirou (AccountingPack::syncReceipts
+     * marca-os «receipt_withdrawn» e exclui-os): «Agente X — 25,00 € — recibo.pdf».
+     *
+     * @return list<string>
+     */
+    public function withdrawnReceipts(int $year, int $month): array
+    {
+        return AccountingDocument::forPeriod($year, $month)
+            ->where('source', AccountingDocument::SOURCE_COMMISSION_RECEIPT)
+            ->where('read_error', 'receipt_withdrawn')
+            ->orderBy('id')
+            ->get()
+            ->map(fn ($d) => implode(' — ', array_filter([
+                $d->entity_name ?: null,
+                $d->total !== null ? number_format((float) $d->total, 2, ',', ' ').' €' : null,
+                (string) $d->original_name ?: null,
+            ])) ?: 'recibo '.$d->id)
+            ->values()
+            ->all();
     }
 
     /**

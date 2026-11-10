@@ -2,12 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import InputError from "@/Components/InputError";
 import Modal from "@/Components/Modal";
+import AccountingFlash from "@/Components/Accounting/AccountingFlash";
 import { Head, Link, router, useForm } from "@inertiajs/react";
 import { formatMoneyPt } from "@/lib/formatPt";
 import {
     EDITABLE_FIELDS,
-    nextReloadDelay,
-    progressKey,
+    createAutoReload,
     retryable,
     changedFields,
     dateLabel,
@@ -150,6 +150,7 @@ export default function AccountingMonth({
     maxFiles = 60,
     aiConfigured = true,
     aiPaused = false,
+    flash = {},
 }) {
     const upload = useForm({ files: [], year: period.year, month: period.month });
     const [selected, setSelected] = useState([]);
@@ -160,16 +161,20 @@ export default function AccountingMonth({
     // Enquanto houver documentos a avançar na fila, a página atualiza-se
     // sozinha: 15 s com progresso, depois cada vez mais devagar (até 2 min);
     // sem nada em curso (ou só parados), pára. Sem IA configurada, nada avança.
-    const reload = useRef({ key: null, delay: null });
-    const key = progressKey(documents);
+    // Corre a cada resposta (cada recarga traz um array `documents` novo),
+    // mesmo com os mesmos estados — ver createAutoReload.
+    const reloader = useRef(null);
+    if (reloader.current === null) {
+        reloader.current = createAutoReload({
+            schedule: (fn, ms) => setTimeout(fn, ms),
+            cancel: (id) => clearTimeout(id),
+            reload: () => router.reload({ only: ["documents", "checks", "totals", "aiPaused"] }),
+        });
+    }
     useEffect(() => {
-        const progressed = reload.current.key !== null && reload.current.key !== key;
-        const delay = aiConfigured ? nextReloadDelay(documents, reload.current.delay, progressed) : null;
-        reload.current = { key, delay };
-        if (delay === null) return undefined;
-        const timer = setTimeout(() => router.reload({ only: ["documents", "checks", "totals", "aiPaused"] }), delay);
-        return () => clearTimeout(timer);
-    }, [key, aiConfigured]);
+        reloader.current.onProps(documents, aiConfigured);
+    }, [documents, aiConfigured]);
+    useEffect(() => () => reloader.current.stop(), []);
 
     const submitUpload = (e) => {
         e.preventDefault();
@@ -234,6 +239,8 @@ export default function AccountingMonth({
                                 </a>
                             </div>
                         </div>
+
+                        <AccountingFlash flash={flash} />
 
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                             {[["Saídas", totals.out], ["Entradas", totals.in], ["Lucro", totals.profit]].map(([label, value]) => (

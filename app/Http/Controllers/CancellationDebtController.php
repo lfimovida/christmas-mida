@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\CancellationDebtBalance;
 use App\Models\Commission;
 use App\Models\User;
+use App\Support\RetentionFund;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -75,7 +76,7 @@ class CancellationDebtController extends Controller
     {
         $debtBalance = CancellationDebtBalance::latestBalanceFor($user->id);
         $openingRetention = (float) ($user->opening_retention_fund ?? 0);
-        $retentionFund = $openingRetention + (float) Commission::where('user_id', $user->id)->sum('retention_fund');
+        $retentionFund = RetentionFund::forUser($user);
         $ledger = CancellationDebtBalance::where('user_id', $user->id)
             ->with('performedBy:id,name')
             ->orderByDesc('id')
@@ -241,8 +242,7 @@ class CancellationDebtController extends Controller
 
             // Return fresh state so the UI can update without a full reload.
             $debtBalance = CancellationDebtBalance::latestBalanceFor($user->id);
-            $retentionTotal = (float) $user->fresh()->opening_retention_fund
-                + (float) Commission::where('user_id', $user->id)->sum('retention_fund');
+            $retentionTotal = RetentionFund::forUser($user->fresh());
             $openingDebt = (float) (CancellationDebtBalance::where('user_id', $user->id)
                 ->where('entry_type', 'imported')
                 ->orderByDesc('id')
@@ -266,7 +266,7 @@ class CancellationDebtController extends Controller
     {
         $debtBalance = CancellationDebtBalance::latestBalanceFor($user->id);
         $openingRetention = (float) ($user->opening_retention_fund ?? 0);
-        $retentionFund = $openingRetention + (float) Commission::where('user_id', $user->id)->sum('retention_fund');
+        $retentionFund = RetentionFund::forUser($user);
         $ledger = CancellationDebtBalance::where('user_id', $user->id)
             ->with('performedBy:id,name')
             ->orderByDesc('id')
