@@ -84,17 +84,15 @@ export function roleSmoke(group: NonNullable<RoleDef['group']>): void {
       });
 
       // Defeito conhecido (e2e/KNOWN-BUGS.md): a página inicial oferece hoje
-      // este link e não devia. Fica vermelho quando o defeito for corrigido.
+      // este link e não devia. Teste normal que afirma o defeito (não test.fail:
+      // esse aceitaria QUALQUER erro como a falha esperada — revisão do #969).
+      // Fica vermelho quando o defeito for corrigido: apaga a entrada.
       for (const { path, id } of knownWrong) {
-        test.fail(`${id} — a página inicial não oferece ${path}`, async ({ page }) => {
+        test(`${id} — defeito conhecido: a página inicial ainda oferece ${path}`, async ({ page }) => {
           await gotoReady(page, '/pagina-inicial');
           await dismissHomepagePopups(page);
           const links = await homepageTargets(page);
-          // Âncora: a página ofereceu cartões (uma página vazia não «corrige» o defeito).
-          expect(
-            links.filter((l) => !['/pagina-inicial', '/manual', '/notificacoes'].includes(l)).length,
-          ).toBeGreaterThan(0);
-          expect(links).not.toContain(path);
+          expect(links, `${id} corrigido? apaga a entrada de KNOWN_WRONG_HOME_LINKS e de e2e/KNOWN-BUGS.md`).toContain(path);
         });
       }
     });

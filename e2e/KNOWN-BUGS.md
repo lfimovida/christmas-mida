@@ -28,7 +28,7 @@ também «passa» — por isso as falhas de ambiente aparecem noutros testes.
 
 | Id | Teste | O que falha hoje |
 |---|---|---|
-| LF-100694 | `smoke/rede.smoke.spec.ts` — Formando(a) › «LF-100694 — a página inicial não oferece /organograma» (de `KNOWN_WRONG_HOME_LINKS` em `smoke/access.ts`) | 09/11 (main 28a63449e): o cartão «Organograma» aparece ao Formando (entra por `VisibilityScope::ROLES`); o André disse que não é intencional. Quando o card fechar, apagar a entrada de `KNOWN_WRONG_HOME_LINKS` e esta linha |
+| LF-100694 | `smoke/rede.smoke.spec.ts` — Formando(a) › «LF-100694 — defeito conhecido: a página inicial ainda oferece /organograma» (de `KNOWN_WRONG_HOME_LINKS` em `smoke/access.ts`; teste normal que afirma o defeito, não `test.fail`) | 09/11 (main 28a63449e): o cartão «Organograma» aparece ao Formando (entra por `VisibilityScope::ROLES`); o André disse que não é intencional. Quando o card fechar, apagar a entrada de `KNOWN_WRONG_HOME_LINKS` e esta linha |
 
 ## Corrigidos (saíram desta lista a 27/10/2026, LF-100566)
 

@@ -776,9 +776,9 @@ export const HOMEPAGE_EXTRA: Partial<Record<RoleKey, string[]>> = {
 
 /**
  * Links que a página inicial oferece HOJE a um papel mas não devia (defeito
- * com card). A coerência ignora-os e um `test.fail` por entrada confirma que o
- * defeito continua lá; quando for corrigido o teste fica VERMELHO («expected to
- * fail, but passed»): apaga a entrada daqui e de e2e/KNOWN-BUGS.md.
+ * com card). A coerência ignora-os e um teste por entrada afirma que o defeito
+ * continua lá; quando for corrigido o teste fica VERMELHO: apaga a entrada daqui
+ * e de e2e/KNOWN-BUGS.md.
  */
 export const KNOWN_WRONG_HOME_LINKS: Partial<Record<RoleKey, { path: string; id: string }[]>> = {
   // André 09/11: o Formando não devia ver o organograma (entra por VisibilityScope::ROLES).
