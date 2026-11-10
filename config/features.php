@@ -66,4 +66,17 @@ return [
         FILTER_VALIDATE_BOOLEAN
     ),
 
+    /*
+    | LF-1683 — Plataforma 2.0, B1: a banda escura no topo de cada página
+    | (logo, «+ Novo», data, notificações, conta, migalhas), no lugar do herói
+    | com notícias. Desligado por omissão; liga-se com
+    | PLATFORM_V2_SHELL_ENABLED=true. Desligado, o cabeçalho é o de hoje para
+    | todos. Lê-se App\Support\Features::platformV2Shell() (ou
+    | `features.platformV2Shell` no frontend).
+    */
+    'platform_v2_shell' => filter_var(
+        EnvDefault::get('PLATFORM_V2_SHELL_ENABLED', false),
+        FILTER_VALIDATE_BOOLEAN
+    ),
+
 ];

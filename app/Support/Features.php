@@ -39,4 +39,10 @@ final class Features
     {
         return (bool) config('features.dynamic_financial_settings', false);
     }
+
+    /** LF-1683 — Plataforma 2.0, banda escura no topo (PLATFORM_V2_SHELL_ENABLED). */
+    public static function platformV2Shell(): bool
+    {
+        return (bool) config('features.platform_v2_shell', false);
+    }
 }
