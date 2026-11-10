@@ -172,11 +172,21 @@ class MarketingConsentController extends Controller
                 $originPhones = $this->originPhones($consents);
                 $leadPhones = $this->leadPhonesByEmail($user, $consents->pluck('email'));
                 $deciding = MarketingConsent::decidingForEmails($consents->pluck('email'));
+                // LF-100723 — o pedido pendente de um endereço já confirmado herda o
+                // ESTADO do endereço, não a identidade: o nome e o telefone que vão
+                // para a lista de marketing são os da linha que o dono do email
+                // confirmou. Os do pedido (qualquer pessoa que saiba o email pode
+                // submeter um formulário público) nunca foram confirmados.
+                $deciderPhones = $this->originPhones($deciding->values());
                 foreach ($consents as $c) {
+                    $heir = $this->inheritedFrom($c, $deciding);
+                    $identity = $heir ?? $c;
                     fputcsv($handle, CsvValue::row([
-                        $c->name,
+                        $identity->name,
                         $c->email,
-                        $this->phoneFor($c, $originPhones, $leadPhones),
+                        $heir
+                            ? $this->phoneFor($heir, $deciderPhones, $leadPhones)
+                            : $this->phoneFor($c, $originPhones, $leadPhones),
                         self::SOURCE_LABELS[$c->source] ?? (string) $c->source,
                         ($c->consented_at ?? $c->created_at)?->format('Y-m-d H:i:s'),
                         self::STATUS_LABELS[$this->statusFor($c, $deciding)],
