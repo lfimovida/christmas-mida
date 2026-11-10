@@ -237,8 +237,11 @@ test('DESIGN.md lista exatamente os tokens 2.0 de design-tokens.js', () => {
     const md = readFileSync(join(root, 'DESIGN.md'), 'utf8');
     const block = md.split('<!-- tokens-2.0:start -->')[1]?.split('<!-- tokens-2.0:end -->')[0];
     assert.ok(block, 'DESIGN.md perdeu os marcadores <!-- tokens-2.0:start/end -->');
-    const documented = [...block.matchAll(/^\|\s*`([a-z0-9-]+)`/gm)].map((m) => m[1]).sort();
-    const code = flatten(tokens.semantic).sort();
+    // Nome e valor: `| \`fg-primary\` | text/primary | #201E1D | … |`.
+    const documented = [...block.matchAll(/^\|\s*`([a-z0-9-]+)`\s*\|[^|]*\|\s*(#[0-9A-Fa-f]{6,8})\s*\|/gm)]
+        .map((m) => `${m[1]} ${m[2].toUpperCase()}`).sort();
+    const code = Object.entries(tokens.semantic).flatMap(([g, v]) =>
+        Object.entries(v).map(([k, val]) => `${k === 'DEFAULT' ? g : `${g}-${k}`} ${val.toUpperCase()}`)).sort();
     assert.ok(code.length > 50, `premissa: os tokens 2.0 foram lidos (${code.length})`);
     assert.deepEqual(documented, code);
 });
@@ -260,4 +263,28 @@ test('os neutros são todos da escala quente do 2.0 (nada de cinzento frio de vo
         ...Object.values(tokens.legacy.secondary),
     ];
     for (const c of cinzas) assert.ok(warm.has(c), `${c} não é da escala quente`);
+});
+
+test('o dourado e as cores de estado não mudaram no A1 (só os neutros)', () => {
+    // Mudam nos cards seguintes do épico LF-1680, atrás de uma flag: quem as
+    // mudar atualiza este teste e o DESIGN.md no mesmo PR.
+    const { accent, success, warning, error, danger, info } = tokens.legacy;
+    assert.deepEqual({ ...accent, foreground: undefined }, { DEFAULT: '#EAB849', hover: '#D4A43F', light: '#F8E9B8', ink: '#7A5B00', foreground: undefined });
+    assert.deepEqual({ success, warning, error, danger, info }, {
+        success: { DEFAULT: '#15803D', light: '#DCFCE7' },
+        warning: { DEFAULT: '#C2410C', light: '#FFEDD5' },
+        error: { DEFAULT: '#B91C1C', light: '#FEE2E2' },
+        danger: { DEFAULT: '#B91C1C', hover: '#991B1B', light: '#FEE2E2' },
+        info: { DEFAULT: '#1D4ED8', light: '#DBEAFE' },
+    });
+});
+
+test('a imagem Docker copia todos os ficheiros que o tailwind.config.js importa', () => {
+    // Sem o COPY, o `npm run build` do Dockerfile falha (MODULE_NOT_FOUND) e
+    // nenhum deploy constrói; nem esta guarda nem o job de PR constroem a imagem.
+    const cfg = readFileSync(join(root, 'tailwind.config.js'), 'utf8');
+    const locais = [...cfg.matchAll(/from\s+["']\.\/([^"']+)["']/g)].map((m) => m[1]);
+    assert.ok(locais.includes('design-tokens.js'), 'premissa: o config importa design-tokens.js');
+    const copies = readFileSync(join(root, 'Dockerfile'), 'utf8').split('\n').filter((l) => /^COPY\s/.test(l)).join(' ');
+    for (const f of locais) assert.match(copies, new RegExp(`\\s${f.replace('.', '\\.')}(\\s|$)`), `Dockerfile não copia ${f}`);
 });

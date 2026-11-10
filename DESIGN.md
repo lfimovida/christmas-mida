@@ -111,7 +111,9 @@ Contraste (WCAG, medido): `fg-primary` 16,6:1 sobre branco e 13,5:1 sobre `surfa
 | `neutral-50`, `primary-light`, `secondary-light` | #F5F5F5 / #F0F0F0 | #F3F2F2 |
 | `neutral-950` | #0A0A0A (omissão do Tailwind) | #161514 |
 
-Nenhum texto desce abaixo de 4,5:1 com a troca: `neutral-600` sobre `neutral-100` passou de 4,96 para 5,04; `accent-ink` sobre `neutral-100` de 5,06 para 4,89; `neutral-500` sobre branco de 4,42 para 5,28.
+Escolha dos passos: não é sempre o hexadecimal mais próximo. `neutral-50` (fundo dos campos) ficou no 100 #F3F2F2 e não no 50 #F8F4F4, que puxa para o rosa e é o `surface` do 2.0; `neutral-100` (fundo de página) ficou no 250 #E4E2DF e não no 200 #EAE7E7, para o campo continuar a destacar-se do fundo (1,16:1 em vez de 1,07:1 hoje).
+
+Nenhum texto desce abaixo de 4,5:1 com a troca: `neutral-600` sobre `neutral-100` passou de 4,96 para 5,04; `accent-ink` sobre `neutral-100` de 5,06 para 4,89; `neutral-500` sobre branco de 4,42 para 5,28. O único contraste que piora é o de `neutral-400` (2,68 → 2,48 sobre branco), que já falhava e não é permitido para texto (31 usos antigos como texto, a corrigir ecrã a ecrã).
 
 O dourado (`accent` #EAB849 → 2.0 #E3A500), as cores de estado (`success` #15803D → `fg-positive` #1F5A31, …) e o fundo de página (`surface-page` com a banda escura) ainda **não** mudaram: são visíveis e vêm nos cards seguintes do épico, cada um atrás de uma flag.
 

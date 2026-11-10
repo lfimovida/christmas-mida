@@ -112,8 +112,9 @@ export const semantic = {
 };
 
 /**
- * Nomes de antes, mantidos como aliases. Os neutros apontam para o passo
- * quente mais próximo (valor antigo no comentário); o resto fica igual.
+ * Nomes de antes, mantidos como aliases. Os neutros apontam para um passo
+ * quente próximo (valor antigo no comentário; porquê 100/250 e não 50/200:
+ * DESIGN.md §1.2); o resto fica igual.
  * Trocar o dourado, os estados ou os raios é visível e fica para os cards
  * seguintes do épico LF-1680 (A3 em diante), cada um atrás de uma flag.
  */

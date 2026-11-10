@@ -21,7 +21,8 @@ ENV VITE_APP_NAME=$VITE_APP_NAME \
     VITE_SENTRY_TRACES_SAMPLE_RATE=$VITE_SENTRY_TRACES_SAMPLE_RATE
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
-COPY vite.config.js tailwind.config.js postcss.config.js jsconfig.json components.json ./
+# design-tokens.js: o tailwind.config.js importa as cores dele (LF-100710).
+COPY vite.config.js tailwind.config.js design-tokens.js postcss.config.js jsconfig.json components.json ./
 COPY resources/ ./resources/
 # The Vite bundle (Mida avatar, FileSaver, charts) exceeds Node's default
 # ~2 GB old-space ceiling inside the build container — without this the prod
