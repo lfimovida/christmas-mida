@@ -157,5 +157,28 @@ class Probe(unittest.TestCase):
         self.assertEqual(probe("http://127.0.0.1:9/healthz").returncode, 1)
 
 
+
+class ProbeVersion(unittest.TestCase):
+    """Review of PR 2: the probe must see the NEW robot, not the old one still answering."""
+
+    def test_the_expected_version_must_answer(self):
+        cases = (('{"ok":true,"sessions":0,"launcher":"up","version":"prod-new"}', 0),
+                 ('{"ok":true,"sessions":0,"launcher":"up","version":"prod-old"}', 1),
+                 ('{"ok":true,"sessions":0,"launcher":"up"}', 1))
+        for body, expected in cases:
+            f = FakeHealthz([body])
+            out = subprocess.run(["bash", SCRIPT, "--probe", f.url, "2", "0", "--require-launcher", "--expect-version", "prod-new"],
+                                 capture_output=True, text=True, timeout=60)
+            f.close()
+            self.assertEqual(out.returncode, expected, body)
+
+    def test_options_in_any_order(self):
+        f = FakeHealthz(['{"ok":true,"sessions":0,"launcher":"up","version":"v1"}'])
+        out = subprocess.run(["bash", SCRIPT, "--probe", f.url, "2", "0", "--expect-version", "v1", "--require-launcher"],
+                             capture_output=True, text=True, timeout=60)
+        f.close()
+        self.assertEqual(out.returncode, 0, out.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -369,6 +369,16 @@ describe('LF-100699: the stream side (RemoteDockerLauncher)', () => {
         }
     });
 
+    test('LF-100614: the stream /healthz reports the version it runs, when it has one', async () => {
+        const launcher = { launch: async () => { throw new Error('no'); } };
+        const s = await startStreamServer({ secret: SECRET, callbackBase: 'http://127.0.0.1:9', launcher, version: 'prod-abc', log: () => {} });
+        try {
+            assert.deepEqual(await (await fetch(`${s.url}/healthz`)).json(), { ok: true, sessions: 0, version: 'prod-abc' });
+        } finally {
+            await s.close();
+        }
+    });
+
     test('the stream /healthz reports the launcher, and only when there is one to report', async () => {
         for (const [launcher, expected] of [
             [{ launch: async () => { throw new Error('no'); }, healthy: async () => true }, { ok: true, sessions: 0, launcher: 'up' }],

@@ -21,8 +21,8 @@ APP_NET = "tdnxaycgyiloquip1wzs2t2k"
 class Fake:
     """One HTTP server playing both the Coolify API (/api/v1/...) and the robot's /healthz."""
 
-    def __init__(self, health):
-        self.health, self.calls = list(health), []
+    def __init__(self, health, envs=("PORTAL_ROBOT_STREAM_SECRET", "APP_URL", "IMAGE_TAG"), unauthenticated=False):
+        self.health, self.calls, self.envs, self.unauth = list(health), [], list(envs), unauthenticated
         fake = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -36,13 +36,18 @@ class Fake:
                 if self.path == "/healthz":
                     body = fake.health[0] if len(fake.health) == 1 else fake.health.pop(0)
                     return self._reply(200, body)
+                if self.path.endswith("/envs"):
+                    fake.calls.append(("GET", self.path, self.headers.get("Authorization"), ""))
+                    if fake.unauth:
+                        return self._reply(200, '{"message":"Unauthenticated."}')
+                    return self._reply(200, json.dumps([{"key": k, "value": "secret-value"} for k in fake.envs]))
                 self._reply(404, "{}")
 
             def _record(self):
                 n = int(self.headers.get("Content-Length") or 0)
                 body = self.rfile.read(n).decode() if n else ""
                 fake.calls.append((self.command, self.path, self.headers.get("Authorization"), body))
-                self._reply(200, "{}")
+                self._reply(200, '{"message":"Unauthenticated."}' if fake.unauth else "{}")
 
             do_PATCH = _record
             do_POST = _record
@@ -67,7 +72,7 @@ def run(cmd, fake, **env):
     return subprocess.run(["bash", SCRIPT, cmd], capture_output=True, text=True, timeout=120, env=e, cwd=ROOT)
 
 
-UP = '{"ok":true,"sessions":0,"launcher":"up"}'
+UP = '{"ok":true,"sessions":0,"launcher":"up","version":"prod-abc"}'
 
 
 class DeployPortalRobot(unittest.TestCase):
@@ -88,27 +93,29 @@ class DeployPortalRobot(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
         self.assertIn("portal robot deployed at prod-abc", out.stdout)
         self.assertEqual([(c[0], c[1]) for c in f.calls], [
+            ("GET", f"/api/v1/services/{SVC}/envs"),
             ("PATCH", f"/api/v1/services/{SVC}"),
             ("PATCH", f"/api/v1/services/{SVC}/envs"),
             ("POST", f"/api/v1/services/{SVC}/restart"),
         ])
         self.assertTrue(all(c[2] == "Bearer tok" for c in f.calls))
-        compose = yaml.safe_load(base64.b64decode(json.loads(f.calls[0][3])["docker_compose_raw"]))
+        compose = yaml.safe_load(base64.b64decode(json.loads(f.calls[1][3])["docker_compose_raw"]))
         self.assertEqual(sorted(compose["services"]), ["portal-egress", "portal-launcher", "portal-session-image", "portal-stream"])
         self.assertEqual(compose["services"]["portal-stream"]["networks"], ["default", APP_NET])
         self.assertEqual(compose["services"]["portal-stream"]["image"], "reg.example/outsmartis/lf-portal-robot:${IMAGE_TAG}")
-        self.assertEqual(json.loads(f.calls[1][3]), {"key": "IMAGE_TAG", "value": "prod-abc"})
+        self.assertEqual(json.loads(f.calls[2][3]), {"key": "IMAGE_TAG", "value": "prod-abc"})
+        self.assertNotIn("secret-value", out.stdout + out.stderr)
 
     def test_a_robot_that_does_not_come_up_healthy_fails_the_step(self):
-        f = Fake(['{"ok":true,"sessions":0,"launcher":"down"}'])
+        f = Fake(['{"ok":true,"sessions":0,"launcher":"down","version":"prod-abc"}'])
         out = run("deploy", f)
         f.close()
         self.assertEqual(out.returncode, 1)
         self.assertIn("##[error]the app is deployed but the portal robot is not healthy", out.stdout)
-        self.assertEqual(len(f.calls), 3)
+        self.assertEqual(len(f.calls), 4)
 
     def test_an_open_session_holds_the_restart(self):
-        f = Fake(['{"ok":true,"sessions":1,"launcher":"up"}', '{"ok":true,"sessions":0,"launcher":"up"}', UP])
+        f = Fake(['{"ok":true,"sessions":1,"launcher":"up","version":"prod-old"}', '{"ok":true,"sessions":0,"launcher":"up","version":"prod-old"}', UP])
         out = run("deploy", f, IDLE_MAX="60")
         f.close()
         self.assertEqual(out.returncode, 0, out.stdout)
@@ -123,7 +130,7 @@ class DeployPortalRobot(unittest.TestCase):
         self.assertEqual(f.calls, [])
 
     def test_a_missing_setting_fails_before_any_call(self):
-        for key, value in (("REGISTRY", "$(GITEA_REGISTRY)"), ("APP_NETWORK", ""), ("COOLIFY_TOKEN", ""), ("APP_NETWORK", "not-a-uuid")):
+        for key, value in (("APP_NETWORK", ""), ("COOLIFY_TOKEN", ""), ("APP_NETWORK", "not-a-uuid")):
             f = Fake([UP])
             out = run("deploy", f, **{key: value})
             f.close()
@@ -140,3 +147,40 @@ class DeployPortalRobot(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReviewFixes(unittest.TestCase):
+    """Code review of PR 2 (LF-100614)."""
+
+    def test_images_not_built_in_this_run_leave_the_robot_untouched(self):
+        # Build_Prod_Robot failed: no registry output reaches the deploy job
+        for registry in ("", "$(robotRegistry)"):
+            f = Fake([UP])
+            out = run("deploy", f, REGISTRY=registry)
+            f.close()
+            self.assertEqual(out.returncode, 0, out.stdout)
+            self.assertIn("##[warning]portal robot: its images were not built in this run", out.stdout)
+            self.assertEqual(f.calls, [], "the running robot is not touched")
+
+    def test_a_refused_token_fails_before_any_change(self):
+        f = Fake([UP], unauthenticated=True)
+        out = run("deploy", f)
+        f.close()
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("Coolify refused the token", out.stdout + out.stderr)
+        self.assertEqual([c[0] for c in f.calls], ["GET"], "nothing patched or restarted")
+
+    def test_a_robot_service_without_its_variables_fails_before_any_change(self):
+        f = Fake([UP], envs=("IMAGE_TAG", "APP_URL"))
+        out = run("deploy", f)
+        f.close()
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("PORTAL_ROBOT_STREAM_SECRET", out.stdout)
+        self.assertEqual([c[0] for c in f.calls], ["GET"])
+
+    def test_the_old_robot_still_answering_is_not_a_deploy(self):
+        f = Fake(['{"ok":true,"sessions":0,"launcher":"up","version":"prod-old"}'])
+        out = run("deploy", f)
+        f.close()
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("not healthy", out.stdout)

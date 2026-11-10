@@ -4,7 +4,7 @@
 //
 //   POST   /sessions          signed  {sid, portal, docs, allow_issue, year?}
 //   DELETE /sessions/<sid>    signed  ends and destroys a session
-//   GET    /healthz                   {ok, sessions, launcher?: 'up'|'down'} (launcher: remote launcher only)
+//   GET    /healthz                   {ok, sessions, version?, launcher?: 'up'|'down'} (launcher: remote launcher only)
 //   WS     /ws                        first message {type:'hello', ticket}
 //
 // Callbacks: POST <callbackBase>/internal/portal-robot/sessions/<sid>/<kind>
@@ -145,6 +145,8 @@ export async function startStreamServer(o) {
                 // LF-100699: with the remote launcher, a robot is only usable when the launcher answers too.
                 // Cached: this route is public, and must not turn into one launcher call per request.
                 const body = { ok: true, sessions: sessions.size };
+                // LF-100614: the image tag this robot runs, so a deploy can tell the new one from the old
+                if (o.version) body.version = String(o.version);
                 if (typeof o.launcher?.healthy === 'function') {
                     // concurrent requests share the check in flight (validation of #975)
                     if (!launcherHealth.pending && Date.now() - launcherHealth.at >= (o.launcherHealthTtlMs ?? 10_000)) {

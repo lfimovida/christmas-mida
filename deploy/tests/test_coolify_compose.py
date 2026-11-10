@@ -202,9 +202,6 @@ class Refusals(unittest.TestCase):
             self.assertIn("Docker", out.stderr, value)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class ProdRobotOnly(unittest.TestCase):
     """LF-100614: the prod robot is its own Coolify Service next to the app's stack."""
@@ -248,3 +245,16 @@ class ProdRobotOnly(unittest.TestCase):
         out = subprocess.run([sys.executable, SCRIPT], cwd=ROOT, capture_output=True, text=True)
         self.assertNotEqual(out.returncode, 0)
         self.assertIn("image", out.stderr)
+
+
+class Version(unittest.TestCase):
+    def test_the_stream_reports_the_image_tag_it_runs(self):
+        for extra in (["docker-compose.yml"] + ROBOT_ARGS, ["--robot-only"] + ROBOT_ARGS + ["--app-network", "tdnxaycgyiloquip1wzs2t2k"]):
+            out = subprocess.run([sys.executable, SCRIPT] + ([APP] if extra[0] == "docker-compose.yml" else []) + extra, cwd=ROOT, capture_output=True, text=True)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            env = yaml.safe_load(out.stdout)["services"]["portal-stream"]["environment"]
+            self.assertEqual(env["PORTAL_ROBOT_VERSION"], "${IMAGE_TAG}")
+
+
+if __name__ == "__main__":
+    unittest.main()

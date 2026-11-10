@@ -100,6 +100,8 @@ def portal_robot_services(robot, robot_image, session_image, host, stack_network
         "PORTAL_STREAM_CALLBACK_URL": "${APP_URL}",
         "PORTAL_STREAM_ALLOWED_ORIGIN": "${APP_URL}",
         "PORTAL_STREAM_MAX_SESSIONS": cap,
+        # LF-100614: /healthz reports it, so a deploy can tell the new robot from the old one
+        "PORTAL_ROBOT_VERSION": "${IMAGE_TAG}",
     })
     if reaches_docker(stream):
         raise SystemExit("portal-stream is public: it must not reach the Docker socket (LF-100699)")

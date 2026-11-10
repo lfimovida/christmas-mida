@@ -139,6 +139,9 @@ stages:
       - deployment: DeployProd
         environment: lf-prod
         pool: { vmImage: 'ubuntu-latest' }
+        variables:
+          # LF-100614: set only when Build_Prod_Robot pushed this run's robot images
+          robotRegistry: $[ stageDependencies.Build_Prod_Robot.BuildPush_ProdRobot.outputs['robotImages.REGISTRY'] ]
         strategy:
           runOnce:
             deploy:
@@ -172,3 +175,4 @@ stages:
                     portalRobotHost: 'portal-stream.lfimovida.pt'
                     robotSvcUuid: $(COOLIFY_PROD_ROBOT_SVC_UUID)
                     appNetwork: $(COOLIFY_PROD_APP_UUID)
+                    robotRegistry: $(robotRegistry)

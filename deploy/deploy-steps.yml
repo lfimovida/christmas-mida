@@ -46,6 +46,11 @@ parameters:
   - name: appNetwork
     type: string
     default: ''
+  # LF-100614 (PROD): the registry Build_Prod_Robot pushed the robot's images to
+  # (its output). Empty = not built in this run: the robot is left as it is.
+  - name: robotRegistry
+    type: string
+    default: ''
 
 steps:
   - script: |
@@ -79,6 +84,15 @@ steps:
       [[ -z "$APP" || "$APP" =~ ^[a-z0-9]{24}$ ]] || { echo "##[error]appUuid is not a Coolify uuid: '$APP'"; exit 1; }
       AUTH="Authorization: Bearer $COOLIFY_TOKEN"
       ROBOT_HOST="${{ parameters.portalRobotHost }}"
+
+      # LF-100614 (prod): the robot's callbacks go to the app; restarting the app
+      # in the middle of a portal session would lose its result. Before the DB
+      # backup, so the dump is taken right before the deploy. Public check, no tailnet.
+      # Known limit: a session that starts during the server build (10-20 min) can
+      # still lose its result when the app containers are replaced.
+      if [[ -n "$APP" && -n "$ROBOT_HOST" ]]; then
+        ROBOT_SVC="${{ parameters.robotSvcUuid }}" ROBOT_HOST="$ROBOT_HOST" bash deploy/deploy-portal-robot.sh wait
+      fi
 
       if [[ -n "${PREDEPLOY_BACKUP:-}" ]]; then
         # HZ-100038: dump the DB before touching anything; a failed backup stops
@@ -134,11 +148,6 @@ steps:
           if grep -q 'Unauthenticated' <<<"$out"; then echo "##[error]Coolify refused the token" >&2; return 1; fi
           printf '%s' "$out"
         }
-        # LF-100614: the robot's callbacks go to the app; restarting the app in the
-        # middle of a portal session would lose its result. Public check, not via the tailnet.
-        if [[ -n "$ROBOT_HOST" ]]; then
-          env -u ALL_PROXY ROBOT_SVC="${{ parameters.robotSvcUuid }}" ROBOT_HOST="$ROBOT_HOST" bash deploy/deploy-portal-robot.sh wait
-        fi
         ROLLBACK=$(api "$BASE/applications/$APP" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("git_commit_sha") or "")')
         echo "##[section]pinned before this deploy: $ROLLBACK (rollback = re-run the pipeline on that commit)"
         api -X PATCH -H 'Content-Type: application/json' -d "{\"git_commit_sha\":\"$SHA\"}" "$BASE/applications/$APP" >/dev/null
@@ -170,7 +179,7 @@ steps:
         if [[ -n "$ROBOT_HOST" ]]; then
           PROXY=""; [[ "$VIA_TAILNET" == True ]] && PROXY="socks5://localhost:1055"
           ROBOT_SVC="${{ parameters.robotSvcUuid }}" ROBOT_HOST="$ROBOT_HOST" APP_NETWORK="${{ parameters.appNetwork }}" \
-            REGISTRY="$(GITEA_REGISTRY)" TAG="$TAG" COOLIFY_BASE="$BASE" COOLIFY_PROXY="$PROXY" \
+            REGISTRY="${{ parameters.robotRegistry }}" TAG="$TAG" COOLIFY_BASE="$BASE" COOLIFY_PROXY="$PROXY" \
             SETTLE_SECONDS="${{ parameters.settleSeconds }}" bash deploy/deploy-portal-robot.sh deploy
         fi
         exit 0
@@ -221,7 +230,7 @@ steps:
       # turn the run red, not hide behind the app's green probe. Same /healthz
       # reader as the wait above (LF-100692); a launcher reported down fails it.
       if [[ -n "$ROBOT_HOST" ]]; then
-        bash deploy/wait-portal-idle.sh --probe "https://$ROBOT_HOST/healthz" 12 10 --require-launcher && exit 0
+        bash deploy/wait-portal-idle.sh --probe "https://$ROBOT_HOST/healthz" 12 10 --require-launcher --expect-version "$TAG" && exit 0
         echo "##[error]the app is deployed but the portal robot is not healthy on https://$ROBOT_HOST/healthz (see the portal-stream and portal-launcher container logs)"; exit 1
       fi
       exit 0

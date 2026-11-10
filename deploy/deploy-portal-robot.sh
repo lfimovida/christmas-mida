@@ -12,7 +12,9 @@
 #                    environment yet: both commands warn and exit 0, the app deploy goes on.
 #   ROBOT_HOST       the robot's public host (healthz on https://<host>/healthz)
 #   APP_NETWORK      the app's Docker network (its Coolify uuid): portal-stream joins it
-#   REGISTRY         the image registry (gitea), images <REGISTRY>/outsmartis/lf-portal-{robot,session}
+#   REGISTRY         the registry this run pushed the robot's images to (an output of the
+#                    Build_Prod_Robot stage). Empty = the images were not built in this run:
+#                    the running robot is left as it is (warning), never restarted on a missing tag.
 #   TAG              the image tag, e.g. prod-<sha>
 #   COOLIFY_BASE     the Coolify API base, e.g. http://host:8000/api/v1
 #   COOLIFY_TOKEN    the Coolify API token
@@ -49,7 +51,11 @@ deploy) ;;
 *) echo "usage: $0 wait|deploy" >&2; exit 64 ;;
 esac
 
-for v in APP_NETWORK REGISTRY TAG COOLIFY_BASE COOLIFY_TOKEN; do
+if [[ -z "${REGISTRY:-}" || "${REGISTRY}" == '$('* ]]; then
+    echo "##[warning]portal robot: its images were not built in this run (see Build_Prod_Robot): the running robot is left as it is"
+    exit 0
+fi
+for v in APP_NETWORK TAG COOLIFY_BASE COOLIFY_TOKEN; do
     val="${!v:-}"
     [[ -n "$val" && "$val" != '$('* ]] || { echo "##[error]portal robot: $v is not set: robot not deployed"; exit 1; }
 done
@@ -68,19 +74,37 @@ printf '{"docker_compose_raw":"%s"}' "$(base64 < "$COMPOSE" | tr -d '\n')" > "$B
 # the restart cuts a live login: let it end first (at most IDLE_MAX, then go on with a warning)
 bash "$HERE/wait-portal-idle.sh" "$HEALTH" "${IDLE_MAX:-600}" 20
 
+# A dead or wrong Coolify token answers HTTP 200 {"message":"Unauthenticated."}: never take that for success.
 coolify() {
-    local proxy=()
+    local proxy=() out
     [[ -n "${COOLIFY_PROXY:-}" ]] && proxy=(--proxy "$COOLIFY_PROXY")
-    curl -sS --fail-with-body --max-time 30 ${proxy[@]+"${proxy[@]}"} -o /dev/null \
-        -w "[coolify] %{url_effective} -> HTTP %{http_code}\n" -H "Authorization: Bearer $COOLIFY_TOKEN" "$@"
+    out=$(curl -sS --fail-with-body --max-time 30 ${proxy[@]+"${proxy[@]}"} -H "Authorization: Bearer $COOLIFY_TOKEN" "$@") \
+        || { echo "##[error]portal robot: Coolify call failed: ${out:0:200}" >&2; return 1; }
+    if grep -q 'Unauthenticated' <<<"$out"; then echo "##[error]portal robot: Coolify refused the token" >&2; return 1; fi
+    printf '%s' "$out"
 }
-coolify -H 'Content-Type: application/json' -X PATCH --data @"$BODY" "$COOLIFY_BASE/services/$ROBOT_SVC"
-coolify -H 'Content-Type: application/json' -X PATCH -d "{\"key\":\"IMAGE_TAG\",\"value\":\"$TAG\"}" "$COOLIFY_BASE/services/$ROBOT_SVC/envs"
+
+# Before changing anything: the robot service must carry the variables the generated
+# compose reads (it is its own stack: they do NOT come from the app). Names only.
+KEYS=$(coolify -H 'Accept: application/json' "$COOLIFY_BASE/services/$ROBOT_SVC/envs" | python3 -c 'import json,sys
+try:
+    d = json.load(sys.stdin)
+    print(" ".join(sorted({str(e.get("key")) for e in d if isinstance(e, dict)})) if isinstance(d, list) else "")
+except Exception:
+    print("")')
+for k in PORTAL_ROBOT_STREAM_SECRET APP_URL; do
+    [[ " $KEYS " == *" $k "* ]] || { echo "##[error]portal robot: the robot's Coolify Service has no $k: robot not deployed"; exit 1; }
+done
+
+coolify -H 'Content-Type: application/json' -X PATCH --data @"$BODY" "$COOLIFY_BASE/services/$ROBOT_SVC" >/dev/null
+coolify -H 'Content-Type: application/json' -X PATCH -d "{\"key\":\"IMAGE_TAG\",\"value\":\"$TAG\"}" "$COOLIFY_BASE/services/$ROBOT_SVC/envs" >/dev/null
 # /restart, not /start: on a running service /start is a no-op (old image)
-coolify -X POST "$COOLIFY_BASE/services/$ROBOT_SVC/restart"
+coolify -X POST "$COOLIFY_BASE/services/$ROBOT_SVC/restart" >/dev/null
+echo "[coolify] robot service $ROBOT_SVC: compose, IMAGE_TAG=$TAG, restart requested"
 
 sleep "${SETTLE_SECONDS:-60}"
-if bash "$HERE/wait-portal-idle.sh" --probe "$HEALTH" "${PROBE_TRIES:-12}" "${PROBE_EVERY:-10}" --require-launcher; then
+# the new robot, not the old one still answering while Coolify restarts it
+if bash "$HERE/wait-portal-idle.sh" --probe "$HEALTH" "${PROBE_TRIES:-12}" "${PROBE_EVERY:-10}" --require-launcher --expect-version "$TAG"; then
     echo "##[section]portal robot deployed at $TAG"
     exit 0
 fi
