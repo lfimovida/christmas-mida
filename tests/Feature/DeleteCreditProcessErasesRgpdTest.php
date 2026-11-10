@@ -94,6 +94,32 @@ class DeleteCreditProcessErasesRgpdTest extends TestCase
         $this->assertKept($kept);
     }
 
+    /** LF-1648 — o pedido que ficou sem email porque o processo já tinha confirmado recebe-o depois do commit. */
+    public function test_deleting_the_process_sends_the_held_confirmation_after_commit(): void
+    {
+        \Illuminate\Support\Facades\Notification::fake();
+        $this->seed(\Database\Seeders\EmailNotificationTypesSeeder::class);
+        $ceo = $this->makeUser('CEO');
+
+        foreach (['process.delete', 'proposal.delete-funding'] as $i => $routeName) {
+            $p = $this->makeProcess("held{$i}@x.pt");
+            $email = "{$p->id}@marketing.pt";
+            MarketingConsent::where('email', $email)->firstOrFail()
+                ->forceFill(['confirmed_at' => now()->subDays(3)])->saveQuietly();
+            // Pedido posterior, de um formulário público: não recebeu email (já havia confirmado).
+            $held = MarketingConsent::record(MarketingConsent::SOURCE_CONTACT, $email, true);
+            $this->assertNull($held->fresh()->confirmation_sent_at);
+
+            $this->actingAs($ceo)->delete(route($routeName, $p->id))->assertSuccessful();
+
+            $this->assertNotNull($held->fresh()->confirmation_sent_at, $routeName);
+            \Illuminate\Support\Facades\Notification::assertSentOnDemandTimes(
+                \App\Notifications\MarketingConsentConfirmationNotification::class,
+                $i + 1
+            );
+        }
+    }
+
     public function test_a_withdrawn_process_keeps_its_anonymised_consent_proof(): void
     {
         $p = $this->makeProcess('a@x.pt');

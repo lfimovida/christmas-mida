@@ -76,6 +76,8 @@ class HomepageCardRouteCoherenceTest extends TestCase
         // LF-100197
         'paymentsInternal' => 'payments.internal',
         'paymentsConsultant' => 'payments.consultant',
+        // LF-1653 — «Consulta de Contratos» (CEO, Coordenadora Administrativa, Financeira).
+        'consultantContracts' => 'consultant-contracts.index',
         // LF-100372 — o envelope do topo (caixa inteligente do email dos processos).
         'processEmail' => 'process-email.inbox',
         // LF-100512 — «Reuniões da Mida» no menu (só CEO por omissão).
@@ -111,6 +113,7 @@ class HomepageCardRouteCoherenceTest extends TestCase
         // LF-100197 — `role:` manda para a página inicial.
         'paymentsInternal' => 'homepage',
         'paymentsConsultant' => 'homepage',
+        'consultantContracts' => 'homepage',
         'processEmail' => 404,
         'midaMeetings' => 403,
         'midaMeetingFinance' => 403,

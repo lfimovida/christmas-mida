@@ -5,7 +5,9 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\GeneralSetting;
 use App\Models\Role;
+use App\Support\MidaDailyLimit;
 use App\Support\MidaMeetingAccess;
+use App\Support\PdeadsRenewal;
 use App\Support\ProcessEmailAccess;
 use App\Support\VisibilityScope;
 use Illuminate\Http\Request;
@@ -70,6 +72,12 @@ class GeneralSettingsController extends Controller
             'midaMeetingsAccess' => [
                 'current' => MidaMeetingAccess::roles(),
             ],
+            // LF-100651 — limite diário de mensagens da Mida por pessoa (0 = sem limite).
+            'midaDailyLimit' => [
+                'current' => MidaDailyLimit::limit(),
+                'default' => MidaDailyLimit::DEFAULT_LIMIT,
+                'max' => MidaDailyLimit::MAX_LIMIT,
+            ],
             'visibilityScope' => [
                 'roles' => collect(VisibilityScope::ROLES)
                     ->map(fn ($label, $name) => ['name' => $name, 'label' => $label])
@@ -115,9 +123,18 @@ class GeneralSettingsController extends Controller
             // LF-100512 — quem abre «Reuniões da Mida».
             'mida_meetings_access_roles' => 'nullable|array',
             'mida_meetings_access_roles.*' => 'string|max:120',
+            // LF-100651 — mensagens por pessoa e por dia; 0 = sem limite. Vazio é
+            // recusado (não quer dizer «sem limite» por engano).
+            'mida_daily_message_limit' => 'sometimes|required|integer|min:0|max:'.MidaDailyLimit::MAX_LIMIT,
             // LF-100309 — papel => propria_estrutura | rede_inteira.
             'visibility_scope' => 'nullable|array',
             'visibility_scope.*' => ['string', Rule::in(array_keys(VisibilityScope::VALUES))],
+            // LF-1654 — curso PDEADS: validade (meses) e antecedência do aviso (dias).
+            'pdeads_course_validity_months' => 'nullable|integer|min:1|max:' . PdeadsRenewal::MAX_VALIDITY_MONTHS,
+            'pdeads_renewal_warning_days' => 'nullable|integer|min:1|max:' . PdeadsRenewal::MAX_WARNING_DAYS,
+        ], [
+            'pdeads_course_validity_months.*' => 'Indique a validade do curso PDEADS em meses (de 1 a ' . PdeadsRenewal::MAX_VALIDITY_MONTHS . ').',
+            'pdeads_renewal_warning_days.*' => 'Indique a antecedência do aviso em dias (de 1 a ' . PdeadsRenewal::MAX_WARNING_DAYS . ').',
         ]);
 
         // Check before any other form writes: a cached form must not undo an
@@ -226,6 +243,15 @@ class GeneralSettingsController extends Controller
             );
         }
 
+        // LF-100651 — só gravado quando o pedido o traz: um formulário aberto antes
+        // deste campo não repõe nem tira o limite.
+        if (array_key_exists('mida_daily_message_limit', $validated)) {
+            GeneralSetting::updateOrCreate(
+                ['key' => MidaDailyLimit::SETTING_KEY],
+                ['value' => (string) (int) $validated['mida_daily_message_limit'], 'type' => 'integer']
+            );
+        }
+
         GeneralSetting::setValue('cc_upload_mandatory', $validated['cc_upload_mandatory']);
         GeneralSetting::setValue('cc_upload_mandatory_funding', $validated['cc_upload_mandatory_funding']);
 
@@ -252,6 +278,18 @@ class GeneralSettingsController extends Controller
         ] as $creditKey) {
             if (array_key_exists($creditKey, $validated)) {
                 GeneralSetting::setValue($creditKey, (string) ($validated[$creditKey] ?? ''));
+            }
+        }
+
+        // LF-1654 — só gravados quando o pedido os traz (um separador aberto
+        // antes deste campo não os apaga); updateOrCreate porque a linha pode
+        // ainda não existir numa base de dados antiga.
+        foreach ([PdeadsRenewal::VALIDITY_SETTING, PdeadsRenewal::WARNING_SETTING] as $pdeadsKey) {
+            if (isset($validated[$pdeadsKey])) {
+                GeneralSetting::updateOrCreate(
+                    ['key' => $pdeadsKey],
+                    ['value' => (string) (int) $validated[$pdeadsKey], 'type' => 'integer']
+                );
             }
         }
 

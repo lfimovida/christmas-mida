@@ -198,6 +198,30 @@ await test('fechar a janela com uma visita Inertia a decorrer (um upload) não a
     assert.deepStrictEqual(reloads, [], 'the upload brings the fresh page itself');
 });
 
+// LF-100686: right after the login the screen goes dark while the service confirms the entry,
+// so the client never sees the portal's own pages (an AT error page); back on the login, it comes back.
+await test('a confirmar a entrada: o ecrã do portal fica tapado e a janela não fecha; se voltar ao login, o ecrã volta', async () => {
+    const p = await page();
+    await openSession(p);
+    await p.evaluate(() => window.__toPhase('confirming'));
+    await p.getByText('A confirmar a entrada no portal…').waitFor();
+    assert.ok(!(await p.locator('canvas').isVisible()), 'the portal screen is not shown while confirming');
+    assert.strictEqual(await p.getByRole('button', { name: 'Já entrei no portal' }).count(), 0);
+    assert.strictEqual(await p.getByRole('button', { name: BACKGROUND }).count(), 0);
+    await p.keyboard.press('Escape');
+    await p.waitForTimeout(300);
+    assert.strictEqual(await p.getByRole('dialog').count(), 1, 'still open while confirming');
+    await p.evaluate(() => window.__toPhase('login'));
+    await p.locator('canvas').waitFor({ state: 'visible' });
+    assert.strictEqual(await p.getByText('A confirmar a entrada no portal…').count(), 0);
+    await p.evaluate(() => window.__toPhase('confirming'));
+    await p.evaluate(() => window.__toCollecting());
+    await p.getByText('Já podes fechar esta página.').waitFor();
+    const sockets = await p.evaluate(() => window.__SOCKETS__);
+    await p.close();
+    assert.strictEqual(sockets, 1, 'the same connection the whole time');
+});
+
 await test('com o separador escondido não relê', async () => {
     const p = await page();
     await p.evaluate(() => Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' }));

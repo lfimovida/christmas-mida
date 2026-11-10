@@ -391,6 +391,9 @@ class User extends Authenticatable implements MustVerifyEmail
             'pdeads_course_done' => 'boolean',
             'pdeads_course_on' => 'date',
             'pdeads_course_marked_at' => 'datetime',
+            // LF-1654 — a VALIDADE a que o último aviso disse respeito.
+            'pdeads_renewal_warned_expiry' => 'date',
+            'pdeads_expiry_notified_on' => 'date',
         ];
     }
 
@@ -421,6 +424,8 @@ class User extends Authenticatable implements MustVerifyEmail
             \Illuminate\Support\Facades\DB::table('mida_meetings')
                 ->where('requested_by', $user->getKey())
                 ->update(['requested_by' => null]);
+            // LF-100651 — contadores do limite diário da Mida (sem FK, mida_*).
+            \Illuminate\Support\Facades\DB::table('mida_daily_usage')->where('user_id', $user->getKey())->delete();
             // LF-324 — os rascunhos da emissão levam dados de clientes; o dev
             // tem MyISAM, onde o cascadeOnDelete da FK não faz nada.
             \App\Models\ProposalDraft::query()->where('user_id', $user->getKey())->delete();

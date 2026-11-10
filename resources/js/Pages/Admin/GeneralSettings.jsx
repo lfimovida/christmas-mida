@@ -10,7 +10,7 @@ import { fieldClass } from "@/lib/fieldStyles";
 import { cn } from "@/lib/utils";
 import { announceSpeechSettingsChanged } from "@/Components/Mida/speechToken";
 
-export default function GeneralSettings({ auth, settings, vhEuriborVersion = null, midaVoices = {}, roles = [], visibilityScope = null, processEmailAccess = null, midaMeetingsAccess = null }) {
+export default function GeneralSettings({ auth, settings, vhEuriborVersion = null, midaVoices = {}, roles = [], visibilityScope = null, processEmailAccess = null, midaMeetingsAccess = null, midaDailyLimit = null }) {
     const { flash } = usePage().props;
 
     const { data, setData, post, processing, errors } = useForm({
@@ -28,6 +28,9 @@ export default function GeneralSettings({ auth, settings, vhEuriborVersion = nul
         credit_intermediation_civil_liability_policy_valid_until: settings?.credit_intermediation_civil_liability_policy_valid_until?.value ?? '',
         credit_intermediation_insurance_contracts_number: settings?.credit_intermediation_insurance_contracts_number?.value ?? '',
         credit_intermediation_insurance_contracts_validity_period: settings?.credit_intermediation_insurance_contracts_validity_period?.value ?? '',
+        // LF-1654 — curso PDEADS: validade em meses e antecedência do aviso em dias.
+        pdeads_course_validity_months: settings?.pdeads_course_validity_months?.value ?? 12,
+        pdeads_renewal_warning_days: settings?.pdeads_renewal_warning_days?.value ?? 60,
         mida_speech_voice: settings?.mida_speech_voice?.value ?? 'ava',
         mida_speech_style: settings?.mida_speech_style?.value ?? '',
         mida_speech_rate: settings?.mida_speech_rate?.value ?? '',
@@ -51,6 +54,9 @@ export default function GeneralSettings({ auth, settings, vhEuriborVersion = nul
         process_email_access_roles: Array.isArray(processEmailAccess?.current)
             ? processEmailAccess.current
             : ['CEO'],
+        // LF-100651 — mensagens à Mida por pessoa e por dia (0 = sem limite).
+        // Só vai no pedido quando o servidor mandou o valor em vigor.
+        ...(midaDailyLimit ? { mida_daily_message_limit: String(midaDailyLimit.current ?? midaDailyLimit.default ?? '') } : {}),
     });
 
     // Emotions are per-voice: most voices accept none, so the picker only appears when the
@@ -351,6 +357,44 @@ export default function GeneralSettings({ auth, settings, vhEuriborVersion = nul
                                     </div>
                                 </div>
 
+                                {/* LF-1654 — validade do curso PDEADS e antecedência do aviso */}
+                                <div className="border-b border-neutral-100 pb-6">
+                                    <h3 className="text-lg font-semibold text-primary mb-2">Curso PDEADS — Renovação</h3>
+                                    <p className="text-sm text-neutral-700 mb-4">
+                                        A validade conta a partir da data do curso registada na ficha da pessoa. A lista «Renovação PDEADS» e o aviso à Diretora Financeira (Definições de Email → «Renovação do Curso PDEADS») usam estes valores.
+                                    </p>
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                        <div>
+                                            <TextInput
+                                                name="pdeads_course_validity_months"
+                                                title="Validade do curso (meses)"
+                                                type="number"
+                                                min="1"
+                                                max="120"
+                                                value={data.pdeads_course_validity_months}
+                                                onChange={(e) => setData("pdeads_course_validity_months", e.target.value)}
+                                                errorMessage={errors.pdeads_course_validity_months}
+                                                className="bg-white text-primary p-4 border border-neutral-200"
+                                                noUppercase={true}
+                                            />
+                                        </div>
+                                        <div>
+                                            <TextInput
+                                                name="pdeads_renewal_warning_days"
+                                                title="Avisar com antecedência de (dias)"
+                                                type="number"
+                                                min="1"
+                                                max="365"
+                                                value={data.pdeads_renewal_warning_days}
+                                                onChange={(e) => setData("pdeads_renewal_warning_days", e.target.value)}
+                                                errorMessage={errors.pdeads_renewal_warning_days}
+                                                className="bg-white text-primary p-4 border border-neutral-200"
+                                                noUppercase={true}
+                                            />
+                                        </div>
+                                    </div>
+                                </div>
+
                                 {/* LF-100309 — Âmbito de visibilidade por cargo */}
                                 {visibilityScope && (
                                     <div className="border border-neutral-100 rounded-lg p-4">
@@ -532,6 +576,42 @@ export default function GeneralSettings({ auth, settings, vhEuriborVersion = nul
                                         <p className="text-xs text-red-600 mt-1">{errors.mida_meetings_access_roles}</p>
                                     )}
                                 </div>
+
+                                {/* LF-100651 — Limite diário de mensagens da Mida */}
+                                {midaDailyLimit && (
+                                    <div className="border border-neutral-100 rounded-lg p-4">
+                                        <h3 className="text-lg font-semibold text-primary mb-1">Limite diário de mensagens da Mida</h3>
+                                        <p className="text-xs text-neutral-600 mb-4">
+                                            Quantas mensagens cada pessoa pode enviar à Mida por dia. A contagem recomeça
+                                            à meia-noite (hora de Lisboa). Quem chega ao limite recebe da Mida o aviso
+                                            «Atingiu o limite diário de mensagens da Mida. Volte a tentar amanhã.», sem
+                                            custo de IA. Por omissão: {midaDailyLimit.default}.
+                                            <br />
+                                            <strong>0 = sem limite.</strong>
+                                        </p>
+                                        <div className="max-w-xs">
+                                            <NumberInput
+                                                id="mida_daily_message_limit"
+                                                name="mida_daily_message_limit"
+                                                title="Mensagens por pessoa e por dia"
+                                                value={data.mida_daily_message_limit}
+                                                onChange={(e) => setData('mida_daily_message_limit', e.target.value)}
+                                                min="0"
+                                                max={midaDailyLimit.max}
+                                                step="1"
+                                                className="bg-white text-primary p-4 border border-neutral-200"
+                                            />
+                                        </div>
+                                        {String(data.mida_daily_message_limit) === '0' && (
+                                            <p className="text-xs text-amber-600 mt-2">
+                                                0: a Mida fica sem limite diário de mensagens.
+                                            </p>
+                                        )}
+                                        {errors?.mida_daily_message_limit && (
+                                            <p className="text-xs text-red-600 mt-1">{errors.mida_daily_message_limit}</p>
+                                        )}
+                                    </div>
+                                )}
 
                                 {/* Voz da Mida */}
                                 <div className="border border-neutral-100 rounded-lg p-4">

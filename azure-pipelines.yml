@@ -4,8 +4,10 @@
 #           (pool dev-central-deploy, rootless BuildKit) and pushed to the gitea registry; Coolify only pulls it. The
 #           compose Coolify runs is generated from docker-compose.yml on every
 #           deploy (deploy/coolify-compose.py).
-#   PROD -> manual: "Run pipeline" with deployEnvironment=prod (or both), and
-#           Deploy_Prod waits for the approval on the `lf-prod` Environment.
+#   PROD -> manual: "Run pipeline" on main with deployEnvironment=prod (or both),
+#           and Deploy_Prod waits for the approval on the `lf-prod` Environment.
+#           A run on any other branch, or a commit that is not on main, skips or
+#           fails Deploy_Prod (LF-100639).
 #           Prod is the Coolify Application COOLIFY_PROD_APP_UUID, which builds
 #           from source with its own compose and volumes (LF-100610): the
 #           pipeline backs up the DB, pins the commit and deploys it. No image
@@ -18,7 +20,8 @@
 #     GITEA_REGISTRY, GITEA_PUSH_USER, GITEA_PUSH_TOKEN (secret)
 #     COOLIFY_<DEV|PROD>_TOKEN (secret, synced by /opt/ci-credentials/sync_coolify_ci.py)
 #     COOLIFY_DEV_SVC_UUID           the DEV Coolify service
-#     COOLIFY_PROD_APP_UUID          the prod Coolify Application (lfimovida.pt)
+#     COOLIFY_PROD_APP_UUID          the prod Coolify Application (lfimovida.pt); also its Docker network
+#     COOLIFY_PROD_ROBOT_SVC_UUID (prod, LF-100614) the portal robot's Coolify Service; unset = no robot step
 #     APP_HOST                       e.g. lf.outsmartis.dev
 #     VITE_APP_NAME, VITE_SENTRY_DSN, VITE_SENTRY_ENVIRONMENT,
 #     VITE_SENTRY_TRACES_SAMPLE_RATE  build args, baked into the JS bundle
@@ -64,7 +67,7 @@ stages:
         workspace: { clean: all }
         steps:
           - template: deploy/build-steps.yml
-            parameters: { tagPrefix: dev }
+            parameters: { tagPrefix: dev, portalRobot: true }
 
   - stage: Deploy_Dev
     displayName: 'Deploy (dev) — Coolify pull'
@@ -96,13 +99,37 @@ stages:
                     coolifyToken: $(COOLIFY_DEV_TOKEN)
                     settleSeconds: 60
                     viaTailnet: false
+                    # LF-100689: the portal robot rides on the DEV deploy (same commit).
+                    portalRobotHost: 'portal-stream.outsmartis.dev'
 
   # Before the Coolify call, Deploy_Prod dumps the prod DB on the LF box
   # (HZ-100038); if the dump fails, nothing is deployed.
+  # Only a run queued on main reaches prod, and only for a commit that is on
+  # main (LF-100639). This file comes from the branch being run, so these two
+  # checks only stop mistakes; the real guard is the "Branch control" check
+  # (refs/heads/main) on lf-prod, LfProdSettings and TailscaleCI in Azure DevOps.
+  # LF-100614: the portal robot's images for prod (prod-<sha>), on dev-central's
+  # BuildKit like DEV's. Prod builds its app on the server; only the robot comes
+  # from the registry. Same conditions as Deploy_Prod. The app deploy never waits
+  # for this stage (dev-central down must not hold a prod release): only
+  # Deploy_Prod_Robot does.
+  - stage: Build_Prod_Robot
+    displayName: 'Build + push portal robot images (prod)'
+    dependsOn: []
+    condition: and(eq(variables['Build.Reason'],'Manual'), eq(variables['Build.SourceBranch'],'refs/heads/main'), in('${{ parameters.deployEnvironment }}','prod','both'))
+    variables: [ group: LfDevSettings ]
+    jobs:
+      - job: BuildPush_ProdRobot
+        pool: dev-central-deploy
+        workspace: { clean: all }
+        steps:
+          - template: deploy/build-steps.yml
+            parameters: { tagPrefix: prod, portalRobot: true, appImage: false }
+
   - stage: Deploy_Prod
     displayName: 'Deploy (prod) — approval gate'
     dependsOn: []
-    condition: and(eq(variables['Build.Reason'],'Manual'), in('${{ parameters.deployEnvironment }}','prod','both'))
+    condition: and(eq(variables['Build.Reason'],'Manual'), eq(variables['Build.SourceBranch'],'refs/heads/main'), in('${{ parameters.deployEnvironment }}','prod','both'))
     variables:
       - group: LfProdSettings
       - group: TailscaleCI
@@ -117,8 +144,23 @@ stages:
           runOnce:
             deploy:
               steps:
+                # Full history + the main branch, so the commit can be checked
+                # against main before anything touches prod (backup included).
                 - checkout: self
-                  fetchDepth: 1
+                  fetchDepth: 0
+                  persistCredentials: true
+                - script: |
+                    set -euo pipefail
+                    SHA="$(Build.SourceVersion)"
+                    git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+                    # Drop the persisted GitHub token: later steps run downloaded scripts.
+                    git config --local --name-only --get-regexp '^http\..*\.extraheader$' | xargs -r -n1 git config --local --unset-all
+                    if ! git merge-base --is-ancestor "$SHA" refs/remotes/origin/main; then
+                      echo "##[error]$SHA is not on main: prod only deploys commits that are on main (LF-100639). Nothing was deployed."
+                      exit 1
+                    fi
+                    echo "##[section]$SHA is on main"
+                  displayName: 'Commit is on main'
                 - template: deploy/deploy-steps.yml
                   parameters:
                     tagPrefix: prod
@@ -126,3 +168,42 @@ stages:
                     coolifyToken: $(COOLIFY_PROD_TOKEN)
                     settleSeconds: 60
                     predeployBackup: true
+                    # LF-100614: wait for open portal sessions before the app restarts
+                    # (the robot itself deploys in Deploy_Prod_Robot). Skipped while unset.
+                    portalRobotHost: 'portal-stream.lfimovida.pt'
+                    robotSvcUuid: $(COOLIFY_PROD_ROBOT_SVC_UUID)
+
+  # LF-100614: the portal robot, its own Coolify Service on the prod box (dormant
+  # until PORTAL_ROBOT_ENABLED is set on the app). Runs only when this run built
+  # the robot's images AND deployed the app: no second approval, as the lf-prod
+  # gate was approved for this run's app deploy; LfProdSettings carries the
+  # Branch control (main only). Skipped with a warning while the robot Service
+  # (COOLIFY_PROD_ROBOT_SVC_UUID) is not set up.
+  - stage: Deploy_Prod_Robot
+    displayName: 'Deploy (prod) — portal robot'
+    dependsOn: [ Build_Prod_Robot, Deploy_Prod ]
+    condition: and(succeeded('Build_Prod_Robot'), succeeded('Deploy_Prod'), eq(variables['Build.Reason'],'Manual'), eq(variables['Build.SourceBranch'],'refs/heads/main'), in('${{ parameters.deployEnvironment }}','prod','both'))
+    variables:
+      - group: LfProdSettings
+      - group: TailscaleCI
+      - name: coolifyUrl
+        value: 'http://100.64.0.39:8000'
+    jobs:
+      - job: DeployProdRobot
+        pool: { vmImage: 'ubuntu-latest' }
+        variables:
+          # the registry Build_Prod_Robot pushed this run's robot images to
+          robotRegistry: $[ stageDependencies.Build_Prod_Robot.BuildPush_ProdRobot.outputs['robotImages.REGISTRY'] ]
+        steps:
+          - checkout: self
+            fetchDepth: 1
+          - template: deploy/deploy-steps.yml
+            parameters:
+              tagPrefix: prod
+              robotOnly: true
+              coolifyToken: $(COOLIFY_PROD_TOKEN)
+              settleSeconds: 60
+              portalRobotHost: 'portal-stream.lfimovida.pt'
+              robotSvcUuid: $(COOLIFY_PROD_ROBOT_SVC_UUID)
+              appNetwork: $(COOLIFY_PROD_APP_UUID)
+              robotRegistry: $(robotRegistry)

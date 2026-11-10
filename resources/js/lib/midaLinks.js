@@ -29,3 +29,38 @@ export function opensInNewTab(href) {
     // and non-navigational schemes (mailto:, tel:) are left to the browser's own handling.
     return /^https?:\/\//i.test(value);
 }
+
+/**
+ * LF-100651 — the only image a Mida answer may show: a manual screenshot. Two places hold them,
+ * both static files Apache serves off our own origin (no PHP, no redirect, no session-bound
+ * content):
+ *  - the seeded articles (database/seeders/manual/*.md) cite the repo's own
+ *    public/img/manual/{name}.png as `![alt](/img/manual/…)`;
+ *  - Admin › Manual uploads to the public disk as /storage/manual/{article id|tmp}/{random}.{ext}
+ *    and puts `![alt](APP_URL/storage/manual/…)` in the article body.
+ *
+ * Anything else is null: other hosts, protocol-relative, other schemes, any other path on
+ * this origin (it may need a login, act on a GET, or redirect), %-encoding, backslashes,
+ * dot segments, query strings, whitespace or control characters. Raster only (no SVG).
+ * The result is rebuilt from the match, never the input. `origin` is the page's own origin
+ * (window.location.origin); without it only the relative form passes.
+ */
+const MANUAL_IMAGE = /^\/storage\/manual\/(\d{1,10}|tmp)\/([A-Za-z0-9]{1,64})\.(png|jpe?g|webp)$/;
+const SEEDED_MANUAL_IMAGE = /^\/img\/manual\/([a-z0-9-]{1,120})\.png$/;
+
+export function midaImageSrc(src, origin) {
+    if (typeof src !== "string") {
+        return null;
+    }
+    let path = src;
+    if (typeof origin === "string" && /^https?:\/\/[A-Za-z0-9.-]+(:\d+)?$/.test(origin) && src.startsWith(`${origin}/`)) {
+        path = src.slice(origin.length);
+    }
+    const upload = MANUAL_IMAGE.exec(path);
+    if (upload) {
+        return `/storage/manual/${upload[1]}/${upload[2]}.${upload[3]}`;
+    }
+    const seeded = SEEDED_MANUAL_IMAGE.exec(path);
+
+    return seeded ? `/img/manual/${seeded[1]}.png` : null;
+}
