@@ -129,6 +129,8 @@ test('cada formulário de PREFILL_FORMS marca markFormOpen num ecrã', () => {
         .filter((f) => /\.(jsx|js|tsx)$/.test(f))
         .map((f) => source('resources/js/Pages/' + f));
     for (const form of forms) {
-        assert.ok(pages.some((code) => code.includes(`markFormOpen("${form}"`)), `${form} sem markFormOpen`);
+        // A chamada que MARCA aberto (a de limpeza, com false, não chega).
+        const marks = new RegExp(`markFormOpen\\("${form}", (?!false\\))`);
+        assert.ok(pages.some((code) => marks.test(code)), `${form} sem markFormOpen`);
     }
 });
