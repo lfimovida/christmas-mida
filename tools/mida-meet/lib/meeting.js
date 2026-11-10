@@ -235,7 +235,10 @@ export class Meeting {
         const lines = recallFinalLines(this.sid);
         if (store.readJsonl(this.sid, 'live.jsonl').some((l) => !l.mida)) return;
         const t0 = Date.parse(this.meta.liveAt || this.meta.joinAt || this.meta.createdAt) || Date.now();
-        for (const l of lines) this.emit({ kind: 'transcript', speaker: l.speaker, text: l.text, rel: l.rel ?? undefined, at: new Date(t0 + (l.rel || 0) * 1000).toISOString() });
+        // Recall's times are provider data: an `at` outside JS Date (RangeError) or the platform's DATETIME years
+        // 1000-9999 is left out (the outbox stamps arrival time); the line itself is kept.
+        const at = (ms) => { const d = new Date(ms); return Number.isNaN(d.getTime()) || !/^[1-9]\d{3}-/.test(d.toISOString()) ? undefined : d.toISOString(); };
+        for (const l of lines) this.emit({ kind: 'transcript', speaker: l.speaker, text: l.text, rel: l.rel ?? undefined, at: at(t0 + (l.rel || 0) * 1000) });
         const known = new Set(this.participants.values());
         for (const name of new Set(lines.map((l) => l.speaker))) if (!known.has(name)) this.participants.set(`recall:${name}`, name);
         this.sendState();
