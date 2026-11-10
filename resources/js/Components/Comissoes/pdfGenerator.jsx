@@ -359,6 +359,15 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
   // (arredondamentos) e deixava as devoluções de fora.
   const displayedGross = groupData?.gross_commission ?? activeLinesSubtotal;
 
+  // LF-1599 (validation) — the stored gross comes from unrounded amounts, the
+  // table subtotal from lines rounded to the cent, so they can differ by a few
+  // cents. Show that gap as its own line so the totals close on the page
+  // (subtotal − refunds − rappel to return + rounding = gross). Only a gap
+  // under 1 € is rounding; anything larger is not labelled as such.
+  const refundShown = groupData?.commission_refund_total ?? nonWalletRefundTotal;
+  const roundingGap = Math.round((displayedGross - (activeLinesSubtotal - refundShown - (bonusRefund || 0))) * 100) / 100;
+  const showRoundingGap = Math.abs(roundingGap) >= 0.01 && Math.abs(roundingGap) < 1;
+
   // Get user role label
   const userRole = groupData?.user?.role;
   const roleLabel = ROLE_LABELS[userRole] || userRole || 'Consultor(a)';
@@ -1065,6 +1074,12 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
                 <Text style={[styles.totalLabel, { width: '65%' }]}>Total de comissão bruta:</Text>
                 <Text style={[styles.totalValue, { width: '35%' }]}>{formatarCurrency(displayedGross)}</Text>
               </View>
+              {showRoundingGap && (
+                <View style={{ flexDirection: 'row', marginBottom: 3 }}>
+                  <Text style={[styles.totalLabel, { width: '65%' }]}>Arredondamentos (já incluídos na bruta):</Text>
+                  <Text style={[styles.totalValue, { width: '35%' }]}>{roundingGap > 0 ? '+' : ''}{formatarCurrency(roundingGap)}</Text>
+                </View>
+              )}
               <View style={{ flexDirection: 'row', marginBottom: 3 }}>
                 <Text style={[styles.totalLabel, { width: '65%' }]}>Comissão a devolver (já descontada na bruta):</Text>
                 {/* The full commission_refund_total (includes wallet
