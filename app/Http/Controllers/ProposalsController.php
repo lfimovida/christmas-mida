@@ -1576,7 +1576,7 @@ class ProposalsController extends Controller
             $proposal->proposalStatusHistory()->save(ProposalStatusHistory::make([
                 'proposal_status_id' => $newStatus->id,
                 'user_id' => auth()->user()->id,
-                'description' => $validatedData['notes'] ?? null
+                'description' => \App\Services\WhatsAppConsentHistory::neutralise($validatedData['notes'] ?? null)
             ]));
 
             $proposal->save();
@@ -2032,7 +2032,7 @@ class ProposalsController extends Controller
             $proposal->proposalStatusHistory()->save(ProposalStatusHistory::make([
                 'proposal_status_id' => $newStatus->id,
                 'user_id' => auth()->user()->id,
-                'description' => $validatedData['notes'] ?? null
+                'description' => \App\Services\WhatsAppConsentHistory::neutralise($validatedData['notes'] ?? null)
             ]));
             $proposal->save();
 
