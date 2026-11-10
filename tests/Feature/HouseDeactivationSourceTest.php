@@ -201,15 +201,15 @@ class HouseDeactivationSourceTest extends TestCase
         $this->assertOffTheSite($house);
     }
 
-    /** Review MED-1: a manager saving the edit form with the house off on a suspended house. */
-    public function test_a_manager_saving_the_house_off_after_a_process_suspension_is_managements(): void
+    /**
+     * The manager's edit form, as Edit.jsx posts it: every field back plus
+     * `is_active` ('0' for a house that is off). Only the title changes.
+     */
+    private function managerSavesTitle(House $house, string $title): void
     {
-        $process = $this->publishedProcess();
-        $house = $process->house;
-        $this->suspendFromProcess($process);
         $house->refresh();
-
         $this->actingAs($this->manager)->put(route('admin.houses.update', $house->id), [
+            'title' => $title,
             'listing_type' => $house->listing_type,
             'location' => $house->location,
             'city' => $house->city,
@@ -218,12 +218,106 @@ class HouseDeactivationSourceTest extends TestCase
             'bedrooms' => $house->bedrooms,
             'bathrooms' => $house->bathrooms,
             'area' => $house->area,
-            'is_active' => false,
+            'is_active' => $house->is_active ? '1' : '0',
         ])->assertSessionHasNoErrors();
-        $this->assertSame(House::DEACTIVATED_BY_MANAGEMENT, $house->fresh()->deactivated_by);
+        $this->assertSame($title, $house->fresh()->title);
+    }
+
+    /** Review MED-2: a typo fix by a manager does not take a process suspension over. */
+    public function test_a_manager_title_fix_on_a_suspended_house_keeps_the_suspension_the_processs(): void
+    {
+        $process = $this->publishedProcess();
+        $house = $process->house;
+        $this->suspendFromProcess($process);
+
+        $this->managerSavesTitle($house, 'Moradia T3 com jardim');
+
+        $this->assertSame(House::DEACTIVATED_BY_PROCESS, $house->fresh()->deactivated_by);
+        $this->resume($process)->assertSessionHasNoErrors();
+        $this->assertTrue((bool) $house->fresh()->is_active);
+    }
+
+    /** Review MED-2: a typo fix on a never-reviewed process house does not stop the stage publishing it. */
+    public function test_a_manager_title_fix_on_a_never_reviewed_house_keeps_it_publishable_by_the_stage(): void
+    {
+        $process = $this->makeProcess($this->consultant);
+        $this->signRgpd($process);
+        $this->registerContract($process);
+        $this->deliverEnergyCertificate($process);
+        $house = $process->house; // pending + off, never reviewed
+
+        $this->managerSavesTitle($house, 'Moradia T3 com jardim');
+        $this->assertNull($house->fresh()->deactivated_by);
+
+        $this->actingAs($this->manager)
+            ->patch(route('real-estate.process.update-stage', ['id' => $process->id]), ['stage' => 'Anúncio do Imóvel'])
+            ->assertSessionHasNoErrors();
+        $house->refresh();
+        $this->assertSame('approved', $house->status);
+        $this->assertTrue((bool) $house->is_active);
+    }
+
+    // ------------------------------- «Manter desligada» (Gestão de Imóveis)
+
+    public function test_a_manager_keeps_a_suspended_house_off_and_the_process_can_no_longer_resume_it(): void
+    {
+        $process = $this->publishedProcess();
+        $house = $process->house;
+        $this->suspendFromProcess($process);
+
+        $listed = collect($this->actingAs($this->manager)->get(route('admin.houses.index'))
+            ->viewData('page')['props']['houses'])->firstWhere('id', $house->id);
+        $this->assertTrue($listed['suspended_by_process']);
+
+        $this->actingAs($this->manager)
+            ->patch(route('admin.houses.keep-off', $house->id))
+            ->assertSessionHasNoErrors()
+            ->assertRedirect();
+        $house->refresh();
+        $this->assertSame(House::DEACTIVATED_BY_MANAGEMENT, $house->deactivated_by);
+        $this->assertNull($house->deactivated_by_process_id);
 
         $this->resume($process)->assertSessionHasErrors('reason');
         $this->assertOffTheSite($house);
+    }
+
+    public function test_only_management_can_keep_a_house_off(): void
+    {
+        $house = $this->makeHouse(['agent_id' => $this->consultant->id, 'status' => 'approved', 'is_active' => true]);
+        $process = $this->makeProcess($this->consultant, ['house_id' => $house->id]);
+        $house->deactivate(House::DEACTIVATED_BY_PROCESS, (int) $process->id);
+
+        // The owning agent (who may switch the house off) still cannot veto the process.
+        $this->actingAs($this->consultant)
+            ->patch(route('admin.houses.keep-off', $house->id))
+            ->assertForbidden();
+        $this->assertSame(House::DEACTIVATED_BY_PROCESS, $house->fresh()->deactivated_by);
+    }
+
+    public function test_keep_off_refuses_a_house_the_process_did_not_suspend(): void
+    {
+        $cases = [
+            'live' => ['is_active' => true],
+            'management' => ['is_active' => false, 'deactivated_by' => House::DEACTIVATED_BY_MANAGEMENT],
+            'rejected' => ['is_active' => false, 'status' => 'rejected', 'deactivated_by' => House::DEACTIVATED_BY_REJECTION],
+            'unknown' => ['is_active' => false, 'deactivated_by' => null],
+        ];
+        foreach ($cases as $name => $state) {
+            $house = $this->makeHouse(['status' => 'approved', 'location' => 'Rua '.$name]);
+            $house->forceFill($state)->saveQuietly();
+            $before = $house->fresh()->deactivated_by;
+
+            $this->actingAs($this->manager)
+                ->patch(route('admin.houses.keep-off', $house->id))
+                ->assertSessionHasErrors('house');
+            $this->assertSame($before, $house->fresh()->deactivated_by, $name);
+            $this->assertSame($state['is_active'], (bool) $house->fresh()->is_active, $name);
+        }
+
+        // As JSON it is a 422.
+        $this->actingAs($this->manager)
+            ->patchJson(route('admin.houses.keep-off', $house->id))
+            ->assertStatus(422);
     }
 
     /** Another process's suspension: the refusal and the stage confirmation say so. */

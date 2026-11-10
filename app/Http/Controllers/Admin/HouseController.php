@@ -53,6 +53,9 @@ class HouseController extends Controller
                     'bedrooms' => $house->bedrooms,
                     'bathrooms' => $house->bathrooms,
                     'is_active' => $house->is_active,
+                    // LF-100650 — fora do site porque um processo suspendeu o
+                    // anúncio: a gestão pode «Manter desligada» (keepOff).
+                    'suspended_by_process' => ! $house->is_active && $house->deactivated_by === House::DEACTIVATED_BY_PROCESS,
                     'is_highlighted' => $house->is_highlighted,
                     'highlight_message' => $house->highlight_message,
                     'main_image' => $house->images->first()?->url,
@@ -573,13 +576,12 @@ class HouseController extends Controller
                 $sentForApproval = true;
             }
         } else {
+            // LF-100650: o formulário envia sempre `is_active` (o «0» de uma
+            // casa desligada não quer dizer «desliga-a outra vez»), por isso
+            // gravar não muda quem a desligou; só o hook do modelo, quando ela
+            // passa mesmo de ligada a desligada. Manter desligada uma casa que
+            // um processo suspendeu é uma acção explícita (keepOff).
             $house->update($houseData);
-            // LF-100650: a gestão a gravar a casa desligada é uma decisão da
-            // gestão, mesmo numa casa que um processo já tinha suspendido (o
-            // `is_active` não muda e o hook do modelo não a veria).
-            if ($isManager && array_key_exists('is_active', $houseData) && ! $houseData['is_active']) {
-                $house->deactivate(House::DEACTIVATED_BY_MANAGEMENT);
-            }
         }
 
         // Handle agent photo removal
@@ -675,6 +677,29 @@ class HouseController extends Controller
         $house->delete();
 
         return redirect()->route('admin.houses.index')->with('success', 'Casa eliminada com sucesso.');
+    }
+
+    /**
+     * LF-100650 — «Manter desligada»: a casa está fora do site porque um
+     * processo suspendeu o anúncio, e a gestão quer que fique assim. Passa a
+     * desligada pela gestão, e o «Voltar a publicar» do processo deixa de a
+     * poder pôr no ar. O formulário de edição não diz isto (envia sempre o
+     * `is_active`), por isso é uma acção própria.
+     */
+    public function keepOff($id)
+    {
+        $house = House::findOrFail($id);
+        Gate::authorize('keepOff', $house);
+
+        if ($house->is_active || $house->deactivated_by !== House::DEACTIVATED_BY_PROCESS) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'house' => 'Só se mantém desligada uma casa que um processo suspendeu e que está fora do site.',
+            ]);
+        }
+
+        $house->deactivate(House::DEACTIVATED_BY_MANAGEMENT);
+
+        return redirect()->back()->with('success', 'A casa fica desligada. O processo já não a pode voltar a publicar.');
     }
 
     /**
