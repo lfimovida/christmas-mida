@@ -17,7 +17,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -222,4 +222,42 @@ test('resources/js: todos os <Button> usam variantes e tamanhos que existem', ()
         for (const v of unknownButtonProps(readFileSync(f, 'utf8'))) bad.push(`${relative(root, f)}: ${v}`);
     }
     assert.deepEqual(bad, []);
+});
+
+// ── Tokens 2.0 (LF-100710, Plataforma 2.0 A1) ───────────────────────────────
+// As cores vivem em design-tokens.js; o DESIGN.md lista os tokens 2.0 que
+// existem. Estes testes impedem as duas coisas de se afastarem, e impedem que
+// um alias antigo desapareça enquanto há código que o usa.
+const tokens = await import(pathToFileURL(join(root, 'design-tokens.js')).href);
+
+const flatten = (group) => Object.entries(group).flatMap(([name, v]) =>
+    Object.keys(v).map((k) => (k === 'DEFAULT' ? name : `${name}-${k}`)));
+
+test('DESIGN.md lista exatamente os tokens 2.0 de design-tokens.js', () => {
+    const md = readFileSync(join(root, 'DESIGN.md'), 'utf8');
+    const block = md.split('<!-- tokens-2.0:start -->')[1]?.split('<!-- tokens-2.0:end -->')[0];
+    assert.ok(block, 'DESIGN.md perdeu os marcadores <!-- tokens-2.0:start/end -->');
+    const documented = [...block.matchAll(/^\|\s*`([a-z0-9-]+)`/gm)].map((m) => m[1]).sort();
+    const code = flatten(tokens.semantic).sort();
+    assert.ok(code.length > 50, `premissa: os tokens 2.0 foram lidos (${code.length})`);
+    assert.deepEqual(documented, code);
+});
+
+test('os nomes antigos continuam lá como aliases (nenhum ecrã perde a cor)', () => {
+    assert.deepEqual(Object.keys(tokens.legacy).sort(),
+        ['accent', 'danger', 'error', 'info', 'neutral', 'primary', 'secondary', 'success', 'warning', 'white']);
+    assert.deepEqual(Object.keys(tokens.legacy.neutral).sort(), ['100', '200', '300', '400', '50', '500', '600', '700', '800', '900', '950']);
+    assert.deepEqual(Object.keys(tokens.legacy.accent).sort(), ['DEFAULT', 'foreground', 'hover', 'ink', 'light']);
+    // Os grupos 2.0 não pisam nenhum nome antigo.
+    for (const g of Object.keys(tokens.semantic)) assert.ok(!(g in tokens.legacy), `${g} colide com um alias antigo`);
+});
+
+test('os neutros são todos da escala quente do 2.0 (nada de cinzento frio de volta)', () => {
+    const warm = new Set(Object.values(tokens.warmNeutral));
+    const cinzas = [
+        ...Object.values(tokens.legacy.neutral),
+        ...Object.values(tokens.legacy.primary),
+        ...Object.values(tokens.legacy.secondary),
+    ];
+    for (const c of cinzas) assert.ok(warm.has(c), `${c} não é da escala quente`);
 });

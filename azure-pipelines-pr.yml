@@ -1,0 +1,39 @@
+# LF Seguros — verificação de design em cada PR para main (LF-100710).
+#
+# Corre só a guarda de design (tests/js/designTokensGuard.test.mjs): segundos,
+# sem base de dados, sem build. Regras: DESIGN.md.
+#
+# Pipeline à parte do deploy (azure-pipelines.yml), por condição do Release &
+# Ops (t3k, 10/11):
+#   1. ficheiro próprio, definição ADO própria;
+#   2. só PR para main, nunca em push (trigger: none);
+#   3. agente hospedado da Microsoft; nada de dev-central-deploy, grupos de
+#      variáveis, segredos ou persistCredentials;
+#   4. npm ci --ignore-scripts e depois só a guarda.
+# A definição no ADO e a política de branch (PR check) são criadas pelo t3k
+# depois do merge.
+
+trigger: none
+
+pr:
+  branches:
+    include: [ main ]
+
+pool:
+  vmImage: ubuntu-latest
+
+steps:
+  - checkout: self
+    persistCredentials: false
+    fetchDepth: 1
+
+  - task: NodeTool@0
+    displayName: Node 20 (o mesmo do Dockerfile)
+    inputs:
+      versionSpec: '20.x'
+
+  - script: npm ci --ignore-scripts --no-audit --no-fund
+    displayName: npm ci --ignore-scripts
+
+  - script: node tests/js/designTokensGuard.test.mjs
+    displayName: Guarda de design (DESIGN.md)
