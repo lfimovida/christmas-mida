@@ -506,7 +506,11 @@ class RgpdConsentController extends Controller
             $address = $this->withdrawalCodeAddress($consent);
 
             if ($alreadyWithdrawn) {
-                $result = RgpdConsentWithdrawalService::withdrawConfirmed($consent, $request);
+                // Sem confirmação não se chama o serviço: num processo financiado
+                // ele registaria a retirada parcial. Só se diz o que já está registado.
+                $result = RgpdConsentWithdrawalService::hasPendingErasure((int) $consent->proposal_id)
+                    ? RgpdConsentWithdrawalService::RESULT_PENDING_ERASURE
+                    : RgpdConsentWithdrawalService::RESULT_ALREADY_WITHDRAWN;
             } elseif (RgpdWithdrawalCode::method($address) === RgpdWithdrawalCode::METHOD_CODE) {
                 $validated = $request->validate(['code' => ['required', 'string']], ['code.required' => RgpdWithdrawalCode::CODE_REQUIRED_MESSAGE]);
 

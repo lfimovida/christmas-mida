@@ -105,7 +105,8 @@ class RgpdWithdrawalCode
 
         $codeKey = self::codeKey($consent, $address);
         $live = self::liveCode($consent, $address);
-        if ($live === null) {
+        $generated = $live === null;
+        if ($generated) {
             $expires = now()->addMinutes(self::TTL_MINUTES);
             $live = [
                 'code' => Crypt::encryptString(str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT)),
@@ -123,8 +124,12 @@ class RgpdWithdrawalCode
                 'real_estate' => $realEstate,
             ], $relatedModel));
         } catch (\Throwable $e) {
-            // Sem o endereço no log. O código fica válido: um novo pedido daqui a
-            // um minuto reenvia o mesmo.
+            // Sem o endereço no log. Um código novo que não saiu não chegou a
+            // ninguém: apaga-se, e a página não diz que foi enviado. Um código já
+            // entregue antes continua válido.
+            if ($generated) {
+                Cache::forget($codeKey);
+            }
             Log::warning('Código de retirada RGPD não enviado', ['consent' => class_basename($consent).':'.$consent->getKey(), 'error_class' => $e::class]);
 
             return 'Não foi possível enviar o código neste momento. Tente novamente mais tarde. '.$help;

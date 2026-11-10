@@ -391,6 +391,102 @@ class RgpdWithdrawalCodeTest extends TestCase
             ->assertSessionHasErrors('rgpd_withdraw');
     }
 
+    /**
+     * Revisão F1: num processo financiado com um apagamento pendente, a retirada
+     * já registada não pede confirmação — e por isso também não pode registar
+     * nada (a retirada parcial cortava marketing, WhatsApp e escrevia histórico).
+     */
+    public function test_a_funded_process_with_a_pending_erasure_records_nothing_without_confirmation(): void
+    {
+        [$proposal, $consent, $holder] = $this->creditProcess(funded: true);
+        $holder->forceFill(['whatsapp_opt_in' => true])->save();
+        DB::table('rgpd_withdrawal_erasures')->insert([
+            'proposal_id' => $proposal->id, 'consent_id' => $consent->id, 'mida_plan' => '[]',
+            'attempts' => 0, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $history = DB::table('proposal_status_histories')->where('proposal_id', $proposal->id)->count();
+
+        foreach ([[], ['code' => '123456'], ['nif' => self::NIF]] as $payload) {
+            $this->post(route('public.rgpd.reject', $consent->token), $payload)
+                ->assertRedirect(route('public.rgpd.show', $consent->token));
+        }
+
+        $this->assertSame(0, DB::table('rgpd_withdrawal_requests')->count());
+        $this->assertTrue((bool) $holder->fresh()->whatsapp_opt_in);
+        $this->assertSame($history, DB::table('proposal_status_histories')->where('proposal_id', $proposal->id)->count());
+        $this->assertNull($consent->fresh()->rejected_at);
+        $this->assertSame(1, DB::table('rgpd_withdrawal_erasures')->count(), 'o apagamento pendente fica como estava');
+    }
+
+    /** Revisão F2: um código novo que não saiu não chegou a ninguém. */
+    public function test_a_failed_send_does_not_tell_the_client_a_code_was_sent(): void
+    {
+        [$proposal, $consent] = $this->creditProcess();
+        $this->failCodeEmails();
+
+        $this->from('/x')->post(route('public.rgpd.withdrawal-code', $consent->token))
+            ->assertSessionHasErrors(['code' => 'Não foi possível enviar o código neste momento. Tente novamente mais tarde. Se precisar de ajuda, escreva para financiamento@lfimovida.pt.']);
+
+        $this->get(route('public.rgpd.show', $consent->token))->assertInertia(fn (Assert $page) => $page
+            ->where('withdrawalConfirmation.method', 'code')
+            ->where('withdrawalConfirmation.codeSent', false)
+            ->where('withdrawalConfirmation.expiresInMinutes', null));
+        $key = 'rgpd-withdrawal-code:ProposalRgpdConsent:'.$consent->id.':'.hash('sha256', 'joana@teste.pt');
+        $this->assertFalse(cache()->has($key), 'o código que não saiu não fica guardado');
+
+        // Nem o NIF nem um palpite retiram; o limite de um minuto continua.
+        $this->from('/x')->post(route('public.rgpd.reject', $consent->token), ['nif' => self::NIF])
+            ->assertSessionHasErrors(['code' => 'Indique o código de confirmação.']);
+        $this->from('/x')->post(route('public.rgpd.reject', $consent->token), ['code' => '123456'])
+            ->assertSessionHasErrors(['code' => 'O código expirou ou já foi utilizado. Peça um novo código.']);
+        $this->from('/x')->post(route('public.rgpd.withdrawal-code', $consent->token))
+            ->assertSessionHasErrors(['code' => 'Já enviámos um código há instantes. Aguarde um minuto antes de pedir outro.']);
+
+        // Com o envio de volta, um código novo sai e retira.
+        $this->app->forgetInstance(Dispatcher::class);
+        $this->app->alias(\Illuminate\Notifications\ChannelManager::class, Dispatcher::class);
+        Notification::fake();
+        $this->travel(61)->seconds();
+        $code = $this->requestCreditCode($consent);
+        $this->post(route('public.rgpd.reject', $consent->token), ['code' => $code])
+            ->assertRedirect(route('public.rgpd.show', $consent->token));
+        $this->assertSame('Recusado RGPD', $proposal->fresh()->stage);
+    }
+
+    /** Revisão F2: o reenvio falhado de um código já entregue não o mata. */
+    public function test_a_failed_resend_keeps_the_code_already_delivered(): void
+    {
+        [$proposal, $consent] = $this->creditProcess();
+        $code = $this->requestCreditCode($consent);
+        $this->travel(61)->seconds();
+        $this->failCodeEmails();
+
+        $this->from('/x')->post(route('public.rgpd.withdrawal-code', $consent->token))
+            ->assertSessionHasErrors('code');
+        $this->get(route('public.rgpd.show', $consent->token))->assertInertia(fn (Assert $page) => $page
+            ->where('withdrawalConfirmation.codeSent', true));
+
+        $this->post(route('public.rgpd.reject', $consent->token), ['code' => $code])
+            ->assertRedirect(route('public.rgpd.show', $consent->token));
+        $this->assertSame('Recusado RGPD', $proposal->fresh()->stage);
+    }
+
+    private function failCodeEmails(): void
+    {
+        $this->app->instance(Dispatcher::class, new class implements Dispatcher
+        {
+            public function send($notifiables, $notification): void
+            {
+                throw new \App\Mail\Transport\MailServerUnavailable('disjuntor armado');
+            }
+
+            public function sendNow($notifiables, $notification, ?array $channels = null): void
+            {
+                throw new \App\Mail\Transport\MailServerUnavailable('disjuntor armado');
+            }
+        });
+    }
+
     // -- imobiliário ----------------------------------------------------------
 
     public function test_the_owner_withdraws_with_the_code_and_the_nif_alone_does_nothing(): void
