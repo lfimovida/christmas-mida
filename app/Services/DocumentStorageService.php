@@ -361,6 +361,11 @@ class DocumentStorageService
     /**
      * Delete a document and its file
      *
+     * LF-100657: when a disk refuses to delete the file (disks return false,
+     * they do not throw), the row is KEPT and false is returned. Deleting the
+     * row anyway left a file on disk that nothing pointed to any more, out of
+     * reach of every later delete or RGPD purge.
+     *
      * @param Document $document
      * @return bool
      */
@@ -369,10 +374,31 @@ class DocumentStorageService
         // Delete the file from wherever it is — a row predating LF-100089 may
         // still have its only copy on the public disk, and leaving that behind
         // would keep it readable at /storage/... after the record is gone.
-        self::deleteFile($document->path);
+        if (! self::deleteFile($document->path)) {
+            Log::warning('Document row kept: its file could not be deleted', ['document_id' => $document->id]);
+
+            return false;
+        }
 
         // Delete document record
-        return $document->delete();
+        return (bool) $document->delete();
+    }
+
+    /**
+     * LF-100657 — delete every document of a process being deleted, or throw
+     * so the caller rolls the whole delete back. The process stays intact and
+     * the admin can retry; a retry finds the files already gone as deleted.
+     *
+     * @param iterable<Document> $documents
+     * @throws \App\Exceptions\DocumentFileNotDeletedException
+     */
+    public static function deleteDocumentsOrFail(iterable $documents): void
+    {
+        foreach ($documents as $document) {
+            if (! self::deleteDocument($document)) {
+                throw new \App\Exceptions\DocumentFileNotDeletedException((int) $document->id);
+            }
+        }
     }
 
     /**

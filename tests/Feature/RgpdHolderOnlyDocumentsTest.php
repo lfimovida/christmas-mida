@@ -109,6 +109,44 @@ class RgpdHolderOnlyDocumentsTest extends TestCase
         $this->assertNotNull(Document::find($untouched->id));
     }
 
+    public function test_eliminar_processo_rolls_back_when_the_disk_refuses_a_file(): void
+    {
+        // LF-100657 (ronda 2): apagar a linha com o ficheiro ainda no disco
+        // deixava um ficheiro sem dono. Escolha: o processo inteiro fica (a
+        // transação desfaz-se), o admin vê porquê e pode tentar de novo.
+        [$proposal, , $holder] = $this->makeConsentedProcess('9106');
+        $doc = $this->plantDocument($proposal->id, $holder->id, 'documents/proc/preso.pdf');
+
+        $disk = Mockery::mock(Storage::disk('private'))->makePartial();
+        $disk->shouldReceive('delete')->andReturn(false);
+        Storage::set('private', $disk);
+
+        $ceo = User::factory()->create();
+        $ceo->assignRole('CEO');
+
+        $this->actingAs($ceo)->deleteJson(route('process.delete', ['id' => $proposal->id]))
+            ->assertStatus(500)
+            ->assertJsonPath('message', \App\Exceptions\DocumentFileNotDeletedException::MESSAGE);
+
+        $this->assertNotNull(Proposal::find($proposal->id), 'o processo não pode desaparecer com um ficheiro por apagar');
+        $this->assertNotNull(Document::find($doc->id));
+        $this->assertNotNull(AccountHolder::find($holder->id));
+        Storage::disk('private')->assertExists($doc->path);
+    }
+
+    public function test_delete_document_keeps_the_row_when_the_disk_refuses(): void
+    {
+        [$proposal] = $this->makeConsentedProcess('9107');
+        $doc = $this->plantDocument($proposal->id, null, 'documents/proc/linha.pdf');
+
+        $disk = Mockery::mock(Storage::disk('private'))->makePartial();
+        $disk->shouldReceive('delete')->andReturn(false);
+        Storage::set('private', $disk);
+
+        $this->assertFalse(\App\Services\DocumentStorageService::deleteDocument($doc));
+        $this->assertNotNull(Document::find($doc->id));
+    }
+
     private function plantDocument(?int $proposalId, ?int $holderId, string $path): Document
     {
         $doc = Document::create([

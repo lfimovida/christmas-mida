@@ -14839,10 +14839,9 @@ class ProcessManagementController extends Controller
 
                 // Delete all documents related to the proposal
                 // LF-100657 (#66): também os ligados só a um titular deste processo.
-                $documents = Document::ofProcess($proposal)->get();
-                foreach ($documents as $document) {
-                    DocumentStorageService::deleteDocument($document);
-                }
+                // LF-100657: um ficheiro que o disco recusa apagar desfaz tudo
+                // (o processo fica inteiro; tentar de novo continua daqui).
+                DocumentStorageService::deleteDocumentsOrFail(Document::ofProcess($proposal)->get());
 
                 // Delete funding proposal details and related data
                 if ($fundingProposal) {
@@ -14922,13 +14921,19 @@ class ProcessManagementController extends Controller
                     'user_id' => $user->id,
                 ]);
 
+                $message = $e instanceof \App\Exceptions\DocumentFileNotDeletedException
+                    ? $e->getMessage()
+                    : 'Ocorreu um erro ao eliminar o processo. Por favor, tente novamente.';
+
                 if (request()->header('X-Inertia')) {
-                    return redirect()->back()->withErrors(['error' => 'Ocorreu um erro ao eliminar o processo. Por favor, tente novamente.']);
+                    return redirect()->back()->withErrors(['error' => $message]);
                 }
 
                 return response()->json([
                     'success' => false,
-                    'message' => 'Failed to delete credit process. Please retry.',
+                    'message' => $e instanceof \App\Exceptions\DocumentFileNotDeletedException
+                        ? $message
+                        : 'Failed to delete credit process. Please retry.',
                 ], 500);
             }
         });

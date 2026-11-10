@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\User;
 use Database\Seeders\MockUsersSeeder;
 use Database\Seeders\RealEstateUsersSeeder;
+use Database\Seeders\TestDataSeeder2025;
 use Database\Seeders\UsersSeeder;
 use Illuminate\Database\Seeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -32,6 +33,15 @@ class UserSeedersGuardTest extends TestCase
         'real estate' => [RealEstateUsersSeeder::class],
     ];
 
+    /**
+     * LF-100657 (ronda 2): o quarto seeder que cria contas. Precisa dos dados
+     * de referência (setores, estados) para correr até ao fim, por isso entra
+     * nos testes da guarda e do código-fonte, não nos que o correm.
+     */
+    private const GUARDED_ONLY = [
+        'test data 2025' => [TestDataSeeder2025::class],
+    ];
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -50,8 +60,13 @@ class UserSeedersGuardTest extends TestCase
         return self::SEEDERS;
     }
 
+    public static function allUserSeeders(): array
+    {
+        return self::SEEDERS + self::GUARDED_ONLY;
+    }
+
     /** @param class-string<Seeder> $seeder */
-    #[DataProvider('seeders')]
+    #[DataProvider('allUserSeeders')]
     public function test_recusa_correr_em_producao_e_nao_cria_contas(string $seeder): void
     {
         app()['env'] = 'production';
@@ -68,7 +83,7 @@ class UserSeedersGuardTest extends TestCase
     }
 
     /** @param class-string<Seeder> $seeder */
-    #[DataProvider('seeders')]
+    #[DataProvider('allUserSeeders')]
     public function test_recusa_quando_o_app_url_aponta_para_producao(string $seeder): void
     {
         // O dev da L&F corre com APP_ENV=staging: o host também conta.
@@ -82,7 +97,7 @@ class UserSeedersGuardTest extends TestCase
     }
 
     /** @param class-string<Seeder> $seeder */
-    #[DataProvider('seeders')]
+    #[DataProvider('allUserSeeders')]
     public function test_recusa_um_ambiente_desconhecido(string $seeder): void
     {
         app()['env'] = 'homologacao';
@@ -137,14 +152,20 @@ class UserSeedersGuardTest extends TestCase
 
     public function test_os_seeders_nao_trazem_dados_pessoais_de_colaboradores(): void
     {
-        foreach (self::SEEDERS as [$seeder]) {
+        foreach (self::allUserSeeders() as [$seeder]) {
             $source = file_get_contents((new \ReflectionClass($seeder))->getFileName());
 
-            foreach (['taxpayer_number', 'iban', 'phone_number', 'birth_date', '@lfimovida.pt'] as $needle) {
-                // assertFalse e não assertStringNotContainsString: uma falha não pode
-                // imprimir o ficheiro (os dados pessoais antigos) no output.
+            // assertFalse/assertSame e não assertStringNotContainsString: uma
+            // falha não pode imprimir o ficheiro (os dados pessoais antigos).
+            foreach (['@lfimovida.pt', '@hotmail.com'] as $needle) {
                 $this->assertFalse(str_contains($source, $needle), "{$seeder} ainda contém {$needle}.");
             }
+            // Um NIF/IBAN/telefone/data escrito à mão; um rand() sintético pode ficar.
+            foreach (['taxpayer_number', 'iban', 'phone_number', 'birth_date'] as $key) {
+                $this->assertSame(0, preg_match("/'{$key}'\\s*=>\\s*(['\"]|Carbon::parse)/", $source), "{$seeder} ainda tem {$key} literal.");
+            }
+            // Nenhuma password literal: todas vêm de seedUserPassword().
+            $this->assertSame(0, preg_match("/'password'\\s*=>\\s*'/", $source), "{$seeder} ainda tem uma password literal.");
         }
     }
 }
