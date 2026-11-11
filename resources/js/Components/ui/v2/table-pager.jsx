@@ -1,7 +1,7 @@
 import * as React from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { clampPage, pageCountFor } from "@/lib/clientPagination";
+import { DEFAULT_PAGE_SIZE, clampPage, pageCountFor } from "@/lib/clientPagination";
 import { formatCountPt } from "@/lib/formatPt";
 import { FOCUS_RING } from "./focus";
 
@@ -17,7 +17,9 @@ import { FOCUS_RING } from "./focus";
 
 export function rangeLabel(page, pageSize, total) {
     const n = Math.max(0, Math.floor(Number(total)) || 0);
-    const size = Math.max(1, Math.floor(Number(pageSize)) || 1);
+    // o mesmo recurso do pageCountFor para um tamanho inválido, senão o rótulo
+    // e o número de páginas contam com tamanhos diferentes
+    const size = Number(pageSize) > 0 ? Math.floor(Number(pageSize)) : DEFAULT_PAGE_SIZE;
     const p = clampPage(page, pageCountFor(n, size));
     if (n === 0) return "0 de 0";
     const from = (p - 1) * size + 1;

@@ -218,8 +218,8 @@ function DataTable({
                     return (
                         <ListRow
                             key={k}
-                            href={p.href ?? rowHref?.(row)}
                             {...p}
+                            href={p.href ?? rowHref?.(row)}
                             {...(selectable
                                 ? {
                                       selected: selected.includes(k),

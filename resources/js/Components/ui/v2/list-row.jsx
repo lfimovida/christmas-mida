@@ -29,8 +29,7 @@ const ListRow = React.forwardRef(
                 ref={ref}
                 className={cn(
                     "relative flex items-start gap-3 px-4 py-3 transition-colors duration-150 motion-reduce:transition-none",
-                    href && "hover:bg-surface-muted",
-                    selected && "bg-surface-accent-subtle",
+                    selected ? "bg-surface-accent-subtle" : href && "hover:bg-surface-muted",
                     className,
                 )}
                 {...props}

@@ -16,7 +16,8 @@ import { cn } from "@/lib/utils";
 // aceita quando a escala de raios 2.0 for decidida (F2); até lá, reto.
 //
 // A caixa tem 20 px; a área de toque cresce para 44 px com um pseudo-elemento
-// (WCAG 2.5.8), sem mexer no desenho da linha.
+// do <label> que a embrulha (WCAG 2.5.8), sem mexer no desenho da linha. No
+// <input> não serviria: o Firefox não desenha ::before em campos.
 
 const SelectBox = React.forwardRef(({ checked = false, indeterminate = false, onCheckedChange, label, className, ...props }, ref) => {
     const inner = React.useRef(null);
@@ -26,7 +27,7 @@ const SelectBox = React.forwardRef(({ checked = false, indeterminate = false, on
         if (inner.current) inner.current.indeterminate = mixed;
     }, [mixed]);
     return (
-        <span className={cn("relative inline-flex h-5 w-5 shrink-0", className)}>
+        <label className={cn("relative inline-flex h-5 w-5 shrink-0 cursor-pointer before:absolute before:-inset-3 before:content-['']", className)}>
             <input
                 ref={inner}
                 type="checkbox"
@@ -34,9 +35,8 @@ const SelectBox = React.forwardRef(({ checked = false, indeterminate = false, on
                 checked={checked}
                 onChange={(e) => onCheckedChange?.(e.target.checked)}
                 className={cn(
-                    "peer h-5 w-5 cursor-pointer appearance-none rounded-none border border-line-strong bg-surface-raised",
+                    "peer relative h-5 w-5 cursor-pointer appearance-none rounded-none border border-line-strong bg-surface-raised",
                     "transition-colors duration-150 motion-reduce:transition-none",
-                    "before:absolute before:-inset-3 before:content-['']",
                     "checked:border-action-selected checked:bg-action-selected",
                     "indeterminate:border-action-selected indeterminate:bg-action-selected",
                     "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fg-primary focus-visible:ring-offset-2 focus-visible:ring-offset-surface-raised",
@@ -56,7 +56,7 @@ const SelectBox = React.forwardRef(({ checked = false, indeterminate = false, on
                     className="pointer-events-none absolute inset-0.5 h-4 w-4 text-fg-inverse"
                 />
             )}
-        </span>
+        </label>
     );
 });
 SelectBox.displayName = "SelectBox";

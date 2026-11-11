@@ -87,8 +87,8 @@ test('DataTable: seleção — caixa por linha com nome próprio, linha selecion
     const out = html(h(ui.DataTable, { columns, rows, selection: { selected: [12], onChange() {} } }));
     assert.match(out, /aria-label="Selecionar todas as linhas desta página"/);
     assert.match(out, /aria-label="Selecionar Ana Martins"/);
-    assert.match(out, /<tr class="[^"]*bg-surface-accent-subtle[^"]*"><td[^>]*><span[^>]*><input type="checkbox" aria-label="Selecionar Rui Tavares"[^>]*checked=""/);
-    const unselected = out.match(/<tr class="([^"]*)"><td[^>]*><span[^>]*><input type="checkbox" aria-label="Selecionar Ana Martins"/)[1];
+    assert.match(out, /<tr class="[^"]*bg-surface-accent-subtle[^"]*"><td[^>]*><label[^>]*><input type="checkbox" aria-label="Selecionar Rui Tavares"[^>]*checked=""/);
+    const unselected = out.match(/<tr class="([^"]*)"><td[^>]*><label[^>]*><input type="checkbox" aria-label="Selecionar Ana Martins"/)[1];
     assert.match(unselected, /hover:bg-surface-muted/);
     assert.doesNotMatch(unselected, /accent-subtle/);
     assert.doesNotMatch(html(h(ui.DataTable, { columns, rows, selection: { selected: [12] } })), /checkbox/, 'sem onChange não há seleção');
@@ -148,7 +148,7 @@ test('SelectBox: escreve `indeterminate` no elemento só quando misto e não mar
     root2.unmount();
     const out = html(h(ui.SelectBox, { checked: false, indeterminate: true, label: 'Selecionar todas' }));
     assert.match(out, /<input type="checkbox" aria-label="Selecionar todas"/);
-    assert.match(out, /before:-inset-3/, 'área de toque de 44 px');
+    assert.match(out, /<label[^>]*before:-inset-3/, "área de toque de 44 px");
     assert.equal(out.match(/<svg/g).length, 2, 'visto (escondido até marcar) + traço do misto');
 });
 
@@ -176,7 +176,7 @@ test('ListRow: seleção no telemóvel — caixa por cima do link (z-10), linha 
         mobileRow: (r) => ({ title: r.name }),
     }));
     const list = out.slice(out.indexOf('<ul'));
-    assert.match(list, /<li class="[^"]*bg-surface-accent-subtle[^"]*"><span class="[^"]*relative z-10[^"]*"><input type="checkbox" aria-label="Escolher Família Costa"[^>]*checked=""/);
+    assert.match(list, /<li class="[^"]*bg-surface-accent-subtle[^"]*"><label class="[^"]*relative z-10[^"]*"><input type="checkbox" aria-label="Escolher Família Costa"[^>]*checked=""/);
     assert.equal(list.match(/type="checkbox"/g).length, 3);
     assert.doesNotMatch(list, /aria-selected/, 'aria-selected não é válido num <li> de lista');
 });
@@ -227,4 +227,30 @@ test('TablePager montado: seguinte/anterior chamam onPageChange com a página vi
     assert.deepEqual(got, [1, 3], 'na última página o seguinte não chama');
     assert.match(text(root3), /21–30 de 30/);
     root3.unmount();
+});
+
+// ── Revisão adversarial (LOW 1–5) ───────────────────────────────────────────
+test('revisão: mobileRow com href: undefined não apaga o link de rowHref no telemóvel', () => {
+    const out = html(h(ui.DataTable, { columns, rows, rowHref: (r) => `/leads/${r.id}`, mobileRow: (r) => ({ title: r.name, href: undefined }) }));
+    const list = out.slice(out.indexOf('<ul'));
+    assert.equal(list.match(/<a href="\/leads\//g).length, 3);
+});
+
+test('revisão: ListRow selecionada não leva o hover (o hover ganhava ao destaque)', () => {
+    const cls = html(h(ui.ListRow, { title: 'Ana', href: '/x', selected: true, onSelectedChange() {} })).match(/^<li class="([^"]*)"/)[1];
+    assert.match(cls, /bg-surface-accent-subtle/);
+    assert.doesNotMatch(cls, /hover:bg-surface-muted/);
+    assert.match(html(h(ui.ListRow, { title: 'Ana', href: '/x' })), /^<li class="[^"]*hover:bg-surface-muted/);
+});
+
+test('revisão: a área de toque de 44 px está no <label>, não no <input> (Firefox)', () => {
+    const out = html(h(ui.SelectBox, { label: 'x' }));
+    assert.match(out, /^<label class="[^"]*before:-inset-3[^"]*"><input/);
+    assert.doesNotMatch(out.match(/<input[^>]*>/)[0], /before:/);
+});
+
+test('revisão: TablePager sem pageSize conta páginas e rótulo com o mesmo tamanho', () => {
+    assert.equal(ui.rangeLabel(1, undefined, 60), '1–24 de 60');
+    assert.equal(ui.rangeLabel(3, 0, 60), '49–60 de 60');
+    assert.match(html(h(ui.TablePager, { page: 1, total: 60, onPageChange() {} })), />1–24 de 60</);
 });
