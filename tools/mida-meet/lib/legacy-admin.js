@@ -15,6 +15,9 @@ const safeEq = (a, b) => {
     return x.length === y.length && crypto.timingSafeEqual(x, y);
 };
 
+// Express 4 does not catch async rejections: hand them to Express instead of ending the process.
+const safe = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+
 export function legacyAdminRouter({ meetings, launchMeeting, invites }) {
     const adminAuth = (req, res, next) => {
         const [scheme, b64] = (req.headers.authorization || '').split(' ');
@@ -38,10 +41,10 @@ export function legacyAdminRouter({ meetings, launchMeeting, invites }) {
         enabled: inv().enabled(), state: inv().state, meetings: Object.fromEntries([...meetings].map(([k, m]) => [k, m.meta])),
     })));
 
-    admin.post('/invites/cancel', async (req, res) => {
+    admin.post('/invites/cancel', safe(async (req, res) => {
         await inv().cancelByKey(String(req.body.key || ''));
         res.redirect(303, '/');
-    });
+    }));
 
     admin.post('/invites/resume', (req, res) => {
         res.status(409).send('O bloqueio IMAP não pode ser limpo no painel. É necessária uma credencial diferente e persistência válida.');
@@ -52,28 +55,28 @@ export function legacyAdminRouter({ meetings, launchMeeting, invites }) {
         res.redirect(303, '/');
     });
 
-    admin.post('/meetings', async (req, res) => {
+    admin.post('/meetings', safe(async (req, res) => {
         const meetingUrl = String(req.body.meetingUrl || '').trim();
         if (!/^https:\/\/\S+$/.test(meetingUrl)) return res.status(400).send('Link inválido');
         try {
             const m = await launchMeeting({ meetingUrl, gpu: req.body.gpu === '1', proactive: req.body.proactive === '1' });
             res.redirect(303, `/meetings/${m.sid}`);
         } catch (e) { res.status(e.status === 423 ? 423 : 502).send('Criação bloqueada: autorização e mecanismo pré-captação por verificar.'); }
-    });
+    }));
 
     admin.get('/meetings/:sid', (req, res) => { const m = getMeeting(req, res); if (m) res.send(meetingPage(m.meta)); });
 
-    admin.post('/meetings/:sid/report', async (req, res) => {
+    admin.post('/meetings/:sid/report', safe(async (req, res) => {
         const m = getMeeting(req, res); if (!m) return;
         await m.makeReport('manual (Gerar ata agora)');
         res.redirect(303, `/meetings/${m.sid}`);
-    });
+    }));
 
-    admin.post('/meetings/:sid/leave', async (req, res) => {
+    admin.post('/meetings/:sid/leave', safe(async (req, res) => {
         const m = getMeeting(req, res); if (!m) return;
         try { await m.leave(); } catch (e) { m.meta.error = e.message; m.save(); }
         res.redirect(303, `/meetings/${m.sid}`);
-    });
+    }));
 
     admin.post('/meetings/:sid/mute', (req, res) => {
         const m = getMeeting(req, res); if (!m) return;
@@ -95,14 +98,14 @@ export function legacyAdminRouter({ meetings, launchMeeting, invites }) {
         res.redirect(303, `/meetings/${m.sid}`);
     });
 
-    admin.post('/meetings/:sid/simulate', async (req, res) => {
+    admin.post('/meetings/:sid/simulate', safe(async (req, res) => {
         const m = getMeeting(req, res); if (!m) return;
         const text = String(req.body.text || '').trim().slice(0, 600);
         const speaker = String(req.body.speaker || 'Teste').trim().slice(0, 60);
         if (text) await m.handleUtterance(speaker, text);
         if (req.is('json')) return res.json({ ok: true });
         res.redirect(303, `/meetings/${m.sid}`);
-    });
+    }));
 
     admin.get('/meetings/:sid/meta.json', (req, res) => {
         const m = getMeeting(req, res); if (!m) return;

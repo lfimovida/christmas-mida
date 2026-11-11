@@ -28,6 +28,9 @@ export default function GeneralSettings({ auth, settings, vhEuriborVersion = nul
         credit_intermediation_civil_liability_policy_valid_until: settings?.credit_intermediation_civil_liability_policy_valid_until?.value ?? '',
         credit_intermediation_insurance_contracts_number: settings?.credit_intermediation_insurance_contracts_number?.value ?? '',
         credit_intermediation_insurance_contracts_validity_period: settings?.credit_intermediation_insurance_contracts_validity_period?.value ?? '',
+        // LF-1654 — curso PDEADS: validade em meses e antecedência do aviso em dias.
+        pdeads_course_validity_months: settings?.pdeads_course_validity_months?.value ?? 12,
+        pdeads_renewal_warning_days: settings?.pdeads_renewal_warning_days?.value ?? 60,
         mida_speech_voice: settings?.mida_speech_voice?.value ?? 'ava',
         mida_speech_style: settings?.mida_speech_style?.value ?? '',
         mida_speech_rate: settings?.mida_speech_rate?.value ?? '',
@@ -354,6 +357,44 @@ export default function GeneralSettings({ auth, settings, vhEuriborVersion = nul
                                     </div>
                                 </div>
 
+                                {/* LF-1654 — validade do curso PDEADS e antecedência do aviso */}
+                                <div className="border-b border-neutral-100 pb-6">
+                                    <h3 className="text-lg font-semibold text-primary mb-2">Curso PDEADS — Renovação</h3>
+                                    <p className="text-sm text-neutral-700 mb-4">
+                                        A validade conta a partir da data do curso registada na ficha da pessoa. A lista «Renovação PDEADS» e o aviso à Diretora Financeira (Definições de Email → «Renovação do Curso PDEADS») usam estes valores.
+                                    </p>
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                        <div>
+                                            <TextInput
+                                                name="pdeads_course_validity_months"
+                                                title="Validade do curso (meses)"
+                                                type="number"
+                                                min="1"
+                                                max="120"
+                                                value={data.pdeads_course_validity_months}
+                                                onChange={(e) => setData("pdeads_course_validity_months", e.target.value)}
+                                                errorMessage={errors.pdeads_course_validity_months}
+                                                className="bg-white text-primary p-4 border border-neutral-200"
+                                                noUppercase={true}
+                                            />
+                                        </div>
+                                        <div>
+                                            <TextInput
+                                                name="pdeads_renewal_warning_days"
+                                                title="Avisar com antecedência de (dias)"
+                                                type="number"
+                                                min="1"
+                                                max="365"
+                                                value={data.pdeads_renewal_warning_days}
+                                                onChange={(e) => setData("pdeads_renewal_warning_days", e.target.value)}
+                                                errorMessage={errors.pdeads_renewal_warning_days}
+                                                className="bg-white text-primary p-4 border border-neutral-200"
+                                                noUppercase={true}
+                                            />
+                                        </div>
+                                    </div>
+                                </div>
+
                                 {/* LF-100309 — Âmbito de visibilidade por cargo */}
                                 {visibilityScope && (
                                     <div className="border border-neutral-100 rounded-lg p-4">
@@ -468,9 +509,10 @@ export default function GeneralSettings({ auth, settings, vhEuriborVersion = nul
                                         <p className="text-xs text-gray-500 mb-4">
                                             A página Email, o item no menu, os emails da caixa na comunicação do
                                             processo e o envio pela própria caixa no «Enviar email». Só os cargos
-                                            da gestão de crédito e o SuperAdmin podem ter caixa; dentro deles, só os
-                                            escolhidos aqui a veem (a Gestora de Crédito continua a ver só os
-                                            processos dela; o SuperAdmin só a sua caixa, sem emails de processos).
+                                            da gestão de crédito, o SuperAdmin e a Diretora Financeira podem ter
+                                            caixa; dentro deles, só os escolhidos aqui a veem (a Gestora de Crédito
+                                            continua a ver só os processos dela; o SuperAdmin e a Diretora
+                                            Financeira só a sua caixa, sem emails de processos).
                                             <br />
                                             Quem não está na lista continua a enviar emails ao cliente pela
                                             plataforma, como antes. Tirar um cargo da lista esconde a caixa, não

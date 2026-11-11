@@ -62,11 +62,17 @@ class FirstInsuredPersonMissingAnswerTest extends TestCase
     public function test_with_the_answer_the_page_still_renders(): void
     {
         foreach ([true, false] as $isFirstInsured) {
+            $steps = [
+                'proposal.insurance-type' => ['insurance' => 4],
+                'proposal.policyholder-question' => ['is_first_insured' => $isFirstInsured],
+            ];
+
+            if (! $isFirstInsured) {
+                $steps['proposal.policyholder'] = ['name' => 'Test Policyholder'];
+            }
+
             $this->actingAs($this->consultant)
-                ->withSession(['proposal' => $this->proposal([
-                    'proposal.insurance-type' => ['insurance' => 4],
-                    'proposal.policyholder-question' => ['is_first_insured' => $isFirstInsured],
-                ])])
+                ->withSession(['proposal' => $this->proposal($steps)])
                 ->get(route('proposal.first-insured-person'))
                 ->assertOk()
                 ->assertInertia(fn ($page) => $page

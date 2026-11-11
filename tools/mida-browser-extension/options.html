@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="pt">
+<head>
+  <meta charset="utf-8">
+  <title>Mida – anfitriões permitidos</title>
+  <style>
+    body { font: 14px/1.4 system-ui, sans-serif; max-width: 560px; margin: 24px auto; padding: 0 16px; color: #1f2937; }
+    textarea { width: 100%; height: 120px; font: 13px ui-monospace, monospace; box-sizing: border-box; }
+    button { margin-top: 8px; padding: 6px 14px; }
+    #status { margin-left: 8px; color: #047857; }
+    small { color: #6b7280; }
+  </style>
+</head>
+<body>
+  <h1>Mida – anfitriões permitidos</h1>
+  <p>A Mida só controla separadores nestes anfitriões (um por linha), e apenas quando a plataforma também os pede.</p>
+  <textarea id="hosts" spellcheck="false"></textarea>
+  <div><button id="save" type="button">Guardar</button><button id="reset" type="button">Repor</button><span id="status"></span></div>
+  <p><small>Um anfitrião fora de *.realvidaseguros.pt não funciona sem alterar as permissões da extensão.</small></p>
+  <script src="lib.js"></script>
+  <script src="options.js"></script>
+</body>
+</html>

@@ -1249,10 +1249,11 @@ class StaffController extends Controller
     }
 
     /**
-     * LF-1411 — quem pode marcar «já fez o curso PDEADS»: quem gere a equipa.
-     * A rota já exige o acesso a /equipa; aqui ficam de fora a Diretora
-     * Financeira e a Gestora de Crédito (veem a ficha, não a alteram), e o DE
-     * e o DDJ só marcam quem é da sua equipa (a mesma regra de abrir a ficha).
+     * LF-1411 — quem pode marcar «já fez o curso PDEADS»: quem gere a equipa
+     * e, desde o LF-1654 (André 09/11), a Diretora Financeira, que renova o
+     * curso todos os anos e grava a nova data. A rota já exige o acesso a
+     * /equipa; a Gestora de Crédito fica de fora (vê a ficha, não a altera), e
+     * o DE e o DDJ só marcam quem é da sua equipa (a mesma regra de abrir a ficha).
      */
     private const PDEADS_COURSE_ROLES = [
         'CEO',
@@ -1262,6 +1263,7 @@ class StaffController extends Controller
         'AdministrativeCoordinator',
         'TeamDirector',
         'JuniorDistrictDirector',
+        'FinancialDirector',
     ];
 
     private function canMarkPdeadsCourse(User $target): bool

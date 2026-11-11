@@ -1,0 +1,285 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import { src, RV, PAGE } from './helpers.mjs';
+
+function events() {
+  const ls = [];
+  return {
+    ls,
+    addListener: (f) => ls.push(f),
+    removeListener: (f) => { const i = ls.indexOf(f); if (i >= 0) ls.splice(i, 1); },
+    fire: (...a) => ls.slice().forEach((f) => f(...a)),
+  };
+}
+
+/** Boot background.js in a fresh realm with a mocked chrome.* and return handles. */
+function boot(opts = {}) {
+  const tabs = new Map([[1, { id: 1, url: 'https://lf.outsmartis.dev/mida', status: 'complete' }]]);
+  let nextTab = 10;
+  const calls = { exec: [], created: [], updated: [], downloads: [] };
+  const downloads = new Map();
+  const driver = opts.driver || {};
+  const chrome = {
+    runtime: { id: 'ext', onMessage: events() },
+    storage: {
+      session: { get: async () => ({}), set: async () => {} },
+      local: { get: async () => ({}), set: async () => {} },
+      onChanged: events(),
+    },
+    tabs: {
+      onUpdated: events(), onRemoved: events(),
+      get: async (id) => { if (!tabs.has(id)) throw new Error('no tab'); return { ...tabs.get(id) }; },
+      create: async ({ url, active }) => {
+        const t = { id: nextTab++, url, status: 'complete', active };
+        tabs.set(t.id, t); calls.created.push({ url, active }); return { ...t };
+      },
+      update: async (id, { url, active }) => {
+        const t = tabs.get(id); if (url) t.url = url; calls.updated.push({ id, url, active }); return { ...t };
+      },
+    },
+    scripting: {
+      executeScript: async ({ target, files, func, args, world }) => {
+        calls.exec.push({ tabId: target.tabId, files, func: func && func.toString(), args, world });
+        if (files) return [{}];
+        const s = func.toString();
+        const t = tabs.get(target.tabId);
+        if (s.includes('.snapshot()')) return [{ result: { url: t.url, title: 'T', text: '', links: [] } }];
+        if (s.includes('removeOverlay')) return [{ result: true }];
+        if (s.includes('__doPostBack')) { if (driver.onPostback) driver.onPostback(); return [{ result: true }]; }
+        if (s.includes('.click(')) return [{ result: driver.click || { ok: true, kind: 'href' } }];
+        if (s.includes('resolveDownload')) return [{ result: driver.resolveDownload }];
+        return [{}];
+      },
+    },
+    downloads: {
+      onCreated: events(), onChanged: events(),
+      download: async ({ url }) => {
+        calls.downloads.push(url);
+        const dlUrl = opts.downloadUrl || url;
+        const item = { id: 99, url: dlUrl, finalUrl: dlUrl, referrer: PAGE, filename: '/home/ana/Downloads/Apolice 1.pdf',
+          fileSize: 1234, bytesReceived: 1234, state: 'in_progress', startTime: new Date().toISOString() };
+        downloads.set(99, item);
+        setTimeout(() => {
+          chrome.downloads.onCreated.fire({ ...item });
+          item.state = opts.downloadEnds || 'complete';
+          chrome.downloads.onChanged.fire({ id: 99, state: { current: item.state } });
+        }, 5);
+        return 99;
+      },
+      search: async ({ id }) => (downloads.has(id) ? [{ ...downloads.get(id) }] : []),
+    },
+  };
+  const ctx = { chrome, console: { log: (s) => logs.push(s) }, URL, setTimeout, clearTimeout, Promise };
+  const logs = [];
+  ctx.self = ctx;
+  ctx.importScripts = (f) => vm.runInContext(src(f), ctx, { filename: f });
+  vm.createContext(ctx);
+  vm.runInContext(src('background.js'), ctx, { filename: 'background.js' });
+  ctx.MidaLib.LIMITS.quietMs = 30;
+  ctx.MidaLib.LIMITS.downloadStartMs = 60;
+  const platform = { id: 'ext', frameId: 0, tab: { id: 1 }, url: 'https://lf.outsmartis.dev/mida', origin: 'https://lf.outsmartis.dev' };
+  let seq = 0;
+  function send(type, payload, sender = platform) {
+    return new Promise((resolve) => {
+      const keep = chrome.runtime.onMessage.ls[0]({ kind: 'platform-command', cmd: { id: `c${++seq}`, type, payload } }, sender, (r) => resolve(JSON.parse(JSON.stringify(r))));
+      if (keep !== true) resolve('ignored');
+    });
+  }
+  return { chrome, tabs, calls, send, platform, logs, downloads, raw: (m, s) => chrome.runtime.onMessage.ls[0](m, s, () => {}) };
+}
+
+const H = [RV];
+const START = { url: PAGE, hosts: H, allowPostback: true };
+
+test('hello returns version and the built-in host list', async () => {
+  const w = boot();
+  const r = await w.send('hello', {});
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.result.hosts, [RV]);
+  assert.match(r.result.version, /^\d+\.\d+\.\d+$/);
+});
+
+test('start refuses URLs outside the intersection of both host lists, without opening a tab', async () => {
+  const w = boot();
+  assert.equal((await w.send('start', { url: 'https://evil.pt/', hosts: ['evil.pt'] })).error, 'host_not_allowed');
+  assert.equal((await w.send('start', { url: PAGE, hosts: ['other.pt'] })).error, 'host_not_allowed');
+  assert.equal((await w.send('start', { url: `http://${RV}/`, hosts: H })).error, 'host_not_allowed');
+  assert.equal(w.calls.created.length, 0);
+});
+
+test('start opens a new active tab, injects the driver and returns a snapshot; reuses it next time', async () => {
+  const w = boot();
+  const r = await w.send('start', START);
+  assert.equal(r.ok, true);
+  assert.equal(r.result.url, PAGE);
+  assert.deepEqual(w.calls.created, [{ url: PAGE, active: true }]);
+  assert.ok(w.calls.exec.some((c) => c.files && c.files.includes('driver.js')));
+  await w.send('start', START);
+  assert.equal(w.calls.created.length, 1);
+  assert.equal(w.calls.updated.length, 1);
+});
+
+test('commands before start report no_run_tab; bad payloads report bad_request', async () => {
+  const w = boot();
+  assert.equal((await w.send('snapshot', {})).error, 'no_run_tab');
+  assert.equal((await w.send('click', { n: 'x', hosts: H })).error, 'bad_request');
+});
+
+test('stop: every later command returns stopped_by_user until a new start; overlay removed', async () => {
+  const w = boot();
+  await w.send('start', START);
+  assert.equal((await w.send('stop', {})).ok, true);
+  assert.ok(w.calls.exec.some((c) => c.func && c.func.includes('removeOverlay')));
+  for (const [t, p] of [['snapshot', {}], ['click', { n: 1, hosts: H }], ['open', { url: PAGE, hosts: H }], ['fetch', { n: 1, hosts: H }]]) {
+    assert.equal((await w.send(t, p)).error, 'stopped_by_user', t);
+  }
+  assert.equal((await w.send('start', START)).ok, true);
+  assert.equal((await w.send('snapshot', {})).ok, true);
+});
+
+test('the «Parar» message stops only when it comes from the run tab', async () => {
+  const w = boot();
+  await w.send('start', START);
+  w.raw({ kind: 'driver-stop' }, { id: 'ext', tab: { id: 777 } });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal((await w.send('snapshot', {})).ok, true);
+  w.raw({ kind: 'driver-stop' }, { id: 'ext', tab: { id: 10 } });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal((await w.send('snapshot', {})).error, 'stopped_by_user');
+});
+
+test('commands are only accepted from the platform origins, top frame, not from the run tab', async () => {
+  const w = boot();
+  await w.send('start', START);
+  assert.equal(await w.send('hello', {}, { ...w.platform, origin: 'https://evil.pt', url: 'https://evil.pt/' }), 'ignored');
+  assert.equal(await w.send('hello', {}, { ...w.platform, frameId: 2 }), 'ignored');
+  assert.equal(await w.send('hello', {}, { ...w.platform, id: 'other-ext' }), 'ignored');
+  assert.equal(await w.send('hello', {}, { ...w.platform, tab: { id: 10 }, origin: `https://${RV}`, url: PAGE }), 'ignored');
+  assert.equal((await w.send('hello', {})).ok, true);
+});
+
+test('a redirect of the run tab off the allowlist ends the run with host_not_allowed', async () => {
+  const w = boot();
+  await w.send('start', START);
+  w.tabs.get(10).url = 'https://evil.pt/login';
+  w.chrome.tabs.onUpdated.fire(10, { url: 'https://evil.pt/login' }, {});
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal((await w.send('snapshot', {})).error, 'host_not_allowed');
+  assert.equal((await w.send('start', START)).ok, true);
+});
+
+test('open refuses off-list URLs without navigating', async () => {
+  const w = boot();
+  await w.send('start', START);
+  const before = w.calls.updated.length;
+  assert.equal((await w.send('open', { url: 'https://evil.pt/', hosts: H })).error, 'host_not_allowed');
+  assert.equal((await w.send('open', { url: PAGE, hosts: [] })).error, 'host_not_allowed');
+  assert.equal(w.calls.updated.length, before);
+});
+
+test('click: driver refusals pass through; a postback is never fired without allowPostback === true', async () => {
+  const w = boot({ driver: { click: { ok: true, kind: 'postback', target: 'gv', argument: 'Page$2' } } });
+  await w.send('start', START);
+  assert.equal((await w.send('click', { n: 1, hosts: H })).error, 'postback_not_allowed');
+  assert.equal((await w.send('click', { n: 1, hosts: H, allowPostback: 'true' })).error, 'postback_not_allowed');
+  assert.ok(!w.calls.exec.some((c) => c.world === 'MAIN'));
+  const r = await w.send('click', { n: 1, hosts: H, allowPostback: true });
+  assert.equal(r.ok, true);
+  const main = w.calls.exec.filter((c) => c.world === 'MAIN');
+  assert.equal(main.length, 1);
+  assert.equal(JSON.stringify(main[0].args), '["gv","Page$2"]');
+  const w2 = boot({ driver: { click: { ok: false, error: 'not_a_link' } } });
+  await w2.send('start', START);
+  assert.equal((await w2.send('click', { n: 1, hosts: H })).error, 'not_a_link');
+});
+
+test('fetch of an href link downloads to the computer and returns basename/size/state only', async () => {
+  const doc = `https://${RV}/Agentes/Doc.ashx?id=5`;
+  const w = boot({ driver: { resolveDownload: { ok: true, kind: 'href', href: doc } } });
+  await w.send('start', START);
+  const r = await w.send('fetch', { n: 3, hosts: H });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(w.calls.downloads, [doc]);
+  assert.deepEqual(r.result.download, { filename: 'Apolice 1.pdf', size: 1234, state: 'complete' });
+  assert.equal(r.result.snapshot.url, PAGE);
+  assert.ok(!JSON.stringify(r).includes('base64'));
+  assert.ok(!JSON.stringify(r).includes('/home/ana'));
+});
+
+test('fetch by url is gone: only fetch {n} from the last snapshot', async () => {
+  const w = boot();
+  await w.send('start', START);
+  for (const url of [`https://${RV}/a.pdf`, '/a.pdf', 'https://evil.pt/a.pdf', "javascript:__doPostBack('a','')"]) {
+    assert.equal((await w.send('fetch', { url, hosts: H })).error, 'bad_request', url);
+  }
+  assert.deepEqual(w.calls.downloads, []);
+  assert.ok(!w.calls.exec.some((c) => c.func && c.func.includes('resolveDownload')));
+});
+
+test('href fetch: a download whose URL is not the resolved href is not ours -> download_not_started', async () => {
+  const doc = `https://${RV}/Agentes/Doc.ashx?id=5`;
+  const w = boot({ downloadUrl: `https://${RV}/Agentes/Doc.ashx?id=6`, driver: { resolveDownload: { ok: true, kind: 'href', href: doc } } });
+  await w.send('start', START);
+  assert.equal((await w.send('fetch', { n: 1, hosts: H })).error, 'download_not_started');
+});
+
+test('href fetch: a link to another allowlisted host is refused before downloading', async () => {
+  const w = boot({ driver: { resolveDownload: { ok: true, kind: 'href', href: 'https://docs.realvidaseguros.pt/a.pdf' } } });
+  await w.send('start', { ...START, hosts: [RV, 'docs.realvidaseguros.pt'] });
+  assert.equal((await w.send('fetch', { n: 1, hosts: [RV, 'docs.realvidaseguros.pt'] })).error, 'host_not_allowed');
+  assert.deepEqual(w.calls.downloads, []);
+});
+
+test('fetch reports download_interrupted', async () => {
+  const w = boot({ downloadEnds: 'interrupted', driver: { resolveDownload: { ok: true, kind: 'href', href: `https://${RV}/a.pdf` } } });
+  await w.send('start', START);
+  assert.equal((await w.send('fetch', { n: 1, hosts: H })).error, 'download_interrupted');
+});
+
+test('fetch of a postback link clicks it and picks up the native download; else download_not_started', async () => {
+  let w;
+  w = boot({
+    driver: {
+      resolveDownload: { ok: true, kind: 'postback', target: 'gv', argument: 'Download$1' },
+      onPostback: () => setTimeout(() => {
+        const now = new Date().toISOString();
+        // Unrelated downloads first: one from another site, one that started before the action.
+        w.downloads.set(3, { id: 3, url: 'https://news.pt/a.pdf', finalUrl: 'https://news.pt/a.pdf', referrer: 'https://news.pt/', filename: '/x/news.pdf', fileSize: 1, state: 'complete', startTime: now });
+        w.chrome.downloads.onCreated.fire({ ...w.downloads.get(3) });
+        w.downloads.set(4, { id: 4, url: 'blob:y', finalUrl: 'blob:y', referrer: PAGE, filename: '/x/old.pdf', fileSize: 2, state: 'complete', startTime: '2020-01-01T00:00:00.000Z' });
+        w.chrome.downloads.onCreated.fire({ ...w.downloads.get(4) });
+        w.downloads.set(5, { id: 5, url: 'blob:x', finalUrl: 'blob:x', referrer: PAGE, filename: 'C:\\Users\\a\\Downloads\\Recibo.pdf', fileSize: 10, state: 'complete', startTime: now });
+        w.chrome.downloads.onCreated.fire({ ...w.downloads.get(5) });
+      }, 5),
+    },
+  });
+  await w.send('start', START);
+  assert.equal((await w.send('fetch', { n: 2, hosts: H })).error, 'postback_not_allowed');
+  const r = await w.send('fetch', { n: 2, hosts: H, allowPostback: true });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(r.result.download, { filename: 'Recibo.pdf', size: 10, state: 'complete' });
+  assert.ok(r.result.snapshot);
+
+  // Only an unrelated download appears: no fallback to "the first new download".
+  let w2;
+  w2 = boot({
+    driver: {
+      resolveDownload: { ok: true, kind: 'postback', target: 'gv', argument: 'x' },
+      onPostback: () => setTimeout(() => {
+        w2.downloads.set(8, { id: 8, url: 'https://news.pt/a.pdf', finalUrl: 'https://news.pt/a.pdf', referrer: '', filename: '/x/n.pdf', fileSize: 1, state: 'complete', startTime: new Date().toISOString() });
+        w2.chrome.downloads.onCreated.fire({ ...w2.downloads.get(8) });
+      }, 5),
+    },
+  });
+  await w2.send('start', START);
+  assert.equal((await w2.send('fetch', { n: 2, hosts: H, allowPostback: true })).error, 'download_not_started');
+});
+
+test('worker console output is status words only', async () => {
+  const w = boot();
+  await w.send('start', START);
+  await w.send('snapshot', {});
+  assert.ok(w.logs.length > 0);
+  for (const l of w.logs) assert.match(l, /^\[mida\]( [a-z_]+)+$/);
+});

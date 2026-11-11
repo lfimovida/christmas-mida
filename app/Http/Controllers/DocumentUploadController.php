@@ -764,7 +764,10 @@ class DocumentUploadController extends Controller
                 if (! $current || ($refusal = PropertyDocumentRequestService::clientDeleteRefusal($current)) !== null) {
                     return back()->withErrors(['file' => $refusal ?? 'Documento não encontrado.']);
                 }
-                DocumentStorageService::deleteDocument($current);
+                // LF-100724 — o disco recusou: o ficheiro continua lá, não se diz que saiu.
+                if (! DocumentStorageService::deleteDocument($current)) {
+                    return back()->withErrors(['file' => 'Não foi possível apagar o ficheiro. Tente novamente; se voltar a acontecer, contacte o suporte.']);
+                }
 
                 return back();
             });
@@ -832,7 +835,10 @@ class DocumentUploadController extends Controller
                 return back()->withErrors(['file' => $refusal]);
             }
 
-            DocumentStorageService::deleteDocument($current);
+            // LF-100724 — o disco recusou: o ficheiro continua lá, não se diz que saiu.
+            if (! DocumentStorageService::deleteDocument($current)) {
+                return back()->withErrors(['file' => 'Não foi possível apagar o ficheiro. Tente novamente; se voltar a acontecer, contacte o suporte.']);
+            }
 
             return back();
         });
