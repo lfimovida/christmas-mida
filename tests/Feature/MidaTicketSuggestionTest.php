@@ -530,7 +530,7 @@ class MidaTicketSuggestionTest extends TestCase
         Notification::assertNothingSent();
     }
 
-    public function test_compound_quotes_reject_invention_rewriting_wrong_order_and_excess_passages(): void
+    public function test_compound_quotes_reject_invention_rewriting_overlap_and_excess_passages(): void
     {
         $first = 'Abra o cartão **Emitir Financiamento** na Página Inicial.';
         $second = 'Use **Guardar Rascunho** para guardar os dados sem concluir.';
@@ -539,7 +539,7 @@ class MidaTicketSuggestionTest extends TestCase
         foreach ([
             "$first [...] Clique em Recuperar Tudo para recuperar dados apagados.",
             "$first [...] ".str_replace('**', '', $second),
-            "$second [...] $first",
+            "$first [...] $first",
             "$first [...] $second [...] $third [...] $third",
             "$first [...] a [...] $third",
             "$first ... $third",
@@ -550,6 +550,13 @@ class MidaTicketSuggestionTest extends TestCase
             $this->assertNull($draft['body']);
             $this->assertSame([], $draft['sources']);
         }
+
+        // LF-100457 (TK-12): the model may cite passages in its answer's order; the citation is
+        // kept, in the article's order (until 11/11 a reversed quote was refused).
+        $this->provider->reply = $this->answer('Inicie o pedido e guarde o rascunho.', "$second [...] $first");
+        $draft = $this->generate($this->ticket());
+        $this->assertSame('suggested', $draft['status']);
+        $this->assertSame("$first\n\n[…]\n\n$second", $draft['evidence_quote']);
     }
 
     public function test_documented_part_does_not_bypass_insufficient_coverage_or_safety_flags(): void
