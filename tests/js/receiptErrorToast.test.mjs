@@ -45,3 +45,11 @@ test('both receipt components route every error toast through the helper', () =>
         assert.doesNotMatch(src, /message:\s*error\.message\s*\|\|/, `${file}: ainda há um aviso com error.message cru`);
     }
 });
+
+test('the financial commission list routes its paid/unpaid error toasts through the helper too', () => {
+    const src = readFileSync(new URL('../../resources/js/Components/Comissoes/FinancialCommissionList.jsx', import.meta.url), 'utf8');
+    assert.match(src, /serverErrorMessage\(error, 'Erro ao marcar comissões como pagas\.'\)/);
+    assert.match(src, /serverErrorMessage\(error, 'Erro ao marcar a comissão como paga\.'\)/);
+    assert.match(src, /serverErrorMessage\(error, 'Erro ao reverter a comissão\.'\)/);
+    assert.doesNotMatch(src, /error\.message/, 'ainda há um error.message cru');
+});
