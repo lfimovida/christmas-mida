@@ -180,7 +180,7 @@ class EmailSettingsController extends Controller
         $errors = [];
         foreach (array_keys(\App\Services\TeamWhatsApp\TeamWhatsApp::TEAMS) as $team) {
             // Só as equipas conhecidas; uma chave inventada (ex.: «credito») é ignorada.
-            if (! isset($validated['teams'][$team]) || ! is_array($validated['teams'][$team])) {
+            if (empty($validated['teams'][$team]) || ! is_array($validated['teams'][$team])) {
                 continue;
             }
             $row = $validated['teams'][$team];
@@ -189,10 +189,11 @@ class EmailSettingsController extends Controller
             if ($raw !== '' && $e164 === null) {
                 $errors["teams.{$team}.phone"] = 'Número inválido.';
             }
-            if (! empty($row['active']) && $e164 === null) {
+            $active = (bool) ($row['active'] ?? false);
+            if ($active && $e164 === null) {
                 $errors["teams.{$team}.phone"] = 'Indica o número antes de ativar.';
             }
-            $teams[$team] = ['phone' => $e164, 'active' => (bool) $row['active']];
+            $teams[$team] = ['phone' => $e164, 'active' => $active];
         }
         if ($errors !== []) {
             return back()->withErrors($errors);

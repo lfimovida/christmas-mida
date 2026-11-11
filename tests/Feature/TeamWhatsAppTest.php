@@ -177,6 +177,72 @@ class TeamWhatsAppTest extends TestCase
         $this->assertNotNull($this->propsOf($this->actingAs($coordinator)->get(route('proposal.review-policy', ['id' => $own->id])))['teamWhatsApp']);
     }
 
+    public function test_on_a_policy_only_the_owner_team_head_admin_coordinator_and_ceo_write(): void
+    {
+        $this->flag(true);
+        $director = $this->insuranceUser('TeamDirector');
+        $owner = $this->insuranceUser('Consultant', $director);
+        $policy = $this->policy($owner);
+        $url = route('team-whatsapp.send', ['subject' => 'apolice', 'id' => $policy->id]);
+        $panel = fn (User $u) => $this->propsOf($this->actingAs($u)->get(route('proposal.review-policy', ['id' => $policy->id])))['teamWhatsApp'];
+
+        foreach ([$owner, $this->insuranceUser('CEO'), $this->insuranceUser('AdministrativeCoordinator')] as $writer) {
+            $this->assertTrue($panel($writer)['can_write'], $writer->getRoleNames()->first());
+            $this->actingAs($writer)->post($url, ['body' => 'ok'])->assertRedirect()->assertSessionHasNoErrors();
+        }
+        // The owner's team head, through the team view scope.
+        $this->assertTrue($director->getTeamViewScope()->pluck('id')->contains($owner->id), 'fixture: the DE sees the owner');
+        $this->assertTrue($panel($director)['can_write']);
+        $this->actingAs($director)->post($url, ['body' => 'ok'])->assertRedirect()->assertSessionHasNoErrors();
+
+        // The Financial Director sees the policy and the conversation, and only reads.
+        $fd = $this->insuranceUser('FinancialDirector');
+        $fdPanel = $panel($fd);
+        $this->assertNotNull($fdPanel);
+        $this->assertFalse($fdPanel['can_write']);
+        $this->assertFalse($fdPanel['can_simulate_inbound']);
+        $this->actingAs($fd)->post($url, ['body' => 'não'])->assertForbidden();
+        $this->actingAs($fd)->post(route('team-whatsapp.simulate-inbound', ['subject' => 'apolice', 'id' => $policy->id]), ['body' => 'não'])->assertForbidden();
+
+        $this->assertSame(0, TeamWhatsAppMessage::where('body', 'não')->count());
+    }
+
+    public function test_the_panel_shows_the_policyholder_phone_masked_never_whole(): void
+    {
+        $this->flag(true);
+        $owner = $this->insuranceUser('Consultant');
+        $policy = $this->policy($owner);
+        // A policyholder captured in-app with the policy's NIF: the record
+        // ClientContactResolver finds the phone on (LF-100239's source).
+        $sectorId = $this->type->business_sector_id;
+        $proposalId = DB::table('proposals')->insertGetId([
+            'business_sector_id' => $sectorId,
+            'proposal_status_id' => DB::table('proposal_statuses')->insertGetId(['name' => 'Emitida', 'slug' => 'emitida-389', 'business_sector_id' => $sectorId]),
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $ipId = DB::table('insurance_proposals')->insertGetId([
+            'proposal_id' => $proposalId, 'insurance_type_id' => $this->type->id, 'iban' => 'PT50000000000000000000000',
+            'payment_splitting_id' => DB::table('payment_splittings')->insertGetId(['name' => 'Anual 389', 'order' => 9]),
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        DB::table('policyholders')->insert([
+            'insurance_proposal_id' => $ipId, 'name' => 'Tomador Teste', 'taxpayer_number' => $policy->taxpayer_number,
+            'email' => 'cliente@invalid.example', 'phone_number' => '912345678', 'address' => 'Rua 1', 'zip_code' => '1000-000',
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        $response = $this->actingAs($owner)->get(route('proposal.review-policy', ['id' => $policy->id]));
+        $panel = $this->propsOf($response)['teamWhatsApp'];
+        $this->assertTrue($panel['phone_usable']);
+        $this->assertSame('+351 9•• ••• 678', $panel['client_phone']);
+        $this->assertStringNotContainsString('912345678', json_encode($panel, JSON_UNESCAPED_UNICODE));
+        $this->assertStringNotContainsString('+351912345678', json_encode($panel, JSON_UNESCAPED_UNICODE));
+
+        // The row keeps the real number (phase 2 needs it), the page never shows it.
+        $this->actingAs($owner)->post(route('team-whatsapp.send', ['subject' => 'apolice', 'id' => $policy->id]), ['body' => 'Olá']);
+        $this->assertSame('+351912345678', TeamWhatsAppMessage::sole()->phone);
+    }
+
     public function test_the_policy_page_still_refuses_as_before(): void
     {
         $this->flag(true);
@@ -282,6 +348,10 @@ class TeamWhatsAppTest extends TestCase
         $this->actingAs($ceo)->put($url, ['teams' => ['imobiliario' => ['phone' => 'abc', 'active' => false]]])
             ->assertSessionHasErrors('teams.imobiliario.phone');
         $this->assertSame(['phone' => null, 'active' => false], TeamWhatsApp::teamNumber('imobiliario'));
+
+        // An empty team row is ignored, not a 500.
+        $this->actingAs($ceo)->put($url, ['teams' => ['seguros' => []]])->assertRedirect();
+        $this->assertSame('+351912345678', TeamWhatsApp::teamNumber('seguros')['phone']);
 
         // A team that is not one of the two (the credit number is not set here).
         $this->actingAs($ceo)->put($url, ['teams' => ['credito' => ['phone' => '912000000', 'active' => true]]])->assertRedirect();

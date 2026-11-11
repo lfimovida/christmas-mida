@@ -98,6 +98,21 @@ final class TeamWhatsApp
             && ProposalsController::policyShowsClientTo($user, $policy);
     }
 
+    /**
+     * Quem ESCREVE ao cliente de uma apólice (a página da apólice é só de
+     * leitura; esta é a sua primeira escrita). Quem vê a apólice e é: o dono da
+     * apólice, a chefia de equipa que já a vê (DE/DDJ), a Coordenadora
+     * Administrativa (equipa de seguros) ou o CEO. A Diretora Financeira e um
+     * Coordenador que não é o dono só leem.
+     */
+    public const POLICY_WRITE_ROLES = ['CEO', 'AdministrativeCoordinator', 'TeamDirector', 'JuniorDistrictDirector'];
+
+    public static function policyWritableBy(?User $user, Policy $policy): bool
+    {
+        return self::policyVisibleTo($user, $policy)
+            && ((int) $policy->user_id === (int) $user->id || $user->hasAnyRole(self::POLICY_WRITE_ROLES));
+    }
+
     // ------------------------------------------------------------- painéis
 
     public static function panelForPolicy(?User $user, Policy $policy): ?array
@@ -122,7 +137,7 @@ final class TeamWhatsApp
             clientPhoneLabel: $e164 ? self::masked($e164) : null,
             phoneUsable: $e164 !== null,
             consent: ['ok' => false, 'label' => 'Consentimento WhatsApp por registar (os seguros ainda não o recolhem)'],
-            canWrite: true,
+            canWrite: self::policyWritableBy($user, $policy),
             sendRoute: route('team-whatsapp.send', ['subject' => 'apolice', 'id' => $policy->id]),
             injectRoute: route('team-whatsapp.simulate-inbound', ['subject' => 'apolice', 'id' => $policy->id]),
         );

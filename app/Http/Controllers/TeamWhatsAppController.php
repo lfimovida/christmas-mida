@@ -79,6 +79,9 @@ class TeamWhatsAppController extends Controller
             if (! TeamWhatsApp::policyVisibleTo($user, $policy)) {
                 abort(404);
             }
+            if (! TeamWhatsApp::policyWritableBy($user, $policy)) {
+                abort(403, 'Não tens permissão para escrever ao cliente desta apólice.');
+            }
             $raw = ClientContactResolver::for([$policy->taxpayer_number], [$policy->id])
                 ->contact($policy->taxpayer_number, $policy->id, null)['phone'];
 

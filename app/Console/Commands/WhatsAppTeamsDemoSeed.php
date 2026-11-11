@@ -27,6 +27,8 @@ class WhatsAppTeamsDemoSeed extends Command
 
     public const CLIENT = 'Cliente Demonstração (fictício)';
 
+    public const NIF = '123456780';
+
     public function handle(): int
     {
         if (app()->environment('production')) {
@@ -58,7 +60,10 @@ class WhatsAppTeamsDemoSeed extends Command
             'base_api' => 300,
             'complementary_api' => 0,
             'holder_name' => self::CLIENT,
-            'taxpayer_number' => '999999990',
+            // NIF que ninguém tem: dígito de controlo errado (o certo é 9). O
+            // painel procura o contacto pelo NIF, e o 999999990 («consumidor
+            // final») podia apanhar uma pessoa real.
+            'taxpayer_number' => self::NIF,
             'insurance_type_id' => $type->id,
             'policy_status_id' => $status->id,
             'user_id' => $user->id,
