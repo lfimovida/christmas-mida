@@ -75,6 +75,9 @@ export const REFUSAL_SHAPE: Record<string, RefusalShape> = {
   '/equipa/criar': '403',
   // ProcessManagementAccess (404 para quem não tem o módulo)
   '/processos': '404',
+  // OrganogramaAccess (LF-100694, #965): Consultor/Formando sem equipa → 404
+  // (medido na corrida nocturna de 11/11, f8e4ce519; LF-100727)
+  '/organograma': '404',
   // StaffManagementAccess → painel
   '/equipa': '/painel',
 };
@@ -408,7 +411,10 @@ export const ACCESS: Record<RoleKey, Access> = {
       '/lembretes/aniversarios',
       '/lembretes/apolices-em-risco',
     ],
-    refused: GUARDED,
+    // LF-100727: desde o #965 (LF-100694) o Consultor sem ninguém ativo abaixo
+    // não lê o organograma (OrganogramaAccess::TEAM_ONLY_ROLES); a conta de
+    // teste não tem equipa. Um Consultor com equipa continua a vê-lo.
+    refused: [...GUARDED, '/organograma'],
   },
   trainee: {
     measured: true,
@@ -428,7 +434,8 @@ export const ACCESS: Record<RoleKey, Access> = {
       '/analise-performance/pessoal',
       '/comissoes',
     ],
-    refused: [...GUARDED, '/imobiliario/processos'],
+    // LF-100727: o Formando sem equipa deixou de ler o organograma (#965, LF-100694).
+    refused: [...GUARDED, '/imobiliario/processos', '/organograma'],
   },
   academyDirector: {
     measured: true,
@@ -611,9 +618,10 @@ export const SETTINGS_OPEN: Record<Exclude<RoleKey, 'inactive' | 'deactivationTa
  *     Crédito, DE, DDJ): cartão do LF-1404; a rota só pede sessão (SimulationHistoryController).
  *   - /admin/mida/fontes (SuperAdmin): grupo `role:SuperAdmin`.
  *   - /organograma (Diretora Financeira, Coordenadora Administrativa): OrganogramaAccess::STAFF_ROLES
- *     (lista do André, 21/10); (Consultor): VisibilityScope::ROLES (LF-100323, André 24/09).
+ *     (lista do André, 21/10).
  *   - /bancos-mutuantes (Coordenadora Administrativa): cartão da área de administração.
- *   O /organograma do Formando NÃO entra: é o defeito LF-100694 (KNOWN_WRONG_HOME_LINKS).
+ * 11/11/2026 (LF-100727): o /organograma do Consultor saiu daqui — desde o #965
+ * (LF-100694) o Consultor e o Formando sem equipa já não o veem (estão em `refused`).
  */
 export const HOMEPAGE_EXTRA: Partial<Record<RoleKey, string[]>> = {
   ceo: [
@@ -771,7 +779,6 @@ export const HOMEPAGE_EXTRA: Partial<Record<RoleKey, string[]>> = {
   districtDirector: ['/simulacoes/historico'],
   financialDirector: ['/organograma'],
   adminCoordinator: ['/organograma', '/bancos-mutuantes'],
-  consultant: ['/organograma'],
 };
 
 /**
@@ -781,6 +788,5 @@ export const HOMEPAGE_EXTRA: Partial<Record<RoleKey, string[]>> = {
  * e de e2e/KNOWN-BUGS.md.
  */
 export const KNOWN_WRONG_HOME_LINKS: Partial<Record<RoleKey, { path: string; id: string }[]>> = {
-  // André 09/11: o Formando não devia ver o organograma (entra por VisibilityScope::ROLES).
-  trainee: [{ path: '/organograma', id: 'LF-100694' }],
+  // Vazio desde 11/11/2026: o LF-100694 (organograma do Formando) foi corrigido no #965.
 };
