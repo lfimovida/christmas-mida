@@ -673,6 +673,16 @@ class RgpdConsentController extends Controller
             // requests with the same value) reads the second before-value after
             // the first has committed, so it writes no second line.
             DB::transaction(function () use ($consent, $validated, $request) {
+                // LF-100724 — a linha do PROCESSO primeiro, como a retirada
+                // (RgpdConsentWithdrawalService). A verificação lá de cima corre
+                // fora de qualquer bloqueio: uma retirada que acabasse entre ela e
+                // esta escrita via o opt-in e o IP voltarem depois do expurgo.
+                $proposal = $consent->proposal_id
+                    ? \App\Models\Proposal::whereKey($consent->proposal_id)->lockForUpdate()->first()
+                    : null;
+                if ($validated['whatsapp_opt_in'] && $proposal?->rgpdWithdrawn()) {
+                    abort(404);
+                }
                 $holder = AccountHolder::whereKey($consent->account_holder_id)->lockForUpdate()->first();
                 if (! $holder) {
                     return;
