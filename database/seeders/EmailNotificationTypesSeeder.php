@@ -500,15 +500,16 @@ class EmailNotificationTypesSeeder extends Seeder
                 // este tipo estiver desligado.
                 'key' => 'client_report_sent',
                 'name' => 'Relatório enviado ao cliente',
-                'description' => 'Relatório do processo de crédito enviado ao cliente (com o mapa de simulações e as FINEs em anexo). Esta configuração define quem recebe CÓPIA além do cliente (ex.: CEO e responsável hierárquico) e desligá-la impede o envio ao cliente.',
+                'description' => 'Relatório do processo de crédito enviado ao cliente (com o mapa de simulações e as FINEs em anexo). Esta configuração define quem recebe CÓPIA além do cliente (ex.: CEO e responsável hierárquico; o consultor responsável só com a opção própria, desligada por omissão) e desligá-la impede o envio ao cliente.',
                 'category' => 'financing',
                 'is_active' => true,
+                // LF-1526: sem consultor por omissão (a opção é include_assigned).
                 'default_setting' => [
                     'is_enabled' => true,
                     'recipient_type' => 'mixed',
                     'recipient_roles' => ['CEO'],
                     'recipient_emails' => [],
-                    'user_related_field' => 'creator_id',
+                    'user_related_field' => null,
                 ],
             ],
             [
