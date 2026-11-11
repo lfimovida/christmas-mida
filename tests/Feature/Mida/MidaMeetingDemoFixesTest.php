@@ -79,6 +79,9 @@ class MidaMeetingDemoFixesTest extends TestCase
             'A Mida não foi enviada: O worker das reuniões recusou o pedido (HTTP 423): Admission not verified.' => MeetingFailure::ADMISSION,
             'A Mida não foi enviada: O worker das reuniões recusou o pedido (HTTP 423): Captação e processamento bloqueados: autorização e mecanismo pré-captação por aprovar..' => MeetingFailure::ADMISSION,
             'platform authority denied: meeting_not_active' => MeetingFailure::ADMISSION,
+            // Configuração/assinatura/comunicação também caem aqui: por isso a frase é neutra.
+            'platform authority unavailable: callback origin not allowed' => MeetingFailure::ADMISSION,
+            'platform authority unavailable: unsigned HTTP 401' => MeetingFailure::ADMISSION,
             'Recording refused by the host' => MeetingFailure::RECORDING,
             'unexpected_provider_capture' => MeetingFailure::RECORDING,
             'A Mida não foi enviada: O worker das reuniões não respondeu.' => MeetingFailure::UNREACHABLE,
@@ -92,6 +95,8 @@ class MidaMeetingDemoFixesTest extends TestCase
         foreach ($cases as $text => $expected) {
             self::assertSame($expected, MeetingFailure::classify($text), $text);
         }
+        // A frase não atribui a falha à admissão na reunião (pode ser configuração ou comunicação).
+        self::assertSame('A Mida não conseguiu confirmar a autorização para entrar na reunião. Confirme que a reunião já começou; se voltar a acontecer, contacte o suporte.', MeetingFailure::ADMISSION);
 
         // Falhou antes do worker (store: avisos por verificar), sem evento de erro.
         $noEvent = $this->meeting(['status' => MidaMeeting::STATUS_FAILED]);

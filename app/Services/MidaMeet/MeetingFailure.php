@@ -15,7 +15,9 @@ final class MeetingFailure
 {
     public const COVERAGE = 'Faltou confirmar que todos os participantes foram avisados. Confirme as declarações e envie a Mida de novo.';
 
-    public const ADMISSION = 'A Mida não foi admitida na reunião. Confirme que a reunião já começou e envie-a de novo.';
+    // Neutra de propósito: o worker devolve «Admission not verified» (423, provider_pre_capture_unverified)
+    // tanto para uma recusa da plataforma como para falhas de configuração, assinatura ou comunicação.
+    public const ADMISSION = 'A Mida não conseguiu confirmar a autorização para entrar na reunião. Confirme que a reunião já começou; se voltar a acontecer, contacte o suporte.';
 
     public const RECORDING = 'A gravação foi recusada na reunião, por isso a Mida não pôde captar o áudio.';
 
