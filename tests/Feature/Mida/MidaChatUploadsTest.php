@@ -1217,6 +1217,16 @@ class MidaChatUploadsTest extends TestCase
         $line = 'Contrato de arrendamento, texto corrido da pagina';
         $this->assertTrue($this->uploadOne($this->pdfFile([$line.' um', '', $line.' tres'], 'real.pdf'))->cc_suspected);
         $this->assertSame(1, $seen->calls);
+        $path = tempnam(sys_get_temp_dir(), 'lf1661');
+        file_put_contents($path, $this->pdf([$line.' um', '', $line.' tres']));
+        try {
+            $texts = (new \App\Services\Mida\External\MidaExternalPdfExtractor)->extract($path)['page_texts'];
+        } finally {
+            @unlink($path);
+        }
+        $this->assertCount(3, $texts);
+        $this->assertSame('', trim($texts[1]));
+        $this->assertStringContainsString('tres', $texts[2]);
     }
 
     /** Um CPCV digitalizado de 5 páginas compridas que cita dois CC: não é CC e a visão não é chamada. */
