@@ -1,0 +1,335 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\InsuranceType;
+use App\Models\Policy;
+use App\Models\PolicyStatus;
+use App\Models\TeamWhatsAppMessage;
+use App\Models\User;
+use App\Services\TeamWhatsApp\TeamWhatsApp;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Tests\Concerns\MakesRealEstateProcesses;
+use Tests\TestCase;
+
+/**
+ * LF-100389 (fase 1) — WhatsApp das equipas de Seguros e Imobiliário.
+ *
+ * What must hold for the demo, and keep holding when phase 2 starts sending:
+ *  - flag off = nothing: no panel, 404 on every route, no settings block;
+ *  - «Enviar» stores a `simulated` row and makes NO HTTP call (no Meta), and
+ *    never touches the credit ledger (whatsapp_messages);
+ *  - who sees and writes follows the page: the policy rules of reviewPolicy
+ *    (own / team / ProductionScope, and a coordinator who does not see the
+ *    client does not see the conversation), the real-estate visibleTo + note
+ *    rule;
+ *  - the DEV-only inbound simulator is 404 in production;
+ *  - the conversation goes with its policy / process.
+ */
+class TeamWhatsAppTest extends TestCase
+{
+    use MakesRealEstateProcesses;
+    use RefreshDatabase;
+
+    private InsuranceType $type;
+
+    private PolicyStatus $active;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->seedRealEstateWorld();
+
+        $this->type = InsuranceType::forceCreate([
+            'business_sector_id' => \App\Models\BusinessSector::where('slug', 'insurances')->value('id'), 'name' => 'Vida Teste', 'slug' => 'vida-teste', 'rv_code' => 'VT',
+        ]);
+        $this->active = PolicyStatus::firstWhere('slug', 'active')
+            ?? PolicyStatus::forceCreate(['name' => 'Ativa', 'slug' => 'active']);
+
+        Http::fake();
+    }
+
+    private function flag(bool $on): void
+    {
+        config(['features.whatsapp_teams' => $on]);
+    }
+
+    private function insuranceUser(string $role, ?User $supervisor = null): User
+    {
+        return $this->userWithRole($role, $supervisor, ['can_access_insurance' => true]);
+    }
+
+    private function policy(User $owner): Policy
+    {
+        static $n = 0;
+
+        return Policy::create([
+            'number' => '41/' . str_pad((string) ++$n, 6, '0', STR_PAD_LEFT),
+            'start_date' => now()->subMonth()->toDateString(),
+            'is_reactivated' => false,
+            'base_api' => 100,
+            'complementary_api' => 0,
+            'holder_name' => 'Tomador Teste',
+            'taxpayer_number' => '249876543',
+            'insurance_type_id' => $this->type->id,
+            'policy_status_id' => $this->active->id,
+            'user_id' => $owner->id,
+        ]);
+    }
+
+    private function propsOf($response): array
+    {
+        return $response->assertOk()->viewData('page')['props'];
+    }
+
+    private function assertNothingLeft(): void
+    {
+        Http::assertNothingSent();
+        $this->assertSame(0, DB::table('whatsapp_messages')->count(), 'the credit ledger is never touched');
+    }
+
+    // ------------------------------------------------------------ flag off
+
+    public function test_flag_off_means_no_panel_no_routes_no_settings(): void
+    {
+        $this->flag(false);
+        $consultant = $this->insuranceUser('Consultant');
+        $policy = $this->policy($consultant);
+        $process = $this->makeProcess($consultant);
+        $ceo = $this->insuranceUser('CEO');
+
+        $this->assertNull($this->propsOf($this->actingAs($consultant)->get(route('proposal.review-policy', ['id' => $policy->id])))['teamWhatsApp']);
+        $this->assertNull($this->propsOf($this->actingAs($consultant)->get(route('real-estate.process.detail', ['id' => $process->id])))['teamWhatsApp']);
+
+        $this->actingAs($consultant)->post(route('team-whatsapp.send', ['subject' => 'apolice', 'id' => $policy->id]), ['body' => 'Olá'])->assertNotFound();
+        $this->actingAs($consultant)->post(route('team-whatsapp.send', ['subject' => 'imobiliario', 'id' => $process->id]), ['body' => 'Olá'])->assertNotFound();
+        $this->actingAs($consultant)->post(route('team-whatsapp.simulate-inbound', ['subject' => 'imobiliario', 'id' => $process->id]), ['body' => 'Olá'])->assertNotFound();
+
+        $this->assertNull($this->propsOf($this->actingAs($ceo)->get(route('admin.email-settings.index')))['whatsappTeams']);
+        $this->actingAs($ceo)->put(route('admin.email-settings.whatsapp-teams'), ['teams' => ['seguros' => ['phone' => '912345678', 'active' => true]]])->assertNotFound();
+
+        $this->assertSame(0, TeamWhatsAppMessage::count());
+        $this->assertNothingLeft();
+    }
+
+    // ------------------------------------------------------------ policy
+
+    public function test_the_policy_owner_sends_and_it_is_only_recorded_as_a_simulation(): void
+    {
+        $this->flag(true);
+        $consultant = $this->insuranceUser('Consultant');
+        $policy = $this->policy($consultant);
+
+        $panel = $this->propsOf($this->actingAs($consultant)->get(route('proposal.review-policy', ['id' => $policy->id])))['teamWhatsApp'];
+        $this->assertSame('seguros', $panel['team']);
+        $this->assertTrue($panel['can_write']);
+        $this->assertTrue($panel['simulation']);
+
+        $this->actingAs($consultant)
+            ->post(route('team-whatsapp.send', ['subject' => 'apolice', 'id' => $policy->id]), ['body' => '  O seu recibo vence amanhã.  '])
+            ->assertRedirect()->assertSessionHasNoErrors();
+
+        $row = TeamWhatsAppMessage::sole();
+        $this->assertSame(['seguros', 'policy', $policy->id, 'outbound', 'simulated', 'O seu recibo vence amanhã.', $consultant->id],
+            [$row->team, $row->subject_type, $row->subject_id, $row->direction, $row->status, $row->body, $row->user_id]);
+        $this->assertNothingLeft();
+
+        $after = $this->propsOf($this->actingAs($consultant)->get(route('proposal.review-policy', ['id' => $policy->id])))['teamWhatsApp'];
+        $this->assertSame('Simulação — não enviado', $after['messages'][0]['status_label']);
+        $this->assertSame($consultant->name, $after['messages'][0]['author']);
+    }
+
+    public function test_who_may_not_open_the_policy_gets_neither_the_panel_nor_the_route(): void
+    {
+        $this->flag(true);
+        $owner = $this->insuranceUser('Consultant');
+        $policy = $this->policy($owner);
+
+        $send = fn (User $u) => $this->actingAs($u)->post(route('team-whatsapp.send', ['subject' => 'apolice', 'id' => $policy->id]), ['body' => 'x']);
+
+        // Another consultant: the page says 403, the conversation is hidden as 404.
+        $send($this->insuranceUser('Consultant'))->assertNotFound();
+        // A role the page does not admit at all.
+        $send($this->insuranceUser('RealEstateManager'))->assertNotFound();
+        // The owner, but without insurance access (the page's insurance.access wall).
+        $owner->forceFill(['can_access_insurance' => false])->save();
+        $send($owner->fresh())->assertNotFound();
+
+        $this->assertSame(0, TeamWhatsAppMessage::count());
+    }
+
+    public function test_a_coordinator_who_does_not_see_the_client_does_not_see_the_conversation(): void
+    {
+        $this->flag(true);
+        $coordinator = $this->insuranceUser('Coordinator');
+        $consultant = $this->insuranceUser('Consultant', $coordinator);
+        $policy = $this->policy($consultant);
+        TeamWhatsApp::recordOutbound($consultant, 'seguros', TeamWhatsApp::SUBJECT_POLICY, $policy->id, null, 'Mensagem ao cliente');
+
+        $props = $this->propsOf($this->actingAs($coordinator)->get(route('proposal.review-policy', ['id' => $policy->id])));
+        $this->assertNull($props['teamWhatsApp'], 'the coordinator opens the policy but not the client conversation (LF-1374)');
+        $this->actingAs($coordinator)->post(route('team-whatsapp.send', ['subject' => 'apolice', 'id' => $policy->id]), ['body' => 'x'])->assertNotFound();
+
+        // The coordinator's OWN policy: they see their client, so the panel too.
+        $own = $this->policy($coordinator);
+        $this->assertNotNull($this->propsOf($this->actingAs($coordinator)->get(route('proposal.review-policy', ['id' => $own->id])))['teamWhatsApp']);
+    }
+
+    public function test_the_policy_page_still_refuses_as_before(): void
+    {
+        $this->flag(true);
+        $owner = $this->insuranceUser('Consultant');
+        $policy = $this->policy($owner);
+
+        $this->actingAs($this->insuranceUser('Consultant'))->get(route('proposal.review-policy', ['id' => $policy->id]))->assertForbidden();
+        $this->actingAs($this->insuranceUser('RealEstateManager'))->get(route('proposal.review-policy', ['id' => $policy->id]))->assertNotFound();
+        $this->actingAs($owner)->get(route('proposal.review-policy', ['id' => $policy->id]))->assertOk();
+    }
+
+    // ------------------------------------------------------------ real estate
+
+    public function test_real_estate_follows_visibility_and_the_note_rule(): void
+    {
+        $this->flag(true);
+        $consultant = $this->userWithRole('Consultant');
+        $process = $this->makeProcess($consultant);
+        $send = fn (User $u) => $this->actingAs($u)->post(route('team-whatsapp.send', ['subject' => 'imobiliario', 'id' => $process->id]), ['body' => 'Visita quinta?']);
+
+        $panel = $this->propsOf($this->actingAs($consultant)->get(route('real-estate.process.detail', ['id' => $process->id])))['teamWhatsApp'];
+        $this->assertSame('imobiliario', $panel['team']);
+        $this->assertSame('+351912345678', $panel['client_phone']);
+        $this->assertTrue($panel['can_write']);
+        $send($consultant)->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertSame('+351912345678', TeamWhatsAppMessage::sole()->phone);
+
+        // Not visible to another consultant: 404, as the page.
+        $send($this->userWithRole('Consultant'))->assertNotFound();
+        // No role in the module.
+        $send($this->userWithRole('CreditManager'))->assertNotFound();
+
+        // Financial Director sees every process but does not write on it.
+        $fd = $this->userWithRole('FinancialDirector');
+        $fdPanel = $this->propsOf($this->actingAs($fd)->get(route('real-estate.process.detail', ['id' => $process->id])))['teamWhatsApp'];
+        $this->assertFalse($fdPanel['can_write']);
+        $this->assertFalse($fdPanel['can_simulate_inbound']);
+        $send($fd)->assertForbidden();
+        $this->actingAs($fd)->post(route('team-whatsapp.simulate-inbound', ['subject' => 'imobiliario', 'id' => $process->id]), ['body' => 'x'])->assertForbidden();
+
+        $this->assertSame(1, TeamWhatsAppMessage::count());
+        $this->assertNothingLeft();
+    }
+
+    public function test_empty_or_too_long_messages_are_refused(): void
+    {
+        $this->flag(true);
+        $consultant = $this->userWithRole('Consultant');
+        $process = $this->makeProcess($consultant);
+        $url = route('team-whatsapp.send', ['subject' => 'imobiliario', 'id' => $process->id]);
+
+        $this->actingAs($consultant)->post($url, ['body' => '   '])->assertSessionHasErrors('body');
+        $this->actingAs($consultant)->post($url, ['body' => str_repeat('a', TeamWhatsApp::MAX_BODY + 1)])->assertSessionHasErrors('body');
+        $this->assertSame(0, TeamWhatsAppMessage::count());
+    }
+
+    // ------------------------------------------------------------ DEV inbound
+
+    public function test_the_inbound_simulator_works_off_production_and_is_404_in_production(): void
+    {
+        $this->flag(true);
+        $consultant = $this->userWithRole('Consultant');
+        $process = $this->makeProcess($consultant);
+        $url = route('team-whatsapp.simulate-inbound', ['subject' => 'imobiliario', 'id' => $process->id]);
+
+        $this->actingAs($consultant)->post($url, ['body' => 'Quinta está ótimo.'])->assertRedirect()->assertSessionHasNoErrors();
+        $row = TeamWhatsAppMessage::sole();
+        $this->assertSame(['inbound', 'simulated', null], [$row->direction, $row->status, $row->user_id]);
+
+        $panel = $this->propsOf($this->actingAs($consultant)->get(route('real-estate.process.detail', ['id' => $process->id])))['teamWhatsApp'];
+        $this->assertTrue($panel['can_simulate_inbound']);
+        $this->assertSame('Maria Proprietária', $panel['messages'][0]['author']);
+
+        $this->app['env'] = 'production';
+        $this->withoutMiddleware(\Illuminate\Foundation\Http\Middleware\ValidateCsrfToken::class);
+        $this->actingAs($consultant)->post($url, ['body' => 'outra'])->assertNotFound();
+        $this->assertSame(1, TeamWhatsAppMessage::count());
+        $this->assertNothingLeft();
+    }
+
+    // ------------------------------------------------------------ settings
+
+    public function test_team_numbers_are_saved_from_email_settings(): void
+    {
+        $this->flag(true);
+        $ceo = $this->insuranceUser('CEO');
+        $url = route('admin.email-settings.whatsapp-teams');
+
+        $this->actingAs($ceo)->put($url, ['teams' => [
+            'seguros' => ['phone' => '912 345 678', 'active' => true],
+            'imobiliario' => ['phone' => '', 'active' => false],
+        ]])->assertRedirect()->assertSessionHasNoErrors();
+
+        $this->assertSame(['phone' => '+351912345678', 'active' => true], TeamWhatsApp::teamNumber('seguros'));
+        $this->assertSame(['phone' => null, 'active' => false], TeamWhatsApp::teamNumber('imobiliario'));
+
+        $settings = $this->propsOf($this->actingAs($ceo)->get(route('admin.email-settings.index')))['whatsappTeams'];
+        $this->assertSame(['seguros', 'imobiliario'], array_column($settings, 'team'));
+
+        // Active with no number, and a number that is not one.
+        $this->actingAs($ceo)->put($url, ['teams' => ['imobiliario' => ['phone' => '', 'active' => true]]])
+            ->assertSessionHasErrors('teams.imobiliario.phone');
+        $this->actingAs($ceo)->put($url, ['teams' => ['imobiliario' => ['phone' => 'abc', 'active' => false]]])
+            ->assertSessionHasErrors('teams.imobiliario.phone');
+        $this->assertSame(['phone' => null, 'active' => false], TeamWhatsApp::teamNumber('imobiliario'));
+
+        // A team that is not one of the two (the credit number is not set here).
+        $this->actingAs($ceo)->put($url, ['teams' => ['credito' => ['phone' => '912000000', 'active' => true]]])->assertRedirect();
+        $this->assertNull(\App\Models\GeneralSetting::getValue('whatsapp_team_credito_phone'));
+
+        // The page's own wall: a consultant never reaches it.
+        $consultant = $this->insuranceUser('Consultant');
+        $refused = $this->actingAs($consultant)->put($url, ['teams' => ['seguros' => ['phone' => '', 'active' => false]]]);
+        $this->assertTrue($refused->isForbidden() || $refused->isNotFound() || $refused->isRedirect(), 'answered '.$refused->getStatusCode());
+        $this->assertSame('+351912345678', TeamWhatsApp::teamNumber('seguros')['phone'], 'a consultant cannot change the numbers');
+    }
+
+    public function test_the_team_number_shows_on_the_panel_and_is_stored_with_each_message(): void
+    {
+        $this->flag(true);
+        TeamWhatsApp::saveSettings(['imobiliario' => ['phone' => '+351910000001', 'active' => true]], null);
+        $consultant = $this->userWithRole('Consultant');
+        $process = $this->makeProcess($consultant);
+
+        $panel = $this->propsOf($this->actingAs($consultant)->get(route('real-estate.process.detail', ['id' => $process->id])))['teamWhatsApp'];
+        $this->assertSame('+351910000001', $panel['team_phone']);
+
+        $this->actingAs($consultant)->post(route('team-whatsapp.send', ['subject' => 'imobiliario', 'id' => $process->id]), ['body' => 'Olá']);
+        $this->assertSame('+351910000001', TeamWhatsAppMessage::sole()->team_phone);
+    }
+
+    // ------------------------------------------------------------ lifecycle
+
+    public function test_the_conversation_goes_with_its_policy_or_process(): void
+    {
+        $consultant = $this->insuranceUser('Consultant');
+        $policy = $this->policy($consultant);
+        $process = $this->makeProcess($consultant);
+        TeamWhatsApp::recordOutbound($consultant, 'seguros', TeamWhatsApp::SUBJECT_POLICY, $policy->id, null, 'a');
+        TeamWhatsApp::recordOutbound($consultant, 'imobiliario', TeamWhatsApp::SUBJECT_REAL_ESTATE, $process->id, null, 'b');
+        // Same numeric id, other subject type: must survive.
+        TeamWhatsApp::recordOutbound($consultant, 'imobiliario', TeamWhatsApp::SUBJECT_REAL_ESTATE, $policy->id === $process->id ? $process->id + 1 : $policy->id, null, 'c');
+
+        $policy->delete();
+        $this->assertSame(0, TeamWhatsAppMessage::where('subject_type', 'policy')->count());
+        $this->assertSame(2, TeamWhatsAppMessage::where('subject_type', 'real_estate_process')->count());
+
+        $process->delete();
+        $this->assertSame(['c'], TeamWhatsAppMessage::pluck('body')->all());
+    }
+
+    public function test_the_policy_phone_is_masked(): void
+    {
+        $this->assertSame('+351 9•• ••• 678', TeamWhatsApp::masked('+351912345678'));
+    }
+}

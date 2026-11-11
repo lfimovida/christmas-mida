@@ -795,6 +795,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'real_estate_social_posts' => self::IMOBILIARIO,
         'real_estate_listing_contract_requests' => self::IMOBILIARIO,
         'real_estate_process_notes' => self::IMOBILIARIO,
+        'team_whatsapp_messages' => 'WhatsApp das equipas de Seguros e Imobiliário (LF-100389): conversa de uma apólice ou de um processo de imobiliário, apagada com eles (TeamWhatsApp::forgetSubject); fase 1 só simulação, nada enviado; a retirada de consentimento é do processo de crédito — retenção dos seguros e do imobiliário = LF-100135',
         'real_estate_process_stage_histories' => self::IMOBILIARIO,
         'real_estate_processes' => self::IMOBILIARIO,
         'real_estate_property_docs_requests' => self::IMOBILIARIO,

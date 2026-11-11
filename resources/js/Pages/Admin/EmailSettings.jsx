@@ -21,6 +21,7 @@ import { reachesFormEmail, keepClientRecipient, keepClientRecipients } from "@/l
 import { Button } from "@/Components/ui/button";
 import { fieldClass } from "@/lib/fieldStyles";
 import { cn } from "@/lib/utils";
+import TeamWhatsAppNumbers from "@/Components/TeamWhatsApp/TeamWhatsAppNumbers";
 
 // Notifications whose look changes by day: the "Testar Email (customizado)"
 // modal shows a variant picker so the client can preview each version with
@@ -38,7 +39,7 @@ const TEST_VARIANTS = {
     ],
 };
 
-export default function EmailSettings({ auth, notificationTypes, roles, userRelatedFields, categories, whatsapp }) {
+export default function EmailSettings({ auth, notificationTypes, roles, userRelatedFields, categories, whatsapp, whatsappTeams = null }) {
     const { flash } = usePage().props;
     const [expanded, setExpanded] = useState(() =>
         initialExpandedFor(
@@ -524,6 +525,9 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                 específicos ou utilizadores relacionados (ex: criador da proposta).
                             </p>
                         </div>
+
+                        {/* LF-100389 — números de WhatsApp das equipas (flag). */}
+                        <TeamWhatsAppNumbers teams={whatsappTeams} />
 
                         {/* Search and Filter */}
                         <div className="bg-white rounded-lg shadow-sm p-4 mb-6">
