@@ -89,6 +89,8 @@ class OrganogramaLinkUnsupervisedTest extends TestCase
     {
         $ceo = $this->user('CEO');
         $consultant = $this->user('Consultant', $ceo);
+        // LF-100694 — o Consultor só lê o organograma com equipa.
+        $this->user('Trainee', $consultant);
         $orphan = $this->user('Consultant');
 
         $this->actingAs($consultant)->get(route('organograma.index'))

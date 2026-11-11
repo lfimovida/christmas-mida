@@ -1,7 +1,7 @@
 import { Link } from "@inertiajs/react";
 import { costLabel, costRows, reconciliationRows, limitRows, reconciliationLabel, reconciliationTotals, creditRows, monthStatus, monthStatusLabel, formatMoney, humanLabel, formatQuantity, monthLabel, financeDate } from "@/lib/midaMeetingFinance";
 
-export default function MeetingCosts({ finance, title = "Estimativa de custos", compact = false, financeLink = false, dashboard = false }) {
+export default function MeetingCosts({ finance, title = "Estimativa de custos", compact = false, financeLink = false, dashboard = false, embedded = false }) {
     if (!finance) return null;
     const status = monthStatus(finance);
     const totals = Object.entries(finance.totals || {});
@@ -28,7 +28,7 @@ export default function MeetingCosts({ finance, title = "Estimativa de custos", 
         { title: "Reconciliação", value: data ? reconciliationLabel(data.status) : "Sem dados", note: data ? (data.persisted ? "Cálculo guardado" : "Pré-visualização não guardada. O estado acima descreve os dados disponíveis.") : "" },
     ];
     return (
-        <section className="bg-white rounded-lg shadow-sm p-5 mb-6" aria-label={title}>
+        <section className={embedded ? "mb-6" : "bg-white rounded-lg shadow-sm p-5 mb-6"} aria-label={title}>
             <h2 className="text-lg font-bold text-primary">{title}</h2><p className="text-sm text-gray-500 mt-1 mb-5">{finance.from ? `${monthLabel(finance.from)} (UTC) · ` : ""}{costLabel(finance.cost_status)}</p>
             <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4" aria-label="Indicadores financeiros">{cards.filter((_, index) => dashboard || index === 0).map((card) => <div key={card.title} className="rounded-lg border p-4"><h3 className="text-sm text-gray-600">{card.title}</h3><p className="text-xl font-semibold text-primary mt-2">{card.value}</p>{card.note && <p className="text-xs text-gray-500 mt-2">{card.note}</p>}</div>)}</div>
             {status !== "complete" && <p className="text-sm text-amber-800 rounded bg-amber-50 p-3 mt-5">{warning}</p>}

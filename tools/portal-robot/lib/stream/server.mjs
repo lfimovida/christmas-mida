@@ -4,7 +4,7 @@
 //
 //   POST   /sessions          signed  {sid, portal, docs, allow_issue, year?}
 //   DELETE /sessions/<sid>    signed  ends and destroys a session
-//   GET    /healthz                   {ok, sessions}
+//   GET    /healthz                   {ok, sessions, version?, launcher?: 'up'|'down'} (launcher: remote launcher only)
 //   WS     /ws                        first message {type:'hello', ticket}
 //
 // Callbacks: POST <callbackBase>/internal/portal-robot/sessions/<sid>/<kind>
@@ -66,6 +66,7 @@ export async function startStreamServer(o) {
     const doFetch = o.fetch || fetch;
     const sessions = new Map();
     const usedNonces = new Map(); // nonce → exp
+    let launcherHealth = { up: false, at: -Infinity, pending: null };
     const allowedOrigins = new Set((o.allowedOrigins || []).map((s) => new URL(s).origin));
 
     async function callback(sid, kind, payload) {
@@ -140,7 +141,26 @@ export async function startStreamServer(o) {
         try {
             // LF-100690: inside the try, so a malformed request target is a 400, not a crash
             const url = new URL(req.url, 'http://localhost');
-            if (req.method === 'GET' && url.pathname === '/healthz') return json(res, 200, { ok: true, sessions: sessions.size });
+            if (req.method === 'GET' && url.pathname === '/healthz') {
+                // LF-100699: with the remote launcher, a robot is only usable when the launcher answers too.
+                // Cached: this route is public, and must not turn into one launcher call per request.
+                const body = { ok: true, sessions: sessions.size };
+                // LF-100614: the image tag this robot runs, so a deploy can tell the new one from the old
+                if (o.version) body.version = String(o.version);
+                if (typeof o.launcher?.healthy === 'function') {
+                    // concurrent requests share the check in flight (validation of #975)
+                    if (!launcherHealth.pending && Date.now() - launcherHealth.at >= (o.launcherHealthTtlMs ?? 10_000)) {
+                        launcherHealth.pending = Promise.resolve(o.launcher.healthy())
+                            .catch(() => false)
+                            .then((up) => {
+                                launcherHealth = { up, at: Date.now(), pending: null };
+                                return up;
+                            });
+                    }
+                    body.launcher = (await (launcherHealth.pending ?? launcherHealth.up)) ? 'up' : 'down';
+                }
+                return json(res, 200, body);
+            }
             const signed = (body) => verifyRequest(o.secret, req.headers[SIGNATURE_HEADER], req.method, url.pathname, body);
             if (req.method === 'POST' && url.pathname === '/sessions') {
                 const body = await readBody(req);

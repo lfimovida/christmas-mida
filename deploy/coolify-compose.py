@@ -24,7 +24,7 @@ import sys
 import yaml
 
 TAG = "${IMAGE_TAG}"
-ROBOT_SERVICES = ("portal-stream", "portal-egress", "portal-session-image")
+ROBOT_SERVICES = ("portal-stream", "portal-launcher", "portal-egress", "portal-session-image")
 SESSION_NETWORK = "sessions"
 
 
@@ -35,7 +35,19 @@ def app_services(compose, image):
     return compose
 
 
-def portal_robot_services(robot, robot_image, session_image, host, stack_network):
+def reaches_docker(service):
+    """True when a service mounts a Docker socket in any volume form, or is
+    pointed at a Docker daemon (DOCKER_HOST)."""
+    for volume in service.get("volumes") or []:
+        text = " ".join(str(v) for v in volume.values()) if isinstance(volume, dict) else str(volume)
+        if "docker.sock" in text:
+            return True
+    env = service.get("environment") or {}
+    names = env.keys() if isinstance(env, dict) else [str(e).split("=", 1)[0] for e in env]
+    return "DOCKER_HOST" in names
+
+
+def portal_robot_services(robot, robot_image, session_image, host, stack_network, app_network=None):
     """The robot's compose, adapted to run inside the app's Coolify stack.
 
     - images come from the registry at the app's tag (no `build:`, no
@@ -64,11 +76,21 @@ def portal_robot_services(robot, robot_image, session_image, host, stack_network
     missing = [name for name in ROBOT_SERVICES if name not in services]
     if missing:
         raise SystemExit("portal robot compose is missing: " + ", ".join(missing))
+    # LF-100691: a service this function does not know how to adapt must not be
+    # dropped in silence (it would run in a standalone install, never on DEV)
+    unknown = [name for name in services if name not in ROBOT_SERVICES]
+    if unknown:
+        raise SystemExit("portal robot compose has services this generator does not adapt: " + ", ".join(unknown))
     sessions = (robot.get("networks") or {}).get(SESSION_NETWORK)
     if not sessions or sessions.get("internal") is not True:
         raise SystemExit(f"portal robot compose needs an internal `{SESSION_NETWORK}` network")
     robot_ref = robot_image + ":" + TAG
     session_ref = session_image + ":" + TAG
+    # LF-100614: the cap is per environment (prod runs 1 on a small shared box);
+    # the robot compose's value stays the default, the stream and the launcher
+    # read the same variable so they never disagree
+    cap_default = str((services["portal-stream"].get("environment") or {}).get("PORTAL_STREAM_MAX_SESSIONS", "3"))
+    cap = "${PORTAL_STREAM_MAX_SESSIONS:-" + cap_default + "}"
 
     stream = services["portal-stream"]
     stream.pop("build", None)
@@ -77,9 +99,15 @@ def portal_robot_services(robot, robot_image, session_image, host, stack_network
         "PORTAL_STREAM_SECRET": "${PORTAL_ROBOT_STREAM_SECRET}",
         "PORTAL_STREAM_CALLBACK_URL": "${APP_URL}",
         "PORTAL_STREAM_ALLOWED_ORIGIN": "${APP_URL}",
-        "PORTAL_STREAM_IMAGE": session_ref,
+        "PORTAL_STREAM_MAX_SESSIONS": cap,
+        # LF-100614: /healthz reports it, so a deploy can tell the new robot from the old one
+        "PORTAL_ROBOT_VERSION": "${IMAGE_TAG}",
     })
-    stream["networks"] = ["default"]
+    if reaches_docker(stream):
+        raise SystemExit("portal-stream is public: it must not reach the Docker socket (LF-100699)")
+    # LF-100614 (prod): the robot is its own stack; portal-stream alone is meant to
+    # reach the app (Laravel -> http://portal-stream:8790), on the app's network
+    stream["networks"] = ["default"] + ([app_network] if app_network else [])
     router = "lf-portal-stream-" + stack_network
     rule = "Host(`" + host + "`) && (Path(`/ws`) || Path(`/healthz`))"
     stream["labels"] = {
@@ -97,6 +125,21 @@ def portal_robot_services(robot, robot_image, session_image, host, stack_network
         f"traefik.http.services.{router}.loadbalancer.server.port": "8790",
     }
 
+    # LF-100699: the only container with the Docker socket. No public route, and
+    # only on the stack network: never on `default` (the session network, where
+    # the session browsers run). Listed explicitly so the compose is right even
+    # outside Coolify; Coolify adds the same stack network to it anyway.
+    launcher = services["portal-launcher"]
+    launcher["image"] = robot_ref
+    launcher.pop("pull_policy", None)
+    launcher.pop("labels", None)
+    launcher["environment"].update({
+        "PORTAL_STREAM_SECRET": "${PORTAL_ROBOT_STREAM_SECRET}",
+        "PORTAL_STREAM_IMAGE": session_ref,
+        "PORTAL_STREAM_MAX_SESSIONS": cap,
+    })
+    launcher["networks"] = [stack_network]
+
     egress = services["portal-egress"]
     egress["image"] = robot_ref
     egress.pop("pull_policy", None)
@@ -112,22 +155,36 @@ def portal_robot_services(robot, robot_image, session_image, host, stack_network
 
     # The robot's own `default` (stream <-> egress) and `lfapp` are both
     # replaced by Coolify's stack network; only the session network is kept.
-    return {name: services[name] for name in ROBOT_SERVICES}, {"default": sessions}
+    networks = {"default": sessions, stack_network: {"name": stack_network, "external": True}}
+    if app_network:
+        networks[app_network] = {"name": app_network, "external": True}
+    return ({name: services[name] for name in ROBOT_SERVICES}, networks)
 
 
 def main(argv):
     p = argparse.ArgumentParser()
-    p.add_argument("image")
+    p.add_argument("image", nargs="?")
     p.add_argument("source", nargs="?", default="docker-compose.yml")
     p.add_argument("--portal-robot")
     p.add_argument("--robot-image")
     p.add_argument("--session-image")
     p.add_argument("--robot-host")
     p.add_argument("--stack-network")
+    # LF-100614 (prod): the robot as its own Coolify Service, next to the app's
+    # stack; portal-stream joins the app's network to be reached by Laravel
+    p.add_argument("--robot-only", action="store_true")
+    p.add_argument("--app-network")
     a = p.parse_args(argv)
 
-    with open(a.source, encoding="utf-8") as f:
-        compose = app_services(yaml.safe_load(f), a.image)
+    if a.robot_only:
+        if not a.portal_robot:
+            raise SystemExit("--robot-only needs --portal-robot")
+        compose = {"services": {}}
+    else:
+        if not a.image:
+            raise SystemExit("the app image is required (or --robot-only)")
+        with open(a.source, encoding="utf-8") as f:
+            compose = app_services(yaml.safe_load(f), a.image)
 
     if a.portal_robot:
         needed = {"--robot-image": a.robot_image, "--session-image": a.session_image,
@@ -138,7 +195,7 @@ def main(argv):
         with open(a.portal_robot, encoding="utf-8") as f:
             robot = yaml.safe_load(f)
         services, networks = portal_robot_services(
-            robot, a.robot_image, a.session_image, a.robot_host, a.stack_network)
+            robot, a.robot_image, a.session_image, a.robot_host, a.stack_network, a.app_network)
         clash = sorted(set(services) & set(compose["services"]))
         if clash:
             raise SystemExit("service names used twice: " + ", ".join(clash))

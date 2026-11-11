@@ -11,7 +11,7 @@
 // antes continuam válidos.
 export const CHIPS = Object.freeze([
     { key: "note", label: "Notas", sources: ["note"] },
-    { key: "whatsapp", label: "WhatsApp", sources: ["whatsapp"] },
+    { key: "whatsapp", label: "WhatsApp", sources: ["whatsapp", "whatsapp_consent"] },
     { key: "email", label: "Emails", sources: ["email", "client_email", "client_reply"] },
     // LF-1628: + a entrada e a saída do robô dos portais (internas, sem email)
     { key: "platform", label: "Automáticos", sources: ["platform", "portal_robot"] },
