@@ -166,6 +166,30 @@ test('contratos: escolher um estado volta à página 1 (não só à última que 
     tree.unmount();
 });
 
+test('contratos: escolher um cargo volta à página 1', () => {
+    replaced = []; setUrl('/painel/consulta-contratos?pagina=3');
+    const props = { ...contractProps(C(60)), roles: [{ value: 'de', label: 'DE' }] };
+    const tree = mount(Contracts, props);
+    assert.match(textOf(tree), /Página 3 de 3/, 'premissa');
+    const select = all(tree, (n) => n.type === 'select' && n.props.id === 'contracts-role')[0];
+    act(() => select.props.onChange({ target: { value: 'de' } }));
+    act(() => setHostProps({ ...props, consultants: C(40), filters: { cargo: 'de' } }));
+    assert.match(textOf(tree), /Página 1 de 2/);
+    tree.unmount();
+});
+
+test('contratos: procurar pelo nome volta à página 1 (depois da pausa de 350 ms)', async () => {
+    replaced = []; setUrl('/painel/consulta-contratos?pagina=3');
+    const tree = mount(Contracts, contractProps(C(60)));
+    assert.match(textOf(tree), /Página 3 de 3/, 'premissa');
+    const input = all(tree, (n) => n.type === 'input' && n.props.placeholder === 'Procurar pelo nome…')[0];
+    act(() => input.props.onChange({ target: { value: 'cons' } }));
+    await act(() => new Promise((r) => setTimeout(r, 450)));
+    act(() => setHostProps(contractProps(C(40))));
+    assert.match(textOf(tree), /Página 1 de 2/);
+    tree.unmount();
+});
+
 test('contratos: 25 ou menos → sem navegação; nenhuma → a mensagem de vazio', () => {
     replaced = []; setUrl('/painel/consulta-contratos');
     let tree = mount(Contracts, contractProps(C(25)));
