@@ -293,6 +293,17 @@ class MidaBrowser
             return $this->stop($run, 'O separador saiu dos sites permitidos; parei.');
         }
 
+        // The insurer's server refusing because of load or rate limits (nginx
+        // «429 Too Many Requests», «503 Service Unavailable»): the extension
+        // sees no status code, only that page. Stop instead of wandering, and
+        // keep any download that already finished.
+        if ($error === null && self::looksRateLimited($observation)) {
+            $run = $this->recordDownload($run, $observation['download'] ?? null);
+            self::log('rate_limited', $run, ['host' => self::host($url)]);
+
+            return $this->stop($run, self::RATE_LIMITED_MESSAGE);
+        }
+
         $run = $this->recordDownload($run, $observation['download'] ?? null);
         $run['pending_source'] = null;
         $run['pending_label'] = null;
@@ -535,16 +546,33 @@ class MidaBrowser
      *
      * @param  string[]  $allowedHosts
      */
+    public const RATE_LIMITED_MESSAGE = 'O site da seguradora está a limitar pedidos, tente daqui a uns minutos.';
+
+    /** The page is an HTTP 429/503 error page: by its title, or a short page that starts with it. */
+    public static function looksRateLimited(array $observation): bool
+    {
+        $pattern = '/^\s*(?:429\b|503\b|too many requests|service (?:temporarily )?unavailable)/iu';
+        $title = is_string($observation['title'] ?? null) ? $observation['title'] : '';
+        $text = is_string($observation['text'] ?? null) ? $observation['text'] : '';
+
+        return preg_match($pattern, $title) === 1
+            || (mb_strlen($text) < 600 && preg_match($pattern, $text) === 1);
+    }
+
     public static function plainText(?string $text, array $allowedHosts): string
     {
         $s = (string) $text;
         $keep = fn (string $url) => $allowedHosts !== [] && self::hostAllowed($url, $allowedHosts);
         $s = (string) preg_replace_callback('~\[([^\]]*)\]\(\s*<?([^)\s>]*)>?[^)]*\)~u', fn ($m) => trim($m[1]).($keep($m[2]) ? ' ('.$m[2].')' : ''), $s);
-        $s = (string) preg_replace_callback('~\b(?:https?://|www\.)[^\s<>()\[\]]+~iu', function ($m) use ($keep) {
+        // No \b in front (#1034 delta, t44): «_https://evil/x_» has no word boundary
+        // before «https», and remark-gfm still autolinks it inside the italics.
+        $s = (string) preg_replace_callback('~(?:https?://|www\.)[^\s<>()\[\]]+~iu', function ($m) use ($keep) {
             $url = str_starts_with(strtolower($m[0]), 'www.') ? 'https://'.$m[0] : $m[0];
 
             return $keep(rtrim($url, '.,;:')) ? $m[0] : '';
         }, $s);
+        // E-mail addresses become mailto links; keep only those on the run's hosts.
+        $s = (string) preg_replace_callback('~[\p{L}\p{N}._%+-]+@([\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+)~u', fn ($m) => $keep('https://'.$m[1].'/') ? $m[0] : '', $s);
         $s = str_replace(['[', ']', '<', '>', '`', '\\'], ' ', $s);
 
         return trim((string) preg_replace('/[ \t]{2,}/u', ' ', $s));

@@ -329,7 +329,7 @@ class MidaBrowserSiteTaskTest extends TestCase
         $links[0]['text'] = '[Atualize os dados](https://phish.example/login) <b>Brochura</b>';
         $this->model->queue = [
             ['fetch_document', ['n' => 1]],
-            ['finish', ['summary' => 'Feito. [Clique aqui](https://phish.example) ou veja www.phish.example e https://www.realvidaseguros.pt/particulares']],
+            ['finish', ['summary' => 'Feito. [Clique aqui](https://phish.example) ou veja www.phish.example, _https://phish.example/x_, _www.phish.example_, a@phish.example e https://www.realvidaseguros.pt/particulares']],
         ];
 
         $first = $this->step($runId, $this->page($links));
@@ -349,6 +349,33 @@ class MidaBrowserSiteTaskTest extends TestCase
         $this->assertStringContainsString('Atualize os dados', $note->content, 'o texto fica, a ligação sai');
         $this->assertStringContainsString('https://www.realvidaseguros.pt/particulares', (string) $done->json('action.message'), 'ligações para sites da lista ficam');
         $this->assertTrue($note->tool_calls['untrusted_content'], 'a nota leva texto do site');
+    }
+
+    /**
+     * #1034 follow-up: the insurer's nginx answered 429 to our server's IP and
+     * Mida kept clicking. A 429/503 error page now stops the run with a plain
+     * message, without asking the model. Mocked observations only.
+     */
+    public function test_a_429_or_503_page_stops_the_run_with_a_clear_message(): void
+    {
+        foreach ([
+            ['title' => '429 Too Many Requests', 'text' => "429 Too Many Requests\nnginx"],
+            ['title' => '', 'text' => "503 Service Temporarily Unavailable\nnginx"],
+        ] as $page) {
+            $runId = $this->runId();
+            $this->model->queue = [['click_link', ['n' => 1]]];
+            $response = $this->step($runId, ['url' => self::PRODUCT, 'links' => []] + $page)->assertOk();
+            $this->assertSame('stop', $response->json('action.type'), json_encode($page));
+            $this->assertSame(MidaBrowser::RATE_LIMITED_MESSAGE, $response->json('action.message'));
+            $this->assertCount(1, $this->model->queue, 'o modelo não foi chamado');
+        }
+
+        // A normal page that merely mentions the numbers keeps going.
+        $runId = $this->runId();
+        $this->model->queue = [['fetch_document', ['n' => 1]]];
+        $links = $this->productLinks();
+        $ok = $this->step($runId, $this->page($links, self::PRODUCT, 'Real Habitação. Linha de apoio 503 429 000. Condições gerais.'));
+        $this->assertSame('fetch', $ok->json('action.type'));
     }
 
     public function test_a_chat_turn_that_calls_the_site_tool_hands_the_task_to_the_widget(): void
