@@ -100,6 +100,21 @@ class SchedulerGraceful(unittest.TestCase):
         self.assertLess(took, 10, out)  # well under the 50 s grace (the box may be busy)
         self.assertIn("all tasks finished", out)
 
+    def test_the_grace_counts_the_interrupt_and_is_capped_at_50(self):
+        # A slow interrupt eats into the grace instead of adding to it (review t44): the whole
+        # stop must end before Docker's 60 s stop_grace_period.
+        with open(os.path.join(self.tmp.name, "bin", "php"), "w") as f:
+            f.write("#!/bin/sh\nsleep 2\n")
+        proc = self.start("sleep 300 & exec sleep 300", grace=3)
+        code, took, out = self.stop(proc, timeout=20)
+        self.assertEqual(code, 0, out)
+        self.assertLess(took, 5.5, out)  # 3 s grace in total, not 2 s interrupt + 3 s
+        self.assertIn("still running after 3s", out)
+
+        proc = self.start("exec sleep 300", grace=999)
+        _, _, out = self.stop(proc, timeout=20)
+        self.assertIn("(max 50s)", out)
+
     def test_exits_at_once_when_nothing_is_running(self):
         proc = self.start("exec sleep 300")
         code, took, out = self.stop(proc, timeout=20)

@@ -21,7 +21,8 @@
 #   3. waits until every other process of this session has finished — the
 #      orphaned `schedule:run` and the background tasks stay in the session
 #      even though tini (PID 1) adopts them — for at most
-#      SCHEDULER_STOP_GRACE_SECONDS (default 50), then exits.
+#      SCHEDULER_STOP_GRACE_SECONDS (default and cap 50, counted from the
+#      signal), then exits.
 # The compose `stop_grace_period` (60 s) must stay above that grace: Docker
 # sends SIGKILL to everything when it runs out.
 #
@@ -34,6 +35,9 @@ set -uo pipefail
 
 GRACE="${SCHEDULER_STOP_GRACE_SECONDS:-50}"
 case "$GRACE" in ''|*[!0-9]*) GRACE=50 ;; esac
+# Never above 50: the whole stop (interrupt included) must end before Docker's
+# stop_grace_period (60 s) runs out, or the SIGKILL eats the final log lines.
+[ "$GRACE" -gt 50 ] && GRACE=50
 
 log() { echo "[scheduler-graceful] $*"; }
 
@@ -94,6 +98,8 @@ stopping=false
 on_stop() {
     $stopping && return
     stopping=true
+    # The deadline counts from the signal, interrupt included (review t44).
+    local deadline=$((SECONDS + GRACE))
     log "stop signal: interrupting the schedule and waiting for running tasks (max ${GRACE}s)"
 
     timeout 10 php artisan schedule:interrupt --no-interaction >/dev/null 2>&1 \
@@ -102,7 +108,6 @@ on_stop() {
     kill -TERM "$child" 2>/dev/null
     wait "$child" 2>/dev/null
 
-    local deadline=$((SECONDS + GRACE))
     while :; do
         others
         if [ -z "$LEFT" ]; then
