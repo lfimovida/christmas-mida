@@ -7,6 +7,8 @@ use App\Models\Proposal;
 use App\Models\ProposalRgpdConsent;
 use App\Models\ProposalStatus;
 use App\Models\User;
+use App\Services\RgpdConsentWithdrawalService;
+use Illuminate\Http\Request;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Inertia\Testing\AssertableInertia as Assert;
 use Spatie\Permission\Models\Role;
@@ -37,7 +39,12 @@ class RgpdWithdrawnPageStateTest extends TestCase
     {
         $consent = $this->makeConsent(signed: true);
 
-        $this->post(route('public.rgpd.reject', $consent->token), ['nif' => '245678913'])->assertRedirect();
+        // Pelo serviço, não pelo formulário: a forma de confirmar (NIF, código)
+        // muda com o LF-100642 e não é o que este teste protege.
+        $this->assertSame(
+            RgpdConsentWithdrawalService::RESULT_OK,
+            RgpdConsentWithdrawalService::withdraw($consent, '245678913', Request::create('/', 'POST')),
+        );
         $this->assertNotNull($consent->fresh()->rejected_at);
 
         $this->get(route('public.rgpd.show', $consent->token))->assertInertia(fn (Assert $page) => $page
