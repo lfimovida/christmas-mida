@@ -305,6 +305,9 @@ return [
         'manual' => [
             'top_k' => (int) env('MIDA_MANUAL_TOP_K', 4),
             'min_score' => (float) env('MIDA_MANUAL_MIN_SCORE', 0.25),
+            // LF-100457: split articles on their markdown headings (MidaManualMarkdownSplitter)
+            // instead of the PDF chunker's blind windows. Re-index after changing it.
+            'markdown_sections' => (bool) EnvDefault::get('MIDA_MANUAL_MARKDOWN_SECTIONS', false),
         ],
 
         // Diário da República: official daily RSS/PDF feeds, filtered through
