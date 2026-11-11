@@ -22,8 +22,10 @@ class Fake:
     """One HTTP server playing both the Coolify API (/api/v1/...) and the robot's /healthz."""
 
     def __init__(self, health, envs=("PORTAL_ROBOT_STREAM_SECRET", "APP_URL", "IMAGE_TAG", "PORTAL_STREAM_MAX_SESSIONS"),
-                 unauthenticated=False, empty=()):
+                 unauthenticated=False, empty=(), hidden=False):
         self.health, self.calls, self.envs, self.unauth, self.empty = list(health), [], list(envs), unauthenticated, set(empty)
+        # hidden: the token has no read:sensitive ability, Coolify leaves `value` out (run 12604)
+        self.hidden = hidden
         fake = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -41,6 +43,8 @@ class Fake:
                     fake.calls.append(("GET", self.path, self.headers.get("Authorization"), ""))
                     if fake.unauth:
                         return self._reply(200, '{"message":"Unauthenticated."}')
+                    if fake.hidden:
+                        return self._reply(200, json.dumps([{"key": k, "is_shown_once": False} for k in fake.envs]))
                     return self._reply(200, json.dumps([{"key": k, "value": "" if k in fake.empty else "secret-value"} for k in fake.envs]))
                 self._reply(404, "{}")
 
@@ -229,3 +233,45 @@ class Preflight(unittest.TestCase):
         # 30 tries x 10 s by default (the first deploy pulls the session image from the registry)
         script = open(SCRIPT, encoding="utf-8").read()
         self.assertIn('"${PROBE_TRIES:-30}"', script)
+
+
+class TokenWithoutReadSensitive(unittest.TestCase):
+    """Run 12604 (10/11): the prod pipeline token (abilities deploy/read/write) gets the env
+    listing without `value`; the set secret read as empty and the robot was never deployed."""
+
+    def test_hidden_values_deploy_with_a_warning(self):
+        f = Fake([UP], hidden=True)
+        out = run("deploy", f)
+        f.close()
+        self.assertEqual(out.returncode, 0, out.stdout)
+        self.assertIn("##[warning]portal robot: the Coolify token cannot read variable values", out.stdout)
+        self.assertEqual([c[0] for c in f.calls], ["GET", "PATCH", "PATCH", "POST"])
+        # the probe cannot see an empty session cap: the compose sent must fall back to prod's 1
+        body = json.loads(next(c[3] for c in f.calls if c[0] == "PATCH" and "docker_compose_raw" in c[3]))
+        compose = base64.b64decode(body["docker_compose_raw"]).decode()
+        self.assertIn("${PORTAL_STREAM_MAX_SESSIONS:-1}", compose)
+        self.assertNotIn("${PORTAL_STREAM_MAX_SESSIONS:-3}", compose)
+
+    def test_hidden_values_still_need_every_variable_to_exist(self):
+        for envs in (("APP_URL", "IMAGE_TAG", "PORTAL_STREAM_MAX_SESSIONS"),
+                     ("PORTAL_ROBOT_STREAM_SECRET", "APP_URL", "PORTAL_STREAM_MAX_SESSIONS")):
+            f = Fake([UP], envs=envs, hidden=True)
+            out = run("deploy", f)
+            f.close()
+            self.assertEqual(out.returncode, 1, envs)
+            self.assertEqual([c[0] for c in f.calls], ["GET"], "nothing patched or restarted")
+
+    def test_hidden_values_and_a_launcher_that_does_not_start_fail_the_step(self):
+        # an empty/short PORTAL_STREAM_SECRET stops the launcher: the probe is the guard
+        f = Fake(['{"ok":true,"sessions":0,"launcher":"down","version":"prod-abc"}'], hidden=True)
+        out = run("deploy", f)
+        f.close()
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("##[error]the app is deployed but the portal robot is not healthy", out.stdout)
+
+    def test_a_listing_with_values_is_still_checked_strictly(self):
+        f = Fake([UP], empty=("PORTAL_ROBOT_STREAM_SECRET",))
+        out = run("deploy", f)
+        f.close()
+        self.assertEqual(out.returncode, 1)
+        self.assertNotIn("cannot read variable values", out.stdout)
