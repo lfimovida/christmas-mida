@@ -1,0 +1,265 @@
+<?php
+
+namespace Tests\Feature\Mida;
+
+use App\Models\BusinessSector;
+use App\Models\InsuranceType;
+use App\Models\MidaConversation;
+use App\Models\Policy;
+use App\Models\PolicyStatus;
+use App\Models\User;
+use App\Services\Mida\Browser\MidaBrowser;
+use App\Services\Mida\Contracts\MidaProvider;
+use App\Services\Mida\MidaToolRegistry;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Log;
+use Spatie\Permission\Models\Role;
+use Tests\TestCase;
+
+/**
+ * LF-1676 fase 1 (demo 12/11) — a Mida conduz o separador da Real Vida no
+ * Chrome da pessoa. Atrás de MIDA_BROWSER_ENABLED; só ligações (incl.
+ * __doPostBack, André 11/11 R1 a), downloads para o computador da pessoa
+ * (R3/R4 a: nada anexado, nenhum ficheiro no servidor), logs sem texto.
+ */
+class MidaBrowserTaskTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private User $ceo;
+
+    private Policy $policy;
+
+    private MidaConversation $conversation;
+
+    private \stdClass $model;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        config([
+            'services.mida.enabled' => true,
+            'services.mida.browser_enabled' => true,
+            'services.mida.browser_hosts' => 'online.realvidaseguros.pt',
+            'services.mida.browser_start_url' => 'https://online.realvidaseguros.pt/AreaReservada/',
+            'services.mida.browser_allow_postback' => true,
+            'services.mida.browser_roles' => 'CEO,AdministrativeCoordinator',
+            'services.mida.browser_max_steps' => 25,
+        ]);
+        foreach (['CEO', 'Consultant', 'AdministrativeCoordinator'] as $role) {
+            Role::findOrCreate($role, 'web');
+        }
+        $this->ceo = User::factory()->create(['can_access_insurance' => true]);
+        $this->ceo->assignRole('CEO');
+
+        $sector = BusinessSector::create(['name' => 'Seguros', 'slug' => 'seguros']);
+        $type = InsuranceType::forceCreate(['business_sector_id' => $sector->id, 'name' => 'Vida', 'slug' => 'vida', 'rv_code' => 'VH']);
+        $status = PolicyStatus::forceCreate(['name' => 'Ativa']);
+        $this->policy = Policy::create([
+            'number' => '07/428001', 'start_date' => '2026-03-01', 'base_api' => 100, 'complementary_api' => 0,
+            'taxpayer_number' => '123456789', 'insurance_type_id' => $type->id, 'policy_status_id' => $status->id, 'user_id' => $this->ceo->id,
+        ]);
+        $this->conversation = MidaConversation::create(['user_id' => $this->ceo->id, 'title' => 'Teste']);
+
+        // O modelo dos passos: devolve a próxima ação da fila e guarda o que recebeu.
+        $this->model = new \stdClass;
+        $this->model->queue = [];
+        $this->model->seen = [];
+        $this->app->instance(MidaProvider::class, new class($this->model) implements MidaProvider
+        {
+            public function __construct(private \stdClass $model) {}
+
+            public function chat(array $messages, array $tools = []): array
+            {
+                $this->model->seen[] = $messages;
+                [$name, $args] = array_shift($this->model->queue) ?? ['finish', ['summary' => 'Terminei.']];
+
+                return ['content' => '', 'tool_calls' => [['id' => 'c1', 'name' => $name, 'arguments' => json_encode($args)]],
+                    'finish_reason' => 'tool_calls', 'prompt_tokens' => 0, 'completion_tokens' => 0, 'total_tokens' => 0];
+            }
+
+            public function name(): string
+            {
+                return 'fake';
+            }
+        });
+    }
+
+    private function startRun(?User $user = null): array
+    {
+        $registry = app(MidaToolRegistry::class);
+        $registry->forConversation($this->conversation->id);
+
+        return $registry->execute(MidaBrowser::TOOL, ['policy_id' => $this->policy->id], $user ?? $this->ceo);
+    }
+
+    private function page(array $links, string $url = 'https://online.realvidaseguros.pt/AreaReservada/Apolices.aspx', string $text = 'Lista de apólices SINTETICO-PAGINA'): array
+    {
+        return ['url' => $url, 'title' => 'Apólices', 'text' => $text, 'links' => $links];
+    }
+
+    private function step(string $runId, array $observation, ?User $as = null)
+    {
+        return $this->actingAs($as ?? $this->ceo)->postJson("/web-api/mida/browser-runs/{$runId}/step", ['observation' => $observation]);
+    }
+
+    private function toolNames(User $user): array
+    {
+        return array_map(fn ($d) => $d['function']['name'], app(MidaToolRegistry::class)->definitionsForUser($user));
+    }
+
+    public function test_flag_off_hides_the_tool_and_the_routes(): void
+    {
+        $result = $this->startRun();
+        $runId = $result['navigation']['run_id'];
+        config(['services.mida.browser_enabled' => false]);
+
+        $this->assertNotContains(MidaBrowser::TOOL, $this->toolNames($this->ceo));
+        $this->step($runId, $this->page([]))->assertNotFound();
+        $this->actingAs($this->ceo)->postJson("/web-api/mida/browser-runs/{$runId}/stop")->assertNotFound();
+        $this->assertFalse(app(MidaToolRegistry::class)->execute(MidaBrowser::TOOL, ['policy_id' => $this->policy->id], $this->ceo)['ok']);
+    }
+
+    public function test_only_listed_roles_with_insurance_access_get_the_tool(): void
+    {
+        $this->assertContains(MidaBrowser::TOOL, $this->toolNames($this->ceo));
+
+        $consultant = User::factory()->create(['can_access_insurance' => true]);
+        $consultant->assignRole('Consultant');
+        $this->assertNotContains(MidaBrowser::TOOL, $this->toolNames($consultant));
+
+        $creditOnly = User::factory()->create(['can_access_insurance' => false]);
+        $creditOnly->assignRole('CEO');
+        $this->assertNotContains(MidaBrowser::TOOL, $this->toolNames($creditOnly));
+    }
+
+    public function test_the_tool_returns_a_client_action_for_a_visible_policy_only(): void
+    {
+        $result = $this->startRun();
+        $this->assertTrue($result['ok']);
+        $nav = $result['navigation'];
+        $this->assertSame('browser_task', $nav['kind']);
+        $this->assertMatchesRegularExpression('/^[a-f0-9]{32}$/', $nav['run_id']);
+        $this->assertSame(['online.realvidaseguros.pt'], $nav['hosts']);
+        $this->assertTrue($nav['allow_postback']);
+        $this->assertStringContainsString('07/428001', $nav['label']);
+
+        $registry = app(MidaToolRegistry::class);
+        $registry->forConversation($this->conversation->id);
+        $this->assertFalse($registry->execute(MidaBrowser::TOOL, ['policy_id' => 999999], $this->ceo)['ok']);
+    }
+
+    public function test_a_run_belongs_to_its_owner(): void
+    {
+        $runId = $this->startRun()['navigation']['run_id'];
+        $other = User::factory()->create(['can_access_insurance' => true]);
+        $other->assignRole('CEO');
+
+        $this->step($runId, $this->page([]), $other)->assertNotFound();
+        $this->step(str_repeat('a', 32), $this->page([]))->assertNotFound();
+    }
+
+    public function test_the_model_picks_a_listed_link_and_the_page_is_marked_untrusted(): void
+    {
+        $runId = $this->startRun()['navigation']['run_id'];
+        $this->model->queue = [['click_link', ['n' => 2]]];
+
+        $response = $this->step($runId, $this->page([
+            ['n' => 1, 'text' => 'Simulações', 'href' => 'https://online.realvidaseguros.pt/AreaReservada/Sim.aspx', 'kind' => 'href'],
+            ['n' => 2, 'text' => 'Apólice 07/428001', 'href' => null, 'kind' => 'postback'],
+        ]))->assertOk();
+
+        $this->assertSame('click', $response->json('action.type'));
+        $this->assertSame(2, $response->json('action.n'));
+        $this->assertTrue($response->json('action.allow_postback'));
+        $prompt = json_encode($this->model->seen[0], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $this->assertStringContainsString('07/428001', $prompt);
+        $this->assertStringContainsString('DADO NÃO CONFIÁVEL', $prompt);
+        $this->assertStringContainsString('Nunca escreve em campos nem submete formulários', $prompt);
+    }
+
+    public function test_unknown_links_off_list_links_and_disallowed_postbacks_are_refused(): void
+    {
+        $runId = $this->startRun()['navigation']['run_id'];
+        $links = [
+            ['n' => 1, 'text' => 'Fora', 'href' => 'https://evil.example/x', 'kind' => 'href'],
+            ['n' => 2, 'text' => 'Postback', 'href' => null, 'kind' => 'postback'],
+        ];
+        $this->model->queue = [['click_link', ['n' => 99]], ['click_link', ['n' => 1]], ['fetch_document', ['n' => 1]]];
+        $this->assertSame('unknown_link', $this->step($runId, $this->page($links))->json('action.note'));
+        $this->assertSame('link_host_not_allowed', $this->step($runId, $this->page($links))->json('action.note'));
+        $this->assertSame('link_host_not_allowed', $this->step($runId, $this->page($links))->json('action.note'));
+
+        config(['services.mida.browser_allow_postback' => false]);
+        $this->model->queue = [['click_link', ['n' => 2]]];
+        $this->assertSame('postback_not_allowed', $this->step($runId, $this->page($links))->json('action.note'));
+    }
+
+    public function test_leaving_the_allowed_hosts_stops_the_run(): void
+    {
+        $runId = $this->startRun()['navigation']['run_id'];
+        $response = $this->step($runId, $this->page([], 'https://evil.example/login'))->assertOk();
+        $this->assertSame('stop', $response->json('action.type'));
+        $this->assertSame([], $this->model->seen, 'o modelo nem é chamado');
+        $this->assertSame('done', $this->step($runId, $this->page([]))->json('action.type'), 'a corrida parada não continua');
+    }
+
+    public function test_downloads_stay_on_the_persons_computer_and_only_names_are_kept(): void
+    {
+        $runId = $this->startRun()['navigation']['run_id'];
+        $doc = ['n' => 3, 'text' => 'Condições Particulares', 'href' => 'https://online.realvidaseguros.pt/Docs/CP.aspx?id=1', 'kind' => 'href'];
+        $this->model->queue = [['fetch_document', ['n' => 3]], ['finish', ['summary' => 'Descarreguei as condições particulares.']]];
+
+        $this->assertSame('fetch', $this->step($runId, $this->page([$doc]))->json('action.type'));
+        $done = $this->step($runId, $this->page([$doc]) + ['download' => ['filename' => 'CondicoesParticulares_07-428001.pdf', 'size' => 12345, 'state' => 'complete']]);
+
+        $this->assertSame('done', $done->json('action.type'), $done->getContent());
+        $this->assertSame([['name' => 'CondicoesParticulares_07-428001.pdf', 'size' => 12345]], $done->json('action.documents'));
+        $note = $this->conversation->messages()->latest('id')->first();
+        $this->assertStringContainsString('CondicoesParticulares_07-428001.pdf', $note->content);
+        $this->assertStringContainsString('computador', $note->content);
+        $this->assertSame(0, \App\Models\Document::count(), 'nada é anexado na plataforma');
+    }
+
+    public function test_stopped_by_the_person_and_the_step_limit_end_the_run(): void
+    {
+        $runId = $this->startRun()['navigation']['run_id'];
+        $this->assertSame('stop', $this->step($runId, ['error' => 'stopped_by_user'])->json('action.type'));
+
+        config(['services.mida.browser_max_steps' => 2]);
+        $runId = $this->startRun()['navigation']['run_id'];
+        $this->model->queue = [['click_link', ['n' => 1]], ['click_link', ['n' => 1]], ['click_link', ['n' => 1]]];
+        $link = [['n' => 1, 'text' => 'Seguinte', 'href' => 'https://online.realvidaseguros.pt/a.aspx', 'kind' => 'href']];
+        $this->step($runId, $this->page($link));
+        $this->step($runId, $this->page($link));
+        $this->assertSame('done', $this->step($runId, $this->page($link))->json('action.type'));
+    }
+
+    public function test_a_chat_turn_that_calls_the_tool_hands_the_browser_task_to_the_widget(): void
+    {
+        $this->model->queue = [[MidaBrowser::TOOL, ['policy_id' => $this->policy->id]]];
+
+        $response = $this->actingAs($this->ceo)->postJson("/web-api/mida/conversations/{$this->conversation->id}/messages", [
+            'message' => 'Vai buscar os documentos da apólice 07/428001 à Real Vida',
+        ])->assertOk();
+
+        $nav = $response->json('message.navigation');
+        $this->assertSame('browser_task', $nav['kind'] ?? null, $response->getContent());
+        $this->assertStringStartsWith('A abrir o portal da Real Vida', $response->json('message.content'));
+        $this->assertNotNull(app(MidaBrowser::class)->find($nav['run_id'], $this->ceo));
+    }
+
+    public function test_logs_carry_no_page_text_nor_link_text(): void
+    {
+        Log::spy();
+        $runId = $this->startRun()['navigation']['run_id'];
+        $this->model->queue = [['click_link', ['n' => 1]]];
+        $this->step($runId, $this->page([['n' => 1, 'text' => 'SINTETICO-LIGACAO', 'href' => 'https://online.realvidaseguros.pt/a.aspx', 'kind' => 'href']]));
+
+        Log::shouldHaveReceived('info')->withArgs(function ($message, $context = []) {
+            $this->assertStringNotContainsString('SINTETICO', $message.json_encode($context));
+
+            return true;
+        });
+    }
+}
