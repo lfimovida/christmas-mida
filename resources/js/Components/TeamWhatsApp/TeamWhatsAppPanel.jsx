@@ -51,16 +51,16 @@ export default function TeamWhatsAppPanel({ panel, userId, className = "mb-6" })
         <section className={`bg-white rounded-2xl shadow-sm p-4 sm:p-6 ${className}`} data-testid="team-whatsapp-panel" aria-label={`WhatsApp ${panel.team_label}`}>
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-emerald-50 px-3 py-2">
                 <div className="min-w-0">
-                    <p className="flex items-center gap-2 text-sm font-bold text-emerald-800">
+                    <p className="flex flex-wrap items-center gap-x-2 text-sm font-bold text-emerald-800">
                         <FaWhatsapp aria-hidden="true" />
-                        WhatsApp {panel.team_label}
-                        <span className="font-normal text-emerald-700">· {panel.team_phone || "número da equipa por definir"}</span>
+                        <span>WhatsApp {panel.team_label}</span>
                         {unseen > 0 && (
                             <span className="rounded-full bg-emerald-600 px-2 py-0.5 text-[11px] font-bold text-white" data-testid="team-whatsapp-unseen">
                                 {unseen} {unseen === 1 ? "nova" : "novas"}
                             </span>
                         )}
                     </p>
+                    <p className="text-xs text-emerald-700" data-testid="team-whatsapp-team-phone">Número da equipa: {panel.team_phone || "por definir"}</p>
                     <p className="text-xs text-emerald-800">
                         {panel.client_role}: <strong>{panel.client_name}</strong>
                         {" · "}{panel.client_phone || "sem número de telemóvel válido"}
@@ -130,7 +130,7 @@ export default function TeamWhatsAppPanel({ panel, userId, className = "mb-6" })
             )}
 
             {panel.can_simulate_inbound && (
-                <details className="mt-3 rounded-lg border border-dashed border-neutral-300 bg-neutral-50 px-3 py-2" data-testid="team-whatsapp-dev-inbound">
+                <details className="mt-3 mr-16 rounded-lg border border-dashed border-neutral-300 bg-neutral-50 px-3 py-2 sm:mr-0" data-testid="team-whatsapp-dev-inbound">
                     <summary className="cursor-pointer text-xs font-bold text-neutral-600">Simular mensagem do cliente (só DEV)</summary>
                     <form onSubmit={(e) => { e.preventDefault(); post(panel.routes.simulate_inbound, inbound, setInbound); }} className="mt-2 flex flex-col gap-2 sm:flex-row">
                         <label htmlFor={`team-wa-inbound-${panel.team}`} className="sr-only">Mensagem do cliente (simulada)</label>

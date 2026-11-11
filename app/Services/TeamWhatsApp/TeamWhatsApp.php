@@ -190,7 +190,7 @@ final class TeamWhatsApp
                 'direction' => $m->direction,
                 'body' => $m->body,
                 'status' => $m->status,
-                'status_label' => $m->status === TeamWhatsAppMessage::STATUS_SIMULATED ? 'Simulação — não enviado' : $m->status,
+                'status_label' => self::statusLabel($m),
                 'author' => $m->direction === 'outbound' ? ($m->user?->name ?? 'Equipa') : $clientName,
                 'at' => $m->created_at?->toIso8601String(),
                 'at_formatted' => $m->created_at?->timezone('Europe/Lisbon')->format('d/m/Y H:i'),
@@ -216,6 +216,19 @@ final class TeamWhatsApp
             'messages' => $messages,
             'routes' => ['send' => $sendRoute, 'simulate_inbound' => $injectRoute],
         ];
+    }
+
+    /**
+     * O selo de cada mensagem. Fase 1: a equipa «não enviou» e o cliente «não
+     * escreveu de verdade»; uma recebida nunca diz «não enviado».
+     */
+    public static function statusLabel(TeamWhatsAppMessage $m): string
+    {
+        if ($m->status === TeamWhatsAppMessage::STATUS_SIMULATED) {
+            return $m->direction === 'inbound' ? 'Simulação — recebida' : 'Simulação — não enviado';
+        }
+
+        return $m->status;
     }
 
     /** O botão «Simular mensagem do cliente»: só fora de produção. */

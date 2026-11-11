@@ -29,6 +29,43 @@ class WhatsAppTeamsDemoSeed extends Command
 
     public const NIF = '123456780';
 
+    public const POLICY_PHONE = '912000001';
+
+    private function demoPolicyholder(int $sector, int $typeId): ?int
+    {
+        $statusId = \Illuminate\Support\Facades\DB::table('proposal_statuses')->where('business_sector_id', $sector)->orderBy('id')->value('id');
+        $splittingId = \Illuminate\Support\Facades\DB::table('payment_splittings')->orderBy('id')->value('id');
+        if (! $statusId || ! $splittingId) {
+            $this->warn('Sem estado de proposta de seguros ou fraccionamento: a apólice fica sem telemóvel.');
+
+            return null;
+        }
+
+        return \Illuminate\Support\Facades\DB::transaction(function () use ($sector, $typeId, $statusId, $splittingId) {
+            $proposalId = \Illuminate\Support\Facades\DB::table('proposals')->insertGetId([
+                'business_sector_id' => $sector, 'proposal_status_id' => $statusId,
+                'created_at' => now(), 'updated_at' => now(),
+            ]);
+            $insuranceProposalId = \Illuminate\Support\Facades\DB::table('insurance_proposals')->insertGetId([
+                'proposal_id' => $proposalId, 'insurance_type_id' => $typeId,
+                'iban' => 'PT50000000000000000000000', 'payment_splitting_id' => $splittingId,
+                'created_at' => now(), 'updated_at' => now(),
+            ]);
+            \Illuminate\Support\Facades\DB::table('policyholders')->insert([
+                'insurance_proposal_id' => $insuranceProposalId,
+                'name' => self::CLIENT,
+                'taxpayer_number' => self::NIF,
+                'email' => 'cliente.demo@invalid.example',
+                'phone_number' => self::POLICY_PHONE,
+                'address' => 'Rua Fictícia 1',
+                'zip_code' => '5000-000',
+                'created_at' => now(), 'updated_at' => now(),
+            ]);
+
+            return $proposalId;
+        });
+    }
+
     public function handle(): int
     {
         if (app()->environment('production')) {
@@ -53,7 +90,14 @@ class WhatsAppTeamsDemoSeed extends Command
             return self::FAILURE;
         }
 
+        // Um tomador fictício com telemóvel, ligado à proposta da própria
+        // apólice: é onde o ClientContactResolver vai buscar o contacto (o
+        // painel mostra-o mascarado). Sem estado/fraccionamento no catálogo,
+        // a apólice fica sem número e o painel di-lo.
+        $proposalId = $this->demoPolicyholder((int) $sector, (int) $type->id);
+
         $policy = Policy::create([
+            'proposal_id' => $proposalId,
             'number' => 'DEMO-WA-' . now()->format('YmdHis'),
             'start_date' => now()->subMonths(3)->toDateString(),
             'is_reactivated' => false,
@@ -94,9 +138,10 @@ class WhatsAppTeamsDemoSeed extends Command
             'supervisor_id' => $user->supervisor_id,
         ]);
 
-        TeamWhatsApp::recordOutbound($user, 'seguros', TeamWhatsApp::SUBJECT_POLICY, (int) $policy->id, null,
+        $policyPhone = $proposalId ? '+351' . self::POLICY_PHONE : null;
+        TeamWhatsApp::recordOutbound($user, 'seguros', TeamWhatsApp::SUBJECT_POLICY, (int) $policy->id, $policyPhone,
             'Bom dia! O recibo da sua apólice vence na próxima semana. Quer que lhe envie a referência Multibanco?');
-        TeamWhatsApp::recordSimulatedInbound('seguros', TeamWhatsApp::SUBJECT_POLICY, (int) $policy->id, null,
+        TeamWhatsApp::recordSimulatedInbound('seguros', TeamWhatsApp::SUBJECT_POLICY, (int) $policy->id, $policyPhone,
             'Bom dia, sim por favor. Obrigado!');
 
         TeamWhatsApp::recordOutbound($user, 'imobiliario', TeamWhatsApp::SUBJECT_REAL_ESTATE, (int) $process->id, '+351912000000',

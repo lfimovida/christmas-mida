@@ -25,7 +25,7 @@ const panel = {
     can_write: true, can_simulate_inbound: true, simulation: true, max_body: 2000,
     messages: [
         { id: 1, direction: 'outbound', body: 'Visita quinta às 15h?', status: 'simulated', status_label: 'Simulação — não enviado', author: 'Ana Consultora', at_formatted: '11/11/2026 10:00' },
-        { id: 2, direction: 'inbound', body: 'Quinta está ótimo.', status: 'simulated', status_label: 'Simulação — não enviado', author: 'Maria Proprietária', at_formatted: '11/11/2026 10:05' },
+        { id: 2, direction: 'inbound', body: 'Quinta está ótimo.', status: 'simulated', status_label: 'Simulação — recebida', author: 'Maria Proprietária', at_formatted: '11/11/2026 10:05' },
     ],
     routes: { send: '/whatsapp-equipas/imobiliario/5/mensagens', simulate_inbound: '/whatsapp-equipas/imobiliario/5/simular-recebida' },
 };
@@ -37,9 +37,11 @@ test('sem painel (flag desligada) não desenha nada', () => {
 test('os dois sentidos, cada um com «Simulação — não enviado», e o aviso geral', () => {
     const html = renderPage(Panel, { panel, userId: 1 });
     assert.ok(html.includes('WhatsApp <!-- -->Imobiliário') || html.includes('WhatsApp Imobiliário'), html);
+    assert.ok(/Número da equipa: (<!-- -->)?\+351910000001/.test(html), html);
     assert.ok(html.includes('+351910000001'), html);
     assert.ok(html.includes('data-direction="outbound"') && html.includes('data-direction="inbound"'), html);
-    assert.strictEqual((html.match(/Simulação — não enviado/g) || []).length >= 2, true, html);
+    assert.ok(html.includes('Simulação — recebida'), html);
+    assert.ok((html.match(/Simulação — não enviado/g) || []).length >= 1, html);
     assert.ok(html.includes('Modo de simulação.'), html);
     assert.ok(html.includes('Nada é enviado ao cliente'), html);
     assert.ok(html.includes('Visita quinta às 15h?') && html.includes('Quinta está ótimo.'), html);
@@ -59,7 +61,7 @@ test('caixa de escrita só com can_write; simulador só com can_simulate_inbound
 test('sem número utilizável avisa; sem número da equipa diz que está por definir', () => {
     const html = renderPage(Panel, { panel: { ...panel, phone_usable: false, client_phone: null, team_phone: null }, userId: 1 });
     assert.ok(html.includes('Sem número de telemóvel válido registado'), html);
-    assert.ok(html.includes('número da equipa por definir'), html);
+    assert.ok(/Número da equipa: (<!-- -->)?por definir/.test(html), html);
 });
 
 test('conversa longa começa recolhida (como o crédito, > 10)', () => {

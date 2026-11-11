@@ -315,6 +315,7 @@ class TeamWhatsAppTest extends TestCase
         $panel = $this->propsOf($this->actingAs($consultant)->get(route('real-estate.process.detail', ['id' => $process->id])))['teamWhatsApp'];
         $this->assertTrue($panel['can_simulate_inbound']);
         $this->assertSame('Maria Proprietária', $panel['messages'][0]['author']);
+        $this->assertSame('Simulação — recebida', $panel['messages'][0]['status_label'], 'an inbound message never says «não enviado»');
 
         $this->app['env'] = 'production';
         $this->withoutMiddleware(\Illuminate\Foundation\Http\Middleware\ValidateCsrfToken::class);
@@ -400,8 +401,12 @@ class TeamWhatsAppTest extends TestCase
 
     public function test_the_demo_seeder_makes_fictitious_records_and_refuses_production(): void
     {
+        $this->flag(true);
         $owner = $this->insuranceUser('Consultant');
         $policiesBefore = Policy::count();
+        // The catalogue rows the demo policyholder needs (present on DEV/stagings).
+        DB::table('proposal_statuses')->insert(['name' => 'Emitida', 'slug' => 'emitida-demo', 'business_sector_id' => $this->type->business_sector_id]);
+        DB::table('payment_splittings')->insert(['name' => 'Anual demo', 'order' => 9]);
 
         $this->artisan('whatsapp-teams:demo-seed', ['--user' => $owner->email])->assertSuccessful();
         $policy = Policy::latest('id')->first();
@@ -412,6 +417,12 @@ class TeamWhatsAppTest extends TestCase
         $this->assertSame(['outbound', 'inbound'], TeamWhatsAppMessage::where('subject_type', 'policy')->where('subject_id', $policy->id)->orderBy('id')->pluck('direction')->all());
         $this->assertSame(['outbound', 'inbound'], TeamWhatsAppMessage::where('subject_type', 'real_estate_process')->where('subject_id', $process->id)->orderBy('id')->pluck('direction')->all());
         $this->assertNothingLeft();
+
+        // The demo policy has a mobile, shown masked (t42's demo snag 3).
+        $panel = $this->propsOf($this->actingAs($owner)->get(route('proposal.review-policy', ['id' => $policy->id])))['teamWhatsApp'];
+        $this->assertTrue($panel['phone_usable']);
+        $this->assertSame('+351 9•• ••• 001', $panel['client_phone']);
+        $this->assertSame(['Simulação — não enviado', 'Simulação — recebida'], array_column($panel['messages'], 'status_label'));
 
         $this->app['env'] = 'production';
         $this->artisan('whatsapp-teams:demo-seed', ['--user' => $owner->email])->assertFailed();
