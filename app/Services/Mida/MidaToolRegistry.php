@@ -153,6 +153,7 @@ class MidaToolRegistry
         'get_process_email_context' => 'A consultar as comunicações do processo…',
         'navigate_platform' => 'A preparar a navegação…',
         'open_page' => 'A preparar a página…',
+        'browser_fetch_policy_documents' => 'A preparar o portal da Real Vida…',
         'get_house' => 'A consultar a casa…',
         'get_current_user' => 'A confirmar quem és…',
         'list_processes' => 'A consultar os processos de crédito…',
@@ -513,6 +514,8 @@ class MidaToolRegistry
             // LF-1559 — atrás da flag; cada destino de open_page verifica o
             // seu próprio acesso (MidaNavigation::openPage), get_house a casa.
             $name === 'open_page' => MidaPageContext::enabled(),
+            // LF-1676 fase 1 — flag + papel da lista + seguros; a apólice é verificada na execução.
+            $name === \App\Services\Mida\Browser\MidaBrowser::TOOL => \App\Services\Mida\Browser\MidaBrowser::allows($user) && \App\Support\ReviewProposalsAccess::allows($user),
             $name === 'get_house' => MidaPageContext::enabled() && \App\Support\HousingManagementAccess::allows($user),
             in_array($name, ['navigate_platform', 'get_current_user', 'remember', 'forget', 'search_user_manual',
                 'search_product_docs', 'search_internal_docs', 'search_dre', 'search_asf', 'search_bdp', 'search_impic'], true) => true,
@@ -1002,6 +1005,7 @@ class MidaToolRegistry
             $result = match ($name) {
                 'navigate_platform' => app(MidaNavigation::class)->resolve($args, $user),
                 'open_page' => app(MidaNavigation::class)->openPage($args, $user, $this),
+                \App\Services\Mida\Browser\MidaBrowser::TOOL => $this->browserFetchPolicyDocuments($args, $user),
                 'get_house' => $this->getHouse($args, $user),
                 'get_current_user' => $this->getCurrentUser($user),
                 'list_processes' => $this->listProcesses($args, $user),
@@ -1321,6 +1325,24 @@ class MidaToolRegistry
         $data = $rows->map(fn ($p) => $this->policySummary($p))->values();
 
         return $this->ok(['returned' => $data->count(), 'total_matching' => $total, 'policies' => $data]);
+    }
+
+    /** LF-1676 fase 1 — a tarefa no browser da pessoa para uma apólice que ela vê. */
+    private function browserFetchPolicyDocuments(array $args, User $user): array
+    {
+        if (! \App\Services\Mida\Browser\MidaBrowser::allows($user) || $this->conversationId === null) {
+            return $this->fail('Esta função não está disponível.');
+        }
+        $policy = $this->visiblePolicy((int) ($args['policy_id'] ?? 0), $user);
+        if (! $policy) {
+            return $this->fail('Apólice não encontrada ou sem acesso.');
+        }
+        $action = app(\App\Services\Mida\Browser\MidaBrowser::class)->start($user, $this->conversationId, $policy);
+
+        return ['ok' => true, 'navigation' => $action, 'content' => json_encode([
+            'started' => true, 'policy_number' => (string) $policy->number,
+            'note' => 'O widget abre a Real Vida no Chrome do utilizador com a extensão da Mida.',
+        ], JSON_UNESCAPED_UNICODE)];
     }
 
     private function getPolicy(array $args, User $user): array
@@ -4301,6 +4323,18 @@ class MidaToolRegistry
                             'record_type' => ['type' => 'string', 'enum' => array_keys(MidaNavigation::RECORD_PAGES)],
                             'record_id' => ['type' => 'integer', 'minimum' => 1],
                         ],
+                        'additionalProperties' => false,
+                    ],
+                ],
+            ],
+            \App\Services\Mida\Browser\MidaBrowser::TOOL => [
+                'roles' => '*',
+                'def' => [
+                    'name' => \App\Services\Mida\Browser\MidaBrowser::TOOL,
+                    'description' => 'Abre o portal da Real Vida no Chrome do utilizador (extensão da Mida, com a sessão que ele já abriu) e procura e descarrega para o computador dele os documentos de UMA apólice (condições particulares, certificado, recibos). Use quando o utilizador pedir para ir buscar/descarregar os documentos de uma apólice à Real Vida. Obtenha antes o id da apólice com list_policies ou get_policy. Nunca pede nem usa palavras-passe: o utilizador tem de estar já com sessão iniciada na Real Vida.',
+                    'parameters' => [
+                        'type' => 'object', 'required' => ['policy_id'],
+                        'properties' => ['policy_id' => ['type' => 'integer', 'minimum' => 1]],
                         'additionalProperties' => false,
                     ],
                 ],
