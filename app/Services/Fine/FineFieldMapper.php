@@ -193,7 +193,13 @@ class FineFieldMapper
         // taxa fixa» e a oferta passava a «Taxa mista». Um período que não passa
         // do prazo do indexante é esse 1.º período, não uma parte fixa: sai, e o
         // tipo, a estrutura e a TAN inicial ficam os de uma taxa variável.
-        if ($this->isFirstRevisionPeriod($extracted)) {
+        // A taxa desse período não se perde: passa a TAN quando a TAN veio vazia.
+        $firstRevisionTenor = $this->firstRevisionTenor($extracted);
+        if ($firstRevisionTenor !== null) {
+            if (($extracted['tan']['value'] ?? null) === null && ($extracted['taxa_fixa_taxa']['value'] ?? null) !== null) {
+                $extracted['tan'] = $extracted['taxa_fixa_taxa'];
+                $confidence['tan'] = $confidence['taxa_fixa_taxa'] ?? null;
+            }
             unset($extracted['taxa_fixa_meses'], $extracted['taxa_fixa_taxa'], $confidence['taxa_fixa_meses'], $confidence['taxa_fixa_taxa']);
         }
 
@@ -211,6 +217,17 @@ class FineFieldMapper
         // fixed period SHORTER than the loan is a mixed rate by definition, and
         // one that lasts the whole loan is a fixed rate — no wording needed.
         $type = $this->typeFromRateShape($extracted) ?? $type;
+
+        // LF-1724 — o tipo_cenario do modelo nasce da mesma leitura errada
+        // (vê um «período fixo» e escreve «mista»): numa taxa variável lida
+        // com o 1.º período de revisão, o tipo é o do indexante.
+        if ($firstRevisionTenor !== null) {
+            $type = match ($firstRevisionTenor) {
+                6 => SimulationScenarioType::VARIAVEL_6M,
+                12 => SimulationScenarioType::VARIAVEL_12M,
+                default => SimulationScenarioType::OUTROS,
+            };
+        }
 
         // LF-100212 — a confiança do modelo não chega (responde 1,0 quase
         // sempre): valores fora do habitual ou incoerentes entre si também vão
@@ -468,38 +485,62 @@ class FineFieldMapper
      * reason about, leaving the text classifier in charge.
      */
     /**
-     * LF-1724 — true when the «fixed period» the model read is only the first
-     * revision period of a variable rate: it is no longer than the index tenor
-     * (6 months for Euribor a 6 meses) and the document's own wording does not
-     * say «mista» or «fixa». A fixed period longer than the tenor is a real
-     * fixed leg (Santander: «fixa nos primeiros 24 meses e depois variável»).
+     * LF-1724 — the index tenor in months when the «fixed period» the model read
+     * is only the first revision period of a variable rate: it is no longer
+     * than the tenor (6 months for Euribor a 6 meses) and the document's own
+     * wording (`tipo_taxa`, «tal como o documento a designa») does not say
+     * «mista» or «fixa». `tipo_cenario` is not asked: it is the model's label,
+     * born of the same misreading. A fixed period longer than the tenor is a
+     * real fixed leg (Santander: «fixa nos primeiros 24 meses e depois
+     * variável»). Null otherwise.
      */
-    private function isFirstRevisionPeriod(array $extracted): bool
+    private function firstRevisionTenor(array $extracted): ?int
     {
         $fixedMonths = (float) ($extracted['taxa_fixa_meses']['value'] ?? 0);
         if ($fixedMonths <= 0) {
-            return false;
-        }
-
-        $wording = self::flatText(($extracted['tipo_cenario']['value'] ?? null) ?: ($extracted['tipo_taxa']['value'] ?? null));
-        if (str_contains($wording, 'mista') || str_contains($wording, 'fixa')) {
-            return false;
-        }
-
-        $tenor = self::indexTenorMonths($extracted['indexante']['value'] ?? null);
-
-        return $tenor !== null && $fixedMonths <= $tenor;
-    }
-
-    /** Months of the index tenor («Euribor a 6 meses», «Euribor 12M», «seis meses»), or null. */
-    private static function indexTenorMonths(?string $indexante): ?int
-    {
-        $flat = self::flatText($indexante);
-        if (! str_contains($flat, 'euribor')) {
             return null;
         }
-        $flat = str_replace(['tres', 'seis', 'doze'], ['3', '6', '12'], $flat);
-        if (preg_match('/\b(1|3|6|12)\s*(m|mes|meses|month|months)\b/', $flat, $m)) {
+
+        $wording = self::flatText($extracted['tipo_taxa']['value'] ?? null);
+        if (str_contains($wording, 'mista') || str_contains($wording, 'fixa')) {
+            return null;
+        }
+
+        $tenor = self::indexTenorMonths($extracted['indexante']['value'] ?? null)
+            ?? match (self::flatText($extracted['tipo_cenario']['value'] ?? null)) {
+                SimulationScenarioType::VARIAVEL_6M => 6,
+                SimulationScenarioType::VARIAVEL_12M => 12,
+                default => null,
+            };
+
+        return $tenor !== null && $fixedMonths <= $tenor ? $tenor : null;
+    }
+
+    /**
+     * Months of a Euribor tenor: «Euribor a 6 meses», «Euribor 12M», «E6M»,
+     * «seis meses», «180 dias», «semestral», «Euribor 6-meses», a bare
+     * «Euribor 6». Null when it is not a Euribor or names no tenor.
+     */
+    public static function indexTenorMonths(?string $indexante): ?int
+    {
+        $flat = str_replace(['-', '_'], ' ', self::flatText($indexante));
+        if (! str_contains($flat, 'euribor') && ! preg_match('/\be(1|3|6|12)m\b/', $flat)) {
+            return null;
+        }
+        if (preg_match('/\be(1|3|6|12)m\b/', $flat, $m)) {
+            return (int) $m[1];
+        }
+        foreach (['mensal' => 1, 'trimestral' => 3, 'semestral' => 6, 'anual' => 12] as $word => $months) {
+            if (str_contains($flat, $word)) {
+                return $months;
+            }
+        }
+        if (preg_match('/\b(30|90|180|360|365)\s*dias\b/', $flat, $m)) {
+            return ['30' => 1, '90' => 3, '180' => 6, '360' => 12, '365' => 12][$m[1]];
+        }
+        $flat = str_replace(['tres', 'seis', 'doze', ' um mes'], ['3', '6', '12', ' 1 mes'], $flat);
+        if (preg_match('/euribor\D{0,4}\b(1|3|6|12)\b(?!\s*[,.]\d)/', $flat, $m)
+            || preg_match('/\b(1|3|6|12)\s*(m|mes|meses|month|months)\b/', $flat, $m)) {
             return (int) $m[1];
         }
 

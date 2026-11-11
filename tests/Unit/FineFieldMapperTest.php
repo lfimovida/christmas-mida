@@ -356,12 +356,73 @@ class FineFieldMapperTest extends TestCase
                 'prazo_meses' => ['value' => '360'],
                 'indexante' => ['value' => 'Euribor a 12 meses'],
             ], 'mista'],
+            // #1033 review: the model fills tipo_cenario, and writes «mista» from the same misreading.
+            'model says mista, document says variável, 6 m on Euribor 6 m' => [[
+                'tipo_cenario' => ['value' => 'mista'],
+                'tipo_taxa' => ['value' => 'variável'],
+                'taxa_fixa_meses' => ['value' => '6'],
+                'prazo_meses' => ['value' => '360'],
+                'indexante' => ['value' => 'Euribor a 6 meses'],
+            ], 'variavel_6m'],
+            'model says variavel_12m, unparseable index, 12-month first period' => [[
+                'tipo_cenario' => ['value' => 'variavel_12m'],
+                'taxa_fixa_meses' => ['value' => '12'],
+                'prazo_meses' => ['value' => '360'],
+                'indexante' => ['value' => 'indexante de referência'],
+            ], 'variavel_12m'],
+            'model says mista and so does the document: mista' => [[
+                'tipo_cenario' => ['value' => 'mista'],
+                'tipo_taxa' => ['value' => 'mista'],
+                'taxa_fixa_meses' => ['value' => '6'],
+                'prazo_meses' => ['value' => '360'],
+                'indexante' => ['value' => 'Euribor a 6 meses'],
+            ], 'mista'],
+            'model says mista, 24 m fixed on Euribor 6 m: mista' => [[
+                'tipo_cenario' => ['value' => 'mista'],
+                'taxa_fixa_meses' => ['value' => '24'],
+                'prazo_meses' => ['value' => '360'],
+                'indexante' => ['value' => 'Euribor a 6 meses'],
+            ], 'mista'],
             'a fixed period longer than the tenor stays mista' => [[
                 'tipo_taxa' => ['value' => 'taxa variável'],
                 'taxa_fixa_meses' => ['value' => '24'],
                 'prazo_meses' => ['value' => '360'],
                 'indexante' => ['value' => 'Euribor a 6 meses'],
             ], 'mista'],
+        ];
+    }
+
+    /** #1033 review: the first-period rate is not lost when the TAN came empty. */
+    public function test_the_first_period_rate_becomes_the_tan_when_the_tan_is_empty(): void
+    {
+        $result = $this->mapper->normalize(['cenarios' => [[
+            'tipo_cenario' => ['value' => 'mista'],
+            'taxa_fixa_meses' => ['value' => '6'],
+            'taxa_fixa_taxa' => ['value' => '3,1'],
+            'spread' => ['value' => '0,8'],
+            'prazo_meses' => ['value' => '360'],
+            'indexante' => ['value' => 'Euribor a 6 meses'],
+        ]]]);
+
+        $scenario = $result['scenarios'][0];
+        $this->assertSame('variavel_6m', $scenario['type']);
+        $this->assertEqualsWithDelta(3.1, (float) str_replace(',', '.', (string) $scenario['extracted']['tan']['value']), 0.0001);
+        $this->assertArrayNotHasKey('taxa_fixa_taxa', $scenario['extracted']);
+    }
+
+    /** @dataProvider tenorSpellings */
+    public function test_the_index_tenor_is_read_from_the_spellings_the_model_returns(string $indexante, ?int $months): void
+    {
+        $this->assertSame($months, FineFieldMapper::indexTenorMonths($indexante));
+    }
+
+    public static function tenorSpellings(): array
+    {
+        return [
+            ['Euribor a 6 meses', 6], ['Euribor 6M', 6], ['Euribor a 6 meses (2,5%)', 6], ['Euribor a 180 dias', 6],
+            ['E6M', 6], ['Euribor 6-meses', 6], ['Euribor semestral', 6], ['Euribor 6', 6], ['Euribor a três meses', 3],
+            ['Euribor a 12 meses', 12], ['Euribor 12M = 2.401 %', 12], ['Euribor 12 meses (média de 6 meses)', 12],
+            ['Euribor 2,536', null], ['Euribor', null], ['Lisbor 3 meses', null], ['', null],
         ];
     }
 
