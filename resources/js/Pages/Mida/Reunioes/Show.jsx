@@ -26,6 +26,8 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, financ
     const [sayText, setSayText] = useState("");
     const [simulateText, setSimulateText] = useState("");
     const [busy, setBusy] = useState(false);
+    // LF-100740: paragem pedida depois do fim, nesta página (um `blocked` não muda de estado).
+    const [stopRequestedAfterEnd, setStopRequestedAfterEnd] = useState(false);
     const [tab, setTab] = useState(initialMeeting.minutes ? "ata" : "transcricao");
     const captureRequest = useRef(null);
     const lastId = useRef(initialEvents.length ? initialEvents[initialEvents.length - 1].id : 0);
@@ -235,12 +237,17 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, financ
                             </>) : (
                                 <div className="rounded-lg border border-neutral-200 px-3 py-2 text-sm" aria-label="Reunião terminada">
                                     <p>{meeting.status === "failed" ? "A reunião falhou" : "A reunião terminou"}: os comandos ao vivo já não estão disponíveis. Os detalhes da reunião continuam abaixo.</p>
-                                    {stopCaptureAfterEnd && (
+                                    {stopCaptureAfterEnd && (stopRequestedAfterEnd ? (
+                                        <p className="mt-2 text-neutral-600" role="status">Paragem pedida.</p>
+                                    ) : (
                                         <div className="mt-2">
                                             <p className="text-neutral-600">A captação pode ainda não ter parado: pode pedir a paragem.</p>
-                                            <DangerButton type="button" className="mt-2" disabled={busy || !workerConfigured} onClick={captureStop}>Parar captação</DangerButton>
+                                            <DangerButton type="button" className="mt-2" disabled={busy || !workerConfigured}
+                                                onClick={() => { captureRequest.current ||= window.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`; act("stop_capture", null, () => setStopRequestedAfterEnd(true)); }}>
+                                                Parar captação
+                                            </DangerButton>
                                         </div>
-                                    )}
+                                    ))}
                                 </div>
                             )}
                         </section>

@@ -70,16 +70,20 @@ test('meetingControls: live before the end, stop-only after it while capture run
         assert.deepEqual(meetingControls({ status: 'ended', is_finished: true, capture: { state: 'blocked', reason } }), { live: false, stopCaptureAfterEnd: true }, reason);
     }
     // The server's defaults (no capture event ever) and the settled states: no button.
-    for (const capture of [{ state: 'blocked', reason: 'capture_not_verified' }, { state: 'blocked', reason: 'stored_capture_unavailable' },
+    assert.equal(meetingControls({ is_finished: true, capture: { state: 'blocked', reason: 'stored_capture_unavailable' } }).stopCaptureAfterEnd, true,
+        'estado guardado ilegível: na dúvida, o botão fica');
+    for (const capture of [{ state: 'blocked', reason: 'capture_not_verified' },
         { state: 'blocked' }, { state: 'stopped' }, { state: 'closed' }, { state: 'awaiting_authorization' }, undefined]) {
         assert.deepEqual(meetingControls({ status: 'ended', is_finished: true, capture }), { live: false, stopCaptureAfterEnd: false }, JSON.stringify(capture));
     }
     assert.deepEqual(meetingControls(null), { live: true, stopCaptureAfterEnd: false });
 });
 
-test('the page keeps polling while the stop-after-end button is shown, and stops once the capture settles', () => {
+test('after the end the page polls only while the capture can still change', () => {
     const base = { status: 'failed', is_finished: true, has_minutes: true };
-    assert.equal(pollInterval({ ...base, capture: { state: 'blocked', reason: 'provider_stop_unconfirmed' } }), SLOW_POLL_MS);
+    for (const state of ['capturing', 'starting', 'stopping']) assert.equal(pollInterval({ ...base, capture: { state } }), SLOW_POLL_MS, state);
+    // `blocked` never leaves `blocked`: polling would never end.
+    assert.equal(pollInterval({ ...base, capture: { state: 'blocked', reason: 'provider_stop_unconfirmed' } }), null);
     assert.equal(pollInterval({ ...base, capture: { state: 'stopped' } }), null);
     assert.equal(pollInterval({ ...base, capture: { state: 'blocked', reason: 'capture_not_verified' } }), null);
 });

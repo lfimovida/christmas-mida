@@ -53,9 +53,11 @@ export function pollInterval(meeting) {
     if (!meeting.is_finished) return POLL_MS;
     if (meeting.status === "ended" && !meeting.has_minutes) return SLOW_POLL_MS;
     if (meeting.minutes_retry_pending && !meeting.has_minutes) return SLOW_POLL_MS;
-    // LF-100740: enquanto o «Parar captação» depois do fim estiver no ecrã,
-    // continua a perguntar, para o botão sair quando o worker der a paragem.
-    if (meetingControls(meeting).stopCaptureAfterEnd) return SLOW_POLL_MS;
+    // LF-100740: depois do fim, continua a perguntar só enquanto a captação
+    // estiver num estado que ainda muda (a correr, a iniciar, a parar), para o
+    // botão sair quando o worker der a paragem. `blocked` nunca sai de
+    // `blocked` (worker e MeetingCapture::apply), por isso não se pergunta.
+    if (meeting.is_finished && CAPTURE_STILL_RUNNING.includes(meeting.capture?.state)) return SLOW_POLL_MS;
     return null;
 }
 
@@ -68,10 +70,11 @@ export function pollInterval(meeting) {
 // `blocked`: o worker bloqueia precisamente quando a gravação pode continuar
 // (provider_stop_unconfirmed, capture_start_unconfirmed,
 // unexpected_provider_capture…) e o stop() dele volta a pedir a paragem ao
-// fornecedor. Só os bloqueios por omissão do servidor (nunca houve evento de
-// captação: MeetingCapture::default) não mostram o botão.
+// fornecedor. Só o bloqueio por omissão do servidor (nunca houve evento de
+// captação: MeetingCapture::default, `capture_not_verified`) não mostra o
+// botão; `stored_capture_unavailable` (o estado guardado não se lê) mostra-o.
 const CAPTURE_STILL_RUNNING = ["capturing", "starting", "stopping"];
-const CAPTURE_NEVER_REPORTED = ["capture_not_verified", "stored_capture_unavailable"];
+const CAPTURE_NEVER_REPORTED = ["capture_not_verified"];
 
 export function meetingControls(meeting) {
     const finished = !!meeting?.is_finished;
