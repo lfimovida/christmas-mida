@@ -634,7 +634,7 @@ export default function GeneralSettings({ auth, settings, vhEuriborVersion = nul
                                             rows={4}
                                             value={data.mida_browser_sites}
                                             onChange={(e) => setData('mida_browser_sites', e.target.value)}
-                                            className="w-full max-w-md bg-white text-primary p-3 border border-neutral-200 rounded-md font-mono text-sm"
+                                            className="w-full max-w-md bg-white text-primary p-3 border border-neutral-200 rounded-lg font-mono text-sm"
                                             spellCheck={false}
                                         />
                                         {errors?.mida_browser_sites && (
