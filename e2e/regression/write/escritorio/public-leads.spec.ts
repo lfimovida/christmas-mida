@@ -29,7 +29,7 @@ test.describe('Simulador de crédito → «quero que um gestor me contacte» →
   let leadPath = '';
   let simulatorOn = false;
 
-  test('o visitante simula, vê os resultados e pede contacto', async ({ browser }) => {
+  test('o visitante simula, vê os resultados e pede contacto', { tag: '@predeploy' }, async ({ browser }) => {
     const { ctx, page, errors } = await visitorPage(browser);
     await gotoReady(page, '/simular-credito');
     // O simulador pode estar desligado nas Definições da staging: nesse caso
@@ -60,14 +60,14 @@ test.describe('Simulador de crédito → «quero que um gestor me contacte» →
     await ctx.close();
   });
 
-  test('a lead chega ao Centro de Leads', async ({ page }) => {
+  test('a lead chega ao Centro de Leads', { tag: '@predeploy' }, async ({ page }) => {
     test.skip(!simulatorOn, 'Simulador de crédito desligado nesta staging');
     await gotoReady(page, '/leads');
     leadPath = await openLeadByName(page, visitor);
     await expect(page.getByText(phone).first()).toBeVisible();
   });
 
-  test('limpeza: a lead é apagada pela UI', async ({ browser }) => {
+  test('limpeza: a lead é apagada pela UI', { tag: '@predeploy' }, async ({ browser }) => {
     test.skip(!simulatorOn, 'Simulador de crédito desligado nesta staging');
     test.skip(!canDeleteLeads(), 'Sem credenciais de Gestor(a) de Crédito');
     expect(leadPath).toMatch(/^\/leads\/\d+$/);

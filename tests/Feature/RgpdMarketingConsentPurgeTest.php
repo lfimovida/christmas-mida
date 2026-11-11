@@ -58,6 +58,40 @@ class RgpdMarketingConsentPurgeTest extends TestCase
         $this->assertSame(0, MarketingConsent::count(), 'Every row about the withdrawing holders must be gone.');
     }
 
+    /** LF-1648 — a retirada nunca envia a confirmação «retida» de um endereço antigo da pessoa. */
+    public function test_withdrawal_sends_no_held_confirmation_for_an_old_address(): void
+    {
+        \Illuminate\Support\Facades\Notification::fake();
+        // Sem o tipo de email seedado o envio não sairia de qualquer forma e o teste não provava nada.
+        $this->seed(\Database\Seeders\EmailNotificationTypesSeeder::class);
+        [$proposal, $consent] = $this->makeConsentedProcess();
+
+        // O endereço antigo: a linha ATIVA está ligada ao processo (apaga-se com a retirada)…
+        MarketingConsent::createQuietly([
+            'email' => 'antigo@teste.pt', 'source' => MarketingConsent::SOURCE_FINANCING, 'consented' => true,
+            'consented_at' => now()->subDays(5), 'confirmed_at' => now()->subDays(5),
+            'consent_text' => MarketingConsent::CONSENT_TEXT,
+            'consentable_type' => $proposal->getMorphClass(), 'consentable_id' => $proposal->getKey(),
+        ]);
+        // …e o pedido PENDENTE, de um formulário de contacto, não está ligado a nada: sobrevive,
+        // órfão do escudo. Sem ligação ao processo, a retirada não o apaga nem lhe envia email.
+        $held = MarketingConsent::createQuietly([
+            'email' => 'antigo@teste.pt', 'source' => MarketingConsent::SOURCE_CONTACT, 'consented' => true,
+            'consented_at' => now()->subDay(), 'consent_text' => MarketingConsent::CONSENT_TEXT, 'token' => 'tok-antigo',
+        ]);
+
+        RgpdConsentWithdrawalService::withdraw($consent, '245678913', Request::create('/', 'POST'));
+
+        $this->assertSame(['antigo@teste.pt'], MarketingConsent::pluck('email')->all());
+        $this->assertNotNull(MarketingConsent::find($held->id), 'o pedido não ligado sobrevive');
+        $this->assertNull($held->fresh()->confirmation_sent_at);
+        \Illuminate\Support\Facades\Notification::assertNotSentTo(
+            new \Illuminate\Notifications\AnonymousNotifiable,
+            \App\Notifications\MarketingConsentConfirmationNotification::class
+        );
+        \Illuminate\Support\Facades\Notification::assertSentOnDemandTimes(\App\Notifications\MarketingConsentConfirmationNotification::class, 0);
+    }
+
     public function test_withdrawal_does_not_touch_anyone_elses_marketing_consent(): void
     {
         [, $consent] = $this->makeConsentedProcess();

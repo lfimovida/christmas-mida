@@ -43,6 +43,12 @@ use Illuminate\Database\Eloquent\Builder;
  * mete emails num processo — allows() e scopeProposals() pedem a regra de
  * processo (processEligible), que ele não tem.
  *
+ * LF-1657 (André, 08/11) — a Diretora Financeira (FinancialDirector) entra
+ * do mesmo lado que o SuperAdmin: só a caixa dela, sem processos. Não está em
+ * DEFAULT_ROLES: só vê a caixa quando o CEO a marcar em «Quem vê a caixa de
+ * email». É da caixa dela que os anexos de faturação vão para a Contabilidade
+ * (App\Services\Accounting\AccountingEmailCapture, com a flag do pacote).
+ *
  * A lista NÃO conta para eligible(): tirar um cargo da lista esconde a caixa,
  * não apaga as caixas ligadas nem as credenciais (MailboxRetention::sweep);
  * voltar a pô-lo devolve tudo como estava. O poller não lê essas caixas
@@ -53,8 +59,8 @@ final class ProcessEmailAccess
     /** Cargos que usam o email nos processos (a regra dos Bancos Mutuantes). */
     public const PROCESS_ROLES = ['CreditTeamManager', 'CreditManager', 'CEO'];
 
-    /** Cargos que só usam a caixa, sem processos (LF-100539). */
-    public const MAILBOX_ONLY_ROLES = ['SuperAdmin'];
+    /** Cargos que só usam a caixa, sem processos (LF-100539; a Diretora Financeira, LF-1657). */
+    public const MAILBOX_ONLY_ROLES = ['SuperAdmin', 'FinancialDirector'];
 
     /** Todos os cargos que a definição «Quem vê a caixa de email» admite. */
     public const ROLES = [...self::PROCESS_ROLES, ...self::MAILBOX_ONLY_ROLES];

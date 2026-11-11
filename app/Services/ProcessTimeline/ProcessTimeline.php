@@ -9,6 +9,7 @@ use App\Services\ProcessTimeline\Sources\EmailSource;
 use App\Services\ProcessTimeline\Sources\NoteSource;
 use App\Services\ProcessTimeline\Sources\PlatformSource;
 use App\Services\ProcessTimeline\Sources\PortalRobotSource;
+use App\Services\ProcessTimeline\Sources\WhatsAppConsentSource;
 use App\Services\ProcessTimeline\Sources\WhatsAppSource;
 
 /**
@@ -30,7 +31,7 @@ final class ProcessTimeline
     /** @return array<int, TimelineSource> */
     public static function sources(): array
     {
-        return [new NoteSource(), new WhatsAppSource(), new EmailSource(), new ClientEmailSource(), new ClientReplySource(), new PlatformSource(), new PortalRobotSource()];
+        return [new NoteSource(), new WhatsAppSource(), new EmailSource(), new ClientEmailSource(), new ClientReplySource(), new PlatformSource(), new PortalRobotSource(), new WhatsAppConsentSource()];
     }
 
     /**
@@ -44,7 +45,8 @@ final class ProcessTimeline
      */
     public const CHIPS = [
         'note'     => ['label' => 'Notas', 'sources' => ['note']],
-        'whatsapp' => ['label' => 'WhatsApp', 'sources' => ['whatsapp']],
+        // LF-1646: + the WhatsApp permission given/withdrawn (process history)
+        'whatsapp' => ['label' => 'WhatsApp', 'sources' => ['whatsapp', 'whatsapp_consent']],
         'email'    => ['label' => 'Emails', 'sources' => ['email', 'client_email', 'client_reply']],
         // LF-1628: the portal robot's entry/exit rides with the automatic sends
         'platform' => ['label' => 'Automáticos', 'sources' => ['platform', 'portal_robot']],

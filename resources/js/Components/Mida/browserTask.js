@@ -1,0 +1,101 @@
+// LF-1676 fase 1 — a ponte entre o widget da Mida e a extensão do Chrome
+// (tools/mida-browser-extension), e o ciclo de passos de uma corrida.
+// A página fala com a extensão por window.postMessage (só a própria origem);
+// o servidor decide cada passo (POST /web-api/mida/browser-runs/{id}/step).
+
+const EXTENSION = "mida-extension";
+const PLATFORM = "mida-platform";
+
+let seq = 0;
+
+/** Um pedido à extensão; resolve com {ok, result?, error?} (timeout = erro). */
+export function sendToExtension(type, payload = {}, { timeoutMs = 30000, win = window } = {}) {
+    const id = `mida-${Date.now()}-${++seq}`;
+    return new Promise((resolve) => {
+        let timer = null;
+        const onMessage = (event) => {
+            const data = event.data;
+            if (event.source !== win || event.origin !== win.location.origin) return;
+            if (!data || data.source !== EXTENSION || data.id !== id) return;
+            win.removeEventListener("message", onMessage);
+            clearTimeout(timer);
+            resolve({ ok: data.ok === true, result: data.result ?? null, error: data.ok === true ? null : String(data.error || "extension_error") });
+        };
+        win.addEventListener("message", onMessage);
+        timer = setTimeout(() => {
+            win.removeEventListener("message", onMessage);
+            resolve({ ok: false, result: null, error: type === "hello" ? "extension_missing" : "extension_timeout" });
+        }, timeoutMs);
+        win.postMessage({ source: PLATFORM, id, type, payload }, win.location.origin);
+    });
+}
+
+/** O que vai ao servidor depois de cada pedido à extensão (nunca bytes de ficheiros). */
+export function observationFrom(response) {
+    if (!response?.ok) return { error: String(response?.error || "extension_error").slice(0, 60) };
+    const r = response.result || {};
+    const snap = r.snapshot || r;
+    const obs = {
+        url: typeof snap.url === "string" ? snap.url : null,
+        title: typeof snap.title === "string" ? snap.title.slice(0, 500) : null,
+        text: typeof snap.text === "string" ? snap.text.slice(0, 20000) : null,
+        links: Array.isArray(snap.links) ? snap.links.slice(0, 300).map((l) => ({ n: l.n, text: String(l.text ?? "").slice(0, 120), href: typeof l.href === "string" ? l.href.slice(0, 2048) : null, kind: l.kind === "postback" ? "postback" : "href", ...(l.kind === "postback" && typeof l.target === "string" ? { target: l.target.slice(0, 200) } : {}) })) : [],
+    };
+    if (r.download && typeof r.download === "object") {
+        obs.download = { filename: String(r.download.filename ?? "").slice(0, 200), size: Number(r.download.size) || 0, state: String(r.download.state ?? "") };
+    }
+    return obs;
+}
+
+/**
+ * Conduz uma corrida até ao fim. `post(runId, path, body)` chama o servidor;
+ * `send(type, payload)` a extensão; `onStatus(text)` mostra o passo;
+ * `stopped()` diz se a pessoa carregou em «Parar» no widget.
+ * Resolve com a ação final do servidor ({type: 'done'|'stop', message, documents?}).
+ */
+export async function runBrowserTask(action, { post, send = sendToExtension, onStatus = () => {}, stopped = () => false, maxSteps = 40 }) {
+    async function stopTask(message = "Parou o controlo do browser.") {
+        await send("stop");
+        const res = await post(action.run_id, "stop", {});
+        return res?.action || { type: "stop", message };
+    }
+
+    const hello = await send("hello", {}, { timeoutMs: 1500 });
+    if (!hello.ok) {
+        return { type: "stop", message: "A extensão da Mida para o Chrome não está instalada ou ativa neste browser. Instale-a (Carregar expandida) e tente outra vez." };
+    }
+    onStatus("A abrir o portal da Real Vida…");
+    let response = await send("start", { url: action.start_url, hosts: action.hosts, allowPostback: action.allow_postback === true });
+    for (let i = 0; i < maxSteps; i++) {
+        if (stopped()) return stopTask();
+        const res = await post(action.run_id, "step", { observation: observationFrom(response) });
+        if (stopped()) return stopTask();
+
+        const next = res?.action;
+        if (!next || next.type === "done" || next.type === "stop") {
+            await send("stop");
+            return next || { type: "stop", message: "A tarefa terminou." };
+        }
+        if (next.type === "click") {
+            onStatus(`A abrir «${next.label || "ligação"}»…`);
+            response = await send("click", { n: next.n, allowPostback: next.allow_postback === true, hosts: next.hosts });
+        } else if (next.type === "fetch") {
+            onStatus(`A descarregar «${next.label || "documento"}»…`);
+            response = await send("fetch", { n: next.n, allowPostback: next.allow_postback === true, hosts: next.hosts }, { timeoutMs: 90000 });
+        } else {
+            response = await send("snapshot");
+        }
+    }
+    return stopTask("Cheguei ao limite de passos.");
+}
+
+/** O texto da resposta final da Mida no chat. */
+export function browserTaskSummary(final) {
+    const lines = [String(final?.message || "Terminei.")];
+    const docs = Array.isArray(final?.documents) ? final.documents : [];
+    if (docs.length) {
+        lines.push("", `Descarregado para o seu computador (pasta de transferências do Chrome)${final.policy_number ? `, apólice ${final.policy_number}` : ""}:`);
+        for (const d of docs) lines.push(`- ${d.name}`);
+    }
+    return lines.join("\n");
+}

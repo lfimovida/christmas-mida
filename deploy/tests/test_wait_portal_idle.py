@@ -2,6 +2,7 @@
 
 Run: python3 -m unittest discover -s deploy/tests
 """
+import hashlib
 import http.server
 import os
 import subprocess
@@ -101,6 +102,95 @@ class WaitPortalIdle(unittest.TestCase):
         self.assertNotIn("no robot serving", out.stdout)
         self.assertIn("no portal session open", out.stdout)
         self.assertEqual(f.hits, 4)
+
+
+def probe(url, tries="3", every="0"):
+    return subprocess.run(["bash", SCRIPT, "--probe", url, tries, every], capture_output=True, text=True, timeout=60)
+
+
+class Probe(unittest.TestCase):
+    """LF-100692: the post-deploy probe reads /healthz exactly like the wait does."""
+
+    def test_a_valid_answer_is_healthy(self):
+        for body in ('{"ok":true,"sessions":0}', '{"ok":true,"sessions":2,"launcher":"up"}'):
+            f = FakeHealthz([body])
+            out = probe(f.url)
+            f.close()
+            self.assertEqual(out.returncode, 0, body)
+            self.assertIn("healthy", out.stdout, body)
+
+    def test_a_launcher_reported_down_is_not_healthy(self):
+        # LF-100699: the stream answers, but no session could start
+        f = FakeHealthz(['{"ok":true,"sessions":0,"launcher":"down"}'])
+        out = probe(f.url)
+        f.close()
+        self.assertEqual(out.returncode, 1)
+        self.assertEqual(f.hits, 3)
+
+    def test_what_the_wait_calls_no_robot_the_probe_calls_unhealthy(self):
+        # the two readers used to disagree: a grep for "ok":true accepted a string session count
+        for body, status in (('{"ok":true,"sessions":"1"}', 200), ('{"ok":false}', 200), ("404 page not found", 404)):
+            f = FakeHealthz([body], status=status)
+            p = probe(f.url)
+            w, _ = run(f.url)
+            f.close()
+            self.assertEqual(p.returncode, 1, body)
+            self.assertIn("no robot serving", w.stdout, body)
+
+    def test_a_robot_that_comes_up_late_passes(self):
+        f = FakeHealthz(["502 Bad Gateway", "502 Bad Gateway", '{"ok":true,"sessions":0,"launcher":"up"}'])
+        out = probe(f.url, tries="5")
+        f.close()
+        self.assertEqual(out.returncode, 0)
+        self.assertEqual(f.hits, 3)
+
+    def test_the_dev_deploy_requires_the_launcher_to_be_reported_up(self):
+        # review of PR 1: a stream that fell back to another launcher mode reports no launcher at all
+        for body, expected in (('{"ok":true,"sessions":0}', 1), ('{"ok":true,"sessions":0,"launcher":"down"}', 1),
+                               ('{"ok":true,"sessions":0,"launcher":"up"}', 0)):
+            f = FakeHealthz([body])
+            out = subprocess.run(["bash", SCRIPT, "--probe", f.url, "2", "0", "--require-launcher"],
+                                 capture_output=True, text=True, timeout=60)
+            f.close()
+            self.assertEqual(out.returncode, expected, body)
+
+    def test_nothing_listening_is_not_healthy(self):
+        self.assertEqual(probe("http://127.0.0.1:9/healthz").returncode, 1)
+
+
+
+def fingerprint(tag):
+    """LF-100726: what the robot's /healthz reports for its tag (buildFingerprint in server.mjs)."""
+    return "b-" + hashlib.sha256(("lf-portal-robot\n" + tag).encode()).hexdigest()[:16]
+
+
+class ProbeVersion(unittest.TestCase):
+    """Review of PR 2: the probe must see the NEW robot, not the old one still answering."""
+
+    def test_the_fingerprint_matches_the_robots_test_vector(self):
+        # the same vector as tools/portal-robot/test/launcher-service.test.mjs
+        self.assertEqual(fingerprint("prod-abc"), "b-5b63b4260349e916")
+
+    def test_the_expected_version_must_answer(self):
+        new, old = fingerprint("prod-new"), fingerprint("prod-old")
+        cases = ('{"ok":true,"sessions":0,"launcher":"up","version":"%s"}' % new, 0),
+        cases += (('{"ok":true,"sessions":0,"launcher":"up","version":"%s"}' % old, 1),
+                  # an old robot that still reports its raw tag is not the new one either
+                  ('{"ok":true,"sessions":0,"launcher":"up","version":"prod-new"}', 1),
+                  ('{"ok":true,"sessions":0,"launcher":"up"}', 1))
+        for body, expected in cases:
+            f = FakeHealthz([body])
+            out = subprocess.run(["bash", SCRIPT, "--probe", f.url, "2", "0", "--require-launcher", "--expect-version", "prod-new"],
+                                 capture_output=True, text=True, timeout=60)
+            f.close()
+            self.assertEqual(out.returncode, expected, body)
+
+    def test_options_in_any_order(self):
+        f = FakeHealthz(['{"ok":true,"sessions":0,"launcher":"up","version":"%s"}' % fingerprint("v1")])
+        out = subprocess.run(["bash", SCRIPT, "--probe", f.url, "2", "0", "--expect-version", "v1", "--require-launcher"],
+                             capture_output=True, text=True, timeout=60)
+        f.close()
+        self.assertEqual(out.returncode, 0, out.stdout)
 
 
 if __name__ == "__main__":

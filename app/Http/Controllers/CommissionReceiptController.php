@@ -356,8 +356,11 @@ class CommissionReceiptController extends Controller
             DB::beginTransaction();
 
             // Delete document and file
-            if ($receipt->document_id) {
-                DocumentStorageService::deleteDocument($receipt->document);
+            // LF-100724 — um ficheiro que o disco recusa apagar desfaz tudo (o
+            // estado da comissão não volta atrás com o recibo ainda lá).
+            if ($receipt->document_id && $receipt->document
+                && ! DocumentStorageService::deleteDocument($receipt->document)) {
+                throw new \RuntimeException('Não foi possível apagar o ficheiro. Tente novamente; se voltar a acontecer, contacte o suporte.');
             }
 
             // Update commission status back to pending-receipt

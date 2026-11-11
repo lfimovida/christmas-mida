@@ -100,7 +100,7 @@ class ProcessTimelineTest extends TestCase
         $rows = $this->populate($proposal, $gc);
         // LF-1469: + os emails que uma pessoa enviou ao cliente e as respostas
         // pelo link (o acesso do detalhe, como em «Automáticos» antes).
-        $all = ['note', 'whatsapp', 'email', 'client_email', 'client_reply', 'platform', 'portal_robot'];
+        $all = ['note', 'whatsapp', 'email', 'client_email', 'client_reply', 'platform', 'portal_robot', 'whatsapp_consent'];
 
         $consultant = $this->staff('Consultant', 'co@lfimovida.pt');
         $proposal->forceFill(['creator_id' => $consultant->id])->save();
@@ -109,14 +109,14 @@ class ProcessTimelineTest extends TestCase
             // papel => fontes que vê
             'CEO'           => $all,
             'CreditManager' => $all,
-            'Consultant'    => ['note', 'whatsapp', 'client_email', 'client_reply', 'platform', 'portal_robot'], // criador do processo; sem a caixa (ProcessEmailAccess)
+            'Consultant'    => ['note', 'whatsapp', 'client_email', 'client_reply', 'platform', 'portal_robot', 'whatsapp_consent'], // criador do processo; sem a caixa (ProcessEmailAccess)
         ];
         // Os filtros do ecrã (decisão 3): «Emails» para os três cargos, com as
         // fontes que cada um vê — o consultor sem os fios da caixa.
         $chips = [
-            'CEO'           => ['note' => ['note'], 'whatsapp' => ['whatsapp'], 'email' => ['email', 'client_email', 'client_reply'], 'platform' => ['platform', 'portal_robot']],
-            'CreditManager' => ['note' => ['note'], 'whatsapp' => ['whatsapp'], 'email' => ['email', 'client_email', 'client_reply'], 'platform' => ['platform', 'portal_robot']],
-            'Consultant'    => ['note' => ['note'], 'whatsapp' => ['whatsapp'], 'email' => ['client_email', 'client_reply'], 'platform' => ['platform', 'portal_robot']],
+            'CEO'           => ['note' => ['note'], 'whatsapp' => ['whatsapp', 'whatsapp_consent'], 'email' => ['email', 'client_email', 'client_reply'], 'platform' => ['platform', 'portal_robot']],
+            'CreditManager' => ['note' => ['note'], 'whatsapp' => ['whatsapp', 'whatsapp_consent'], 'email' => ['email', 'client_email', 'client_reply'], 'platform' => ['platform', 'portal_robot']],
+            'Consultant'    => ['note' => ['note'], 'whatsapp' => ['whatsapp', 'whatsapp_consent'], 'email' => ['client_email', 'client_reply'], 'platform' => ['platform', 'portal_robot']],
         ];
         $populated = ['note', 'whatsapp', 'email', 'platform'];
 
@@ -560,6 +560,29 @@ class ProcessTimelineTest extends TestCase
         $this->assertSame(["portal_robot:{$entry->id}"], $this->keys($q(['sources' => ['portal_robot'], 'q' => 'titular Ana'])));
     }
 
+    /**
+     * LF-1646 — the WhatsApp permission given/withdrawn (process-history rows
+     * with the WhatsAppConsentHistory prefix) shows under «WhatsApp» as an
+     * internal row; look-alike rows without the prefix do not.
+     */
+    public function test_the_whatsapp_consent_lines_show_in_the_timeline(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '7001');
+        $statusId = $proposal->proposal_status_id ?? \App\Models\ProposalStatus::query()->value('id');
+        $proposal->forceFill(['proposal_status_id' => $statusId])->save();
+        $mine = \App\Services\WhatsAppConsentHistory::byClient($proposal->id, $statusId, $gc->id, true, false);
+        \App\Models\ProposalStatusHistory::create(['proposal_id' => $proposal->id, 'proposal_status_id' => $statusId, 'user_id' => null, 'description' => 'O 1.º titular retirou a autorização de contacto por WhatsApp na página pública.']);
+        $ceo = $this->staff('CEO', 'ceo@lfimovida.pt');
+
+        $r = $this->tl($ceo, $proposal, ['sources' => ['whatsapp', 'whatsapp_consent'], 'limit' => 50])->assertOk();
+        $this->assertSame(["whatsapp_consent:{$mine->id}"], $this->keys($r));
+        $item = $r->json('items.0');
+        $this->assertSame('internal', $item['direction']);
+        $this->assertSame('O 1.º titular retirou a autorização de contacto por WhatsApp na página pública.', $item['body']);
+        $this->assertSame(1, $r->json('counts.whatsapp_consent'));
+    }
+
     public function test_counts_ignore_the_chosen_source_but_respect_the_other_filters(): void
     {
         $gc = $this->staff('CreditTeamManager', 'gc@lfimovida.pt');
@@ -568,7 +591,7 @@ class ProcessTimelineTest extends TestCase
 
         $r = $this->tl($gc, $proposal, ['sources' => ['note'], 'direction' => 'in'])->assertOk();
         $this->assertSame([], $r->json('items'));
-        $this->assertSame(['note' => 0, 'whatsapp' => 1, 'email' => 1, 'client_email' => 0, 'client_reply' => 0, 'platform' => 0, 'portal_robot' => 0], $r->json('counts'));
+        $this->assertSame(['note' => 0, 'whatsapp' => 1, 'email' => 1, 'client_email' => 0, 'client_reply' => 0, 'platform' => 0, 'portal_robot' => 0, 'whatsapp_consent' => 0], $r->json('counts'));
     }
 
     public function test_empty_process_gives_empty_page_but_still_describes_its_sources(): void
@@ -579,7 +602,7 @@ class ProcessTimelineTest extends TestCase
         $r = $this->tl($gc, $proposal)->assertOk();
         $this->assertSame([], $r->json('items'));
         $this->assertNull($r->json('next_cursor'));
-        $this->assertSame(['note' => 0, 'whatsapp' => 0, 'email' => 0, 'client_email' => 0, 'client_reply' => 0, 'platform' => 0, 'portal_robot' => 0], $r->json('counts'));
+        $this->assertSame(['note' => 0, 'whatsapp' => 0, 'email' => 0, 'client_email' => 0, 'client_reply' => 0, 'platform' => 0, 'portal_robot' => 0, 'whatsapp_consent' => 0], $r->json('counts'));
         $this->assertSame([], $r->json('candidates'));
         $this->assertSame([], $r->json('people'));
     }
