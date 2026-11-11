@@ -96,7 +96,7 @@ test('hello returns version and the built-in host list', async () => {
   const w = boot();
   const r = await w.send('hello', {});
   assert.equal(r.ok, true);
-  assert.deepEqual(r.result.hosts, [RV]);
+  assert.deepEqual(r.result.hosts, [RV, 'www.realvidaseguros.pt']);
   assert.match(r.result.version, /^\d+\.\d+\.\d+$/);
 });
 
