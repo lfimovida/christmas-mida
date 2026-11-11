@@ -1399,6 +1399,25 @@ Route::middleware('auth')->group(function () {
         ->middleware(['role:CEO|FinancialDirector|OperationsDirector'])
         ->name('pdeads.eligible');
 
+    // LF-1656 — «Contabilidade»: o pacote mensal para a contabilidade. Flag
+    // ACCOUNTING_PACK_ENABLED + CEO/Direção Financeira (App\Support\AccountingAccess,
+    // a mesma regra do cartão da página inicial); 404 para os outros.
+    Route::middleware(\App\Http\Middleware\AccountingAccess::class)->prefix('contabilidade')->name('accounting.')->group(function () {
+        Route::get('/', [\App\Http\Controllers\AccountingController::class, 'index'])->name('index');
+        Route::post('/documentos', [\App\Http\Controllers\AccountingController::class, 'upload'])->name('upload');
+        Route::post('/documentos/mover', [\App\Http\Controllers\AccountingController::class, 'move'])->name('move');
+        Route::patch('/documentos/{document}', [\App\Http\Controllers\AccountingController::class, 'update'])->whereNumber('document')->name('update');
+        Route::delete('/documentos/{document}', [\App\Http\Controllers\AccountingController::class, 'destroy'])->whereNumber('document')->name('destroy');
+        Route::post('/documentos/{document}/excluir', [\App\Http\Controllers\AccountingController::class, 'exclude'])->whereNumber('document')->name('exclude');
+        Route::post('/documentos/{document}/incluir', [\App\Http\Controllers\AccountingController::class, 'include'])->whereNumber('document')->name('include');
+        Route::post('/documentos/{document}/ler', [\App\Http\Controllers\AccountingController::class, 'retry'])->whereNumber('document')->name('retry');
+        Route::get('/documentos/{document}/ficheiro', [\App\Http\Controllers\AccountingController::class, 'file'])->whereNumber('document')->name('file');
+        Route::get('/{year}/{month}', [\App\Http\Controllers\AccountingController::class, 'show'])->whereNumber(['year', 'month'])->name('month');
+        Route::post('/{year}/{month}/ler-por-ler', [\App\Http\Controllers\AccountingController::class, 'retryFailed'])->whereNumber(['year', 'month'])->name('retry-failed');
+        Route::get('/{year}/{month}/zip', [\App\Http\Controllers\AccountingController::class, 'exportZip'])->whereNumber(['year', 'month'])->name('export.zip');
+        Route::get('/{year}/{month}/excel', [\App\Http\Controllers\AccountingController::class, 'exportSpreadsheet'])->whereNumber(['year', 'month'])->name('export.xlsx');
+    });
+
     // Commission Receipt Routes
     Route::prefix('api/commissions')->group(function () {
         // Carregar/ver/descarregar/apagar o recibo depende do REGISTO

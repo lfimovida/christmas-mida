@@ -229,6 +229,13 @@ def main(argv):
         if networks:
             compose.setdefault("networks", {}).update(networks)
 
+    # LF-100614 (#985): the prod pipeline token cannot read the cap's value, so an empty
+    # cap is not caught before the restart; in prod (robot-only) empty falls back to the
+    # safe 1, never the robot compose's 3. Both containers keep reading the same variable.
+    if a.robot_only:
+        for name in ("portal-stream", "portal-launcher"):
+            compose["services"][name]["environment"]["PORTAL_STREAM_MAX_SESSIONS"] = "${PORTAL_STREAM_MAX_SESSIONS:-1}"
+
     yaml.safe_dump(compose, sys.stdout, sort_keys=False, allow_unicode=True, width=200)
 
 

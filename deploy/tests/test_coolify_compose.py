@@ -155,6 +155,8 @@ class WithRobot(unittest.TestCase):
         # the launcher enforces the same session cap as the stream, on its own
         self.assertEqual(self.s["portal-launcher"]["environment"]["PORTAL_STREAM_MAX_SESSIONS"],
                          self.s["portal-stream"]["environment"]["PORTAL_STREAM_MAX_SESSIONS"])
+        # DEV (app + robot in one stack) keeps the robot compose's default
+        self.assertEqual(self.s["portal-stream"]["environment"]["PORTAL_STREAM_MAX_SESSIONS"], "${PORTAL_STREAM_MAX_SESSIONS:-3}")
 
 
 class Refusals(unittest.TestCase):
@@ -235,8 +237,10 @@ class ProdRobotOnly(unittest.TestCase):
         self.assertIn(self.APP_NET, nets["portal-stream"])
 
     def test_the_session_cap_comes_from_the_environment_on_both_containers(self):
+        # #985: the prod token cannot read the value before the restart, so an empty cap
+        # must give prod's safe 1, never the robot compose's 3
         for name in ("portal-stream", "portal-launcher"):
-            self.assertEqual(self.s[name]["environment"]["PORTAL_STREAM_MAX_SESSIONS"], "${PORTAL_STREAM_MAX_SESSIONS:-3}", name)
+            self.assertEqual(self.s[name]["environment"]["PORTAL_STREAM_MAX_SESSIONS"], "${PORTAL_STREAM_MAX_SESSIONS:-1}", name)
 
     def test_robot_only_needs_the_robot_compose_and_the_app_mode_needs_the_image(self):
         out = subprocess.run([sys.executable, SCRIPT, "--robot-only"], cwd=ROOT, capture_output=True, text=True)
