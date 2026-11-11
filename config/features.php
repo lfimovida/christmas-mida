@@ -66,4 +66,16 @@ return [
         FILTER_VALIDATE_BOOLEAN
     ),
 
+    /*
+    | LF-1656 — «Contabilidade»: o pacote mensal de faturas, recibos e despesas
+    | que a Direção Financeira envia à contabilidade (ZIP + Excel). Desligado
+    | por omissão; liga-se com ACCOUNTING_PACK_ENABLED=true. Desligado, as rotas
+    | /contabilidade respondem 404 a todos, o cartão não aparece e a fila de
+    | leitura por IA não corre. Lê-se App\Support\Features::accounting().
+    */
+    'accounting' => filter_var(
+        EnvDefault::get('ACCOUNTING_PACK_ENABLED', false),
+        FILTER_VALIDATE_BOOLEAN
+    ),
+
 ];

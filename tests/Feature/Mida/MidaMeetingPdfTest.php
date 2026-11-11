@@ -99,13 +99,47 @@ class MidaMeetingPdfTest extends TestCase
         self::assertSame('ação', $rows[1]['text']);
     }
 
+    /** Recall's final transcript is provider data: an untrustworthy time reads as unknown, never absurd or a plausible 00:00. */
+    private function finalTranscriptTimes(array $segments): array
+    {
+        $method = new \ReflectionMethod(\App\Services\MidaMeet\MeetingPdf::class, 'transcript');
+        // Raw JSON text on purpose: 1e400 must reach json_decode as written (it decodes to INF).
+        $source = '['.implode(',', array_map(fn ($s) => '{"participant":{"name":"Ana"},"words":[{"text":"'.$s[1].'","start_timestamp":{"relative":'.$s[0].'}}]}', $segments)).']';
+        $times = [];
+        foreach ($method->invoke(new \App\Services\MidaMeet\MeetingPdf, $source) as $row) {
+            $times[$row['text']] = $row['time'];
+        }
+
+        return $times;
+    }
+
+    public function test_final_transcript_negative_infinite_and_unrepresentable_times_read_as_unknown(): void
+    {
+        $times = $this->finalTranscriptTimes([['5', 'valido'], ['-5', 'negativo'], ['1e400', 'infinito'], ['1e300', 'enorme']]);
+
+        self::assertSame('00:05', $times['valido']);
+        foreach (['negativo', 'infinito', 'enorme'] as $word) {
+            self::assertSame('--:--', $times[$word], $word);
+        }
+    }
+
+    public function test_final_transcript_keeps_real_times_after_24_hours(): void
+    {
+        self::assertSame('1500:00', $this->finalTranscriptTimes([['90000', 'depois-de-25h']])['depois-de-25h']);
+    }
+
+    public function test_final_transcript_time_beyond_the_observed_meeting_duration_reads_as_unknown(): void
+    {
+        self::markTestIncomplete('Temporal policy pending approval (observed-duration bound from started_at/ended_at).');
+    }
+
     public function test_pdf_reports_content_quality_without_changing_the_received_minutes(): void
     {
         $method = new \ReflectionMethod(\App\Services\MidaMeet\MeetingPdf::class, 'warnings');
         $source = "## Participantes\n- (nenhuma)\n\n## Resumo\n[00:00] Ana: ação. [00:01] Mida: resposta.\n\n## Decisões\n- [00:01] Mida: resposta.";
         $warnings = $method->invoke(new \App\Services\MidaMeet\MeetingPdf, $source, ['Ana']);
         self::assertCount(3, $warnings);
-        self::assertStringContainsString('conteúdo foi preservado', $warnings[0]);
+        self::assertStringContainsString('cita falas da transcrição em vez de as resumir', $warnings[0]);
         self::assertSame([], $method->invoke(new \App\Services\MidaMeet\MeetingPdf, "## Resumo\nTemas organizados.", []));
     }
 }

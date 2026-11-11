@@ -49,6 +49,10 @@ export const INLINE_FLASH = Object.freeze({
     'Admin/RequiredDocuments': ['warning'],
     // Toasts próprios com outro texto (o flash vai na descrição).
     'Admin/EmailSettings': ['success', 'error'],
+    // LF-1656 — os redirects voltam ao MESMO URL (o Inertia não dispara
+    // `navigate` e o toast global não sai): as páginas desenham o flash.
+    'Accounting/Index': ['success', 'warning', 'error'],
+    'Accounting/Month': ['success', 'warning', 'error'],
 });
 
 /**

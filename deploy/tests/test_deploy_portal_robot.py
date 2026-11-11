@@ -22,8 +22,10 @@ class Fake:
     """One HTTP server playing both the Coolify API (/api/v1/...) and the robot's /healthz."""
 
     def __init__(self, health, envs=("PORTAL_ROBOT_STREAM_SECRET", "APP_URL", "IMAGE_TAG", "PORTAL_STREAM_MAX_SESSIONS"),
-                 unauthenticated=False, empty=()):
+                 unauthenticated=False, empty=(), hidden=False):
         self.health, self.calls, self.envs, self.unauth, self.empty = list(health), [], list(envs), unauthenticated, set(empty)
+        # hidden: the token has no read:sensitive ability, Coolify leaves `value` out (run 12604)
+        self.hidden = hidden
         fake = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -41,6 +43,8 @@ class Fake:
                     fake.calls.append(("GET", self.path, self.headers.get("Authorization"), ""))
                     if fake.unauth:
                         return self._reply(200, '{"message":"Unauthenticated."}')
+                    if fake.hidden:
+                        return self._reply(200, json.dumps([{"key": k, "is_shown_once": False} for k in fake.envs]))
                     return self._reply(200, json.dumps([{"key": k, "value": "" if k in fake.empty else "secret-value"} for k in fake.envs]))
                 self._reply(404, "{}")
 
@@ -64,9 +68,14 @@ class Fake:
         self.server.shutdown()
 
 
+RD = "sha256:" + "1" * 64
+SD = "sha256:" + "2" * 64
+
+
 def run(cmd, fake, **env):
     e = dict(os.environ, ROBOT_SVC=SVC, ROBOT_HOST="portal-stream.example.pt", HEALTH_URL=fake.base + "/healthz",
              APP_NETWORK=APP_NET, REGISTRY="reg.example", TAG="prod-abc", COOLIFY_BASE=fake.base + "/api/v1",
+             ROBOT_DIGEST=RD, SESSION_DIGEST=SD,
              COOLIFY_TOKEN="tok", SETTLE_SECONDS="0", PROBE_TRIES="2", PROBE_EVERY="0", IDLE_MAX="2",
              PORTAL_IDLE_MISS_PAUSE="0")
     e.update(env)
@@ -104,9 +113,19 @@ class DeployPortalRobot(unittest.TestCase):
         compose = yaml.safe_load(base64.b64decode(json.loads(f.calls[1][3])["docker_compose_raw"]))
         self.assertEqual(sorted(compose["services"]), ["portal-egress", "portal-launcher", "portal-session-image", "portal-stream"])
         self.assertEqual(compose["services"]["portal-stream"]["networks"], ["default", APP_NET])
-        self.assertEqual(compose["services"]["portal-stream"]["image"], "reg.example/outsmartis/lf-portal-robot:${IMAGE_TAG}")
+        self.assertEqual(compose["services"]["portal-stream"]["image"], "reg.example/outsmartis/lf-portal-robot:${IMAGE_TAG}@" + RD)
+        self.assertEqual(compose["services"]["portal-session-image"]["image"], "reg.example/outsmartis/lf-portal-session:${IMAGE_TAG}@" + SD)
         self.assertEqual(json.loads(f.calls[2][3]), {"key": "IMAGE_TAG", "value": "prod-abc"})
         self.assertNotIn("secret-value", out.stdout + out.stderr)
+
+    def test_images_without_their_digests_are_never_deployed_by_tag_alone(self):
+        for env in ({"ROBOT_DIGEST": ""}, {"SESSION_DIGEST": ""}, {"ROBOT_DIGEST": "$(robotDigest)"}, {"SESSION_DIGEST": "prod-abc"}):
+            f = Fake([UP])
+            out = run("deploy", f, **env)
+            f.close()
+            self.assertEqual(out.returncode, 1, env)
+            self.assertIn("is not an image digest", out.stdout, env)
+            self.assertEqual(f.calls, [], env)
 
     def test_a_robot_that_does_not_come_up_healthy_fails_the_step(self):
         f = Fake(['{"ok":true,"sessions":0,"launcher":"down","version":"b-5b63b4260349e916"}'])
@@ -230,3 +249,45 @@ class Preflight(unittest.TestCase):
         # 30 tries x 10 s by default (the first deploy pulls the session image from the registry)
         script = open(SCRIPT, encoding="utf-8").read()
         self.assertIn('"${PROBE_TRIES:-30}"', script)
+
+
+class TokenWithoutReadSensitive(unittest.TestCase):
+    """Run 12604 (10/11): the prod pipeline token (abilities deploy/read/write) gets the env
+    listing without `value`; the set secret read as empty and the robot was never deployed."""
+
+    def test_hidden_values_deploy_with_a_warning(self):
+        f = Fake([UP], hidden=True)
+        out = run("deploy", f)
+        f.close()
+        self.assertEqual(out.returncode, 0, out.stdout)
+        self.assertIn("##[warning]portal robot: the Coolify token cannot read variable values", out.stdout)
+        self.assertEqual([c[0] for c in f.calls], ["GET", "PATCH", "PATCH", "POST"])
+        # the probe cannot see an empty session cap: the compose sent must fall back to prod's 1
+        body = json.loads(next(c[3] for c in f.calls if c[0] == "PATCH" and "docker_compose_raw" in c[3]))
+        compose = base64.b64decode(body["docker_compose_raw"]).decode()
+        self.assertIn("${PORTAL_STREAM_MAX_SESSIONS:-1}", compose)
+        self.assertNotIn("${PORTAL_STREAM_MAX_SESSIONS:-3}", compose)
+
+    def test_hidden_values_still_need_every_variable_to_exist(self):
+        for envs in (("APP_URL", "IMAGE_TAG", "PORTAL_STREAM_MAX_SESSIONS"),
+                     ("PORTAL_ROBOT_STREAM_SECRET", "APP_URL", "PORTAL_STREAM_MAX_SESSIONS")):
+            f = Fake([UP], envs=envs, hidden=True)
+            out = run("deploy", f)
+            f.close()
+            self.assertEqual(out.returncode, 1, envs)
+            self.assertEqual([c[0] for c in f.calls], ["GET"], "nothing patched or restarted")
+
+    def test_hidden_values_and_a_launcher_that_does_not_start_fail_the_step(self):
+        # an empty/short PORTAL_STREAM_SECRET stops the launcher: the probe is the guard
+        f = Fake(['{"ok":true,"sessions":0,"launcher":"down","version":"prod-abc"}'], hidden=True)
+        out = run("deploy", f)
+        f.close()
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("##[error]the app is deployed but the portal robot is not healthy", out.stdout)
+
+    def test_a_listing_with_values_is_still_checked_strictly(self):
+        f = Fake([UP], empty=("PORTAL_ROBOT_STREAM_SECRET",))
+        out = run("deploy", f)
+        f.close()
+        self.assertEqual(out.returncode, 1)
+        self.assertNotIn("cannot read variable values", out.stdout)
