@@ -1274,6 +1274,41 @@ class MidaChatUploadsTest extends TestCase
         return $seen;
     }
 
+    /**
+     * MED (delta) — o cabeçalho do cartão como cabeçalho conta em qualquer
+     * tamanho de página: a frente do CC e um recibo na mesma página digitalizada
+     * (> 1500 caracteres), ou uma frente com muito ruído do OCR. A linha de
+     * identificação de um contrato não é cabeçalho.
+     */
+    public function test_a_card_heading_counts_at_any_page_length(): void
+    {
+        $classifier = \App\Services\Mida\Attachments\MidaAttachmentClassifier::class;
+        $payslip = implode("\n", array_map(fn ($i) => "Linha {$i}: vencimento base 1500,00 IRS retido 150,00 Seguranca Social 165,00", range(1, 25)));
+        $mixed = "REPÚBLICA PORTUGUESA\nCARTÃO DE CIDADÃO\nSINTETICA-MISTO\n".$payslip;
+        $noisy = "| CARTAO DE CIDADAO ~\nSINTETICA-RUIDO\n".str_repeat("~ ;l1 ,.. i| .. ,;: ll1 ~~ . '' ,, ;\n", 50);
+        $inline = 'texto do scan REPUBLICA PORTUGUESA CARTAO DE CIDADAO SINTETICA-LINHA '.str_replace("\n", ' ', $payslip);
+        foreach (['misto' => $mixed, 'ruído' => $noisy, 'perto de REPÚBLICA PORTUGUESA' => $inline] as $case => $text) {
+            $this->assertGreaterThan($classifier::CARD_MAX_CHARS, mb_strlen($text), $case);
+            $this->assertTrue($classifier::looksLikeCitizenCard($text, 1), $case);
+            $this->fakeScannedPdf($text);
+            $row = $this->uploadOne($this->pdfFile(['a'], 'misto.pdf'));
+            $this->assertTrue($row->cc_suspected, $case);
+            $this->assertNull($row->extracted_text);
+        }
+        $this->assertStringNotContainsString('SINTETICA', json_encode(DB::table('mida_attachments')->get()));
+
+        // A identificação num contrato: com o n.º, perto de «República Portuguesa», ou partida numa linha.
+        $contract = "CONTRATO PROMESSA DE COMPRA E VENDA\n"
+            ."Documento de identificação: Cartão de Cidadão n.º 12345678\n"
+            ."Documento de identificação: Cartão de Cidadão n.º 87654321, emitido pela República Portuguesa\n"
+            ."Segundo outorgante, documento de\nidentificação: Cartão de Cidadão\n".self::clauses(8);
+        $this->assertFalse($classifier::looksLikeCitizenCard($contract, 1));
+        $this->fakeScannedPdf($contract, ocr: false);
+        $row = $this->uploadOne($this->pdfFile(['a'], 'contrato.pdf'));
+        $this->assertFalse($row->cc_suspected);
+        $this->assertSame('contract', $row->detected_type);
+    }
+
     public function test_a_payslip_and_an_irs_pdf_are_not_flagged_as_cc(): void
     {
         $payslip = $this->uploadOne($this->pdfFile(['RECIBO DE VENCIMENTO Nome: Joana Sintetica NIF: 123456789', 'Vencimento base 1500,00 IRS retido 150,00 Seguranca Social 165,00 Liquido a receber 1185,00']));

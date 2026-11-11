@@ -70,6 +70,43 @@ final class MidaAttachmentClassifier
         .'(?:respetivo\s+|respectivo\s+)?(?:cart\S{1,3}\s*d[eo]\s*cidad\S{1,3}|citizen\s*card|bilhete\s*de\s*identidade)'
         .'(?:\s*(?:com\s*o\s*)?n\W{0,3}[o0º°]?\W{0,3}\s*[0-9][0-9 ]{3,}[a-z0-9 ]{0,6})?/u';
 
+    /** «CARTÃO DE CIDADÃO» (também mal lido: «CARTÄO», «CARTAD DE CIDADAO»), «CITIZEN CARD». */
+    private const HEADER = 'cart\\S{1,3}\\s*d[eo]\\s*cidad\\S{1,3}|citizen\\s*card|carte\\s*de\\s*citoyen';
+
+    /**
+     * O cabeçalho do cartão como cabeçalho, em qualquer tamanho de página (um CC
+     * digitalizado ao lado de um recibo, ou um OCR com ruído, passa dos 1500):
+     *  - uma linha que é quase só a frase (até 4 caracteres de ruído de cada
+     *    lado; «REPÚBLICA PORTUGUESA» antes e «CITIZEN CARD»/«PORTUGAL»/«PRT»
+     *    depois contam);
+     *  - ou a frase a ≤ 60 caracteres de «REPÚBLICA PORTUGUESA», «CITIZEN CARD»
+     *    ou «IDENTITY CARD», sem um n.º logo a seguir. «PORTUGAL» sozinho não
+     *    conta aqui (está em todas as moradas dos contratos).
+     * Corre sobre o texto já sem as citações; «Documento de identificação:
+     * Cartão de Cidadão n.º …» de um contrato não é cabeçalho.
+     */
+    private static function cardHeading(string $uncited): bool
+    {
+        $heading = '/^.{0,4}(?:republica\s*portuguesa\W*)?(?:'.self::HEADER.')(?:\W*(?:citizen\s*card|identity\s*card|portugal|prt))?.{0,4}$/u';
+        foreach (preg_split('/\R/u', $uncited) ?: [] as $line) {
+            if (preg_match($heading, trim($line))) {
+                return true;
+            }
+        }
+        $flat = preg_replace('/\s+/u', ' ', $uncited) ?? '';
+        if (! preg_match_all('/(?>'.self::HEADER.')(?!\s*n\W{0,3}[o0º°]?\W{0,3}\s*\d)/u', $flat, $hits, PREG_OFFSET_CAPTURE)) {
+            return false;
+        }
+        foreach ($hits[0] as [$hit, $offset]) {
+            $around = mb_strcut($flat, max(0, $offset - 60), 60).' '.mb_strcut($flat, $offset + strlen($hit), 60);
+            if (preg_match('/republica\s*portuguesa|citizen\s*card|identity\s*card/u', $around)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /**
      * Parece um Cartão de Cidadão (decisão D5 b; na dúvida, sim). A visão (fotos
      * e 1.ª página de um digitalizado) é a segunda rede.
@@ -77,6 +114,7 @@ final class MidaAttachmentClassifier
      *    confusões do OCR — uma linha a começar por `I<PRT`/`IDPRT`/`IKPRT`, ou
      *    duas linhas de 28-32 caracteres [A-Z0-9<] com números e enchimento.
      *    Uma corrida de «<<<<» sozinha (um separador) não chega.
+     *  - Em qualquer tamanho: o cabeçalho do cartão como cabeçalho (cardHeading).
      *  - Só num documento do tamanho de um cartão (≤ CARD_MAX_PAGES páginas e
      *    ≤ CARD_MAX_CHARS caracteres): «CARTÃO DE CIDADÃO» mesmo mal lido
      *    («CARTÄO», «CARTAD DE CIDADAO») ou «CITIZEN CARD», fora de uma citação
@@ -94,12 +132,15 @@ final class MidaAttachmentClassifier
             return true;
         }
 
-        $ascii = preg_replace('/\s+/u', ' ', self::fold($text)) ?? '';
-        $ascii = preg_replace(self::CITATION, ' ', $ascii) ?? $ascii;
+        $uncited = preg_replace(self::CITATION, ' ', self::fold($text)) ?? '';
+        if (self::cardHeading($uncited)) {
+            return true;
+        }
+        $ascii = preg_replace('/\s+/u', ' ', $uncited) ?? '';
         if (($pages !== null && $pages > self::CARD_MAX_PAGES) || mb_strlen(trim($ascii)) > self::CARD_MAX_CHARS) {
             return false;
         }
-        if (preg_match('/cart\S{1,3}\s*d[eo]\s*cidad\S{1,3}|citizen\s*card|carte\s*de\s*citoyen/u', $ascii)) {
+        if (preg_match('/'.self::HEADER.'/u', $ascii)) {
             return true;
         }
         $pt = 0;
