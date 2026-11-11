@@ -527,21 +527,23 @@ class FineFieldMapper
         if (! str_contains($flat, 'euribor') && ! preg_match('/\be(1|3|6|12)m\b/', $flat)) {
             return null;
         }
-        if (preg_match('/\be(1|3|6|12)m\b/', $flat, $m)) {
+        $flat = str_replace(['tres', 'seis', 'doze', ' um mes', ' um ano', ' 1 ano'], ['3', '6', '12', ' 1 mes', ' 12 meses', ' 12 meses'], $flat);
+
+        // #1033 delta review: the stated tenor first. A day-count note («base
+        // 360 dias»), «revisão anual» or «média mensal» elsewhere in the text
+        // must not beat «a 6 meses».
+        if (preg_match('/\be(1|3|6|12)m\b/', $flat, $m)
+            || preg_match('/euribor\D{0,4}\b(1|3|6|12)\s*(m|mes|meses|month|months)\b/', $flat, $m)
+            || preg_match('/euribor\D{0,4}\b(1|3|6|12)\b(?!\s*[,.]?\d*\s*%)(?!\s*[,.]\d)/', $flat, $m)) {
             return (int) $m[1];
         }
-        foreach (['mensal' => 1, 'trimestral' => 3, 'semestral' => 6, 'anual' => 12] as $word => $months) {
-            if (str_contains($flat, $word)) {
-                return $months;
-            }
-        }
-        if (preg_match('/\b(30|90|180|360|365)\s*dias\b/', $flat, $m)) {
+
+        // Fallbacks, only right after «euribor»: «Euribor a 180 dias», «Euribor semestral».
+        if (preg_match('/euribor\D{0,4}\b(30|90|180|360|365)\s*dias\b/', $flat, $m)) {
             return ['30' => 1, '90' => 3, '180' => 6, '360' => 12, '365' => 12][$m[1]];
         }
-        $flat = str_replace(['tres', 'seis', 'doze', ' um mes'], ['3', '6', '12', ' 1 mes'], $flat);
-        if (preg_match('/euribor\D{0,4}\b(1|3|6|12)\b(?!\s*[,.]\d)/', $flat, $m)
-            || preg_match('/\b(1|3|6|12)\s*(m|mes|meses|month|months)\b/', $flat, $m)) {
-            return (int) $m[1];
+        if (preg_match('/euribor\s+(?:a\s+)?(trimestral|semestral)\b/', $flat, $m)) {
+            return $m[1] === 'semestral' ? 6 : 3;
         }
 
         return null;

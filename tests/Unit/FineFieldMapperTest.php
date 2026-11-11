@@ -422,6 +422,10 @@ class FineFieldMapperTest extends TestCase
             ['Euribor a 6 meses', 6], ['Euribor 6M', 6], ['Euribor a 6 meses (2,5%)', 6], ['Euribor a 180 dias', 6],
             ['E6M', 6], ['Euribor 6-meses', 6], ['Euribor semestral', 6], ['Euribor 6', 6], ['Euribor a três meses', 3],
             ['Euribor a 12 meses', 12], ['Euribor 12M = 2.401 %', 12], ['Euribor 12 meses (média de 6 meses)', 12],
+            // #1033 delta review: other words in the text never beat the stated tenor.
+            ['Euribor a 3 meses (base 360 dias)', 3], ['Euribor a 6 meses; revisão anual', 6],
+            ['Euribor a 6 meses (taxa anual 2,5%)', 6], ['Euribor a 6 meses, média mensal', 6], ['Euribor a 1 ano', 12],
+            ['Euribor 3%', null], ['Euribor (3%)', null], ['Euribor 6,1', null],
             ['Euribor 2,536', null], ['Euribor', null], ['Lisbor 3 meses', null], ['', null],
         ];
     }
