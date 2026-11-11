@@ -332,6 +332,14 @@ class CommissionReceiptController extends Controller
             abort(403, 'Não tem permissão para aceder a esta comissão.');
         }
 
+        // LF-100679 — apagar tem a regra do upload(): o próprio, a Direção
+        // Financeira ou o CEO. As chefias veem o recibo da equipa
+        // (canAccessCommission) mas não o apagam.
+        $user = Auth::guard('web')->user();
+        if (!$user->hasAnyRole(['FinancialDirector', 'CEO']) && (int)$commission->user_id !== (int)$user->id) {
+            abort(403, 'Só pode apagar recibos das suas próprias comissões.');
+        }
+
         // LF-100421 — o recibo de uma comissão paga não se apaga: apagar
         // repunha «Pendente de Recibo» e, tirado o último recibo pago, o mês
         // deixava de estar fechado e podia ser regenerado. Mesma regra do
