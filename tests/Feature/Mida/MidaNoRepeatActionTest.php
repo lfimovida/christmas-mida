@@ -548,6 +548,63 @@ class MidaNoRepeatActionTest extends TestCase
         $this->assertSame('form:lead_create', $first->fresh()->tool_calls['action_done']['target'], 'a marca fica');
     }
 
+    /**
+     * Revisão independente F1: a retirada RGPD que termina enquanto uma ação nova
+     * retira as impressões antigas nunca é desfeita. Com ler-e-regravar, a cópia
+     * lida antes da retirada repunha o recibo do list_leads e o tool_lead_ids da
+     * lead retirada. O gancho põe a retirada logo a seguir a essa leitura; sem
+     * leitura (instrução atómica) não dispara, e a retirada corre no fim.
+     */
+    public function test_a_withdrawal_during_the_fingerprint_retirement_is_never_undone(): void
+    {
+        $ceo = $this->staff('CEO', 'norepeat-f1@synthetic.test');
+        [$process, , $consent] = $this->creditProcess($ceo, 'LFS.10.976');
+        Lead::create(['source' => 'manual', 'name' => 'Lead Retirada Sintética', 'interest' => 'financiamento', 'proposal_id' => $process->id]);
+        $provider = (new MidaFakeProvider)->willCallTool('list_leads', ['limit' => 10], 'r1')
+            ->willCallTool('open_page', ['form' => 'lead_create', 'prefill' => self::PREFILL], 'r2');
+        $conversation = $this->conversation($ceo);
+        $answer = $this->send($ceo, $provider, $conversation, 'Lista as minhas leads e abre o formulário de nova lead com Rui Sintético, 912345678, rui@cliente.test');
+        $meta = fn () => json_decode((string) DB::table('mida_messages')->where('id', $answer->id)->value('tool_calls'), true) ?? [];
+        $this->assertNotSame([], $meta()['tool_lead_ids'] ?? [], 'o cenário precisa de um recibo da lead');
+        $this->assertArrayHasKey('args_hash', $meta()['action_done']);
+
+        $withdraw = fn () => \App\Services\RgpdConsentWithdrawalService::withdraw($consent, '245678913', \Illuminate\Http\Request::create('/', 'POST'));
+        $fired = false;
+        MidaMessage::retrieved(function (MidaMessage $row) use (&$fired, $answer, $withdraw) {
+            if (! $fired && $row->id === $answer->id
+                && in_array('retireOlderFingerprints', array_column(debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 40), 'function'), true)) {
+                $fired = true;
+                $withdraw();
+            }
+        });
+        $provider->willCallTool('navigate_platform', ['destination' => 'calendar'], 'call_2');
+        $this->send($ceo, $provider, $conversation, 'agora leva-me ao calendário');
+        if (! $fired) {
+            $withdraw();
+        }
+
+        $after = $meta();
+        $this->assertSame([], $after['tool_lead_ids'] ?? [], 'a lead retirada não volta aos metadados');
+        $this->assertSame([], $after['tool_evidence'] ?? [], 'o recibo apagado não volta');
+        $this->assertArrayNotHasKey('args_hash', $after['action_done']);
+    }
+
+    /** C1: a retirada das impressões só tira o args_hash; o resto dos metadados fica igual. */
+    public function test_retiring_a_fingerprint_removes_only_the_args_hash(): void
+    {
+        $ceo = $this->staff('CEO', 'norepeat-only-hash@synthetic.test');
+        $provider = new MidaFakeProvider;
+        $conversation = $this->formOpened($ceo, $provider);
+        $first = MidaMessage::where('conversation_id', $conversation->id)->where('role', 'assistant')->sole();
+        $before = $first->tool_calls;
+        unset($before['action_done']['args_hash']);
+
+        $provider->willCallTool('navigate_platform', ['destination' => 'calendar'], 'call_2');
+        $this->send($ceo, $provider, $conversation, 'agora leva-me ao calendário');
+
+        $this->assertEquals($before, $first->fresh()->tool_calls);
+    }
+
     // ------------------------------------------- pelo HTTP (MidaController)
 
     /** O mesmo widget, pela rota: o controlador tem de deixar passar as chaves da página. */

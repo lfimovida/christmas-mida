@@ -909,10 +909,18 @@ class MidaChatService
      * args_hash é um HMAC (chave da APP_KEY) da chamada, só para comparar por
      * igualdade (MidaNavigation::repeatsAction).
      *
-     * @return array{tool: string, target: string, label: string, confirmation: bool, args_hash: string}
+     * A ida ao portal da Real Vida (LF-1676) fica marcada como feita, mas sem
+     * args_hash (a guarda não a compara) e sem retirar a confirmação do
+     * histórico: «A abrir o portal da Real Vida (apólice …)…» é o contexto de
+     * que o modelo precisa nos turnos seguintes.
+     *
+     * @return array{tool: string, target: string, label: string, confirmation: bool, args_hash?: string}
      */
     private static function actionDone(string $tool, array $args, bool $serverConfirmation): array
     {
+        if ($tool === \App\Services\Mida\Browser\MidaBrowser::TOOL) {
+            return ['tool' => $tool, 'target' => 'browser:real_vida', 'label' => 'o portal da Real Vida', 'confirmation' => false];
+        }
         $tool = $tool === 'open_page' ? 'open_page' : 'navigate_platform';
         $label = null;
         if ($tool === 'open_page') {
@@ -994,18 +1002,17 @@ class MidaChatService
      * LF-100712 — o args_hash só serve à guarda, que compara apenas com a ação
      * mais recente: quando outra ação fica gravada, as impressões anteriores
      * desta conversa deixam de servir e saem (a marca fica, para o histórico).
+     *
+     * Uma só instrução, sem ler e regravar: a retirada RGPD reescreve estes
+     * metadados sob os seus locks e uma cópia lida antes dela reporia o que
+     * ela apagou (recibos, tool_lead_ids). O JSON_REMOVE corre sobre a linha
+     * atual e só tira o args_hash.
      */
     private function retireOlderFingerprints(MidaConversation $conversation, int $keepId): void
     {
-        $rows = $conversation->messages()->where('role', 'assistant')->where('id', '<', $keepId)
-            ->where('tool_calls', 'like', '%args_hash%')->get();
-        foreach ($rows as $row) {
-            $meta = (array) $row->tool_calls;
-            if (isset($meta['action_done']['args_hash'])) {
-                unset($meta['action_done']['args_hash']);
-                $row->forceFill(['tool_calls' => $meta])->saveQuietly();
-            }
-        }
+        $conversation->messages()->where('role', 'assistant')->where('id', '<', $keepId)
+            ->whereNotNull('tool_calls->action_done->args_hash')
+            ->toBase()->update(['tool_calls' => \Illuminate\Support\Facades\DB::raw("JSON_REMOVE(tool_calls, '$.action_done.args_hash')")]);
     }
 
     /** «O formulário «Nova lead» já está aberto. Em que posso ajudar?» — rótulo do catálogo, sem valores. */

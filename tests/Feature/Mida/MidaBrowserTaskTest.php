@@ -5,6 +5,7 @@ namespace Tests\Feature\Mida;
 use App\Models\BusinessSector;
 use App\Models\InsuranceType;
 use App\Models\MidaConversation;
+use App\Models\MidaMessage;
 use App\Models\Policy;
 use App\Models\PolicyStatus;
 use App\Models\User;
@@ -319,6 +320,32 @@ class MidaBrowserTaskTest extends TestCase
         $this->assertSame('browser_task', $nav['kind'] ?? null, $response->getContent());
         $this->assertStringStartsWith('A abrir o portal da Real Vida', $response->json('message.content'));
         $this->assertNotNull(app(MidaBrowser::class)->find($nav['run_id'], $this->ceo));
+    }
+
+    /**
+     * LF-100712 × LF-1676: a ida ao portal fica marcada como feita, sem args_hash
+     * nem valores, e o histórico guarda a confirmação com a apólice (o contexto
+     * do turno seguinte). Uma navegação a seguir não é recusada.
+     */
+    public function test_a_browser_task_is_marked_done_and_keeps_its_context_in_the_history(): void
+    {
+        $this->model->queue = [[MidaBrowser::TOOL, ['policy_id' => $this->policy->id]]];
+        $first = $this->actingAs($this->ceo)->postJson("/web-api/mida/conversations/{$this->conversation->id}/messages", [
+            'message' => 'Vai buscar os documentos da apólice 07/428001 à Real Vida',
+        ])->assertOk();
+
+        $done = MidaMessage::findOrFail($first->json('message.id'))->tool_calls['action_done'] ?? null;
+        $this->assertSame(['tool' => MidaBrowser::TOOL, 'target' => 'browser:real_vida', 'label' => 'o portal da Real Vida', 'confirmation' => false], $done);
+
+        $this->model->queue = [['navigate_platform', ['destination' => 'calendar']]];
+        $second = $this->actingAs($this->ceo)->postJson("/web-api/mida/conversations/{$this->conversation->id}/messages", [
+            'message' => 'Agora mostra-me o calendário',
+        ])->assertOk();
+        $this->assertNotNull($second->json('message.navigation'), 'a navegação seguinte não é recusada');
+
+        $history = collect(end($this->model->seen))->where('role', 'assistant')->pluck('content')->implode("\n");
+        $this->assertStringContainsString('[Ação concluída num pedido anterior: abri o portal da Real Vida.', $history);
+        $this->assertStringContainsString('A abrir o portal da Real Vida (apólice 07/428001)', $history);
     }
 
     public function test_logs_carry_no_page_text_nor_link_text(): void
