@@ -30,7 +30,7 @@ const DetailRow = React.forwardRef(({ label, value, children, numeric = false, c
     const blank = isBlank(content);
     return (
         <div ref={ref} className={cn("flex items-baseline justify-between gap-4 py-2", className)} {...props}>
-            <dt className="shrink-0 text-xs leading-5 text-fg-secondary">{label}</dt>
+            <dt className="max-w-[50%] shrink-0 break-words text-xs leading-5 text-fg-secondary">{label}</dt>
             <dd
                 className={cn(
                     "min-w-0 break-words text-right text-sm font-medium leading-5",

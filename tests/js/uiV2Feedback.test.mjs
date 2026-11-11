@@ -13,7 +13,8 @@ import { render, act } from './reactHarness.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const inertiaStub = `import React from 'react';
-export const Link = ({ href, children, ...p }) => React.createElement('a', { href, ...p }, children);
+// forwardRef, como o <Link> verdadeiro do Inertia (o ref chega ao <a>)
+export const Link = React.forwardRef(({ href, children, ...p }, ref) => React.createElement('a', { ref, href, ...p }, children));
 export const router = { on() { return () => {}; } };
 export const usePage = () => ({ props: {} });`;
 const ui = await loadModule('Components/ui/v2/index.js', { inertiaStub });
@@ -140,4 +141,26 @@ test('ActionRow (refeito sobre ActionButton): mesmo nome acessível e mesma cáp
     assert.match(out, /<a href="\/leads\/1" aria-label="Apanhar: Nuno Batista" class="[^"]*bg-action-secondary/);
     assert.match(html(h(ui.ActionRow, { title: 'C', actionLabel: 'Preencher', onAction() {} })), /<button type="button" aria-label="Preencher: C"/);
     assert.doesNotMatch(html(h(ui.ActionRow, { title: 'C', actionLabel: 'Abrir' })), /<a |<button/);
+});
+
+// ── Revisão adversarial (LOW) ───────────────────────────────────────────────
+test('revisão: Banner com icon={null} ou {false} não tem ícone (como o EmptyState) e não rebenta', () => {
+    assert.doesNotMatch(html(h(ui.Banner, { title: 't', icon: null })), /<svg/);
+    assert.doesNotMatch(html(h(ui.Banner, { title: 't', icon: false })), /<svg/);
+    assert.match(html(h(ui.Banner, { title: 't' })), /<svg/);
+});
+
+test('revisão: ActionButton passa o ref e não perde o onClick num link', () => {
+    let got = null;
+    let clicked = 0;
+    const r = render(h(ui.ActionButton, { href: '/x', onClick: () => clicked++, ref: (n) => { got = n; } }, 'Abrir'));
+    const a = all(r, 'a')[0];
+    assert.equal(got, a, 'o ref chega ao elemento');
+    act(() => a.props.onClick());
+    assert.equal(clicked, 1);
+    r.unmount();
+});
+
+test('revisão: rótulo longo fica com metade da linha no máximo (o valor não encolhe até uma letra)', () => {
+    assert.match(html(h(ui.DetailRow, { label: 'Diretor de Distrito Júnior responsável', value: 'Tomás Pereira' })), /<dt class="max-w-\[50%\][^"]*break-words/);
 });

@@ -19,7 +19,9 @@ import { ActionButton } from "./action-button";
 //
 // Sem papel ARIA por omissão: um aviso que já está na página quando ela abre
 // não é uma notícia. `live="polite"` (role=status) ou `live="assertive"`
-// (role=alert) só para avisos que aparecem depois de uma ação.
+// (role=alert) só para avisos que aparecem depois de uma ação. Atenção: alguns
+// leitores de ecrã não anunciam uma região «polite» que já chega com texto;
+// para isso, monte o Banner vazio e encha-o depois, ou use `assertive`.
 
 export const BANNER_TONES = {
     positive: { box: "bg-surface-positive-subtle", ink: "text-fg-positive", Icon: CheckCircle2 },
@@ -34,7 +36,8 @@ const LIVE_ROLE = { polite: "status", assertive: "alert" };
 const Banner = React.forwardRef(
     ({ tone = "info", title, children, actionLabel, href, onAction, actionAriaLabel, live, icon, className, ...props }, ref) => {
         const t = BANNER_TONES[tone] ?? BANNER_TONES.info;
-        const Icon = icon ?? t.Icon;
+        // como no EmptyState: sem `icon` → o do tom; `icon={null}`/`false` → nenhum
+        const Icon = icon === undefined ? t.Icon : icon;
         return (
             <div
                 ref={ref}
@@ -43,7 +46,7 @@ const Banner = React.forwardRef(
                 {...props}
             >
                 <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                    <Icon aria-hidden="true" className={cn("mt-0.5 h-4 w-4 shrink-0", t.ink)} />
+                    {Icon && <Icon aria-hidden="true" className={cn("mt-0.5 h-4 w-4 shrink-0", t.ink)} />}
                     <div className="min-w-0">
                         {title && <p className={cn("text-sm font-semibold leading-5", t.ink)}>{title}</p>}
                         {children && <div className="text-xs leading-5 text-fg-primary">{children}</div>}
