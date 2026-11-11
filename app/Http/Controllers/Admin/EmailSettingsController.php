@@ -191,7 +191,7 @@ class EmailSettingsController extends Controller
             }
             $active = (bool) ($row['active'] ?? false);
             if ($active && $e164 === null) {
-                $errors["teams.{$team}.phone"] = 'Indica o número antes de ativar.';
+                $errors["teams.{$team}.phone"] = 'Indique o número antes de ativar.';
             }
             $teams[$team] = ['phone' => $e164, 'active' => $active];
         }

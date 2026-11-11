@@ -39,7 +39,7 @@ class WhatsAppTeamsDemoSeed extends Command
 
         $user = User::where('email', (string) $this->option('user'))->first();
         if (! $user) {
-            $this->error('Indica --user=<email> de um utilizador existente.');
+            $this->error('Indique --user=<email> de um utilizador existente.');
 
             return self::FAILURE;
         }

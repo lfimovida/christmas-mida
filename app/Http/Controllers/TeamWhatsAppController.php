@@ -34,7 +34,7 @@ class TeamWhatsAppController extends Controller
         ], [], ['body' => 'mensagem']);
         $body = trim($validated['body']);
         if ($body === '') {
-            return back()->withErrors(['body' => 'Escreve a mensagem.']);
+            return back()->withErrors(['body' => 'Escreva a mensagem.']);
         }
 
         [$team, $type, $subjectId, $phone] = $this->resolveWritable($subject, $id);
@@ -53,7 +53,7 @@ class TeamWhatsAppController extends Controller
         ], [], ['body' => 'mensagem']);
         $body = trim($validated['body']);
         if ($body === '') {
-            return back()->withErrors(['body' => 'Escreve a mensagem do cliente.']);
+            return back()->withErrors(['body' => 'Escreva a mensagem do cliente.']);
         }
 
         [$team, $type, $subjectId, $phone] = $this->resolveWritable($subject, $id);
@@ -80,7 +80,7 @@ class TeamWhatsAppController extends Controller
                 abort(404);
             }
             if (! TeamWhatsApp::policyWritableBy($user, $policy)) {
-                abort(403, 'Não tens permissão para escrever ao cliente desta apólice.');
+                abort(403, 'Sem permissão para escrever ao cliente desta apólice.');
             }
             $raw = ClientContactResolver::for([$policy->taxpayer_number], [$policy->id])
                 ->contact($policy->taxpayer_number, $policy->id, null)['phone'];
@@ -94,7 +94,7 @@ class TeamWhatsAppController extends Controller
             }
             $process = RealEstateProcess::query()->visibleTo($user)->findOrFail($id);
             if (! app(RealEstateProcessController::class)->canMessageClient($process)) {
-                abort(403, 'Não tens permissão para escrever ao cliente deste processo.');
+                abort(403, 'Sem permissão para escrever ao cliente deste processo.');
             }
 
             return ['imobiliario', TeamWhatsApp::SUBJECT_REAL_ESTATE, (int) $process->id, $this->usablePhone($process->owner_phone)];
