@@ -743,6 +743,78 @@ class AccountingEmailCaptureTest extends TestCase
                 ->where('checks', fn ($checks) => ! collect($checks)->contains(fn ($c) => $c['kind'] === 'email_unreadable')));
     }
 
+    /** @return array<string, array{0: string}> */
+    public static function lastAttemptFailures(): array
+    {
+        return ['AI down on the last attempt' => ['ai_unavailable'], 'read interrupted on the last attempt' => ['interrupted']];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('lastAttemptFailures')]
+    public function test_invoice_fields_from_an_earlier_read_survive_a_different_failure_on_the_last_attempt(string $lastFailure): void
+    {
+        // Revisão adversarial de aa80db2a3 (MED): a 1.ª leitura sem tipo tinha
+        // campos de fatura, mas a última falhou por outra razão (IA em baixo,
+        // leitura interrompida). Antes, o anexo saía como «não pôde ser lido».
+        config(['accounting.max_attempts' => 2]);
+        $this->aiRaw = '{"total": 125, "document_number": "FT 2026/9"}';
+        $df = $this->financialDirector();
+        $this->connectMailbox($df);
+        $this->imap->deliver($df->email, $this->invoiceEmail(AccountingPackTest::pdf('Fatura talvez')));
+        $this->poll();
+        $doc = AccountingDocument::sole();
+        $path = $doc->path;
+
+        $this->readQueued();
+        $doc->refresh();
+        $this->assertSame(AccountingDocument::EMAIL_CLASSIFYING, $doc->email_status);
+        $this->assertSame(AccountingDocument::READ_PENDING, $doc->read_status);
+        // Escondido: nada à vista dela ainda.
+        $this->actingAs($df)->get(route('accounting.month', [2026, 10]))
+            ->assertInertia(fn ($page) => $page->where('documents', []));
+
+        $this->travel(AccountingEmailCapture::RETRY_MINUTES + 1)->minutes();
+        if ($lastFailure === 'ai_unavailable') {
+            $this->duringAi = fn () => throw new \RuntimeException('serviço em baixo (simulado)');
+            $this->readQueued();
+            \Illuminate\Support\Facades\Cache::forget(\App\Services\Accounting\AccountingExtraction::PAUSE_KEY);
+        } else {
+            $doc->update(['read_status' => AccountingDocument::READ_FAILED, 'read_error' => 'interrupted']);
+            $this->artisan('accounting:dispatch-reads')->assertSuccessful();
+        }
+
+        $doc->refresh();
+        $this->assertSame(AccountingDocument::EMAIL_PENDING, $doc->email_status);
+        $this->assertSame(AccountingDocument::READ_DONE, $doc->read_status);
+        $this->assertNull($doc->doc_type);
+        $this->assertSame('125.00', (string) $doc->total);
+        $this->assertSame('FT 2026/9', $doc->doc_number);
+        Storage::disk('private')->assertExists($path);
+        $this->actingAs($df)->get(route('accounting.month', [2026, 10]))
+            ->assertInertia(fn ($page) => $page
+                ->where('documents', fn ($docs) => collect($docs)->contains(fn ($d) => $d['id'] === $doc->id))
+                ->where('checks', fn ($checks) => ! collect($checks)->contains(fn ($c) => $c['kind'] === 'email_unreadable')));
+    }
+
+    public function test_a_type_less_read_without_invoice_fields_then_a_last_attempt_failure_is_still_dropped_with_the_count(): void
+    {
+        config(['accounting.max_attempts' => 2]);
+        $this->aiRaw = '{"entity_name": "Pessoa Sintética"}';
+        $df = $this->financialDirector();
+        $this->connectMailbox($df);
+        $this->imap->deliver($df->email, $this->invoiceEmail(AccountingPackTest::pdf('Talvez nada')));
+        $this->poll();
+        $doc = AccountingDocument::sole();
+
+        $this->readQueued();
+        $doc->refresh()->update(['read_status' => AccountingDocument::READ_FAILED, 'read_error' => 'interrupted']);
+        $this->artisan('accounting:dispatch-reads')->assertSuccessful();
+
+        $doc->refresh();
+        $this->assertSame(AccountingDocument::EMAIL_DISCARDED, $doc->email_status);
+        $this->assertSame(AccountingEmailCapture::UNREADABLE, $doc->read_error);
+        $this->assertNull($doc->entity_name);
+    }
+
     public function test_a_possible_invoice_flag_goes_straight_to_confirmation_on_the_first_read(): void
     {
         // Revisão do #951, ponto 2: na dúvida a IA diz «possivel-fatura» (não

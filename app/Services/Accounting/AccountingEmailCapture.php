@@ -37,8 +37,9 @@ use Illuminate\Support\Facades\Log;
  *  3. settle(), quando a leitura acaba: fatura/recibo/despesa (CAPTURE_TYPES) →
  *     «por confirmar» no mês da data do documento. Também «por confirmar», com o
  *     tipo em branco: a IA marcou «possível fatura», ou esgotaram-se as
- *     tentativas sem tipo mas com campos de fatura (looksLikeInvoice). Qualquer
- *     outra coisa sai do disco e fica só a marca. Uma falha do SERVIÇO (IA em baixo, leitura
+ *     tentativas e uma das leituras sem tipo tinha campos de fatura
+ *     (looksLikeInvoice; os campos ficam na linha escondida). Qualquer outra
+ *     coisa sai do disco e fica só a marca. Uma falha do SERVIÇO (IA em baixo, leitura
  *     interrompida, OCR que rebenta) não mostra nada: o anexo continua
  *     escondido e volta à fila até accounting.max_attempts tentativas; depois
  *     sai também (ela vê só a contagem, «N anexos de email não puderam ser
@@ -211,9 +212,8 @@ class AccountingEmailCapture
 
         if ($doc->read_status === AccountingDocument::READ_DONE) {
             // Tipo em branco numa leitura acabada: a IA marcou «possível
-            // fatura», ou a última tentativa tinha campos de fatura (o
-            // AccountingExtraction devolve ai_invalid em todos os outros casos).
-            // Ela decide; nunca se apaga em silêncio (revisão do #951).
+            // fatura» (o AccountingExtraction devolve ai_invalid em todos os
+            // outros casos sem tipo). Ela decide (revisão do #951).
             if ($doc->doc_type === null || in_array($doc->doc_type, self::CAPTURE_TYPES, true)) {
                 AccountingDocument::whereKey($doc->id)->where('email_status', AccountingDocument::EMAIL_CLASSIFYING)
                     ->update(['email_status' => AccountingDocument::EMAIL_PENDING, 'updated_at' => now()]);
@@ -245,6 +245,28 @@ class AccountingEmailCapture
                 'read_attempts' => $attempts,
                 'updated_at' => now(),
             ]);
+
+            return;
+        }
+
+        // Tentativas esgotadas. Se uma leitura anterior sem tipo tinha campos de
+        // fatura (guardados pelo AccountingExtraction), ela decide: «por
+        // confirmar» com o tipo em branco, mesmo que a última falha tenha sido
+        // a IA em baixo ou uma leitura interrompida (revisão do #951).
+        if (self::looksLikeInvoice($doc->only(['total', 'entity_nif', 'doc_number']))) {
+            $offered = AccountingDocument::whereKey($doc->id)->where('email_status', AccountingDocument::EMAIL_CLASSIFYING)->update([
+                'email_status' => AccountingDocument::EMAIL_PENDING,
+                'read_status' => AccountingDocument::READ_DONE,
+                'read_error' => null,
+                'read_at' => now(),
+                'queued_at' => null,
+                'read_not_before' => null,
+                'read_attempts' => $attempts,
+                'updated_at' => now(),
+            ]);
+            if ($offered === 1 && ($fresh = $doc->fresh()) !== null) {
+                AccountingExtraction::followDate($fresh);
+            }
 
             return;
         }
