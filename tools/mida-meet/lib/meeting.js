@@ -13,7 +13,7 @@ import * as recall from './recall.js';
 import { chat, tts, createRecognizer } from './azure.js';
 import { searchKb } from './kb.js';
 import { detect, isCommandText, isYesNo, stripWake } from './wake.js';
-import { generateReport, reportMarkdown, bestTranscript, transcriptText } from './report.js';
+import { generateReport, reportMarkdown, bestTranscript, transcriptText, recallFinalLines } from './report.js';
 import { Outbox } from './outbox.js';
 import { request, consumeResponse, mediaUrlResolvedAllowed } from './http.js';
 import { UsageLedger } from './usage.js';
@@ -228,6 +228,24 @@ export class Meeting {
         this.lastEventAt = new Date().toISOString();
         const clean = Object.fromEntries(Object.entries(ev).filter(([, v]) => v !== undefined && v !== null));
         this.outbox.event({ generation: this.meta.generation || null, ...clean });
+    }
+
+    /**
+     * The page reads `transcript` events and the participants list. When live STT produced none (it did not run
+     * in the 05/11 meeting), fill both from Recall's final transcript, grouped by speaker.
+     * ponytail: `at` = liveAt + relative seconds, off by the join-to-record gap; fine for ordering.
+     */
+    ingestFinalTranscript() {
+        const lines = recallFinalLines(this.sid);
+        if (store.readJsonl(this.sid, 'live.jsonl').some((l) => !l.mida)) return;
+        const t0 = Date.parse(this.meta.liveAt || this.meta.joinAt || this.meta.createdAt) || Date.now();
+        // Recall's times are provider data: an `at` outside JS Date (RangeError) or the platform's DATETIME years
+        // 1000-9999 is left out (the outbox stamps arrival time); the line itself is kept.
+        const at = (ms) => { const d = new Date(ms); return Number.isNaN(d.getTime()) || !/^[1-9]\d{3}-/.test(d.toISOString()) ? undefined : d.toISOString(); };
+        for (const l of lines) this.emit({ kind: 'transcript', speaker: l.speaker, text: l.text, rel: l.rel ?? undefined, at: at(t0 + (l.rel || 0) * 1000) });
+        const known = new Set(this.participants.values());
+        for (const name of new Set(lines.map((l) => l.speaker))) if (!known.has(name)) this.participants.set(`recall:${name}`, name);
+        this.sendState();
     }
 
     error(msg) {
@@ -949,6 +967,7 @@ export class Meeting {
                     if (!authorizationValid(this.meta, this.deps)) return;
                     store.writeJson(this.sid, 'recall-final.json', JSON.parse(text));
                     this.meta.recallTranscript = true;
+                    this.ingestFinalTranscript();
                     this.save();
                 }
             } catch { this.error('transcript download failed'); }

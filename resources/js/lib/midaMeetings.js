@@ -69,18 +69,36 @@ export const KIND_LABELS = {
     error: "Erro",
 };
 
-// Worker execution choices are not decisions made by meeting participants.
-const TECHNICAL_DECISIONS = /^(?:\[(?:addressed|mention|none|answer|weak-confirmed|weak-rejected|muted|unmuted|chat-fallback|greet|proactive-chat|proactive-skip|audio-restored|leave)\]|(?:LLM\s+\d+\s*ms|chat-fallback)\b)/i;
+// Fala (transcrição, chat e o que a Mida disse) vs. execução do worker (estados, erros, decisões técnicas).
+// Ordem de APRESENTAÇÃO: cronológica por `at`, desempate por id. O id continua a ser a identidade do evento
+// (deduplicação em mergeEvents e paginação ?after=<id>): eventos recuperados mais tarde da transcrição final
+// têm ids altos mas horas anteriores. Um evento sem hora válida herda a do anterior (por id), para ficar no sítio.
+export function chronological(events = []) {
+    let carry = -Infinity;
+    return [...events].sort((a, b) => a.id - b.id)
+        .map((event) => { const at = Date.parse(event.at); if (Number.isFinite(at)) carry = at; return { event, at: carry }; })
+        .sort((a, b) => (a.at === b.at ? 0 : a.at - b.at) || a.event.id - b.event.id)
+        .map(({ event }) => event);
+}
 
 export function meetingEvents(events = []) {
-    const transcript = [], interventions = [], diagnostics = [];
-    for (const event of events) {
-        if (["error", "state"].includes(event.kind) || (event.kind === "decision" && TECHNICAL_DECISIONS.test(event.text || ""))) diagnostics.push(event);
-        else if (["mida_said", "decision"].includes(event.kind)) interventions.push(event);
-        else if (["transcript", "chat"].includes(event.kind)) transcript.push(event);
+    const transcript = [], diagnostics = [];
+    for (const event of chronological(events)) {
+        if (["transcript", "chat", "mida_said"].includes(event.kind)) transcript.push(event);
         else diagnostics.push(event);
     }
-    return { transcript, interventions, diagnostics };
+    return { transcript, diagnostics };
+}
+
+// Teclado dos separadores (padrão ARIA «tabs», ativação automática): setas com volta, Home e End.
+export function nextTab(tabs, current, key) {
+    const i = tabs.indexOf(current);
+    if (i < 0) return null;
+    if (key === "ArrowRight") return tabs[(i + 1) % tabs.length];
+    if (key === "ArrowLeft") return tabs[(i + tabs.length - 1) % tabs.length];
+    if (key === "Home") return tabs[0];
+    if (key === "End") return tabs[tabs.length - 1];
+    return null;
 }
 
 const unknownSpeaker = (name) => !name || /^(?:Participante(?:\s+(?:\d+|\?))?|Orador(?:\s+(?:\d+|\?))?|Unknown|Speaker\s*\d*)$/i.test(name);
