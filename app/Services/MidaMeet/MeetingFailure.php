@@ -19,9 +19,11 @@ final class MeetingFailure
     // tanto para uma recusa da plataforma como para falhas de configuração, assinatura ou comunicação.
     public const ADMISSION = 'A Mida não conseguiu confirmar a autorização para entrar na reunião. Confirme que a reunião já começou; se voltar a acontecer, contacte o suporte.';
 
-    public const RECORDING = 'A gravação foi recusada na reunião, por isso a Mida não pôde captar o áudio.';
+    // Neutra: inclui a paragem de segurança do worker (unexpected_provider_capture), não só a recusa na reunião.
+    public const RECORDING = 'A Mida não conseguiu confirmar a autorização para gravar a reunião. Verifique as condições da reunião; se o problema continuar, contacte o suporte.';
 
-    public const UNREACHABLE = 'O serviço que leva a Mida às reuniões não respondeu. Tente de novo dentro de alguns minutos.';
+    // Cobre falhas temporárias e erros de configuração (worker não configurado, origem dos callbacks inválida).
+    public const UNREACHABLE = 'A Mida não conseguiu estabelecer ligação ao serviço da reunião. Se o problema persistir, contacte o suporte.';
 
     public const GENERIC = 'Não foi possível concluir a reunião. Tente novamente ou contacte o suporte.';
 

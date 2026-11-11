@@ -84,7 +84,11 @@ class MidaMeetingDemoFixesTest extends TestCase
             'platform authority unavailable: unsigned HTTP 401' => MeetingFailure::ADMISSION,
             'Recording refused by the host' => MeetingFailure::RECORDING,
             'unexpected_provider_capture' => MeetingFailure::RECORDING,
+            'recording_permission_denied' => MeetingFailure::RECORDING,
             'A Mida não foi enviada: O worker das reuniões não respondeu.' => MeetingFailure::UNREACHABLE,
+            // Erros de configuração também caem em UNREACHABLE: por isso a frase não promete que passa sozinho.
+            'A Mida não foi enviada: Worker não configurado (MIDA_MEET_WORKER_URL).' => MeetingFailure::UNREACHABLE,
+            'A Mida não foi enviada: Origem pública dos callbacks inválida.' => MeetingFailure::UNREACHABLE,
             'Creation requires reconciliation' => MeetingFailure::UNREACHABLE,
             'A Mida não foi enviada: a Recall não criou o bot a tempo.' => MeetingFailure::UNREACHABLE,
             'Recall no longer has bot bot-123: marking the meeting failed' => MeetingFailure::UNREACHABLE,
@@ -97,6 +101,9 @@ class MidaMeetingDemoFixesTest extends TestCase
         }
         // A frase não atribui a falha à admissão na reunião (pode ser configuração ou comunicação).
         self::assertSame('A Mida não conseguiu confirmar a autorização para entrar na reunião. Confirme que a reunião já começou; se voltar a acontecer, contacte o suporte.', MeetingFailure::ADMISSION);
+        // Nem a gravação é atribuída a uma recusa dos participantes, nem a ligação a uma falha só temporária.
+        self::assertSame('A Mida não conseguiu confirmar a autorização para gravar a reunião. Verifique as condições da reunião; se o problema continuar, contacte o suporte.', MeetingFailure::RECORDING);
+        self::assertSame('A Mida não conseguiu estabelecer ligação ao serviço da reunião. Se o problema persistir, contacte o suporte.', MeetingFailure::UNREACHABLE);
 
         // Falhou antes do worker (store: avisos por verificar), sem evento de erro.
         $noEvent = $this->meeting(['status' => MidaMeeting::STATUS_FAILED]);
