@@ -14,7 +14,10 @@ namespace App\Services\Mida\Attachments\Contracts;
 interface MidaImageReader
 {
     /**
+     * $timeoutSeconds: o máximo que esta leitura pode demorar (o que resta do
+     * orçamento do pedido, MidaExtractionBudget); null = o valor por omissão.
+     *
      * @return array{text: string, detected_type: ?string, citizen_card: bool}
      */
-    public function read(#[\SensitiveParameter] string $bytes, string $mime): array;
+    public function read(#[\SensitiveParameter] string $bytes, string $mime, ?int $timeoutSeconds = null): array;
 }

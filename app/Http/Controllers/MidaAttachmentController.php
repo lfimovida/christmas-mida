@@ -6,6 +6,7 @@ use App\Models\MidaAttachment;
 use App\Models\MidaConversation;
 use App\Services\Mida\Attachments\MidaAttachmentCitizenCard;
 use App\Services\Mida\Attachments\MidaAttachmentStore;
+use App\Services\Mida\Attachments\MidaExtractionBudget;
 use App\Support\MidaAccess;
 use App\Support\MidaUploadLimit;
 use Illuminate\Http\JsonResponse;
@@ -74,9 +75,11 @@ class MidaAttachmentController extends Controller
         }
 
         $stored = [];
+        // #996 C1: um orçamento de tempo e de chamadas à visão para o pedido todo.
+        $budget = new MidaExtractionBudget;
         try {
             foreach ($files as $file) {
-                $stored[] = $store->store($file, $conversation, $user);
+                $stored[] = $store->store($file, $conversation, $user, $budget);
             }
         } catch (\Throwable $e) {
             MidaUploadLimit::refund($user, count($files) - count($stored));

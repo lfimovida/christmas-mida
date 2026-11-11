@@ -123,15 +123,17 @@ class MidaChatUploadsTest extends TestCase
 
         $this->vision = new \stdClass;
         $this->vision->calls = 0;
+        $this->vision->timeouts = [];
         $this->vision->result = ['text' => 'Recibo de vencimento. Vencimento base 1500 EUR.', 'detected_type' => 'payslip', 'citizen_card' => false];
         $this->app->instance(MidaImageReader::class, new class($this->vision) implements MidaImageReader
         {
             public function __construct(private \stdClass $vision) {}
 
-            public function read(string $bytes, string $mime): array
+            public function read(string $bytes, string $mime, ?int $timeoutSeconds = null): array
             {
                 $this->vision->calls++;
                 $this->vision->lastBytes = $bytes;
+                $this->vision->timeouts[] = $timeoutSeconds;
 
                 return $this->vision->result;
             }
@@ -943,7 +945,7 @@ class MidaChatUploadsTest extends TestCase
         {
             public function __construct(private MidaAttachment $row, private Proposal $a, private $holder) {}
 
-            public function read(string $bytes, string $mime): array
+            public function read(string $bytes, string $mime, ?int $timeoutSeconds = null): array
             {
                 MidaAttachment::whereKey($this->row->id)->update(['proposal_id' => $this->a->id, 'account_holder_id' => $this->holder->id, 'cc_unlocked_at' => now()]);
 
@@ -965,7 +967,7 @@ class MidaChatUploadsTest extends TestCase
         {
             public function __construct(private Proposal $proposal) {}
 
-            public function read(string $bytes, string $mime): array
+            public function read(string $bytes, string $mime, ?int $timeoutSeconds = null): array
             {
                 ProposalRgpdConsent::where('proposal_id', $this->proposal->id)->update(['rejected_at' => now()]);
 
@@ -1146,7 +1148,7 @@ class MidaChatUploadsTest extends TestCase
         $original = app(MidaImageReader::class);
         $this->app->instance(MidaImageReader::class, new class implements MidaImageReader
         {
-            public function read(string $bytes, string $mime): array
+            public function read(string $bytes, string $mime, ?int $timeoutSeconds = null): array
             {
                 throw new \RuntimeException('visão indisponível');
             }
@@ -1262,7 +1264,7 @@ class MidaChatUploadsTest extends TestCase
         {
             public function __construct(private \stdClass $seen, private int $ccOnCall) {}
 
-            public function read(string $bytes, string $mime): array
+            public function read(string $bytes, string $mime, ?int $timeoutSeconds = null): array
             {
                 $this->seen->calls++;
                 $cc = $this->seen->calls === $this->ccOnCall;
@@ -1348,6 +1350,89 @@ class MidaChatUploadsTest extends TestCase
         $source = (string) preg_replace('/\s+/', '', file_get_contents(app_path('Services/Mida/Attachments/MidaTurnAttachments.php')));
         $this->assertStringContainsString("if(\$prompt['block']!==null){//", $source);
         $this->assertStringContainsString('\\App\\Http\\Middleware\\CitizenCardPrivacy::silence();', $source);
+    }
+
+    // ------------------------------------------------- orçamento (#996 C1) --
+
+    /**
+     * #996 C1 — a extração corre no pedido do upload: as chamadas à visão são
+     * partilhadas por TODOS os ficheiros do pedido. Uma página que devia ir ao
+     * teste de CC e já não tem orçamento conta como CC (o texto não sai).
+     */
+    public function test_one_upload_request_shares_one_vision_budget_and_unchecked_pages_are_suspected(): void
+    {
+        $this->assertSame(90, config('services.mida.chat_uploads_budget_seconds'));
+        $this->assertSame(10, config('services.mida.chat_uploads_budget_vision_calls'));
+        config(['services.mida.chat_uploads_budget_vision_calls' => 3]);
+        $seen = $this->countingVision(ccOnCall: 0);
+        $this->fakeScannedPdf("x7 f@ ilegivel 01 SINTETICA-ORC\fx7 f@ ilegivel 02\fx7 f@ ilegivel 03\fx7 f@ ilegivel 04", 4);
+
+        $response = $this->upload([
+            $this->pdfFile(['a', 'b', 'c', 'd'], 'scan-a.pdf'),
+            $this->pdfFile(['a', 'b', 'c', 'd'], 'scan-b.pdf'),
+        ]);
+        $response->assertCreated();
+
+        $this->assertSame(3, $seen->calls, 'o pedido todo gasta no máximo o orçamento');
+        foreach ($response->json('attachments') as $presented) {
+            $row = MidaAttachment::findOrFail($presented['id']);
+            $this->assertTrue($row->cc_suspected, 'página por verificar = CC suspeito');
+            $this->assertNull($row->extracted_text);
+        }
+        $this->assertStringNotContainsString('SINTETICA-ORC', json_encode(DB::table('mida_attachments')->get()));
+
+        // Cada pedido tem o seu orçamento: o pedido seguinte volta a ter 3 chamadas.
+        $this->uploadOne($this->pdfFile(['a', 'b', 'c', 'd'], 'scan-c.pdf'));
+        $this->assertSame(6, $seen->calls);
+    }
+
+    /** #996 C1 — uma fotografia sem orçamento fica sem texto e o Azure não é chamado; o tempo de cada leitura tem teto. */
+    public function test_a_photo_past_the_vision_budget_is_stored_without_text_and_each_read_gets_a_timeout(): void
+    {
+        config(['services.mida.chat_uploads_budget_vision_calls' => 1]);
+        $response = $this->upload([
+            UploadedFile::fake()->createWithContent('recibo1.jpg', $this->jpegWithExif()),
+            UploadedFile::fake()->createWithContent('recibo2.jpg', $this->jpegWithExif()),
+        ]);
+        $response->assertCreated();
+
+        $this->assertSame(1, $this->vision->calls);
+        $this->assertCount(1, $this->vision->timeouts);
+        $this->assertGreaterThanOrEqual(\App\Services\Mida\Attachments\MidaExtractionBudget::MIN_CALL_SECONDS, $this->vision->timeouts[0]);
+        $this->assertLessThanOrEqual(\App\Services\Mida\Attachments\AzureMidaImageReader::TIMEOUT_SECONDS, $this->vision->timeouts[0]);
+        [$first, $second] = array_map(fn ($a) => MidaAttachment::findOrFail($a['id']), $response->json('attachments'));
+        $this->assertSame('payslip', $first->detected_type);
+        $this->assertStringContainsString('Vencimento base', (string) $first->extracted_text);
+        $this->assertSame('', (string) $second->extracted_text);
+        $this->assertFalse($second->cc_suspected);
+    }
+
+    /** #996 C1 — o prazo do pedido: um ficheiro que começa depois dele não é lido; perto do fim já não há chamadas. */
+    public function test_the_request_deadline_stops_extraction_and_caps_each_call(): void
+    {
+        $now = 1000.0;
+        $budget = new \App\Services\Mida\Attachments\MidaExtractionBudget(seconds: 90, visionCalls: 10, clock: function () use (&$now) {
+            return $now;
+        });
+        $this->assertSame(60, $budget->takeVisionCall(60));
+        $now += 50;                                   // restam 40 s
+        $this->assertSame(40, $budget->takeVisionCall(60), 'a chamada só pode gastar o que resta');
+        $now += 36;                                   // restam 4 s < MIN_CALL_SECONDS
+        $this->assertNull($budget->takeVisionCall(60));
+        $this->assertFalse($budget->expired());
+        $now += 5;
+        $this->assertTrue($budget->expired());
+
+        $extractor = app(\App\Services\Mida\Attachments\MidaAttachmentExtractor::class);
+        $out = $extractor->extract($this->pdf(['Recibo de vencimento SINTETICO-PRAZO']), 'application/pdf', budget: $budget);
+        $this->assertSame('', $out['text']);
+        $this->assertFalse($out['cc_suspected']);
+        $out = $extractor->extract($this->jpegWithExif(), 'image/jpeg', budget: $budget);
+        $this->assertSame('', $out['text']);
+        $this->assertSame(0, $this->vision->calls, 'fora de prazo, nem o Azure é chamado');
+
+        // Sem orçamento (leitura do CC no pedido /titular, um ficheiro): como antes.
+        $this->assertStringContainsString('SINTETICO-PRAZO', (string) $extractor->extract($this->pdf(['Recibo de vencimento SINTETICO-PRAZO']), 'application/pdf')['text']);
     }
 
     private function fakeScannedPdf(string $ocrText, int $pages = 1, bool $ocr = true): void

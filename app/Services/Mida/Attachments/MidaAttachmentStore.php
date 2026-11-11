@@ -84,14 +84,14 @@ class MidaAttachmentStore
     }
 
     /** Guarda um ficheiro já aceite por refusal(), extrai o texto e devolve a linha. */
-    public function store(UploadedFile $file, MidaConversation $conversation, User $user): MidaAttachment
+    public function store(UploadedFile $file, MidaConversation $conversation, User $user, ?MidaExtractionBudget $budget = null): MidaAttachment
     {
         $mime = (string) (new \finfo(FILEINFO_MIME_TYPE))->file($file->getRealPath());
         $bytes = (string) file_get_contents($file->getRealPath());
         if ($mime !== 'application/pdf') {
             $bytes = self::reencode($bytes, $mime);
         }
-        $extracted = $this->extractor->extract($bytes, $mime);
+        $extracted = $this->extractor->extract($bytes, $mime, budget: $budget);
 
         $path = self::DIRECTORY.'/'.$conversation->id.'/'.Str::random(40).'.'.self::ALLOWED[$mime];
         $disk = Storage::disk(DocumentStorageService::DISK);

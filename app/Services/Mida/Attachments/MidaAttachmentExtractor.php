@@ -20,6 +20,10 @@ use Throwable;
  *  - Fotografia: primeiro o OCR local (tesseract) só para ver se é um CC; se
  *    não parecer, o modelo de visão do Azure (D1 b, MidaImageReader).
  *
+ * Orçamento (#996, C1): com um MidaExtractionBudget, as chamadas à visão e o
+ * tempo do pedido têm teto. Sem orçamento falha-se para o lado seguro: página
+ * por verificar = CC suspeito; fotografia ou ficheiro fora de prazo = sem texto.
+ *
  * CC (D5 b): sem $allowCitizenCard, um ficheiro que pareça um Cartão de
  * Cidadão sai com texto null e cc_suspected — o texto lido para o decidir é
  * deitado fora aqui e não chega a quem chama. Uma fotografia que o OCR local
@@ -49,11 +53,18 @@ class MidaAttachmentExtractor
     /**
      * @return array{text: ?string, page_count: ?int, detected_type: string, cc_suspected: bool}
      */
-    public function extract(#[\SensitiveParameter] string $bytes, string $mime, bool $allowCitizenCard = false): array
+    public function extract(#[\SensitiveParameter] string $bytes, string $mime, bool $allowCitizenCard = false, ?MidaExtractionBudget $budget = null): array
     {
+        if ($budget?->expired()) {
+            // Começa depois do prazo do pedido: guarda-se sem texto (nada sai).
+            Log::info('Mida: anexo guardado sem extração (orçamento do pedido esgotado)', ['mime' => $mime]);
+
+            return ['text' => '', 'page_count' => null, 'detected_type' => 'other', 'cc_suspected' => false];
+        }
+
         [$text, $pages, $visionSaysCc, $visionType] = $mime === 'application/pdf'
-            ? [...$this->pdfText($bytes, $allowCitizenCard), null]
-            : $this->imageText($bytes, $mime, $allowCitizenCard);
+            ? [...$this->pdfText($bytes, $allowCitizenCard, $budget), null]
+            : $this->imageText($bytes, $mime, $allowCitizenCard, $budget);
 
         if ($text === null) {
             // Só imageText devolve null: o OCR local viu um CC e o Azure não foi chamado.
@@ -89,7 +100,7 @@ class MidaAttachmentExtractor
      *
      * @return array{0: string, 1: ?int, 2: bool}
      */
-    private function pdfText(#[\SensitiveParameter] string $bytes, bool $allowCitizenCard): array
+    private function pdfText(#[\SensitiveParameter] string $bytes, bool $allowCitizenCard, ?MidaExtractionBudget $budget): array
     {
         $dir = null;
         $cap = config('services.fine.vision_max_pages');
@@ -121,7 +132,7 @@ class MidaAttachmentExtractor
                     }
                 }
                 if (! $cc) {
-                    $cc = $this->visionFindsCitizenCard($file, $dir, $pageTexts, $ocr, $pages > 0 ? $pages : count($pageTexts));
+                    $cc = $this->visionFindsCitizenCard($file, $dir, $pageTexts, $ocr, $pages > 0 ? $pages : count($pageTexts), $budget);
                 }
             }
 
@@ -148,13 +159,23 @@ class MidaAttachmentExtractor
      *
      * @param  list<string>  $pageTexts
      */
-    private function visionFindsCitizenCard(string $file, string $dir, array $pageTexts, bool $ocr, int $pageCount): bool
+    private function visionFindsCitizenCard(string $file, string $dir, array $pageTexts, bool $ocr, int $pageCount, ?MidaExtractionBudget $budget): bool
     {
         $last = min(self::OCR_MAX_PAGES, $pageCount);
         for ($page = 1; $page <= $last; $page++) {
             $chars = mb_strlen(trim((string) preg_replace('/\s+/u', ' ', (string) ($pageTexts[$page - 1] ?? ''))));
             $candidate = $ocr ? $chars <= MidaAttachmentClassifier::CARD_MAX_CHARS : $chars < self::IMAGE_PAGE_MAX_CHARS;
-            if ($candidate && $this->pageLooksLikeCitizenCard($file, $dir, $page)) {
+            if (! $candidate) {
+                continue;
+            }
+            $timeout = $budget ? $budget->takeVisionCall(AzureMidaImageReader::TIMEOUT_SECONDS) : AzureMidaImageReader::TIMEOUT_SECONDS;
+            if ($timeout === null) {
+                // Sem orçamento para a verificar: na dúvida, CC (o texto não sai).
+                Log::info('Mida: página de PDF por verificar (orçamento do pedido esgotado); fica suspeito');
+
+                return true;
+            }
+            if ($this->pageLooksLikeCitizenCard($file, $dir, $page, $timeout)) {
                 return true;
             }
         }
@@ -162,7 +183,7 @@ class MidaAttachmentExtractor
         return false;
     }
 
-    private function pageLooksLikeCitizenCard(string $file, string $dir, int $page): bool
+    private function pageLooksLikeCitizenCard(string $file, string $dir, int $page, int $timeout): bool
     {
         try {
             $prefix = $dir.'/page-'.$page;
@@ -173,7 +194,7 @@ class MidaAttachmentExtractor
                 return true;
             }
             @chmod($png, 0600);
-            $read = $this->images->read((string) file_get_contents($png), 'image/png');
+            $read = $this->images->read((string) file_get_contents($png), 'image/png', $timeout);
             @unlink($png);
 
             return (bool) ($read['citizen_card'] ?? false);
@@ -185,14 +206,22 @@ class MidaAttachmentExtractor
     }
 
     /** @return array{0: ?string, 1: int, 2: bool, 3: ?string} */
-    private function imageText(#[\SensitiveParameter] string $bytes, string $mime, bool $allowCitizenCard): array
+    private function imageText(#[\SensitiveParameter] string $bytes, string $mime, bool $allowCitizenCard, ?MidaExtractionBudget $budget): array
     {
         if (! $allowCitizenCard && MidaAttachmentClassifier::looksLikeCitizenCard($this->localOcr($bytes), 1)) {
             return [null, 1, true, 'cc'];
         }
 
+        $timeout = $budget ? $budget->takeVisionCall(AzureMidaImageReader::TIMEOUT_SECONDS) : null;
+        if ($budget && $timeout === null) {
+            // Sem orçamento para a visão: fica sem texto (nada sai).
+            Log::info('Mida: fotografia anexada sem leitura (orçamento do pedido esgotado)');
+
+            return ['', 1, false, null];
+        }
+
         try {
-            $read = $this->images->read($bytes, $mime);
+            $read = $this->images->read($bytes, $mime, $timeout);
         } catch (Throwable $e) {
             Log::info('Mida: fotografia anexada sem texto lido', ['error_class' => $e::class]);
 

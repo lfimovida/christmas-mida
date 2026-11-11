@@ -171,6 +171,10 @@ return [
         // no servidor, CC só com o consentimento do titular assinado). Desligado:
         // as rotas de anexos dão 404 e as mensagens recusam attachment_ids.
         'chat_uploads_enabled' => EnvDefault::get('MIDA_CHAT_UPLOADS_ENABLED', false),
+        // LF-1661 (#996, C1) — o que UM pedido de upload pode gastar a extrair
+        // texto (todos os ficheiros juntos): segundos e chamadas à visão do Azure.
+        'chat_uploads_budget_seconds' => (int) EnvDefault::get('MIDA_CHAT_UPLOADS_BUDGET_SECONDS', 90),
+        'chat_uploads_budget_vision_calls' => (int) EnvDefault::get('MIDA_CHAT_UPLOADS_BUDGET_VISION_CALLS', 10),
         // LF-100059 — fornecedor de IA por funcionalidade de TEXTO: `azure` (por
         // omissão) ou `fireworks`. MIDA_PROVIDER é o nome antigo do do chat e
         // continua a valer quando MIDA_AI_PROVIDER não está definida. A OCR do
