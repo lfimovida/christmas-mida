@@ -23,6 +23,7 @@ import PoliciesAtRiskCard from "../ResponsibilityCards/PoliciesAtRisk";
 import NationalRankingCard from "../ResponsibilityCards/NationalRanking";
 import SimulateCard from "../ResponsibilityCards/Simulate";
 import OrganizationalChartCard from "../ResponsibilityCards/OrganizationalChart";
+import AccountingCard from "../ResponsibilityCards/Accounting";
 
 export default function FinancialDirectorResponsibilities() {
     const getExpensesDashboardTitle = () => (
@@ -84,6 +85,8 @@ export default function FinancialDirectorResponsibilities() {
             />
             {/* LF-1653 — guarda-se sozinho (routeAccess.consultantContracts). */}
             <ConsultantContractsCard invertColors />
+            {/* LF-1656 — guarda-se sozinho (routeAccess.accounting, flag desligada por omissão). */}
+            <AccountingCard invertColors />
             <ReviewProposalsCard invertColors />
             <RealEstateProcessesCard invertColors />
             <NationalRankingCard invertColors />
