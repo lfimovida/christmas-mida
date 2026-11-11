@@ -155,6 +155,19 @@ class AdminDocumentsPayReceiptsTest extends TestCase
                 }));
     }
 
+    public function test_a_receipt_row_without_its_type_is_still_refused_and_hidden(): void
+    {
+        [$commission] = $this->paidCommissionReceipt();
+        $untyped = $this->document('other', ['document_type' => null, 'commission_id' => $commission->id]);
+        $admin = $this->admin('OperationsDirector');
+
+        $this->actingAs($admin)->delete(route('documents.destroy', ['id' => $untyped->id]))->assertNotFound();
+        $this->assertDatabaseHas('documents', ['id' => $untyped->id]);
+        $this->actingAs($admin)->get(route('documents.manage'))
+            ->assertInertia(fn (AssertableInertia $p) => $p
+                ->where('documents', fn ($docs) => ! collect($docs)->pluck('id')->contains($untyped->id)));
+    }
+
     public function test_a_library_document_can_still_be_deleted(): void
     {
         $library = $this->document('other');

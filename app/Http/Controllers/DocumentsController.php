@@ -172,7 +172,11 @@ class DocumentsController extends Controller
 
     private function isPayReceiptDocument(Document $document): bool
     {
-        return in_array($document->document_type, self::PAY_RECEIPT_TYPES, true);
+        // O tipo e a ligação nascem juntos (DocumentStorageService); a ligação
+        // cobre uma linha que tenha perdido o tipo.
+        return in_array($document->document_type, self::PAY_RECEIPT_TYPES, true)
+            || $document->commission_id !== null
+            || $document->salary_payment_id !== null;
     }
 
     private function isClientIdentityDocument(Document $document): bool
@@ -473,7 +477,9 @@ class DocumentsController extends Controller
 
         // LF-100733: nem os recibos de comissões e de vencimentos.
         $query->where(fn ($q) => $q->whereNull('document_type')
-            ->orWhereNotIn('document_type', self::PAY_RECEIPT_TYPES));
+            ->orWhereNotIn('document_type', self::PAY_RECEIPT_TYPES))
+            ->whereNull('commission_id')
+            ->whereNull('salary_payment_id');
 
         // Filter by user if requested
         if ($request->has('user_id') && $request->user_id) {
