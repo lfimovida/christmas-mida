@@ -27,6 +27,7 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, financ
     const [simulateText, setSimulateText] = useState("");
     const [busy, setBusy] = useState(false);
     // LF-100740: paragem pedida depois do fim, nesta página (um `blocked` não muda de estado).
+    // Só com sucesso real: um erro do worker volta como redirect com flash.error (onSuccess no Inertia).
     const [stopRequestedAfterEnd, setStopRequestedAfterEnd] = useState(false);
     const [tab, setTab] = useState(initialMeeting.minutes ? "ata" : "transcricao");
     const captureRequest = useRef(null);
@@ -89,7 +90,7 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, financ
         if (["start_capture", "stop_capture"].includes(action)) payload.retry_key = captureRequest.current;
         router.post(route("mida-meetings.action", meeting.uuid), payload, {
             preserveScroll: true,
-            onSuccess: () => onDone && onDone(),
+            onSuccess: (page) => onDone && onDone(page),
             onError: (errors) => handleToast({ message: errors.text || errors.action || "Não foi possível.", type: "error" }),
             onFinish: () => setBusy(false),
         });
@@ -243,7 +244,7 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, financ
                                         <div className="mt-2">
                                             <p className="text-neutral-600">A captação pode ainda não ter parado: pode pedir a paragem.</p>
                                             <DangerButton type="button" className="mt-2" disabled={busy || !workerConfigured}
-                                                onClick={() => { captureRequest.current ||= window.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`; act("stop_capture", null, () => setStopRequestedAfterEnd(true)); }}>
+                                                onClick={() => { captureRequest.current ||= window.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`; act("stop_capture", null, (page) => { if (!page?.props?.flash?.error) setStopRequestedAfterEnd(true); }); }}>
                                                 Parar captação
                                             </DangerButton>
                                         </div>

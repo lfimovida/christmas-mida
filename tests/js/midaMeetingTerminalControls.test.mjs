@@ -3,6 +3,7 @@
 // captação ainda se der como ativa (o servidor aceita parar depois do fim, de propósito).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { readFileSync } from 'node:fs';
 import { SLOW_POLL_MS, meetingControls, pollInterval } from '../../resources/js/lib/midaMeetings.js';
 import { loadPage, renderPage, plain } from './renderPage.mjs';
 
@@ -86,4 +87,12 @@ test('after the end the page polls only while the capture can still change', () 
     assert.equal(pollInterval({ ...base, capture: { state: 'blocked', reason: 'provider_stop_unconfirmed' } }), null);
     assert.equal(pollInterval({ ...base, capture: { state: 'stopped' } }), null);
     assert.equal(pollInterval({ ...base, capture: { state: 'blocked', reason: 'capture_not_verified' } }), null);
+});
+
+// Source guards (SSR does not run effects or click handlers): brittle on purpose, one line each.
+test('the stop after the end only hides on a real success, and polling re-arms on capture changes', () => {
+    const src = readFileSync(new URL('../../resources/js/Pages/Mida/Reunioes/Show.jsx', import.meta.url), 'utf8');
+    assert.match(src, /onSuccess: \(page\) => onDone && onDone\(page\)/, 'act passes the visited page to onDone');
+    assert.match(src, /if \(!page\?\.props\?\.flash\?\.error\) setStopRequestedAfterEnd\(true\)/, 'a worker error (flash.error redirect) must keep the button');
+    assert.match(src, /meeting\?\.capture\?\.state, meeting\?\.capture\?\.reason/, 'the polling effect depends on the capture state');
 });
