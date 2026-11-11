@@ -1049,7 +1049,7 @@ class CreditSimulatorController extends Controller
             // há IMT/Selo da aquisição — ver CreditSimulatorService.
             'financing_type' => ['nullable', 'string', 'in:'.implode(',', CreditSimulatorService::financingTypes())],
             'term_years' => [
-                'required', 'integer', 'min:'.$minTerm, 'max:'.RealVidaHabitacaoSimulator::MAX_TERM_YEARS,
+                'required', 'integer', 'min:'.$minTerm, 'max:'.CreditSimulatorService::maxTermYears(),
                 // LF-14 — idade limite: o crédito tem de estar pago aos 75 (o
                 // prazo máximo sai da idade do proponente mais velho). Datas
                 // inválidas/ausentes não fazem falhar aqui — a regra própria da
@@ -1058,7 +1058,7 @@ class CreditSimulatorController extends Controller
                     $maxByAge = CreditSimulatorService::maxTermYearsByAge(
                         [$request->input('birth_date_1'), $request->input('birth_date_2')],
                         $maxAgeAtPayoff,
-                        RealVidaHabitacaoSimulator::MAX_TERM_YEARS
+                        CreditSimulatorService::maxTermYears()
                     );
 
                     // LF-100235 — com o proponente já na idade limite (ou perto
@@ -1080,7 +1080,9 @@ class CreditSimulatorController extends Controller
                         return;
                     }
 
-                    if ((int) $value > $maxByAge) {
+                    // LF-1726 — acima do teto (40) a regra `max` já explica; dizer
+                    // aqui «com a idade indicada» culparia a idade.
+                    if ((int) $value > $maxByAge && (int) $value <= CreditSimulatorService::maxTermYears()) {
                         $fail(sprintf(
                             'Com a idade indicada, o prazo máximo é de %d anos: o crédito tem de estar pago aos %d anos.',
                             $maxByAge,
@@ -1184,6 +1186,11 @@ class CreditSimulatorController extends Controller
                 'Este simulador é de crédito à habitação: o prazo mínimo é de %d anos. Para prazos mais curtos, fale connosco.',
                 $minTerm
             ),
+            // LF-1726 — o teto do crédito à habitação (40 anos por omissão).
+            'term_years.max' => sprintf(
+                'O prazo máximo do crédito à habitação é de %d anos.',
+                CreditSimulatorService::maxTermYears()
+            ),
         ];
     }
 
@@ -1193,7 +1200,7 @@ class CreditSimulatorController extends Controller
         return [
             'minLoanAmount' => (float) config('credit_simulator.min_loan_amount', 25000),
             'minTermYears' => max(1, (int) config('credit_simulator.min_term_years', 5)),
-            'maxTermYears' => RealVidaHabitacaoSimulator::MAX_TERM_YEARS,
+            'maxTermYears' => CreditSimulatorService::maxTermYears(),
             'minBirthDate' => now()->subYears(self::MAX_AGE_YEARS)->format('Y-m-d'),
             'maxBirthDate' => now()->subDay()->format('Y-m-d'),
             // LF-14 — o frontend usa a idade limite para calcular o prazo máximo

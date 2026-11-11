@@ -114,6 +114,18 @@ class CreditSimulatorService
     }
 
     /**
+     * LF-1726 — o prazo máximo (anos) que os simuladores de crédito aceitam:
+     * `credit_simulator.max_term_years` (40 por omissão), nunca acima do teto
+     * do segurador nem abaixo de 1.
+     */
+    public static function maxTermYears(): int
+    {
+        $configured = (int) config('credit_simulator.max_term_years', 40);
+
+        return max(1, min(\App\Services\Insurance\RealVidaHabitacaoSimulator::MAX_TERM_YEARS, $configured));
+    }
+
+    /**
      * LF-14 — prazo máximo (anos) para o crédito estar pago à idade limite,
      * partindo da idade ATUAL do proponente MAIS VELHO (decisão LF): dois
      * titulares com 40 e 55 → manda o de 55, e o máximo é `maxAge − 55`.
