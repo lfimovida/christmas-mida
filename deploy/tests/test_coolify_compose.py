@@ -63,6 +63,18 @@ class AppOnly(unittest.TestCase):
         self.assertNotIn("networks", compose)
 
 
+    def test_the_scheduler_stops_on_sigterm(self):
+        # LF-100592: php:apache's STOPSIGNAL SIGWINCH is ignored by schedule:work, so each redeploy
+        # killed it after 10 s, while the DB (stopped at the same time) was already gone.
+        out = generate()
+        self.assertEqual(out.returncode, 0, out.stderr)
+        s = yaml.safe_load(out.stdout)["services"]
+        self.assertEqual(s["scheduler"].get("stop_signal"), "SIGTERM")
+        self.assertTrue(s["scheduler"].get("init"))
+        # apache's graceful stop is SIGWINCH on purpose: the app keeps the image default
+        self.assertNotIn("stop_signal", s["app"])
+
+
 ROBOT_SERVICES = ("portal-stream", "portal-launcher", "portal-egress", "portal-session-image")
 
 
