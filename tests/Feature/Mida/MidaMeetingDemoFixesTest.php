@@ -5,6 +5,7 @@ namespace Tests\Feature\Mida;
 use App\Models\MidaMeeting;
 use App\Models\MidaMeetingEvent;
 use App\Models\User;
+use App\Services\MidaMeet\MeetingFailure;
 use App\Services\MidaMeet\MeetingPdf;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
@@ -46,22 +47,55 @@ class MidaMeetingDemoFixesTest extends TestCase
         ], $extra));
     }
 
-    public function test_a_failed_meeting_carries_its_latest_error_and_an_ended_one_none(): void
+    public function test_a_failed_meeting_shows_a_plain_reason_and_the_raw_error_only_in_the_diagnostics(): void
     {
+        $raw = 'A Mida não foi enviada: O worker das reuniões recusou o pedido (HTTP 423): Admission not verified.';
         $failed = $this->meeting(['status' => MidaMeeting::STATUS_FAILED]);
-        MidaMeetingEvent::create(['meeting_id' => $failed->id, 'at' => now(), 'kind' => 'error', 'text' => 'Primeiro erro']);
-        MidaMeetingEvent::create(['meeting_id' => $failed->id, 'at' => now(), 'kind' => 'error', 'text' => 'A Mida não foi enviada: o worker recusou o pedido.']);
-        MidaMeetingEvent::create(['meeting_id' => $failed->id, 'at' => now(), 'kind' => 'transcript', 'text' => 'não é um erro']);
+        MidaMeetingEvent::create(['meeting_id' => $failed->id, 'at' => now(), 'kind' => 'error', 'text' => 'O worker das reuniões não respondeu.']);
+        MidaMeetingEvent::create(['meeting_id' => $failed->id, 'at' => now(), 'kind' => 'error', 'text' => $raw]);
+        // Um recibo JSON com kind=error não é o motivo.
+        MidaMeetingEvent::create(['meeting_id' => $failed->id, 'at' => now(), 'kind' => 'error', 'text' => '{"type":"minutes_retry","status":"pending"}']);
 
         $this->actingAs($this->ceo)->get(route('mida-meetings.show', $failed->uuid))
-            ->assertInertia(fn (Assert $page) => $page->where('meeting.failure_reason', 'A Mida não foi enviada: o worker recusou o pedido.'));
+            ->assertInertia(function (Assert $page) use ($raw) {
+                $page->where('meeting.failure_reason', MeetingFailure::ADMISSION);
+                $props = $page->toArray()['props'];
+                self::assertStringNotContainsString('HTTP', json_encode($props['meeting'], JSON_UNESCAPED_UNICODE));
+                self::assertContains($raw, array_column($props['events'], 'text'), 'o erro técnico continua no Diagnóstico');
+            });
         $this->actingAs($this->ceo)->getJson(route('mida-meetings.state', $failed->uuid))
-            ->assertJsonPath('meeting.failure_reason', 'A Mida não foi enviada: o worker recusou o pedido.');
+            ->assertJsonPath('meeting.failure_reason', MeetingFailure::ADMISSION);
 
         $ended = $this->meeting();
         MidaMeetingEvent::create(['meeting_id' => $ended->id, 'at' => now(), 'kind' => 'error', 'text' => 'erro passageiro']);
         $this->actingAs($this->ceo)->get(route('mida-meetings.show', $ended->uuid))
             ->assertInertia(fn (Assert $page) => $page->where('meeting.failure_reason', null));
+    }
+
+    public function test_known_causes_map_to_fixed_sentences_and_anything_else_to_the_generic_one(): void
+    {
+        $cases = [
+            // Textos reais (WorkerClient, CreateMidaMeetingBot, MeetingInformation, worker).
+            'A Mida não foi enviada: O worker das reuniões recusou o pedido (HTTP 423): Admission not verified.' => MeetingFailure::ADMISSION,
+            'A Mida não foi enviada: O worker das reuniões recusou o pedido (HTTP 423): Captação e processamento bloqueados: autorização e mecanismo pré-captação por aprovar..' => MeetingFailure::ADMISSION,
+            'platform authority denied: meeting_not_active' => MeetingFailure::ADMISSION,
+            'Recording refused by the host' => MeetingFailure::RECORDING,
+            'unexpected_provider_capture' => MeetingFailure::RECORDING,
+            'A Mida não foi enviada: O worker das reuniões não respondeu.' => MeetingFailure::UNREACHABLE,
+            'Creation requires reconciliation' => MeetingFailure::UNREACHABLE,
+            'A Mida não foi enviada: a Recall não criou o bot a tempo.' => MeetingFailure::UNREACHABLE,
+            'Recall no longer has bot bot-123: marking the meeting failed' => MeetingFailure::UNREACHABLE,
+            'A Mida não foi enviada: Informação prévia ou avisos dos convidados não verificados.' => MeetingFailure::COVERAGE,
+            'Recall audio websocket disconnected; waiting for provider reconnection' => MeetingFailure::GENERIC,
+            'ana.silva@exemplo.pt 912345678 erro desconhecido' => MeetingFailure::GENERIC,
+        ];
+        foreach ($cases as $text => $expected) {
+            self::assertSame($expected, MeetingFailure::classify($text), $text);
+        }
+
+        // Falhou antes do worker (store: avisos por verificar), sem evento de erro.
+        $noEvent = $this->meeting(['status' => MidaMeeting::STATUS_FAILED]);
+        self::assertSame(MeetingFailure::COVERAGE, MeetingFailure::reason($noEvent));
     }
 
     public function test_a_purged_meeting_says_when_its_transcript_was_deleted(): void

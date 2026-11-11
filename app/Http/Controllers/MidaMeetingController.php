@@ -501,10 +501,9 @@ class MidaMeetingController extends Controller
             // transcrição foi apagada, não «ainda sem transcrição».
             'transcript_purged_at' => $m->data_purged_at?->toIso8601String(),
             'transcript_days' => (int) config('services.mida_meet.retention.transcript_days', 90),
-            // O motivo de uma reunião que falhou, à vista (antes só no Diagnóstico técnico).
-            'failure_reason' => $m->status === MidaMeeting::STATUS_FAILED
-                ? MidaMeetingEvent::where('meeting_id', $m->id)->where('kind', 'error')->latest('id')->value('text')
-                : null,
+            // O motivo de uma reunião que falhou, numa frase simples; o erro
+            // técnico continua só no Diagnóstico técnico.
+            'failure_reason' => \App\Services\MidaMeet\MeetingFailure::reason($m),
             'is_finished' => $m->isFinished(),
             'previous_minutes' => $m->previous_minutes,
             'minutes_retry_pending' => $this->pendingMinutesRetry($m) !== null,
