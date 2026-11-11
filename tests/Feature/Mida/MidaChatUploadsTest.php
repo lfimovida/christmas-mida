@@ -881,12 +881,36 @@ class MidaChatUploadsTest extends TestCase
         [$b, $holderB] = $this->creditProcess(signed: true);
         $row = $this->ccPhoto();
         $this->unlock($row, $a, $holderA)->assertOk();
+        $reads = $this->vision->calls;
 
         $this->unlock($row, $b, $holderB)->assertStatus(409)->assertJsonPath('message', MidaAttachmentCitizenCard::ALREADY_LINKED);
         $this->assertSame($a->id, (int) $row->fresh()->proposal_id);
+        $this->assertSame($reads, $this->vision->calls, 'a recusa vem antes da leitura no Azure');
 
         MidaAttachmentStore::purgeForProposal($a->id);
         $this->assertNull(MidaAttachment::find($row->id));
+    }
+
+    /** MED 3 — outro pedido liga o CC durante a leitura do Azure: o lock vê-o e recusa. */
+    public function test_a_cc_linked_by_another_request_during_the_read_is_not_relinked(): void
+    {
+        [$a, $holderA] = $this->creditProcess(signed: true);
+        [$b, $holderB] = $this->creditProcess(signed: true);
+        $row = $this->ccPhoto();
+        $this->app->instance(MidaImageReader::class, new class($row, $a, $holderA) implements MidaImageReader
+        {
+            public function __construct(private MidaAttachment $row, private Proposal $a, private $holder) {}
+
+            public function read(string $bytes, string $mime): array
+            {
+                MidaAttachment::whereKey($this->row->id)->update(['proposal_id' => $this->a->id, 'account_holder_id' => $this->holder->id, 'cc_unlocked_at' => now()]);
+
+                return ['text' => 'CARTÃO DE CIDADÃO TITULAR-CORRIDA', 'detected_type' => 'cc', 'citizen_card' => true];
+            }
+        });
+
+        $this->unlock($row, $b, $holderB)->assertStatus(409)->assertJsonPath('message', MidaAttachmentCitizenCard::ALREADY_LINKED);
+        $this->assertSame($a->id, (int) $row->fresh()->proposal_id);
     }
 
     /** MED 3 — consentimento retirado DURANTE a leitura do Azure: verificado outra vez com lock, nada fica. */
@@ -983,6 +1007,10 @@ class MidaChatUploadsTest extends TestCase
             "CARTAD DE CIDADAO\nGiven Name(s)\nJOANA SINTETICA\nDate of Expiry 01 01 2030",
             "IDPRT0000000KZZ0KKKKKKKKKKK\n8001014F3001019PRTKKKKKKKKKKK6\nSINTETICAKKJOANAKKKKKKKKKKKKKKK",
             "Apelido(s)  SINTETICA\nNome(s) JOANA\nNacionalidade / Nationality PRT\nData de Validade 01 01 2030",
+            // Só o cabeçalho mal lido, sem rótulos nem MRZ.
+            "CARTAD DE CIDADAO\nREPUBLICA PORTUGUESA\nJOANA SINTETICA",
+            // Só uma linha de MRZ partida (sem corridas de < nem linhas TD1).
+            "REPUBLICA PORTUGUESA\nIKPRT0000000KZZ0KKKKK 1\nJOANA SINTETICA",
         ];
         foreach ($garbled as $text) {
             $this->assertTrue(\App\Services\Mida\Attachments\MidaAttachmentClassifier::looksLikeCitizenCard($text), $text);
