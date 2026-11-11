@@ -117,6 +117,7 @@ import { buildInsurancePdfBlob, insurancePdfFilename } from "@/Components/Proces
 import { creditRoute } from "@/lib/creditListScope";
 import { BANK_STAGE_LOCKED_TITLE, canSelectStage, isBankStageLocked } from "@/lib/processStageRights";
 import { isLeavingFinalStage, leaveFinalStageMessage } from '@/Utils/finalStages';
+import { rgpdRejectionHeadline } from "@/lib/rgpdConsentLabels";
 
 // RGPD per-holder status pill shown next to each holder card.
 // Data-driven: the consent prop is null when no record exists yet (legacy case
@@ -9302,7 +9303,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                         </div>
                                         <div className="flex-1">
                                             <h3 className="text-base font-bold mb-1 text-danger">
-                                                Proposta recusada — RGPD não aceite
+                                                {rgpdRejectionHeadline(rgpdRejectionKind)}
                                             </h3>
                                             <p className="text-danger text-sm sm:text-base">
                                                 {rgpdRejectionReason}
