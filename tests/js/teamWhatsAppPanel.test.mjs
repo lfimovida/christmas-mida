@@ -64,6 +64,15 @@ test('sem número utilizável avisa; sem número da equipa diz que está por def
     assert.ok(/Número da equipa: (<!-- -->)?por definir/.test(html), html);
 });
 
+test('número da equipa inativo nas Definições: o painel diz «inativo»; ativo ou por definir, não', () => {
+    const off = renderPage(Panel, { panel: { ...panel, team_active: false }, userId: 1 });
+    assert.ok(/\+351910000001(<!-- -->)?<span[^>]*> · inativo<\/span>/.test(off), off);
+    const on = renderPage(Panel, { panel, userId: 1 });
+    assert.ok(!on.includes('inativo'), on);
+    const none = renderPage(Panel, { panel: { ...panel, team_phone: null, team_active: false }, userId: 1 });
+    assert.ok(!none.includes('inativo') && /por definir/.test(none), none);
+});
+
 test('conversa longa começa recolhida (como o crédito, > 10)', () => {
     const many = Array.from({ length: 11 }, (_, i) => ({ ...panel.messages[0], id: i + 1, body: `m${i}` }));
     const html = renderPage(Panel, { panel: { ...panel, messages: many }, userId: 1 });

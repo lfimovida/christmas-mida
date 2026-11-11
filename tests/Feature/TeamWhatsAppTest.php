@@ -345,9 +345,12 @@ class TeamWhatsAppTest extends TestCase
 
         // Active with no number, and a number that is not one.
         $this->actingAs($ceo)->put($url, ['teams' => ['imobiliario' => ['phone' => '', 'active' => true]]])
-            ->assertSessionHasErrors('teams.imobiliario.phone');
+            ->assertSessionHasErrors(['teams.imobiliario.phone' => 'Indique o número antes de ativar.']);
         $this->actingAs($ceo)->put($url, ['teams' => ['imobiliario' => ['phone' => 'abc', 'active' => false]]])
-            ->assertSessionHasErrors('teams.imobiliario.phone');
+            ->assertSessionHasErrors(['teams.imobiliario.phone' => 'Número inválido.']);
+        // A mistyped number with «Ativo» ticked was indicated: it is invalid, not missing.
+        $this->actingAs($ceo)->put($url, ['teams' => ['imobiliario' => ['phone' => '12345', 'active' => true]]])
+            ->assertSessionHasErrors(['teams.imobiliario.phone' => 'Número inválido.']);
         $this->assertSame(['phone' => null, 'active' => false], TeamWhatsApp::teamNumber('imobiliario'));
 
         // An empty team row is ignored, not a 500.
@@ -440,6 +443,16 @@ class TeamWhatsAppTest extends TestCase
         $this->assertSame('+351900000002', TeamWhatsAppMessage::where('subject_type', 'real_estate_process')->where('subject_id', $process->id)->value('phone'));
         $this->assertSame(0, DB::table('policyholders')->where('phone_number', 'like', '%912%')->count());
         $this->assertSame(['Simulação — não enviado', 'Simulação — recebida'], array_column($panel['messages'], 'status_label'));
+
+        // The demo proposal is listed in «Rever» like any other, so its page must
+        // open: it belongs to the --user (without a creator it was a 500).
+        $this->assertSame($owner->id, (int) DB::table('proposals')->where('id', $policy->proposal_id)->value('creator_id'));
+        // Not assertOk(): the page hard-codes business_sector_id 1, and here the
+        // seeded sector's id depends on the test order (MySQL keeps the
+        // auto-increment across the rolled-back transactions).
+        $ceo = $this->insuranceUser('CEO');
+        $page = $this->actingAs($ceo)->get(route('proposal.review-insurance-specific', ['id' => $policy->proposal_id]));
+        $this->assertFalse($page->isServerError(), 'the demo proposal page answered '.$page->getStatusCode());
 
         $this->app['env'] = 'production';
         $this->artisan('whatsapp-teams:demo-seed', ['--user' => $owner->email])->assertFailed();

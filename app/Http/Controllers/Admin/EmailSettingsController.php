@@ -193,7 +193,8 @@ class EmailSettingsController extends Controller
                 $errors["teams.{$team}.phone"] = 'Número inválido.';
             }
             $active = (bool) ($row['active'] ?? false);
-            if ($active && $e164 === null) {
+            // Only an empty field is «missing»; a mistyped one keeps «Número inválido».
+            if ($active && $raw === '') {
                 $errors["teams.{$team}.phone"] = 'Indique o número antes de ativar.';
             }
             $teams[$team] = ['phone' => $e164, 'active' => $active];

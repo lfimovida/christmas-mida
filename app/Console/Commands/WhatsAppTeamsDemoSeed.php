@@ -35,7 +35,7 @@ class WhatsAppTeamsDemoSeed extends Command
 
     public const OWNER_PHONE = '+351900000002';
 
-    private function demoPolicyholder(int $sector, int $typeId): ?int
+    private function demoPolicyholder(User $user, int $sector, int $typeId): ?int
     {
         $statusId = \Illuminate\Support\Facades\DB::table('proposal_statuses')->where('business_sector_id', $sector)->orderBy('id')->value('id');
         $splittingId = \Illuminate\Support\Facades\DB::table('payment_splittings')->orderBy('id')->value('id');
@@ -45,9 +45,13 @@ class WhatsAppTeamsDemoSeed extends Command
             return null;
         }
 
-        return \Illuminate\Support\Facades\DB::transaction(function () use ($sector, $typeId, $statusId, $splittingId) {
+        return \Illuminate\Support\Facades\DB::transaction(function () use ($user, $sector, $typeId, $statusId, $splittingId) {
+            // The proposal shows up in «Rever» like any other: without a
+            // creator its page fails (reviewInsuranceProposal reads
+            // creator->supervisor), so it belongs to the --user.
             $proposalId = \Illuminate\Support\Facades\DB::table('proposals')->insertGetId([
                 'business_sector_id' => $sector, 'proposal_status_id' => $statusId,
+                'creator_id' => $user->id,
                 'created_at' => now(), 'updated_at' => now(),
             ]);
             $insuranceProposalId = \Illuminate\Support\Facades\DB::table('insurance_proposals')->insertGetId([
@@ -98,7 +102,7 @@ class WhatsAppTeamsDemoSeed extends Command
         // apólice: é onde o ClientContactResolver vai buscar o contacto (o
         // painel mostra-o mascarado). Sem estado/fraccionamento no catálogo,
         // a apólice fica sem número e o painel di-lo.
-        $proposalId = $this->demoPolicyholder((int) $sector, (int) $type->id);
+        $proposalId = $this->demoPolicyholder($user, (int) $sector, (int) $type->id);
 
         $policy = Policy::create([
             'proposal_id' => $proposalId,

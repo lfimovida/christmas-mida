@@ -60,7 +60,11 @@ export default function TeamWhatsAppPanel({ panel, userId, className = "mb-6" })
                             </span>
                         )}
                     </p>
-                    <p className="text-xs text-emerald-700" data-testid="team-whatsapp-team-phone">Número da equipa: {panel.team_phone || "por definir"}</p>
+                    <p className="text-xs text-emerald-700" data-testid="team-whatsapp-team-phone">
+                        Número da equipa: {panel.team_phone || "por definir"}
+                        {/* The «Ativo» switch in Email Settings: shown, never blocking (phase 1 sends nothing). */}
+                        {panel.team_phone && !panel.team_active && <span className="font-bold"> · inativo</span>}
+                    </p>
                     <p className="text-xs text-emerald-800">
                         {panel.client_role}: <strong>{panel.client_name}</strong>
                         {" · "}<span className="whitespace-nowrap">{panel.client_phone || "sem número de telemóvel válido"}</span>
