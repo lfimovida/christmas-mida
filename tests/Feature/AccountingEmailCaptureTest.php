@@ -684,10 +684,100 @@ class AccountingEmailCaptureTest extends TestCase
     /** @return array<string, array{0: string}> */
     public static function aiAnswersWithoutRecognisedDocumentType(): array
     {
+        // Sem campos de fatura (total, NIF, número): com eles, a última
+        // tentativa vai «por confirmar» (ver os testes de baixo).
         return [
-            'missing document type' => ['{"total": 125}'],
-            'unknown document type' => ['{"type": "desconhecido", "total": 125}'],
+            'missing document type' => ['{"entity_name": "Pessoa Sintética"}'],
+            'unknown document type' => ['{"type": "desconhecido", "entity_name": "Pessoa Sintética"}'],
+            'null document type' => ['{"type": null, "entity_name": "Pessoa Sintética"}'],
+            'empty document type' => ['{"type": "", "entity_name": "Pessoa Sintética"}'],
+            'numeric document type' => ['{"type": 123, "entity_name": "Pessoa Sintética"}'],
         ];
+    }
+
+    /** @return array<string, array{0: string}> */
+    public static function invoiceLikeAnswersWithoutRecognisedDocumentType(): array
+    {
+        return [
+            'total only, type missing' => ['{"total": 125}'],
+            'NIF, type null' => ['{"type": null, "entity_nif": "509999990"}'],
+            'document number, type ""' => ['{"type": "", "document_number": "FT 2026/77"}'],
+            'total, type 123' => ['{"type": 123, "total": "1.234,56"}'],
+            'total, unknown type' => ['{"type": "desconhecido", "total": 125}'],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('invoiceLikeAnswersWithoutRecognisedDocumentType')]
+    public function test_an_invoice_like_answer_without_a_type_is_retried_then_offered_for_confirmation_not_deleted(string $answer): void
+    {
+        // Revisão do #951, ponto 1: esgotadas as tentativas, um anexo sem tipo
+        // mas com campos de fatura vai «por confirmar» com o tipo em branco.
+        config(['accounting.max_attempts' => 2]);
+        $this->aiRaw = $answer;
+        $df = $this->financialDirector();
+        $this->connectMailbox($df);
+        $this->imap->deliver($df->email, $this->invoiceEmail(AccountingPackTest::pdf('Fatura talvez')));
+        $this->poll();
+        $doc = AccountingDocument::sole();
+        $path = $doc->path;
+
+        // 1.ª tentativa: ainda há outra, fica escondido e volta à fila.
+        $this->readQueued();
+        $doc->refresh();
+        $this->assertSame(AccountingDocument::EMAIL_CLASSIFYING, $doc->email_status);
+        $this->assertSame(AccountingDocument::READ_PENDING, $doc->read_status);
+
+        // Última tentativa: «por confirmar», ficheiro guardado, tipo em branco.
+        $this->travel(AccountingEmailCapture::RETRY_MINUTES + 1)->minutes();
+        $this->readQueued();
+        $doc->refresh();
+        $this->assertSame(AccountingDocument::EMAIL_PENDING, $doc->email_status);
+        $this->assertSame(AccountingDocument::READ_DONE, $doc->read_status);
+        $this->assertNull($doc->doc_type);
+        Storage::disk('private')->assertExists($path);
+        $this->assertTrue($doc->total !== null || $doc->entity_nif !== null || $doc->doc_number !== null);
+
+        $this->actingAs($df)->get(route('accounting.month', [2026, 10]))
+            ->assertInertia(fn ($page) => $page
+                ->where('documents', fn ($docs) => collect($docs)->contains(fn ($d) => $d['id'] === $doc->id && ($d['email']['status'] ?? null) === 'pending'))
+                ->where('checks', fn ($checks) => ! collect($checks)->contains(fn ($c) => $c['kind'] === 'email_unreadable')));
+    }
+
+    public function test_a_possible_invoice_flag_goes_straight_to_confirmation_on_the_first_read(): void
+    {
+        // Revisão do #951, ponto 2: na dúvida a IA diz «possivel-fatura» (não
+        // «outro») e o anexo vai logo «por confirmar», sem esperar tentativas.
+        config(['accounting.max_attempts' => 4]);
+        $this->aiRaw = '{"type": "possivel-fatura", "entity_name": "Fornecedor Sintético", "confidence": 0.4}';
+        $df = $this->financialDirector();
+        $this->connectMailbox($df);
+        $this->imap->deliver($df->email, $this->invoiceEmail(AccountingPackTest::pdf('Talvez fatura')));
+        $this->poll();
+        $doc = AccountingDocument::sole();
+
+        $this->readQueued();
+        $doc->refresh();
+        $this->assertSame(AccountingDocument::EMAIL_PENDING, $doc->email_status);
+        $this->assertNull($doc->doc_type);
+        $this->assertSame('Fornecedor Sintético', $doc->entity_name);
+        Storage::disk('private')->assertExists($doc->path);
+        // Confirmar sem tipo funciona; ela pode corrigir o tipo depois.
+        $this->actingAs($df)->post(route('accounting.confirm', $doc->id))->assertRedirect();
+        $this->assertSame(AccountingDocument::EMAIL_CONFIRMED, $doc->fresh()->email_status);
+    }
+
+    public function test_the_prompt_asks_for_possible_invoice_instead_of_other_when_in_doubt(): void
+    {
+        $prompt = app(\App\Services\Accounting\AccountingDocumentReader::class)->systemPrompt();
+        $this->assertStringContainsString('"possivel-fatura"', $prompt);
+        $this->assertStringContainsString('possivel-fatura', \Illuminate\Support\Str::between($prompt, '"type": um de [', ']'));
+        $this->assertStringNotContainsString('Na dúvida, "outro"', $prompt);
+
+        $flag = \App\Services\Accounting\AccountingDocumentReader::normalise(['type' => ' Possivel-Fatura ']);
+        $this->assertTrue($flag['possible_invoice']);
+        $this->assertNull($flag['doc_type']);
+        $this->assertFalse(\App\Services\Accounting\AccountingDocumentReader::normalise(['type' => 'outro'])['possible_invoice']);
+        $this->assertArrayNotHasKey('possivel-fatura', AccountingDocument::TYPES);
     }
 
     #[\PHPUnit\Framework\Attributes\DataProvider('aiAnswersWithoutRecognisedDocumentType')]

@@ -95,7 +95,15 @@ class AccountingExtraction
 
             try {
                 $fields = $this->reader->read($read['text']);
-                if ($doc->email_status === AccountingDocument::EMAIL_CLASSIFYING && ($fields['doc_type'] ?? null) === null) {
+                // LF-1657: um anexo do email sem tipo reconhecido volta à fila
+                // (ai_invalid → settle). Duas exceções vão «por confirmar» com o
+                // tipo em branco, para ela decidir (revisão do #951):
+                //  - a IA marcou «possível fatura»;
+                //  - na última tentativa, a leitura tem campos de fatura (total,
+                //    NIF ou número do documento).
+                if ($doc->email_status === AccountingDocument::EMAIL_CLASSIFYING && ($fields['doc_type'] ?? null) === null
+                    && ! ($fields['possible_invoice'] ?? false)
+                    && ! ($this->lastAttempt($doc) && AccountingEmailCapture::looksLikeInvoice($fields))) {
                     return $this->fail($doc, 'ai_invalid');
                 }
             } catch (RuntimeException $e) {
@@ -192,6 +200,12 @@ class AccountingExtraction
         Log::info('Contabilidade: documento de volta à fila', ['accounting_document_id' => $doc->id, 'code' => $code, 'attempts' => $attempts]);
 
         return AccountingDocument::READ_PENDING;
+    }
+
+    /** Esta leitura é a última tentativa automática (o settle não a repete)? */
+    private function lastAttempt(AccountingDocument $doc): bool
+    {
+        return (int) $doc->read_attempts + 1 >= (int) config('accounting.max_attempts', 4);
     }
 
     private function fail(AccountingDocument $doc, string $code): string

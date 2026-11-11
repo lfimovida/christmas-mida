@@ -35,8 +35,10 @@ use Illuminate\Support\Facades\Log;
  *     (accounting:dispatch-reads → ReadAccountingDocument → AccountingExtraction):
  *     texto (camada de texto ou OCR local) → IA. O ficheiro nunca vai à IA.
  *  3. settle(), quando a leitura acaba: fatura/recibo/despesa (CAPTURE_TYPES) →
- *     «por confirmar» no mês da data do documento. Qualquer outra coisa sai do
- *     disco e fica só a marca. Uma falha do SERVIÇO (IA em baixo, leitura
+ *     «por confirmar» no mês da data do documento. Também «por confirmar», com o
+ *     tipo em branco: a IA marcou «possível fatura», ou esgotaram-se as
+ *     tentativas sem tipo mas com campos de fatura (looksLikeInvoice). Qualquer
+ *     outra coisa sai do disco e fica só a marca. Uma falha do SERVIÇO (IA em baixo, leitura
  *     interrompida, OCR que rebenta) não mostra nada: o anexo continua
  *     escondido e volta à fila até accounting.max_attempts tentativas; depois
  *     sai também (ela vê só a contagem, «N anexos de email não puderam ser
@@ -130,6 +132,19 @@ class AccountingEmailCapture
         return $out;
     }
 
+    /**
+     * A leitura tem campos de fatura: total, NIF da outra parte ou número do
+     * documento. Usado só quando a IA não deu um tipo reconhecido.
+     *
+     * @param  array<string, mixed>  $fields  saída de AccountingDocumentReader::normalise
+     */
+    public static function looksLikeInvoice(array $fields): bool
+    {
+        return ($fields['total'] ?? null) !== null
+            || ($fields['entity_nif'] ?? null) !== null
+            || ($fields['doc_number'] ?? null) !== null;
+    }
+
     /** A chave única de um anexo de um email (sem a dona: o mesmo email em duas caixas é um documento). */
     public static function captureKey(string $messageHash, string $sha256): string
     {
@@ -195,7 +210,11 @@ class AccountingEmailCapture
         }
 
         if ($doc->read_status === AccountingDocument::READ_DONE) {
-            if (in_array($doc->doc_type, self::CAPTURE_TYPES, true)) {
+            // Tipo em branco numa leitura acabada: a IA marcou «possível
+            // fatura», ou a última tentativa tinha campos de fatura (o
+            // AccountingExtraction devolve ai_invalid em todos os outros casos).
+            // Ela decide; nunca se apaga em silêncio (revisão do #951).
+            if ($doc->doc_type === null || in_array($doc->doc_type, self::CAPTURE_TYPES, true)) {
                 AccountingDocument::whereKey($doc->id)->where('email_status', AccountingDocument::EMAIL_CLASSIFYING)
                     ->update(['email_status' => AccountingDocument::EMAIL_PENDING, 'updated_at' => now()]);
 

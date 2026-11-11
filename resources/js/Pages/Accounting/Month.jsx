@@ -392,7 +392,7 @@ export default function AccountingMonth({
                                                             )}
                                                             {doc.excluded && <div className="text-xs text-neutral-500">{doc.withdrawn ? "Recibo retirado pelo agente — fora do pacote" : "Excluído do pacote"}</div>}
                                                         </td>
-                                                        <td className="px-3 py-3 align-top">{types[doc.doc_type] ?? "—"}</td>
+                                                        <td className="px-3 py-3 align-top">{types[doc.doc_type] ?? (doc.email?.status === "pending" ? "Possível fatura" : "—")}</td>
                                                         <td className="px-3 py-3 align-top text-right whitespace-nowrap">
                                                             {doc.direction === "despesa" ? formatMoneyPt(doc.total) : ""}
                                                         </td>
