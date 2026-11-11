@@ -603,7 +603,7 @@ class MidaChatService
                         $snapshots[$id] = $captured[$id] ?? 0;
                     }
                 }
-                if (in_array($tc['name'], ['navigate_platform', 'open_page'], true) && $result['ok'] && isset($result['navigation'])) {
+                if (in_array($tc['name'], ['navigate_platform', 'open_page', \App\Services\Mida\Browser\MidaBrowser::TOOL], true) && $result['ok'] && isset($result['navigation'])) {
                     $navigation = $result['navigation'];
                     $final = ['content' => 'A abrir '.$navigation['label'].'…'];
                     if ($emit) {
