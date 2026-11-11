@@ -1659,10 +1659,17 @@ class LeadController extends Controller
      * ligado só sai com dois de email/telefone/nome iguais aos da lead (um deles
      * um contacto) e nenhum diferente; os outros ficam e vão para o log, para
      * confirmação à mão (como as memórias por confirmar).
+     *
+     * Revisão #80 — o pedido ligado também não é prova: o dedupe liga a uma
+     * lead sem ligação o pedido de outra pessoa que só partilha o telefone
+     * (LeadCaptureService::capture). Passa pelo mesmo critério; se falhar,
+     * fica e vai para o mesmo log.
      */
     private function anonymiseRealEstateSource(Lead $lead): void
     {
-        $ids = $lead->real_estate_lead_id ? [(int) $lead->real_estate_lead_id] : [];
+        $ids = [];
+        $review = [];
+        $linkedId = (int) $lead->real_estate_lead_id;
 
         $others = Lead::query()->where('id', '!=', $lead->id);
         $leadEmail = $email = mb_strtolower(trim((string) $lead->email));
@@ -1674,26 +1681,30 @@ class LeadController extends Controller
             $phone = null;
         }
 
-        $review = [];
+        // O ligado compara-se com os contactos da própria lead: a ligação é
+        // 1:1, um contacto partilhado com outra lead não o torna dela.
+        $linked = $linkedId ? DB::table('real_estate_leads')->where('id', $linkedId)->whereNull('erased_at')->first(['id', 'name', 'email', 'phone']) : null;
+        if ($linked) {
+            if (\App\Models\RealEstateLead::isPersonOfLead($linked, $lead, $leadEmail, $leadPhone)) {
+                $ids[] = $linkedId;
+            } else {
+                $review[] = $linkedId;
+            }
+        }
+
         if ($email !== '' || $phone) {
-            $name = fn ($value) => mb_strtolower(trim(preg_replace('/\s+/u', ' ', (string) $value)));
             $linkedElsewhere = (clone $others)->whereNotNull('real_estate_lead_id')->pluck('real_estate_lead_id');
             DB::table('real_estate_leads')
-                ->whereNotIn('id', array_merge($linkedElsewhere->all(), $ids))
+                ->whereNotIn('id', array_merge($linkedElsewhere->all(), [$linkedId]))
                 ->where(fn ($q) => $q->whereNotNull('email')->orWhereNotNull('phone'))
                 ->get(['id', 'name', 'email', 'phone'])
-                ->each(function ($row) use (&$ids, &$review, $email, $phone, $leadEmail, $leadPhone, $name, $lead) {
+                ->each(function ($row) use (&$ids, &$review, $email, $phone, $lead) {
                     $rowEmail = mb_strtolower(trim((string) $row->email));
                     $rowPhone = (string) Lead::normalisePhone($row->phone);
-                    $emailHit = $email !== '' && $rowEmail === $email;
-                    $phoneHit = $phone && $rowPhone === $phone;
-                    if (! $emailHit && ! $phoneHit) {
+                    if (! ($email !== '' && $rowEmail === $email) && ! ($phone && $rowPhone === $phone)) {
                         return;
                     }
-                    $pairs = [[$leadEmail, $rowEmail], [(string) $leadPhone, $rowPhone], [$name($lead->name), $name($row->name)]];
-                    $conflict = collect($pairs)->contains(fn ($p) => $p[0] !== '' && $p[1] !== '' && $p[0] !== $p[1]);
-                    $nameHit = $pairs[2][0] !== '' && $pairs[2][0] === $pairs[2][1];
-                    if (! $conflict && $emailHit + $phoneHit + $nameHit >= 2) {
+                    if (\App\Models\RealEstateLead::isPersonOfLead($row, $lead, $email, $phone)) {
                         $ids[] = (int) $row->id;
                     } else {
                         $review[] = (int) $row->id;

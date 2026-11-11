@@ -856,9 +856,36 @@ class RgpdConsentWithdrawalService
             return;
         }
 
-        $leads = \App\Models\Lead::where('proposal_id', $proposal->id)->get(['id', 'real_estate_lead_id']);
+        $leads = \App\Models\Lead::where('proposal_id', $proposal->id)->get(['id', 'name', 'email', 'phone', 'real_estate_lead_id']);
         if ($leads->isEmpty()) {
             return;
+        }
+
+        // LF-100644, revisão #80 — o pedido ligado à lead pode ser de outra
+        // pessoa (o dedupe liga-o por um contacto partilhado): só sai se for da
+        // pessoa da lead (RealEstateLead::isPersonOfLead), comparado ANTES de a
+        // lead ser anonimizada aqui em baixo. Os outros ficam e vão para o log.
+        $inquiries = [];
+        $review = [];
+        foreach ($leads->whereNotNull('real_estate_lead_id') as $lead) {
+            $row = DB::table('real_estate_leads')->where('id', $lead->real_estate_lead_id)
+                ->where(fn ($q) => $q->whereNotNull('name')->orWhereNotNull('email')->orWhereNotNull('phone')
+                    ->orWhereNotNull('notes')->orWhereNotNull('ip_address')->orWhereNotNull('user_agent'))
+                ->first(['id', 'name', 'email', 'phone']);
+            if (! $row) {
+                continue;
+            }
+            if (\App\Models\RealEstateLead::isPersonOfLead($row, $lead, mb_strtolower(trim((string) $lead->email)), \App\Models\Lead::normalisePhone($lead->phone))) {
+                $inquiries[] = (int) $row->id;
+            } else {
+                $review[] = (int) $row->id;
+            }
+        }
+        if ($review !== []) {
+            Log::warning('LF-100644: pedidos imobiliários ligados às leads do processo retirado ficaram por confirmar (a identidade não está provada)', [
+                'proposal_id' => $proposal->id,
+                'real_estate_lead_ids' => $review,
+            ]);
         }
 
         DB::table('leads')
@@ -941,8 +968,7 @@ class RgpdConsentWithdrawalService
             DB::table('simulations')->whereIn('id', $simulationIds->all())->delete();
         }
 
-        $inquiries = $leads->pluck('real_estate_lead_id')->filter()->values();
-        if ($inquiries->isNotEmpty()) {
+        if ($inquiries !== []) {
             DB::table('real_estate_leads')
                 ->whereIn('id', $inquiries)
                 ->update([

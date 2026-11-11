@@ -257,8 +257,14 @@ class RgpdErasureCopiesTest extends TestCase
         }
     }
 
-    public function test_the_linked_enquiry_is_erased_even_when_its_contacts_differ_from_the_lead(): void
+    /**
+     * Revisão #80 — a ligação não prova a identidade: com o nome e o email da
+     * lead corrigidos à mão, o pedido ligado já não coincide e fica para
+     * confirmação (antes saía sempre).
+     */
+    public function test_the_linked_enquiry_is_kept_for_review_when_its_contacts_differ_from_the_lead(): void
     {
+        Log::spy();
         $ceo = $this->userWithRole('CEO');
         $agent = $this->userWithRole('RealEstateAgent');
         $own = $this->realEstateLead($agent);
@@ -267,7 +273,133 @@ class RgpdErasureCopiesTest extends TestCase
 
         $this->actingAs($ceo)->delete(route('leads.destroy', $lead->id))->assertRedirect();
 
-        $this->assertErased($own->id);
+        $this->assertKept($own);
+        $this->assertFlagged($lead->id, $own->id);
+    }
+
+    /** Lead de A sem pedido ligado (formulário do site), com o contacto de A. */
+    private function unlinkedLeadOfA(): Lead
+    {
+        return LeadCaptureService::capture(['source' => 'centro_lf', 'interest' => 'seguro',
+            'name' => 'Pessoa Sintética', 'email' => 'lf100644@invalid.example', 'phone' => '919990644']);
+    }
+
+    /** O dedupe junta o pedido à lead de A e liga-o (real_estate_lead_id). */
+    private function linkedEnquiry(User $agent, Lead $lead, array $overrides): RealEstateLead
+    {
+        $row = $this->mergedEnquiry($agent, $lead, $overrides);
+        $this->assertSame($row->id, (int) $lead->fresh()->real_estate_lead_id, 'o dedupe devia ligar o pedido à lead de A');
+
+        return $row;
+    }
+
+    /** Revisão #80 (reprodução do revisor): só o telefone de B coincide com A. */
+    public function test_another_persons_enquiry_linked_by_phone_only_is_kept(): void
+    {
+        Log::spy();
+        $ceo = $this->userWithRole('CEO');
+        $agent = $this->userWithRole('RealEstateAgent');
+        $lead = $this->unlinkedLeadOfA();
+        $other = $this->linkedEnquiry($agent, $lead, ['name' => 'Outra Pessoa', 'email' => 'outra100644@invalid.example', 'notes' => 'Nota de B']);
+
+        $this->actingAs($ceo)->delete(route('leads.destroy', $lead->id))->assertRedirect();
+
+        $this->assertKept($other);
+        $this->assertFlagged($lead->id, $other->id);
+    }
+
+    /**
+     * Revisão #80 — o pedido ligado passa pelo critério dos não ligados: dois
+     * identificadores iguais (um deles um contacto) e nenhum diferente. Com
+     * campos em falta, a ausência não conta como prova: só o telefone, ou só
+     * o email, fica para confirmação.
+     */
+    public static function linkedEnquiries(): array
+    {
+        return [
+            'o próprio pedido de A' => [[], true],
+            'só o email diferente' => [['email' => 'outra100644@invalid.example'], false],
+            'só o nome diferente' => [['name' => 'Outra Pessoa'], false],
+            'só o telefone diferente' => [['phone' => '918880644'], false],
+            'telefone e nome, sem email' => [['email' => null], true],
+            'email e nome, sem telefone' => [['phone' => null], true],
+            'só o telefone, sem email nem nome' => [['email' => null, 'name' => null], false],
+            'só o email, sem telefone nem nome' => [['phone' => null, 'name' => null], false],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('linkedEnquiries')]
+    public function test_a_linked_enquiry_needs_two_agreeing_identifiers_and_no_conflict(array $overrides, bool $erased): void
+    {
+        Log::spy();
+        $ceo = $this->userWithRole('CEO');
+        $agent = $this->userWithRole('RealEstateAgent');
+        $lead = $this->unlinkedLeadOfA();
+        $row = $this->linkedEnquiry($agent, $lead, $overrides);
+
+        $this->actingAs($ceo)->delete(route('leads.destroy', $lead->id))->assertRedirect();
+
+        if ($erased) {
+            $this->assertErased($row->id);
+        } else {
+            $this->assertKept($row);
+            $this->assertFlagged($lead->id, $row->id);
+        }
+    }
+
+    /**
+     * Revisão #80 — o dedupe enche os campos vazios da lead de A com os de B.
+     * Sem email, o nome de A ainda contradiz B. Sem nome nem email, A fica com
+     * a identidade de B e nada as distingue: risco residual do dedupe
+     * (LeadCaptureService), fora do âmbito; o pedido sai.
+     */
+    public static function enrichedLeads(): array
+    {
+        return [
+            'A sem email' => [['name' => 'Pessoa Sintética'], false],
+            'A sem nome nem email' => [['name' => 'Sem nome'], true],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('enrichedLeads')]
+    public function test_an_enquiry_whose_contacts_the_dedupe_copied_into_the_lead(array $leadOfA, bool $erased): void
+    {
+        Log::spy();
+        $ceo = $this->userWithRole('CEO');
+        $agent = $this->userWithRole('RealEstateAgent');
+        $lead = Lead::create($leadOfA + ['source' => 'centro_lf', 'phone' => '919990644', 'interest' => 'seguro', 'status' => 'novo']);
+        $other = $this->linkedEnquiry($agent, $lead, ['name' => 'Outra Pessoa', 'email' => 'outra100644@invalid.example']);
+        $this->assertSame('outra100644@invalid.example', $lead->fresh()->email, 'o dedupe devia enriquecer o email de A');
+
+        $this->actingAs($ceo)->delete(route('leads.destroy', $lead->id))->assertRedirect();
+
+        if ($erased) {
+            $this->assertErased($other->id);
+        } else {
+            $this->assertKept($other);
+            $this->assertFlagged($lead->id, $other->id);
+        }
+    }
+
+    /** Revisão #80 — nem a repetição nem o apagamento de outra lead com o telefone X apagam o pedido de B. */
+    public function test_a_repeated_erasure_or_another_lead_with_the_phone_keeps_the_linked_enquiry_of_b(): void
+    {
+        Log::spy();
+        $ceo = $this->userWithRole('CEO');
+        $agent = $this->userWithRole('RealEstateAgent');
+        $lead = $this->unlinkedLeadOfA();
+        $other = $this->linkedEnquiry($agent, $lead, ['name' => 'Outra Pessoa', 'email' => 'outra100644@invalid.example']);
+
+        $this->actingAs($ceo)->delete(route('leads.destroy', $lead->id))->assertRedirect();
+        (new \ReflectionMethod(LeadController::class, 'anonymiseRealEstateSource'))->invoke(app(LeadController::class), $lead);
+        $later = LeadCaptureService::capture(['source' => 'centro_lf', 'interest' => 'seguro',
+            'name' => 'Terceira Pessoa', 'email' => 'terceira100644@invalid.example', 'phone' => '919990644']);
+        $this->assertNotSame($lead->id, $later->id);
+        $this->actingAs($ceo)->delete(route('leads.destroy', $later->id))->assertRedirect();
+
+        $this->assertKept($other);
+        RealEstateLead::find($other->id)->update(['name' => 'Outra Pessoa Editada']);
+        $this->assertDatabaseHas('real_estate_leads', ['id' => $other->id, 'name' => 'Outra Pessoa Editada', 'erased_at' => null]);
     }
 
     /** O mida:reconcile-erasures recusa transações: ver MidaLeadErasureReconcileTest. */

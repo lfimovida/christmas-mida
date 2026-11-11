@@ -768,7 +768,67 @@ class RgpdPurgeGapsTest extends TestCase
         );
     }
 
-    private function plantRealEstateInquiry(): int
+    private const INQUIRY_PERSONAL = ['name', 'email', 'phone', 'notes', 'ip_address', 'user_agent'];
+
+    /**
+     * LF-100644, revisão #80 — a lead do processo (A, telefone 912345678) não
+     * tinha pedido ligado; o pedido de B chega, o dedupe junta-o à lead de A
+     * pelo contacto e liga-o. $lead são os dados de A; $inquiry os do pedido.
+     */
+    private function linkedInquiryOnWithdrawnProcess(array $lead, array $inquiry): array
+    {
+        [$proposal, $consent] = $this->makeConsentedProcess();
+        $leadA = Lead::create($lead + ['source' => 'centro_lf', 'phone' => '912345678', 'interest' => 'financiamento',
+            'status' => 'ganho', 'proposal_id' => $proposal->id]);
+        $inquiryId = $this->plantRealEstateInquiry($inquiry);
+        $this->assertSame($leadA->id, \App\Services\LeadCaptureService::captureFromRealEstate(\App\Models\RealEstateLead::find($inquiryId))->id, 'o dedupe devia juntar o pedido à lead de A');
+        $this->assertSame($inquiryId, (int) $leadA->fresh()->real_estate_lead_id, 'o dedupe devia ligar o pedido à lead de A');
+
+        return [$consent, $inquiryId, (array) DB::table('real_estate_leads')->find($inquiryId)];
+    }
+
+    public static function linkedInquiriesOnWithdrawal(): array
+    {
+        $a = ['name' => 'Joana Martins', 'email' => 'joana@teste.pt'];
+
+        return [
+            // Reprodução do #80 na retirada: só o telefone de B coincide com A.
+            'B só com o telefone de A' => [$a, ['name' => 'Outra Pessoa', 'email' => 'outra@teste.pt'], false],
+            'o próprio pedido de A' => [$a, [], true],
+            'só o email diferente' => [$a, ['email' => 'outra@teste.pt'], false],
+            'só o nome diferente' => [$a, ['name' => 'Outra Pessoa'], false],
+            'só o telefone, sem email nem nome' => [$a, ['name' => null, 'email' => null], false],
+            // O dedupe enche o email vazio de A com o de B: o nome continua a contradizer.
+            'A sem email, enriquecida com o de B' => [['name' => 'Joana Martins'], ['name' => 'Outra Pessoa', 'email' => 'outra@teste.pt'], false],
+            // Risco residual (fora do âmbito, LeadCaptureService): A sem nome nem
+            // email fica com os de B, e nada distingue as duas pessoas.
+            'A sem nome nem email, enriquecida com os de B' => [['name' => 'Sem nome'], ['name' => 'Outra Pessoa', 'email' => 'outra@teste.pt'], true],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('linkedInquiriesOnWithdrawal')]
+    public function test_withdrawal_erases_the_linked_inquiry_only_when_it_is_the_person_of_the_lead(array $lead, array $inquiry, bool $erased): void
+    {
+        \Illuminate\Support\Facades\Log::spy();
+        [$consent, $inquiryId, $before] = $this->linkedInquiryOnWithdrawnProcess($lead, $inquiry);
+
+        $this->withdraw($consent);
+
+        $row = (array) DB::table('real_estate_leads')->find($inquiryId);
+        foreach (self::INQUIRY_PERSONAL as $column) {
+            if ($erased) {
+                $this->assertNull($row[$column], "real_estate_leads.{$column} ficou com dados da pessoa.");
+            } else {
+                $this->assertSame($before[$column], $row[$column], "real_estate_leads.{$column} de outra pessoa foi apagado.");
+            }
+        }
+        if (! $erased) {
+            \Illuminate\Support\Facades\Log::shouldHaveReceived('warning')->withArgs(fn ($message, $context = []) => str_contains($message, 'LF-100644: pedidos imobiliários ligados')
+                && in_array($inquiryId, $context['real_estate_lead_ids'] ?? [], true))->once();
+        }
+    }
+
+    private function plantRealEstateInquiry(array $overrides = []): int
     {
         $houseId = DB::table('houses')->insertGetId([
             'listing_type'  => 'buy',
@@ -783,7 +843,7 @@ class RgpdPurgeGapsTest extends TestCase
             'updated_at'    => now(),
         ]);
 
-        return DB::table('real_estate_leads')->insertGetId([
+        return DB::table('real_estate_leads')->insertGetId($overrides + [
             'house_id'   => $houseId,
             'name'       => 'Joana Martins',
             'email'      => 'joana@teste.pt',
