@@ -154,14 +154,23 @@ test('ligada: a página inicial saúda pelo primeiro nome; as outras mostram as 
 
 test('ajudantes: saudação pela hora, primeiro nome, iniciais, data por extenso', () => {
     assert.ok(band, 'o módulo da banda carregou');
-    const at = (h) => new Date(2026, 10, 10, h, 0, 0);
-    assert.strictEqual(band.greetingFor(at(9)), 'Bom dia');
-    assert.strictEqual(band.greetingFor(at(15)), 'Boa tarde');
-    assert.strictEqual(band.greetingFor(at(22)), 'Boa noite');
-    assert.strictEqual(band.greetingFor(at(3)), 'Boa noite');
+    // Hora de Lisboa, seja qual for o fuso do browser: novembro = UTC, julho = UTC+1.
+    assert.strictEqual(band.greetingFor(new Date('2026-11-10T09:00:00Z')), 'Bom dia');
+    assert.strictEqual(band.greetingFor(new Date('2026-11-10T15:00:00Z')), 'Boa tarde');
+    assert.strictEqual(band.greetingFor(new Date('2026-11-10T22:00:00Z')), 'Boa noite');
+    assert.strictEqual(band.greetingFor(new Date('2026-11-10T03:00:00Z')), 'Boa noite');
+    assert.strictEqual(band.greetingFor(new Date('2026-07-10T11:30:00Z')), 'Boa tarde', '12:30 em Lisboa no verão');
+    assert.strictEqual(band.greetingFor(new Date('2026-07-10T04:30:00Z')), 'Bom dia', '05:30 em Lisboa no verão');
     assert.strictEqual(band.firstName('  Ana   Rita Lopes '), 'Ana');
     assert.strictEqual(band.initials('Pedro Almeida Santos'), 'PS');
     assert.strictEqual(band.initials('Ângela'), 'Â');
     assert.strictEqual(band.initials(''), '');
     assert.match(band.longDate(new Date('2026-11-10T12:00:00Z')), /10 de novembro de 2026/);
+});
+
+test('ligada: as âncoras da visita guiada continuam na banda (manual, ticket, conta)', () => {
+    const html = render(ON);
+    for (const a of ['header-manual', 'header-ticket', 'user-menu']) {
+        assert.strictEqual(count(html, `data-tour="${a}"`), 1, a);
+    }
 });

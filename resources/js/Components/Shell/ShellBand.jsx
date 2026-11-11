@@ -30,9 +30,18 @@ const ICON_BUTTON =
 const BADGE =
     "absolute right-1 top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-surface-accent px-1 text-xs font-bold text-fg-on-accent";
 
-/** «Bom dia» / «Boa tarde» / «Boa noite», pela hora local. */
+/** A hora em Lisboa (a mesma referência da data por extenso). */
+function lisbonHour(date) {
+    try {
+        return Number(new Intl.DateTimeFormat("en-GB", { hour: "numeric", hourCycle: "h23", timeZone: "Europe/Lisbon" }).format(date));
+    } catch {
+        return date.getHours();
+    }
+}
+
+/** «Bom dia» / «Boa tarde» / «Boa noite», pela hora de Lisboa. */
 export function greetingFor(date = new Date()) {
-    const h = date.getHours();
+    const h = lisbonHour(date);
     if (h >= 5 && h < 12) return "Bom dia";
     if (h >= 12 && h < 20) return "Boa tarde";
     return "Boa noite";
@@ -88,13 +97,17 @@ export default function ShellBand({
 
                     <span className="hidden text-xs text-fg-on-band-secondary lg:inline">{longDate(now)}</span>
 
+                    {/* `header-ticket`: o passo «Pedir ajuda» da visita guiada aponta
+                        para aqui (o «Novo ticket» vive neste menu). No telemóvel só
+                        o «+», para a linha caber em 360 px. */}
+                    <div data-tour="header-ticket" className="inline-flex">
                     <Dropdown>
                         <Dropdown.Trigger
                             label="Novo"
-                            className="min-h-9 gap-1 bg-surface-on-band px-3 text-sm font-semibold text-fg-on-band hover:bg-surface-on-band-hover focus-visible:ring-surface-accent"
+                            className="min-h-9 gap-1 bg-surface-on-band px-2 text-sm font-semibold text-fg-on-band hover:bg-surface-on-band-hover focus-visible:ring-surface-accent sm:px-3"
                         >
                             <Plus className="h-4 w-4" aria-hidden="true" />
-                            <span>Novo</span>
+                            <span className="hidden sm:inline">Novo</span>
                         </Dropdown.Trigger>
                         <Dropdown.Content>
                             <button
@@ -111,6 +124,7 @@ export default function ShellBand({
                             )}
                         </Dropdown.Content>
                     </Dropdown>
+                    </div>
 
                     <Link href={route("manual.index")} data-tour="header-manual" title="Manual" aria-label="Manual" className={ICON_BUTTON}>
                         <BookOpen className="h-5 w-5" aria-hidden="true" />

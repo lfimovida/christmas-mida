@@ -401,7 +401,17 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
 
             <main className="overflow-x-clip">{children}</main>
 
-            <NewTicketModal show={showTicketModal} onClose={() => setShowTicketModal(false)} />
+            <NewTicketModal
+                show={showTicketModal}
+                onClose={() => {
+                    setShowTicketModal(false);
+                    // LF-1683 — na banda o «Novo ticket» vive num menu que já
+                    // fechou: o foco volta ao «+ Novo», não ao <body>.
+                    if (shell2) {
+                        setTimeout(() => document.querySelector('[data-tour="header-ticket"] button')?.focus(), 0);
+                    }
+                }}
+            />
 
             {/* LF-1553 — a visita guiada desta página (primeiro acesso ou pedida). */}
             <GuidedTourMount />
