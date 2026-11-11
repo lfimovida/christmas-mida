@@ -156,7 +156,17 @@ class CreditSimulatorRealisticRulesTest extends TestCase
         config(['credit_simulator.max_term_years' => 99]);
         $this->assertSame(RealVidaHabitacaoSimulator::MAX_TERM_YEARS, CreditSimulatorService::maxTermYears());
         config(['credit_simulator.max_term_years' => 0]);
-        $this->assertSame(1, CreditSimulatorService::maxTermYears());
+        $this->assertSame(40, CreditSimulatorService::maxTermYears(), 'valor ilegível no ambiente');
+    }
+
+    public function test_one_message_names_the_limit_that_binds(): void
+    {
+        // 50 anos + 45: manda a idade (25), não o teto — como o formulário diz.
+        $response = $this->internalSimulate($this->internalUser(), ['term_years' => 45]);
+        $response->assertStatus(422);
+        $errors = $response->json('errors.term_years');
+        $this->assertCount(1, $errors);
+        $this->assertStringContainsString('o prazo máximo é de 25 anos', $errors[0]);
     }
 
     public function test_two_holders_are_capped_by_the_oldest(): void

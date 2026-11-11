@@ -115,12 +115,16 @@ class CreditSimulatorService
 
     /**
      * LF-1726 — o prazo máximo (anos) que os simuladores de crédito aceitam:
-     * `credit_simulator.max_term_years` (40 por omissão), nunca acima do teto
-     * do segurador nem abaixo de 1.
+     * `credit_simulator.max_term_years` (40 por omissão, também quando o valor
+     * é ilegível), nunca acima do teto do segurador.
      */
     public static function maxTermYears(): int
     {
         $configured = (int) config('credit_simulator.max_term_years', 40);
+        if ($configured < 1) {
+            // Valor ilegível no ambiente (ex.: gralha → 0): o padrão, nunca «1 ano».
+            $configured = 40;
+        }
 
         return max(1, min(\App\Services\Insurance\RealVidaHabitacaoSimulator::MAX_TERM_YEARS, $configured));
     }
