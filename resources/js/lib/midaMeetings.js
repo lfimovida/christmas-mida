@@ -56,6 +56,23 @@ export function pollInterval(meeting) {
     return null;
 }
 
+// LF-100740 — numa reunião terminada (`ended`/`failed`, o `is_finished` do
+// servidor) os comandos ao vivo (captação, Silenciar, Sugestões, Tirar da
+// reunião, Dizer, Simular) deixam de aparecer: ficam detalhes, ata,
+// transcrição, consumos e downloads. Única exceção: «Parar captação» continua
+// enquanto a captação ainda se der como ativa, porque o servidor aceita parar
+// a captação depois do fim de propósito (válvula de segurança).
+const CAPTURE_STILL_RUNNING = ["capturing", "starting", "stopping"];
+
+export function meetingControls(meeting) {
+    const finished = !!meeting?.is_finished;
+    const captureState = meeting?.capture?.state;
+    return {
+        live: !finished,
+        stopCaptureAfterEnd: finished && CAPTURE_STILL_RUNNING.includes(captureState),
+    };
+}
+
 export function shouldPoll(meeting) {
     return pollInterval(meeting) !== null;
 }

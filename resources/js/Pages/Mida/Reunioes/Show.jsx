@@ -8,7 +8,7 @@ import { handleToast } from "@/Components/toast";
 import { Head, Link, router, usePage } from "@inertiajs/react";
 import { useEffect, useRef, useState } from "react";
 import axios from "axios";
-import { KIND_LABELS, eventTime, meetingDate, meetingEvents, meetingSpeakers, mergeEvents, nextTab, pollInterval, statusClass, usageRows } from "@/lib/midaMeetings";
+import { KIND_LABELS, eventTime, meetingControls, meetingDate, meetingEvents, meetingSpeakers, mergeEvents, nextTab, pollInterval, statusClass, usageRows } from "@/lib/midaMeetings";
 
 const TABS = [["ata", "Ata"], ["transcricao", "Transcrição"], ["consumos", "Consumos"]];
 
@@ -94,6 +94,7 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, financ
     };
 
     const controlsDisabled = busy || meeting.is_finished || !workerConfigured;
+    const { live: showLiveControls, stopCaptureAfterEnd } = meetingControls(meeting);
     const capture = meeting.capture || { state: "blocked", provider_confirmed: false };
     const captureConfirmed = capture.state === "capturing" && capture.provider_confirmed === true;
     const captureLabel = { requested: "Verificação pedida", joining: "A entrar sem captação", awaiting_authorization: "A aguardar autorização", authorized: "Autorização verificada", starting: "A iniciar captação", capturing: captureConfirmed ? "Captação ativa e confirmada" : "Captação por confirmar", stopping: "A parar captação", stopped: "Captação parada", closed: "Captação encerrada", blocked: "Captação bloqueada ou por confirmar" }[capture.state] || "Captação não verificada";
@@ -149,6 +150,7 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, financ
                                     <textarea readOnly aria-label="Texto para aviso externo" className="mt-2 w-full rounded-lg border-neutral-300" value={meeting.information.external_notice} rows={4} />
                                 </>}
                             </div>}
+                            {showLiveControls ? (<>
                             <div className="mb-4 rounded-lg border border-neutral-200 px-3 py-2 text-sm" aria-label="Controlo de captação">
                                 <span className="font-semibold">Estado da captação: </span>{captureLabel}
                                 <p className="mt-1 text-neutral-600">Silenciar só suspende as respostas da MIDA; não para a recolha.</p>
@@ -230,6 +232,17 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, financ
                                     </PrimaryButton>
                                 </form>
                             </div>
+                            </>) : (
+                                <div className="rounded-lg border border-neutral-200 px-3 py-2 text-sm" aria-label="Reunião terminada">
+                                    <p>{meeting.status === "failed" ? "A reunião falhou" : "A reunião terminou"}: os comandos ao vivo já não estão disponíveis. A ata, a transcrição, os consumos e os downloads continuam abaixo.</p>
+                                    {stopCaptureAfterEnd && (
+                                        <div className="mt-2">
+                                            <p className="text-neutral-600">A captação ainda se dá como ativa: pode pedir a paragem.</p>
+                                            <DangerButton type="button" className="mt-2" disabled={busy || !workerConfigured} onClick={captureStop}>Parar captação</DangerButton>
+                                        </div>
+                                    )}
+                                </div>
+                            )}
                         </section>
 
                         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-6">
