@@ -20,7 +20,11 @@ class MidaExternalPdfExtractor
      *
      * `ocr` (LF-1661): o texto veio do OCR (PDF digitalizado), não da camada de texto.
      *
-     * @return array{text: string, page_count: int, complete: bool, ocr: bool}
+     * `page_texts` (LF-1661): o texto de cada página, pela ordem, com as páginas
+     * vazias (uma página só de imagem num PDF com texto) — o chat classifica o
+     * CC página a página.
+     *
+     * @return array{text: string, page_count: int, complete: bool, ocr: bool, page_texts: list<string>}
      */
     public function extract(string $pdfPath, ?int $maxPages = null): array
     {
@@ -29,7 +33,8 @@ class MidaExternalPdfExtractor
         }
 
         $binary = trim((string) config('services.mida.external.pdftotext_bin', 'pdftotext')) ?: 'pdftotext';
-        $pages = $this->pages($binary, $pdfPath, $maxPages);
+        $raw = $this->rawPages($binary, $pdfPath, $maxPages);
+        $pages = self::nonEmpty($raw);
         $complete = true;
         $ocr = $pages === [];
 
@@ -39,10 +44,13 @@ class MidaExternalPdfExtractor
         // OCR local da FINE (pdftoppm + tesseract) e o texto segue o caminho normal.
         if ($pages === []) {
             $ocrPages = [];
+            $raw = [];
             // FineOcr chama isto UMA VEZ POR LOTE (FINE_OCR_BATCH_PAGES): as
             // páginas acumulam-se, senão só ficava o último lote (revisão #844).
-            $this->ocr->searchableText($pdfPath, function (string $ocrPdf) use ($binary, &$ocrPages) {
-                $batch = $this->pages($binary, $ocrPdf, $maxPages);
+            $this->ocr->searchableText($pdfPath, function (string $ocrPdf) use ($binary, $maxPages, &$ocrPages, &$raw) {
+                $batchRaw = $this->rawPages($binary, $ocrPdf, $maxPages);
+                $raw = [...$raw, ...$batchRaw];
+                $batch = self::nonEmpty($batchRaw);
                 $ocrPages = [...$ocrPages, ...$batch];
 
                 return implode("\f", $batch)."\f";
@@ -58,11 +66,11 @@ class MidaExternalPdfExtractor
             }
         }
 
-        return ['text' => $this->normalizePages($pages), 'page_count' => max(1, count($pages)), 'complete' => $complete, 'ocr' => $ocr];
+        return ['text' => $this->normalizePages($pages), 'page_count' => max(1, count($pages)), 'complete' => $complete, 'ocr' => $ocr, 'page_texts' => $raw];
     }
 
-    /** @return list<string> páginas com texto */
-    private function pages(string $binary, string $pdfPath, ?int $maxPages = null): array
+    /** @return list<string> todas as páginas, também as vazias (o pdftotext fecha cada uma com \f) */
+    private function rawPages(string $binary, string $pdfPath, ?int $maxPages = null): array
     {
         $limit = $maxPages !== null && $maxPages > 0 ? ['-l', (string) $maxPages] : [];
         $result = Process::timeout(180)->run([$binary, '-layout', '-enc', 'UTF-8', ...$limit, $pdfPath, '-']);
@@ -71,7 +79,19 @@ class MidaExternalPdfExtractor
         }
 
         $pages = preg_split('/\f/u', str_replace("\r\n", "\n", $result->output())) ?: [];
+        if ($pages !== [] && trim((string) end($pages)) === '') {
+            array_pop($pages);
+        }
 
+        return array_values($pages);
+    }
+
+    /**
+     * @param  list<string>  $pages
+     * @return list<string> páginas com texto
+     */
+    private static function nonEmpty(array $pages): array
+    {
         return array_values(array_filter($pages, fn (string $page) => trim($page) !== ''));
     }
 

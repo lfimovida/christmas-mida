@@ -877,10 +877,10 @@ class MidaChatUploadsTest extends TestCase
         $this->assertSame(['block' => null, 'notice' => null, 'process_ids' => []], $prompt->build(collect(), collect(), $this->user));
 
         [$proposal, $holder] = $this->creditProcess(signed: true);
+        $other = $this->uploadOne($this->pdfFile(['Recibo OUTRO-ANEXO-OK']));
         $row = $this->ccPhoto();
         $this->vision->result = ['text' => 'CARTÃO DE CIDADÃO NOME TITULAR-LIDO', 'detected_type' => 'cc', 'citizen_card' => true];
         $this->unlock($row, $proposal, $holder)->assertOk();
-        $other = $this->uploadOne($this->pdfFile(['Recibo OUTRO-ANEXO-OK']));
         $current = collect([$row->fresh(), $other->fresh()]);
         $built = $prompt->build($current, collect(), $this->user);
         $this->assertStringContainsString('TITULAR-LIDO', $built['block'], 'pré-condição: o CC está legível quando o bloco é montado');
@@ -1088,7 +1088,7 @@ class MidaChatUploadsTest extends TestCase
 
         // Um PDF digital (camada de texto) não vai à visão.
         $this->app->forgetInstance(\App\Services\Mida\External\MidaExternalPdfExtractor::class);
-        $this->uploadOne($this->pdfFile(['Recibo de vencimento digital']));
+        $this->uploadOne($this->pdfFile(['Recibo de vencimento digital, com texto que chega para não ser só imagem']));
         $this->assertSame(2, $this->vision->calls);
     }
 
@@ -1123,8 +1123,10 @@ class MidaChatUploadsTest extends TestCase
         $this->assertTrue($classifier::looksLikeCitizenCard($mention, 1), 'pré-condição: curto e de 1 página, conta');
         // Só as páginas: o mesmo texto curto em 3 páginas.
         $this->assertFalse($classifier::looksLikeCitizenCard($mention, 3));
-        // ... e o upload passa as páginas ao classificador.
-        $this->fakeScannedPdf($mention, 3, ocr: false);
+        // ... e o upload passa as páginas ao teste do documento inteiro: um
+        // rótulo por página (nenhuma página parece um CC) em 3 páginas não é CC.
+        $filler = ' Texto corrido do documento, sem mais nada de identificação.';
+        $this->fakeScannedPdf("N.º documento: anotado.{$filler}\fPágina do meio.{$filler}\fDate of expiry: anotada.{$filler}", 3, ocr: false);
         $this->assertFalse($this->uploadOne($this->pdfFile(['x', 'y', 'z'], 'tres.pdf'))->cc_suspected);
         // Só os caracteres: 1 página, mais de CARD_MAX_CHARS.
         $long = $mention."\n".self::clauses(8);
@@ -1161,6 +1163,105 @@ class MidaChatUploadsTest extends TestCase
         $this->assertSame(0, $this->vision->calls);
         $this->assertTrue($row->cc_suspected);
         $this->assertNull($row->extracted_text);
+    }
+
+    /** HIGH (delta) — num dossier, a frente do CC é uma página entre recibos: procura-se página a página. */
+    public function test_a_cc_page_inside_a_bundle_is_flagged(): void
+    {
+        $payslip = 'RECIBO DE VENCIMENTO Joana Sintetica. Vencimento base 1500,00. Liquido a receber 1185,00.';
+        $front = "REPÚBLICA PORTUGUESA\nCARTÃO DE CIDADÃO\nApelido(s) / Surname\nSINTETICA-BUNDLE";
+        foreach ([false, true] as $ocr) {
+            // Recibo / frente do CC / recibo — com camada de texto (Adobe Scan) e digitalizado.
+            $this->fakeScannedPdf("{$payslip}\f{$front}\f{$payslip}", ocr: $ocr);
+            $row = $this->uploadOne($this->pdfFile(['a', 'b', 'c'], 'dossier.pdf'));
+            $this->assertTrue($row->cc_suspected, $ocr ? 'digitalizado' : 'com texto');
+            $this->assertNull($row->extracted_text);
+        }
+        // 2 páginas: a frente do CC e um recibo comprido (o todo passa dos 1500).
+        $long = $payslip."\n".self::clauses(8);
+        $this->fakeScannedPdf("{$front}\f{$long}", ocr: false);
+        $row = $this->uploadOne($this->pdfFile(['a', 'b'], 'dois.pdf'));
+        $this->assertTrue($row->cc_suspected);
+        $this->assertSame(0, $this->vision->calls, 'o texto bastou');
+        $this->assertStringNotContainsString('SINTETICA-BUNDLE', json_encode(DB::table('mida_attachments')->get()));
+    }
+
+    /** HIGH (delta) — a frente do CC na página 3 de um digitalizado de 4, que só a visão reconhece. */
+    public function test_vision_checks_every_short_scanned_page(): void
+    {
+        $seen = $this->countingVision(ccOnCall: 3);
+        $this->fakeScannedPdf("x7 f@ ilegivel 01\fx7 f@ ilegivel 02\fx7 f@ ilegivel 03\fx7 f@ ilegivel 04");
+        $row = $this->uploadOne($this->pdfFile(['a', 'b', 'c', 'd'], 'scan4.pdf'));
+        $this->assertTrue($row->cc_suspected);
+        $this->assertSame(3, $seen->calls, 'pára na página do CC');
+    }
+
+    /** HIGH (delta) — uma página só de imagem dentro de um PDF com texto vai à visão. */
+    public function test_an_image_only_page_in_a_text_pdf_gets_the_vision_check(): void
+    {
+        $long = self::clauses(8);
+        $seen = $this->countingVision(ccOnCall: 1);
+        $this->fakeScannedPdf("{$long}\f\f{$long}", ocr: false);
+        $this->assertTrue($this->uploadOne($this->pdfFile(['a', '', 'c'], 'img.pdf'))->cc_suspected);
+        $this->assertSame(1, $seen->calls, 'só a página vazia');
+
+        $seen = $this->countingVision(ccOnCall: 0);
+        $this->fakeScannedPdf("{$long}\f\f{$long}", ocr: false);
+        $row = $this->uploadOne($this->pdfFile(['a', '', 'c'], 'img2.pdf'));
+        $this->assertFalse($row->cc_suspected);
+        $this->assertSame(1, $seen->calls);
+
+        // O extractor real (pdftotext) guarda a página vazia no seu lugar.
+        $this->app->forgetInstance(\App\Services\Mida\External\MidaExternalPdfExtractor::class);
+        $seen = $this->countingVision(ccOnCall: 1);
+        $line = 'Contrato de arrendamento, texto corrido da pagina';
+        $this->assertTrue($this->uploadOne($this->pdfFile([$line.' um', '', $line.' tres'], 'real.pdf'))->cc_suspected);
+        $this->assertSame(1, $seen->calls);
+    }
+
+    /** Um CPCV digitalizado de 5 páginas compridas que cita dois CC: não é CC e a visão não é chamada. */
+    public function test_a_long_scanned_cpcv_is_not_flagged_nor_sent_to_vision(): void
+    {
+        $seen = $this->countingVision(ccOnCall: 1);
+        $page = "PRIMEIRA OUTORGANTE: Joana Sintetica, portadora do Cartão de Cidadão n.º 00000000 0 ZZ0.\n"
+            ."SEGUNDO OUTORGANTE: Rui Sintetico, titular do cartão de cidadão n.º 11111111 1ZZ1.\n".self::clauses(7);
+        $this->assertGreaterThan(\App\Services\Mida\Attachments\MidaAttachmentClassifier::CARD_MAX_CHARS, mb_strlen($page));
+        $this->fakeScannedPdf(implode("\f", array_fill(0, 5, "CONTRATO PROMESSA DE COMPRA E VENDA\n".$page)));
+        $row = $this->uploadOne($this->pdfFile(['a', 'b', 'c', 'd', 'e'], 'cpcv.pdf'));
+        $this->assertFalse($row->cc_suspected);
+        $this->assertSame('contract', $row->detected_type);
+        $this->assertSame(0, $seen->calls);
+    }
+
+    /** As chamadas à visão param no teto do OCR do chat (10 páginas). */
+    public function test_vision_calls_are_bounded_by_the_ocr_cap(): void
+    {
+        $seen = $this->countingVision(ccOnCall: 0);
+        $this->fakeScannedPdf(implode("\f", array_map(fn ($i) => "x7 f@ ilegivel {$i}", range(1, 12))));
+        $row = $this->uploadOne($this->pdfFile(array_map(fn ($i) => "p{$i}", range(1, 12)), 'scan12.pdf'));
+        $this->assertFalse($row->cc_suspected);
+        $this->assertSame(\App\Services\Mida\Attachments\MidaAttachmentExtractor::OCR_MAX_PAGES, $seen->calls);
+    }
+
+    /** Um leitor de imagens falso que diz CC só na chamada n.º $ccOnCall (0 = nunca). */
+    private function countingVision(int $ccOnCall): \stdClass
+    {
+        $seen = new \stdClass;
+        $seen->calls = 0;
+        $this->app->instance(MidaImageReader::class, new class($seen, $ccOnCall) implements MidaImageReader
+        {
+            public function __construct(private \stdClass $seen, private int $ccOnCall) {}
+
+            public function read(string $bytes, string $mime): array
+            {
+                $this->seen->calls++;
+                $cc = $this->seen->calls === $this->ccOnCall;
+
+                return ['text' => 'ignorado', 'detected_type' => $cc ? 'cc' : 'other', 'citizen_card' => $cc];
+            }
+        });
+
+        return $seen;
     }
 
     public function test_a_payslip_and_an_irs_pdf_are_not_flagged_as_cc(): void
