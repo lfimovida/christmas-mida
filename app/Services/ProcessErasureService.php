@@ -144,6 +144,13 @@ class ProcessErasureService
     {
         ProcessManagementController::purgeFines($proposalId, $collected['fine_paths']);
 
+        // LF-1661: o Cartão de Cidadão enviado no chat da Mida e ligado a um
+        // titular deste processo (ficheiro e texto; um delete recusado fica para
+        // o mida:purge-attachments, sem nome nem texto).
+        if (Schema::hasTable('mida_attachments')) {
+            \App\Services\Mida\Attachments\MidaAttachmentStore::purgeForProposal($proposalId);
+        }
+
         foreach (['private', 'public'] as $diskName) {
             foreach (['proposals', 'bank-attachments', 'client-report-insurance'] as $root) {
                 self::deleteDirectory($diskName, $root.'/'.$proposalId, $proposalId);

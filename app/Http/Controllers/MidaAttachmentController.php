@@ -10,7 +10,9 @@ use App\Support\MidaAccess;
 use App\Support\MidaUploadLimit;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -127,14 +129,44 @@ class MidaAttachmentController extends Controller
             return response()->json(['message' => 'Este ficheiro não parece um Cartão de Cidadão.'], 422);
         }
 
-        [$refusal, $status] = $cc->refusal(Auth::user(), (int) $validated['proposal_id'], (int) $validated['account_holder_id']);
+        // Um CC ligado não muda de processo: sair do alcance da retirada do
+        // primeiro processo seria a forma de o guardar sem consentimento.
+        if ($row->cc_unlocked_at !== null || $row->proposal_id !== null) {
+            return response()->json(['message' => MidaAttachmentCitizenCard::ALREADY_LINKED, 'read' => false], 409);
+        }
+        $proposalId = (int) $validated['proposal_id'];
+        $holderId = (int) $validated['account_holder_id'];
+        [$refusal, $status] = $cc->refusal(Auth::user(), $proposalId, $holderId);
         if ($refusal !== null) {
             return response()->json(['message' => $refusal, 'read' => false], $status);
         }
 
-        $row = $store->unlockCitizenCard($row, (int) $validated['proposal_id'], (int) $validated['account_holder_id']);
+        // A leitura (Azure, até 60 s) fica fora do lock; a regra volta a ser
+        // verificada COM lock antes de guardar, e um consentimento retirado
+        // entretanto deita o texto fora.
+        $read = $store->readCitizenCard($row);
+        try {
+            $outcome = DB::transaction(function () use ($row, $cc, $proposalId, $holderId, $read) {
+                $locked = MidaAttachment::whereKey($row->id)->where('user_id', Auth::id())->lockForUpdate()->first();
+                if (! $locked || $locked->cc_unlocked_at !== null || $locked->proposal_id !== null) {
+                    return [MidaAttachmentCitizenCard::ALREADY_LINKED, 409];
+                }
+                [$refusal, $status] = $cc->refusal(Auth::user(), $proposalId, $holderId, lock: true);
+                if ($refusal !== null) {
+                    return [$refusal, $status];
+                }
 
-        return response()->json(['attachment' => self::present($row), 'read' => true]);
+                return MidaAttachmentStore::saveCitizenCard($locked, $proposalId, $holderId, $read);
+            });
+        } catch (QueryException) {
+            // MariaDB com snapshot isolation (1020): o consentimento mudou durante a leitura.
+            return response()->json(['message' => 'O processo mudou entretanto. Tente novamente.', 'read' => false], 409);
+        }
+        if (is_array($outcome)) {
+            return response()->json(['message' => $outcome[0], 'read' => false], $outcome[1]);
+        }
+
+        return response()->json(['attachment' => self::present($outcome), 'read' => true]);
     }
 
     /** O que o browser recebe: nunca o caminho, o hash nem o texto. */

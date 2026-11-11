@@ -66,6 +66,11 @@ class MidaChatUploadsTest extends TestCase
             Role::findOrCreate($role, 'web');
         }
         BusinessSector::firstOrCreate(['id' => 2], ['name' => 'Financiamentos', 'slug' => 'financiamentos']);
+        foreach ([['funding-pending-validation', 'Pendente'], ['funding-rgpd-rejected', 'Recusado RGPD']] as [$slug, $name]) {
+            if (! ProposalStatus::where('slug', $slug)->exists()) {
+                (new ProposalStatus)->forceFill(['slug' => $slug, 'name' => $name, 'business_sector_id' => 2])->save();
+            }
+        }
         config([
             'services.mida.enabled' => true,
             'services.mida.chat_uploads_enabled' => true,
@@ -87,6 +92,7 @@ class MidaChatUploadsTest extends TestCase
 
         $this->chat = new \stdClass;
         $this->chat->calls = [];
+        $this->chat->reply = 'Li o documento.';
         $provider = new class($this->chat) implements MidaStreamingProvider
         {
             public function __construct(private \stdClass $chat) {}
@@ -100,7 +106,7 @@ class MidaChatUploadsTest extends TestCase
             {
                 $this->chat->calls[] = $messages;
 
-                return ['content' => 'Li o documento.', 'tool_calls' => [], 'finish_reason' => 'stop',
+                return ['content' => $this->chat->reply, 'tool_calls' => [], 'finish_reason' => 'stop',
                     'prompt_tokens' => 0, 'completion_tokens' => 0, 'total_tokens' => 0];
             }
 
@@ -229,7 +235,7 @@ class MidaChatUploadsTest extends TestCase
     }
 
     /** @return array{Proposal, AccountHolder} */
-    private function creditProcess(bool $signed = true, ?User $creator = null, string $stage = 'Em Análise'): array
+    private function creditProcess(bool $signed = true, ?User $creator = null, string $stage = 'Em Análise', ?string $number = null): array
     {
         $status = ProposalStatus::where('slug', 'funding-pending-validation')->first();
         if (! $status) {
@@ -242,6 +248,7 @@ class MidaChatUploadsTest extends TestCase
             'creator_id' => ($creator ?? $this->staff('Consultant'))->id,
             'stage' => $stage,
             'priority' => 'media',
+            'number' => $number ?? 'LFS.11.'.random_int(100, 999).'-'.uniqid(),
         ]);
         $funding = FundingProposal::create(['proposal_id' => $proposal->id, 'requested_capital' => 100000, 'financing_type' => 'Nova Aquisição']);
         $holder = new AccountHolder;
@@ -251,7 +258,8 @@ class MidaChatUploadsTest extends TestCase
         ])->save();
         ProposalRgpdConsent::create([
             'proposal_id' => $proposal->id, 'account_holder_id' => $holder->id,
-            'client_email' => $holder->email, 'client_name' => $holder->name,
+            'client_email' => $holder->email, 'client_name' => $holder->name, 'client_nif' => '245678913',
+            'token' => bin2hex(random_bytes(16)),
             'sent_at' => now()->subDay(), 'signed_at' => $signed ? now()->subHour() : null,
         ]);
 
@@ -471,6 +479,9 @@ class MidaChatUploadsTest extends TestCase
         $this->assertSame([], $this->chat->calls);
 
         $this->send([$row->id])->assertOk();
+        // Um segundo depois: sem as guardas «ainda não usado», o UPDATE do sent_at
+        // passava (no mesmo segundo o MariaDB conta 0 linhas alteradas).
+        $this->travel(2)->seconds();
         $this->send([$row->id])->assertStatus(422);
         $this->assertStringNotContainsString('TEXTO-ALHEIO', json_encode($this->chat->calls, JSON_UNESCAPED_UNICODE));
         $this->assertStringNotContainsString('TEXTO-OUTRA-CONVERSA', json_encode($this->chat->calls, JSON_UNESCAPED_UNICODE));
@@ -810,5 +821,258 @@ class MidaChatUploadsTest extends TestCase
         foreach (['mida.attachments.store', 'mida.attachments.show', 'mida.attachments.link-citizen-card'] as $name) {
             $this->assertContains(\App\Http\Middleware\CitizenCardPrivacy::class, $routes->getByName($name)->gatherMiddleware(), $name);
         }
+    }
+
+    // -------------------------------------------------- revisão adversarial --
+
+    private function unlock(MidaAttachment $row, Proposal $proposal, AccountHolder $holder)
+    {
+        return $this->actingAs($this->user)->postJson("/web-api/mida/attachments/{$row->id}/titular", [
+            'proposal_id' => $proposal->id, 'account_holder_id' => $holder->id,
+        ]);
+    }
+
+    private function withdraw(Proposal $proposal): void
+    {
+        $consent = ProposalRgpdConsent::where('proposal_id', $proposal->id)->firstOrFail();
+        $result = \App\Services\RgpdConsentWithdrawalService::withdraw($consent, '245678913', \Illuminate\Http\Request::create('/', 'POST'));
+        $this->assertSame(\App\Services\RgpdConsentWithdrawalService::RESULT_OK, $result, 'pré-condição: retirada completa');
+    }
+
+    /** HIGH 1 — o que a Mida escreveu a partir de um CC lido fica ligado ao processo e sai na retirada. */
+    public function test_an_answer_written_from_an_unlocked_cc_is_linked_to_the_process_and_purged_on_withdrawal(): void
+    {
+        [$proposal, $holder] = $this->creditProcess(signed: true);
+        $row = $this->ccPhoto();
+        $this->vision->result = ['text' => 'CARTÃO DE CIDADÃO NOME TITULAR-LIDO', 'detected_type' => 'cc', 'citizen_card' => true];
+        $this->unlock($row, $proposal, $holder)->assertOk();
+
+        $this->chat->reply = 'O titular chama-se TITULAR-LIDO.';
+        $answer = $this->send([$row->id], 'Qual é o nome?')->assertOk()->json('message.id');
+
+        $this->assertTrue(DB::table('mida_message_proposals')->where('mida_message_id', $answer)->where('proposal_id', $proposal->id)->exists(),
+            'a resposta tem de ficar ligada ao processo do CC');
+        $this->assertStringContainsString('TITULAR-LIDO', json_encode($this->actingAs($this->user)->getJson("/web-api/mida/conversations/{$this->conversation->id}")->json()));
+
+        $this->withdraw($proposal);
+
+        $shown = json_encode($this->actingAs($this->user)->getJson("/web-api/mida/conversations/{$this->conversation->id}")->json(), JSON_UNESCAPED_UNICODE);
+        $this->assertStringNotContainsString('TITULAR-LIDO', $shown);
+        $stored = json_encode([DB::table('mida_messages')->get(), DB::table('mida_message_fragments')->get(), DB::table('mida_attachments')->get()], JSON_UNESCAPED_UNICODE);
+        $this->assertStringNotContainsString('TITULAR-LIDO', $stored);
+        $this->assertNull(MidaAttachment::find($row->id));
+        $this->assertFalse(Storage::disk('private')->exists($row->path));
+
+        $this->chat->reply = 'Ok.';
+        $this->send([], 'E a data?')->assertOk();
+        $this->assertStringNotContainsString('TITULAR-LIDO', $this->lastPrompt());
+    }
+
+    /** HIGH 1 — um CC que deixou de ser legível entre o bloco e o turno nunca vai ao modelo sem ligação. */
+    public function test_a_cc_process_dropped_by_the_snapshot_fails_the_turn_instead_of_leaking(): void
+    {
+        $client = app(MidaAttachmentPrompt::class);
+        $this->assertSame(['block' => null, 'notice' => null, 'process_ids' => []], $client->build(collect(), collect(), $this->user));
+        $source = (string) preg_replace('/\s+/', '', file_get_contents(app_path('Services/Mida/MidaChatService.php')));
+        $this->assertStringContainsString('if(array_diff($attachmentProcesses,$carried)!==[]){', $source);
+    }
+
+    /** MED 3 — um CC ligado não muda de processo (ficaria fora do alcance da retirada do primeiro). */
+    public function test_a_linked_cc_cannot_be_relinked_to_another_process(): void
+    {
+        [$a, $holderA] = $this->creditProcess(signed: true);
+        [$b, $holderB] = $this->creditProcess(signed: true);
+        $row = $this->ccPhoto();
+        $this->unlock($row, $a, $holderA)->assertOk();
+
+        $this->unlock($row, $b, $holderB)->assertStatus(409)->assertJsonPath('message', MidaAttachmentCitizenCard::ALREADY_LINKED);
+        $this->assertSame($a->id, (int) $row->fresh()->proposal_id);
+
+        MidaAttachmentStore::purgeForProposal($a->id);
+        $this->assertNull(MidaAttachment::find($row->id));
+    }
+
+    /** MED 3 — consentimento retirado DURANTE a leitura do Azure: verificado outra vez com lock, nada fica. */
+    public function test_consent_withdrawn_while_the_cc_is_being_read_stores_nothing(): void
+    {
+        [$proposal, $holder] = $this->creditProcess(signed: true);
+        $row = $this->ccPhoto();
+        $this->vision->result = ['text' => 'CARTÃO DE CIDADÃO TITULAR-CORRIDA', 'detected_type' => 'cc', 'citizen_card' => true];
+        $this->app->instance(MidaImageReader::class, new class($proposal) implements MidaImageReader
+        {
+            public function __construct(private Proposal $proposal) {}
+
+            public function read(string $bytes, string $mime): array
+            {
+                ProposalRgpdConsent::where('proposal_id', $this->proposal->id)->update(['rejected_at' => now()]);
+
+                return ['text' => 'CARTÃO DE CIDADÃO TITULAR-CORRIDA', 'detected_type' => 'cc', 'citizen_card' => true];
+            }
+        });
+
+        $this->unlock($row, $proposal, $holder)->assertStatus(409)->assertJsonPath('read', false);
+        $row->refresh();
+        $this->assertNull($row->proposal_id);
+        $this->assertNull($row->cc_unlocked_at);
+        $this->assertNull($row->extracted_text);
+    }
+
+    /** MED 3 / RGPD — um CC ligado e nunca enviado sai na retirada pelo purgeDocuments (não pela mensagem). */
+    public function test_rgpd_withdrawal_takes_a_linked_cc_that_was_never_sent(): void
+    {
+        [$proposal, $holder] = $this->creditProcess(signed: true);
+        $row = $this->ccPhoto();
+        $this->unlock($row, $proposal, $holder)->assertOk();
+        $unrelated = $this->uploadOne($this->pdfFile(['Outro documento']));
+
+        $this->withdraw($proposal);
+
+        $this->assertNull(MidaAttachment::find($row->id));
+        $this->assertFalse(Storage::disk('private')->exists($row->path));
+        $this->assertNotNull(MidaAttachment::find($unrelated->id));
+    }
+
+    /** RGPD — a pergunta que nomeia o processo é expurgada pela retirada, e o ficheiro anexado a ela também. */
+    public function test_rgpd_withdrawal_takes_the_files_of_a_purged_question(): void
+    {
+        [$proposal] = $this->creditProcess(signed: true, number: 'LFS.11.661');
+        $row = $this->uploadOne($this->pdfFile(['Recibo de vencimento']));
+        $other = $this->uploadOne($this->pdfFile(['Outro recibo']));
+        $this->send([$row->id], 'Este recibo é do processo LFS.11.661')->assertOk();
+        $this->send([$other->id], 'E este é de outra pessoa')->assertOk();
+
+        $this->withdraw($proposal);
+
+        $this->assertNull(MidaAttachment::find($row->id));
+        $this->assertFalse(Storage::disk('private')->exists($row->path));
+        $this->assertNotNull(MidaAttachment::find($other->id));
+    }
+
+    /** LOW 4 — «Eliminar processo» leva o CC ligado a um titular dele. */
+    public function test_process_erasure_takes_the_linked_cc(): void
+    {
+        [$proposal, $holder] = $this->creditProcess(signed: true);
+        $row = $this->ccPhoto();
+        $this->unlock($row, $proposal, $holder)->assertOk();
+
+        $this->actingAs($this->user)->deleteJson(route('process.delete', $proposal->id))->assertSuccessful();
+
+        $this->assertNull(Proposal::find($proposal->id), 'pré-condição: o processo foi eliminado');
+        $this->assertNull(MidaAttachment::find($row->id));
+        $this->assertFalse(Storage::disk('private')->exists($row->path));
+    }
+
+    /** LOW 5 — a conta apagada leva os anexos. */
+    public function test_deleting_the_user_deletes_their_attachments(): void
+    {
+        $owner = $this->staff('CEO');
+        $conversation = MidaConversation::create(['user_id' => $owner->id, 'title' => 'x']);
+        $id = $this->upload([$this->pdfFile(['Recibo'])], $owner, $conversation->id)->assertCreated()->json('attachments.0.id');
+        $path = MidaAttachment::findOrFail($id)->path;
+        // Só a linha da conversa sai antes (sem o hook dela), para provar o do User.
+        DB::table('mida_conversations')->where('id', $conversation->id)->delete();
+
+        $owner->delete();
+
+        $this->assertNull(MidaAttachment::find($id));
+        $this->assertFalse(Storage::disk('private')->exists($path));
+    }
+
+    /** HIGH 2 — CC digitalizado com o cabeçalho e a MRZ estragados pelo OCR. */
+    public function test_a_scanned_cc_with_a_garbled_header_or_mrz_is_suspected(): void
+    {
+        $garbled = [
+            "CARTÄO DE CIDADÄO\nApelido(s) / Surname\nSILVA SINTETICA\nN.º Documento / Document No.\n00000000",
+            "CARTAD DE CIDADAO\nGiven Name(s)\nJOANA SINTETICA\nDate of Expiry 01 01 2030",
+            "IDPRT0000000KZZ0KKKKKKKKKKK\n8001014F3001019PRTKKKKKKKKKKK6\nSINTETICAKKJOANAKKKKKKKKKKKKKKK",
+            "Apelido(s)  SINTETICA\nNome(s) JOANA\nNacionalidade / Nationality PRT\nData de Validade 01 01 2030",
+        ];
+        foreach ($garbled as $text) {
+            $this->assertTrue(\App\Services\Mida\Attachments\MidaAttachmentClassifier::looksLikeCitizenCard($text), $text);
+        }
+        foreach ($garbled as $i => $text) {
+            $this->fakeScannedPdf($text);
+            $row = $this->uploadOne($this->pdfFile([' '], "scan{$i}.pdf"));
+            $this->assertTrue($row->cc_suspected, $text);
+            $this->assertNull($row->extracted_text);
+        }
+        $this->assertStringNotContainsString('SINTETICA', json_encode(DB::table('mida_attachments')->get()));
+    }
+
+    /** HIGH 2 — um digitalizado cujo texto o OCR não reconhece vai à visão; se for CC, o texto sai. */
+    public function test_the_first_page_of_a_scanned_pdf_gets_the_vision_cc_check(): void
+    {
+        $this->fakeScannedPdf("x7 f@ ilegivel TITULAR-OCR 0000\nlinha 2");
+        $this->vision->result = ['text' => 'ignorado', 'detected_type' => 'cc', 'citizen_card' => true];
+        $row = $this->uploadOne($this->pdfFile(['pagina'], 'scan.pdf'));
+        $this->assertSame(1, $this->vision->calls);
+        $this->assertStringStartsWith("\x89PNG", $this->vision->lastBytes, 'a primeira página vai como imagem');
+        $this->assertTrue($row->cc_suspected);
+        $this->assertNull($row->extracted_text);
+
+        $this->vision->result = ['text' => 'ignorado', 'detected_type' => 'other', 'citizen_card' => false];
+        $this->fakeScannedPdf('Contrato de arrendamento digitalizado TEXTO-OCR-OK');
+        $ok = $this->uploadOne($this->pdfFile(['pagina'], 'scan2.pdf'));
+        $this->assertSame(2, $this->vision->calls);
+        $this->assertFalse($ok->cc_suspected);
+        $this->assertStringContainsString('TEXTO-OCR-OK', $ok->extracted_text);
+
+        // Um PDF digital (camada de texto) não vai à visão.
+        $this->app->forgetInstance(\App\Services\Mida\External\MidaExternalPdfExtractor::class);
+        $this->uploadOne($this->pdfFile(['Recibo de vencimento digital']));
+        $this->assertSame(2, $this->vision->calls);
+    }
+
+    public function test_a_payslip_and_an_irs_pdf_are_not_flagged_as_cc(): void
+    {
+        $payslip = $this->uploadOne($this->pdfFile(['RECIBO DE VENCIMENTO Nome: Joana Sintetica NIF: 123456789', 'Vencimento base 1500,00 IRS retido 150,00 Seguranca Social 165,00 Liquido a receber 1185,00']));
+        $irs = $this->uploadOne($this->pdfFile(['AUTORIDADE TRIBUTARIA Demonstracao de Liquidacao de IRS', 'Numero de identificacao fiscal 123456789 Ano dos rendimentos 2025 Nacionalidade portuguesa']));
+
+        $this->assertFalse($payslip->cc_suspected);
+        $this->assertSame('payslip', $payslip->detected_type);
+        $this->assertFalse($irs->cc_suspected);
+        $this->assertSame('irs', $irs->detected_type);
+    }
+
+    /** O OCR do chat lê no máximo 10 páginas (corre no pedido e partilha as vagas da FINE). */
+    public function test_chat_ocr_is_capped_at_10_pages(): void
+    {
+        $seen = new \stdClass;
+        $this->app->instance(\App\Services\Mida\External\MidaExternalPdfExtractor::class, new class($seen) extends \App\Services\Mida\External\MidaExternalPdfExtractor
+        {
+            public function __construct(private \stdClass $seen) {}
+
+            public function extract(string $pdfPath, ?int $maxPages = null): array
+            {
+                $this->seen->cap = config('services.fine.vision_max_pages');
+
+                return ['text' => 'Contrato', 'page_count' => 1, 'complete' => true, 'ocr' => false];
+            }
+        });
+        config(['services.fine.vision_max_pages' => 200]);
+        $this->uploadOne($this->pdfFile(['x']));
+
+        $this->assertSame(10, $seen->cap);
+        $this->assertSame(200, config('services.fine.vision_max_pages'), 'reposto depois');
+    }
+
+    public function test_a_turn_with_attachments_silences_debugbar_and_sentry(): void
+    {
+        $source = (string) preg_replace('/\s+/', '', file_get_contents(app_path('Services/Mida/Attachments/MidaTurnAttachments.php')));
+        $this->assertStringContainsString("if(\$prompt['block']!==null){//", $source);
+        $this->assertStringContainsString('\\App\\Http\\Middleware\\CitizenCardPrivacy::silence();', $source);
+    }
+
+    private function fakeScannedPdf(string $ocrText): void
+    {
+        $this->app->instance(\App\Services\Mida\External\MidaExternalPdfExtractor::class, new class($ocrText) extends \App\Services\Mida\External\MidaExternalPdfExtractor
+        {
+            public function __construct(private string $text) {}
+
+            public function extract(string $pdfPath, ?int $maxPages = null): array
+            {
+                return ['text' => $this->text, 'page_count' => 1, 'complete' => true, 'ocr' => true];
+            }
+        });
     }
 }

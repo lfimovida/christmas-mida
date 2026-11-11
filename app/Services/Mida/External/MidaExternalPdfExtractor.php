@@ -18,7 +18,9 @@ class MidaExternalPdfExtractor
      *
      * $maxPages (LF-1661, anexos do chat): só as primeiras N páginas (pdftotext -l).
      *
-     * @return array{text: string, page_count: int, complete: bool}
+     * `ocr` (LF-1661): o texto veio do OCR (PDF digitalizado), não da camada de texto.
+     *
+     * @return array{text: string, page_count: int, complete: bool, ocr: bool}
      */
     public function extract(string $pdfPath, ?int $maxPages = null): array
     {
@@ -29,6 +31,7 @@ class MidaExternalPdfExtractor
         $binary = trim((string) config('services.mida.external.pdftotext_bin', 'pdftotext')) ?: 'pdftotext';
         $pages = $this->pages($binary, $pdfPath, $maxPages);
         $complete = true;
+        $ocr = $pages === [];
 
         // LF-1519 — um PDF digitalizado (ex.: Circular Informativa n.º 02/IMPIC/2020,
         // impressa para PDF como imagens) não tem camada de texto: pdftotext devolve
@@ -55,7 +58,7 @@ class MidaExternalPdfExtractor
             }
         }
 
-        return ['text' => $this->normalizePages($pages), 'page_count' => max(1, count($pages)), 'complete' => $complete];
+        return ['text' => $this->normalizePages($pages), 'page_count' => max(1, count($pages)), 'complete' => $complete, 'ocr' => $ocr];
     }
 
     /** @return list<string> páginas com texto */

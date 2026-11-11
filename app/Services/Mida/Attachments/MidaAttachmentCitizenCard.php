@@ -29,6 +29,8 @@ class MidaAttachmentCitizenCard
 
     public const NOT_FOUND = 'Não encontrei esse processo ou esse titular entre os processos que pode consultar.';
 
+    public const ALREADY_LINKED = 'Este Cartão de Cidadão já está ligado a um processo e titular.';
+
     public const DISABLED = 'A leitura automática do Cartão de Cidadão não está ativa neste ambiente.';
 
     public function __construct(private readonly MidaToolRegistry $tools) {}
@@ -38,12 +40,15 @@ class MidaAttachmentCitizenCard
      *
      * @return array{0: ?string, 1: int} [recusa, status HTTP sugerido]
      */
-    public function refusal(User $user, int $proposalId, int $holderId): array
+    public function refusal(User $user, int $proposalId, int $holderId, bool $lock = false): array
     {
         if ($proposalId < 1 || $holderId < 1 || ! $this->tools->canReadProcess($user, $proposalId)) {
             return [self::NOT_FOUND, 404];
         }
-        $proposal = Proposal::where('business_sector_id', IdentityDocumentAccess::CREDIT_SECTOR_ID)->find($proposalId);
+        // Com $lock (dentro da transação que guarda o texto): leitura com lock do
+        // processo e dos consentimentos, como os endpoints do OCR do CC.
+        $proposal = Proposal::where('business_sector_id', IdentityDocumentAccess::CREDIT_SECTOR_ID)
+            ->when($lock, fn ($q) => $q->lockForUpdate())->find($proposalId);
         if (! $proposal || IdentityDocumentAccess::refusal($user, $proposal) !== null) {
             return [self::NOT_FOUND, 404];
         }
@@ -54,7 +59,7 @@ class MidaAttachmentCitizenCard
         if (! CitizenCardExtractionService::enabled()) {
             return [self::DISABLED, 409];
         }
-        $reason = $proposal->citizenCardOcrConsentRefusal((int) $holder->id);
+        $reason = $proposal->citizenCardOcrConsentRefusal((int) $holder->id, lock: $lock);
 
         return $reason === null ? [null, 200] : [$reason, 409];
     }

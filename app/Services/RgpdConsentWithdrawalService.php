@@ -1137,6 +1137,11 @@ class RgpdConsentWithdrawalService
             DB::table('mida_messages')->whereIn('id', $plan['message_ids'])->where('content_format', 'legacy')->update(['content' => self::PURGED_PLACEHOLDER, 'tool_calls' => null]);
             DB::table('mida_conversations')->whereIn('id', $plan['title_ids'])->update(['title' => self::PURGED_PLACEHOLDER]);
             DB::table('mida_message_proposals')->where('proposal_id', $proposalId)->delete();
+            // LF-1661: o plano duradouro é o caminho que a retirada e a
+            // eliminação do processo percorrem de facto: os ficheiros anexados
+            // às mensagens do plano e o CC ligado a um titular do processo.
+            \App\Services\Mida\Attachments\MidaAttachmentStore::purgeForMessages($plan['message_ids']);
+            \App\Services\Mida\Attachments\MidaAttachmentStore::purgeForProposal($proposalId);
         });
     }
 

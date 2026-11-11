@@ -302,7 +302,12 @@ class MidaChatService
         $this->meetingTurn = ! empty($client['meeting']);
         $this->attachmentsBlock = is_string($client['attachments_block'] ?? null) && $client['attachments_block'] !== '' ? $client['attachments_block'] : null;
         $this->attachmentsNotice = is_string($client['attachments_notice'] ?? null) && $client['attachments_notice'] !== '' ? $client['attachments_notice'] : null;
-        unset($client['attachments_block'], $client['attachments_notice']);
+        // The processes whose unlocked Cartão de Cidadão is in the block (D5 b).
+        $attachmentProcesses = array_values(array_unique(array_filter(array_map('intval', (array) ($client['attachments_processes'] ?? [])))));
+        if ($this->attachmentsBlock === null) {
+            $attachmentProcesses = [];
+        }
+        unset($client['attachments_block'], $client['attachments_notice'], $client['attachments_processes']);
 
         // Keep the authorising identity independent of a caller/provider that
         // mutates its User instance while a turn is in flight.
@@ -346,11 +351,29 @@ class MidaChatService
         if ($pageProcess !== null && ! in_array($pageProcess, $carried, true)) {
             $carried[] = $pageProcess;
         }
+        // LF-1661 — an unlocked CC in the prompt is process data like a carried
+        // process: the question and the answer are linked to that process and
+        // bound to its lifecycle version, so a withdrawal or an erasure purges
+        // what Mida wrote from it (mida_message_proposals / fragments), and its
+        // earlier answers come back to the history while the CC stays readable.
+        foreach ($attachmentProcesses as $attachmentProcess) {
+            if (! in_array($attachmentProcess, $carried, true)) {
+                $carried[] = $attachmentProcess;
+            }
+            if (! in_array($attachmentProcess, $historyCarried, true)) {
+                $historyCarried[] = $attachmentProcess;
+            }
+        }
         $snapshots = $carried === [] ? [] : $store->snapshot($carried, $user);
         // A process this user can no longer read, or one that was withdrawn,
         // is never carried: its earlier messages stay out of the prompt.
         $carried = array_values(array_filter($carried, fn ($id) => isset($snapshots[$id])));
         $historyCarried = array_values(array_intersect($historyCarried, $carried));
+        if (array_diff($attachmentProcesses, $carried) !== []) {
+            // Withdrawn or no longer readable after the block was built: the
+            // CC text must not reach the model unlinked.
+            throw new RuntimeException('O contexto da Mida deixou de estar disponível.');
+        }
         if ($pageProcess !== null && ! in_array($pageProcess, $carried, true)) {
             // Withdrawn or no longer readable between the check and the snapshot: no page record.
             $this->pageContext['record'] = null;

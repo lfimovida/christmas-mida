@@ -143,20 +143,32 @@ class MidaAttachmentStore
     }
 
     /**
-     * D5 b: o titular foi indicado e o consentimento está assinado — agora sim,
-     * lê o ficheiro e guarda o texto. Quem chama já verificou a regra.
+     * D5 b: lê o CC (fora de qualquer lock: a visão do Azure pode demorar).
+     * O texto só fica guardado por saveCitizenCard, depois de a regra do
+     * consentimento ser verificada outra vez com lock.
+     *
+     * @return array{text: string, page_count: ?int}
      */
-    public function unlockCitizenCard(MidaAttachment $attachment, int $proposalId, int $holderId): MidaAttachment
+    public function readCitizenCard(MidaAttachment $attachment): array
     {
         $bytes = self::contents($attachment);
-        $extracted = $bytes === null ? ['text' => '', 'page_count' => $attachment->page_count]
-            : $this->extractor->extract($bytes, $attachment->mime, allowCitizenCard: true);
+        if ($bytes === null) {
+            return ['text' => '', 'page_count' => $attachment->page_count];
+        }
+        $extracted = $this->extractor->extract($bytes, $attachment->mime, allowCitizenCard: true);
+
+        return ['text' => (string) ($extracted['text'] ?? ''), 'page_count' => $extracted['page_count'] ?? $attachment->page_count];
+    }
+
+    /** Guarda o titular e o texto lido. Quem chama tem o lock e verificou a regra. */
+    public static function saveCitizenCard(MidaAttachment $attachment, int $proposalId, int $holderId, #[\SensitiveParameter] array $read): MidaAttachment
+    {
         $attachment->forceFill([
             'proposal_id' => $proposalId,
             'account_holder_id' => $holderId,
             'cc_unlocked_at' => now(),
-            'extracted_text' => (string) ($extracted['text'] ?? ''),
-            'page_count' => $extracted['page_count'] ?? $attachment->page_count,
+            'extracted_text' => $read['text'],
+            'page_count' => $read['page_count'],
             'detected_type' => 'cc',
         ])->save();
 

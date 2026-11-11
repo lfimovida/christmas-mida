@@ -21,22 +21,59 @@ final class MidaAttachmentClassifier
     ];
 
     /**
-     * «CARTÃO DE CIDADÃO» (com ou sem acentos, também o «CITIZEN CARD» do
-     * verso), ou uma linha da zona de leitura ótica (MRZ) de um documento
-     * português: `I<PRT…` ou três linhas de 30 caracteres [A-Z0-9<] com `<<`.
+     * Rótulos bilingues que só o Cartão de Cidadão (frente/verso) junta. Dois
+     * ou mais = CC, mesmo com o cabeçalho ilegível. Expressões sobre o texto
+     * dobrado (fold), tolerantes ao OCR (espaços, «n.º», «no», «n°»).
+     */
+    private const CC_LABELS = [
+        '/apelido\s*\(?s\)?/u',
+        '/\bsurnames?\b/u',
+        '/given\s*names?/u',
+        '/n\W{0,3}[o0º°]?\W{0,3}\s*(do\s*)?documento|document\s*n[o0º°]/u',
+        '/data\s*de\s*validade|date\s*of\s*expiry/u',
+        '/\bnationality\b/u',
+        '/date\s*of\s*birth/u',
+        '/\bsexo\s*\/\s*sex\b|\bsex\b/u',
+        '/\baltura\b|\bheight\b/u',
+        '/filiac[a-z]{1,3}|\bparents\b/u',
+        '/civil\s*id|identificac[a-z]{1,3}\s*civil/u',
+        '/n\W{0,3}[o0º°]?\W{0,3}\s*utente|n\W{0,3}[o0º°]?\W{0,3}\s*seguranca\s*social|social\s*security\s*n/u',
+        '/tax\s*n[o0º°]|n\W{0,3}[o0º°]?\W{0,3}\s*identificac[a-z]{1,3}\s*fiscal/u',
+    ];
+
+    /**
+     * Parece um Cartão de Cidadão (decisão D5 b; na dúvida, sim):
+     *  - «CARTÃO DE CIDADÃO» mesmo mal lido pelo OCR («CARTÄO», «CARTAD DE
+     *    CIDADAO»), ou o «CITIZEN CARD» do verso;
+     *  - dois ou mais rótulos bilingues do cartão (CC_LABELS);
+     *  - a zona de leitura ótica (MRZ) com as confusões do OCR: `I<PRT`,
+     *    `IDPRT`, `IKPRT`, corridas de `<` (ou `<`/`K` misturados) e linhas TD1
+     *    de ~30 caracteres [A-Z0-9<].
      */
     public static function looksLikeCitizenCard(string $text): bool
     {
         $ascii = self::fold($text);
-        if (preg_match('/cartao\s*de\s*cidadao|citizen\s*card|carte\s*de\s*citoyen/u', $ascii)) {
+        if (preg_match('/cart\S{1,3}\s*d[eo]\s*cidad\S{1,3}|citizen\s*card|carte\s*de\s*citoyen/u', $ascii)) {
             return true;
         }
-        $compact = preg_replace('/[ \t]+/', '', strtoupper($text)) ?? '';
-        if (preg_match('/I[<«]PRT/u', $compact)) {
+        $labels = 0;
+        foreach (self::CC_LABELS as $label) {
+            $labels += preg_match($label, $ascii) ? 1 : 0;
+        }
+        if ($labels >= 2) {
             return true;
         }
 
-        return preg_match_all('/^[A-Z0-9<]{28,32}$/m', $compact) >= 2 && str_contains($compact, '<<');
+        $compact = preg_replace('/[ \t]+/', '', strtoupper($text)) ?? '';
+        if (preg_match('/I[<«KDC]?[<«K]?PRT/u', $compact) && preg_match('/[<«K]{4,}/u', $compact)) {
+            return true;
+        }
+        if (preg_match('/[<«]{3,}|(?:<K|K<)[<K]{2,}/u', $compact)) {
+            return true;
+        }
+
+        return preg_match_all('/^[A-Z0-9<«]{28,32}$/mu', $compact) >= 2
+            && preg_match('/[<«K]{3,}$/mu', $compact);
     }
 
     public static function detect(string $text): string
@@ -68,6 +105,8 @@ final class MidaAttachmentClassifier
         return strtr($lower, [
             'á' => 'a', 'à' => 'a', 'â' => 'a', 'ã' => 'a', 'é' => 'e', 'ê' => 'e', 'í' => 'i',
             'ó' => 'o', 'ô' => 'o', 'õ' => 'o', 'ú' => 'u', 'ç' => 'c',
+            // Confusões do OCR nos acentos do cabeçalho do CC («CARTÄO»).
+            'ä' => 'a', 'å' => 'a', 'ö' => 'o', 'ü' => 'u', 'è' => 'e', 'ì' => 'i', 'ò' => 'o', 'ù' => 'u',
         ]);
     }
 }

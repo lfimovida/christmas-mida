@@ -68,8 +68,12 @@ final class MidaTurnAttachments
             ->orderByDesc('id')->limit(MidaAttachmentPrompt::EARLIER_LIMIT)->get()->reverse()->values();
         $prompt = app(MidaAttachmentPrompt::class)->build($current, $earlier, $this->user);
         if ($prompt['block'] !== null) {
+            // Texto de documentos (talvez um CC) neste turno, também nos de
+            // seguimento: sem Debugbar nem Sentry, como nas rotas dos anexos.
+            \App\Http\Middleware\CitizenCardPrivacy::silence();
             $client['attachments_block'] = $prompt['block'];
             $client['attachments_notice'] = $prompt['notice'];
+            $client['attachments_processes'] = $prompt['process_ids'];
         }
 
         return $client;
