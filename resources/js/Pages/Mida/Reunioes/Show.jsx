@@ -127,6 +127,11 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, financ
                             </span>
                         </div>
 
+                        {meeting.status === "failed" && meeting.failure_reason && (
+                            <p className="mb-4 rounded-md bg-red-50 border border-red-200 px-3 py-2 text-sm text-red-800" role="status">
+                                <span className="font-semibold">Porque falhou: </span>{meeting.failure_reason}
+                            </p>
+                        )}
                         {!workerConfigured && (
                             <p className="mb-4 rounded-md bg-amber-50 border border-amber-200 px-3 py-2 text-sm text-amber-800">
                                 Worker não configurado: os comandos estão desligados neste ambiente.
@@ -252,7 +257,7 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, financ
                                     </SecondaryButton>
                                 )}
                             {meeting.minutes ? (
-                                <MeetingMinutes text={meeting.minutes} participants={speakers.identified} />
+                                <MeetingMinutes text={meeting.minutes} participants={speakers.identified} title={meeting.title} />
                             ) : (
                                 <p className="text-sm text-gray-500">
                                     A ata chega alguns minutos depois do fim da reunião e é enviada por email a quem pediu a reunião.
@@ -261,13 +266,17 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, financ
                             {meeting.previous_minutes && (
                                 <details className="mt-4">
                                     <summary className="text-sm font-semibold text-gray-700 cursor-pointer">Atas de sessões anteriores</summary>
-                                    <MeetingMinutes text={meeting.previous_minutes} />
+                                    <MeetingMinutes text={meeting.previous_minutes} title={meeting.title} />
                                 </details>
                             )}
                                 </div>
                                 <div role="tabpanel" id="meeting-panel-transcricao" aria-labelledby="meeting-tab-transcricao" tabIndex={0} hidden={tab !== "transcricao"}>
                                 {transcript.length === 0 ? (
-                                    <p className="text-sm text-gray-500">Ainda sem transcrição.</p>
+                                    <p className="text-sm text-gray-500">
+                                        {meeting.transcript_purged_at
+                                            ? `A transcrição foi apagada em ${meetingDate(meeting.transcript_purged_at)}, no fim do prazo de conservação (${meeting.transcript_days} dias depois da reunião). A ata mantém-se.`
+                                            : "Ainda sem transcrição."}
+                                    </p>
                                 ) : (
                                     <ol className="space-y-2 max-h-[520px] overflow-y-auto text-sm">
                                         {transcript.map((e) => (
