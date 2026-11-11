@@ -1,5 +1,7 @@
 // LF-1723 — Enter num campo do «Criar novo processo de crédito» não cria o
-// processo; só o botão «Criar Processo» o faz.
+// processo; só o botão «Criar Processo» o faz. O mesmo nos passos do assistente
+// de emissão de financiamento (só «Seguinte» avança), onde a validação do
+// cliente provavelmente o viu (o valor de aquisição do LF-1589 vive lá).
 //
 // Correr: `node --test tests/js/processCreateEnter.test.mjs`.
 import assert from 'node:assert';
@@ -56,4 +58,16 @@ test('o formulário de criação de processo usa a guarda e mantém o botão de 
     assert.match(forms[0], /onKeyDown=\{enterDoesNotSubmit\}/);
     assert.match(src, /import \{ enterDoesNotSubmit \} from "@\/lib\/enterDoesNotSubmit"/);
     assert.match(src, /type="submit"[\s\S]{0,600}"Criar Processo"/);
+});
+
+test('os passos do assistente de emissão com campos também só avançam com «Seguinte»', () => {
+    for (const step of ['FirstHolder', 'SecondHolder', 'FundingDetails']) {
+        const src = readFileSync(resolve(root, `resources/js/Pages/Proposal/Funding/${step}.jsx`), 'utf8');
+        transformSync(src, { loader: 'jsx' });
+        const forms = src.match(/<form\b[^>]*>/g) || [];
+        assert.equal(forms.length, 1, `${step}: um só <form>`);
+        assert.match(forms[0], /onKeyDown=\{enterDoesNotSubmit\}/, step);
+        assert.match(src, /import \{ enterDoesNotSubmit \} from "@\/lib\/enterDoesNotSubmit"/, step);
+        assert.match(src, /Seguinte/, step);
+    }
 });
