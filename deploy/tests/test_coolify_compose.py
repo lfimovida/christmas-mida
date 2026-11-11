@@ -251,6 +251,36 @@ class ProdRobotOnly(unittest.TestCase):
         self.assertIn("image", out.stderr)
 
 
+class PinnedByDigest(unittest.TestCase):
+    """Security follow-up of #976: prod pulls the robot images by the digest the build pushed."""
+
+    RD = "sha256:" + "a" * 64
+    SD = "sha256:" + "b" * 64
+
+    def render(self, *extra):
+        return subprocess.run([sys.executable, SCRIPT, "--robot-only"] + ROBOT_ARGS + ["--app-network", "tdnxaycgyiloquip1wzs2t2k", *extra],
+                              cwd=ROOT, capture_output=True, text=True)
+
+    def test_every_robot_and_session_image_is_pinned_to_its_digest(self):
+        out = self.render("--robot-digest", self.RD, "--session-digest", self.SD)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        s = yaml.safe_load(out.stdout)["services"]
+        for name in ("portal-stream", "portal-launcher", "portal-egress"):
+            self.assertEqual(s[name]["image"], ROBOT + ":${IMAGE_TAG}@" + self.RD, name)
+        self.assertEqual(s["portal-session-image"]["image"], SESSION + ":${IMAGE_TAG}@" + self.SD)
+        # the image the launcher starts per login is pinned too
+        self.assertEqual(s["portal-launcher"]["environment"]["PORTAL_STREAM_IMAGE"], SESSION + ":${IMAGE_TAG}@" + self.SD)
+        # the version the deploy checks is still the tag
+        self.assertEqual(s["portal-stream"]["environment"]["PORTAL_ROBOT_VERSION"], "${IMAGE_TAG}")
+
+    def test_a_malformed_or_lone_digest_fails_the_deploy(self):
+        for extra in (["--robot-digest", "latest", "--session-digest", self.SD],
+                      ["--robot-digest", self.RD, "--session-digest", "sha256:XYZ"],
+                      ["--robot-digest", self.RD]):
+            out = self.render(*extra)
+            self.assertNotEqual(out.returncode, 0, extra)
+
+
 class Version(unittest.TestCase):
     def test_the_stream_reports_the_image_tag_it_runs(self):
         for extra in (["docker-compose.yml"] + ROBOT_ARGS, ["--robot-only"] + ROBOT_ARGS + ["--app-network", "tdnxaycgyiloquip1wzs2t2k"]):

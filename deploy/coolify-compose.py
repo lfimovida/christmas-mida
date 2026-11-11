@@ -19,6 +19,7 @@ Usage:
        --stack-network <coolify service uuid>]                    -> stdout
 """
 import argparse
+import re
 import sys
 
 import yaml
@@ -47,7 +48,21 @@ def reaches_docker(service):
     return "DOCKER_HOST" in names
 
 
-def portal_robot_services(robot, robot_image, session_image, host, stack_network, app_network=None):
+DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+
+
+def pinned(image, digest):
+    """<image>:<tag>, or <image>:<tag>@<digest> when the build gave a digest (pulled by digest)."""
+    ref = image + ":" + TAG
+    if digest is None:
+        return ref
+    if not DIGEST_RE.match(digest):
+        raise SystemExit(f"not an image digest: {digest!r}")
+    return ref + "@" + digest
+
+
+def portal_robot_services(robot, robot_image, session_image, host, stack_network, app_network=None,
+                          robot_digest=None, session_digest=None):
     """The robot's compose, adapted to run inside the app's Coolify stack.
 
     - images come from the registry at the app's tag (no `build:`, no
@@ -84,8 +99,11 @@ def portal_robot_services(robot, robot_image, session_image, host, stack_network
     sessions = (robot.get("networks") or {}).get(SESSION_NETWORK)
     if not sessions or sessions.get("internal") is not True:
         raise SystemExit(f"portal robot compose needs an internal `{SESSION_NETWORK}` network")
-    robot_ref = robot_image + ":" + TAG
-    session_ref = session_image + ":" + TAG
+    # Security follow-up of #976: prod pins the images by the digest the build
+    # pushed. The tag alone is mutable in the registry, and the prod deploy pulls
+    # it after the lf-prod approval, possibly hours after the build.
+    robot_ref = pinned(robot_image, robot_digest)
+    session_ref = pinned(session_image, session_digest)
     # LF-100614: the cap is per environment (prod runs 1 on a small shared box);
     # the robot compose's value stays the default, the stream and the launcher
     # read the same variable so they never disagree
@@ -174,7 +192,12 @@ def main(argv):
     # stack; portal-stream joins the app's network to be reached by Laravel
     p.add_argument("--robot-only", action="store_true")
     p.add_argument("--app-network")
+    # the digests Build_Prod_Robot pushed (sha256:...): image refs become <image>:<tag>@<digest>
+    p.add_argument("--robot-digest")
+    p.add_argument("--session-digest")
     a = p.parse_args(argv)
+    if (a.robot_digest is None) != (a.session_digest is None):
+        raise SystemExit("--robot-digest and --session-digest go together")
 
     if a.robot_only:
         if not a.portal_robot:
@@ -195,7 +218,8 @@ def main(argv):
         with open(a.portal_robot, encoding="utf-8") as f:
             robot = yaml.safe_load(f)
         services, networks = portal_robot_services(
-            robot, a.robot_image, a.session_image, a.robot_host, a.stack_network, a.app_network)
+            robot, a.robot_image, a.session_image, a.robot_host, a.stack_network, a.app_network,
+            a.robot_digest, a.session_digest)
         clash = sorted(set(services) & set(compose["services"]))
         if clash:
             raise SystemExit("service names used twice: " + ", ".join(clash))

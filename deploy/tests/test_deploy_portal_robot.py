@@ -68,9 +68,14 @@ class Fake:
         self.server.shutdown()
 
 
+RD = "sha256:" + "1" * 64
+SD = "sha256:" + "2" * 64
+
+
 def run(cmd, fake, **env):
     e = dict(os.environ, ROBOT_SVC=SVC, ROBOT_HOST="portal-stream.example.pt", HEALTH_URL=fake.base + "/healthz",
              APP_NETWORK=APP_NET, REGISTRY="reg.example", TAG="prod-abc", COOLIFY_BASE=fake.base + "/api/v1",
+             ROBOT_DIGEST=RD, SESSION_DIGEST=SD,
              COOLIFY_TOKEN="tok", SETTLE_SECONDS="0", PROBE_TRIES="2", PROBE_EVERY="0", IDLE_MAX="2",
              PORTAL_IDLE_MISS_PAUSE="0")
     e.update(env)
@@ -107,9 +112,19 @@ class DeployPortalRobot(unittest.TestCase):
         compose = yaml.safe_load(base64.b64decode(json.loads(f.calls[1][3])["docker_compose_raw"]))
         self.assertEqual(sorted(compose["services"]), ["portal-egress", "portal-launcher", "portal-session-image", "portal-stream"])
         self.assertEqual(compose["services"]["portal-stream"]["networks"], ["default", APP_NET])
-        self.assertEqual(compose["services"]["portal-stream"]["image"], "reg.example/outsmartis/lf-portal-robot:${IMAGE_TAG}")
+        self.assertEqual(compose["services"]["portal-stream"]["image"], "reg.example/outsmartis/lf-portal-robot:${IMAGE_TAG}@" + RD)
+        self.assertEqual(compose["services"]["portal-session-image"]["image"], "reg.example/outsmartis/lf-portal-session:${IMAGE_TAG}@" + SD)
         self.assertEqual(json.loads(f.calls[2][3]), {"key": "IMAGE_TAG", "value": "prod-abc"})
         self.assertNotIn("secret-value", out.stdout + out.stderr)
+
+    def test_images_without_their_digests_are_never_deployed_by_tag_alone(self):
+        for env in ({"ROBOT_DIGEST": ""}, {"SESSION_DIGEST": ""}, {"ROBOT_DIGEST": "$(robotDigest)"}, {"SESSION_DIGEST": "prod-abc"}):
+            f = Fake([UP])
+            out = run("deploy", f, **env)
+            f.close()
+            self.assertEqual(out.returncode, 1, env)
+            self.assertIn("is not an image digest", out.stdout, env)
+            self.assertEqual(f.calls, [], env)
 
     def test_a_robot_that_does_not_come_up_healthy_fails_the_step(self):
         f = Fake(['{"ok":true,"sessions":0,"launcher":"down","version":"prod-abc"}'])
