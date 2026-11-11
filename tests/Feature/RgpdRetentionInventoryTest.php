@@ -86,11 +86,12 @@ class RgpdRetentionInventoryTest extends TestCase
         'mida_conversations' => 'MidaConversation::whereIn',
         'lead_people' => "DB::table('lead_people')",
         'mida_messages' => 'MidaMessage::whereIn',
-        // LF-1661 — anexos do chat da Mida: o CC ligado a um titular do processo
-        // (purgeDocuments) e os ficheiros das perguntas expurgadas (purgeMidaContent).
+        // LF-1661 — anexos do chat da Mida: o CC ligado a um titular do processo e
+        // os ficheiros das mensagens do plano (applyMidaPurgePlan, o caminho da
+        // retirada e da eliminação).
         // Fora do expurgo: com a conversa (MidaConversation::booted), aos 30 dias
         // (mida:purge-attachments) e com a conta (User::deleting).
-        'mida_attachments' => 'MidaAttachmentStore::purgeForProposal((int) $proposal->id);',
+        'mida_attachments' => 'MidaAttachmentStore::purgeForProposal($proposalId);',
         'mida_memories' => "DB::table('mida_memories')",
         'notifications' => "'notifications'",
         'simulations' => "DB::table('simulations')->whereIn('id'",
@@ -138,7 +139,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'anexos dos emails dos processos' => 'AttachmentStore::purgeFilesFor',
         'anexos carregados nos emails ao cliente (LF-1459)' => 'ProcessClientEmailService::purgeFor($proposal)',
         'ficheiros da conversa WhatsApp (LF-100371)' => 'WhatsAppMediaService::purgeFilesFor((int) $proposal->id)',
-        'anexos do chat da Mida nas perguntas do processo (LF-1661)' => 'MidaAttachmentStore::purgeForMessages($ids);',
+        'anexos do chat da Mida nas mensagens do processo (LF-1661)' => "MidaAttachmentStore::purgeForMessages(\$plan['message_ids']);",
     ];
 
     /**
@@ -300,7 +301,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'marketing_consents.consent_text' => 'linha apagada (deleteMarketingConsents)',
         'mida_messages.content' => self::PURGED_TEXT.' (purgeMidaMessages)',
         // LF-1661 — anexos do chat da Mida: a linha inteira sai (ficheiro primeiro).
-        'mida_attachments.original_name' => 'linha apagada (MidaAttachmentStore::purge, via purgeDocuments/purgeMidaMessages); cifrada; um delete de disco recusado deixa-a «Removido»',
+        'mida_attachments.original_name' => 'linha apagada (MidaAttachmentStore::purge, via applyMidaPurgePlan); cifrada; um delete de disco recusado deixa-a «Removido»',
         'mida_attachments.extracted_text' => 'linha apagada (MidaAttachmentStore::purge); cifrada; um delete de disco recusado passa-a a NULL',
         'mida_attachments.path' => 'linha apagada com o ficheiro; caminho aleatório sem nome do cliente, fica só se o disco recusar o delete (nova tentativa diária)',
         'mida_attachments.sha256' => 'linha apagada com o ficheiro (impressão digital do documento)',

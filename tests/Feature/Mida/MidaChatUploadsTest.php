@@ -799,9 +799,6 @@ class MidaChatUploadsTest extends TestCase
         $this->assertNull(MidaAttachment::find($cc->id));
         $this->assertFalse(Storage::disk('private')->exists($cc->path));
         $this->assertNotNull(MidaAttachment::find($unrelated->id));
-        $source = (string) preg_replace('/\s+/', '', file_get_contents(app_path('Services/RgpdConsentWithdrawalService.php')));
-        $this->assertStringContainsString('MidaAttachmentStore::purgeForProposal((int)$proposal->id);', $source);
-        $this->assertStringContainsString('MidaAttachmentStore::purgeForMessages($ids);', $source);
     }
 
     public function test_the_attachments_of_a_purged_question_go_with_it(): void
