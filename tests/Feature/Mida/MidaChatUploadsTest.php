@@ -1301,7 +1301,8 @@ class MidaChatUploadsTest extends TestCase
         $contract = "CONTRATO PROMESSA DE COMPRA E VENDA\n"
             ."Documento de identificação: Cartão de Cidadão n.º 12345678\n"
             ."Documento de identificação: Cartão de Cidadão n.º 87654321, emitido pela República Portuguesa\n"
-            ."Segundo outorgante, documento de\nidentificação: Cartão de Cidadão\n".self::clauses(8);
+            ."Segundo outorgante, documento de\nidentificação: Cartão de Cidadão\n"
+            ."Terceiro outorgante, identificado por cartão de cidadão, residente em Lisboa, Portugal.\n".self::clauses(8);
         $this->assertFalse($classifier::looksLikeCitizenCard($contract, 1));
         $this->fakeScannedPdf($contract, ocr: false);
         $row = $this->uploadOne($this->pdfFile(['a'], 'contrato.pdf'));
