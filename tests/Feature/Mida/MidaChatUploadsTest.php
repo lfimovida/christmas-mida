@@ -1123,6 +1123,9 @@ class MidaChatUploadsTest extends TestCase
         $this->assertTrue($classifier::looksLikeCitizenCard($mention, 1), 'pré-condição: curto e de 1 página, conta');
         // Só as páginas: o mesmo texto curto em 3 páginas.
         $this->assertFalse($classifier::looksLikeCitizenCard($mention, 3));
+        // ... e o upload passa as páginas ao classificador.
+        $this->fakeScannedPdf($mention, 3, ocr: false);
+        $this->assertFalse($this->uploadOne($this->pdfFile(['x', 'y', 'z'], 'tres.pdf'))->cc_suspected);
         // Só os caracteres: 1 página, mais de CARD_MAX_CHARS.
         $long = $mention."\n".self::clauses(8);
         $this->assertGreaterThan($classifier::CARD_MAX_CHARS, mb_strlen($long));
