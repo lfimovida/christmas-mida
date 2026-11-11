@@ -36,6 +36,8 @@ class EnsureInsuranceStepPrerequisites
 
     public const MESSAGE_OTHER_SECTOR = 'A proposta em curso não é de seguros. Escolha o setor para continuar.';
 
+    public const RESUME_FUNDING_AT_SECTOR_CHOOSER = 'resume_funding_at_sector_chooser';
+
     private const INSURANCE_SECTOR = 1;
 
     private const SECTOR = 'proposal.business-sector';
@@ -70,7 +72,10 @@ class EnsureInsuranceStepPrerequisites
 
         $sector = $steps[self::SECTOR]['business_sector'] ?? null;
         if ($sector !== null && (int) $sector !== self::INSURANCE_SECTOR) {
-            return redirect()->route(self::SECTOR)->with('warning', self::MESSAGE_OTHER_SECTOR);
+            return redirect()->route(self::SECTOR)->with([
+                'warning' => self::MESSAGE_OTHER_SECTOR,
+                self::RESUME_FUNDING_AT_SECTOR_CHOOSER => (int) $sector === 2,
+            ]);
         }
 
         $missing = $this->firstMissingStep($route, $steps);
@@ -86,6 +91,10 @@ class EnsureInsuranceStepPrerequisites
     {
         foreach ($this->prerequisites($this->stepFor($route), $steps) as $required) {
             if (! isset($steps[$required]) || ! is_array($steps[$required])) {
+                return $required;
+            }
+            if ($required === self::QUESTION
+                && blank($steps[$required]['is_first_insured'] ?? null)) {
                 return $required;
             }
             // Health step 2 reads the plan chosen in step 1 (a draft can hold

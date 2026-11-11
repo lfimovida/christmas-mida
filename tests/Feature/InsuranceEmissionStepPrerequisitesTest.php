@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Http\Middleware\EnsureInsuranceStepPrerequisites;
+use App\Models\ProposalDraft;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -123,6 +124,24 @@ class InsuranceEmissionStepPrerequisitesTest extends TestCase
             ->assertOk();
     }
 
+    public function test_a_restored_draft_with_an_unanswered_policyholder_question_goes_back_to_the_question(): void
+    {
+        $steps = self::sector() + ['proposal.insurance-type' => ['insurance' => self::FULL_LIFE]];
+        $draft = $this->withSteps($steps, 'proposal.policyholder-question')
+            ->postJson(route('proposal.drafts.store'), [
+                'step_key' => 'proposal.policyholder-question',
+                'form_data' => ['is_first_insured' => ''],
+            ])->assertOk();
+
+        $this->post(route('proposal.restore-draft', $draft->json('id')))
+            ->assertRedirect(route('proposal.policyholder-question'));
+        $this->get(route('proposal.policyholder-question'))->assertOk();
+
+        $this->get(route('proposal.first-insured-person'))
+            ->assertRedirect(route('proposal.policyholder-question'))
+            ->assertSessionHas('warning', EnsureInsuranceStepPrerequisites::MESSAGE);
+    }
+
     public function test_a_later_person_goes_back_to_the_first_missing_person_and_keeps_what_was_filled(): void
     {
         $steps = self::upToQuestion() + ['proposal.first-insured-person' => self::person('Primeira')];
@@ -166,6 +185,37 @@ class InsuranceEmissionStepPrerequisitesTest extends TestCase
             ->assertSessionHas('warning', EnsureInsuranceStepPrerequisites::MESSAGE_OTHER_SECTOR);
 
         $this->assertSame('Titular', session('proposal.steps')['proposal.first-holder']['name']);
+    }
+
+    public function test_the_sector_chooser_keeps_funding_attachments_until_the_sector_changes(): void
+    {
+        $steps = ['proposal.business-sector' => ['business_sector' => '2'], 'proposal.first-holder' => self::person('Titular')];
+        $identityDocuments = ['account_holder_0_cc_front' => ['original_name' => 'frente.pdf']];
+        $importantDocument = ['original_name' => 'importante.pdf'];
+        $draftKey = 'proposal.'.ProposalDraft::SESSION_KEY;
+
+        $this->withSteps($steps, 'proposal.funding-cc-upload')
+            ->withSession([
+                'proposal.cc_documents' => $identityDocuments,
+                'proposal.important_document' => $importantDocument,
+                $draftKey => 42,
+            ])
+            ->get(route('proposal.policyholder'))
+            ->assertRedirect(route('proposal.business-sector'));
+
+        $this->get(route('proposal.business-sector'))->assertOk();
+        $this->get(route('proposal.business-sector'))
+            ->assertOk()
+            ->assertSessionHas('proposal.steps', $steps)
+            ->assertSessionHas('proposal.cc_documents', $identityDocuments)
+            ->assertSessionHas('proposal.important_document', $importantDocument)
+            ->assertSessionHas($draftKey, 42);
+
+        $this->post(route('proposal.business-sector-post'), ['business_sector' => 1])
+            ->assertRedirect(route('proposal.insurance-type'))
+            ->assertSessionMissing('proposal.cc_documents')
+            ->assertSessionMissing('proposal.important_document')
+            ->assertSessionMissing($draftKey);
     }
 
     public function test_a_post_without_its_earlier_steps_writes_nothing(): void
