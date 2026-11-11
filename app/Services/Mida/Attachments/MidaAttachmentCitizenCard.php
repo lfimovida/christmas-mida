@@ -33,6 +33,8 @@ class MidaAttachmentCitizenCard
 
     public const DISABLED = 'A leitura automática do Cartão de Cidadão não está ativa neste ambiente.';
 
+    public const UNAVAILABLE = 'Um Cartão de Cidadão anexado não foi lido neste turno: o processo ou o consentimento do titular deixou de estar disponível.';
+
     public function __construct(private readonly MidaToolRegistry $tools) {}
 
     /**

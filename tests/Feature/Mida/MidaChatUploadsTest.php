@@ -865,13 +865,55 @@ class MidaChatUploadsTest extends TestCase
         $this->assertStringNotContainsString('TITULAR-LIDO', $this->lastPrompt());
     }
 
-    /** HIGH 1 — um CC que deixou de ser legível entre o bloco e o turno nunca vai ao modelo sem ligação. */
-    public function test_a_cc_process_dropped_by_the_snapshot_fails_the_turn_instead_of_leaking(): void
+    /**
+     * HIGH 1 / LOW 1 — o snapshot deixa cair o processo do CC depois de o bloco
+     * ser montado (aqui: o ciclo de vida da Mida revogado entre os dois): esse
+     * CC fica retido neste turno, os outros anexos seguem, o turno continua e o
+     * aviso no log não leva conteúdo. Sem forma de remontar, sai o bloco todo.
+     */
+    public function test_a_cc_process_dropped_by_the_snapshot_withholds_only_that_cc(): void
     {
-        $client = app(MidaAttachmentPrompt::class);
-        $this->assertSame(['block' => null, 'notice' => null, 'process_ids' => []], $client->build(collect(), collect(), $this->user));
-        $source = (string) preg_replace('/\s+/', '', file_get_contents(app_path('Services/Mida/MidaChatService.php')));
-        $this->assertStringContainsString('if(array_diff($attachmentProcesses,$carried)!==[]){', $source);
+        $prompt = app(MidaAttachmentPrompt::class);
+        $this->assertSame(['block' => null, 'notice' => null, 'process_ids' => []], $prompt->build(collect(), collect(), $this->user));
+
+        [$proposal, $holder] = $this->creditProcess(signed: true);
+        $row = $this->ccPhoto();
+        $this->vision->result = ['text' => 'CARTÃO DE CIDADÃO NOME TITULAR-LIDO', 'detected_type' => 'cc', 'citizen_card' => true];
+        $this->unlock($row, $proposal, $holder)->assertOk();
+        $other = $this->uploadOne($this->pdfFile(['Recibo OUTRO-ANEXO-OK']));
+        $current = collect([$row->fresh(), $other->fresh()]);
+        $built = $prompt->build($current, collect(), $this->user);
+        $this->assertStringContainsString('TITULAR-LIDO', $built['block'], 'pré-condição: o CC está legível quando o bloco é montado');
+        $this->assertSame([$proposal->id], $built['process_ids']);
+        $client = [
+            'attachments_block' => $built['block'],
+            'attachments_notice' => $built['notice'],
+            'attachments_processes' => $built['process_ids'],
+            'attachments_rebuild' => fn (array $withhold): array => $prompt->build($current, collect(), $this->user, $withhold),
+        ];
+        // Entre o bloco e o snapshot, o processo sai da Mida.
+        app(\App\Services\Mida\MidaFragmentStore::class)->lifecycleConnection()->table('mida_process_lifecycles')->updateOrInsert(
+            ['proposal_id' => $proposal->id], ['version' => 2, 'revoked' => true, 'created_at' => now(), 'updated_at' => now()]);
+        Log::spy();
+        $chat = app(\App\Services\Mida\MidaChatService::class);
+
+        $answer = $chat->send($this->conversation, $this->user, 'Qual é o nome?', $client);
+
+        $sent = $this->lastPrompt();
+        $this->assertStringNotContainsString('TITULAR-LIDO', $sent);
+        $this->assertStringContainsString('o processo deixou de estar disponível', $sent);
+        $this->assertStringContainsString('OUTRO-ANEXO-OK', $sent);
+        $this->assertStringContainsString(MidaAttachmentCitizenCard::UNAVAILABLE, (string) $answer->content);
+        $this->assertSame(0, DB::table('mida_message_proposals')->where('proposal_id', $proposal->id)->count());
+        Log::shouldHaveReceived('warning')->withArgs(fn ($message, $context = []) => str_contains($message, 'retido neste turno')
+            && $context === ['processes' => 1])->once();
+
+        // Sem o remontar: fica de fora o bloco todo, e o turno corre na mesma.
+        unset($client['attachments_rebuild']);
+        $chat->send($this->conversation, $this->user, 'E agora?', $client);
+        $sent = $this->lastPrompt();
+        $this->assertStringNotContainsString('TITULAR-LIDO', $sent);
+        $this->assertStringNotContainsString('OUTRO-ANEXO-OK', $sent);
     }
 
     /** MED 3 — um CC ligado não muda de processo (ficaria fora do alcance da retirada do primeiro). */
@@ -1011,6 +1053,8 @@ class MidaChatUploadsTest extends TestCase
             "CARTAD DE CIDADAO\nREPUBLICA PORTUGUESA\nJOANA SINTETICA",
             // Só uma linha de MRZ partida (sem corridas de < nem linhas TD1).
             "REPUBLICA PORTUGUESA\nIKPRT0000000KZZ0KKKKK 1\nJOANA SINTETICA",
+            // Só as duas linhas TD1 de baixo (sem o I<PRT da primeira).
+            "8001014F3001019PRT<<<<<<<<<<<6\nSINTETICA<<JOANA<<<<<<<<<<<<<0",
         ];
         foreach ($garbled as $text) {
             $this->assertTrue(\App\Services\Mida\Attachments\MidaAttachmentClassifier::looksLikeCitizenCard($text), $text);
@@ -1046,6 +1090,74 @@ class MidaChatUploadsTest extends TestCase
         $this->app->forgetInstance(\App\Services\Mida\External\MidaExternalPdfExtractor::class);
         $this->uploadOne($this->pdfFile(['Recibo de vencimento digital']));
         $this->assertSame(2, $this->vision->calls);
+    }
+
+    /**
+     * MED (re-revisão) — os documentos centrais do crédito citam o CC sem o
+     * serem: um CPCV de 3 páginas com dois CC citados, um formulário do banco
+     * com dois rótulos de identificação e um separador «<<<<» não são CC.
+     */
+    public function test_contracts_bank_forms_and_separators_are_not_flagged_as_cc(): void
+    {
+        $cpcv = "CONTRATO PROMESSA DE COMPRA E VENDA\n"
+            ."PRIMEIRO OUTORGANTE: Joana Sintetica, NIF 123456789, portadora do Cartão de Cidadão n.º 00000000 0 ZZ0, válido até 01/01/2030.\n"
+            ."SEGUNDO OUTORGANTE: Rui Sintetico, NIF 987654321, titular do cartão de cidadão n.º 11111111 1ZZ1.\n".self::clauses(10);
+        $form = "BANCO SINTETICO — FICHA DE ABERTURA DE CONTA\nNome completo: ____\nTipo de documento: ____\n"
+            ."N.º documento: ____\nData de validade do documento: ____\nNIF: ____\nMorada: ____\nAssinatura: ____";
+        $separator = "Mapa de responsabilidades\n<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<\nCrédito habitação 120000,00\n<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<\nTotal 120000,00";
+        foreach ([[$cpcv, 3, 'contract'], [$form, 1, 'other'], [$separator, 1, 'other']] as $i => [$text, $pages, $type]) {
+            $this->assertFalse(\App\Services\Mida\Attachments\MidaAttachmentClassifier::looksLikeCitizenCard($text, $pages), $text);
+            $this->fakeScannedPdf($text, $pages, ocr: false);
+            $row = $this->uploadOne($this->pdfFile(['x'], "doc{$i}.pdf"));
+            $this->assertFalse($row->cc_suspected, $text);
+            $this->assertSame($type, $row->detected_type);
+            $this->assertNotNull($row->extracted_text);
+        }
+    }
+
+    /** Cada limite do «tamanho de um cartão» sozinho: páginas, caracteres, citação, rótulo em inglês. */
+    public function test_each_card_size_rule_on_its_own(): void
+    {
+        $classifier = \App\Services\Mida\Attachments\MidaAttachmentClassifier::class;
+        $mention = "Documentos entregues: cópia do cartão de cidadão do titular.\nOutros: comprovativo de morada.";
+        $this->assertTrue($classifier::looksLikeCitizenCard($mention, 1), 'pré-condição: curto e de 1 página, conta');
+        // Só as páginas: o mesmo texto curto em 3 páginas.
+        $this->assertFalse($classifier::looksLikeCitizenCard($mention, 3));
+        // Só os caracteres: 1 página, mais de CARD_MAX_CHARS.
+        $long = $mention."\n".self::clauses(8);
+        $this->assertGreaterThan($classifier::CARD_MAX_CHARS, mb_strlen($long));
+        $this->assertFalse($classifier::looksLikeCitizenCard($long, 1));
+        // Só a citação: curto, 1 página.
+        $this->assertFalse($classifier::looksLikeCitizenCard('A segunda outorgante, portadora do Cartão de Cidadão n.º 12345678 9ZZ1, declara aceitar.', 1));
+        // Só o rótulo em inglês: dois rótulos portugueses não chegam; com um inglês, sim.
+        $this->assertFalse($classifier::looksLikeCitizenCard("N.º documento: 0000\nData de validade: 01-01-2030", 1));
+        $this->assertTrue($classifier::looksLikeCitizenCard("N.º documento: 0000\nDate of expiry: 01-01-2030", 1));
+    }
+
+    /** LOW 2 — a 1.ª página de um digitalizado que não se consegue desenhar, ou que a visão não lê, fica CC suspeito. */
+    public function test_a_scanned_pdf_whose_first_page_cannot_be_checked_is_suspected(): void
+    {
+        // A visão falha (o pdftoppm é o real).
+        $original = app(MidaImageReader::class);
+        $this->app->instance(MidaImageReader::class, new class implements MidaImageReader
+        {
+            public function read(string $bytes, string $mime): array
+            {
+                throw new \RuntimeException('visão indisponível');
+            }
+        });
+        $this->fakeScannedPdf('Contrato de arrendamento digitalizado TEXTO-OCR');
+        $row = $this->uploadOne($this->pdfFile(['pagina'], 'scan-b.pdf'));
+        $this->assertTrue($row->cc_suspected);
+        $this->assertNull($row->extracted_text);
+
+        // A página não se desenha: a visão nem é chamada.
+        $this->app->instance(MidaImageReader::class, $original);
+        Process::fake(['*pdftoppm*' => Process::result('', 'render falhou', 1)]);
+        $row = $this->uploadOne($this->pdfFile(['pagina'], 'scan-a.pdf'));
+        $this->assertSame(0, $this->vision->calls);
+        $this->assertTrue($row->cc_suspected);
+        $this->assertNull($row->extracted_text);
     }
 
     public function test_a_payslip_and_an_irs_pdf_are_not_flagged_as_cc(): void
@@ -1088,16 +1200,28 @@ class MidaChatUploadsTest extends TestCase
         $this->assertStringContainsString('\\App\\Http\\Middleware\\CitizenCardPrivacy::silence();', $source);
     }
 
-    private function fakeScannedPdf(string $ocrText): void
+    private function fakeScannedPdf(string $ocrText, int $pages = 1, bool $ocr = true): void
     {
-        $this->app->instance(\App\Services\Mida\External\MidaExternalPdfExtractor::class, new class($ocrText) extends \App\Services\Mida\External\MidaExternalPdfExtractor
+        $this->app->instance(\App\Services\Mida\External\MidaExternalPdfExtractor::class, new class($ocrText, $pages, $ocr) extends \App\Services\Mida\External\MidaExternalPdfExtractor
         {
-            public function __construct(private string $text) {}
+            public function __construct(private string $text, private int $pages, private bool $ocr) {}
 
             public function extract(string $pdfPath, ?int $maxPages = null): array
             {
-                return ['text' => $this->text, 'page_count' => 1, 'complete' => true, 'ocr' => true];
+                return ['text' => $this->text, 'page_count' => $this->pages, 'complete' => true, 'ocr' => $this->ocr];
             }
         });
+    }
+
+    /** Texto de um contrato com N cláusulas (≈ 230 caracteres cada). */
+    private static function clauses(int $n): string
+    {
+        $out = [];
+        for ($i = 1; $i <= $n; $i++) {
+            $out[] = "Cláusula {$i}.ª — O primeiro outorgante promete vender e o segundo outorgante promete comprar a fração autónoma descrita, "
+                ."livre de ónus ou encargos, pelo preço acordado, a pagar na data da escritura pública de compra e venda.";
+        }
+
+        return implode("\n", $out);
     }
 }

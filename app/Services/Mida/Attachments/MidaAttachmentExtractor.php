@@ -54,11 +54,11 @@ class MidaAttachmentExtractor
             return ['text' => null, 'page_count' => $pages, 'detected_type' => 'cc', 'cc_suspected' => true];
         }
 
-        $cc = $visionSaysCc || MidaAttachmentClassifier::looksLikeCitizenCard($text);
+        $cc = $visionSaysCc || MidaAttachmentClassifier::looksLikeCitizenCard($text, $pages);
         if ($cc && ! $allowCitizenCard) {
             return ['text' => null, 'page_count' => $pages, 'detected_type' => 'cc', 'cc_suspected' => true];
         }
-        $type = $cc ? 'cc' : MidaAttachmentClassifier::detect($text);
+        $type = $cc ? 'cc' : MidaAttachmentClassifier::detect($text, $pages);
         if ($type === 'other' && is_string($visionType) && $visionType !== 'cc') {
             $type = $visionType;
         }
@@ -101,7 +101,7 @@ class MidaAttachmentExtractor
             $text = (string) $result['text'];
             $visionCc = false;
             if (($result['ocr'] ?? false) && ! $allowCitizenCard && trim($text) !== ''
-                && ! MidaAttachmentClassifier::looksLikeCitizenCard($text)) {
+                && ! MidaAttachmentClassifier::looksLikeCitizenCard($text, $pages)) {
                 $visionCc = $this->firstPageLooksLikeCitizenCard($file, $dir);
             }
 
@@ -147,7 +147,7 @@ class MidaAttachmentExtractor
     /** @return array{0: ?string, 1: int, 2: bool, 3: ?string} */
     private function imageText(#[\SensitiveParameter] string $bytes, string $mime, bool $allowCitizenCard): array
     {
-        if (! $allowCitizenCard && MidaAttachmentClassifier::looksLikeCitizenCard($this->localOcr($bytes))) {
+        if (! $allowCitizenCard && MidaAttachmentClassifier::looksLikeCitizenCard($this->localOcr($bytes), 1)) {
             return [null, 1, true, 'cc'];
         }
 

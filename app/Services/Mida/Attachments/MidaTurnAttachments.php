@@ -74,6 +74,9 @@ final class MidaTurnAttachments
             $client['attachments_block'] = $prompt['block'];
             $client['attachments_notice'] = $prompt['notice'];
             $client['attachments_processes'] = $prompt['process_ids'];
+            // O mesmo bloco sem os CC de processos que o turno deixar cair.
+            $user = $this->user;
+            $client['attachments_rebuild'] = fn (array $withhold): array => app(MidaAttachmentPrompt::class)->build($current, $earlier, $user, $withhold);
         }
 
         return $client;

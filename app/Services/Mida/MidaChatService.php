@@ -307,7 +307,8 @@ class MidaChatService
         if ($this->attachmentsBlock === null) {
             $attachmentProcesses = [];
         }
-        unset($client['attachments_block'], $client['attachments_notice'], $client['attachments_processes']);
+        $attachmentsRebuild = $client['attachments_rebuild'] ?? null;
+        unset($client['attachments_block'], $client['attachments_notice'], $client['attachments_processes'], $client['attachments_rebuild']);
 
         // Keep the authorising identity independent of a caller/provider that
         // mutates its User instance while a turn is in flight.
@@ -369,10 +370,16 @@ class MidaChatService
         // is never carried: its earlier messages stay out of the prompt.
         $carried = array_values(array_filter($carried, fn ($id) => isset($snapshots[$id])));
         $historyCarried = array_values(array_intersect($historyCarried, $carried));
-        if (array_diff($attachmentProcesses, $carried) !== []) {
+        $droppedAttachmentProcesses = array_values(array_diff($attachmentProcesses, $carried));
+        if ($droppedAttachmentProcesses !== []) {
             // Withdrawn or no longer readable after the block was built: the
-            // CC text must not reach the model unlinked.
-            throw new RuntimeException('O contexto da Mida deixou de estar disponível.');
+            // CC text must not reach the model unlinked. Fail closed for those
+            // attachments only (rebuilt as withheld); without a rebuild, the
+            // whole block goes. The turn continues.
+            $rebuilt = is_callable($attachmentsRebuild) ? $attachmentsRebuild($droppedAttachmentProcesses) : null;
+            $this->attachmentsBlock = is_array($rebuilt) && is_string($rebuilt['block'] ?? null) && $rebuilt['block'] !== '' ? $rebuilt['block'] : null;
+            $this->attachmentsNotice = implode("\n\n", array_filter([$this->attachmentsNotice, \App\Services\Mida\Attachments\MidaAttachmentCitizenCard::UNAVAILABLE]));
+            Log::warning('Mida: Cartão de Cidadão anexado retido neste turno (o processo deixou de estar disponível)', ['processes' => count($droppedAttachmentProcesses)]);
         }
         if ($pageProcess !== null && ! in_array($pageProcess, $carried, true)) {
             // Withdrawn or no longer readable between the check and the snapshot: no page record.

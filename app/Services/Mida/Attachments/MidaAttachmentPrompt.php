@@ -35,9 +35,11 @@ class MidaAttachmentPrompt
     /**
      * @param  Collection<int, MidaAttachment>  $current  anexos desta mensagem
      * @param  Collection<int, MidaAttachment>  $earlier  anexos já enviados nesta conversa
+     * @param  list<int>  $withhold  processos que o turno deixou cair (retirada/acesso perdido entre
+     *                               este bloco e o snapshot): os CC ligados a eles ficam retidos
      * @return array{block: ?string, notice: ?string, process_ids: list<int>}
      */
-    public function build(Collection $current, Collection $earlier, User $user): array
+    public function build(Collection $current, Collection $earlier, User $user, array $withhold = []): array
     {
         if ($current->isEmpty() && $earlier->isEmpty()) {
             return ['block' => null, 'notice' => null, 'process_ids' => []];
@@ -51,6 +53,11 @@ class MidaAttachmentPrompt
         foreach ([['Anexado nesta mensagem', $current], ['Anexado antes nesta conversa', $earlier]] as [$when, $items]) {
             foreach ($items as $attachment) {
                 $n++;
+                if ($attachment->cc_suspected && in_array((int) $attachment->proposal_id, $withhold, true)) {
+                    $parts[] = "<<<{$fence} {$n}>>>\n{$when}: parece um Cartão de Cidadão, retido (o processo deixou de estar disponível; nome e conteúdo não lidos).\n<<<FIM {$fence} {$n}>>>";
+
+                    continue;
+                }
                 if (! $this->readable($attachment, $user)) {
                     $askCc = $askCc || $items === $current;
                     $parts[] = "<<<{$fence} {$n}>>>\n{$when}: parece um Cartão de Cidadão, retido (nome e conteúdo não lidos).\n<<<FIM {$fence} {$n}>>>";

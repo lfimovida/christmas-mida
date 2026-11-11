@@ -20,65 +20,103 @@ final class MidaAttachmentClassifier
         'other' => 'outro documento',
     ];
 
+    /** Um CC é um cartão: frente e verso cabem em 2 páginas e pouco texto. */
+    public const CARD_MAX_PAGES = 2;
+
     /**
-     * Rótulos bilingues que só o Cartão de Cidadão (frente/verso) junta. Dois
-     * ou mais = CC, mesmo com o cabeçalho ilegível. Expressões sobre o texto
+     * Texto (dobrado, espaços colapsados) de um cartão lido pelo OCR: a frente e
+     * o verso de um CC dão ~400-900 caracteres. Um contrato, uma escritura ou um
+     * formulário do banco passam disto.
+     */
+    public const CARD_MAX_CHARS = 1500;
+
+    /**
+     * Rótulos do Cartão de Cidadão (frente/verso), em português e em inglês: o
+     * cartão é bilingue, um formulário português não. Expressões sobre o texto
      * dobrado (fold), tolerantes ao OCR (espaços, «n.º», «no», «n°»).
      */
-    private const CC_LABELS = [
+    private const CC_LABELS_PT = [
         '/apelido\s*\(?s\)?/u',
+        '/n\W{0,3}[o0º°]?\W{0,3}\s*(do\s*)?documento/u',
+        '/data\s*de\s*validade/u',
+        '/\bsexo\b/u',
+        '/\baltura\b/u',
+        '/filiac[a-z]{1,3}/u',
+        '/identificac[a-z]{1,3}\s*civil/u',
+        '/n\W{0,3}[o0º°]?\W{0,3}\s*utente|n\W{0,3}[o0º°]?\W{0,3}\s*seguranca\s*social/u',
+        '/n\W{0,3}[o0º°]?\W{0,3}\s*identificac[a-z]{1,3}\s*fiscal/u',
+    ];
+
+    private const CC_LABELS_EN = [
         '/\bsurnames?\b/u',
         '/given\s*names?/u',
-        '/n\W{0,3}[o0º°]?\W{0,3}\s*(do\s*)?documento|document\s*n[o0º°]/u',
-        '/data\s*de\s*validade|date\s*of\s*expiry/u',
+        '/document\s*n[o0º°]/u',
+        '/date\s*of\s*expiry/u',
         '/\bnationality\b/u',
         '/date\s*of\s*birth/u',
-        '/\bsexo\s*\/\s*sex\b|\bsex\b/u',
-        '/\baltura\b|\bheight\b/u',
-        '/filiac[a-z]{1,3}|\bparents\b/u',
-        '/civil\s*id|identificac[a-z]{1,3}\s*civil/u',
-        '/n\W{0,3}[o0º°]?\W{0,3}\s*utente|n\W{0,3}[o0º°]?\W{0,3}\s*seguranca\s*social|social\s*security\s*n/u',
-        '/tax\s*n[o0º°]|n\W{0,3}[o0º°]?\W{0,3}\s*identificac[a-z]{1,3}\s*fiscal/u',
+        '/\bsex\b/u',
+        '/\bheight\b/u',
+        '/\bparents\b/u',
+        '/civil\s*id/u',
+        '/social\s*security\s*n/u',
+        '/tax\s*n[o0º°]/u',
     ];
 
     /**
-     * Parece um Cartão de Cidadão (decisão D5 b; na dúvida, sim):
-     *  - «CARTÃO DE CIDADÃO» mesmo mal lido pelo OCR («CARTÄO», «CARTAD DE
-     *    CIDADAO»), ou o «CITIZEN CARD» do verso;
-     *  - dois ou mais rótulos bilingues do cartão (CC_LABELS);
-     *  - a zona de leitura ótica (MRZ) com as confusões do OCR: `I<PRT`,
-     *    `IDPRT`, `IKPRT`, corridas de `<` (ou `<`/`K` misturados) e linhas TD1
-     *    de ~30 caracteres [A-Z0-9<].
+     * O CC citado numa frase de um contrato/escritura («portadora do Cartão de
+     * Cidadão n.º 12345678», «titular do cartão de cidadão»): não é o cartão.
      */
-    public static function looksLikeCitizenCard(string $text): bool
+    private const CITATION = '/\b(?:portador|portadora|titular|detentor|detentora|possuidor|possuidora)(?:es|as)?\s+d[oa]s?\s+'
+        .'(?:respetivo\s+|respectivo\s+)?(?:cart\S{1,3}\s*d[eo]\s*cidad\S{1,3}|citizen\s*card|bilhete\s*de\s*identidade)'
+        .'(?:\s*(?:com\s*o\s*)?n\W{0,3}[o0º°]?\W{0,3}\s*[0-9][0-9 ]{3,}[a-z0-9 ]{0,6})?/u';
+
+    /**
+     * Parece um Cartão de Cidadão (decisão D5 b; na dúvida, sim). A visão (fotos
+     * e 1.ª página de um digitalizado) é a segunda rede.
+     *  - Em qualquer documento: a zona de leitura ótica (MRZ TD1) com as
+     *    confusões do OCR — uma linha a começar por `I<PRT`/`IDPRT`/`IKPRT`, ou
+     *    duas linhas de 28-32 caracteres [A-Z0-9<] com números e enchimento.
+     *    Uma corrida de «<<<<» sozinha (um separador) não chega.
+     *  - Só num documento do tamanho de um cartão (≤ CARD_MAX_PAGES páginas e
+     *    ≤ CARD_MAX_CHARS caracteres): «CARTÃO DE CIDADÃO» mesmo mal lido
+     *    («CARTÄO», «CARTAD DE CIDADAO») ou «CITIZEN CARD», fora de uma citação
+     *    («portadora do Cartão de Cidadão n.º …»); ou dois rótulos do cartão,
+     *    um deles em inglês.
+     */
+    public static function looksLikeCitizenCard(string $text, ?int $pages = null): bool
     {
-        $ascii = self::fold($text);
+        $compact = preg_replace('/[ \t]+/', '', strtoupper($text)) ?? '';
+        if (preg_match('/^I[<«KDC]?[<«K]?PRT[A-Z0-9<«]{8,}/mu', $compact)) {
+            return true;
+        }
+        $td1 = preg_match_all('/^(?=[A-Z0-9<«]*\d)(?=[A-Z0-9<«]*[A-Z])[A-Z0-9<«]{28,32}$/mu', $compact, $lines);
+        if ($td1 >= 2 && preg_match('/[<«]{2,}|K{4,}/u', implode("\n", $lines[0]))) {
+            return true;
+        }
+
+        $ascii = preg_replace('/\s+/u', ' ', self::fold($text)) ?? '';
+        $ascii = preg_replace(self::CITATION, ' ', $ascii) ?? $ascii;
+        if (($pages !== null && $pages > self::CARD_MAX_PAGES) || mb_strlen(trim($ascii)) > self::CARD_MAX_CHARS) {
+            return false;
+        }
         if (preg_match('/cart\S{1,3}\s*d[eo]\s*cidad\S{1,3}|citizen\s*card|carte\s*de\s*citoyen/u', $ascii)) {
             return true;
         }
-        $labels = 0;
-        foreach (self::CC_LABELS as $label) {
-            $labels += preg_match($label, $ascii) ? 1 : 0;
+        $pt = 0;
+        $en = 0;
+        foreach (self::CC_LABELS_PT as $label) {
+            $pt += preg_match($label, $ascii) ? 1 : 0;
         }
-        if ($labels >= 2) {
-            return true;
-        }
-
-        $compact = preg_replace('/[ \t]+/', '', strtoupper($text)) ?? '';
-        if (preg_match('/I[<«KDC]?[<«K]?PRT/u', $compact) && preg_match('/[<«K]{4,}/u', $compact)) {
-            return true;
-        }
-        if (preg_match('/[<«]{3,}|(?:<K|K<)[<K]{2,}/u', $compact)) {
-            return true;
+        foreach (self::CC_LABELS_EN as $label) {
+            $en += preg_match($label, $ascii) ? 1 : 0;
         }
 
-        return preg_match_all('/^[A-Z0-9<«]{28,32}$/mu', $compact) >= 2
-            && preg_match('/[<«K]{3,}$/mu', $compact);
+        return $en >= 1 && $pt + $en >= 2;
     }
 
-    public static function detect(string $text): string
+    public static function detect(string $text, ?int $pages = null): string
     {
-        if (self::looksLikeCitizenCard($text)) {
+        if (self::looksLikeCitizenCard($text, $pages)) {
             return 'cc';
         }
         $ascii = self::fold($text);
