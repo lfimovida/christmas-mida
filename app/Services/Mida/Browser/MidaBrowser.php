@@ -304,7 +304,7 @@ class MidaBrowser
         $links = $this->links($observation['links'] ?? []);
         $messages = $this->messages($run, $observation, $links, $error);
         try {
-            $answer = app(MidaProvider::class)->chat($messages, $this->tools());
+            $answer = \App\Services\Mida\MidaProviderFactory::forConsumer(self::class, app(MidaProvider::class))->chat($messages, $this->tools());
         } catch (Throwable $e) {
             self::log('model_failed', $run, ['exception' => $e::class]);
 
