@@ -328,6 +328,26 @@ class TeamWhatsAppTest extends TestCase
         $this->assertSame(['c'], TeamWhatsAppMessage::pluck('body')->all());
     }
 
+    public function test_the_demo_seeder_makes_fictitious_records_and_refuses_production(): void
+    {
+        $owner = $this->insuranceUser('Consultant');
+        $policiesBefore = Policy::count();
+
+        $this->artisan('whatsapp-teams:demo-seed', ['--user' => $owner->email])->assertSuccessful();
+        $policy = Policy::latest('id')->first();
+        $this->assertSame($policiesBefore + 1, Policy::count());
+        $this->assertSame(\App\Console\Commands\WhatsAppTeamsDemoSeed::CLIENT, $policy->holder_name);
+        $process = \App\Models\RealEstateProcess::latest('id')->first();
+        $this->assertSame(\App\Console\Commands\WhatsAppTeamsDemoSeed::CLIENT, $process->owner_name);
+        $this->assertSame(['outbound', 'inbound'], TeamWhatsAppMessage::where('subject_type', 'policy')->where('subject_id', $policy->id)->orderBy('id')->pluck('direction')->all());
+        $this->assertSame(['outbound', 'inbound'], TeamWhatsAppMessage::where('subject_type', 'real_estate_process')->where('subject_id', $process->id)->orderBy('id')->pluck('direction')->all());
+        $this->assertNothingLeft();
+
+        $this->app['env'] = 'production';
+        $this->artisan('whatsapp-teams:demo-seed', ['--user' => $owner->email])->assertFailed();
+        $this->assertSame($policiesBefore + 1, Policy::count());
+    }
+
     public function test_the_policy_phone_is_masked(): void
     {
         $this->assertSame('+351 9•• ••• 678', TeamWhatsApp::masked('+351912345678'));

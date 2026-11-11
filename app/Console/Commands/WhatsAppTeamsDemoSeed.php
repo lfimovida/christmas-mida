@@ -42,7 +42,8 @@ class WhatsAppTeamsDemoSeed extends Command
             return self::FAILURE;
         }
 
-        $type = InsuranceType::where('business_sector_id', 1)->orderBy('id')->first();
+        $sector = \App\Models\BusinessSector::where('slug', 'insurances')->value('id') ?? 1;
+        $type = InsuranceType::where('business_sector_id', $sector)->orderBy('id')->first();
         $status = PolicyStatus::where('slug', 'active')->first();
         if (! $type || ! $status) {
             $this->error('Falta um tipo de seguro (sector 1) ou o estado «active».');
