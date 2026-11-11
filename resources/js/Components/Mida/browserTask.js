@@ -90,13 +90,22 @@ export async function runBrowserTask(action, { post, send = sendToExtension, onS
 }
 
 /** O texto da resposta final da Mida no chat. */
+/**
+ * #1034 review: texto vindo de uma página (nome do ficheiro, texto da ligação)
+ * não pode virar markdown ou HTML no chat. O servidor já o limpa; aqui é a
+ * segunda barreira: fora os caracteres que fazem ligações, imagens ou HTML.
+ */
+export function plainPageText(text) {
+    return String(text ?? "").replace(/[\[\]<>`\\]/g, " ").replace(/\s{2,}/g, " ").trim();
+}
+
 export function browserTaskSummary(final) {
     const lines = [String(final?.message || "Terminei.")];
     const docs = Array.isArray(final?.documents) ? final.documents : [];
     if (docs.length) {
         lines.push("", `Descarregado para o seu computador (pasta de transferências do Chrome)${final.policy_number ? `, apólice ${final.policy_number}` : ""}:`);
         // Sites públicos (LF-1676): o texto da ligação e o URL de origem de cada ficheiro.
-        for (const d of docs) lines.push(`- ${d.label ? `${d.label}: ` : ""}${d.name}${d.source ? ` (origem: ${d.source})` : ""}`);
+        for (const d of docs) lines.push(`- ${d.label ? `${plainPageText(d.label)}: ` : ""}${plainPageText(d.name)}${d.source ? ` (origem: ${plainPageText(d.source)})` : ""}`);
     }
     return lines.join("\n");
 }

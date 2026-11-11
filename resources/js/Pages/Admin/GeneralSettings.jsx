@@ -626,7 +626,7 @@ export default function GeneralSettings({ auth, settings, vhEuriborVersion = nul
                                             Gerais, Informações Pré-contratuais, Brochura), com a extensão da Mida no Chrome
                                             de quem pede. Um site por linha, só o nome (ex.: www.realvidaseguros.pt), sem
                                             https://, caminho nem *. Máximo {midaBrowserSites.max}. Vazio = nenhum site.
-                                            A extensão também tem de conhecer o site.
+                                            A extensão também tem de conhecer o site: hoje só tem permissão para os sites da Real Vida (*.realvidaseguros.pt). Outro site aparece à Mida, mas a extensão recusa-o até ser acrescentado na própria extensão.
                                         </p>
                                         <textarea
                                             id="mida_browser_sites"

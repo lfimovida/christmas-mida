@@ -92,6 +92,19 @@ function boot(opts = {}) {
 const H = [RV];
 const START = { url: PAGE, hosts: H, allowPostback: true };
 
+// #1034 review (t44, 1 flake in 4 runs): a fixed 10 ms wait for the worker to
+// react raced on a busy box. Poll for the expected value instead (max 2 s).
+async function eventually(read, expected, ms = 2000) {
+  const end = Date.now() + ms;
+  let last;
+  while (Date.now() < end) {
+    last = await read();
+    if (last === expected) return last;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  return last;
+}
+
 test('hello returns version and the built-in host list', async () => {
   const w = boot();
   const r = await w.send('hello', {});
@@ -145,8 +158,7 @@ test('the «Parar» message stops only when it comes from the run tab', async ()
   await new Promise((r) => setTimeout(r, 10));
   assert.equal((await w.send('snapshot', {})).ok, true);
   w.raw({ kind: 'driver-stop' }, { id: 'ext', tab: { id: 10 } });
-  await new Promise((r) => setTimeout(r, 10));
-  assert.equal((await w.send('snapshot', {})).error, 'stopped_by_user');
+  assert.equal(await eventually(async () => (await w.send('snapshot', {})).error, 'stopped_by_user'), 'stopped_by_user');
 });
 
 test('commands are only accepted from the platform origins, top frame, not from the run tab', async () => {
@@ -164,8 +176,7 @@ test('a redirect of the run tab off the allowlist ends the run with host_not_all
   await w.send('start', START);
   w.tabs.get(10).url = 'https://evil.pt/login';
   w.chrome.tabs.onUpdated.fire(10, { url: 'https://evil.pt/login' }, {});
-  await new Promise((r) => setTimeout(r, 10));
-  assert.equal((await w.send('snapshot', {})).error, 'host_not_allowed');
+  assert.equal(await eventually(async () => (await w.send('snapshot', {})).error, 'host_not_allowed'), 'host_not_allowed');
   assert.equal((await w.send('start', START)).ok, true);
 });
 

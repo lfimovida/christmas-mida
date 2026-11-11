@@ -316,7 +316,8 @@ class MidaBrowser
         if ($name === '' || $name === 'finish') {
             $summary = is_string($args['summary'] ?? null) ? $args['summary'] : (string) ($answer['content'] ?? '');
 
-            return $this->finish($run, mb_substr(trim($summary) ?: 'Terminei.', 0, 400), 'finished');
+            // #1034 review: the summary is the model's, written from page text.
+            return $this->finish($run, mb_substr(self::plainText($summary, $hosts ?? self::runHosts($run)) ?: 'Terminei.', 0, 400), 'finished');
         }
 
         $n = (int) ($args['n'] ?? 0);
@@ -349,7 +350,7 @@ class MidaBrowser
         return ['action' => [
             'type' => $name === 'click_link' ? 'click' : 'fetch',
             'n' => $n,
-            'label' => mb_substr((string) $link['text'], 0, 80),
+            'label' => mb_substr(self::plainText((string) $link['text'], []), 0, 80),
             'allow_postback' => $allowPostback,
             'hosts' => $hosts,
         ], 'status' => 'running'];
@@ -364,7 +365,7 @@ class MidaBrowser
         if (! is_array($download) || ($download['state'] ?? null) !== 'complete' || count($run['documents']) >= self::MAX_DOCUMENTS) {
             return $run;
         }
-        $name = mb_substr(trim(preg_replace('~[\x00-\x1f/\\\\]+~u', '_', basename(str_replace('\\', '/', (string) ($download['filename'] ?? ''))))), 0, 120);
+        $name = mb_substr(self::plainText(trim(preg_replace('~[\x00-\x1f/\\\\]+~u', '_', basename(str_replace('\\', '/', (string) ($download['filename'] ?? ''))))), []), 0, 120);
         if ($name === '') {
             return $run;
         }
@@ -374,7 +375,8 @@ class MidaBrowser
             $document['source'] = is_string($source) && self::hostAllowed($source, self::siteHosts()) ? mb_substr($source, 0, 2048) : null;
             // O texto da ligação clicada («Download Brochura»): o nome do ficheiro num
             // site público é muitas vezes um hash.
-            $document['label'] = is_string($run['pending_label'] ?? null) && $run['pending_label'] !== '' ? $run['pending_label'] : null;
+            $label = is_string($run['pending_label'] ?? null) ? mb_substr(self::plainText($run['pending_label'], []), 0, 80) : '';
+            $document['label'] = $label !== '' ? $label : null;
         }
         $run['documents'][] = $document;
         self::log('downloaded', $run, ['bytes' => max(0, (int) ($download['size'] ?? 0))]);
@@ -518,8 +520,34 @@ class MidaBrowser
         $conversation = MidaConversation::whereKey($run['conversation_id'])->where('user_id', $run['user_id'])->first();
         $conversation?->messages()->create([
             'role' => 'assistant', 'content' => $content, 'tokens_used' => 0,
-            'tool_calls' => ['untrusted_content' => false, 'memory_ids' => [], 'memory_versions' => []],
+            // #1034 review: link text and file names come from the site.
+            'tool_calls' => ['untrusted_content' => true, 'memory_ids' => [], 'memory_versions' => []],
         ]);
+    }
+
+    /**
+     * #1034 review — text that came from a page (link label, file name, the
+     * model's summary) reaches the chat, which renders markdown. No link may
+     * survive except to a host of the run: `[texto](url)` keeps only the text
+     * (and the URL when it is allowed), bare URLs and www. addresses off the
+     * list are removed, and the characters that make markdown or HTML
+     * (`[ ] < > ` ` and the backslash) are dropped.
+     *
+     * @param  string[]  $allowedHosts
+     */
+    public static function plainText(?string $text, array $allowedHosts): string
+    {
+        $s = (string) $text;
+        $keep = fn (string $url) => $allowedHosts !== [] && self::hostAllowed($url, $allowedHosts);
+        $s = (string) preg_replace_callback('~\[([^\]]*)\]\(\s*<?([^)\s>]*)>?[^)]*\)~u', fn ($m) => trim($m[1]).($keep($m[2]) ? ' ('.$m[2].')' : ''), $s);
+        $s = (string) preg_replace_callback('~\b(?:https?://|www\.)[^\s<>()\[\]]+~iu', function ($m) use ($keep) {
+            $url = str_starts_with(strtolower($m[0]), 'www.') ? 'https://'.$m[0] : $m[0];
+
+            return $keep(rtrim($url, '.,;:')) ? $m[0] : '';
+        }, $s);
+        $s = str_replace(['[', ']', '<', '>', '`', '\\'], ' ', $s);
+
+        return trim((string) preg_replace('/[ \t]{2,}/u', ' ', $s));
     }
 
     private function save(array $run): void

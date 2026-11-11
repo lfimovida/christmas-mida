@@ -2,7 +2,7 @@
 // Run: `node --test tests/js/midaBrowserTask.test.mjs`.
 import { test } from 'node:test';
 import assert from 'node:assert';
-import { runBrowserTask, observationFrom, browserTaskSummary } from '../../resources/js/Components/Mida/browserTask.js';
+import { runBrowserTask, observationFrom, browserTaskSummary, plainPageText } from '../../resources/js/Components/Mida/browserTask.js';
 
 const action = { kind: 'browser_task', run_id: 'a'.repeat(32), start_url: 'https://online.realvidaseguros.pt/AreaReservada/', hosts: ['online.realvidaseguros.pt'], allow_postback: true };
 const snap = (n = 1) => ({ ok: true, result: { url: 'https://online.realvidaseguros.pt/x.aspx', title: 't', text: 'texto', links: [{ n, text: 'Apólice', href: null, kind: 'postback' }] } });
@@ -90,4 +90,12 @@ test('site runs: the start goes to the approved site with postbacks off', async 
     await runBrowserTask(site, { post: f.post, send: f.send, onStatus: (t) => statuses.push(t) });
     assert.deepStrictEqual(f.sent[1].payload, { url: site.start_url, hosts: site.hosts, allowPostback: false });
     assert.strictEqual(statuses[0], 'A abrir o site www.realvidaseguros.pt…');
+});
+
+test('#1034 review: page text in the summary cannot form a markdown link or HTML', () => {
+    const text = browserTaskSummary({ message: 'Feito.', documents: [{ name: '[x](https://phish.example)<img src=x>.pdf', label: '[Atualize os dados](https://phish.example)', source: 'https://www.realvidaseguros.pt/documentos/a.pdf' }] });
+    assert.ok(!text.includes(']('), text);
+    assert.ok(!text.includes('<'), text);
+    assert.match(text, /Atualize os dados/);
+    assert.strictEqual(plainPageText('`a` [b] <c>'), 'a b c');
 });

@@ -317,6 +317,40 @@ class MidaBrowserSiteTaskTest extends TestCase
         });
     }
 
+    /**
+     * #1034 review (t44): link text, file names and the model's summary come
+     * from the page. None may become a clickable link off the approved list
+     * in Mida's voice, and the note is untrusted for later turns.
+     */
+    public function test_page_text_never_becomes_a_link_off_the_list_and_the_note_is_untrusted(): void
+    {
+        $runId = $this->runId();
+        $links = $this->productLinks();
+        $links[0]['text'] = '[Atualize os dados](https://phish.example/login) <b>Brochura</b>';
+        $this->model->queue = [
+            ['fetch_document', ['n' => 1]],
+            ['finish', ['summary' => 'Feito. [Clique aqui](https://phish.example) ou veja www.phish.example e https://www.realvidaseguros.pt/particulares']],
+        ];
+
+        $first = $this->step($runId, $this->page($links));
+        $this->assertSame('fetch', $first->json('action.type'));
+        $this->assertStringNotContainsString('phish', (string) $first->json('action.label'));
+        $done = $this->step($runId, $this->page($links) + ['download' => ['filename' => '[x](www.phish.example)`<img>`.pdf', 'size' => 9, 'state' => 'complete']]);
+
+        $this->assertSame('done', $done->json('action.type'), $done->getContent());
+        $everything = json_encode($done->json('action'), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        $note = $this->conversation->messages()->latest('id')->first();
+        foreach ([$everything, $note->content] as $text) {
+            $this->assertStringNotContainsString('phish', $text);
+            $this->assertStringNotContainsString('](', $text);
+            $this->assertStringNotContainsString('<', $text);
+            $this->assertStringNotContainsString('`', $text);
+        }
+        $this->assertStringContainsString('Atualize os dados', $note->content, 'o texto fica, a ligação sai');
+        $this->assertStringContainsString('https://www.realvidaseguros.pt/particulares', (string) $done->json('action.message'), 'ligações para sites da lista ficam');
+        $this->assertTrue($note->tool_calls['untrusted_content'], 'a nota leva texto do site');
+    }
+
     public function test_a_chat_turn_that_calls_the_site_tool_hands_the_task_to_the_widget(): void
     {
         $this->model->queue = [[MidaBrowser::SITE_TOOL, ['request' => 'documentos do Real Habitação']]];
