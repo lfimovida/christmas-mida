@@ -3,10 +3,10 @@
 // captação ainda se der como ativa (o servidor aceita parar depois do fim, de propósito).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { meetingControls } from '../../resources/js/lib/midaMeetings.js';
+import { SLOW_POLL_MS, meetingControls, pollInterval } from '../../resources/js/lib/midaMeetings.js';
 import { loadPage, renderPage, plain } from './renderPage.mjs';
 
-const LIVE_LABELS = ['Parar captação', 'Tirar da reunião', 'Silenciar', 'Sugestões:', 'Dizer', 'Simular'];
+const LIVE_LABELS = ['Parar captação', 'Tirar da reunião', 'Silenciar', 'Ativar som', 'Sugestões:', 'Dizer', 'Simular', 'Iniciar captação'];
 
 const render = async (meeting) => {
     const Show = await loadPage('Mida/Reunioes/Show.jsx');
@@ -22,14 +22,17 @@ const hasButton = (html, label) => buttons(html).some((b) => b.startsWith(label)
 
 test('a live meeting shows every live control', async () => {
     const html = await render({ status: 'live', is_finished: false, capture: { state: 'capturing', provider_confirmed: true } });
-    for (const label of LIVE_LABELS) assert.ok(hasButton(html, label), `falta «${label}» numa reunião ativa`);
+    for (const label of ['Parar captação', 'Tirar da reunião', 'Silenciar', 'Sugestões:', 'Dizer', 'Simular']) assert.ok(hasButton(html, label), `falta «${label}» numa reunião ativa`);
+    const muted = await render({ status: 'live', is_finished: false, muted: true, capture: { state: 'awaiting_authorization' } });
+    assert.ok(hasButton(muted, 'Ativar som') && hasButton(muted, 'Iniciar captação'), 'a variante silenciada e o início da captação existem antes do fim');
     assert.match(html, /placeholder="Texto que a Mida diz na reunião"/);
     assert.doesNotMatch(plain(html), /os comandos ao vivo já não estão disponíveis/);
 });
 
 for (const [status, phrase] of [['ended', 'A reunião terminou'], ['failed', 'A reunião falhou']]) {
     test(`a ${status} meeting hides the live controls and keeps the details`, async () => {
-        const html = await render({ status, status_label: status === 'ended' ? 'Terminada' : 'Falhou', is_finished: true,
+        const html = await render({ status, status_label: status === 'ended' ? 'Terminada' : 'Falhou', is_finished: true, muted: true,
+            failure_reason: 'MOTIVO-DA-FALHA', minutes_retry_available: true,
             capture: { state: 'stopped', provider_confirmed: false }, minutes: '# Ata\n\n## Resumo\nRESUMO-DA-ATA', has_minutes: true });
         for (const label of LIVE_LABELS) assert.ok(!hasButton(html, label), `«${label}» ainda aparece numa reunião ${status}`);
         assert.doesNotMatch(html, /placeholder="Texto que a Mida diz na reunião"/);
@@ -42,6 +45,9 @@ for (const [status, phrase] of [['ended', 'A reunião terminou'], ['failed', 'A 
         assert.equal([...html.matchAll(/role="tab"/g)].length, 3);
         assert.match(text, /RESUMO-DA-ATA/);
         assert.match(text, /FALA-DA-REUNIAO/);
+        // Outside the live controls: the minutes retry stays, and so does the failure reason.
+        assert.ok(hasButton(html, 'Tentar gerar novamente'), 'o «Tentar gerar novamente» da ata tem de ficar');
+        if (status === 'failed') assert.match(text, /Porque falhou: MOTIVO-DA-FALHA/);
     });
 }
 
@@ -49,7 +55,7 @@ test('a finished meeting whose capture still reports active keeps only «Parar c
     const html = await render({ status: 'ended', is_finished: true, capture: { state: 'capturing', provider_confirmed: true } });
     assert.ok(hasButton(html, 'Parar captação'));
     for (const label of LIVE_LABELS.filter((l) => l !== 'Parar captação')) assert.ok(!hasButton(html, label), `«${label}» ainda aparece`);
-    assert.match(plain(html), /A captação ainda se dá como ativa/);
+    assert.match(plain(html), /A captação pode ainda não ter parado/);
 });
 
 test('meetingControls: live before the end, stop-only after it while capture runs', () => {
@@ -59,8 +65,21 @@ test('meetingControls: live before the end, stop-only after it while capture run
     for (const state of ['capturing', 'starting', 'stopping']) {
         assert.deepEqual(meetingControls({ status: 'failed', is_finished: true, capture: { state } }), { live: false, stopCaptureAfterEnd: true });
     }
-    for (const state of ['stopped', 'closed', 'blocked', 'awaiting_authorization', undefined]) {
-        assert.deepEqual(meetingControls({ status: 'ended', is_finished: true, capture: state ? { state } : undefined }), { live: false, stopCaptureAfterEnd: false });
+    // Worker blocks where the recording may still run: the stop stays (the worker's stop() asks the provider again).
+    for (const reason of ['provider_stop_unconfirmed', 'capture_start_unconfirmed', 'unexpected_provider_capture']) {
+        assert.deepEqual(meetingControls({ status: 'ended', is_finished: true, capture: { state: 'blocked', reason } }), { live: false, stopCaptureAfterEnd: true }, reason);
+    }
+    // The server's defaults (no capture event ever) and the settled states: no button.
+    for (const capture of [{ state: 'blocked', reason: 'capture_not_verified' }, { state: 'blocked', reason: 'stored_capture_unavailable' },
+        { state: 'blocked' }, { state: 'stopped' }, { state: 'closed' }, { state: 'awaiting_authorization' }, undefined]) {
+        assert.deepEqual(meetingControls({ status: 'ended', is_finished: true, capture }), { live: false, stopCaptureAfterEnd: false }, JSON.stringify(capture));
     }
     assert.deepEqual(meetingControls(null), { live: true, stopCaptureAfterEnd: false });
+});
+
+test('the page keeps polling while the stop-after-end button is shown, and stops once the capture settles', () => {
+    const base = { status: 'failed', is_finished: true, has_minutes: true };
+    assert.equal(pollInterval({ ...base, capture: { state: 'blocked', reason: 'provider_stop_unconfirmed' } }), SLOW_POLL_MS);
+    assert.equal(pollInterval({ ...base, capture: { state: 'stopped' } }), null);
+    assert.equal(pollInterval({ ...base, capture: { state: 'blocked', reason: 'capture_not_verified' } }), null);
 });

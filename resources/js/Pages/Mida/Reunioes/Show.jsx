@@ -62,7 +62,7 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, financ
             stopped = true;
             clearInterval(timer);
         };
-    }, [meeting?.uuid, meeting?.is_finished, meeting?.has_minutes, meeting?.minutes_retry_pending, auth.user.id]);
+    }, [meeting?.uuid, meeting?.is_finished, meeting?.has_minutes, meeting?.minutes_retry_pending, meeting?.capture?.state, meeting?.capture?.reason, auth.user.id]);
 
     const showMore = async () => {
         setLoadingMore(true);
@@ -234,10 +234,10 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, financ
                             </div>
                             </>) : (
                                 <div className="rounded-lg border border-neutral-200 px-3 py-2 text-sm" aria-label="Reunião terminada">
-                                    <p>{meeting.status === "failed" ? "A reunião falhou" : "A reunião terminou"}: os comandos ao vivo já não estão disponíveis. A ata, a transcrição, os consumos e os downloads continuam abaixo.</p>
+                                    <p>{meeting.status === "failed" ? "A reunião falhou" : "A reunião terminou"}: os comandos ao vivo já não estão disponíveis. Os detalhes da reunião continuam abaixo.</p>
                                     {stopCaptureAfterEnd && (
                                         <div className="mt-2">
-                                            <p className="text-neutral-600">A captação ainda se dá como ativa: pode pedir a paragem.</p>
+                                            <p className="text-neutral-600">A captação pode ainda não ter parado: pode pedir a paragem.</p>
                                             <DangerButton type="button" className="mt-2" disabled={busy || !workerConfigured} onClick={captureStop}>Parar captação</DangerButton>
                                         </div>
                                     )}

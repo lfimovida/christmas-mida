@@ -53,6 +53,9 @@ export function pollInterval(meeting) {
     if (!meeting.is_finished) return POLL_MS;
     if (meeting.status === "ended" && !meeting.has_minutes) return SLOW_POLL_MS;
     if (meeting.minutes_retry_pending && !meeting.has_minutes) return SLOW_POLL_MS;
+    // LF-100740: enquanto o «Parar captação» depois do fim estiver no ecrã,
+    // continua a perguntar, para o botão sair quando o worker der a paragem.
+    if (meetingControls(meeting).stopCaptureAfterEnd) return SLOW_POLL_MS;
     return null;
 }
 
@@ -61,15 +64,23 @@ export function pollInterval(meeting) {
 // reunião, Dizer, Simular) deixam de aparecer: ficam detalhes, ata,
 // transcrição, consumos e downloads. Única exceção: «Parar captação» continua
 // enquanto a captação ainda se der como ativa, porque o servidor aceita parar
-// a captação depois do fim de propósito (válvula de segurança).
+// a captação depois do fim de propósito (válvula de segurança). Inclui
+// `blocked`: o worker bloqueia precisamente quando a gravação pode continuar
+// (provider_stop_unconfirmed, capture_start_unconfirmed,
+// unexpected_provider_capture…) e o stop() dele volta a pedir a paragem ao
+// fornecedor. Só os bloqueios por omissão do servidor (nunca houve evento de
+// captação: MeetingCapture::default) não mostram o botão.
 const CAPTURE_STILL_RUNNING = ["capturing", "starting", "stopping"];
+const CAPTURE_NEVER_REPORTED = ["capture_not_verified", "stored_capture_unavailable"];
 
 export function meetingControls(meeting) {
     const finished = !!meeting?.is_finished;
-    const captureState = meeting?.capture?.state;
+    const capture = meeting?.capture ?? {};
+    const mayStillRecord = CAPTURE_STILL_RUNNING.includes(capture.state)
+        || (capture.state === "blocked" && !CAPTURE_NEVER_REPORTED.includes(capture.reason ?? "capture_not_verified"));
     return {
         live: !finished,
-        stopCaptureAfterEnd: finished && CAPTURE_STILL_RUNNING.includes(captureState),
+        stopCaptureAfterEnd: finished && mayStillRecord,
     };
 }
 
