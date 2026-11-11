@@ -8,6 +8,7 @@ import { MdOutlineFileUpload, MdCheckCircle, MdError, MdDelete, MdVisibility, Md
 import { handleToast } from '@/Components/toast';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/Components/ui/dialog';
 import { apiUrl } from '@/Utils/apiUrl';
+import { serverErrorMessage } from '@/lib/serverErrorMessage';
 
 export default function ReceiptUploader({
     commissionId,
@@ -55,9 +56,8 @@ export default function ReceiptUploader({
                 throw new Error(result.message || 'Erro ao carregar o recibo.');
             }
         } catch (error) {
-            const serverMessage = error.response?.data?.message || Object.values(error.response?.data?.errors || {}).flat()[0];
             handleToast({
-                message: serverMessage || error.message || 'Erro ao carregar o recibo.',
+                message: serverErrorMessage(error, 'Erro ao carregar o recibo.'),
                 type: 'error',
             });
         } finally {
@@ -97,7 +97,7 @@ export default function ReceiptUploader({
             }
         } catch (error) {
             handleToast({
-                message: error.message || 'Erro ao eliminar recibo',
+                message: serverErrorMessage(error, 'Erro ao eliminar recibo.'),
                 type: 'error',
             });
         } finally {
