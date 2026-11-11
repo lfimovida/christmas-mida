@@ -52,13 +52,20 @@ test('an extension error goes to the server as an error, not as a page', () => {
     assert.deepStrictEqual(observationFrom({ ok: false, error: 'stopped_by_user' }), { error: 'stopped_by_user' });
 });
 
-test('«Parar» in the widget stops the extension and the run', async () => {
+test('«Parar» discards a click returned by a pending step', async () => {
     let stop = false;
-    const f = fakes([{ type: 'snapshot' }, { type: 'snapshot' }]);
-    const final = await runBrowserTask(action, { post: async (...a) => { stop = true; return f.post(...a); }, send: f.send, stopped: () => stop });
+    const f = fakes([{ type: 'click', n: 1, hosts: action.hosts }]);
+    const final = await runBrowserTask(action, {
+        post: async (runId, path, body) => {
+            if (path === 'step') stop = true;
+            return f.post(runId, path, body);
+        },
+        send: f.send,
+        stopped: () => stop,
+    });
     assert.strictEqual(final.type, 'stop');
-    assert.ok(f.sent.some((s) => s.type === 'stop'));
-    assert.strictEqual(f.posted.at(-1).path, 'stop');
+    assert.deepStrictEqual(f.sent.map((command) => command.type), ['hello', 'start', 'stop']);
+    assert.deepStrictEqual(f.posted.map((request) => request.path), ['step', 'stop']);
 });
 
 test('the summary lists the downloaded files', () => {

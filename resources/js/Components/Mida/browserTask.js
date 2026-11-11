@@ -54,6 +54,12 @@ export function observationFrom(response) {
  * Resolve com a ação final do servidor ({type: 'done'|'stop', message, documents?}).
  */
 export async function runBrowserTask(action, { post, send = sendToExtension, onStatus = () => {}, stopped = () => false, maxSteps = 40 }) {
+    async function stopTask(message = "Parou o controlo do browser.") {
+        await send("stop");
+        const res = await post(action.run_id, "stop", {});
+        return res?.action || { type: "stop", message };
+    }
+
     const hello = await send("hello", {}, { timeoutMs: 1500 });
     if (!hello.ok) {
         return { type: "stop", message: "A extensão da Mida para o Chrome não está instalada ou ativa neste browser. Instale-a (Carregar expandida) e tente outra vez." };
@@ -61,12 +67,10 @@ export async function runBrowserTask(action, { post, send = sendToExtension, onS
     onStatus("A abrir o portal da Real Vida…");
     let response = await send("start", { url: action.start_url, hosts: action.hosts, allowPostback: action.allow_postback === true });
     for (let i = 0; i < maxSteps; i++) {
-        if (stopped()) {
-            await send("stop");
-            const res = await post(action.run_id, "stop", {});
-            return res?.action || { type: "stop", message: "Parou o controlo do browser." };
-        }
+        if (stopped()) return stopTask();
         const res = await post(action.run_id, "step", { observation: observationFrom(response) });
+        if (stopped()) return stopTask();
+
         const next = res?.action;
         if (!next || next.type === "done" || next.type === "stop") {
             await send("stop");
@@ -82,9 +86,7 @@ export async function runBrowserTask(action, { post, send = sendToExtension, onS
             response = await send("snapshot");
         }
     }
-    await send("stop");
-    const res = await post(action.run_id, "stop", {});
-    return res?.action || { type: "stop", message: "Cheguei ao limite de passos." };
+    return stopTask("Cheguei ao limite de passos.");
 }
 
 /** O texto da resposta final da Mida no chat. */
