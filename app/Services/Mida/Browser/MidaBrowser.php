@@ -56,7 +56,7 @@ class MidaBrowser
      * nem é aceite se ele a escolher. Prefere recusar a mais (ex.: «Pagamentos»
      * fica de fora) a deixar passar uma ação com a sessão do mediador.
      */
-    public const ACTION_WORDS = '/\b(anul|elimin|apag|cancel|confirm|envi|submet|pag(?:ar|ue|ament)|aceit|alter|resgat|assin|emit|emiss|grav|guard|aprov|rejeit|recus|renov|suspen|reativ|desativ|ativar|remov|delet|sair|logout|terminar sess|validar|transfer|reembols|simular|subscrev|aderir|propor|proposta nova|nova proposta)/u';
+    public const ACTION_WORDS = '/\b(anul|elimin|apag|cancel|confirm|envi|submet|pag(?:ar|ue|ament)|aceit|alter|resgat|assin|emit|emiss|grav|guard|aprov|rejeit|recus|renov|suspen|reativ|desativ|ativar|remov|delet|sair|logout|terminar sess|validar|transfer|reembols|simular|subscrev|aderir|propor|proposta nova|nova proposta|submit|save|send|updat|approv|accept|pay|reject|delete|remove|cancel|confirm|excluir|exclus|conclu|finaliz)/u';
 
     public static function enabled(): bool
     {
@@ -297,7 +297,7 @@ class MidaBrowser
                 'text' => $text,
                 'href' => $href,
                 'kind' => $kind,
-                'action' => self::looksLikeAction($text.' '.($href ?? '').' '.self::splitIdentifier($target)),
+                'action' => self::looksLikeAction($text.' '.self::splitIdentifier((string) ($href ?? '')).' '.self::splitIdentifier($target)),
             ];
         }
 

@@ -234,6 +234,36 @@ class MidaBrowserTaskTest extends TestCase
         }
     }
 
+    /**
+     * t44's probe of 2bc55137b: English .NET ids, more pt verbs and camelCase
+     * paths got through. The href is split like the postback target.
+     */
+    public function test_action_ids_in_english_and_camel_case_paths_are_refused(): void
+    {
+        $runId = $this->startRun()['navigation']['run_id'];
+        $rv = 'https://online.realvidaseguros.pt';
+        $probes = [
+            ['target' => 'ctl00$Main$btnSubmit'], ['target' => 'ctl00$Main$lnkSave'], ['target' => 'ctl00$Main$lnkUpdate'],
+            ['target' => 'ctl00$Main$lnkSend'], ['target' => 'ctl00$Main$lnkPay'], ['target' => 'ctl00$Main$lnkApprove'],
+            ['target' => 'ctl00$Main$lnkAccept'], ['target' => 'ctl00$Main$lnkReject'], ['target' => 'ctl00$Main$lnkExcluir'],
+            ['target' => 'ctl00$Main$lnkConcluir'], ['target' => 'ctl00$Main$lnkFinalizar'],
+            ['href' => $rv.'/Apolice/DoCancel.aspx'], ['href' => $rv.'/ApoliceAnular.aspx'], ['href' => $rv.'/Recibos/payNow.aspx'],
+        ];
+        $this->model->queue = array_fill(0, count($probes) + 1, ['click_link', ['n' => 1]]);
+        foreach ($probes as $probe) {
+            $link = isset($probe['target'])
+                ? ['n' => 1, 'text' => 'Ver', 'href' => null, 'kind' => 'postback', 'target' => $probe['target']]
+                : ['n' => 1, 'text' => 'Ver', 'href' => $probe['href'], 'kind' => 'href'];
+            $this->assertSame('action_link', $this->step($runId, $this->page([$link]))->json('action.note'), json_encode($probe));
+        }
+        // Still allowed: ordinary document pages and ids.
+        $ok = ['n' => 1, 'text' => 'Ver', 'href' => $rv.'/AreaReservada/ApoliceDetalhe.aspx?id=7', 'kind' => 'href'];
+        $this->assertSame('click', $this->step($runId, $this->page([$ok]))->json('action.type'));
+        foreach (['ctl00$Main$grid$ctl02$lnkVer', 'ctl00$Main$lnkDocumentos', 'ctl00$Main$lnkRecibos'] as $id) {
+            $this->assertFalse(MidaBrowser::looksLikeAction(preg_replace('/(?<=[a-z])(?=[A-Z])|[$_.:\/-]+/', ' ', $id)), $id);
+        }
+    }
+
     public function test_leaving_the_allowed_hosts_stops_the_run(): void
     {
         $runId = $this->startRun()['navigation']['run_id'];
