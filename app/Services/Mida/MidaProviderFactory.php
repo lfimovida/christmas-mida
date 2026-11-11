@@ -79,6 +79,8 @@ final class MidaProviderFactory
         \App\Services\Fine\FineReportWriter::class => self::AZURE_ONLY,
         \App\Services\CitizenCard\CitizenCardExtractionService::class => self::AZURE_ONLY,
         \App\Services\CitizenCard\CitizenCardReader::class => self::AZURE_ONLY,
+        // LF-1661 D1 b) (André, 10/11) — images sent in the Mida chat are read by Azure vision.
+        \App\Services\Mida\Attachments\AzureMidaImageReader::class => self::AZURE_ONLY,
         \App\Services\Mida\MidaEmbedder::class => self::AZURE_ONLY,
         \App\Console\Commands\MidaEvalCommand::class => self::AZURE_ONLY,
     ];

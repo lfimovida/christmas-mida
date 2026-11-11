@@ -50,6 +50,15 @@ final class VisualDesignerAccess
         'terms-of-use',
     ];
 
+    /**
+     * LF-1661 — dentro de `mida.*`, o que continua recusado: os anexos do chat
+     * (documentos de clientes e fotos de CC). O papel não vê processos nem tem
+     * ferramentas para os arquivar; alargar isto é uma decisão.
+     */
+    public const DENIED_ROUTES = [
+        'mida.attachments.*',
+    ];
+
     /** Rotas sem nome, por método + URI: o POST de «confirmar password». */
     public const ALLOWED_UNNAMED = [
         'POST confirmar-password',
@@ -92,6 +101,12 @@ final class VisualDesignerAccess
         $name = $route->getName();
         if ($name === null || $name === '') {
             return in_array(strtoupper($method).' '.$route->uri(), self::ALLOWED_UNNAMED, true);
+        }
+
+        foreach (self::DENIED_ROUTES as $pattern) {
+            if (\Illuminate\Support\Str::is($pattern, $name)) {
+                return false;
+            }
         }
 
         foreach (self::ALLOWED_ROUTES as $pattern) {
