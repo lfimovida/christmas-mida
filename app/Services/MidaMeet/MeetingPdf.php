@@ -96,7 +96,9 @@ final class MeetingPdf
 
     private function time(mixed $seconds): string
     {
-        if (! is_numeric($seconds) || ! is_finite((float) $seconds) || (float) $seconds < 0) {
+        // Unknown rather than a wrong time. Not a duration limit: a float beyond the int range has no
+        // defined (int) conversion, and 1e300 was printed as a plausible-looking 00:00.
+        if (! is_numeric($seconds) || ! is_finite((float) $seconds) || (float) $seconds < 0 || (float) $seconds >= PHP_INT_MAX) {
             return '--:--';
         }
         $seconds = max(0, (int) round((float) $seconds));
