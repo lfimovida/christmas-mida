@@ -95,6 +95,9 @@ class AccountingExtraction
 
             try {
                 $fields = $this->reader->read($read['text']);
+                if ($doc->email_status === AccountingDocument::EMAIL_CLASSIFYING && ($fields['doc_type'] ?? null) === null) {
+                    return $this->fail($doc, 'ai_invalid');
+                }
             } catch (RuntimeException $e) {
                 $code = array_key_exists($e->getMessage(), AccountingDocument::READ_ERRORS) ? $e->getMessage() : 'failed';
                 if ($code === 'ai_unavailable') {

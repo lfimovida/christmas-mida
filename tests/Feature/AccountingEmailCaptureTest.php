@@ -681,6 +681,66 @@ class AccountingEmailCaptureTest extends TestCase
             ->assertInertia(fn ($page) => $page->where('checks', fn ($checks) => collect($checks)->contains(fn ($c) => $c['kind'] === 'email_unreadable')));
     }
 
+    /** @return array<string, array{0: string}> */
+    public static function aiAnswersWithoutRecognisedDocumentType(): array
+    {
+        return [
+            'missing document type' => ['{"total": 125}'],
+            'unknown document type' => ['{"type": "desconhecido", "total": 125}'],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('aiAnswersWithoutRecognisedDocumentType')]
+    public function test_an_ai_answer_without_a_recognised_document_type_keeps_the_attachment_for_the_next_attempt(string $answer): void
+    {
+        // Sem um tipo reconhecido, a resposta da IA não permite classificar o anexo.
+        config(['accounting.max_attempts' => 2]);
+        $this->aiRaw = $answer;
+        $df = $this->financialDirector();
+        $this->connectMailbox($df);
+        $this->imap->deliver($df->email, $this->invoiceEmail(AccountingPackTest::pdf('Fatura talvez')));
+        $this->poll();
+        $doc = AccountingDocument::sole();
+        $path = $doc->path;
+
+        $this->readQueued();
+        $doc->refresh();
+        $this->assertSame(AccountingDocument::EMAIL_CLASSIFYING, $doc->email_status);
+        $this->assertSame(AccountingDocument::READ_PENDING, $doc->read_status);
+        $this->assertTrue($doc->read_not_before->isFuture());
+        Storage::disk('private')->assertExists($path);
+
+        // Na tentativa seguinte a IA responde bem: fica «por confirmar».
+        $this->aiRaw = null;
+        $this->travel(AccountingEmailCapture::RETRY_MINUTES + 1)->minutes();
+        $this->readQueued();
+        $this->assertSame(AccountingDocument::EMAIL_PENDING, $doc->fresh()->email_status);
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('aiAnswersWithoutRecognisedDocumentType')]
+    public function test_ai_answers_without_a_recognised_document_type_end_in_the_unreadable_count(string $answer): void
+    {
+        config(['accounting.max_attempts' => 2]);
+        $this->aiRaw = $answer;
+        $df = $this->financialDirector();
+        $this->connectMailbox($df);
+        $this->imap->deliver($df->email, $this->invoiceEmail(AccountingPackTest::pdf('Fatura talvez')));
+        $this->poll();
+        $doc = AccountingDocument::sole();
+        $path = $doc->path;
+
+        $this->readQueued();
+        $this->travel(AccountingEmailCapture::RETRY_MINUTES + 1)->minutes();
+        $this->readQueued();
+
+        $doc->refresh();
+        $this->assertSame(AccountingDocument::EMAIL_DISCARDED, $doc->email_status);
+        $this->assertSame(AccountingEmailCapture::UNREADABLE, $doc->read_error);
+        Storage::disk('private')->assertMissing($path);
+        $this->actingAs($df)->get(route('accounting.month', [2026, 10]))
+            ->assertInertia(fn ($page) => $page->where('checks', fn ($checks) => collect($checks)->contains(fn ($c) => $c['kind'] === 'email_unreadable')));
+    }
+
     /**
      * @return array<string, array{0: array}>
      */
