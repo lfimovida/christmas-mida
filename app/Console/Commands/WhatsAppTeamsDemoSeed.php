@@ -29,7 +29,11 @@ class WhatsAppTeamsDemoSeed extends Command
 
     public const NIF = '123456780';
 
-    public const POLICY_PHONE = '912000001';
+    // Números claramente fictícios (900 000 00x, gama sem assinantes) e com o
+    // indicativo, que é como o PhoneNumber os aceita (revisão de segurança).
+    public const POLICY_PHONE = '+351900000001';
+
+    public const OWNER_PHONE = '+351900000002';
 
     private function demoPolicyholder(int $sector, int $typeId): ?int
     {
@@ -101,7 +105,8 @@ class WhatsAppTeamsDemoSeed extends Command
             'number' => 'DEMO-WA-' . now()->format('YmdHis'),
             'start_date' => now()->subMonths(3)->toDateString(),
             'is_reactivated' => false,
-            'base_api' => 300,
+            // 0: a apólice fictícia não mexe na produção nem nas comissões do --user.
+            'base_api' => 0,
             'complementary_api' => 0,
             'holder_name' => self::CLIENT,
             // NIF que ninguém tem: dígito de controlo errado (o certo é 9). O
@@ -129,7 +134,7 @@ class WhatsAppTeamsDemoSeed extends Command
         $process = RealEstateProcess::create([
             'owner_name' => self::CLIENT,
             'owner_email' => null,
-            'owner_phone' => '912000000',
+            'owner_phone' => self::OWNER_PHONE,
             'stage' => 'Novo',
             'priority' => 'media',
             'house_id' => $house->id,
@@ -138,15 +143,15 @@ class WhatsAppTeamsDemoSeed extends Command
             'supervisor_id' => $user->supervisor_id,
         ]);
 
-        $policyPhone = $proposalId ? '+351' . self::POLICY_PHONE : null;
+        $policyPhone = $proposalId ? self::POLICY_PHONE : null;
         TeamWhatsApp::recordOutbound($user, 'seguros', TeamWhatsApp::SUBJECT_POLICY, (int) $policy->id, $policyPhone,
             'Bom dia! O recibo da sua apólice vence na próxima semana. Quer que lhe envie a referência Multibanco?');
         TeamWhatsApp::recordSimulatedInbound('seguros', TeamWhatsApp::SUBJECT_POLICY, (int) $policy->id, $policyPhone,
             'Bom dia, sim por favor. Obrigado!');
 
-        TeamWhatsApp::recordOutbound($user, 'imobiliario', TeamWhatsApp::SUBJECT_REAL_ESTATE, (int) $process->id, '+351912000000',
+        TeamWhatsApp::recordOutbound($user, 'imobiliario', TeamWhatsApp::SUBJECT_REAL_ESTATE, (int) $process->id, self::OWNER_PHONE,
             'Olá! Podemos marcar a visita ao seu apartamento para quinta-feira às 15h?');
-        TeamWhatsApp::recordSimulatedInbound('imobiliario', TeamWhatsApp::SUBJECT_REAL_ESTATE, (int) $process->id, '+351912000000',
+        TeamWhatsApp::recordSimulatedInbound('imobiliario', TeamWhatsApp::SUBJECT_REAL_ESTATE, (int) $process->id, self::OWNER_PHONE,
             'Quinta às 15h está ótimo.');
 
         $this->info('Apólice fictícia: ' . route('proposal.review-policy', ['id' => $policy->id]));

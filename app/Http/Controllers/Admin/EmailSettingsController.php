@@ -135,7 +135,9 @@ class EmailSettingsController extends Controller
             'categories' => EmailNotificationType::distinct()->pluck('category')->sort()->values(),
             'whatsapp' => $this->whatsAppSwitchState(),
             // LF-100389 — números de WhatsApp das equipas (null com a flag desligada).
-            'whatsappTeams' => \App\Support\Features::whatsappTeams() ? \App\Services\TeamWhatsApp\TeamWhatsApp::settings() : null,
+            'whatsappTeams' => \App\Support\Features::whatsappTeams() && \App\Services\TeamWhatsApp\TeamWhatsApp::canManageSettings(auth()->user())
+                ? \App\Services\TeamWhatsApp\TeamWhatsApp::settings()
+                : null,
         ]);
     }
 
@@ -160,13 +162,14 @@ class EmailSettingsController extends Controller
     /**
      * LF-100389 — o número de WhatsApp de cada equipa (Seguros, Imobiliário).
      * Fase 1: só o número apresentado e «ativo»; nada é enviado. O
-     * phone_number_id da Meta é da fase 2. Mesmo acesso que o interruptor geral
-     * do WhatsApp nesta página.
+     * phone_number_id da Meta é da fase 2. Só CEO e SuperAdmin
+     * (TeamWhatsApp::canManageSettings), não todo o acesso desta página.
      */
     public function updateWhatsAppTeams(Request $request)
     {
         $this->checkAccess();
         abort_unless(\App\Support\Features::whatsappTeams(), 404);
+        abort_unless(\App\Services\TeamWhatsApp\TeamWhatsApp::canManageSettings($request->user()), 403);
 
         $rules = ['teams' => ['required', 'array']];
         foreach (array_keys(\App\Services\TeamWhatsApp\TeamWhatsApp::TEAMS) as $team) {

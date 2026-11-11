@@ -358,6 +358,17 @@ class TeamWhatsAppTest extends TestCase
         $this->actingAs($ceo)->put($url, ['teams' => ['credito' => ['phone' => '912000000', 'active' => true]]])->assertRedirect();
         $this->assertNull(\App\Models\GeneralSetting::getValue('whatsapp_team_credito_phone'));
 
+        // SuperAdmin also manages them; the Marketing Director opens the Email
+        // Settings page but not this block (security review, t44): no props,
+        // and a direct PUT is refused without changing anything.
+        $superAdmin = $this->insuranceUser('SuperAdmin');
+        $this->assertNotNull($this->propsOf($this->actingAs($superAdmin)->get(route('admin.email-settings.index')))['whatsappTeams']);
+        $marketing = $this->insuranceUser('MarketingDirector');
+        $page = $this->propsOf($this->actingAs($marketing)->get(route('admin.email-settings.index')));
+        $this->assertNull($page['whatsappTeams'], 'the Marketing Director opens the page but gets no team numbers');
+        $this->actingAs($marketing)->put($url, ['teams' => ['seguros' => ['phone' => '', 'active' => false]]])->assertForbidden();
+        $this->assertSame('+351912345678', TeamWhatsApp::teamNumber('seguros')['phone'], 'the Marketing Director cannot change the numbers');
+
         // The page's own wall: a consultant never reaches it.
         $consultant = $this->insuranceUser('Consultant');
         $refused = $this->actingAs($consultant)->put($url, ['teams' => ['seguros' => ['phone' => '', 'active' => false]]]);
@@ -422,6 +433,12 @@ class TeamWhatsAppTest extends TestCase
         $panel = $this->propsOf($this->actingAs($owner)->get(route('proposal.review-policy', ['id' => $policy->id])))['teamWhatsApp'];
         $this->assertTrue($panel['phone_usable']);
         $this->assertSame('+351 9•• ••• 001', $panel['client_phone']);
+        // Clearly fictitious numbers (900 000 00x), and a policy that moves no figures.
+        $this->assertSame('0.00', number_format((float) $policy->base_api, 2, '.', ''));
+        $this->assertSame(\App\Console\Commands\WhatsAppTeamsDemoSeed::POLICY_PHONE, TeamWhatsAppMessage::where('subject_type', 'policy')->where('subject_id', $policy->id)->value('phone'));
+        $this->assertSame('+351900000002', $process->owner_phone);
+        $this->assertSame('+351900000002', TeamWhatsAppMessage::where('subject_type', 'real_estate_process')->where('subject_id', $process->id)->value('phone'));
+        $this->assertSame(0, DB::table('policyholders')->where('phone_number', 'like', '%912%')->count());
         $this->assertSame(['Simulação — não enviado', 'Simulação — recebida'], array_column($panel['messages'], 'status_label'));
 
         $this->app['env'] = 'production';

@@ -55,6 +55,18 @@ final class TeamWhatsApp
         ];
     }
 
+    /**
+     * Quem vê e muda os números das equipas: só CEO e SuperAdmin (card, §2).
+     * A página das Definições de email abre também ao MarketingDirector; o
+     * bloco dos números não (revisão de segurança, t44).
+     */
+    public const SETTINGS_ROLES = ['CEO', 'SuperAdmin'];
+
+    public static function canManageSettings(?User $user): bool
+    {
+        return $user !== null && $user->hasAnyRole(self::SETTINGS_ROLES);
+    }
+
     /** O que as Definições de email mostram e editam. */
     public static function settings(): array
     {
