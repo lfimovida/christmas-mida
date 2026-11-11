@@ -39,7 +39,7 @@ export function observationFrom(response) {
         url: typeof snap.url === "string" ? snap.url : null,
         title: typeof snap.title === "string" ? snap.title.slice(0, 500) : null,
         text: typeof snap.text === "string" ? snap.text.slice(0, 20000) : null,
-        links: Array.isArray(snap.links) ? snap.links.slice(0, 300).map((l) => ({ n: l.n, text: String(l.text ?? "").slice(0, 120), href: typeof l.href === "string" ? l.href.slice(0, 2048) : null, kind: l.kind === "postback" ? "postback" : "href" })) : [],
+        links: Array.isArray(snap.links) ? snap.links.slice(0, 300).map((l) => ({ n: l.n, text: String(l.text ?? "").slice(0, 120), href: typeof l.href === "string" ? l.href.slice(0, 2048) : null, kind: l.kind === "postback" ? "postback" : "href", ...(l.kind === "postback" && typeof l.target === "string" ? { target: l.target.slice(0, 200) } : {}) })) : [],
     };
     if (r.download && typeof r.download === "object") {
         obs.download = { filename: String(r.download.filename ?? "").slice(0, 200), size: Number(r.download.size) || 0, state: String(r.download.state ?? "") };

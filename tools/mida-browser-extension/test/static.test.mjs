@@ -12,8 +12,10 @@ test('manifest: MV3, minimum permissions, no cookies/webRequest/<all_urls>', () 
   assert.deepEqual(m.permissions.sort(), ['downloads', 'scripting', 'storage', 'tabs']);
   assert.deepEqual(m.host_permissions, [
     'https://*.realvidaseguros.pt/*', 'https://lf.outsmartis.dev/*', 'https://lfimovida.pt/*',
-    'https://www.lfimovida.pt/*', 'http://localhost:8000/*',
+    'https://www.lfimovida.pt/*',
   ]);
+  assert.ok(!/localhost|127\.0\.0\.1|http:\/\//.test(JSON.stringify(m)), 'no plain-http or localhost origin');
+  assert.ok(!/localhost/.test(code('lib.js')), 'lib.js PLATFORM_ORIGINS has no localhost');
   assert.ok(!JSON.stringify(m).includes('<all_urls>'));
   assert.ok(!('externally_connectable' in m));
   assert.equal(m.content_scripts.length, 1);

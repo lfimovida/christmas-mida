@@ -49,6 +49,15 @@ class MidaBrowser
 
     public const MAX_LINKS = 150;
 
+    /**
+     * #1026 revisão t44 (MED) — «só ligações» não é «só leitura»: num portal
+     * WebForms uma LinkButton (ou um GET) pode anular, eliminar ou confirmar.
+     * Uma ligação cujo texto tenha uma destas palavras nunca chega ao modelo
+     * nem é aceite se ele a escolher. Prefere recusar a mais (ex.: «Pagamentos»
+     * fica de fora) a deixar passar uma ação com a sessão do mediador.
+     */
+    public const ACTION_WORDS = '/\b(anul|elimin|apag|cancel|confirm|envi|submet|pag(?:ar|ue|ament)|aceit|alter|resgat|assin|emit|emiss|grav|guard|aprov|rejeit|recus|renov|suspen|reativ|desativ|ativar|remov|delet|sair|logout|terminar sess|validar|transfer|reembols|simular|subscrev|aderir|propor|proposta nova|nova proposta)/u';
+
     public static function enabled(): bool
     {
         return (bool) config('services.mida.browser_enabled', false);
@@ -182,6 +191,7 @@ class MidaBrowser
         $refusal = match (true) {
             ! in_array($name, ['click_link', 'fetch_document'], true) => 'unknown_tool',
             $link === null => 'unknown_link',
+            $link['action'] => 'action_link',
             $link['kind'] === 'postback' && ! $allowPostback => 'postback_not_allowed',
             $link['kind'] === 'href' && ! self::hostAllowed($link['href']) => 'link_host_not_allowed',
             $name === 'fetch_document' && count($run['documents']) >= self::MAX_DOCUMENTS => 'too_many_documents',
@@ -253,7 +263,22 @@ class MidaBrowser
         ], 'status' => $status];
     }
 
-    /** @return array<int, array{text: string, href: ?string, kind: string}> */
+    /** «ctl00$Main$lnkAnularApolice» → «ctl00 Main lnk Anular Apolice», para as palavras contarem. */
+    private static function splitIdentifier(string $id): string
+    {
+        return (string) preg_replace('/(?<=[a-z])(?=[A-Z])|[$_.:\/-]+/', ' ', $id);
+    }
+
+    /** Texto (ou URL) de uma ligação que pode mudar alguma coisa no portal. */
+    public static function looksLikeAction(string $text): bool
+    {
+        $folded = mb_strtolower(trim($text));
+        $ascii = @iconv('UTF-8', 'ASCII//TRANSLIT//IGNORE', $folded);
+
+        return (bool) preg_match(self::ACTION_WORDS, is_string($ascii) && $ascii !== '' ? strtolower($ascii) : $folded);
+    }
+
+    /** @return array<int, array{text: string, href: ?string, kind: string, action: bool}> */
     private function links(mixed $raw): array
     {
         $out = [];
@@ -263,10 +288,16 @@ class MidaBrowser
             if ($n <= 0) {
                 continue;
             }
+            $text = mb_substr(trim(preg_replace('/\s+/u', ' ', (string) ($link['text'] ?? ''))), 0, 120);
+            $href = $kind === 'href' && is_string($link['href'] ?? null) ? $link['href'] : null;
+            // O controlo do __doPostBack (ex.: «ctl00$grid$lnkAnular») diz o que a ligação faz
+            // mesmo quando o texto visível não diz («Clique aqui»).
+            $target = $kind === 'postback' && is_string($link['target'] ?? null) ? mb_substr($link['target'], 0, 200) : '';
             $out[$n] = [
-                'text' => mb_substr(trim(preg_replace('/\s+/u', ' ', (string) ($link['text'] ?? ''))), 0, 120),
-                'href' => $kind === 'href' && is_string($link['href'] ?? null) ? $link['href'] : null,
+                'text' => $text,
+                'href' => $href,
                 'kind' => $kind,
+                'action' => self::looksLikeAction($text.' '.($href ?? '').' '.self::splitIdentifier($target)),
             ];
         }
 
@@ -289,7 +320,7 @@ class MidaBrowser
             ? 'O último pedido à extensão falhou: '.$error.'.'
             : 'Página atual: '.mb_substr((string) ($observation['title'] ?? ''), 0, 200).' ('.self::path((string) ($observation['url'] ?? '')).")\n"
                 ."Texto visível:\n".mb_substr((string) ($observation['text'] ?? ''), 0, self::PAGE_TEXT_CHARS)."\n\nLigações:\n"
-                .implode("\n", array_map(fn ($n, $l) => $n.'. '.$l['text'].($l['kind'] === 'postback' ? ' [postback]' : ''), array_keys($links), $links));
+                .implode("\n", array_map(fn ($n, $l) => $n.'. '.$l['text'].($l['kind'] === 'postback' ? ' [postback]' : ''), array_keys(array_filter($links, fn ($l) => ! $l['action'])), array_filter($links, fn ($l) => ! $l['action'])));
 
         return [
             ['role' => 'system', 'content' => $system],

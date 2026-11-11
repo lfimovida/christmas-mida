@@ -111,9 +111,6 @@ test('download results carry basename, size and state only (no path, no bytes)',
   assert.deepEqual(plain(r), { filename: 'Apolice 123.pdf', size: 2048, state: 'complete' });
   assert.equal(L.downloadBasename('C:\\Users\\ana\\Downloads\\a.pdf'), 'a.pdf');
   assert.equal(L.downloadResult({ filename: 'x.pdf', fileSize: -1, bytesReceived: 10, state: 'in_progress' }).size, 10);
-  assert.equal(L.downloadMatch({ referrer: PAGE, url: 'blob:x' }, [RV], [RV]), 'strong');
-  assert.equal(L.downloadMatch({ referrer: '', url: `https://${RV}/a.pdf` }, [RV], [RV]), 'strong');
-  assert.equal(L.downloadMatch({ referrer: 'https://news.pt/', url: 'https://news.pt/a.pdf' }, [RV], [RV]), 'weak');
 });
 
 test('snapshot: text collapsed and capped at 6000, link text at 120, at most 150 links', () => {
@@ -143,7 +140,7 @@ test('snapshot: refused links are dropped, kinds and postback marker reported, t
   });
   assert.deepEqual(plain(snapshot.links), [
     { n: 1, text: 'Docs', href: `https://${RV}/Agentes/Docs.aspx`, kind: 'href' },
-    { n: 2, text: 'Pág. 2', href: 'postback', kind: 'postback' },
+    { n: 2, text: 'Pág. 2', href: 'postback', kind: 'postback', target: 'gv' },
   ]);
   assert.deepEqual(plain(tagged), [{ index: 1, n: 1 }, { index: 3, n: 2 }]);
 });
@@ -165,8 +162,12 @@ test('bridge accepts only same-window posts from platform origins with source mi
   assert.equal(L.bridgeAccept({ ...ok, origin: 'http://lfimovida.pt' }, win), null);
   assert.equal(L.bridgeAccept({ ...ok, data: { ...ok.data, source: 'mida-extension' } }, win), null); // our own reply
   assert.equal(L.bridgeAccept({ ...ok, data: { source: 'mida-platform', type: 'hello' } }, win), null); // no id
-  for (const o of ['https://lfimovida.pt', 'https://www.lfimovida.pt', 'http://localhost:8000']) {
+  for (const o of ['https://lfimovida.pt', 'https://www.lfimovida.pt']) {
     assert.ok(L.bridgeAccept({ ...ok, origin: o }, win), o);
+  }
+  for (const o of ['http://localhost:8000', 'http://localhost', 'https://localhost:8000', 'http://127.0.0.1:8000']) {
+    assert.equal(L.bridgeAccept({ ...ok, origin: o }, win), null, o);
+    assert.equal(L.isPlatformOrigin(o), false, o);
   }
 });
 
@@ -198,7 +199,9 @@ test('command validation', () => {
   assert.equal(v('click', { n: 0, hosts: [RV] }), 'bad_request');
   assert.equal(v('click', { n: 3, hosts: [RV] }), null);
   assert.equal(v('fetch', { hosts: [RV] }), 'bad_request');
-  assert.equal(v('fetch', { url: 'a.pdf', hosts: [RV] }), null);
+  assert.equal(v('fetch', { url: 'a.pdf', hosts: [RV] }), 'bad_request');
+  assert.equal(v('fetch', { n: 2, url: 'a.pdf', hosts: [RV] }), 'bad_request');
+  assert.equal(v('fetch', { n: 2, hosts: [RV] }), null);
   assert.equal(v('open', { url: PAGE, hosts: 'x' }), 'bad_request');
   assert.equal(L.validateCommand(null), 'bad_request');
 });
@@ -209,4 +212,38 @@ test('logger prints status words only; anything else becomes "other"', () => {
   log('click', 'stopped_by_user');
   log('Apólice 123 de Maria Silva', 'https://x/?nif=123');
   assert.deepEqual(lines, ['[mida] click stopped_by_user', '[mida] other other']);
+});
+
+test('snapshot: postback links carry the control id as target, capped at 200; href links have none', () => {
+  const id = 'ctl00$Main$grid$ctl02$lnkDocs';
+  const long = 'c'.repeat(250);
+  const { snapshot } = L.assembleSnapshot({
+    url: PAGE, title: 't', textParts: [],
+    candidates: [
+      { text: 'Docs', rawHref: `javascript:__doPostBack('${id}','')` },
+      { text: 'Long', rawHref: `javascript:__doPostBack('${long}','x')` },
+      { text: 'Href', rawHref: 'Docs.aspx' },
+    ],
+  });
+  assert.equal(snapshot.links[0].target, id);
+  assert.equal(snapshot.links[1].target.length, 200);
+  assert.equal('target' in snapshot.links[2], false);
+});
+
+test('download match: after the action, allowlisted referrer/final URL, exact href; no fallback', () => {
+  const since = Date.parse('2026-11-12T10:00:00.000Z');
+  const doc = `https://${RV}/Doc.ashx?id=1`;
+  const base = { startTime: '2026-11-12T10:00:01.000Z', referrer: PAGE, url: doc, finalUrl: doc };
+  const o = { builtIn: [RV], hosts: [RV], since };
+  assert.equal(L.downloadMatches(base, o), true);
+  assert.equal(L.downloadMatches(base, { ...o, href: doc }), true);
+  assert.equal(L.downloadMatches({ ...base, startTime: '2026-11-12T09:59:57.000Z' }, o), false); // older than the 2 s slack
+  assert.equal(L.downloadMatches({ ...base, startTime: '2026-11-12T09:59:59.000Z' }, o), true); // Chrome rounding, within slack
+  assert.equal(L.downloadMatches({ ...base, startTime: undefined }, o), false);
+  assert.equal(L.downloadMatches({ ...base, referrer: 'https://news.pt/', url: 'https://news.pt/a.pdf', finalUrl: 'https://news.pt/a.pdf' }, o), false);
+  assert.equal(L.downloadMatches({ ...base, referrer: '', url: 'blob:x', finalUrl: doc }, o), true); // final URL on host
+  assert.equal(L.downloadMatches({ ...base, url: `https://${RV}/Doc.ashx?id=2`, finalUrl: `https://${RV}/Doc.ashx?id=2` }, { ...o, href: doc }), false);
+  assert.equal(L.downloadMatches({ ...base, url: doc, finalUrl: `https://${RV}/f/1.pdf` }, { ...o, href: doc }), true); // redirected
+  assert.equal(L.downloadMatches(base, { ...o, hosts: [] }), false);
+  assert.equal(L.downloadMatches(null, o), false);
 });

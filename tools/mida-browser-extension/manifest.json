@@ -9,8 +9,7 @@
     "https://*.realvidaseguros.pt/*",
     "https://lf.outsmartis.dev/*",
     "https://lfimovida.pt/*",
-    "https://www.lfimovida.pt/*",
-    "http://localhost:8000/*"
+    "https://www.lfimovida.pt/*"
   ],
   "background": { "service_worker": "background.js" },
   "content_scripts": [
@@ -18,8 +17,7 @@
       "matches": [
         "https://lf.outsmartis.dev/*",
         "https://lfimovida.pt/*",
-        "https://www.lfimovida.pt/*",
-        "http://localhost:8000/*"
+        "https://www.lfimovida.pt/*"
       ],
       "js": ["lib.js", "bridge.js"],
       "run_at": "document_start",

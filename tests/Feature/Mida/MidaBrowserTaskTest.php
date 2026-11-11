@@ -195,6 +195,45 @@ class MidaBrowserTaskTest extends TestCase
         $this->assertSame('postback_not_allowed', $this->step($runId, $this->page($links))->json('action.note'));
     }
 
+    /**
+     * #1026 revisão t44 (MED) — «só ligações» não é «só leitura»: uma ligação
+     * que pareça uma ação (pelo texto, pelo URL ou pelo controlo do postback)
+     * não chega ao modelo e é recusada se ele a escolher. «Ver apólice» e
+     * «Documentos» passam.
+     */
+    public function test_links_that_look_like_actions_are_hidden_and_refused(): void
+    {
+        $runId = $this->startRun()['navigation']['run_id'];
+        $links = [
+            ['n' => 1, 'text' => 'Ver apólice', 'href' => null, 'kind' => 'postback', 'target' => 'ctl00$Main$grid$ctl02$lnkVer'],
+            ['n' => 2, 'text' => 'Documentos', 'href' => 'https://online.realvidaseguros.pt/AreaReservada/Docs.aspx?id=7', 'kind' => 'href'],
+            ['n' => 3, 'text' => 'ANULAÇÃO da apólice', 'href' => null, 'kind' => 'postback', 'target' => 'ctl00$Main$lnk3'],
+            ['n' => 4, 'text' => 'Clique aqui', 'href' => null, 'kind' => 'postback', 'target' => 'ctl00$Main$grid$lnkEliminarApolice'],
+            ['n' => 5, 'text' => 'Abrir', 'href' => 'https://online.realvidaseguros.pt/AreaReservada/ConfirmarPagamento.aspx', 'kind' => 'href'],
+            ['n' => 6, 'text' => 'Enviar proposta', 'href' => null, 'kind' => 'postback', 'target' => 'x'],
+        ];
+        $this->model->queue = [['click_link', ['n' => 3]], ['click_link', ['n' => 4]], ['fetch_document', ['n' => 5]], ['click_link', ['n' => 6]], ['click_link', ['n' => 1]], ['fetch_document', ['n' => 2]]];
+
+        foreach ([3, 4, 5, 6] as $n) {
+            $this->assertSame('action_link', $this->step($runId, $this->page($links))->json('action.note'), "ligação {$n}");
+        }
+        $this->assertSame(['type' => 'click', 'n' => 1], array_intersect_key($this->step($runId, $this->page($links))->json('action'), ['type' => 1, 'n' => 1]));
+        $this->assertSame(['type' => 'fetch', 'n' => 2], array_intersect_key($this->step($runId, $this->page($links))->json('action'), ['type' => 1, 'n' => 2]));
+
+        $listed = $this->model->seen[0][1]['content'];
+        $this->assertStringContainsString('1. Ver apólice', $listed);
+        $this->assertStringContainsString('2. Documentos', $listed);
+        foreach (['ANULAÇÃO', 'Clique aqui', 'Abrir', 'Enviar proposta'] as $hidden) {
+            $this->assertStringNotContainsString($hidden, $listed, 'o modelo nem vê a ligação');
+        }
+        foreach (['Anular', 'eliminar', 'CANCELAR', 'Confirmar', 'Aceitar', 'Alterar', 'Resgatar', 'Assinar', 'Apagar', 'Remover', 'Gravar', 'Guardar', 'Submeter', 'Pagar'] as $word) {
+            $this->assertTrue(MidaBrowser::looksLikeAction($word), $word);
+        }
+        foreach (['Ver apólice', 'Documentos', 'Condições Particulares', 'Recibos', 'Apólices', 'Seguinte'] as $ok) {
+            $this->assertFalse(MidaBrowser::looksLikeAction($ok), $ok);
+        }
+    }
+
     public function test_leaving_the_allowed_hosts_stops_the_run(): void
     {
         $runId = $this->startRun()['navigation']['run_id'];

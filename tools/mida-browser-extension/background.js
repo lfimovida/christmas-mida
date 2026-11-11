@@ -179,26 +179,23 @@ async function firePostback(tabId, target, argument) {
 
 /**
  * Watch chrome.downloads for the download our action starts. Arm it BEFORE
- * the action. Takes the first 'strong' match (referrer/URL on an allowed
- * host, or the id handed to expectId); a 'weak' one (any new download) only
- * if no strong one appeared within downloadStartMs. Resolves with the final
- * DownloadItem, or {error:'download_not_started'}, or the in-progress item
- * when downloadDoneMs runs out.
+ * the action; `since` is that moment. Only an item matching
+ * L.downloadMatches (started after `since`, allowlisted referrer/final URL,
+ * exact href for 'href' downloads) is taken; no fallback. Resolves with that
+ * exact DownloadItem, {error:'download_not_started'} after downloadStartMs, or
+ * the in-progress item when downloadDoneMs runs out.
  */
-function watchDownload(hosts) {
+function watchDownload(hosts, href) {
+  var opts = { builtIn: builtIn, hosts: hosts, since: Date.now(), href: href };
   var chosen = null;
-  var weak = null;
-  var expected = null;
   var done;
   var p = new Promise(function (resolve) { done = resolve; });
   var startTimer = setTimeout(function () {
-    if (chosen === null && weak !== null) choose(weak);
-    else if (chosen === null) finish({ error: 'download_not_started' });
+    if (chosen === null) finish({ error: 'download_not_started' });
   }, L.LIMITS.downloadStartMs);
   var doneTimer = null;
 
   function choose(id) {
-    if (chosen !== null) return;
     chosen = id;
     clearTimeout(startTimer);
     log('download_started');
@@ -213,9 +210,7 @@ function watchDownload(hosts) {
     }, function () { finish({ error: 'download_interrupted' }); });
   }
   function onCreated(item) {
-    if (chosen !== null) return;
-    if (expected !== null ? item.id === expected : L.downloadMatch(item, builtIn, hosts) === 'strong') choose(item.id);
-    else if (weak === null && expected === null) weak = item.id;
+    if (chosen === null && L.downloadMatches(item, opts)) choose(item.id);
   }
   function onChanged(delta) {
     if (delta.id === chosen && delta.state && delta.state.current !== 'in_progress') lookup('changed');
@@ -229,11 +224,7 @@ function watchDownload(hosts) {
   }
   chrome.downloads.onCreated.addListener(onCreated);
   chrome.downloads.onChanged.addListener(onChanged);
-  return {
-    promise: p,
-    expectId: function (id) { expected = id; if (chosen === null) choose(id); },
-    cancel: function () { finish({ error: 'cancelled' }); },
-  };
+  return { promise: p, cancel: function () { finish({ error: 'cancelled' }); } };
 }
 
 // ------------------------------------------------------------------ commands
@@ -299,28 +290,18 @@ async function handle(cmd) {
 
   if (cmd.type === 'fetch') {
     // Downloads to the person's computer; the platform gets {filename, size, state}, never bytes.
-    var target;
-    if (typeof p.n === 'number') {
-      try { await inject(tabId); } catch (e) { return fail('no_run_tab'); }
-      target = await callDriver(tabId, function (n, c, ctx) { return globalThis.__midaDriver.resolveDownload(n, c, ctx); },
-        [p.n, { allowPostback: p.allowPostback === true }, { builtIn: builtIn, hosts: hosts }]);
-      if (!target || !target.ok) return fail((target && target.error) || 'element_not_found');
-    } else {
-      var c = L.classifyHref(p.url, rt.tab.url);
-      if (c.kind === 'postback') {
-        return fail('bad_request'); // a postback download needs the link itself (use n)
-      }
-      if (c.kind !== 'href') return fail('bad_request');
-      target = { ok: true, kind: 'href', href: c.href };
-    }
+    try { await inject(tabId); } catch (e) { return fail('no_run_tab'); }
+    var target = await callDriver(tabId, function (n, c, ctx) { return globalThis.__midaDriver.resolveDownload(n, c, ctx); },
+      [p.n, { allowPostback: p.allowPostback === true }, { builtIn: builtIn, hosts: hosts }]);
+    if (!target || !target.ok) return fail((target && target.error) || 'element_not_found');
     if (state.stopped) return fail('stopped_by_user');
 
-    var dl = watchDownload(hosts);
     var nav = null;
+    if (target.kind === 'href' && !L.fetchAllowed(target.href, rt.tab.url, builtIn, hosts)) return fail('host_not_allowed');
+    var dl = watchDownload(hosts, target.kind === 'href' ? target.href : undefined);
     if (target.kind === 'href') {
-      if (!L.fetchAllowed(target.href, rt.tab.url, builtIn, hosts)) { dl.cancel(); return fail('host_not_allowed'); }
       try {
-        dl.expectId(await chrome.downloads.download({ url: target.href }));
+        await chrome.downloads.download({ url: target.href });
       } catch (e) {
         dl.cancel();
         return fail('fetch_failed');

@@ -14,7 +14,6 @@
     'https://lf.outsmartis.dev',
     'https://lfimovida.pt',
     'https://www.lfimovida.pt',
-    'http://localhost:8000',
   ];
 
   var DEFAULT_HOSTS = ['online.realvidaseguros.pt'];
@@ -22,6 +21,7 @@
   var LIMITS = {
     textChars: 6000,
     linkText: 120,
+    postbackTarget: 200,
     links: 150,
     downloadStartMs: 15000,
     downloadDoneMs: 60000,
@@ -188,12 +188,15 @@
       var c = classifyHref(cands[i].rawHref, input.url);
       if (!c.kind) continue;
       var n = links.length + 1;
-      links.push({
+      var link = {
         n: n,
         text: collapseText(cands[i].text || '', LIMITS.linkText),
         href: c.kind === 'href' ? c.href : 'postback',
         kind: c.kind,
-      });
+      };
+      // The control id lets the server refuse action-looking postbacks (delete, submit...).
+      if (c.kind === 'postback') link.target = c.target.slice(0, LIMITS.postbackTarget);
+      links.push(link);
       tagged.push({ index: i, n: n });
     }
     return {
@@ -216,15 +219,21 @@
   }
 
   /**
-   * How well a chrome.downloads item matches a download Mida triggered:
-   * 'strong' when its referrer or URL is on an allowed host, else 'weak'
-   * (the watcher takes a weak match only if no strong one shows up).
+   * Does a chrome.downloads item belong to the action Mida just performed?
+   * opts = {builtIn, hosts, since (ms epoch when the action started), href?}.
+   * Must have started at/after `since`, its referrer or final URL must be on an
+   * allowed host, and for an 'href' download its URL must be exactly that href.
+   * No fallback: anything else is not ours.
    */
-  function downloadMatch(item, builtIn, platformHosts) {
-    if (!item) return null;
-    if (hostAllowed(item.referrer, builtIn, platformHosts)) return 'strong';
-    if (hostAllowed(item.finalUrl || item.url, builtIn, platformHosts)) return 'strong';
-    return 'weak';
+  function downloadMatches(item, opts) {
+    if (!item || !opts) return false;
+    var started = Date.parse(item.startTime);
+    // 2 s slack: Chrome may round startTime down; host + URL checks still apply.
+    if (!(started >= opts.since - 2000)) return false;
+    var finalUrl = item.finalUrl || item.url;
+    if (!hostAllowed(item.referrer, opts.builtIn, opts.hosts) && !hostAllowed(finalUrl, opts.builtIn, opts.hosts)) return false;
+    if (typeof opts.href === 'string' && item.url !== opts.href && item.finalUrl !== opts.href) return false;
+    return true;
   }
 
   /** What the platform receives about a download: no bytes, no path. */
@@ -260,8 +269,8 @@
         if (!isPositiveInt(p.n) || !isStringArray(p.hosts)) return 'bad_request';
         break;
       case 'fetch':
-        if (!isStringArray(p.hosts)) return 'bad_request';
-        if (!isPositiveInt(p.n) && typeof p.url !== 'string') return 'bad_request';
+        // Only a link from the last snapshot; no free-form URL downloads.
+        if (!isPositiveInt(p.n) || !isStringArray(p.hosts) || p.url !== undefined) return 'bad_request';
         break;
     }
     return null;
@@ -342,7 +351,7 @@
     collapseText: collapseText,
     assembleSnapshot: assembleSnapshot,
     downloadBasename: downloadBasename,
-    downloadMatch: downloadMatch,
+    downloadMatches: downloadMatches,
     downloadResult: downloadResult,
     validateCommand: validateCommand,
     bridgeAccept: bridgeAccept,

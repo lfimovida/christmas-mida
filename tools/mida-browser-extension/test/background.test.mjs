@@ -56,8 +56,9 @@ function boot(opts = {}) {
       onCreated: events(), onChanged: events(),
       download: async ({ url }) => {
         calls.downloads.push(url);
-        const item = { id: 99, url, finalUrl: url, referrer: PAGE, filename: '/home/ana/Downloads/Apolice 1.pdf',
-          fileSize: 1234, bytesReceived: 1234, state: 'in_progress' };
+        const dlUrl = opts.downloadUrl || url;
+        const item = { id: 99, url: dlUrl, finalUrl: dlUrl, referrer: PAGE, filename: '/home/ana/Downloads/Apolice 1.pdf',
+          fileSize: 1234, bytesReceived: 1234, state: 'in_progress', startTime: new Date().toISOString() };
         downloads.set(99, item);
         setTimeout(() => {
           chrome.downloads.onCreated.fire({ ...item });
@@ -206,15 +207,28 @@ test('fetch of an href link downloads to the computer and returns basename/size/
   assert.ok(!JSON.stringify(r).includes('/home/ana'));
 });
 
-test('fetch by url: off-host or other allowlisted host refused, nothing downloaded', async () => {
+test('fetch by url is gone: only fetch {n} from the last snapshot', async () => {
   const w = boot();
   await w.send('start', START);
-  assert.equal((await w.send('fetch', { url: 'https://evil.pt/a.pdf', hosts: H })).error, 'host_not_allowed');
-  assert.equal((await w.send('fetch', { url: `https://${RV}/a.pdf`, hosts: [] })).error, 'host_not_allowed');
-  assert.equal((await w.send('fetch', { url: "javascript:__doPostBack('a','')", hosts: H })).error, 'bad_request');
-  assert.equal((await w.send('fetch', { url: 'javascript:alert(1)', hosts: H })).error, 'bad_request');
+  for (const url of [`https://${RV}/a.pdf`, '/a.pdf', 'https://evil.pt/a.pdf', "javascript:__doPostBack('a','')"]) {
+    assert.equal((await w.send('fetch', { url, hosts: H })).error, 'bad_request', url);
+  }
   assert.deepEqual(w.calls.downloads, []);
-  assert.equal((await w.send('fetch', { url: '/a.pdf', hosts: H })).ok, true);
+  assert.ok(!w.calls.exec.some((c) => c.func && c.func.includes('resolveDownload')));
+});
+
+test('href fetch: a download whose URL is not the resolved href is not ours -> download_not_started', async () => {
+  const doc = `https://${RV}/Agentes/Doc.ashx?id=5`;
+  const w = boot({ downloadUrl: `https://${RV}/Agentes/Doc.ashx?id=6`, driver: { resolveDownload: { ok: true, kind: 'href', href: doc } } });
+  await w.send('start', START);
+  assert.equal((await w.send('fetch', { n: 1, hosts: H })).error, 'download_not_started');
+});
+
+test('href fetch: a link to another allowlisted host is refused before downloading', async () => {
+  const w = boot({ driver: { resolveDownload: { ok: true, kind: 'href', href: 'https://docs.realvidaseguros.pt/a.pdf' } } });
+  await w.send('start', { ...START, hosts: [RV, 'docs.realvidaseguros.pt'] });
+  assert.equal((await w.send('fetch', { n: 1, hosts: [RV, 'docs.realvidaseguros.pt'] })).error, 'host_not_allowed');
+  assert.deepEqual(w.calls.downloads, []);
 });
 
 test('fetch reports download_interrupted', async () => {
@@ -229,8 +243,14 @@ test('fetch of a postback link clicks it and picks up the native download; else 
     driver: {
       resolveDownload: { ok: true, kind: 'postback', target: 'gv', argument: 'Download$1' },
       onPostback: () => setTimeout(() => {
-        w.downloads.set(5, { id: 5, url: 'blob:x', referrer: PAGE, filename: 'C:\\Users\\a\\Downloads\\Recibo.pdf', fileSize: 10, state: 'complete' });
-        w.chrome.downloads.onCreated.fire({ id: 5, url: 'blob:x', referrer: PAGE, state: 'complete' });
+        const now = new Date().toISOString();
+        // Unrelated downloads first: one from another site, one that started before the action.
+        w.downloads.set(3, { id: 3, url: 'https://news.pt/a.pdf', finalUrl: 'https://news.pt/a.pdf', referrer: 'https://news.pt/', filename: '/x/news.pdf', fileSize: 1, state: 'complete', startTime: now });
+        w.chrome.downloads.onCreated.fire({ ...w.downloads.get(3) });
+        w.downloads.set(4, { id: 4, url: 'blob:y', finalUrl: 'blob:y', referrer: PAGE, filename: '/x/old.pdf', fileSize: 2, state: 'complete', startTime: '2020-01-01T00:00:00.000Z' });
+        w.chrome.downloads.onCreated.fire({ ...w.downloads.get(4) });
+        w.downloads.set(5, { id: 5, url: 'blob:x', finalUrl: 'blob:x', referrer: PAGE, filename: 'C:\\Users\\a\\Downloads\\Recibo.pdf', fileSize: 10, state: 'complete', startTime: now });
+        w.chrome.downloads.onCreated.fire({ ...w.downloads.get(5) });
       }, 5),
     },
   });
@@ -241,7 +261,17 @@ test('fetch of a postback link clicks it and picks up the native download; else 
   assert.deepEqual(r.result.download, { filename: 'Recibo.pdf', size: 10, state: 'complete' });
   assert.ok(r.result.snapshot);
 
-  const w2 = boot({ driver: { resolveDownload: { ok: true, kind: 'postback', target: 'gv', argument: 'x' } } });
+  // Only an unrelated download appears: no fallback to "the first new download".
+  let w2;
+  w2 = boot({
+    driver: {
+      resolveDownload: { ok: true, kind: 'postback', target: 'gv', argument: 'x' },
+      onPostback: () => setTimeout(() => {
+        w2.downloads.set(8, { id: 8, url: 'https://news.pt/a.pdf', finalUrl: 'https://news.pt/a.pdf', referrer: '', filename: '/x/n.pdf', fileSize: 1, state: 'complete', startTime: new Date().toISOString() });
+        w2.chrome.downloads.onCreated.fire({ ...w2.downloads.get(8) });
+      }, 5),
+    },
+  });
   await w2.send('start', START);
   assert.equal((await w2.send('fetch', { n: 2, hosts: H, allowPostback: true })).error, 'download_not_started');
 });

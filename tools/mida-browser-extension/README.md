@@ -40,8 +40,8 @@ platform tab (the old bridge loses its connection when the extension reloads).
   strings parsed from the href.
 - Leave the allowlist: the run tab may only be on a host that is in **both** the
   extension's built-in list **and** the `hosts` array of the command. A redirect
-  elsewhere ends the run (`host_not_allowed`). Downloads by URL must be on the same
-  host as the page the run tab shows.
+  elsewhere ends the run (`host_not_allowed`). Downloads must be on the same host as
+  the page the run tab shows.
 - Read cookies (`chrome.cookies` is not requested), store credentials, or read any
   form value (snapshot text skips inputs, textareas, selects, buttons, scripts).
 - Send document bytes to the platform.
@@ -52,8 +52,8 @@ the manifest's `host_permissions` must also cover it.
 
 ## Protocol (platform page ↔ extension)
 
-The bridge content script runs on `https://lf.outsmartis.dev`, `https://lfimovida.pt`,
-`https://www.lfimovida.pt` and `http://localhost:8000` (top frame only).
+The bridge content script runs on `https://lf.outsmartis.dev`, `https://lfimovida.pt`
+and `https://www.lfimovida.pt` (top frame only; no localhost or plain-http origin).
 
 Request (platform page):
 
@@ -68,7 +68,7 @@ Reply (bridge), always with the `id` of the request it answers:
 { source: 'mida-extension', id, ok: false, error }
 ```
 
-The bridge only accepts messages with `event.source === window` from one of the four
+The bridge only accepts messages with `event.source === window` from one of the three
 origins; the worker only accepts them from the bridge in a platform tab (top frame,
 not the run tab). Commands run one at a time in arrival order.
 
@@ -96,7 +96,7 @@ function mida(type, payload = {}) {
 | `snapshot` | – | snapshot of the run tab (uses the `hosts` from `start`) |
 | `click` | `{n, hosts, allowPostback}` | snapshot after the navigation finished (20 s), or after 4 s with no navigation starting (UpdatePanel / partial postbacks) |
 | `open` | `{url, hosts}` | snapshot |
-| `fetch` | `{n, hosts, allowPostback}` or `{url, hosts}` | `{download: {filename, size, state}, snapshot}` |
+| `fetch` | `{n, hosts, allowPostback}` (a link from the last snapshot; a `url` field is `bad_request`) | `{download: {filename, size, state}, snapshot}` |
 | `stop` | – | `{stopped: true}`; same as «Parar» |
 
 `allowPostback` must be exactly `true` for a postback link to be clicked (the
@@ -107,7 +107,8 @@ Snapshot:
 ```js
 { url, title,
   text,                       // visible text, whitespace collapsed, ≤ 6000 chars
-  links: [{ n, text /* ≤120 */, href /* absolute URL or 'postback' */, kind /* 'href' | 'postback' */ }] } // ≤ 150, visible only
+  links: [{ n, text /* ≤120 */, href /* absolute URL or 'postback' */, kind /* 'href' | 'postback' */,
+            target /* postback only: control id, e.g. "ctl00$Main$grid$ctl02$lnkDocs", ≤200 */ }] } // ≤ 150, visible only
 ```
 
 Each listed `<a>` is tagged `data-mida-n="<n>"`; `click`/`fetch` with `n` act on the
@@ -115,15 +116,16 @@ element from the **last** snapshot only (a new page means a new snapshot first,
 otherwise `element_not_found`).
 
 `fetch` details:
-- `href` link (or `{url}`, which must be an http(s) URL on the run tab's host):
-  `chrome.downloads.download({url})`.
-- postback link (`{n}` only): the link is clicked (same guard and cursor) and the
-  browser's native download is picked up. `{url}` with a `javascript:` URL is `bad_request`.
+- Only `{n}` (a link from the last snapshot). There is no download by free-form URL.
+- `href` link: must be on the run tab's own (allowlisted) host; `chrome.downloads.download({url})`.
+- postback link: the link is clicked (same guard and cursor) and the browser's native
+  download is picked up.
 - The download must start within 15 s (`download_not_started`), and is followed until
   `complete` or `interrupted` (`download_interrupted`) for up to 60 s; after 60 s the
   result has `state: 'in_progress'` and the download keeps going in Chrome.
-- Matching: the new download whose referrer or URL is on an allowed host; if none
-  appears, the first new download in that window.
+- Matching: only a download that started after the action, whose referrer or final URL is
+  on an allowed host, and (href links) whose URL or final URL is exactly the link's href.
+  No fallback: anything else gives `download_not_started`. Filename and size come from that item.
 
 Error codes: `stopped_by_user`, `host_not_allowed`, `no_run_tab`, `element_not_found`,
 `not_a_link`, `postback_not_allowed`, `load_timeout`, `fetch_failed`,
