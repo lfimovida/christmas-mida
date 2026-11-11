@@ -41,6 +41,17 @@ Schedule::command('portal-robot:sweep')
     ->onOneServer()
     ->withoutOverlapping(5);
 
+// LF-100706: portal robot alerts (lf-alerts) every 5 min and the daily digest;
+// silent while PORTAL_ROBOT_ENABLED is off or DISCORD_ALERTS_WEBHOOK is empty.
+Schedule::command('portal-robot:monitor')
+    ->everyFiveMinutes()
+    ->onOneServer()
+    ->withoutOverlapping(10);
+Schedule::command('portal-robot:monitor --digest')
+    ->dailyAt('08:00')
+    ->timezone('Europe/Lisbon')
+    ->onOneServer();
+
 // #691 F5: crash leftovers of the OCR/FINE temp dirs (client document pages),
 // swept even when no later OCR run would do it. Per server: the dirs are local.
 Schedule::command('fine:sweep-ocr-temp')
