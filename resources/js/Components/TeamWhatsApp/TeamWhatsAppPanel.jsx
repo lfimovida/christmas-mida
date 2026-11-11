@@ -63,7 +63,7 @@ export default function TeamWhatsAppPanel({ panel, userId, className = "mb-6" })
                     <p className="text-xs text-emerald-700" data-testid="team-whatsapp-team-phone">Número da equipa: {panel.team_phone || "por definir"}</p>
                     <p className="text-xs text-emerald-800">
                         {panel.client_role}: <strong>{panel.client_name}</strong>
-                        {" · "}{panel.client_phone || "sem número de telemóvel válido"}
+                        {" · "}<span className="whitespace-nowrap">{panel.client_phone || "sem número de telemóvel válido"}</span>
                     </p>
                 </div>
                 <button type="button" onClick={toggle} className="min-h-[36px] rounded-full px-3 text-xs font-bold text-emerald-800 hover:bg-emerald-100" aria-expanded={!collapsed}>
