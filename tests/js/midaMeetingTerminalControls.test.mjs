@@ -61,23 +61,23 @@ test('a finished meeting whose capture still reports active keeps only «Parar c
 
 test('meetingControls: live before the end, stop-only after it while capture runs', () => {
     for (const status of ['scheduled', 'joining', 'live']) {
-        assert.deepEqual(meetingControls({ status, is_finished: false, capture: { state: 'capturing' } }), { live: true, stopCaptureAfterEnd: false });
+        assert.deepEqual(meetingControls({ status, is_finished: false, capture: { state: 'capturing' } }), { live: true, stopCaptureAfterEnd: false, stopCaptureUnreachable: false });
     }
     for (const state of ['capturing', 'starting', 'stopping']) {
-        assert.deepEqual(meetingControls({ status: 'failed', is_finished: true, capture: { state } }), { live: false, stopCaptureAfterEnd: true });
+        assert.deepEqual(meetingControls({ status: 'failed', is_finished: true, capture: { state } }), { live: false, stopCaptureAfterEnd: true, stopCaptureUnreachable: false });
     }
     // Worker blocks where the recording may still run: the stop stays (the worker's stop() asks the provider again).
     for (const reason of ['provider_stop_unconfirmed', 'capture_start_unconfirmed', 'unexpected_provider_capture']) {
-        assert.deepEqual(meetingControls({ status: 'ended', is_finished: true, capture: { state: 'blocked', reason } }), { live: false, stopCaptureAfterEnd: true }, reason);
+        assert.deepEqual(meetingControls({ status: 'ended', is_finished: true, capture: { state: 'blocked', reason } }), { live: false, stopCaptureAfterEnd: true, stopCaptureUnreachable: false }, reason);
     }
     // The server's defaults (no capture event ever) and the settled states: no button.
     assert.equal(meetingControls({ is_finished: true, capture: { state: 'blocked', reason: 'stored_capture_unavailable' } }).stopCaptureAfterEnd, true,
         'estado guardado ilegível: na dúvida, o botão fica');
     for (const capture of [{ state: 'blocked', reason: 'capture_not_verified' },
         { state: 'blocked' }, { state: 'stopped' }, { state: 'closed' }, { state: 'awaiting_authorization' }, undefined]) {
-        assert.deepEqual(meetingControls({ status: 'ended', is_finished: true, capture }), { live: false, stopCaptureAfterEnd: false }, JSON.stringify(capture));
+        assert.deepEqual(meetingControls({ status: 'ended', is_finished: true, capture }), { live: false, stopCaptureAfterEnd: false, stopCaptureUnreachable: false }, JSON.stringify(capture));
     }
-    assert.deepEqual(meetingControls(null), { live: true, stopCaptureAfterEnd: false });
+    assert.deepEqual(meetingControls(null), { live: true, stopCaptureAfterEnd: false, stopCaptureUnreachable: false });
 });
 
 test('after the end the page polls only while the capture can still change', () => {
@@ -95,4 +95,53 @@ test('the stop after the end only hides on a real success, and polling re-arms o
     assert.match(src, /onSuccess: \(page\) => onDone && onDone\(page\)/, 'act passes the visited page to onDone');
     assert.match(src, /if \(!page\?\.props\?\.flash\?\.error\) setStopRequestedAfterEnd\(true\)/, 'a worker error (flash.error redirect) must keep the button');
     assert.match(src, /meeting\?\.capture\?\.state, meeting\?\.capture\?\.reason/, 'the polling effect depends on the capture state');
+});
+
+// LF-100740 L1: released by the worker, the server refuses the stop. The button goes; a warning
+// replaces it only when the capture may still be running. Purged data alone does not remove the stop:
+// the worker may still hold the meeting.
+const UNREACHABLE = /Não é possível interromper a captação nesta página/;
+
+test('meetingControls: the emergency stop stays while the worker still holds the meeting (purged or not), a warning replaces it after release', () => {
+    const blocked = { state: 'blocked', reason: 'provider_stop_unconfirmed' };
+    for (const capture of [blocked, { state: 'capturing' }]) {
+        assert.deepEqual(meetingControls({ status: 'ended', is_finished: true, worker_released: false, capture }),
+            { live: false, stopCaptureAfterEnd: true, stopCaptureUnreachable: false }, 'worker present');
+        assert.deepEqual(meetingControls({ status: 'failed', is_finished: true, worker_released: true, capture }),
+            { live: false, stopCaptureAfterEnd: false, stopCaptureUnreachable: true }, 'worker released');
+        assert.deepEqual(meetingControls({ status: 'ended', is_finished: true, worker_released: false, transcript_purged_at: '2026-11-01T00:00:00Z', capture }),
+            { live: false, stopCaptureAfterEnd: true, stopCaptureUnreachable: false }, 'data purged, worker present: the stop stays');
+        assert.deepEqual(meetingControls({ status: 'ended', is_finished: true, worker_released: true, transcript_purged_at: '2026-11-01T00:00:00Z', capture }),
+            { live: false, stopCaptureAfterEnd: false, stopCaptureUnreachable: true }, 'data purged and worker released');
+    }
+    // No concrete reason to suspect a running capture: no warning, released or not.
+    for (const capture of [{ state: 'stopped' }, { state: 'closed' }, { state: 'blocked', reason: 'capture_not_verified' }, undefined]) {
+        assert.deepEqual(meetingControls({ status: 'ended', is_finished: true, worker_released: true, transcript_purged_at: '2026-11-01T00:00:00Z', capture }),
+            { live: false, stopCaptureAfterEnd: false, stopCaptureUnreachable: false }, JSON.stringify(capture));
+    }
+    // A live meeting is never affected by these flags.
+    assert.deepEqual(meetingControls({ status: 'live', is_finished: false, worker_released: true, capture: { state: 'capturing' } }),
+        { live: true, stopCaptureAfterEnd: false, stopCaptureUnreachable: false });
+});
+
+test('a released meeting with a blocked capture shows the warning instead of «Parar captação»; a present worker keeps the button', async () => {
+    const capture = { state: 'blocked', reason: 'provider_stop_unconfirmed' };
+    const released = await render({ status: 'ended', is_finished: true, worker_released: true, capture });
+    assert.ok(!hasButton(released, 'Parar captação'));
+    assert.match(plain(released), UNREACHABLE);
+    const present = await render({ status: 'ended', is_finished: true, worker_released: false, capture });
+    assert.ok(hasButton(present, 'Parar captação'));
+    assert.doesNotMatch(plain(present), UNREACHABLE);
+    const purged = await render({ status: 'ended', is_finished: true, worker_released: false, transcript_purged_at: '2026-11-01T00:00:00Z', capture });
+    assert.ok(hasButton(purged, 'Parar captação'), 'purged data with the worker present keeps the emergency stop');
+    assert.doesNotMatch(plain(purged), UNREACHABLE);
+    const settled = await render({ status: 'failed', is_finished: true, worker_released: true, capture: { state: 'stopped' } });
+    assert.doesNotMatch(plain(settled), UNREACHABLE, 'no warning without a reason to suspect a running capture');
+});
+
+test('after release or purge the page stops polling a capture that can no longer change', () => {
+    const base = { status: 'ended', is_finished: true, has_minutes: true, capture: { state: 'capturing' } };
+    assert.equal(pollInterval(base), SLOW_POLL_MS);
+    assert.equal(pollInterval({ ...base, worker_released: true }), null);
+    assert.equal(pollInterval({ ...base, transcript_purged_at: '2026-11-01T00:00:00Z' }), null);
 });

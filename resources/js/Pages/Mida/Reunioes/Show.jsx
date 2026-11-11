@@ -97,7 +97,7 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, financ
     };
 
     const controlsDisabled = busy || meeting.is_finished || !workerConfigured;
-    const { live: showLiveControls, stopCaptureAfterEnd } = meetingControls(meeting);
+    const { live: showLiveControls, stopCaptureAfterEnd, stopCaptureUnreachable } = meetingControls(meeting);
     const capture = meeting.capture || { state: "blocked", provider_confirmed: false };
     const captureConfirmed = capture.state === "capturing" && capture.provider_confirmed === true;
     const captureLabel = { requested: "Verificação pedida", joining: "A entrar sem captação", awaiting_authorization: "A aguardar autorização", authorized: "Autorização verificada", starting: "A iniciar captação", capturing: captureConfirmed ? "Captação ativa e confirmada" : "Captação por confirmar", stopping: "A parar captação", stopped: "Captação parada", closed: "Captação encerrada", blocked: "Captação bloqueada ou por confirmar" }[capture.state] || "Captação não verificada";
@@ -249,6 +249,9 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, financ
                                             </DangerButton>
                                         </div>
                                     ))}
+                                    {stopCaptureUnreachable && (
+                                        <p className="mt-2 text-neutral-600" role="status">Não é possível interromper a captação nesta página porque a reunião já foi libertada pelo serviço. Se suspeitar que a gravação continua ativa, contacte o administrador.</p>
+                                    )}
                                 </div>
                             )}
                         </section>

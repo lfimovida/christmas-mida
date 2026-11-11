@@ -57,7 +57,10 @@ export function pollInterval(meeting) {
     // estiver num estado que ainda muda (a correr, a iniciar, a parar), para o
     // botão sair quando o worker der a paragem. `blocked` nunca sai de
     // `blocked` (worker e MeetingCapture::apply), por isso não se pergunta.
-    if (meeting.is_finished && CAPTURE_STILL_RUNNING.includes(meeting.capture?.state)) return SLOW_POLL_MS;
+    // Libertada (worker sem a reunião) ou apagada (callbacks recusados), o estado
+    // guardado já não muda: deixa de perguntar.
+    if (meeting.is_finished && CAPTURE_STILL_RUNNING.includes(meeting.capture?.state)
+        && !meeting.worker_released && !meeting.transcript_purged_at) return SLOW_POLL_MS;
     return null;
 }
 
@@ -73,6 +76,10 @@ export function pollInterval(meeting) {
 // fornecedor. Só o bloqueio por omissão do servidor (nunca houve evento de
 // captação: MeetingCapture::default, `capture_not_verified`) não mostra o
 // botão; `stored_capture_unavailable` (o estado guardado não se lê) mostra-o.
+// Depois de o worker libertar a reunião (`worker_released`) o servidor recusa a
+// paragem: em vez do botão, um aviso, e só quando a captação ainda se der como
+// possivelmente ativa. Dados apagados sem libertação não tiram o botão: o worker
+// pode ainda ter a reunião.
 const CAPTURE_STILL_RUNNING = ["capturing", "starting", "stopping"];
 const CAPTURE_NEVER_REPORTED = ["capture_not_verified"];
 
@@ -81,9 +88,11 @@ export function meetingControls(meeting) {
     const capture = meeting?.capture ?? {};
     const mayStillRecord = CAPTURE_STILL_RUNNING.includes(capture.state)
         || (capture.state === "blocked" && !CAPTURE_NEVER_REPORTED.includes(capture.reason ?? "capture_not_verified"));
+    const unreachable = !!meeting?.worker_released;
     return {
         live: !finished,
-        stopCaptureAfterEnd: finished && mayStillRecord,
+        stopCaptureAfterEnd: finished && mayStillRecord && !unreachable,
+        stopCaptureUnreachable: finished && mayStillRecord && unreachable,
     };
 }
 
