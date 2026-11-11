@@ -11,6 +11,8 @@ import { formatCountPt } from "@/lib/formatPt";
 // `data`: [{ label: "Jun", value: 760, active?: true }]. A escala começa no
 // zero e vai até ao maior valor; negativos contam como zero (este gráfico é
 // para contagens e montantes); sem valor (null, "") → «—» e sem coluna.
+// A altura usa o valor tal como vem e o texto usa `formatValue` (por omissão
+// inteiros): com decimais, passe um `formatValue` com a mesma precisão.
 //
 // Acessível como uma lista com nome (`caption`): cada item lê «Jun: 760» (e
 // «, este mês» na coluna ativa). As colunas e os números visíveis são
@@ -32,7 +34,7 @@ export function barHeights(values, plot = 80) {
 
 const BarColumns = React.forwardRef(
     ({ data = [], caption, formatValue = formatCountPt, activeText = "este mês", plotHeight = 80, className, ...props }, ref) => {
-        const rows = Array.isArray(data) ? data : [];
+        const rows = (Array.isArray(data) ? data : []).filter(Boolean);
         const heights = barHeights(rows.map((d) => d?.value), plotHeight);
         return (
             <ul ref={ref} role="list" aria-label={caption} className={cn("flex items-end gap-2", className)} {...props}>
@@ -40,7 +42,7 @@ const BarColumns = React.forwardRef(
                     const blank = heights[i] === null;
                     const text = blank ? "—" : formatValue(d.value);
                     return (
-                        <li key={d.key ?? d.label ?? i} className="flex min-w-0 flex-1 flex-col items-center">
+                        <li key={d.key ?? `${d.label}·${i}`} className="flex min-w-0 flex-1 flex-col items-center">
                             <span className="sr-only">
                                 {d.label}: {blank ? "sem dados" : text}
                                 {d.active ? `, ${activeText}` : ""}

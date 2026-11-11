@@ -137,6 +137,11 @@ test('BarColumns: a ativa a dourado, as outras chart/bar; alturas em px; sem val
     assert.match(items[0], /style="height:100px"/, 'caixa = coluna maior + linha do número');
 });
 
+test('BarColumns: entradas null ignoradas; meses repetidos não colidem', () => {
+    const out = html(h(ui.BarColumns, { data: [{ label: 'Jan', value: 1 }, null, { label: 'Jan', value: 2 }], caption: 'x' }));
+    assert.equal(out.match(/<li /g).length, 2);
+});
+
 test('BarColumns: formatValue, activeText e dados vazios', () => {
     const out = html(h(ui.BarColumns, { data: [{ label: 'Jun', value: 5229.5, active: true }], caption: 'x', formatValue: (v) => `${v} €`, activeText: 'mês corrente' }));
     assert.match(out, /Jun: 5229.5 €, mês corrente/);
