@@ -94,6 +94,68 @@ class AccountingDocumentStore
         }
     }
 
+    /**
+     * LF-1657 — guarda um anexo de email já inspecionado ($mime vem de
+     * AttachmentStore::inspect), cifrado como um carregamento. A linha nasce
+     * com os campos de $row (origem, mês, estado do email) e «na fila» para a
+     * leitura da IA. createOrFirst na chave única do email: a mesma mensagem
+     * lida duas vezes ao mesmo tempo dá uma linha só, e o ficheiro a mais sai.
+     *
+     * @return array{0: AccountingDocument, 1: bool} a linha e se foi criada agora
+     */
+    public function storeEmailAttachment(string $content, string $mime, array $row): array
+    {
+        $path = self::DIRECTORY.'/'.Str::uuid().'.'.AttachmentStore::ALLOWED[$mime][0];
+        $disk = Storage::disk(DocumentStorageService::DISK);
+        if ($disk->put($path, Crypt::encrypt($content)) === false) {
+            throw new RuntimeException('Não foi possível gravar o documento no disco privado.');
+        }
+        @chmod($disk->path($path), 0600);
+        AttachmentStore::giveToDiskOwner($path);
+
+        try {
+            $doc = AccountingDocument::createOrFirst(['email_capture_key' => $row['email_capture_key']], $row + [
+                'source' => AccountingDocument::SOURCE_EMAIL,
+                'path' => $path,
+                'mime' => $mime,
+                'size' => strlen($content),
+                'sha256' => hash('sha256', $content),
+                'read_status' => AccountingDocument::READ_PENDING,
+            ]);
+        } catch (\Throwable $e) {
+            $disk->delete($path);
+            throw $e;
+        }
+        if (! $doc->wasRecentlyCreated) {
+            $disk->delete($path);
+        }
+
+        return [$doc, $doc->wasRecentlyCreated];
+    }
+
+    /**
+     * LF-1657 — tira do disco o ficheiro de um documento do email (rejeitado
+     * por ela ou descartado pela IA); a linha fica, sem caminho. false quando o
+     * ficheiro não saiu (o disco tem `throw => false`).
+     */
+    public function discardFile(AccountingDocument $doc): bool
+    {
+        if (! $doc->isFromEmail()) {
+            return false;
+        }
+        $path = $this->safePath($doc);
+        if ($path !== null) {
+            $disk = Storage::disk(DocumentStorageService::DISK);
+            if ($disk->exists($path) && (! $disk->delete($path) || $disk->exists($path))) {
+                Log::error('Contabilidade: o ficheiro de um documento do email não saiu do disco', ['accounting_document_id' => $doc->id]);
+
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     /** Os bytes originais (decifrados) do documento; null se o ficheiro não existir. */
     public function contents(AccountingDocument $doc): ?string
     {

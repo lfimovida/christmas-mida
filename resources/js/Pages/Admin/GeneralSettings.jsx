@@ -509,9 +509,10 @@ export default function GeneralSettings({ auth, settings, vhEuriborVersion = nul
                                         <p className="text-xs text-gray-500 mb-4">
                                             A página Email, o item no menu, os emails da caixa na comunicação do
                                             processo e o envio pela própria caixa no «Enviar email». Só os cargos
-                                            da gestão de crédito e o SuperAdmin podem ter caixa; dentro deles, só os
-                                            escolhidos aqui a veem (a Gestora de Crédito continua a ver só os
-                                            processos dela; o SuperAdmin só a sua caixa, sem emails de processos).
+                                            da gestão de crédito, o SuperAdmin e a Diretora Financeira podem ter
+                                            caixa; dentro deles, só os escolhidos aqui a veem (a Gestora de Crédito
+                                            continua a ver só os processos dela; o SuperAdmin e a Diretora
+                                            Financeira só a sua caixa, sem emails de processos).
                                             <br />
                                             Quem não está na lista continua a enviar emails ao cliente pela
                                             plataforma, como antes. Tirar um cargo da lista esconde a caixa, não
