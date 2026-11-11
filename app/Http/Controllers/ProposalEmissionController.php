@@ -48,14 +48,15 @@ class ProposalEmissionController extends Controller
         // de seguro. Qualquer outra entrada (o cartão «Emitir Propostas» da
         // homepage, um link) é uma proposta nova: os contactos da lead X não
         // podem preencher a proposta do cliente Y, nem X ficar ligada a ela.
-        $cameBackFromInsuranceType = parse_url((string) $request->headers->get('referer'), PHP_URL_PATH)
-            === parse_url(route('proposal.insurance-type'), PHP_URL_PATH);
+        $refererPath = parse_url((string) $request->headers->get('referer'), PHP_URL_PATH);
+        $cameBackFromInsuranceType = $refererPath === parse_url(route('proposal.insurance-type'), PHP_URL_PATH);
+        $cameBackFromFirstHolder = $refererPath === parse_url(route('proposal.first-holder'), PHP_URL_PATH);
 
         $resumeKey = EnsureInsuranceStepPrerequisites::RESUME_FUNDING_AT_SECTOR_CHOOSER;
-        if ($request->session()->get($resumeKey)
+        if (($cameBackFromFirstHolder || $request->session()->get($resumeKey))
             && (int) ($proposal['steps']['proposal.business-sector']['business_sector'] ?? 0) === 2) {
             // A reload of the chooser still belongs to the same funding proposal.
-            $request->session()->keep($resumeKey);
+            $request->session()->flash($resumeKey, true);
             $proposal['current_route'] = Route::currentRouteName();
             unset($proposal['lead_id'], $proposal['lead_prefill']);
         } else {
@@ -215,9 +216,10 @@ class ProposalEmissionController extends Controller
 
     public function resetProposalAndRedirect()
     {
-        // Clear the proposal session and creator_id
-        session()->forget('proposal');
-        session()->forget('proposal.creator_id');
+        session()->forget([
+            'proposal',
+            EnsureInsuranceStepPrerequisites::RESUME_FUNDING_AT_SECTOR_CHOOSER,
+        ]);
 
         // Redirect to business sector selection page to start a new proposal
         return redirect()->route('proposal.business-sector');

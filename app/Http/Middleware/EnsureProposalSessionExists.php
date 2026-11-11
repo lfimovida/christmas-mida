@@ -15,9 +15,12 @@ class EnsureProposalSessionExists
      */
     public function handle(Request $request, Closure $next)
     {
-        // Entry points that create the session themselves: the sector chooser and
-        // the funding shortcut that skips it (LF-148).
-        if (in_array($request->route()->getName(), ['proposal.business-sector', 'proposal.start-funding'], true)) {
+        // Entry points that start the wizard without an existing proposal.
+        if (in_array($request->route()->getName(), [
+            'proposal.business-sector',
+            'proposal.reset-and-redirect',
+            'proposal.start-funding',
+        ], true)) {
             return $next($request);
         }
 

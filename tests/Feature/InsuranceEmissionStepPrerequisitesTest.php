@@ -218,6 +218,69 @@ class InsuranceEmissionStepPrerequisitesTest extends TestCase
             ->assertSessionMissing($draftKey);
     }
 
+    public function test_going_back_from_the_first_holder_keeps_funding_attachments(): void
+    {
+        $steps = ['proposal.business-sector' => ['business_sector' => 2], 'proposal.first-holder' => self::person('Titular')];
+        $identityDocuments = ['account_holder_0_cc_front' => ['original_name' => 'frente.pdf']];
+        $importantDocument = ['original_name' => 'importante.pdf'];
+        $draftKey = 'proposal.'.ProposalDraft::SESSION_KEY;
+
+        $this->withSteps($steps, 'proposal.first-holder')
+            ->withSession([
+                'proposal.cc_documents' => $identityDocuments,
+                'proposal.important_document' => $importantDocument,
+                $draftKey => 42,
+            ])
+            ->get(route('proposal.business-sector'), ['Referer' => route('proposal.first-holder')])
+            ->assertOk()
+            ->assertSessionHas('proposal.cc_documents', $identityDocuments)
+            ->assertSessionHas('proposal.important_document', $importantDocument);
+
+        $this->get(route('proposal.business-sector'), ['Referer' => route('proposal.business-sector')])
+            ->assertOk()
+            ->assertSessionHas('proposal.steps', $steps)
+            ->assertSessionHas('proposal.cc_documents', $identityDocuments)
+            ->assertSessionHas('proposal.important_document', $importantDocument)
+            ->assertSessionHas($draftKey, 42);
+    }
+
+    public function test_starting_a_new_proposal_from_home_drops_previous_funding_attachments_even_after_going_back(): void
+    {
+        $steps = ['proposal.business-sector' => ['business_sector' => 2], 'proposal.first-holder' => self::person('Titular')];
+        $draftKey = 'proposal.'.ProposalDraft::SESSION_KEY;
+        $resumeKey = EnsureInsuranceStepPrerequisites::RESUME_FUNDING_AT_SECTOR_CHOOSER;
+
+        $this->withSteps($steps, 'proposal.first-holder')
+            ->withSession([
+                'proposal.cc_documents' => ['account_holder_0_cc_front' => ['original_name' => 'frente.pdf']],
+                'proposal.important_document' => ['original_name' => 'importante.pdf'],
+                $draftKey => 42,
+            ])
+            ->get(route('proposal.business-sector'), ['Referer' => route('proposal.first-holder')])
+            ->assertOk()
+            ->assertSessionHas($resumeKey, true);
+
+        $this->get(route('proposal.reset-and-redirect'), ['Referer' => route('homepage')])
+            ->assertRedirect(route('proposal.business-sector'))
+            ->assertSessionMissing('proposal')
+            ->assertSessionMissing($resumeKey);
+
+        $this->get(route('proposal.business-sector'))
+            ->assertOk()
+            ->assertSessionHas('proposal.steps', [])
+            ->assertSessionMissing('proposal.cc_documents')
+            ->assertSessionMissing('proposal.important_document')
+            ->assertSessionMissing($draftKey);
+    }
+
+    public function test_starting_a_new_proposal_without_a_session_opens_the_chooser_without_an_expiry_error(): void
+    {
+        $this->actingAs($this->consultant)
+            ->get(route('proposal.reset-and-redirect'))
+            ->assertRedirect(route('proposal.business-sector'))
+            ->assertSessionMissing('error');
+    }
+
     public function test_a_post_without_its_earlier_steps_writes_nothing(): void
     {
         $this->withSteps(self::sector())
