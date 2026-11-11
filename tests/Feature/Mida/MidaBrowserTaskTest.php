@@ -248,12 +248,15 @@ class MidaBrowserTaskTest extends TestCase
             ['target' => 'ctl00$Main$lnkAccept'], ['target' => 'ctl00$Main$lnkReject'], ['target' => 'ctl00$Main$lnkExcluir'],
             ['target' => 'ctl00$Main$lnkConcluir'], ['target' => 'ctl00$Main$lnkFinalizar'],
             ['href' => $rv.'/Apolice/DoCancel.aspx'], ['href' => $rv.'/ApoliceAnular.aspx'], ['href' => $rv.'/Recibos/payNow.aspx'],
+            ['text' => 'Pedir 2.ª via'], ['text' => 'Solicitar alteração'], ['text' => 'Novo pedido'], ['target' => 'ctl00$Main$lnkInsert'], ['href' => $rv.'/Apolice/SolicitarSegundaVia.aspx'],
         ];
         $this->model->queue = array_fill(0, count($probes) + 1, ['click_link', ['n' => 1]]);
         foreach ($probes as $probe) {
-            $link = isset($probe['target'])
+            $link = isset($probe['text'])
+                ? ['n' => 1, 'text' => $probe['text'], 'href' => null, 'kind' => 'postback', 'target' => 'ctl00$Main$lnk1']
+                : (isset($probe['target'])
                 ? ['n' => 1, 'text' => 'Ver', 'href' => null, 'kind' => 'postback', 'target' => $probe['target']]
-                : ['n' => 1, 'text' => 'Ver', 'href' => $probe['href'], 'kind' => 'href'];
+                : ['n' => 1, 'text' => 'Ver', 'href' => $probe['href'], 'kind' => 'href']);
             $this->assertSame('action_link', $this->step($runId, $this->page([$link]))->json('action.note'), json_encode($probe));
         }
         // Still allowed: ordinary document pages and ids.
