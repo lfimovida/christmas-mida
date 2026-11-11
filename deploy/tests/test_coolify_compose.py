@@ -74,6 +74,23 @@ class AppOnly(unittest.TestCase):
         # apache's graceful stop is SIGWINCH on purpose: the app keeps the image default
         self.assertNotIn("stop_signal", s["app"])
 
+    def test_the_scheduler_runs_under_the_graceful_stop_wrapper(self):
+        # LF-100592 (review t44): on SIGTERM the wrapper interrupts the schedule and waits for
+        # running tasks; Docker's grace must outlast the wrapper's own (50 s default).
+        out = generate()
+        self.assertEqual(out.returncode, 0, out.stderr)
+        sched = yaml.safe_load(out.stdout)["services"]["scheduler"]
+        self.assertEqual(sched["command"],
+                         ["/usr/local/bin/scheduler-graceful.sh", "php", "artisan", "schedule:work"])
+        self.assertEqual(sched.get("stop_grace_period"), "60s")
+        with open(os.path.join(ROOT, "docker", "scheduler-graceful.sh")) as f:
+            wrapper = f.read()
+        self.assertIn('GRACE="${SCHEDULER_STOP_GRACE_SECONDS:-50}"', wrapper)
+        with open(os.path.join(ROOT, "Dockerfile")) as f:
+            dockerfile = f.read()
+        self.assertIn("COPY docker/scheduler-graceful.sh /usr/local/bin/scheduler-graceful.sh", dockerfile)
+        self.assertRegex(dockerfile, r"RUN chmod \+x [^\n]*/usr/local/bin/scheduler-graceful\.sh")
+
 
 ROBOT_SERVICES = ("portal-stream", "portal-launcher", "portal-egress", "portal-session-image")
 

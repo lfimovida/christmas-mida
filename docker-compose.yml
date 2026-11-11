@@ -252,9 +252,14 @@ services:
     # à força. O Coolify para os contentores todos ao mesmo tempo (sem a ordem
     # do depends_on), por isso a BD já estava em baixo e o tick desse minuto
     # dava `[2002] Connection refused` no GlitchTip (LF-1733, 11/11 12:26).
-    # Com SIGTERM o tini passa o sinal e o scheduler sai logo.
+    # Com SIGTERM o tini passa o sinal ao scheduler-graceful.sh, que chama o
+    # `schedule:interrupt`, pára o `schedule:work` e espera (máx. 50 s) que as
+    # tarefas a correr acabem: o portal-robot:sweep (fecho e depois email ao
+    # cliente) e as diárias com withoutOverlapping (bloqueio de 24 h) deixam de
+    # ser cortadas a meio. O stop_grace_period tem de ficar acima desses 50 s.
     stop_signal: SIGTERM
-    command: php artisan schedule:work
+    stop_grace_period: 60s
+    command: ["/usr/local/bin/scheduler-graceful.sh", "php", "artisan", "schedule:work"]
     environment:
       # Same meeting worker contract as app; recovery/copies run here.
       MIDA_CONVERSATION_RETENTION_DAYS: ${MIDA_CONVERSATION_RETENTION_DAYS:-90}
