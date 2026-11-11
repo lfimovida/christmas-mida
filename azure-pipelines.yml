@@ -194,6 +194,9 @@ stages:
         variables:
           # the registry Build_Prod_Robot pushed this run's robot images to
           robotRegistry: $[ stageDependencies.Build_Prod_Robot.BuildPush_ProdRobot.outputs['robotImages.REGISTRY'] ]
+          # the digests of those images: the deploy pins them (the tag is mutable)
+          robotDigest: $[ stageDependencies.Build_Prod_Robot.BuildPush_ProdRobot.outputs['robotImages.ROBOT_DIGEST'] ]
+          sessionDigest: $[ stageDependencies.Build_Prod_Robot.BuildPush_ProdRobot.outputs['robotImages.SESSION_DIGEST'] ]
         steps:
           - checkout: self
             fetchDepth: 1
@@ -207,3 +210,5 @@ stages:
               robotSvcUuid: $(COOLIFY_PROD_ROBOT_SVC_UUID)
               appNetwork: $(COOLIFY_PROD_APP_UUID)
               robotRegistry: $(robotRegistry)
+              robotDigest: $(robotDigest)
+              sessionDigest: $(sessionDigest)

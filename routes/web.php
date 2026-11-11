@@ -1421,6 +1421,9 @@ Route::middleware('auth')->group(function () {
         Route::post('/documentos/{document}/excluir', [\App\Http\Controllers\AccountingController::class, 'exclude'])->whereNumber('document')->name('exclude');
         Route::post('/documentos/{document}/incluir', [\App\Http\Controllers\AccountingController::class, 'include'])->whereNumber('document')->name('include');
         Route::post('/documentos/{document}/ler', [\App\Http\Controllers\AccountingController::class, 'retry'])->whereNumber('document')->name('retry');
+        // LF-1657 — documentos captados das caixas de email.
+        Route::post('/documentos/{document}/confirmar', [\App\Http\Controllers\AccountingController::class, 'confirm'])->whereNumber('document')->name('confirm');
+        Route::post('/documentos/{document}/rejeitar', [\App\Http\Controllers\AccountingController::class, 'reject'])->whereNumber('document')->name('reject');
         Route::get('/documentos/{document}/ficheiro', [\App\Http\Controllers\AccountingController::class, 'file'])->whereNumber('document')->name('file');
         Route::get('/{year}/{month}', [\App\Http\Controllers\AccountingController::class, 'show'])->whereNumber(['year', 'month'])->name('month');
         Route::post('/{year}/{month}/ler-por-ler', [\App\Http\Controllers\AccountingController::class, 'retryFailed'])->whereNumber(['year', 'month'])->name('retry-failed');

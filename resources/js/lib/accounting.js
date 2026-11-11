@@ -18,6 +18,18 @@ export function dateLabel(iso) {
 }
 
 /**
+ * LF-1657 — de onde veio um documento captado da caixa de email:
+ * «Da caixa de email: remetente — «assunto» (data)».
+ */
+export function emailOrigin(email) {
+    if (!email) return "";
+    const parts = [email.from || "remetente desconhecido"];
+    if (email.subject) parts.push(`«${email.subject}»`);
+    const when = email.received_at ? ` (${dateLabel(email.received_at.slice(0, 10))})` : "";
+    return `Da caixa de email: ${parts.join(" — ")}${when}`;
+}
+
+/**
  * Estado de leitura para mostrar: «Na fila», «A ler…», «Parado», «Por ler»,
  * «Lido», «Lido — rever». «Parado» = na fila/a ler há tempo demais (o servidor
  * diz `stale`): não conta como em curso e tem o botão «Ler outra vez».

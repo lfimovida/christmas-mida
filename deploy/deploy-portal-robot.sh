@@ -16,6 +16,8 @@
 #                    Build_Prod_Robot stage). Empty = the images were not built in this run:
 #                    the running robot is left as it is (warning), never restarted on a missing tag.
 #   TAG              the image tag, e.g. prod-<sha>
+#   ROBOT_DIGEST / SESSION_DIGEST   the digests (sha256:...) Build_Prod_Robot pushed for that tag;
+#                    the compose pulls <image>:<tag>@<digest>, never the mutable tag alone
 #   COOLIFY_BASE     the Coolify API base, e.g. http://host:8000/api/v1
 #   COOLIFY_TOKEN    the Coolify API token
 #   SETTLE_SECONDS   wait after the restart before probing (default 60)
@@ -64,6 +66,9 @@ for v in APP_NETWORK TAG COOLIFY_BASE COOLIFY_TOKEN; do
     [[ -n "$val" && "$val" != '$('* ]] || { echo "##[error]portal robot: $v is not set: robot not deployed"; exit 1; }
 done
 [[ "$APP_NETWORK" =~ ^[a-z0-9]{24}$ ]] || { echo "##[error]portal robot: APP_NETWORK is not a Coolify uuid: '$APP_NETWORK'"; exit 1; }
+for v in ROBOT_DIGEST SESSION_DIGEST; do
+    [[ "${!v:-}" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "##[error]portal robot: $v is not an image digest: robot not deployed (the tag alone is mutable)"; exit 1; }
+done
 
 COMPOSE=$(mktemp)
 BODY=$(mktemp)
@@ -72,7 +77,8 @@ python3 "$ROOT/deploy/coolify-compose.py" --robot-only \
     --portal-robot "$ROOT/tools/portal-robot/docker-compose.yml" \
     --robot-image "$REGISTRY/outsmartis/lf-portal-robot" \
     --session-image "$REGISTRY/outsmartis/lf-portal-session" \
-    --robot-host "$ROBOT_HOST" --stack-network "$ROBOT_SVC" --app-network "$APP_NETWORK" > "$COMPOSE"
+    --robot-host "$ROBOT_HOST" --stack-network "$ROBOT_SVC" --app-network "$APP_NETWORK" \
+    --robot-digest "$ROBOT_DIGEST" --session-digest "$SESSION_DIGEST" > "$COMPOSE"
 printf '{"docker_compose_raw":"%s"}' "$(base64 < "$COMPOSE" | tr -d '\n')" > "$BODY"
 
 # the restart cuts a live login: let it end first (at most IDLE_MAX, then go on with a warning)

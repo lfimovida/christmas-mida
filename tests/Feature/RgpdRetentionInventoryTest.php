@@ -203,7 +203,11 @@ class RgpdRetentionInventoryTest extends TestCase
         // número lidos pela IA), sem ligação a um processo de crédito. Retenção
         // fiscal de 10 anos (art. 123.º CIRC, art. 52.º CIVA —
         // AccountingDocument::RETENTION_YEARS); sem expurgo automático.
-        'accounting_documents' => 'documentos de contabilidade da empresa (faturas, recibos, extratos) — retenção fiscal 10 anos (AccountingDocument::RETENTION_YEARS), sem expurgo automático — LF-1656',
+        // LF-1657 — mais os anexos de faturação captados das caixas de email
+        // de quem tem a Contabilidade (email_from/email_subject/email_message_id:
+        // de onde veio a fatura). Os que a IA ou ela põem de fora perdem o
+        // ficheiro e todos esses campos (AccountingEmailCapture::forget).
+        'accounting_documents' => 'documentos de contabilidade da empresa (faturas, recibos, extratos; LF-1657: também captados das caixas de email, com remetente/assunto/Message-ID, que saem quando o documento é rejeitado ou descartado) — retenção fiscal 10 anos (AccountingDocument::RETENTION_YEARS), sem expurgo automático — LF-1656',
         'rvs_snapshot_receipts' => 'importação de recibos da RVS (apólices concretizadas) — retenção fiscal',
         // --- outro setor: a retirada de consentimento é por processo de CRÉDITO ---
         'insurance_proposals' => 'proposta do setor Seguros; uma proposta pertence a um setor só — retenção dos seguros é o LF-100135',

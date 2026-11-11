@@ -95,6 +95,22 @@ class AccountingExtraction
 
             try {
                 $fields = $this->reader->read($read['text']);
+                // LF-1657: um anexo do email sem tipo reconhecido volta à fila
+                // (ai_invalid → settle), a não ser que a IA o tenha marcado como
+                // «possível fatura» (vai «por confirmar» com o tipo em branco).
+                // Se a leitura tem campos de fatura (total, NIF ou número), eles
+                // ficam guardados na linha escondida: quando as tentativas
+                // acabam — seja qual for a última falha (IA em baixo,
+                // interrompida, sem tipo) — o settle manda-o «por confirmar» em
+                // vez de o apagar (revisão do #951).
+                if ($doc->email_status === AccountingDocument::EMAIL_CLASSIFYING && ($fields['doc_type'] ?? null) === null
+                    && ! ($fields['possible_invoice'] ?? false)) {
+                    if (AccountingEmailCapture::looksLikeInvoice($fields)) {
+                        $this->rememberInvoiceEvidence($doc, $fields);
+                    }
+
+                    return $this->fail($doc, 'ai_invalid');
+                }
             } catch (RuntimeException $e) {
                 $code = array_key_exists($e->getMessage(), AccountingDocument::READ_ERRORS) ? $e->getMessage() : 'failed';
                 if ($code === 'ai_unavailable') {
@@ -126,7 +142,9 @@ class AccountingExtraction
     {
         DB::transaction(function () use ($doc, $fields) {
             $fresh = AccountingDocument::whereKey($doc->id)->lockForUpdate()->first();
-            if ($fresh === null) {
+            // LF-1657: apagado, ou um anexo do email rejeitado/descartado
+            // enquanto a IA lia — o resultado deita-se fora.
+            if ($fresh === null || in_array($fresh->email_status, [AccountingDocument::EMAIL_REJECTED, AccountingDocument::EMAIL_DISCARDED], true)) {
                 return;
             }
             $update = [
@@ -187,6 +205,18 @@ class AccountingExtraction
         Log::info('Contabilidade: documento de volta à fila', ['accounting_document_id' => $doc->id, 'code' => $code, 'attempts' => $attempts]);
 
         return AccountingDocument::READ_PENDING;
+    }
+
+    /**
+     * Guarda, num anexo ainda escondido, os campos de uma leitura sem tipo que
+     * parece fatura. Por query com a condição no próprio UPDATE: numa marca
+     * (rejeitado/descartado entretanto) não escreve nada.
+     */
+    private function rememberInvoiceEvidence(AccountingDocument $doc, array $fields): void
+    {
+        $values = array_intersect_key($fields, array_flip(AccountingDocument::EXTRACTED_FIELDS));
+        AccountingDocument::whereKey($doc->id)->where('email_status', AccountingDocument::EMAIL_CLASSIFYING)
+            ->update($values + ['confidence' => $fields['confidence'] ?? null, 'updated_at' => now()]);
     }
 
     private function fail(AccountingDocument $doc, string $code): string
