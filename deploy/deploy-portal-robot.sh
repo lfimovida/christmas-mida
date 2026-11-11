@@ -22,7 +22,9 @@
 #   COOLIFY_PROXY    optional proxy for the Coolify API calls only (e.g. socks5://localhost:1055)
 #   IDLE_MAX / PROBE_TRIES / PROBE_EVERY   test hooks (defaults 600 / 30 / 10)
 # The robot service must have non-empty PORTAL_ROBOT_STREAM_SECRET, APP_URL and
-# PORTAL_STREAM_MAX_SESSIONS, and an IMAGE_TAG variable: checked before any change.
+# PORTAL_STREAM_MAX_SESSIONS, and an IMAGE_TAG variable: checked before any change. A token
+# without read:sensitive (prod) only shows that they exist: an empty secret or APP_URL is then
+# caught by the probe after the restart, and an empty session cap falls back to 1.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -112,7 +114,7 @@ for k in PORTAL_ROBOT_STREAM_SECRET APP_URL PORTAL_STREAM_MAX_SESSIONS; do
     grep -qx "$k=set" <<<"$STATE" || { echo "##[error]portal robot: the robot's Coolify Service has no value for $k: robot not deployed (nothing changed)"; exit 1; }
 done
 if [[ -n "$HIDDEN" ]]; then
-    echo "##[warning]portal robot: the Coolify token cannot read variable values (no read:sensitive ability):$HIDDEN exist but their values were not checked; the health probe after the restart catches an empty one"
+    echo "##[warning]portal robot: the Coolify token cannot read variable values (no read:sensitive ability):$HIDDEN exist but their values were not checked; the health probe after the restart catches an empty secret or APP_URL, and an empty PORTAL_STREAM_MAX_SESSIONS falls back to 1"
 fi
 grep -q '^IMAGE_TAG=' <<<"$STATE" || { echo "##[error]portal robot: the robot's Coolify Service has no IMAGE_TAG variable: robot not deployed (nothing changed)"; exit 1; }
 

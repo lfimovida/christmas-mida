@@ -246,6 +246,11 @@ class TokenWithoutReadSensitive(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stdout)
         self.assertIn("##[warning]portal robot: the Coolify token cannot read variable values", out.stdout)
         self.assertEqual([c[0] for c in f.calls], ["GET", "PATCH", "PATCH", "POST"])
+        # the probe cannot see an empty session cap: the compose sent must fall back to prod's 1
+        body = json.loads(next(c[3] for c in f.calls if c[0] == "PATCH" and "docker_compose_raw" in c[3]))
+        compose = base64.b64decode(body["docker_compose_raw"]).decode()
+        self.assertIn("${PORTAL_STREAM_MAX_SESSIONS:-1}", compose)
+        self.assertNotIn("${PORTAL_STREAM_MAX_SESSIONS:-3}", compose)
 
     def test_hidden_values_still_need_every_variable_to_exist(self):
         for envs in (("APP_URL", "IMAGE_TAG", "PORTAL_STREAM_MAX_SESSIONS"),
