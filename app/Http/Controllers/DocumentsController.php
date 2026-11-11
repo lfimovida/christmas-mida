@@ -167,6 +167,14 @@ class DocumentsController extends Controller
      * CCDocumentController também serve. O CC de um candidato da Academia
      * (candidate_id) não é: esse segue as regras próprias desta porta.
      */
+    /** LF-100733: recibos de comissões e de vencimentos (vivem nos seus pagamentos). */
+    private const PAY_RECEIPT_TYPES = ['commission_receipt', 'salary_receipt'];
+
+    private function isPayReceiptDocument(Document $document): bool
+    {
+        return in_array($document->document_type, self::PAY_RECEIPT_TYPES, true);
+    }
+
     private function isClientIdentityDocument(Document $document): bool
     {
         return IdentityDocumentAccess::isIdentityDocument($document)
@@ -462,6 +470,10 @@ class DocumentsController extends Controller
         $query->where(fn ($q) => $q->whereNull('real_estate_process_id')
             ->orWhereNull('document_type')
             ->orWhereNotIn('document_type', array_values(\App\Models\RealEstateProcess::CLIENT_DOCUMENT_TYPES)));
+
+        // LF-100733: nem os recibos de comissões e de vencimentos.
+        $query->where(fn ($q) => $q->whereNull('document_type')
+            ->orWhereNotIn('document_type', self::PAY_RECEIPT_TYPES));
 
         // Filter by user if requested
         if ($request->has('user_id') && $request->user_id) {
@@ -790,6 +802,15 @@ class DocumentsController extends Controller
         // ficheiro escrevia bytes em claro numa linha encrypted=1. Remove-se no
         // processo, que deixa a nota.
         if ($this->isRealEstateClientDocument($document)) {
+            abort(404);
+        }
+
+        // LF-100733: o recibo de uma comissão ou de um vencimento também não é
+        // peça da biblioteca. Apagá-lo aqui deixava commission_receipts a
+        // apontar para nada, sem repor o estado, e passava por cima da regra
+        // do próprio recibo (o dono, DF ou CEO; nunca numa comissão paga,
+        // LF-100679 / LF-100421). Gere-se na página das comissões/vencimentos.
+        if ($this->isPayReceiptDocument($document)) {
             abort(404);
         }
 
