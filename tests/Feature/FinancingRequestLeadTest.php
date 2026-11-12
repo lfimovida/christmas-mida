@@ -146,7 +146,8 @@ class FinancingRequestLeadTest extends TestCase
         $this->submit();
         $lead = Lead::sole();
 
-        foreach (['SuperAdmin', 'CEO', 'CreditManager', 'Coordinator', 'Consultant', 'TeamDirector', 'CreditTeamManager', 'Trainee'] as $role) {
+        foreach (['SuperAdmin', 'CEO', 'CreditManager', 'Coordinator', 'Consultant', 'TeamDirector', 'CreditTeamManager'] as $role) {
+            // LF-100640: o Formando já não vê leads reais (TraineeRealDataIsolationTest).
             $user = $this->makeUser($role);
             $this->assertContains($lead->id, $this->boardLeadIds($user), "{$role} should see it");
             $this->actingAs($user)->get(route('leads.show', $lead->id))->assertOk();
