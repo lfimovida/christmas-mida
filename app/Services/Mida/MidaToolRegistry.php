@@ -197,6 +197,7 @@ class MidaToolRegistry
         'create_credit_process' => 'A criar o processo de crédito…',
         'start_insurance_proposal' => 'A preparar a proposta de seguro…',
         'list_insurance_types' => 'A ver os tipos de seguro…',
+        'lender_bank_numbers' => 'A ver o número da L&F nos bancos…',
         'calculate_deed_taxes' => 'A calcular os impostos da escritura…',
         'update_process_funding_details' => 'A atualizar os dados de financiamento…',
         'update_process_pending_side' => 'A atualizar a pendência do processo…',
@@ -526,6 +527,8 @@ class MidaToolRegistry
             // LF-1163: the public credit simulator's own IMT + Selo formula (open to
             // everyone); it reads no process, client or business data.
             $name === 'calculate_deed_taxes' => true,
+            // LF-1755 — the same roles that open «Bancos Mutuantes», where the number lives.
+            $name === 'lender_bank_numbers' => $this->roleRouteAllowed($user, 'bancos-mutuantes.index'),
             default => false,
         };
 
@@ -1054,6 +1057,7 @@ class MidaToolRegistry
                 'create_credit_process' => $this->createCreditProcess($args, $user),
                 'start_insurance_proposal' => $this->startInsuranceProposal($args, $user),
                 'list_insurance_types' => $this->listInsuranceTypes(),
+                'lender_bank_numbers' => $this->lenderBankNumbers($args),
                 'calculate_deed_taxes' => $this->calculateDeedTaxes($args),
                 'update_process_funding_details' => $this->updateProcessFundingDetails($args, $user),
                 'update_process_pending_side' => $this->updateProcessPendingSide($args, $user),
@@ -3119,6 +3123,26 @@ class MidaToolRegistry
         ]);
     }
 
+    /**
+     * LF-1755 — L&F's own (intermediary) number at each lending bank, as filled
+     * in «Bancos Mutuantes». Read-only; `bank` narrows by name (case and
+     * accents ignored, partial match). A bank with no number returns null.
+     */
+    private function lenderBankNumbers(array $args): array
+    {
+        $needle = \Illuminate\Support\Str::lower(\Illuminate\Support\Str::ascii(trim((string) ($args['bank'] ?? ''))));
+
+        $banks = \App\Models\BankContact::orderBy('bank_name')->get(['bank_name', 'lf_internal_number'])
+            ->filter(fn ($b) => $needle === ''
+                || str_contains(\Illuminate\Support\Str::lower(\Illuminate\Support\Str::ascii((string) $b->bank_name)), $needle))
+            ->map(fn ($b) => [
+                'bank' => (string) $b->bank_name,
+                'lf_internal_number' => trim((string) $b->lf_internal_number) !== '' ? trim((string) $b->lf_internal_number) : null,
+            ])->values()->all();
+
+        return $this->ok(['banks' => $banks]);
+    }
+
     private function listInsuranceTypes(): array
     {
         return $this->ok([
@@ -4939,6 +4963,20 @@ class MidaToolRegistry
                     'name' => 'list_insurance_types',
                     'description' => 'Lista os tipos de seguro que a plataforma emite, com o nome exacto a usar em start_insurance_proposal.',
                     'parameters' => ['type' => 'object', 'properties' => (object) []],
+                ],
+            ],
+            // LF-1755 — o número da L&F em cada banco (Bancos Mutuantes).
+            'lender_bank_numbers' => [
+                'roles' => '*',
+                'def' => [
+                    'name' => 'lender_bank_numbers',
+                    'description' => 'Devolve o número interno da L&F (intermediário de crédito) em cada banco mutuante, tal como está em «Bancos Mutuantes». Usar quando perguntarem «qual é o nosso número no banco X». `lf_internal_number` null = ainda não preenchido: diga isso, nunca invente um número.',
+                    'parameters' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'bank' => ['type' => 'string', 'description' => 'Nome (ou parte do nome) do banco; vazio = todos.'],
+                        ],
+                    ],
                 ],
             ],
             // LF-1163 — a mesma conta do simulador de crédito público (que é

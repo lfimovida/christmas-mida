@@ -145,8 +145,11 @@ class BankEmailCorrelation
      *
      * A GC who genuinely wants to point at another process can name it in
      * words; the bracketed form is reserved for the machine.
+     *
+     * $bankInternalNumber (LF-1755) is L&F's own number at the bank this email
+     * goes to (App\Support\BankInternalNumber); null or empty = no change.
      */
-    public static function subject(Proposal $proposal, string $tail, ?string $override = null): string
+    public static function subject(Proposal $proposal, string $tail, ?string $override = null, ?string $bankInternalNumber = null): string
     {
         $override = trim((string) $override);
         if ($override !== '') {
@@ -161,9 +164,19 @@ class BankEmailCorrelation
         // The token and the holders are joined by a space, the descriptive tail
         // by an em dash, so the machine-readable head reads as one unit.
         $head = self::token($proposal);
+
+        // LF-1755: L&F's own number at THIS bank, right after the token. At the
+        // front because Str::limit below cuts from the end; it does not match
+        // TOKEN_PATTERN ("Nº L&F", never "[LF-"), so reply matching is unchanged.
+        $bankInternalNumber = trim((string) $bankInternalNumber);
+        $joiner = ' ';
+        if ($bankInternalNumber !== '') {
+            $head .= ' Nº L&F '.$bankInternalNumber;
+            $joiner = ' — ';
+        }
         $rest = implode(' — ', $parts);
 
-        return Str::limit(trim($rest === '' ? $head : "{$head} {$rest}"), 240, '');
+        return Str::limit(trim($rest === '' ? $head : $head.$joiner.$rest), 240, '');
     }
 
     /**

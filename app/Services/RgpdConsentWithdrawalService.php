@@ -2152,6 +2152,8 @@ class RgpdConsentWithdrawalService
                 'proposal_id' => $proposal->id,
                 'proposal_number' => $proposal->number,
                 'bank_name' => $bank['bank_name'] ?? null,
+                // LF-1755: L&F's own number at this bank, quoted in the notice.
+                'bank_internal_number' => \App\Support\BankInternalNumber::for(null, $bank['bank_name'] ?? null, $proposal->id),
                 'withdrawn_at' => now()->format('d-m-Y'),
             ];
             try {
