@@ -330,7 +330,7 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
     }
 
     return (
-        <div className="fixed inset-0 overflow-auto bg-surface-band p-4 font-sans text-fg-on-band sm:p-7">
+        <div className="min-h-screen bg-surface-band p-4 font-sans text-fg-on-band sm:p-7">
             <Head title="Mida · Jantar de Natal" />
             <div className="flex items-center justify-between gap-3 text-sm text-fg-on-band-secondary">
                 <span>Jantar de Natal L&amp;F · Pinhão · 27/11</span>

@@ -1,5 +1,6 @@
 import { Head, useForm, usePage } from "@inertiajs/react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
+import Checkbox from "@/Components/Checkbox";
 import InputError from "@/Components/InputError";
 import { Button } from "@/Components/ui/button";
 import { Card } from "@/Components/ui/v2";
@@ -65,7 +66,7 @@ export default function Historia({ auth, text = "", hasPhoto = false, photoUrl =
                         <InputError message={form.errors.photo} className="mt-1" />
                         {hasPhoto && (
                             <label className="mt-2 flex items-center gap-2 text-sm text-fg-secondary">
-                                <input type="checkbox" checked={form.data.remove_photo} onChange={(e) => form.setData("remove_photo", e.target.checked)} className="rounded border-line" />
+                                <Checkbox checked={form.data.remove_photo} onChange={(e) => form.setData("remove_photo", e.target.checked)} />
                                 Retirar a fotografia
                             </label>
                         )}
