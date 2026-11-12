@@ -172,3 +172,16 @@ test('decideResponseToasts keeps unrelated client errors next to the server mess
     );
     assert.deepEqual(texts(out), ['success: Guardado.', 'error: Falhou o envio do SMS.']);
 });
+
+test('pages that draw the flash in a box get the box only, never a toast too', () => {
+    for (const [component, keys] of Object.entries({
+        Recrutamento: ['success'], Financiamento: ['success'], 'Academy/Trainee/Contract': ['success'],
+        'Academy/Trainee/Quizzes': ['success', 'error'], 'Admin/DynamicSettings': ['success', 'warning'],
+        'Admin/Mida/Sources/Show': ['success', 'error'], 'Admin/Mida/Sources/Index': ['success'],
+    })) {
+        const h = harness();
+        h.sf.navigate(page(component, {}));
+        h.visit(page(component, Object.fromEntries(keys.map((k) => [k, `${k} da caixa`]))));
+        assert.deepEqual(h.shown, [], component);
+    }
+});

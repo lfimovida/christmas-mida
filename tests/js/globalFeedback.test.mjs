@@ -135,3 +135,19 @@ test('D2: app.jsx embrulha o <App> na ErrorBoundary com este fallback', () => {
     const src = readFileSync(join(root, 'resources/js/app.jsx'), 'utf8');
     assert.match(src, /<Sentry\.ErrorBoundary fallback=\{<AppErrorBoundaryFallback \/>\}>\s*<App \{\.\.\.props\} \/>\s*<\/Sentry\.ErrorBoundary>/);
 });
+
+// LF-1622 — handleToast takes ONE object. `handleToast('success', msg)` left
+// `type` and `message` undefined: the post-training follow-up toasts came out
+// empty. No call in resources/js may pass positional arguments.
+test('LF-1622: handleToast is never called with positional arguments', async () => {
+    const { readdirSync, statSync } = await import('node:fs');
+    const walk = (dir) => readdirSync(dir).flatMap((name) => {
+        const p = join(dir, name);
+        return statSync(p).isDirectory() ? walk(p) : /\.(jsx?|tsx?)$/.test(name) ? [p] : [];
+    });
+    const offenders = walk(join(root, 'resources/js'))
+        .flatMap((file) => readFileSync(file, 'utf8').split('\n')
+            .map((line, i) => (/\bhandleToast\(\s*['"`]/.test(line) ? `${file.slice(root.length + 1)}:${i + 1}` : null))
+            .filter(Boolean));
+    assert.deepEqual(offenders, []);
+});
