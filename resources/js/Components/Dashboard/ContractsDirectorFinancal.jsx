@@ -7,6 +7,8 @@ import CampanhaSelect from "./CampanhaSelect";
 import InfoTip from "@/Components/InfoTip";
 import "@/lib/chartPt";
 import { formatPercentPt } from "@/lib/formatPt";
+import { Link } from "@inertiajs/react";
+import { useRouteAccess } from "@/Utils/routeAccess";
 
 /**
  * LF-1376 — o separador «Contratos» da Financeira. Dois dos três blocos não
@@ -39,6 +41,7 @@ const BlockTitle = ({ title, hint, className = "font-black text-lg sm:text-xl te
 
 export default function ContractsDirectorFinancal({ resultados }) {
 
+    const canOpenLibrary = useRouteAccess("consultantContracts");
     const labelColors = { titleColor: "#FF6600", barColor: "#FF6600" }
 
     const labels = resultados?.dash?.labels || ["JAN", "FEV", "MAR", "ABR", "MAI", "JUN", "JUL", "AGO", "SET", "OUT", "NOV", "DEZ"]
@@ -113,6 +116,19 @@ export default function ContractsDirectorFinancal({ resultados }) {
 
     return (
         <>
+            {/* LF-1653 — o caminho para a Consulta de Contratos a partir deste
+                separador (os blocos abaixo não abrem nada). Mesma guarda que a
+                rota: routeAccess.consultantContracts. */}
+            {canOpenLibrary && (
+                <div className="flex justify-end pb-4">
+                    <Link
+                        href={route("consultant-contracts.index")}
+                        className="inline-flex items-center rounded-full bg-accent px-4 py-2 text-sm font-semibold text-white hover:opacity-90"
+                    >
+                        Consulta de Contratos
+                    </Link>
+                </div>
+            )}
             <section className="flex flex-col xl:flex-row gap-4 sm:gap-6">
                 <div className={'w-full xl:w-80 justify-between flex flex-col text-center xl:pr-4'}>
                     <div className={'bg-white p-4 sm:p-6 '} data-dashboard-card="Contratos Assinados Neste Mês">

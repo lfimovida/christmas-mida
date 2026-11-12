@@ -207,6 +207,39 @@ class BulkRoleSupervisorChangeTest extends TestCase
         $this->assertSame(0, RoleHistory::count());
     }
 
+    // LF-100652 (revisão 3) — o dry run já recusa o formando com contrato em
+    // curso (a confirmação não diz «2 de 2»), e a gravação não escreve nada:
+    // o role_history é MyISAM em dev/prod e não desfaz.
+    public function test_a_trainee_with_a_pending_contract_is_refused_in_the_dry_run(): void
+    {
+        Role::findOrCreate('Trainee', 'web');
+        $ceo = $this->user('CEO');
+        $a = $this->user('Trainee', $ceo);
+        \App\Models\AcademyTrainee::ensureRecordFor($a);
+        $b = $this->user('Trainee', $ceo);
+        $bTrainee = \App\Models\AcademyTrainee::ensureRecordFor($b);
+        \App\Models\AcademyConsultantContract::create([
+            'trainee_id' => $bTrainee->id, 'status' => 'generated',
+            'contract_path' => 'academy/contracts/x/minuta.pdf', 'generated_at' => now(),
+        ]);
+
+        foreach ([true, false] as $dryRun) {
+            $rows = collect($this->bulk($ceo, [
+                'user_ids' => [$a->id, $b->id],
+                'role' => $this->roleId('Consultant'),
+                'dry_run' => $dryRun,
+            ])->assertStatus(422)->json('rows'))->keyBy('id');
+
+            $this->assertTrue($rows[$a->id]['ok']);
+            $this->assertFalse($rows[$b->id]['ok']);
+            $this->assertStringContainsString('contrato de consultor em curso', $rows[$b->id]['error']);
+        }
+
+        $this->assertSame(['Trainee'], $a->fresh()->getRoleNames()->all());
+        $this->assertSame(['Trainee'], $b->fresh()->getRoleNames()->all());
+        $this->assertSame(0, RoleHistory::count());
+    }
+
     public function test_dry_run_reports_without_writing(): void
     {
         $ceo = $this->user('CEO');

@@ -706,17 +706,19 @@ export default function DocumentsRequest({
                     </div>
                 )}
 
+                {/* LF-1560 (fatia 2) — obter das Finanças / SS: o cliente entra no
+                    portal real e o robô traz os documentos já submetidos.
+                    LF-100687: always above the document lists, also in the
+                    property phase (it used to sit below the «Imóvel» section). */}
+                {portalRobot && !awaitingRgpd && (
+                    <PortalAutoFetch token={token} portalRobot={portalRobot} />
+                )}
+
                 {/* LF-1460 — secção «Imóvel»: os documentos que o banco precisa
                     para a avaliação. Outro pedido, com as suas guardas: continua
                     aberta depois de a documentação da análise estar validada. */}
                 {propertyRequest && !awaitingRgpd && (
                     <PropertyDocumentsSection token={token} propertyRequest={propertyRequest} />
-                )}
-
-                {/* LF-1560 (fatia 2) — obter das Finanças / SS: o cliente entra no
-                    portal real e o robô traz os documentos já submetidos. */}
-                {portalRobot && !awaitingRgpd && (
-                    <PortalAutoFetch token={token} portalRobot={portalRobot} />
                 )}
 
                 {/* Edit mode: shown when nothing is submitted (incl. after a rejection) */}

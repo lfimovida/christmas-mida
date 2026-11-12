@@ -33,6 +33,25 @@ Schedule::command('mida:prune-private-history')
     ->runInBackground()
     ->onFailure(fn () => Log::error('MIDA retention cleanup failed; retry required.'));
 
+// LF-1628: portal robot sessions the stream service never reported back on
+// (past the 20-minute ceiling, or no `closed` 5 minutes after the end) get
+// their history row and the client email.
+Schedule::command('portal-robot:sweep')
+    ->everyMinute()
+    ->onOneServer()
+    ->withoutOverlapping(5);
+
+// LF-100706: portal robot alerts (lf-alerts) every 5 min and the daily digest;
+// silent while PORTAL_ROBOT_ENABLED is off or DISCORD_ALERTS_WEBHOOK is empty.
+Schedule::command('portal-robot:monitor')
+    ->everyFiveMinutes()
+    ->onOneServer()
+    ->withoutOverlapping(10);
+Schedule::command('portal-robot:monitor --digest')
+    ->dailyAt('08:00')
+    ->timezone('Europe/Lisbon')
+    ->onOneServer();
+
 // #691 F5: crash leftovers of the OCR/FINE temp dirs (client document pages),
 // swept even when no later OCR run would do it. Per server: the dirs are local.
 Schedule::command('fine:sweep-ocr-temp')
@@ -107,6 +126,15 @@ Schedule::command('reminders:send-birthdays')
     ->timezone('Europe/Lisbon')
     ->onOneServer()
     ->withoutOverlapping(55);
+
+// LF-1654 — curso PDEADS: aviso à Diretora Financeira de quem entrou na janela
+// de renovação e de quem expirou. Idempotente (uma vez por pessoa e por data de
+// curso, ver o comando); sem novidades não sai nada.
+Schedule::command('pdeads:renewal-alerts')
+    ->dailyAt('08:00')
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping();
 
 // Email dos processos (LF-100372): lê as caixas ligadas pelas gestoras. Cada
 // caixa tem a sua vez (next_poll_at, PROCESS_EMAIL_POLL_MINUTES) e a sua espera
@@ -471,3 +499,22 @@ Schedule::command('queue:work mida_tickets --queue=mida-tickets --stop-when-empt
     ->withoutOverlapping(10)
     ->runInBackground()
     ->onFailure(fn () => Log::error('MIDA ticket queue worker failed; queued tickets wait for the next run.'));
+
+// LF-1656 — a leitura por IA dos documentos da «Contabilidade» corre na fila
+// `accounting` (ReadAccountingDocument). O dispatch-reads põe-nos na fila com
+// ritmo (quota do Azure partilhada) e arruma os parados; o worker, como o dos
+// tickets, drena a cada minuto e sai — um documento pode levar até 280 s (OCR
+// + modelo), daí o background e o bloqueio de 10 min. Só com ACCOUNTING_PACK_ENABLED.
+// LF-1657: o dispatch-reads corre sempre — com a flag desligada só descarta os
+// anexos do email ainda escondidos (bytes que nenhuma leitura vai classificar).
+Schedule::command('accounting:dispatch-reads')
+    ->everyMinute()
+    ->onOneServer()
+    ->withoutOverlapping(5);
+Schedule::command('queue:work accounting --queue=accounting --stop-when-empty --max-time=50 --sleep=1 --tries=1 --timeout=290')
+    ->everyMinute()
+    ->when(fn () => \App\Support\Features::accounting())
+    ->onOneServer()
+    ->withoutOverlapping(10)
+    ->runInBackground()
+    ->onFailure(fn () => Log::error('Accounting queue worker failed; documents stay «por ler» until the next run.'));

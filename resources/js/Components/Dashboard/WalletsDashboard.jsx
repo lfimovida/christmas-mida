@@ -1,5 +1,8 @@
-import React, { useState, useEffect } from "react";
-import { Link, usePage } from "@inertiajs/react";
+import React, { useState, useEffect, useRef } from "react";
+import { Link, router, usePage } from "@inertiajs/react";
+import Pagination from "@/Components/Pagination";
+import { paginate, readPageParam, withPageParam } from "@/lib/clientPagination";
+import { syncUrlAfterInertiaNavigation } from "@/lib/inertiaUrl";
 import { Bar } from "react-chartjs-2";
 import RankingTeam from "./RankingTeam";
 import { IoCaretUpOutline } from "react-icons/io5";
@@ -53,11 +56,17 @@ const Titled = ({ title, hint, className, card = false, as: Tag = "p" }) => (
 // voltar a mostrar os valores totais de carteira.
 const HIDE_WALLET_TOTALS = true;
 
+// LF-100709 — «Carteiras por Utilizador» desenhava um cartão por pessoa (cada
+// um ~230 px empilhado num telemóvel). 12 por página = 4 linhas de 3 no
+// computador. Os totais globais vêm do servidor e não dependem da página.
+const WALLETS_PAGE_SIZE = 12;
+
 export default function WalletsDashboard({ resultados }) {
     // LF-100408 — a lista de apólices (/proposta/revisao) não abre para todos
     // os papéis que veem as carteiras (o Coordenador Nacional leva 404): sem
     // acesso à rota, a contagem fica sem link.
-    const canReviewProposals = usePage().props?.routeAccess?.reviewProposals === true;
+    const { props, url } = usePage();
+    const canReviewProposals = props?.routeAccess?.reviewProposals === true;
     const selectedUserIdFromUrl = resultados?.selected_user_id;
     const walletByUser = resultados?.by_user?.wallet_values || [];
     const cancelledWalletByUser = resultados?.by_user?.cancelled_wallet || {};
@@ -102,6 +111,27 @@ export default function WalletsDashboard({ resultados }) {
             current_month_expected: expectedPayment?.current_month_expected ?? 0
         };
     }).sort((a, b) => b.wallet_value - a.wallet_value);
+
+    // Página da lista por utilizador, em ?pagina= (recarregar e «voltar» mantêm-na).
+    const [page, setPage] = useState(() =>
+        typeof window === "undefined" ? 1 : readPageParam(window.location.search)
+    );
+    const listTopRef = useRef(null);
+    const pageData = paginate(userList, page, WALLETS_PAGE_SIZE);
+
+    useEffect(() => {
+        if (viewMode !== 'global') return;
+        return syncUrlAfterInertiaNavigation(url, router, (href) => withPageParam(href, pageData.page));
+    }, [url, pageData.page, viewMode]);
+
+    const handlePageChange = (next) => {
+        setPage(next);
+        const top = listTopRef.current;
+        if (top?.scrollIntoView) {
+            const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+            top.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
+        }
+    };
 
     const handleUserClick = (user) => {
         setSelectedUser(user);
@@ -396,7 +426,7 @@ export default function WalletsDashboard({ resultados }) {
                 </div>
             </div>
 
-            <div className="bg-white rounded-2xl p-4 sm:p-6 md:p-8 lg:p-10">
+            <div ref={listTopRef} className="bg-white rounded-2xl p-4 sm:p-6 md:p-8 lg:p-10 scroll-mt-4">
                 <Titled
                     as="h2"
                     title="Carteiras por Utilizador"
@@ -404,7 +434,7 @@ export default function WalletsDashboard({ resultados }) {
                     className="text-xl sm:text-2xl font-black text-primary mb-6"
                 />
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
-                    {userList.map((user) => (
+                    {pageData.items.map((user) => (
                         <div
                             key={user.id}
                             onClick={() => handleUserClick(user)}
@@ -443,6 +473,13 @@ export default function WalletsDashboard({ resultados }) {
                         </div>
                     ))}
                 </div>
+                <Pagination
+                    className="mt-6"
+                    page={pageData.page}
+                    pageCount={pageData.pageCount}
+                    range={pageData}
+                    onPageChange={handlePageChange}
+                />
             </div>
         </section>
     );

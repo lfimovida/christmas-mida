@@ -42,9 +42,7 @@ export default function MockConsultantResponsibilities() {
                 <div onClick={() => handleCardClick('simulations.index')}>
                     <SimulationsCard invertColors />
                 </div>
-                <div onClick={() => handleCardClick('proposal.business-sector')}>
-                    <EmitProposalsCard invertColors />
-                </div>
+                <EmitProposalsCard invertColors />
                 {/* LF-1403 — um só «Rever» (seguros + crédito); a quem só entra em
                     /processos continua a mostrar «Processos de Crédito». */}
                 <ReviewProposalsCard invertColors withCredit />

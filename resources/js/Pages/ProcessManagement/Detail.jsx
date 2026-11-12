@@ -117,6 +117,7 @@ import { buildInsurancePdfBlob, insurancePdfFilename } from "@/Components/Proces
 import { creditRoute } from "@/lib/creditListScope";
 import { BANK_STAGE_LOCKED_TITLE, canSelectStage, isBankStageLocked } from "@/lib/processStageRights";
 import { isLeavingFinalStage, leaveFinalStageMessage } from '@/Utils/finalStages';
+import { rgpdRejectionHeadline } from "@/lib/rgpdConsentLabels";
 
 // RGPD per-holder status pill shown next to each holder card.
 // Data-driven: the consent prop is null when no record exists yet (legacy case
@@ -1955,12 +1956,17 @@ function HolderCard({ holderNumber, title = null, isCompany = false, holderName,
                 email: emailValue,
                 phone: phoneValue,
                 whatsapp_opt_in: whatsappOptInValue,
+                // LF-1646: what the card showed when it was opened. The server
+                // only touches the consent when the box differs from this, so a
+                // name save never re-enables a consent the client withdrew
+                // on the public page while the card was open.
+                whatsapp_opt_in_seen: !!whatsappOptIn,
                 birth_date: birthDateValue || null
             }, {
                 preserveScroll: true,
                 onSuccess: () => {
                     setIsEditing(false);
-                    handleToast({ message: `${nouns.One} guardado`, type: 'success' });
+                    handleToast({ message: `${nouns.One} guardado`, type: 'success', overridesFlash: true });
                 },
                 onError: (errors) => {
                     handleToast({
@@ -8953,7 +8959,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
             onSuccess: (page) => {
                 const warning = page?.props?.flash?.warning;
                 if (warning) {
-                    handleToast({ message: 'Processo guardado, mas o email ao cliente não saiu', description: warning, type: 'warning' });
+                    handleToast({ message: 'Processo guardado, mas o email ao cliente não saiu', description: warning, type: 'warning', overridesFlash: true });
                 } else {
                     handleToast({ message: 'Processo guardado com sucesso!', type: 'success' });
                 }
@@ -9297,7 +9303,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                         </div>
                                         <div className="flex-1">
                                             <h3 className="text-base font-bold mb-1 text-danger">
-                                                Proposta recusada — RGPD não aceite
+                                                {rgpdRejectionHeadline(rgpdRejectionKind)}
                                             </h3>
                                             <p className="text-danger text-sm sm:text-base">
                                                 {rgpdRejectionReason}

@@ -3,7 +3,15 @@ import { RoleDef, ROLES, roleDef, RoleKey } from '../helpers/env';
 import { expectPageLoads, expectRefused, homepageTargets } from '../helpers/smoke.helper';
 import { dismissHomepagePopups } from '../helpers/homepage.helper';
 import { gotoReady } from '../helpers/wait.helper';
-import { ACCESS, HOMEPAGE_EXTRA, IGNORED_HOME_LINKS, REFUSAL_SHAPE, SETTINGS_OPEN, SETTINGS_PAGES } from './access';
+import {
+  ACCESS,
+  HOMEPAGE_EXTRA,
+  homeLinksOutsideMatrix,
+  KNOWN_WRONG_HOME_LINKS,
+  REFUSAL_SHAPE,
+  SETTINGS_OPEN,
+  SETTINGS_PAGES,
+} from './access';
 
 /**
  * Gera o smoke de um grupo de papéis (um ficheiro `<grupo>.smoke.spec.ts`
@@ -13,17 +21,38 @@ import { ACCESS, HOMEPAGE_EXTRA, IGNORED_HOME_LINKS, REFUSAL_SHAPE, SETTINGS_OPE
  *   3. coerência: todos os links da página inicial estão na matriz — um
  *      cartão novo obriga a actualizar access.ts e COVERAGE.md.
  */
+// LF-100700 — o que entra no smoke pré-deploy (`npm run e2e:predeploy`): a
+// página inicial e a coerência dos cartões destes papéis, e duas páginas do
+// Consultor (simulador interno e extracto de comissões).
+const PREDEPLOY_HOME_ROLES: RoleKey[] = [
+  'ceo',
+  'consultant',
+  'creditManager',
+  'financialDirector',
+  'adminCoordinator',
+  'teamDirector',
+  'trainee',
+  'academyDirector',
+  'realEstateAgent',
+];
+const PREDEPLOY_PAGES: Partial<Record<RoleKey, string[]>> = { consultant: ['/simular', '/comissoes'] };
+const predeploy = (yes: boolean) => (yes ? { tag: '@predeploy' } : {});
+
 export function roleSmoke(group: NonNullable<RoleDef['group']>): void {
   const roles: RoleKey[] = ROLES.filter((r) => r.group === group).map((r) => r.key);
 
   for (const role of roles) {
     const base = ACCESS[role];
     const access = { ...base, allowed: [...new Set([...base.allowed, ...(HOMEPAGE_EXTRA[role] ?? [])])] };
+    const knownWrong = KNOWN_WRONG_HOME_LINKS[role] ?? [];
     test.describe(`${roleDef(role).label}${access.measured ? '' : ' (matriz não medida)'}`, () => {
       test.use({ role });
 
       for (const path of access.allowed) {
-        test(`abre ${path}`, async ({ page, pageErrors }) => {
+        const tagged =
+          (path === '/pagina-inicial' && PREDEPLOY_HOME_ROLES.includes(role)) ||
+          (PREDEPLOY_PAGES[role] ?? []).includes(path);
+        test(`abre ${path}`, predeploy(tagged), async ({ page, pageErrors }) => {
           await expectPageLoads(page, pageErrors, path);
         });
       }
@@ -53,7 +82,8 @@ export function roleSmoke(group: NonNullable<RoleDef['group']>): void {
         }
       }
 
-      test('todos os cartões e links da página inicial estão na matriz', async ({ page }) => {
+      const homeTag = predeploy(PREDEPLOY_HOME_ROLES.includes(role));
+      test('todos os cartões e links da página inicial estão na matriz', homeTag, async ({ page }) => {
         await gotoReady(page, '/pagina-inicial');
         await dismissHomepagePopups(page);
         // Secções abertas uma a uma; cartões-link e cartões-div (visita
@@ -64,14 +94,27 @@ export function roleSmoke(group: NonNullable<RoleDef['group']>): void {
         expect(
           links.filter((l) => !['/pagina-inicial', '/manual', '/notificacoes'].includes(l)).length,
         ).toBeGreaterThan(0);
-        const outside = links.filter(
-          (l) =>
-            !access.allowed.includes(l) &&
-            !(l in (access.redirects ?? {})) &&
-            !IGNORED_HOME_LINKS.some((i) => i.pattern.test(l)),
+        // Links-acção (HOME_ACTION_LINKS) só passam se o destino estiver na matriz.
+        const outside = homeLinksOutsideMatrix(
+          links,
+          access,
+          knownWrong.map((k) => k.path),
         );
         expect(outside, 'link da página inicial fora da matriz (acrescenta a access.ts)').toEqual([]);
       });
+
+      // Defeito conhecido (e2e/KNOWN-BUGS.md): a página inicial oferece hoje
+      // este link e não devia. Teste normal que afirma o defeito (não test.fail:
+      // esse aceitaria QUALQUER erro como a falha esperada — revisão do #969).
+      // Fica vermelho quando o defeito for corrigido: apaga a entrada.
+      for (const { path, id } of knownWrong) {
+        test(`${id} — defeito conhecido: a página inicial ainda oferece ${path}`, async ({ page }) => {
+          await gotoReady(page, '/pagina-inicial');
+          await dismissHomepagePopups(page);
+          const links = await homepageTargets(page);
+          expect(links, `${id} corrigido? apaga a entrada de KNOWN_WRONG_HOME_LINKS e de e2e/KNOWN-BUGS.md`).toContain(path);
+        });
+      }
     });
   }
 }

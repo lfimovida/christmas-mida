@@ -5,6 +5,7 @@ namespace App\Services\ProcessEmail;
 use App\Models\ProcessEmail;
 use App\Models\UserMailbox;
 use App\Notifications\MailboxConnectionFailedNotification;
+use App\Services\Accounting\AccountingEmailCapture;
 use App\Services\EmailNotificationService;
 use App\Support\ProcessEmailAccess;
 use Illuminate\Contracts\Encryption\DecryptException;
@@ -64,6 +65,17 @@ use Illuminate\Support\Facades\Log;
  *  - Rede, TLS, servidor em baixo: nova tentativa com espera crescente até
  *    uma hora, sem aviso (não é nada que ela possa corrigir).
  *
+ * LF-1657 — exceção estreita para a caixa da Diretora Financeira (flag do
+ * pacote, AccountingEmailCapture::enabledFor): de um email RECEBIDO sem
+ * processo que traz anexos (multipart/mixed), descarrega-se a mensagem para
+ * captar os anexos de faturação (AccountingEmailCapture); o email em si
+ * continua só como linha de índice (nem o texto é guardado). Tem o seu
+ * próprio limite por leitura (MAX_CAPTURES_PER_RUN, à parte do dos corpos de
+ * processo), usa a mesma marca de tentativas dos corpos e a mesma ligação
+ * (nenhum login novo). Uma falha a captar não grava a linha de índice: a
+ * próxima leitura tenta outra vez, até MAX_BODY_ATTEMPTS — depois o email
+ * entra só no índice. Com a flag desligada nada disto corre.
+ *
  * O scheduler corre como root noutro contentor: os ficheiros que a leitura
  * escreve passam para o dono do disco (AttachmentStore::giveToDiskOwner).
  */
@@ -92,6 +104,9 @@ class MailboxPoller
 
     public const CATCH_UP_MINUTES = 1;
 
+    /** LF-1657: emails descarregados por leitura para captar faturas (à parte de MAX_BODIES_PER_RUN). */
+    public const MAX_CAPTURES_PER_RUN = 25;
+
     /** Emails recebidos nesta leitura que dão aviso (ver MailboxNewEmailAlert). */
     private array $fresh = [];
 
@@ -112,6 +127,7 @@ class MailboxPoller
         private readonly ProcessEmailMatcher $matcher,
         private readonly ProcessEmailRecorder $recorder,
         private readonly MailboxNewEmailAlert $alert,
+        private readonly AccountingEmailCapture $accountingCapture,
     ) {
     }
 
@@ -261,6 +277,9 @@ class MailboxPoller
         $state = is_array($mailbox->folders) ? $mailbox->folders : [];
         $bodies = 0;
         $stored = 0;
+        // LF-1657: lido uma vez por leitura (a flag e o cargo dela).
+        $captureInvoices = AccountingEmailCapture::enabledFor($owner);
+        $captures = 0;
 
         // Os enviados primeiro: um email que ela mandou com cópia para si
         // própria fica guardado como DELA antes de a cópia da caixa de entrada
@@ -354,10 +373,40 @@ class MailboxPoller
                 // que já temos. O corpo nunca sai do servidor (regra do André,
                 // 07/10): lê-se quando ela o abre.
                 if ($match === null) {
+                    // LF-1657: ANTES da linha de índice — com ela gravada, uma
+                    // releitura salta o email e o anexo nunca era captado.
+                    if ($captureInvoices && $direction === ProcessEmail::DIRECTION_IN
+                        && self::looksLikeItHasAttachments($headerMap['content-type'] ?? '')
+                        && (int) $entry['size'] <= (int) config('process_email.max_message_bytes')) {
+                        if ($captures >= self::MAX_CAPTURES_PER_RUN) {
+                            $completed = false;
+                            break;
+                        }
+                        $captures++;
+                        $attempts = ($pending && (int) $pending['uid'] === $uid) ? (int) $pending['attempts'] : 0;
+                        // Um email que já falhou MAX_BODY_ATTEMPTS vezes fica só no índice.
+                        if ($attempts < self::MAX_BODY_ATTEMPTS) {
+                            $save(['uid' => $uid, 'attempts' => $attempts + 1]);
+                            $markerActive = true;
+                            if (! $this->captureInvoices($mailbox, $owner, $session, $folder, (int) $info['uidvalidity'], $uid, $hash, $attempts + 1)) {
+                                // Como no corpo de um email de processo: a pasta
+                                // pára aqui, a marca fica contada, e a próxima
+                                // leitura tenta outra vez (sem linha de índice,
+                                // que faria a releitura saltar o email).
+                                $completed = false;
+                                break;
+                            }
+                        }
+                        $pending = null;
+                        $markerActive = false;
+                    }
                     if ($this->storeIndex($mailbox, $owner, $folder, (int) $info['uidvalidity'], $uid, $entry, $headerMap, $direction)) {
                         $stored++;
                     }
                     $lastUid = max($lastUid, $uid);
+                    if ($captureInvoices && ($state[$folder]['pending'] ?? null) !== null) {
+                        $save();
+                    }
                     continue;
                 }
                 if ($bodies >= self::MAX_BODIES_PER_RUN) {
@@ -455,6 +504,36 @@ class MailboxPoller
         }
 
         return $email !== null;
+    }
+
+    /**
+     * LF-1657 — descarrega a mensagem e capta os anexos de faturação. false
+     * numa falha que não seja a ligação a cair (essa sobe): fica em log (classe
+     * e código) e o chamador deixa o email para a próxima leitura.
+     */
+    private function captureInvoices(UserMailbox $mailbox, $owner, MailboxSession $session, string $folder, int $uidvalidity, int $uid, ?string $hash, int $attempt): bool
+    {
+        try {
+            $parsed = MimeParser::parse($session->fetchRaw($uid));
+            $this->accountingCapture->capture(
+                $owner,
+                $parsed,
+                $hash ?? sha1('uid:' . $mailbox->id . ':' . $folder . ':' . $uidvalidity . ':' . $uid),
+            );
+        } catch (MailboxException $e) {
+            if ($e->kind === MailboxException::CONNECTION) {
+                throw $e;
+            }
+            Log::error('Contabilidade: anexos de um email da caixa não captados; nova tentativa na próxima leitura', self::failureContext($mailbox, $uid, $attempt, $e));
+
+            return false;
+        } catch (\Throwable $e) {
+            Log::error('Contabilidade: anexos de um email da caixa não captados; nova tentativa na próxima leitura', self::failureContext($mailbox, $uid, $attempt, $e));
+
+            return false;
+        }
+
+        return true;
     }
 
     /** Do cabeçalho só: multipart/mixed é como os programas de email mandam anexos. */

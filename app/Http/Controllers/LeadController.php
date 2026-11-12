@@ -960,12 +960,17 @@ class LeadController extends Controller
     /**
      * Record a contact attempt (XD "1ª tentativa" / "não atendeu"). A "não
      * atendeu" that reaches the attempt cap auto-recovers the lead (resgatada).
+     *
+     * LF-100657 (auditoria #48): é uma escrita, por isso findOwnedLead, como
+     * update/move/flags/nota/converter. Com findScopedLead qualquer consultor
+     * registava tentativas numa lead da bolsa sem a apanhar, e o attempt_count
+     * inflacionado passava a quem a recebesse depois.
      */
     public function recordAttempt(Request $request, $id)
     {
         $user = Auth::user();
         $this->refuseInMockMode();
-        $lead = $this->findScopedLead((int) $id, $user);
+        $lead = $this->findOwnedLead((int) $id, $user);
 
         $validated = $request->validate([
             'outcome' => 'required|in:' . implode(',', Lead::CONTACT_OUTCOMES),

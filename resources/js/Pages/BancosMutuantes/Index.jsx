@@ -441,6 +441,7 @@ export default function BancosMutuantesIndex({ auth, banks = [], canEditCompany 
     const [newName, setNewName] = useState("");
     const [newLogo, setNewLogo] = useState(null);
     const [newLogoPreview, setNewLogoPreview] = useState(null);
+    const [newLogoError, setNewLogoError] = useState(null);
 
     const selected = banks.find((b) => b.id === selectedId) || null;
 
@@ -449,11 +450,13 @@ export default function BancosMutuantesIndex({ auth, banks = [], canEditCompany 
         setNewName("");
         setNewLogo(null);
         setNewLogoPreview(null);
+        setNewLogoError(null);
     };
 
     const pickLogo = (file) => {
         setNewLogo(file || null);
         setNewLogoPreview(file ? URL.createObjectURL(file) : null);
+        setNewLogoError(null);
     };
 
     const addBank = (e) => {
@@ -463,6 +466,7 @@ export default function BancosMutuantesIndex({ auth, banks = [], canEditCompany 
             preserveScroll: true,
             forceFormData: true,
             onSuccess: () => closeAdd(),
+            onError: (errors) => setNewLogoError(errors.logo),
         });
     };
 
@@ -541,6 +545,7 @@ export default function BancosMutuantesIndex({ auth, banks = [], canEditCompany 
                                 <input type="file" accept="image/*" className="sr-only" onChange={(e) => pickLogo(e.target.files?.[0])} />
                             </label>
                         </div>
+                        {newLogoError && <p className="mb-4 text-sm text-red-600">{newLogoError}</p>}
 
                         <div className="flex justify-end gap-3">
                             <Button variant="secondary" type="button" onClick={closeAdd}>

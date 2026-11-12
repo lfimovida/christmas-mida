@@ -80,6 +80,13 @@ return [
     // (RealVidaHabitacaoSimulator::MAX_TERM_YEARS).
     'max_age_at_payoff' => (int) env('CREDIT_SIM_MAX_AGE_PAYOFF', 75),
 
+    // LF-1726 — prazo máximo do crédito à habitação: 40 anos (o máximo da
+    // recomendação macroprudencial do Banco de Portugal; validação do cliente
+    // de 10/11: o simulador aceitava 45). O teto do segurador (57,
+    // RealVidaHabitacaoSimulator::MAX_TERM_YEARS) continua a valer acima deste
+    // (CreditSimulatorService::maxTermYears nunca o passa).
+    'max_term_years' => (int) \App\Support\EnvDefault::get('CREDIT_SIM_MAX_TERM_YEARS', 40),
+
     // Taxa de esforço máxima (prestação ÷ rendimento mensal dos tomadores). É a
     // norma dos bancos (45%). DECISÃO LF: acima disto o simulador interno
     // ASSINALA a vermelho mas NÃO bloqueia — é uma ferramenta de estimativa e a

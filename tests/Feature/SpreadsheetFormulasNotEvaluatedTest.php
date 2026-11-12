@@ -159,6 +159,7 @@ class SpreadsheetFormulasNotEvaluatedTest extends TestCase
             'atraso' => $this->atraso($mode),
             'saldos' => $this->saldos($mode),
             '--force' => true,
+            '--sign-reviewed' => true,
         ])->assertSuccessful();
 
         $debt = CancellationDebtBalance::where('user_id', $user->id)->where('entry_type', 'imported')->value('amount');
@@ -180,6 +181,7 @@ class SpreadsheetFormulasNotEvaluatedTest extends TestCase
             'atraso' => $this->atraso('no-result'),
             'saldos' => $this->saldos('plain'),
             '--force' => true,
+            '--sign-reviewed' => true,
         ])
             ->expectsOutputToContain('Folha «Atraso 2026», célula D2')
             ->assertFailed();
@@ -192,6 +194,7 @@ class SpreadsheetFormulasNotEvaluatedTest extends TestCase
             'atraso' => $this->atraso('plain'),
             'saldos' => $this->saldos('no-result'),
             '--force' => true,
+            '--sign-reviewed' => true,
         ])
             ->expectsOutputToContain('célula B3')
             ->assertFailed();
@@ -217,6 +220,7 @@ class SpreadsheetFormulasNotEvaluatedTest extends TestCase
             'atraso' => $this->atraso('placeholder'),
             'saldos' => $this->saldos('plain'),
             '--force' => true,
+            '--sign-reviewed' => true,
         ])
             ->expectsOutputToContain('Folha «Atraso 2026», célula D2')
             ->assertFailed();
@@ -225,6 +229,7 @@ class SpreadsheetFormulasNotEvaluatedTest extends TestCase
             'atraso' => $this->atraso('plain'),
             'saldos' => $this->saldos('placeholder'),
             '--force' => true,
+            '--sign-reviewed' => true,
         ])
             ->expectsOutputToContain('célula B3')
             ->assertFailed();
@@ -253,6 +258,7 @@ class SpreadsheetFormulasNotEvaluatedTest extends TestCase
             'atraso' => $this->atraso('plain'),
             'saldos' => $path,
             '--force' => true,
+            '--sign-reviewed' => true,
         ])->assertSuccessful();
     }
 

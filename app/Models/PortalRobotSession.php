@@ -22,6 +22,10 @@ class PortalRobotSession extends Model
         'authenticated_at' => 'datetime',
         'finished_at'      => 'datetime',
         'consented_at'     => 'datetime',
+        // LF-1628
+        'entry_logged_at'    => 'datetime',
+        'exit_logged_at'     => 'datetime',
+        'client_notified_at' => 'datetime',
     ];
 
     protected $hidden = ['tab_key_hash'];

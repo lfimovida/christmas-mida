@@ -200,4 +200,44 @@ class AcademyConsultantContract extends Model
             && $this->signed_contract_path
             && $this->id_document_path;
     }
+
+    /**
+     * LF-100652 — impressão digital desta entrega: o contrato, os caminhos (cada
+     * entrega grava caminhos únicos), a data de entrega e o CONTEÚDO dos dois
+     * ficheiros no disco. Uma substituição, mesmo no mesmo segundo e com os
+     * mesmos formatos, muda o valor; o token de outro contrato nunca serve.
+     * Vai na página de revisão e tem de voltar igual no Validar.
+     */
+    public function reviewToken(): string
+    {
+        return hash_hmac('sha256', implode('|', [
+            $this->id,
+            $this->signed_contract_path,
+            self::fileDigest($this->signed_contract_path),
+            $this->id_document_path,
+            self::fileDigest($this->id_document_path),
+            $this->submitted_at?->format('Y-m-d H:i:s.u'),
+        ]), (string) config('app.key'));
+    }
+
+    /** sha256 do ficheiro no disco privado ('' se não existe). */
+    private static function fileDigest(?string $path): string
+    {
+        if (!$path) {
+            return '';
+        }
+        $disk = Storage::disk(\App\Services\Academy\AcademyConsultantContractService::DISK);
+        if (!$disk->exists($path)) {
+            return '';
+        }
+        $stream = $disk->readStream($path);
+        if (!$stream) {
+            return '';
+        }
+        $ctx = hash_init('sha256');
+        hash_update_stream($ctx, $stream);
+        fclose($stream);
+
+        return hash_final($ctx);
+    }
 }

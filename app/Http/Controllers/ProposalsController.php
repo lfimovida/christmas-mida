@@ -1576,7 +1576,7 @@ class ProposalsController extends Controller
             $proposal->proposalStatusHistory()->save(ProposalStatusHistory::make([
                 'proposal_status_id' => $newStatus->id,
                 'user_id' => auth()->user()->id,
-                'description' => $validatedData['notes'] ?? null
+                'description' => \App\Services\WhatsAppConsentHistory::neutralise($validatedData['notes'] ?? null)
             ]));
 
             $proposal->save();
@@ -2045,7 +2045,7 @@ class ProposalsController extends Controller
             $proposal->proposalStatusHistory()->save(ProposalStatusHistory::make([
                 'proposal_status_id' => $newStatus->id,
                 'user_id' => auth()->user()->id,
-                'description' => $validatedData['notes'] ?? null
+                'description' => \App\Services\WhatsAppConsentHistory::neutralise($validatedData['notes'] ?? null)
             ]));
             $proposal->save();
 
@@ -2174,10 +2174,9 @@ class ProposalsController extends Controller
             }
 
             // Delete all documents related to the proposal
-            $documents = \App\Models\Document::where('proposal_id', $proposal->id)->get();
-            foreach ($documents as $document) {
-                DocumentStorageService::deleteDocument($document);
-            }
+            // LF-100657 (#66): mesma seleção do crédito (num seguro é só o proposal_id).
+            // LF-100657: um ficheiro que o disco recusa apagar desfaz tudo.
+            DocumentStorageService::deleteDocumentsOrFail(\App\Models\Document::ofProcess($proposal)->get());
 
             // Delete insurance proposal details and related data
             if ($insuranceProposal) {
@@ -2338,10 +2337,9 @@ class ProposalsController extends Controller
                 }
 
                 // Delete all documents related to the proposal
-                $documents = \App\Models\Document::where('proposal_id', $proposal->id)->get();
-                foreach ($documents as $document) {
-                    DocumentStorageService::deleteDocument($document);
-                }
+                // LF-100657 (#66): também os ligados só a um titular deste processo.
+                // LF-100657: um ficheiro que o disco recusa apagar desfaz tudo.
+                DocumentStorageService::deleteDocumentsOrFail(\App\Models\Document::ofProcess($proposal)->get());
 
                 // Delete funding proposal details and related data
                 if ($fundingProposal) {
@@ -2418,13 +2416,15 @@ class ProposalsController extends Controller
                     'user_id' => $user->id,
                 ]);
 
+                $fileRefused = $e instanceof \App\Exceptions\DocumentFileNotDeletedException;
+
                 if (request()->header('X-Inertia')) {
-                    return redirect()->back()->withErrors(['error' => 'Erro ao eliminar proposta. Tenta novamente.']);
+                    return redirect()->back()->withErrors(['error' => $fileRefused ? $e->getMessage() : 'Erro ao eliminar proposta. Tenta novamente.']);
                 }
 
                 return response()->json([
                     'success' => false,
-                    'message' => 'Failed to delete funding proposal. Please retry.',
+                    'message' => $fileRefused ? $e->getMessage() : 'Failed to delete funding proposal. Please retry.',
                 ], 500);
             }
         });

@@ -10,7 +10,8 @@ use Illuminate\Http\Request;
 
 /**
  * LF-1560 (fatia 2) — o serviço de sessões dos portais chama a plataforma de
- * volta: `POST /internal/portal-robot/sessions/{uuid}/{streaming|authenticated|failed|result}`.
+ * volta: `POST /internal/portal-robot/sessions/{uuid}/{streaming|authenticated|failed|result|closed}`.
+ * `closed` (LF-1628) is the last one: the session browser is destroyed.
  *
  * A autenticação é a assinatura HMAC do pedido (método, caminho e corpo, com
  * a hora), com o segredo partilhado; sem ela, 401. Nada aqui recebe dados de
@@ -18,7 +19,7 @@ use Illuminate\Http\Request;
  */
 class PortalRobotCallbackController extends Controller
 {
-    private const KINDS = ['streaming', 'authenticated', 'failed', 'result'];
+    private const KINDS = ['streaming', 'authenticated', 'failed', 'result', 'closed'];
 
     public function handle(Request $request, string $uuid, string $kind): JsonResponse
     {
@@ -37,13 +38,16 @@ class PortalRobotCallbackController extends Controller
             return response()->json(['error' => 'invalid_json'], 400);
         }
 
-        $accepted = $kind === 'result'
-            ? PortalRobotSessionService::result(
+        $accepted = match ($kind) {
+            'result' => PortalRobotSessionService::result(
                 $session,
                 is_array($payload['manifest'] ?? null) ? $payload['manifest'] : [],
                 is_array($payload['files'] ?? null) ? $payload['files'] : []
-            )
-            : PortalRobotSessionService::event($session, $kind, $payload);
+            ),
+            // accepted on a session that already ended (cancel/fail end it first); a repeat is a no-op
+            'closed' => PortalRobotSessionService::closed($session, $payload),
+            default => PortalRobotSessionService::event($session, $kind, $payload),
+        };
 
         return $accepted
             ? response()->json(['ok' => true])

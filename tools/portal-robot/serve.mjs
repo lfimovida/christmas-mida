@@ -7,21 +7,24 @@
 //   PORTAL_STREAM_ALLOWED_ORIGIN the app's public URL (WebSocket Origin check), comma-separated
 //   PORTAL_STREAM_PORT           default 8790; PORTAL_STREAM_HOST default 127.0.0.1
 //   PORTAL_STREAM_MAX_SESSIONS   default 3
-//   PORTAL_STREAM_LAUNCHER       local (default) | docker
+//   PORTAL_STREAM_LAUNCHER       local (default) | docker | remote (LF-100699: no Docker socket here,
+//                                the internal launcher at PORTAL_LAUNCHER_URL starts the session containers)
 //   PORTAL_STREAM_ALLOWED_HOSTS  egress allowlist override (comma-separated, see lib/stream/egress.mjs)
 //   PORTAL_STREAM_EGRESS_URL     docker launcher: the egress proxy the session containers use
 //   PORTAL_STREAM_IMAGE, PORTAL_STREAM_NETWORK, PORTAL_STREAM_MEMORY  docker launcher
-//   PORTAL_STREAM_MAX_SECONDS    docker launcher: hard lifetime of a session container (default 1500)
+//   PORTAL_STREAM_MAX_SECONDS    docker launcher: hard lifetime of a session container (default 1200: gone by the platform's 20-minute ceiling, LF-1628)
 //   PORTAL_STREAM_INSTANCE       docker launcher: instance label (default: hostname; must differ between
 //                                the old and the new container of a rolling deploy)
+//   PORTAL_ROBOT_VERSION         the image tag this robot runs, reported by /healthz (LF-100614)
 //   CHROME_BIN                   local launcher
 //
 // Do not point this at the real portals from a machine where the AT/SS
 // validation (LF-1372) has not been signed off.
 import { DEFAULT_ALLOWED_HOSTS, parseAllowList, startEgressProxy } from './lib/stream/egress.mjs';
-import { DockerLauncher, LocalChromeLauncher, reapOrphanContainers, reapOrphans } from './lib/stream/launcher.mjs';
+import { DockerLauncher, LocalChromeLauncher, RemoteDockerLauncher, reapOrphanContainers, reapOrphans } from './lib/stream/launcher.mjs';
 import { startStreamServer } from './lib/stream/server.mjs';
-import { makeLogger } from './lib/safe.mjs';
+import { launcherKey } from './lib/stream/sign.mjs';
+import { makeLogger, safeErrorNote } from './lib/safe.mjs';
 
 const env = process.env;
 const log = makeLogger();
@@ -46,8 +49,30 @@ let launcher;
 // MED-3: whatever a previous run of this service left behind goes first
 const reaped = reapOrphans();
 log('startup_reap', { count: reaped.killed + reaped.removed });
-const maxSeconds = Number(env.PORTAL_STREAM_MAX_SECONDS || 1500);
-if ((env.PORTAL_STREAM_LAUNCHER || 'local') === 'docker') {
+const maxSeconds = Number(env.PORTAL_STREAM_MAX_SECONDS || 1200);
+const launcherMode = env.PORTAL_STREAM_LAUNCHER || 'local';
+if (launcherMode === 'remote') {
+    // LF-100699: no Docker socket here; the internal launcher service starts and removes the session containers
+    if (!env.PORTAL_LAUNCHER_URL) {
+        process.stderr.write('PORTAL_LAUNCHER_URL missing (the internal launcher, e.g. http://portal-launcher:8791)\n');
+        process.exit(64);
+    }
+    launcher = new RemoteDockerLauncher({ url: env.PORTAL_LAUNCHER_URL, key: launcherKey(secret) });
+    // In the background: the service must answer (healthz, Laravel) even while the
+    // launcher is still starting or slow. Retried until the launcher takes it, so
+    // this instance's leftovers never wait for their hard lifetime.
+    (async () => {
+        for (let i = 1; ; i++) {
+            try {
+                log('startup_reap', { count: await launcher.reap() });
+                return;
+            } catch (e) {
+                if (i === 1 || i % 10 === 0) log('startup_reap_failed', { reason: safeErrorNote(e), count: i });
+                await new Promise((r) => setTimeout(r, Math.min(30_000, 3_000 * i)));
+            }
+        }
+    })();
+} else if (launcherMode === 'docker') {
     // only this instance's leftovers and containers past their lifetime: a rolling deploy keeps the old instance's live sessions
     log('startup_reap', { count: await reapOrphanContainers({ maxSeconds }) });
     launcher = new DockerLauncher({
@@ -71,6 +96,8 @@ const server = await startStreamServer({
     maxSessions: Number(env.PORTAL_STREAM_MAX_SESSIONS || 3),
     port: Number(env.PORTAL_STREAM_PORT || 8790),
     host: env.PORTAL_STREAM_HOST || '127.0.0.1',
+    // LF-100614: the image tag (IMAGE_TAG on Coolify), reported by /healthz
+    version: (env.PORTAL_ROBOT_VERSION || '').replace(/[^a-zA-Z0-9_.-]/g, '').slice(0, 80) || undefined,
     log,
 });
 
