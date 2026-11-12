@@ -14,7 +14,7 @@ import { loadModule } from './renderPage.mjs';
 const chipMod = await loadModule('Components/ui/v2/filter-chip.jsx');
 const kbdMod = await loadModule('Components/ui/v2/kbd.jsx');
 const FilterChip = chipMod.default;
-const { filterState, filterOptions, menuKeyIndex } = chipMod;
+const { filterState, filterOptions, menuKeyIndex, FilterMenuList } = chipMod;
 const Kbd = kbdMod.default;
 const { kbdKeys } = kbdMod;
 const h = React.createElement;
@@ -54,8 +54,18 @@ test('filter chip: valor aplicado = Active (cápsula escura, valor a negrito)', 
 test('filter chip: allValue define o «sem filtro»; valor desconhecido cai no allValue', () => {
     let s = filterState({ value: 'ch', options: PRODUTOS, allValue: 'ch' });
     assert.equal(s.active, false);
+    // valor aplicado sem opção: continua Active e mostra-se tal como é (nunca «Todos»)
     s = filterState({ value: 'nope', options: PRODUTOS });
-    assert.equal(s.current.label, 'Todos');
+    assert.equal(s.current.label, 'nope');
+    assert.equal(s.active, true);
+    assert.match(html(FilterChip, { label: 'Produto', value: 'nope', options: PRODUTOS }), /data-filter-chip="active"[^>]*>.*Produto: <span class="font-semibold">nope<\/span>/);
+    // «2» do URL encontra a opção 2
+    s = filterState({ value: '2', options: [{ value: 1, label: 'Um' }, { value: 2, label: 'Dois' }] });
+    assert.equal(s.current.label, 'Dois');
+    // sem valor = opção «todos»; opção com valor "" é válida
+    assert.equal(filterState({ value: undefined, options: PRODUTOS }).active, false);
+    s = filterState({ value: '', options: [{ value: '', label: 'Todas' }, { value: 'a', label: 'A' }] });
+    assert.equal(s.current.label, 'Todas');
     assert.equal(s.active, false);
     s = filterState({ value: 0, options: [{ value: null, label: 'x' }, { value: 0, label: 'Zero' }, { value: 1, label: 'Um' }], allValue: 1 });
     assert.equal(s.current.label, 'Zero');
@@ -80,6 +90,8 @@ test('filter chip: teclas do menu — ↓/↑ dão a volta, Home/End, o resto n�
     assert.equal(menuKeyIndex('End', 0, 3), 2);
     assert.equal(menuKeyIndex('Tab', 0, 3), null);
     assert.equal(menuKeyIndex('ArrowDown', 0, 0), null);
+    assert.equal(menuKeyIndex('ArrowDown', -1, 3), 0, 'sem opção focada, ↓ vai à primeira');
+    assert.equal(menuKeyIndex('ArrowUp', -1, 3), 2);
 });
 
 // ---------------------------------------------------------------- Kbd
@@ -106,4 +118,46 @@ test('kbd: superfície desconhecida = light; sem teclas não desenha nada', () =
     assert.equal(html(Kbd, { keys: '' }), '');
     assert.equal(html(Kbd, { keys: [null, ' '] }), '');
     assert.deepEqual(kbdKeys(['/', 0, undefined]), ['/', '0']);
+});
+
+// ---------------------------------------------------------------- menu (sem portal)
+const st = (v) => filterState({ value: v, options: PRODUTOS });
+
+test('menu: listbox de escolha única — opções com aria-selected, uma só selecionada e no tab', () => {
+    const { list, current } = st('ch');
+    const out = html(FilterMenuList, { label: 'Produto', list, current, onPick: () => {} });
+    assert.match(out, /^<ul role="listbox" aria-label="Produto">/);
+    assert.equal(out.match(/role="option"/g).length, 3);
+    assert.equal(out.match(/aria-selected="true"/g).length, 1);
+    assert.match(out, /role="option" aria-selected="true" tabindex="0"[^>]*font-semibold[^>]*><span[^>]*>Crédito habitação<\/span><svg/);
+    assert.equal(out.match(/tabindex="-1"/g).length, 2);
+    assert.doesNotMatch(out, /aria-pressed|<button/);
+    assert.match(out, /min-h-11/);
+    assert.match(out, /break-words/);
+});
+
+test('menu: valor desconhecido — nenhuma opção selecionada, a primeira fica no tab', () => {
+    const { list, current } = st('nope');
+    const out = html(FilterMenuList, { label: 'Produto', list, current, onPick: () => {} });
+    assert.doesNotMatch(out, /aria-selected="true"/);
+    assert.match(out, /^<ul[^>]*><li role="option" aria-selected="false" tabindex="0"/);
+});
+
+test('menu: escolher chama onPick com a opção; Enter/Espaço escolhem a opção focada', () => {
+    const { list, current } = st('all');
+    const picked = [];
+    const el = FilterMenuList({ label: 'P', list, current, onPick: (o) => picked.push(o.value), itemsRef: { current: [] } });
+    const items = el.props.children;
+    items[1].props.onClick();
+    assert.deepEqual(picked, ['ch']);
+    // teclado: sem documento (SSR) nada está focado → Enter não escolhe nada
+    let prevented = false;
+    el.props.onKeyDown({ key: 'Enter', preventDefault: () => (prevented = true) });
+    assert.deepEqual(picked, ['ch']);
+    assert.equal(prevented, false);
+});
+
+test('chip: aberto e já Active ganha um anel; aberto sem filtro ganha borda forte', () => {
+    const src = chipMod.default.toString();
+    assert.match(src, /open && \(active \? "ring-2 ring-line-strong ring-offset-2" : "border-line-strong"\)/);
 });

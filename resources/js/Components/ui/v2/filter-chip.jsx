@@ -5,42 +5,102 @@
 //
 // - label: what is filtered («Produto»). The chip always shows the value too:
 //   «Produto: Todos», «Produto: Crédito habitação».
-// - options: [{ value, label }]. value: the chosen one; onChange(value) on pick.
+// - options: [{ value, label }]. value: the chosen one; onChange(value) on pick
+//   (not when the chosen one is picked again). Values match as strings, so «2»
+//   from the URL finds option 2.
 // - allValue: the option that means «no filter» (default: the first option).
 //   State Active (Figma) = value differs from allValue: dark capsule, so an
-//   applied filter is never hidden. State Open = menu open (stronger border).
+//   applied filter is never hidden. A value that matches no option still counts
+//   as applied and is shown as it is. Without a value: the allValue option.
+//   State Open = menu open (stronger border; a ring when also Active).
 // - The menu is a Radix Popover (Esc / click outside close it, focus returns to
-//   the chip). Inside, one button per option with aria-pressed; ↑/↓, Home/End
-//   move between them. Picking closes the menu.
-// - Tap target: 36 px high (the screen audit asks ≥ 32).
+//   the chip) holding a single-select listbox: options with aria-selected,
+//   focus starts on the chosen one, ↑/↓ wrap, Home/End, Enter/Space or click
+//   pick and close.
+// - Tap target: chip 36 px high (the screen audit asks ≥ 32), options 44 px.
 // Fazer: show the value in the label («Produto: todos»).
 // Evitar: hiding applied filters; Active without a visible value.
 // 2.0 tokens (design-tokens.js semantic: action-*, line-*, fg-*, surface-*).
-// Radii rounded-full (chip) and rounded-2xl (menu).
+// Radii rounded-full (chip), rounded-2xl (menu), rounded-lg (options).
 import { useRef, useState } from "react";
 import * as Popover from "@radix-ui/react-popover";
 import { Check, ChevronDown } from "lucide-react";
 import { cn } from "@/lib/utils";
 
+const isNil = (v) => v === undefined || v === null;
+// «no value chosen»: nil or "" (unless an option has value "", found first)
+const isBlank = (v) => isNil(v) || v === "";
+const same = (a, b) => !isNil(a) && !isNil(b) && String(a) === String(b);
+
 export function filterOptions(options) {
-    return (Array.isArray(options) ? options : []).filter((o) => o && o.value !== undefined && o.value !== null);
+    return (Array.isArray(options) ? options : []).filter((o) => o && !isNil(o.value));
 }
 
 export function filterState({ value, options, allValue }) {
     const list = filterOptions(options);
-    const all = allValue !== undefined ? allValue : list[0]?.value;
-    const current = list.find((o) => o.value === value) ?? list.find((o) => o.value === all) ?? null;
-    return { list, all, current, active: current !== null && current.value !== all };
+    const all = !isNil(allValue) ? allValue : list[0]?.value;
+    const found = list.find((o) => same(o.value, value));
+    if (found) return { list, all, current: found, active: !same(found.value, all) };
+    if (!isBlank(value) && !same(value, all)) {
+        // applied, but no option for it: still Active, shown as it is
+        return { list, all, current: { value, label: String(value) }, active: true, unknown: true };
+    }
+    const fallback = list.find((o) => same(o.value, all)) ?? null;
+    return { list, all, current: fallback, active: false };
 }
 
 // Index focus moves to for a key in the menu, or null when the key does nothing.
+// index -1 = no option focused yet (ArrowDown then goes to the first).
 export function menuKeyIndex(key, index, count) {
     if (count <= 0) return null;
-    if (key === "ArrowDown") return (index + 1) % count;
-    if (key === "ArrowUp") return (index - 1 + count) % count;
+    if (key === "ArrowDown") return (index + 1 + count) % count;
+    if (key === "ArrowUp") return index < 0 ? count - 1 : (index - 1 + count) % count;
     if (key === "Home") return 0;
     if (key === "End") return count - 1;
     return null;
+}
+
+// The listbox inside the menu. Exported so the markup can be tested without a portal.
+export function FilterMenuList({ label, list, current, onPick, itemsRef }) {
+    const refs = itemsRef ?? { current: [] };
+    const onKeyDown = (e) => {
+        const i = refs.current.indexOf(typeof document !== "undefined" ? document.activeElement : null);
+        if ((e.key === "Enter" || e.key === " ") && i >= 0) {
+            e.preventDefault();
+            onPick(list[i]);
+            return;
+        }
+        const next = menuKeyIndex(e.key, i, list.length);
+        if (next === null) return;
+        e.preventDefault();
+        refs.current[next]?.focus();
+    };
+    const selIndex = list.findIndex((o) => same(o.value, current?.value));
+    return (
+        <ul role="listbox" aria-label={label} onKeyDown={onKeyDown}>
+            {list.map((o, i) => {
+                const selected = i === selIndex;
+                return (
+                    <li
+                        key={`${i}:${String(o.value)}`}
+                        ref={(el) => (refs.current[i] = el)}
+                        role="option"
+                        aria-selected={selected}
+                        tabIndex={selected || (selIndex < 0 && i === 0) ? 0 : -1}
+                        onClick={() => onPick(o)}
+                        className={cn(
+                            "flex min-h-11 w-full cursor-pointer items-center gap-2 rounded-lg px-3 text-left text-sm text-fg-primary hover:bg-surface-muted",
+                            "focus-visible:outline-none focus-visible:bg-surface-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-line-focus",
+                            selected && "font-semibold"
+                        )}
+                    >
+                        <span className="min-w-0 flex-1 break-words py-2">{o.label}</span>
+                        {selected ? <Check aria-hidden="true" className="size-4 shrink-0" /> : null}
+                    </li>
+                );
+            })}
+        </ul>
+    );
 }
 
 export default function FilterChip({ label, value, options, allValue, onChange, className, ...props }) {
@@ -49,12 +109,9 @@ export default function FilterChip({ label, value, options, allValue, onChange, 
     const { list, current, active } = filterState({ value, options, allValue });
     const shown = current?.label ?? "—";
 
-    const onKeyDown = (e) => {
-        const i = itemsRef.current.indexOf(document.activeElement);
-        const next = menuKeyIndex(e.key, i < 0 ? 0 : i, list.length);
-        if (next === null) return;
-        e.preventDefault();
-        itemsRef.current[next]?.focus();
+    const onPick = (o) => {
+        setOpen(false);
+        if (!same(o.value, current?.value)) onChange?.(o.value);
     };
 
     return (
@@ -70,7 +127,7 @@ export default function FilterChip({ label, value, options, allValue, onChange, 
                         active
                             ? "border-action-selected bg-action-selected text-fg-inverse"
                             : "border-line bg-surface-raised text-fg-primary hover:bg-surface-muted",
-                        open && !active && "border-line-strong",
+                        open && (active ? "ring-2 ring-line-strong ring-offset-2" : "border-line-strong"),
                         className
                     )}
                 >
@@ -88,38 +145,12 @@ export default function FilterChip({ label, value, options, allValue, onChange, 
                     aria-label={label}
                     onOpenAutoFocus={(e) => {
                         e.preventDefault();
-                        const i = Math.max(0, list.findIndex((o) => o.value === current?.value));
+                        const i = Math.max(0, list.findIndex((o) => same(o.value, current?.value)));
                         itemsRef.current[i]?.focus();
                     }}
-                    onKeyDown={onKeyDown}
-                    className="z-50 max-h-[min(20rem,var(--radix-popover-content-available-height))] min-w-48 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-2xl border border-line-subtle bg-surface-raised p-1 shadow-lg"
+                    className="z-50 max-h-[min(20rem,var(--radix-popover-content-available-height))] min-w-48 max-w-[calc(100vw-2rem)] overflow-y-auto sm:max-w-sm rounded-2xl border border-line-subtle bg-surface-raised p-1 shadow-lg"
                 >
-                    <ul role="list">
-                        {list.map((o, i) => {
-                            const selected = o.value === current?.value;
-                            return (
-                                <li key={String(o.value)}>
-                                    <button
-                                        type="button"
-                                        ref={(el) => (itemsRef.current[i] = el)}
-                                        aria-pressed={selected}
-                                        onClick={() => {
-                                            setOpen(false);
-                                            if (!selected) onChange?.(o.value);
-                                        }}
-                                        className={cn(
-                                            "flex min-h-11 w-full items-center gap-2 rounded-lg px-3 text-left text-sm text-fg-primary hover:bg-surface-muted",
-                                            "focus-visible:outline-none focus-visible:bg-surface-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-line-focus",
-                                            selected && "font-semibold"
-                                        )}
-                                    >
-                                        <span className="min-w-0 flex-1 break-words">{o.label}</span>
-                                        {selected ? <Check aria-hidden="true" className="size-4 shrink-0" /> : null}
-                                    </button>
-                                </li>
-                            );
-                        })}
-                    </ul>
+                    <FilterMenuList label={label} list={list} current={current} onPick={onPick} itemsRef={itemsRef} />
                 </Popover.Content>
             </Popover.Portal>
         </Popover.Root>
