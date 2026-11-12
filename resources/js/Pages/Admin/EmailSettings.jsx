@@ -1,4 +1,4 @@
-import { Head, useForm, router, usePage } from "@inertiajs/react";
+import { Head, useForm, router } from "@inertiajs/react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";
@@ -39,7 +39,6 @@ const TEST_VARIANTS = {
 };
 
 export default function EmailSettings({ auth, notificationTypes, roles, userRelatedFields, categories, whatsapp }) {
-    const { flash } = usePage().props;
     const [expanded, setExpanded] = useState(() =>
         initialExpandedFor(
             notificationTypes,
@@ -128,24 +127,6 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
         setHasChanges(changed);
     }, [settings, originalSettings]);
 
-    // Show flash messages (only for test emails - save uses its own toast)
-    useEffect(() => {
-        if (flash?.success) {
-            handleToast({
-                type: "success",
-                message: "Sucesso",
-                description: flash.success,
-            });
-        }
-        if (flash?.error) {
-            handleToast({
-                type: "error",
-                message: "Erro",
-                description: flash.error,
-            });
-        }
-    }, [flash]);
-
     // LF-1406: categorias e tipos abrem colapsados; cada caixa abre/fecha por si.
     const toggleCategory = (category) => setExpanded((prev) => toggleCategoryState(prev, category));
     const toggleTypeBox = (typeId) => setExpanded((prev) => toggleTypeState(prev, typeId));
@@ -228,11 +209,6 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                     // Update original settings to match current
                     setOriginalSettings(JSON.parse(JSON.stringify(settings)));
                     setHasChanges(false);
-                    handleToast({
-                        type: "success",
-                        message: "Configurações atualizadas",
-                        description: "Todas as configurações foram guardadas com sucesso.",
-                    });
                 },
                 onError: (errors) => {
                     handleToast({

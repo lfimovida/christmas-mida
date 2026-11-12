@@ -5,7 +5,7 @@ import DangerButton from "@/Components/DangerButton";
 import MeetingCosts from "@/Components/Mida/MeetingCosts";
 import MeetingMinutes from "@/Components/Mida/MeetingMinutes";
 import { handleToast } from "@/Components/toast";
-import { Head, Link, router, usePage } from "@inertiajs/react";
+import { Head, Link, router } from "@inertiajs/react";
 import { useEffect, useRef, useState } from "react";
 import axios from "axios";
 import { KIND_LABELS, eventTime, meetingDate, meetingEvents, meetingSpeakers, mergeEvents, nextTab, pollInterval, statusClass, usageRows } from "@/lib/midaMeetings";
@@ -16,7 +16,6 @@ const TABS = [["ata", "Ata"], ["transcricao", "Transcrição"], ["consumos", "Co
 // Sugestões, Tirar da reunião, Dizer, Simular), transcrição e decisões ao vivo
 // (polling de 3 s a /estado enquanto não termina), ata e artefactos.
 export default function MidaReunioesShow({ auth, meeting: initialMeeting, finance: initialFinance = null, events: initialEvents = [], has_more: initialHasMore = false, workerConfigured = false, sayMax = 600 }) {
-    const { flash } = usePage().props;
     const [meeting, setMeeting] = useState(initialMeeting);
     const [finance, setFinance] = useState({ userId: auth.user.id, value: initialFinance });
     const [events, setEvents] = useState(initialEvents);
@@ -32,11 +31,6 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, financ
 
     useEffect(() => setMeeting(initialMeeting), [initialMeeting]);
     useEffect(() => setFinance({ userId: auth.user.id, value: initialFinance }), [initialFinance, initialMeeting.uuid]);
-
-    useEffect(() => {
-        if (flash?.success) handleToast({ message: flash.success, type: "success" });
-        if (flash?.error) handleToast({ message: flash.error, type: "error" });
-    }, [flash]);
 
     useEffect(() => {
         const interval = pollInterval(meeting);

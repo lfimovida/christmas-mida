@@ -1,16 +1,14 @@
 import React, { useState, useEffect, useRef } from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Head, Link, router, usePage } from '@inertiajs/react';
+import { Head, Link, router } from '@inertiajs/react';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 import DangerButton from '@/Components/DangerButton';
 import SelectInput from '@/Components/SelectInput';
 import Modal from '@/Components/Modal';
-import { handleToast } from '@/Components/toast';
 import { Button } from "@/Components/ui/button";
 
 export default function Index({ auth, documents, categories, filters, academyUsers = [], isTrainer = false }) {
-    const { flash } = usePage().props;
     const [category, setCategory] = useState(filters?.category || '');
     const [assignedRole, setAssignedRole] = useState(filters?.assigned_role || '');
     const [assignedUser, setAssignedUser] = useState(filters?.assigned_user || '');
@@ -33,16 +31,6 @@ export default function Index({ auth, documents, categories, filters, academyUse
         if (isTrainer && doc.created_by === auth?.user?.id) return true;
         return false;
     };
-
-    // Show flash messages
-    useEffect(() => {
-        if (flash?.success) {
-            handleToast({ type: 'success', message: flash.success });
-        }
-        if (flash?.error) {
-            handleToast({ type: 'error', message: flash.error });
-        }
-    }, [flash]);
 
     const isExternalLink = (doc) => {
         // If there's no path, it's an external link

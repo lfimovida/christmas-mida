@@ -1,17 +1,16 @@
-import { Head, useForm, usePage } from "@inertiajs/react";
+import { Head, useForm } from "@inertiajs/react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import PrimaryButton from "@/Components/PrimaryButton";
 import CheckboxInput from "@/Components/CheckboxInput";
 import NumberInput from "@/Components/NumberInput";
 import TextInput from "@/Components/TextInput";
 import { handleToast } from "@/Components/toast";
-import { useEffect } from "react";
+
 import { fieldClass } from "@/lib/fieldStyles";
 import { cn } from "@/lib/utils";
 import { announceSpeechSettingsChanged } from "@/Components/Mida/speechToken";
 
 export default function GeneralSettings({ auth, settings, vhEuriborVersion = null, midaVoices = {}, roles = [], visibilityScope = null, processEmailAccess = null, midaMeetingsAccess = null, midaDailyLimit = null, midaBrowserSites = null }) {
-    const { flash } = usePage().props;
 
     const { data, setData, post, processing, errors } = useForm({
         cc_upload_mandatory: settings?.cc_upload_mandatory?.value ?? true,
@@ -93,15 +92,6 @@ export default function GeneralSettings({ auth, settings, vhEuriborVersion = nul
         }));
     };
 
-    useEffect(() => {
-        if (flash?.success) {
-            handleToast({ message: flash.success, type: 'success' });
-        }
-        if (flash?.error) {
-            handleToast({ message: flash.error, type: 'error' });
-        }
-    }, [flash]);
-
     const submit = (e) => {
         e.preventDefault();
         post(route("admin.general-settings.update"), {
@@ -117,7 +107,6 @@ export default function GeneralSettings({ auth, settings, vhEuriborVersion = nul
                 }));
                 // LF-100579: a Mida não é remontada ao navegar e guarda a voz com o token.
                 announceSpeechSettingsChanged();
-                handleToast({ message: 'Configurações atualizadas com sucesso!', type: 'success' });
             },
             onError: (formErrors) => {
                 handleToast({ message: formErrors?.vh_default_euribor || 'Erro ao atualizar configurações', type: 'error' });

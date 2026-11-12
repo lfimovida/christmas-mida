@@ -154,6 +154,8 @@ export default function CCUploader({
                         handleToast({
                             message: `${docTypeLabel} ${sideLabel} carregado com sucesso!`,
                             type: 'success',
+                            // Names the document and side; the server only says «identidade».
+                            overridesFlash: true,
                         });
                         router.reload({
                             only: ['ccDocuments', 'titularsForCC'],
@@ -205,6 +207,8 @@ export default function CCUploader({
                         handleToast({
                             message: `${docTypeLabel} ${sideLabel} carregado com sucesso!`,
                             type: 'success',
+                            // Names the document and side; the server only says «identidade».
+                            overridesFlash: true,
                         });
                         // The queue waits for resolve(): a throwing callback must not hold it.
                         try {
