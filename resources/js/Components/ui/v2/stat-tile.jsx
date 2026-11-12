@@ -1,0 +1,45 @@
+// LF-100767: Stat Tile from the 2.0 kit (Figma «Design System · Componentes»,
+// Dados, node 703-5345). A small number with its label, in groups of 2 to 4
+// (Figma: «Em backlog · Já tratados · Em atraso · Pendentes»). Not a KPI card:
+// no trend, no target, no link.
+//
+// - StatGrid: 2 columns on phone, `cols` (2, 3 or 4) from sm up. A <dl>.
+// - StatTile: label (<dt>, caption, neutral-600 / tone ink) above the value
+//   (<dd>, 2xl, tabular figures).
+// - tone: neutral (white with a thin border) · positive · negative · caution
+//   (soft tone background, label + value in the tone ink). Unknown → neutral.
+//   The label says what the number is; the colour only adds emphasis.
+// Fazer: a few counts side by side. Evitar: money or long numbers (use the
+// KPI card), more than 4 in a row.
+// Colours come from today's palette; they move to the 2.0 token names with the
+// rest of ui/v2.
+import { cn } from "@/lib/utils";
+
+export const STAT_TILE_TONES = {
+    neutral: { box: "border border-neutral-100 bg-white", label: "text-neutral-600", value: "text-neutral-900" },
+    positive: { box: "bg-success-light", label: "text-success", value: "text-success" },
+    negative: { box: "bg-danger-light", label: "text-danger", value: "text-danger" },
+    caution: { box: "bg-warning-light", label: "text-warning", value: "text-warning" },
+};
+
+const COLS = { 2: "sm:grid-cols-2", 3: "sm:grid-cols-3", 4: "sm:grid-cols-4" };
+
+export function StatGrid({ cols = 4, className, children, ...props }) {
+    return (
+        <dl {...props} className={cn("grid grid-cols-2 gap-3", COLS[cols] ?? COLS[4], className)}>
+            {children}
+        </dl>
+    );
+}
+
+export function StatTile({ label, value, tone = "neutral", className, ...props }) {
+    const key = Object.hasOwn(STAT_TILE_TONES, tone) ? tone : "neutral";
+    const t = STAT_TILE_TONES[key];
+    const blank = value === null || value === undefined || value === "" || value === false || Number.isNaN(value);
+    return (
+        <div {...props} data-stat-tile={key} className={cn("flex min-w-0 flex-col gap-1 rounded-lg px-4 py-3", t.box, className)}>
+            <dt className={cn("truncate text-xs font-medium leading-4", t.label)}>{label}</dt>
+            <dd className={cn("text-2xl font-semibold leading-8 tabular-nums", t.value)}>{blank ? "—" : value}</dd>
+        </div>
+    );
+}
