@@ -350,7 +350,7 @@ function BankDetail({ bank, onBack, canEditCompany = false, hasPersonalLayer = f
                     maxLength={64}
                     className={PILL}
                 />
-                <p className="mt-1 text-xs text-neutral-600">Vai no assunto e no corpo de todos os emails da plataforma a este banco.</p>
+                <p className="mt-1 text-xs text-neutral-600">Vai em todos os emails da plataforma a este banco, no assunto logo a seguir ao número do processo.</p>
                 {errors.lf_internal_number && <p className="mt-1 text-sm text-red-600">{errors.lf_internal_number}</p>}
             </div>
 

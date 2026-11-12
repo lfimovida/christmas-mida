@@ -305,6 +305,20 @@ class BankInternalNumberTest extends TestCase
         }
         $this->assertFalse(BankContact::where('bank_name', 'Banco Novo')->exists());
 
+        // #1075 validation: the message says which characters are allowed, in pt-PT,
+        // on create and on edit (it read «O campo "lf internal number" …»).
+        $allowed = 'O número interno só pode ter letras, números, espaços e os sinais . / _ -';
+        $this->actingAs($this->creditManager)
+            ->post(route('bancos-mutuantes.store'), ['bank_name' => 'Banco Novo', 'lf_internal_number' => '[LF-1]'])
+            ->assertSessionHasErrors(['lf_internal_number' => $allowed]);
+        $bpi = BankContact::updateOrCreate(['bank_name' => 'BPI'], ['email' => 'gestor@bpi-teste.pt']);
+        $this->actingAs($this->creditManager)
+            ->patch(route('bancos-mutuantes.update', $bpi), ['bank_name' => 'BPI', 'lf_internal_number' => '[LF-1]'])
+            ->assertSessionHasErrors(['lf_internal_number' => $allowed]);
+        $this->actingAs($this->creditManager)
+            ->post(route('bancos-mutuantes.store'), ['bank_name' => 'Banco Novo', 'lf_internal_number' => str_repeat('9', 65)])
+            ->assertSessionHasErrors(['lf_internal_number' => 'O campo "número interno L&F" não pode ser superior a 64 caracteres.']);
+
         $this->actingAs($this->creditManager)
             ->post(route('bancos-mutuantes.store'), ['bank_name' => 'Banco Novo', 'lf_internal_number' => 'BN-1'])
             ->assertRedirect();
@@ -340,6 +354,12 @@ class BankInternalNumberTest extends TestCase
         $banks = collect($props['bankContacts'])->keyBy('bank_name');
         $this->assertSame('P-9', $banks['BPI']['lf_internal_number']);
         $this->assertNull($banks['CGD']['lf_internal_number']);
+
+        // The «Bancos Mutuantes» block of the process renders processBankManagers,
+        // not bankContacts (#1075 validation: the row showed «—» for every bank).
+        $managers = collect($props['processBankManagers'])->keyBy('bank_name');
+        $this->assertSame('P-9', $managers['BPI']['lf_internal_number']);
+        $this->assertNull($managers['CGD']['lf_internal_number']);
     }
 
     // -- Mida --------------------------------------------------------------

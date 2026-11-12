@@ -5714,8 +5714,10 @@ class ProcessManagementController extends Controller
             // empresa), contacto inteiro — BankContactLayers/BankManagerPrecedence.
             'processBankManagers' => (function () use ($proposal) {
                 $layers = \App\Support\BankContactLayers::forProposal($proposal);
-                return $this->bankContactsFor($proposal, ['id', 'bank_name', 'gestor_nome', 'email', 'gestor_contacto', 'horario'])
-                    ->map(fn ($bc) => $layers->resolve($bc))
+                // LF-1755: resolve() returns only the contact fields, so L&F's own
+                // number at the bank is carried over from the registry row.
+                return $this->bankContactsFor($proposal, ['id', 'bank_name', 'gestor_nome', 'email', 'gestor_contacto', 'horario', 'lf_internal_number'])
+                    ->map(fn ($bc) => $layers->resolve($bc) + ['lf_internal_number' => $bc->lf_internal_number])
                     ->values();
             })(),
             // LF-100232 — each bank's DPA parts, shown under its DPA cell.

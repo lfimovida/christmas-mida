@@ -44,6 +44,13 @@ class BancoMutuanteController extends Controller
      */
     private const INTERNAL_NUMBER_RULES = ['nullable', 'string', 'max:64', 'regex:/^[A-Za-z0-9 .\/_-]+$/'];
 
+    /** #1075 validation: say which characters are allowed, with the field's own name. */
+    private const INTERNAL_NUMBER_MESSAGES = [
+        'lf_internal_number.regex' => 'O número interno só pode ter letras, números, espaços e os sinais . / _ -',
+    ];
+
+    private const INTERNAL_NUMBER_ATTRIBUTES = ['lf_internal_number' => 'número interno L&F'];
+
     /** Quem tem contacto próprio por banco: as gestoras, que são atribuídas a processos. */
     public const PERSONAL_LAYER_ROLES = ['CreditTeamManager', 'CreditManager'];
 
@@ -95,7 +102,7 @@ class BancoMutuanteController extends Controller
             // LF-1755: L&F's own number at this bank (quoted in every email to it).
             'lf_internal_number' => self::INTERNAL_NUMBER_RULES,
             'logo' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:16384'],
-        ]);
+        ], self::INTERNAL_NUMBER_MESSAGES, self::INTERNAL_NUMBER_ATTRIBUTES);
 
         $logoUrl = null;
         if ($request->hasFile('logo')) {
@@ -136,7 +143,7 @@ class BancoMutuanteController extends Controller
             'rates.*.valor' => ['nullable', 'string', 'max:255'],
             'rates.*.observacoes' => ['nullable', 'string', 'max:1000'],
             'logo' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:16384'],
-        ]);
+        ], self::INTERNAL_NUMBER_MESSAGES, self::INTERNAL_NUMBER_ATTRIBUTES);
 
         // Replace the logo when a new file is uploaded; keep the existing one
         // otherwise. Only delete previously uploaded files (under /storage/),
