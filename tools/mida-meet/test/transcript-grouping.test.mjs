@@ -42,3 +42,26 @@ test('equal timestamps keep input order; untimed or invalid fragments keep their
     assert.deepEqual(mixed.map((l) => l.text), ['z', 'a', 'sem tempo', 'nan']);
     assert.deepEqual(groupLines([]), []);
 });
+
+// LF-1780: cross-talk (12/11 meeting, 64:24-64:27) arrives as two speakers' words interleaved; each
+// speaker's turn is joined back so the minutes can tell who said «vou contactar».
+test('interleaved cross-talk is joined back per speaker', () => {
+    const out = groupLines([
+        frag('André', 0, 'Ainda'), frag('Francisco', 0, 'ter'), frag('André', 0.2, 'não...'), frag('Francisco', 0.3, 'a comunicação.'),
+        frag('André', 2, 'Tenho'), frag('Francisco', 2, 'Dizem-me'), frag('André', 2.1, 'uma lista'), frag('Francisco', 2.2, 'uma coisa.'),
+        frag('André', 3, 'de'), frag('Francisco', 3, 'Sim.'), frag('André', 3.1, 'empresas já e vou contactar.'),
+    ]);
+    assert.deepEqual(out.map((l) => `${l.speaker}: ${l.text}`), [
+        'André: Ainda não... Tenho uma lista de empresas já e vou contactar.',
+        'Francisco: ter a comunicação. Dizem-me uma coisa. Sim.',
+    ]);
+});
+
+test('cross-talk joining stops at a long pause, at Mida speaking and beyond three lines back', () => {
+    const pause = groupLines([frag('Ana', 0, 'um'), frag('Rui', 1, 'dois'), frag('Ana', 10, 'três')]);
+    assert.deepEqual(pause.map((l) => l.text), ['um', 'dois', 'três']);
+    const mida = groupLines([frag('Ana', 0, 'um'), { speaker: 'Mida', rel: 0.5, text: 'olá', mida: true }, frag('Ana', 1, 'dois')]);
+    assert.deepEqual(mida.map((l) => l.text), ['um', 'olá', 'dois']);
+    const far = groupLines([frag('Ana', 0, 'a'), frag('Rui', 0.1, 'b'), frag('Eva', 0.2, 'c'), frag('Zé', 0.3, 'd'), frag('Lu', 0.4, 'e'), frag('Ana', 0.5, 'f')]);
+    assert.deepEqual(far.map((l) => l.text), ['a', 'b', 'c', 'd', 'e', 'f']);
+});

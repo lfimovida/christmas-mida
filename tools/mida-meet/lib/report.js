@@ -23,6 +23,8 @@ const fmt = (sec) => {
  * Merge consecutive lines of the same speaker (gap <= `gap` s, <= `maxChars`) into sentence-level lines.
  * ponytail: time/length heuristic, not sentence detection - revisit if blocks still read choppy.
  */
+const CROSSTALK_BACK = 3;
+
 export function groupLines(lines, { gap = 2.5, maxChars = 500 } = {}) {
     // Providers can deliver fragments out of order: sort by time first (stable), so nothing is joined backwards.
     // An untimed fragment inherits the time of the one before it, which keeps it in its place.
@@ -30,13 +32,23 @@ export function groupLines(lines, { gap = 2.5, maxChars = 500 } = {}) {
     const sorted = lines.map((l, i) => { if (Number.isFinite(l.rel)) carry = l.rel; return { l, i, key: carry }; })
         .sort((a, b) => (a.key === b.key ? 0 : a.key - b.key) || a.i - b.i).map(({ l }) => l);
     const out = [];
+    const endOf = (x) => (Number.isFinite(x.end) ? x.end : x.rel);
     for (const l of sorted) {
-        const last = out.at(-1);
-        const lastEnd = last && (Number.isFinite(last.end) ? last.end : last.rel);
-        if (last && !l.mida && !last.mida && last.speaker === l.speaker && Number.isFinite(l.rel) && Number.isFinite(lastEnd)
-            && l.rel >= last.rel && l.rel - lastEnd <= gap && last.text.length + l.text.length < maxChars) {
-            last.text = `${last.text} ${l.text}`.replace(/\s+([,.!?;:])/g, '$1');
-            last.end = Math.max(lastEnd, Number.isFinite(l.end) ? l.end : l.rel);
+        // LF-1780: in cross-talk two speakers' fragments interleave word by word («André: empresas já e
+        // vou contactar» between «Francisco: Sim.»). Join the fragment to the same speaker's line up to
+        // CROSSTALK_BACK lines back while every line in between started inside that gap, so each turn
+        // reads as one sentence and the minutes can tell who said «vou contactar».
+        let target = null;
+        for (let k = out.length - 1; k >= 0 && k >= out.length - 1 - CROSSTALK_BACK; k--) {
+            const cand = out[k];
+            const candEnd = endOf(cand);
+            if (!Number.isFinite(candEnd) || !Number.isFinite(l.rel) || l.rel - candEnd > gap) break;
+            if (cand.speaker === l.speaker) { target = cand; break; }
+            if (cand.mida) break; // never join across Mida speaking
+        }
+        if (target && !l.mida && !target.mida && l.rel >= target.rel && target.text.length + l.text.length < maxChars) {
+            target.text = `${target.text} ${l.text}`.replace(/\s+([,.!?;:])/g, '$1');
+            target.end = Math.max(endOf(target), Number.isFinite(l.end) ? l.end : l.rel);
         } else out.push({ ...l });
     }
     return out;
