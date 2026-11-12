@@ -2,10 +2,12 @@
 // Ações e campos, node 703-1118). An on/off switch for settings that apply at
 // once (notificações, lembretes automáticos, «O que a Mida pode marcar»).
 //
-// - checked + onCheckedChange(next): controlled. Without checked it starts at
-//   defaultChecked and keeps its own state.
-// - label (optional): the setting's name, shown left of the switch; the whole
-//   row then toggles (a <label htmlFor>). description: a second, smaller line.
+// - checked + onCheckedChange(next): controlled (checked={null} counts as off,
+//   not as uncontrolled). Without checked it starts at defaultChecked and keeps
+//   its own state.
+// - label (optional): the setting's name, shown left of the switch; clicking
+//   the name toggles too (a <label htmlFor>). description: a second, smaller
+//   line under the name (only shown with a label).
 //   Without label pass aria-label (or aria-labelledby): a switch needs a name.
 // - Native <button role="switch" aria-checked>: Space and Enter toggle, no new
 //   dependency. disabled: not focusable, 40 % opacity.
@@ -37,8 +39,8 @@ const Toggle = forwardRef(function Toggle(
 ) {
     const autoId = useId();
     const switchId = id ?? `toggle-${autoId}`;
-    const descId = description ? `${switchId}-desc` : undefined;
-    const controlled = checked !== undefined && checked !== null;
+    const descId = label && description ? `${switchId}-desc` : undefined;
+    const controlled = checked !== undefined;
     const [own, setOwn] = useState(!!defaultChecked);
     const on = controlled ? !!checked : own;
 

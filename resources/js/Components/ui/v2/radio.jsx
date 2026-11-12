@@ -3,16 +3,17 @@
 // perfil). For 2-3 short options use the Segmented Control instead.
 //
 // - options: [{ value, label, description?, disabled? }]. value + onValueChange
-//   (value): controlled; without value it starts at defaultValue. Values match
-//   as strings, so «2» from the URL finds option 2. onValueChange runs only when
-//   the choice changes.
+//   (value): controlled (value={null} = nothing chosen); without value it
+//   starts at defaultValue. Values match as strings, so «2» from the URL finds
+//   option 2: values must be unique as strings (1 and «1» are the same option).
+//   onValueChange runs only when the choice changes.
 // - The group needs a name: label (shown above, as the group's legend) or
 //   aria-label / aria-labelledby.
 // - WAI-ARIA radio group, native buttons, no new dependency: role="radiogroup",
 //   each option role="radio" aria-checked. One Tab stop: the chosen option, or
 //   the first enabled one when nothing is chosen. ↓/→ and ↑/← move to the
-//   next/previous enabled option, wrap, and choose it; Space chooses the
-//   focused one. Disabled options are skipped. disabled on the group: all off.
+//   next/previous enabled option, wrap, and choose it; Space (the native
+//   button click) chooses the focused one. Disabled options are skipped. disabled on the group: all off.
 // - Look (Figma State = Off | On): circle 20 px rounded-full; Off = bg/surface-
 //   raised with border/strong; On = action/selected with a bg/surface-raised
 //   dot. Each option is a row ≥ 44 px high (tap target), label to the right.
@@ -60,7 +61,6 @@ export function chooseResult(option, value, groupDisabled = false) {
 export function radioKeyAction(key, index, list, groupDisabled = false) {
     const none = { prevent: false, focus: null, choose: null };
     if (groupDisabled || !list[index]) return none;
-    if (key === " ") return { prevent: true, focus: null, choose: list[index] };
     const next = radioKeyIndex(key, index, list);
     if (next === null) return none;
     return { prevent: true, focus: next, choose: list[next] };
@@ -78,7 +78,7 @@ const RadioGroup = forwardRef(function RadioGroup(
     const autoId = useId();
     const labelId = label ? `radio-${autoId}-label` : undefined;
     const list = radioOptions(options);
-    const controlled = !isNil(value);
+    const controlled = value !== undefined;
     const [own, setOwn] = useState(defaultValue);
     const current = controlled ? value : own;
     const stop = tabStopIndex(list, current, disabled);
@@ -114,7 +114,8 @@ const RadioGroup = forwardRef(function RadioGroup(
             {list.map((option, index) => {
                 const checked = same(option.value, current);
                 const off = disabled || !!option.disabled;
-                const descId = option.description ? `radio-${autoId}-${index}-desc` : undefined;
+                const nameId = `radio-${autoId}-${index}`;
+                const descId = option.description ? `${nameId}-desc` : undefined;
                 return (
                     <button
                         key={String(option.value)}
@@ -122,6 +123,7 @@ const RadioGroup = forwardRef(function RadioGroup(
                         type="button"
                         role="radio"
                         aria-checked={checked}
+                        aria-labelledby={nameId}
                         aria-describedby={descId}
                         data-state={checked ? "on" : "off"}
                         disabled={off}
@@ -144,7 +146,7 @@ const RadioGroup = forwardRef(function RadioGroup(
                             {checked && <span className="block size-2 rounded-full bg-surface-raised" />}
                         </span>
                         <span className="min-w-0">
-                            <span className="block text-sm text-fg-primary">{option.label}</span>
+                            <span id={nameId} className="block text-sm text-fg-primary">{option.label}</span>
                             {option.description && (
                                 <span id={descId} className="block text-xs text-fg-secondary">
                                     {option.description}
