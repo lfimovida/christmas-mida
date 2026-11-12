@@ -1,6 +1,6 @@
 // LF-100709 — «Consulta de Contratos» e «Carteiras por Utilizador» paginadas
-// no cliente, num render real (reactHarness): o tamanho da página, «Página X
-// de Y», a página em ?pagina= pelo router do Inertia, a volta à página 1 ao
+// no cliente, num render real (reactHarness): o tamanho e o intervalo da
+// página, ?pagina= pelo router do Inertia, a volta à página 1 ao
 // mudar um filtro, e as contagens/totais que NÃO dependem da página.
 //
 // Correr: `node tests/js/contractsWalletsPagination.test.mjs`.
@@ -27,8 +27,12 @@ const STUBS = {
             visit() {}, post() {}, reload() {},
             page: { component: 'X', url: '/', props: {} },
             replaceState(page) { this.page = page; window.history.replaceState(page, '', page.url); },
+            on(event, callback) {
+                window.addEventListener('inertia:' + event, callback);
+                return () => window.removeEventListener('inertia:' + event, callback);
+            },
         };
-        export const usePage = () => ({ props: { auth: { user: { name: 'T' } }, routeAccess: { reviewProposals: true } } });
+        export const usePage = () => ({ url: window.inertiaUrl, props: { auth: { user: { name: 'T' } }, routeAccess: { reviewProposals: true } } });
         export const Link = ({ children, ...p }) => React.createElement('a', p, children);
         export const Head = () => null;`,
     '@/Layouts/AuthenticatedLayout': `
@@ -70,7 +74,12 @@ globalThis.route = (name, id) => `/__route__/${name}${id !== undefined ? '/' + i
 let replaced = [];
 function setUrl(path) {
     const u = new URL(path, 'https://lf.test');
+    const events = new EventTarget();
     globalThis.window = {
+        inertiaUrl: path,
+        addEventListener: events.addEventListener.bind(events),
+        removeEventListener: events.removeEventListener.bind(events),
+        dispatchEvent: events.dispatchEvent.bind(events),
         location: { href: u.toString(), search: u.search },
         history: {
             state: { inertia: true },
@@ -84,6 +93,12 @@ function setUrl(path) {
         },
         matchMedia: () => ({ matches: true }),
     };
+}
+
+function restoreInertiaUrl(url) {
+    const page = { component: 'X', url, props: {} };
+    window.history.replaceState(page, '', url);
+    window.dispatchEvent(new CustomEvent('inertia:navigate', { detail: { page } }));
 }
 
 const walk = (n, fn) => { for (const c of n.children ?? []) { fn(c); walk(c, fn); } };
@@ -116,7 +131,7 @@ test('contratos: 60 pessoas → 25 na página 1 de 3; os separadores contam as 6
     replaced = []; setUrl('/painel/consulta-contratos');
     const tree = mount(Contracts, contractProps(C(60)));
     assert.equal(rows(tree).length, 25);
-    assert.match(textOf(tree), /Página 1 de 3/);
+    assert.match(textOf(tree), /1–25 de 60/);
     assert.equal(byLabel(tree, 'Página 1').props['aria-current'], 'page');
     // as contagens vêm do servidor, sobre a lista filtrada inteira
     assert.match(textOf(tree), /Todos60/);
@@ -128,7 +143,7 @@ test('contratos: seguinte → página 2 na URL (pelo router), as linhas 26–50,
     replaced = []; setUrl('/painel/consulta-contratos?nome=ana');
     const tree = mount(Contracts, contractProps(C(60)));
     act(() => byLabel(tree, 'Página seguinte').props.onClick());
-    assert.match(textOf(tree), /Página 2 de 3/);
+    assert.match(textOf(tree), /26–50 de 60/);
     const nomes = rows(tree).map(textOf);
     assert.equal(nomes.length, 25);
     assert.ok(nomes[0].startsWith('Consultor 26'));
@@ -143,25 +158,36 @@ test('contratos: seguinte → página 2 na URL (pelo router), as linhas 26–50,
 test('contratos: ?pagina=2 ao abrir abre a 2; ?pagina=99 é corrigida para a última', () => {
     replaced = []; setUrl('/painel/consulta-contratos?pagina=2');
     let tree = mount(Contracts, contractProps(C(60)));
-    assert.match(textOf(tree), /Página 2 de 3/);
+    assert.match(textOf(tree), /26–50 de 60/);
     tree.unmount();
-    replaced = []; setUrl('/painel/consulta-contratos?pagina=99');
+    const invalidUrl = '/painel/consulta-contratos?cargo=Consultant&pagina=99';
+    replaced = []; setUrl(invalidUrl);
+    let nextFrame;
+    window.requestAnimationFrame = (callback) => {
+        nextFrame = callback;
+        return 1;
+    };
+    window.cancelAnimationFrame = () => {};
     tree = mount(Contracts, contractProps(C(60)));
-    assert.match(textOf(tree), /Página 3 de 3/);
-    assert.equal(replaced.at(-1).url, '/painel/consulta-contratos?pagina=3');
+    assert.match(textOf(tree), /51–60 de 60/);
+    act(() => nextFrame());
+    assert.equal(window.location.search, '?cargo=Consultant&pagina=3');
+    act(() => restoreInertiaUrl(invalidUrl));
+    assert.equal(replaced.at(-1).url, '/painel/consulta-contratos?cargo=Consultant&pagina=3');
+    assert.equal(replaced.at(-1).state.url, replaced.at(-1).url);
     tree.unmount();
 });
 
 test('contratos: escolher um estado volta à página 1 (não só à última que exista)', () => {
     replaced = []; setUrl('/painel/consulta-contratos?pagina=3');
     const tree = mount(Contracts, contractProps(C(60)));
-    assert.match(textOf(tree), /Página 3 de 3/, 'premissa');
+    assert.match(textOf(tree), /51–60 de 60/, 'premissa');
     const tab = all(tree, (n) => n.type === 'button' && textOf(n).startsWith('Pendentes'))[0];
     act(() => tab.props.onClick());
     // o servidor responde com as 40 pendentes (2 páginas): sem a volta à 1, a
     // página 3 seria só corrigida para a 2 e o defeito ficava escondido
     act(() => setHostProps(contractProps(C(40), 'pendente')));
-    assert.match(textOf(tree), /Página 1 de 2/);
+    assert.match(textOf(tree), /1–25 de 40/);
     assert.ok(rows(tree).map(textOf)[0].startsWith('Consultor 1'));
     tree.unmount();
 });
@@ -170,23 +196,23 @@ test('contratos: escolher um cargo volta à página 1', () => {
     replaced = []; setUrl('/painel/consulta-contratos?pagina=3');
     const props = { ...contractProps(C(60)), roles: [{ value: 'de', label: 'DE' }] };
     const tree = mount(Contracts, props);
-    assert.match(textOf(tree), /Página 3 de 3/, 'premissa');
+    assert.match(textOf(tree), /51–60 de 60/, 'premissa');
     const select = all(tree, (n) => n.type === 'select' && n.props.id === 'contracts-role')[0];
     act(() => select.props.onChange({ target: { value: 'de' } }));
     act(() => setHostProps({ ...props, consultants: C(40), filters: { cargo: 'de' } }));
-    assert.match(textOf(tree), /Página 1 de 2/);
+    assert.match(textOf(tree), /1–25 de 40/);
     tree.unmount();
 });
 
 test('contratos: procurar pelo nome volta à página 1 (depois da pausa de 350 ms)', async () => {
     replaced = []; setUrl('/painel/consulta-contratos?pagina=3');
     const tree = mount(Contracts, contractProps(C(60)));
-    assert.match(textOf(tree), /Página 3 de 3/, 'premissa');
+    assert.match(textOf(tree), /51–60 de 60/, 'premissa');
     const input = all(tree, (n) => n.type === 'input' && n.props.placeholder === 'Procurar pelo nome…')[0];
     act(() => input.props.onChange({ target: { value: 'cons' } }));
     await act(() => new Promise((r) => setTimeout(r, 450)));
     act(() => setHostProps(contractProps(C(40))));
-    assert.match(textOf(tree), /Página 1 de 2/);
+    assert.match(textOf(tree), /1–25 de 40/);
     tree.unmount();
 });
 
@@ -218,7 +244,7 @@ test('carteiras: 30 pessoas → 12 por página (3 páginas), o total global não
     replaced = []; setUrl('/painel/carteiras');
     const tree = mount(Wallets, walletProps(30));
     assert.equal(walletCards(tree).length, 12);
-    assert.match(textOf(tree), /Página 1 de 3/);
+    assert.match(textOf(tree), /1–12 de 30/);
     const total = /98\.765,43\s€/;
     assert.match(textOf(tree), total);
     act(() => byLabel(tree, 'Página 3').props.onClick());
@@ -232,12 +258,12 @@ test('carteiras: 30 pessoas → 12 por página (3 páginas), o total global não
 test('carteiras: abrir uma pessoa e «Voltar» regressa à mesma página', () => {
     replaced = []; setUrl('/painel/carteiras?pagina=2');
     const tree = mount(Wallets, walletProps(30));
-    assert.match(textOf(tree), /Página 2 de 3/);
+    assert.match(textOf(tree), /13–24 de 30/);
     act(() => walletCards(tree)[0].props.onClick());
     assert.match(textOf(tree), /Carteira: Pessoa 13/);
     const back = all(tree, (n) => n.type === 'button' && textOf(n).includes('Voltar'))[0];
     act(() => back.props.onClick());
-    assert.match(textOf(tree), /Página 2 de 3/);
+    assert.match(textOf(tree), /13–24 de 30/);
     tree.unmount();
 });
 

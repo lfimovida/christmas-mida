@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from "react";
 import { Link, router, usePage } from "@inertiajs/react";
 import Pagination from "@/Components/Pagination";
 import { paginate, readPageParam, withPageParam } from "@/lib/clientPagination";
-import { replaceUrlKeepingInertia } from "@/lib/inertiaUrl";
+import { syncUrlAfterInertiaNavigation } from "@/lib/inertiaUrl";
 import { Bar } from "react-chartjs-2";
 import RankingTeam from "./RankingTeam";
 import { IoCaretUpOutline } from "react-icons/io5";
@@ -65,7 +65,8 @@ export default function WalletsDashboard({ resultados }) {
     // LF-100408 — a lista de apólices (/proposta/revisao) não abre para todos
     // os papéis que veem as carteiras (o Coordenador Nacional leva 404): sem
     // acesso à rota, a contagem fica sem link.
-    const canReviewProposals = usePage().props?.routeAccess?.reviewProposals === true;
+    const { props, url } = usePage();
+    const canReviewProposals = props?.routeAccess?.reviewProposals === true;
     const selectedUserIdFromUrl = resultados?.selected_user_id;
     const walletByUser = resultados?.by_user?.wallet_values || [];
     const cancelledWalletByUser = resultados?.by_user?.cancelled_wallet || {};
@@ -119,12 +120,9 @@ export default function WalletsDashboard({ resultados }) {
     const pageData = paginate(userList, page, WALLETS_PAGE_SIZE);
 
     useEffect(() => {
-        if (typeof window === "undefined" || viewMode !== 'global') return;
-        const next = withPageParam(window.location.href, pageData.page);
-        if (next !== window.location.href) {
-            replaceUrlKeepingInertia(next, router);
-        }
-    }, [pageData.page, viewMode]);
+        if (viewMode !== 'global') return;
+        return syncUrlAfterInertiaNavigation(url, router, (href) => withPageParam(href, pageData.page));
+    }, [url, pageData.page, viewMode]);
 
     const handlePageChange = (next) => {
         setPage(next);
@@ -479,6 +477,7 @@ export default function WalletsDashboard({ resultados }) {
                     className="mt-6"
                     page={pageData.page}
                     pageCount={pageData.pageCount}
+                    range={pageData}
                     onPageChange={handlePageChange}
                 />
             </div>

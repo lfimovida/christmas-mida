@@ -6,7 +6,7 @@ import { fieldClass } from "@/lib/fieldStyles";
 import { cn } from "@/lib/utils";
 import Pagination from "@/Components/Pagination";
 import { paginate, readPageParam, withPageParam } from "@/lib/clientPagination";
-import { replaceUrlKeepingInertia } from "@/lib/inertiaUrl";
+import { syncUrlAfterInertiaNavigation } from "@/lib/inertiaUrl";
 
 // LF-100709 — a lista inteira (centenas de pessoas) passava dos 20 000 px num
 // telemóvel. Pagina-se no cliente, como a Equipa (LF-100369 F6): o servidor já
@@ -21,7 +21,7 @@ const STATUS_META = {
 };
 
 export default function ConsultantContractsIndex({ consultants = [], counts = {}, filters = {}, statuses = [], roles = [] }) {
-    const { auth } = usePage().props;
+    const { props: { auth }, url } = usePage();
     const [nome, setNome] = useState(filters.nome || "");
     const estado = filters.estado || null;
     // LF-100291 — filtro por cargo (Consultores, DE, DDJ), vindo dos cartões «Por cargo».
@@ -70,15 +70,7 @@ export default function ConsultantContractsIndex({ consultants = [], counts = {}
 
     const pageData = paginate(consultants, page, CONTRACTS_PAGE_SIZE);
 
-    // A URL segue a página, sem uma entrada no histórico por clique; se a lista
-    // encolheu e a página pedida já não existe, escreve a página corrigida.
-    useEffect(() => {
-        if (typeof window === "undefined") return;
-        const next = withPageParam(window.location.href, pageData.page);
-        if (next !== window.location.href) {
-            replaceUrlKeepingInertia(next, router);
-        }
-    }, [pageData.page]);
+    useEffect(() => syncUrlAfterInertiaNavigation(url, router, (href) => withPageParam(href, pageData.page)), [url, pageData.page]);
 
     const handlePageChange = (next) => {
         setPage(next);
@@ -209,6 +201,7 @@ export default function ConsultantContractsIndex({ consultants = [], counts = {}
                         className="mt-6"
                         page={pageData.page}
                         pageCount={pageData.pageCount}
+                        range={pageData}
                         onPageChange={handlePageChange}
                     />
                     </>

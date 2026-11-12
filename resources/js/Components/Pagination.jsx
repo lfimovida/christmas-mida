@@ -7,7 +7,7 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 // «Página X de Y», anterior/seguinte e os números vizinhos; a página atual leva
 // aria-current="page". Não guarda estado: quem a usa passa `page` e recebe
 // `onPageChange(n)`.
-export default function Pagination({ page, pageCount, onPageChange, className = "", label = "Paginação" }) {
+export default function Pagination({ page, pageCount, range, onPageChange, className = "", label = "Paginação" }) {
     const last = Math.max(1, pageCount || 1);
     const current = clampPage(page, last);
     if (last <= 1) return null;
@@ -20,7 +20,7 @@ export default function Pagination({ page, pageCount, onPageChange, className = 
     return (
         <nav aria-label={label} className={cn("flex flex-col items-center gap-2", className)}>
             <p className="text-sm text-neutral-700" aria-live="polite">
-                Página {current} de {last}
+                {range ? `${range.from}–${range.to} de ${range.total}` : `Página ${current} de ${last}`}
             </p>
             <ul className="flex flex-wrap items-center justify-center gap-1">
                 <li>
