@@ -19,8 +19,8 @@ test('link-acção passa quando o destino está em allowed', () => {
   assert.deepEqual(homeLinksOutsideMatrix([RESET], { allowed: [SECTOR] }), []);
 });
 
-test('link-acção passa quando o destino é uma chave de redirects', () => {
-  assert.deepEqual(homeLinksOutsideMatrix([RESET], { allowed: [], redirects: { [SECTOR]: '/painel' } }), []);
+test('link-acção é reportado quando o destino só aparece em redirects (o papel não o abre)', () => {
+  assert.deepEqual(homeLinksOutsideMatrix([RESET], { allowed: [], redirects: { [SECTOR]: '/painel' } }), [RESET]);
 });
 
 test('link-acção sem o destino na matriz é reportado (o buraco do #1051)', () => {

@@ -97,8 +97,8 @@ export const IGNORED_HOME_LINKS: { pattern: RegExp; why: string }[] = [
 /**
  * Links-acção da página inicial: não são páginas, fazem uma coisa e
  * redireccionam. Ao contrário de IGNORED_HOME_LINKS, só contam como «na
- * matriz» para um papel cuja matriz tem o DESTINO (`allowed` ou chave de
- * `redirects`). Um papel que mostre o cartão sem poder abrir o destino fica
+ * matriz» para um papel que ABRE o destino (`allowed`; uma chave de
+ * `redirects` não chega: o papel é mandado para outro lado). Um papel que mostre o cartão sem poder abrir o destino fica
  * vermelho, em vez de passar calado (nota do Ricardo no #1051).
  */
 export const HOME_ACTION_LINKS: { pattern: RegExp; target: string; why: string }[] = [
@@ -122,7 +122,7 @@ export function homeLinksOutsideMatrix(
     if (inMatrix(l) || knownWrong.includes(l)) return false;
     if (IGNORED_HOME_LINKS.some((i) => i.pattern.test(l))) return false;
     const action = HOME_ACTION_LINKS.find((a) => a.pattern.test(l));
-    return !(action && inMatrix(action.target));
+    return !(action && access.allowed.includes(action.target));
   });
 }
 
