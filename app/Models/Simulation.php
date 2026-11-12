@@ -107,8 +107,13 @@ class Simulation extends Model
             return true;
         }
         $lead = $this->lead_id ? $this->lead : null;
+        // A pool/unowned lead is visible company-wide (and userMayWorkLead says yes to it
+        // for COMPANY_WIDE_ROLES), so it never opens the simulation: only a worked lead does.
+        if ($lead === null || ($lead->owner_id === null && $lead->assigned_consultant_id === null)) {
+            return false;
+        }
 
-        return $lead !== null && app(\App\Http\Controllers\LeadController::class)->userMayWorkLead($lead, $user);
+        return app(\App\Http\Controllers\LeadController::class)->userMayWorkLead($lead, $user);
     }
 
     /** LF-100249 — the Lead Centre lead this public simulation created or updated. */

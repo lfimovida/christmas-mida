@@ -122,6 +122,18 @@ class SimulationViewAccessTest extends TestCase
         $this->open($worker, $unownedSimulation->id)->assertNotFound();
     }
 
+    public function test_company_wide_roles_do_not_open_a_simulation_through_an_unowned_lead(): void
+    {
+        // Every site simulation with a contact creates an unowned lead (captureSimulationLead);
+        // the company-wide Lead Centre roles see that lead, but not the simulation's NIF/form_data.
+        $unowned = Lead::create(['name' => 'Visitante', 'email' => 'visitante@exemplo.pt', 'source' => 'pessoal', 'interest' => 'seguro']);
+        $simulation = $this->publicSimulation(['lead_id' => $unowned->id]);
+
+        foreach (['CreditManager', 'NationalCoordinator', 'AdministrativeCoordinator', 'Coordinator', 'FinancialDirector'] as $role) {
+            $this->open($this->user($role), $simulation->id)->assertNotFound();
+        }
+    }
+
     public function test_the_lead_page_offers_the_link_only_to_who_can_open_it(): void
     {
         $worker = $this->user('Consultant');
