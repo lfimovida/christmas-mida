@@ -17,7 +17,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -222,4 +222,69 @@ test('resources/js: todos os <Button> usam variantes e tamanhos que existem', ()
         for (const v of unknownButtonProps(readFileSync(f, 'utf8'))) bad.push(`${relative(root, f)}: ${v}`);
     }
     assert.deepEqual(bad, []);
+});
+
+// ── Tokens 2.0 (LF-100710, Plataforma 2.0 A1) ───────────────────────────────
+// As cores vivem em design-tokens.js; o DESIGN.md lista os tokens 2.0 que
+// existem. Estes testes impedem as duas coisas de se afastarem, e impedem que
+// um alias antigo desapareça enquanto há código que o usa.
+const tokens = await import(pathToFileURL(join(root, 'design-tokens.js')).href);
+
+const flatten = (group) => Object.entries(group).flatMap(([name, v]) =>
+    Object.keys(v).map((k) => (k === 'DEFAULT' ? name : `${name}-${k}`)));
+
+test('DESIGN.md lista exatamente os tokens 2.0 de design-tokens.js', () => {
+    const md = readFileSync(join(root, 'DESIGN.md'), 'utf8');
+    const block = md.split('<!-- tokens-2.0:start -->')[1]?.split('<!-- tokens-2.0:end -->')[0];
+    assert.ok(block, 'DESIGN.md perdeu os marcadores <!-- tokens-2.0:start/end -->');
+    // Nome e valor: `| \`fg-primary\` | text/primary | #201E1D | … |`.
+    const documented = [...block.matchAll(/^\|\s*`([a-z0-9-]+)`\s*\|[^|]*\|\s*(#[0-9A-Fa-f]{6,8})\s*\|/gm)]
+        .map((m) => `${m[1]} ${m[2].toUpperCase()}`).sort();
+    const code = Object.entries(tokens.semantic).flatMap(([g, v]) =>
+        Object.entries(v).map(([k, val]) => `${k === 'DEFAULT' ? g : `${g}-${k}`} ${val.toUpperCase()}`)).sort();
+    assert.ok(code.length > 50, `premissa: os tokens 2.0 foram lidos (${code.length})`);
+    assert.deepEqual(documented, code);
+});
+
+test('os nomes antigos continuam lá como aliases (nenhum ecrã perde a cor)', () => {
+    assert.deepEqual(Object.keys(tokens.legacy).sort(),
+        ['accent', 'danger', 'error', 'info', 'neutral', 'primary', 'secondary', 'success', 'warning', 'white']);
+    assert.deepEqual(Object.keys(tokens.legacy.neutral).sort(), ['100', '200', '300', '400', '50', '500', '600', '700', '800', '900', '950']);
+    assert.deepEqual(Object.keys(tokens.legacy.accent).sort(), ['DEFAULT', 'foreground', 'hover', 'ink', 'light']);
+    // Os grupos 2.0 não pisam nenhum nome antigo.
+    for (const g of Object.keys(tokens.semantic)) assert.ok(!(g in tokens.legacy), `${g} colide com um alias antigo`);
+});
+
+test('os neutros são todos da escala quente do 2.0 (nada de cinzento frio de volta)', () => {
+    const warm = new Set(Object.values(tokens.warmNeutral));
+    const cinzas = [
+        ...Object.values(tokens.legacy.neutral),
+        ...Object.values(tokens.legacy.primary),
+        ...Object.values(tokens.legacy.secondary),
+    ];
+    for (const c of cinzas) assert.ok(warm.has(c), `${c} não é da escala quente`);
+});
+
+test('o dourado e as cores de estado não mudaram no A1 (só os neutros)', () => {
+    // Mudam nos cards seguintes do épico LF-1680, atrás de uma flag: quem as
+    // mudar atualiza este teste e o DESIGN.md no mesmo PR.
+    const { accent, success, warning, error, danger, info } = tokens.legacy;
+    assert.deepEqual({ ...accent, foreground: undefined }, { DEFAULT: '#EAB849', hover: '#D4A43F', light: '#F8E9B8', ink: '#7A5B00', foreground: undefined });
+    assert.deepEqual({ success, warning, error, danger, info }, {
+        success: { DEFAULT: '#15803D', light: '#DCFCE7' },
+        warning: { DEFAULT: '#C2410C', light: '#FFEDD5' },
+        error: { DEFAULT: '#B91C1C', light: '#FEE2E2' },
+        danger: { DEFAULT: '#B91C1C', hover: '#991B1B', light: '#FEE2E2' },
+        info: { DEFAULT: '#1D4ED8', light: '#DBEAFE' },
+    });
+});
+
+test('a imagem Docker copia todos os ficheiros que o tailwind.config.js importa', () => {
+    // Sem o COPY, o `npm run build` do Dockerfile falha (MODULE_NOT_FOUND) e
+    // nenhum deploy constrói; nem esta guarda nem o job de PR constroem a imagem.
+    const cfg = readFileSync(join(root, 'tailwind.config.js'), 'utf8');
+    const locais = [...cfg.matchAll(/from\s+["']\.\/([^"']+)["']/g)].map((m) => m[1]);
+    assert.ok(locais.includes('design-tokens.js'), 'premissa: o config importa design-tokens.js');
+    const copies = readFileSync(join(root, 'Dockerfile'), 'utf8').split('\n').filter((l) => /^COPY\s/.test(l)).join(' ');
+    for (const f of locais) assert.match(copies, new RegExp(`\\s${f.replace('.', '\\.')}(\\s|$)`), `Dockerfile não copia ${f}`);
 });

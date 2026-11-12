@@ -204,7 +204,7 @@ export default function PdeadsEligible({ auth, consultants, renewals }) {
                                     id="renewal-status"
                                     value={renewalStatus}
                                     onChange={(event) => setRenewalStatus(event.target.value)}
-                                    className="rounded-md border-neutral-300"
+                                    className="rounded-lg border-neutral-300"
                                 >
                                     <option value="all">Todos</option>
                                     <option value="expired">Curso expirado</option>
@@ -228,7 +228,7 @@ export default function PdeadsEligible({ auth, consultants, renewals }) {
                                     value={renewalSearch}
                                     onChange={(event) => setRenewalSearch(event.target.value)}
                                     placeholder="Nome da pessoa"
-                                    className="w-full rounded-md border-neutral-300"
+                                    className="w-full rounded-lg border-neutral-300"
                                 />
                             </div>
                         </div>
