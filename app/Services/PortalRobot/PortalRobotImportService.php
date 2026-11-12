@@ -398,7 +398,16 @@ final class PortalRobotImportService
         return $document;
     }
 
-    /** Títulos dos espaços dos portais pedidos neste processo que ainda não têm ficheiro para o titular. */
+    /**
+     * O que ainda falta dos portais para o titular, para a linha «Ainda em falta».
+     *
+     * Um espaço vazio aparece pelo seu título. Um espaço que serve DOIS
+     * documentos do robô (IRS + nota de liquidação; não dívida AT + SS) não
+     * fica completo com o primeiro (LF-100660): se só tem ficheiros do robô,
+     * aparece o documento que falta, pelo nome, como a página já o oferece
+     * (PortalRobotSessionService::offer). Um ficheiro carregado à mão nesse
+     * espaço não diz qual dos dois é, por isso o espaço conta como entregue.
+     */
     public static function missingPortalSlots(Proposal $proposal, AccountHolder $holder): array
     {
         $proposal->loadProposalDetails();
@@ -410,13 +419,35 @@ final class PortalRobotImportService
                 ->filter(fn (FundingRequiredDocument $s) => in_array(trim($s->title), $titles, true)));
         }
 
-        return $slots->filter(function (FundingRequiredDocument $s) use ($proposal, $holder) {
-            return ! Document::where('proposal_id', $proposal->id)
+        $filedByRobot = null;
+        $missing = [];
+        foreach ($slots as $s) {
+            $origins = Document::where('proposal_id', $proposal->id)
                 ->where('funding_required_document_id', $s->id)
                 ->when($s->is_per_holder, fn ($q) => $q->where('account_holder_id', $holder->id))
                 ->whereNull('purged_at')
-                ->exists();
-        })->pluck('title')->values()->all();
+                ->pluck('origin');
+            if ($origins->isEmpty()) {
+                $missing[] = $s->title;
+                continue;
+            }
+            $docs = array_keys(self::SLOT_TITLES, trim($s->title), true);
+            if (count($docs) < 2 || $origins->contains(fn ($o) => $o !== self::ORIGIN)) {
+                continue;
+            }
+            $filedByRobot ??= PortalRobotSessionService::filedByRobot($proposal);
+            // num espaço que não é por titular, conta o que o robô arquivou para qualquer titular
+            $filed = $s->is_per_holder
+                ? ($filedByRobot[$holder->id] ?? [])
+                : array_merge([], ...array_values($filedByRobot));
+            foreach ($docs as $doc) {
+                if (! isset($filed[$doc])) {
+                    $missing[] = self::DOC_LABELS[$doc];
+                }
+            }
+        }
+
+        return array_values(array_unique($missing));
     }
 
     private static function notify(Proposal $proposal, AccountHolder $holder, PortalRobotRun $run): void

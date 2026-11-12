@@ -171,8 +171,11 @@ final class PortalRobotSessionService
             ?? $propertySlots->first(fn (FundingRequiredDocument $s) => trim($s->title) === $title);
     }
 
-    /** holder id → doc id → true, para o que o robô arquivou e ainda está nos documentos. */
-    private static function filedByRobot(Proposal $proposal): array
+    /**
+     * holder id → doc id → true, para o que o robô arquivou e ainda está nos
+     * documentos. Também a linha «Ainda em falta» do aviso à equipa (LF-100660).
+     */
+    public static function filedByRobot(Proposal $proposal): array
     {
         $rows = [];
         foreach (PortalRobotRun::where('proposal_id', $proposal->id)->get() as $run) {
