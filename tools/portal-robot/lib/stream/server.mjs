@@ -4,7 +4,8 @@
 //
 //   POST   /sessions          signed  {sid, portal, docs, allow_issue, year?}
 //   DELETE /sessions/<sid>    signed  ends and destroys a session
-//   GET    /healthz                   {ok, sessions}
+//   GET    /healthz                   {ok, sessions, version?, launcher?: 'up'|'down'} (launcher: remote launcher only;
+//                                      version: buildFingerprint() of the image tag, never the tag itself)
 //   WS     /ws                        first message {type:'hello', ticket}
 //
 // Callbacks: POST <callbackBase>/internal/portal-robot/sessions/<sid>/<kind>
@@ -13,6 +14,7 @@
 //
 // Logging goes through makeLogger (an allowlist of fields). WebSocket
 // messages are never logged; neither are request bodies.
+import { createHash } from 'node:crypto';
 import http from 'node:http';
 import { WebSocketServer } from 'ws';
 import { DOC_IDS } from '../collectors.mjs';
@@ -59,6 +61,18 @@ const json = (res, status, obj) => {
  * @param {Function} [o.log]
  * @param {typeof fetch} [o.fetch]
  */
+
+/**
+ * LF-100726 — what the public /healthz reports instead of the image tag: "b-" and the
+ * first 16 hex of sha256("lf-portal-robot\n" + tag). It changes with every build, so a
+ * deploy can still tell the new robot from the old one (deploy/wait-portal-idle.sh
+ * computes the same value), but it does not say which commit runs.
+ * Test vector: buildFingerprint('prod-abc') === 'b-5b63b4260349e916'.
+ */
+export function buildFingerprint(tag) {
+    return 'b-' + createHash('sha256').update('lf-portal-robot\n' + String(tag)).digest('hex').slice(0, 16);
+}
+
 export async function startStreamServer(o) {
     const log = o.log || makeLogger();
     const hosts = resolveHosts(o.hosts);
@@ -66,6 +80,7 @@ export async function startStreamServer(o) {
     const doFetch = o.fetch || fetch;
     const sessions = new Map();
     const usedNonces = new Map(); // nonce → exp
+    let launcherHealth = { up: false, at: -Infinity, pending: null };
     const allowedOrigins = new Set((o.allowedOrigins || []).map((s) => new URL(s).origin));
 
     async function callback(sid, kind, payload) {
@@ -137,9 +152,31 @@ export async function startStreamServer(o) {
     }
 
     const server = http.createServer(async (req, res) => {
-        const url = new URL(req.url, 'http://localhost');
         try {
-            if (req.method === 'GET' && url.pathname === '/healthz') return json(res, 200, { ok: true, sessions: sessions.size });
+            // LF-100690: inside the try, so a malformed request target is a 400, not a crash
+            const url = new URL(req.url, 'http://localhost');
+            if (req.method === 'GET' && url.pathname === '/healthz') {
+                // LF-100699: with the remote launcher, a robot is only usable when the launcher answers too.
+                // Cached: this route is public, and must not turn into one launcher call per request.
+                const body = { ok: true, sessions: sessions.size };
+                // LF-100614: the image tag this robot runs, so a deploy can tell the new one from the old
+                // LF-100726: a fingerprint, not the tag: this route is public, and the tag
+                // (prod-<git sha>) says which commit runs. The deploy hashes the tag it expects.
+                if (o.version) body.version = buildFingerprint(o.version);
+                if (typeof o.launcher?.healthy === 'function') {
+                    // concurrent requests share the check in flight (validation of #975)
+                    if (!launcherHealth.pending && Date.now() - launcherHealth.at >= (o.launcherHealthTtlMs ?? 10_000)) {
+                        launcherHealth.pending = Promise.resolve(o.launcher.healthy())
+                            .catch(() => false)
+                            .then((up) => {
+                                launcherHealth = { up, at: Date.now(), pending: null };
+                                return up;
+                            });
+                    }
+                    body.launcher = (await (launcherHealth.pending ?? launcherHealth.up)) ? 'up' : 'down';
+                }
+                return json(res, 200, body);
+            }
             const signed = (body) => verifyRequest(o.secret, req.headers[SIGNATURE_HEADER], req.method, url.pathname, body);
             if (req.method === 'POST' && url.pathname === '/sessions') {
                 const body = await readBody(req);
@@ -165,36 +202,54 @@ export async function startStreamServer(o) {
 
     const wss = new WebSocketServer({ noServer: true, maxPayload: 4096, perMessageDeflate: false });
     server.on('upgrade', (req, socket, head) => {
-        const url = new URL(req.url, 'http://localhost');
+        // LF-100690 (audit #57): anything thrown or emitted here before the ticket is
+        // checked would be uncaught and stop the whole service (every live session).
+        socket.on('error', (e) => log('upgrade_socket_error', { reason: safeErrorNote(e) }));
+        let url;
+        try {
+            url = new URL(req.url, 'http://localhost');
+        } catch {
+            socket.end('HTTP/1.1 400 Bad Request\r\n\r\n');
+            return;
+        }
         if (url.pathname !== '/ws' || (allowedOrigins.size && !allowedOrigins.has(String(req.headers.origin || '')))) {
             socket.end('HTTP/1.1 403 Forbidden\r\n\r\n');
             return;
         }
         wss.handleUpgrade(req, socket, head, (ws) => {
+            // an oversized or malformed frame before the hello: ws closes the connection itself
+            ws.on('error', (e) => log('ws_error', { reason: safeErrorNote(e) }));
             const helloTimer = setTimeout(() => ws.close(4401, 'no_ticket'), 10_000);
             ws.once('message', (data, isBinary) => {
                 clearTimeout(helloTimer);
-                let hello = null;
+                // LF-100690: a throw in this listener would be uncaught and stop the whole
+                // service; whatever goes wrong with one hello only closes that connection
                 try {
-                    hello = isBinary ? null : JSON.parse(String(data));
-                } catch {
-                    /* dropped */
+                    let hello = null;
+                    try {
+                        hello = isBinary ? null : JSON.parse(String(data));
+                    } catch {
+                        /* dropped */
+                    }
+                    const t = hello && hello.type === 'hello' ? verifyTicket(o.secret, hello.ticket) : null;
+                    const now = Math.floor(Date.now() / 1000);
+                    for (const [n, exp] of usedNonces) if (exp < now) usedNonces.delete(n);
+                    if (!t || usedNonces.has(t.n)) {
+                        log('ticket_refused', {});
+                        ws.close(4401, 'ticket');
+                        return;
+                    }
+                    usedNonces.set(t.n, t.exp);
+                    const session = sessions.get(t.sid);
+                    if (!session) {
+                        ws.close(4404, 'no_session');
+                        return;
+                    }
+                    session.attach(ws, t.tab);
+                } catch (e) {
+                    log('hello_failed', { reason: safeErrorNote(e) });
+                    ws.close(4400, 'hello');
                 }
-                const t = hello && hello.type === 'hello' ? verifyTicket(o.secret, hello.ticket) : null;
-                const now = Math.floor(Date.now() / 1000);
-                for (const [n, exp] of usedNonces) if (exp < now) usedNonces.delete(n);
-                if (!t || usedNonces.has(t.n)) {
-                    log('ticket_refused', {});
-                    ws.close(4401, 'ticket');
-                    return;
-                }
-                usedNonces.set(t.n, t.exp);
-                const session = sessions.get(t.sid);
-                if (!session) {
-                    ws.close(4404, 'no_session');
-                    return;
-                }
-                session.attach(ws, t.tab);
             });
         });
     });

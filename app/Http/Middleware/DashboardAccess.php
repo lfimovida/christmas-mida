@@ -73,7 +73,7 @@ class DashboardAccess
         // Cobranças ficam sempre na estrutura (scopeFor, como as Apólices em
         // Risco). Fica
         // FORA de Contratos (o cartão abre /painel/consulta-contratos, que é só
-        // CEO|AdministrativeCoordinator), de Equipa, Carteiras, Pagamentos,
+        // CEO|AdministrativeCoordinator|FinancialDirector), de Equipa, Carteiras, Pagamentos,
         // Despesas e Total.
         'dashboard.analyse' => ['CEO', 'SuperAdmin', 'AdministrativeCoordinator', 'OperationsDirector'],
 

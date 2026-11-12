@@ -48,6 +48,9 @@ class LogProposalEmail
         // emails are sent once per (type, stage), and funding_cancelled_client
         // serves Cancelado, Descontinuado and Recusado RGPD.
         'new_stage',
+        // LF-1647: motivo (enum) dos avisos RGPD recusado/expirado/retirado;
+        // sem dados pessoais. Serve o título «retirado» no histórico.
+        'reason',
     ];
 
     public function handle(NotificationSent $event): void
@@ -78,6 +81,14 @@ class LogProposalEmail
                 array_intersect_key($data, array_flip(self::CONTEXT_KEYS)),
                 fn ($v) => $v !== null
             );
+
+            // `reason` só dos avisos RGPD e só se for um código (nunca texto livre).
+            if (isset($context['reason'])
+                && (! str_starts_with((string) $notification->logTypeKey(), 'rgpd_consent_')
+                    || ! is_string($context['reason'])
+                    || preg_match('/^[a-z_]{1,64}$/', $context['reason']) !== 1)) {
+                unset($context['reason']);
+            }
 
             ProposalEmailLog::create([
                 'proposal_id'     => $proposal->id,

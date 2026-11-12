@@ -107,6 +107,8 @@ class CapabilitiesSeeder extends Seeder
         'comissoes.rever_publicar' => self::FINANCE,
         'comissoes.pagar' => self::FINANCE,
         'comissoes.em_atraso' => self::FINANCE,
+        // LF-1651 — CommissionSavingsController::ROLES
+        'comissoes.a_guardar' => self::FINANCE,
         'comissoes.diagnostico' => self::FINANCE,
         // ComissoesController::FINANCIAL_ROLES
         'comissoes.ver_financeiro' => self::FINANCE,
@@ -121,7 +123,10 @@ class CapabilitiesSeeder extends Seeder
         'rvs.sincronizar' => self::FINANCE,
         'pagamentos.internos' => ['CEO', 'SuperAdmin', 'FinancialDirector', 'AdministrativeCoordinator'],
         'pagamentos.consultores' => ['CEO', 'SuperAdmin', 'FinancialDirector', 'AdministrativeCoordinator'],
-        'contratos_consultores.gerir' => ['CEO', 'AdministrativeCoordinator'],
+        // role: de painel/consulta-contratos (LF-1653: a Diretora Financeira também)
+        'contratos_consultores.gerir' => ['CEO', 'AdministrativeCoordinator', 'FinancialDirector'],
+        // App\Support\AccountingAccess::ROLES (LF-1656)
+        'contabilidade.pacote' => self::FINANCE,
 
         // ProcessManagementAccess::ROLES / SEES_EVERY_PROCESS_ROLES; role: de routes/web.php e proposals.php
         'processos.ver' => ['CreditManager', 'CreditTeamManager', 'CEO', 'Consultant', 'TeamDirector', 'JuniorDistrictDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator', 'AdministrativeCoordinator', 'OperationsDirector', 'FinancialDirector', 'Trainee'],

@@ -127,7 +127,7 @@ class FundingDocumentRequestService
                 'holder_noun_plural' => $isCompany ? 'sócios-gerentes' : 'titulares',
                 'financing_type'     => $details->financing_type,
                 'proposal_id'        => $proposal->id,
-                'upload_url'         => route('public.docs.show', ['token' => $proposal->docs_request_token]),
+                'upload_url'         => \App\Support\AppUrl::route('public.docs.show', ['token' => $proposal->docs_request_token]),
                 'documents'          => $documents->map(fn ($d) => [
                     'title'    => $d->title,
                     'subtitle' => $d->subtitle,
@@ -150,7 +150,7 @@ class FundingDocumentRequestService
         // Also send the docs request via WhatsApp when the channel is enabled +
         // the 1st holder opted in (LF-152). Best-effort, fully gated inside the
         // service — never affects the email flow or the stage transition.
-        $uploadUrl = route('public.docs.show', ['token' => $proposal->docs_request_token]);
+        $uploadUrl = \App\Support\AppUrl::route('public.docs.show', ['token' => $proposal->docs_request_token]);
 
         // The financing type goes through the label rule, like every other
         // surface that shows it to a client — the email's Blade and both public
@@ -990,7 +990,7 @@ class FundingDocumentRequestService
                 $sentToClient = EmailNotificationService::send(
                     'funding_documents_rejected',
                     $sharedPayload + [
-                        'upload_url'        => route('public.docs.show', ['token' => $proposal->docs_request_token]),
+                        'upload_url'        => \App\Support\AppUrl::route('public.docs.show', ['token' => $proposal->docs_request_token]),
                         'rgpd_withdraw_url' => ProposalRgpdConsent::withdrawUrlForProposal($proposal),
                     ],
                     $proposal,
@@ -1009,7 +1009,7 @@ class FundingDocumentRequestService
         // and Meta rejects parameters containing newlines. The link carries it —
         // the public upload page renders the note at the top.
         $financingLabel = FinancingType::labelOrGeneric($details?->financing_type);
-        $uploadUrl = route('public.docs.show', ['token' => $proposal->docs_request_token]);
+        $uploadUrl = \App\Support\AppUrl::route('public.docs.show', ['token' => $proposal->docs_request_token]);
 
         WhatsAppService::sendToHolder(
             $firstHolder,
@@ -1097,7 +1097,7 @@ class FundingDocumentRequestService
                     // The client re-submits through the same upload page the docs
                     // request used, when it is still open.
                     'upload_url'      => $proposal->docs_request_token
-                        ? route('public.docs.show', ['token' => $proposal->docs_request_token])
+                        ? \App\Support\AppUrl::route('public.docs.show', ['token' => $proposal->docs_request_token])
                         : null,
                     'rgpd_withdraw_url' => ProposalRgpdConsent::withdrawUrlForProposal($proposal),
                 ],

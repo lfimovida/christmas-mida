@@ -142,4 +142,24 @@ test('MED-1 / LOW-8: o segredo do separador só em memória; o campo que apanha 
     assert.ok(!src.includes('Voltar ao portal'), 'sem retomar a partir das props da página');
 });
 
+// LF-100687 (Ricardo, 09/11/2026): na fase do imóvel o cartão do robô ficava no fim da
+// página, por baixo da secção «Imóvel»; fica sempre em cima, como na fase da análise.
+test('na fase do imóvel, «Obter automaticamente» aparece antes da secção «Imóvel»', () => {
+    const html = plain(renderPage(DocumentsRequest, {
+        ...base,
+        isApproved: true,
+        approvedAtFormatted: '09-11-2026',
+        propertyRequest: { canUpload: true, bankName: 'BPI', slots: [{ id: 47, title: 'Caderneta Predial', is_required: true, uploaded: [] }] },
+        portalRobot: {
+            offers: [{ holder_id: 1, holder_label: '1.º Titular', holder_name: 'Ana Sousa', portal: 'at', portal_label: 'Portal das Finanças', docs: [{ doc: 'at_caderneta', label: 'Caderneta predial' }] }],
+            sessions: [],
+            consent: { version: 'v', text: CONSENT_TEXT },
+        },
+    }));
+    const robot = html.indexOf('Obter automaticamente das Finanças e da Segurança Social');
+    const property = html.indexOf('Caderneta Predial');
+    assert.ok(robot >= 0 && property >= 0, 'as duas secções aparecem');
+    assert.ok(robot < property, 'o cartão do robô vem primeiro');
+});
+
 console.log(`\n${passed} testes OK`);

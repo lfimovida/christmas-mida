@@ -497,6 +497,13 @@ class MidaMeetingController extends Controller
             'information' => MeetingInformation::summary($m),
             'usage' => $m->usage,
             'minutes' => $m->minutes,
+            // Demo 11/11 (LF-100505): depois do prazo, o separador diz que a
+            // transcrição foi apagada, não «ainda sem transcrição».
+            'transcript_purged_at' => $m->data_purged_at?->toIso8601String(),
+            'transcript_days' => (int) config('services.mida_meet.retention.transcript_days', 90),
+            // O motivo de uma reunião que falhou, numa frase simples; o erro
+            // técnico continua só no Diagnóstico técnico.
+            'failure_reason' => \App\Services\MidaMeet\MeetingFailure::reason($m),
             'is_finished' => $m->isFinished(),
             'previous_minutes' => $m->previous_minutes,
             'minutes_retry_pending' => $this->pendingMinutesRetry($m) !== null,

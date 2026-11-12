@@ -532,7 +532,7 @@ class CCDocumentController extends Controller
             // retirada de consentimento não teria expurgo nenhum à frente.
             [$document, $message] = \Illuminate\Support\Facades\DB::transaction(function () use ($proposal, $existingDocument, $file, $titular, $validated) {
                 if (Proposal::whereKey($proposal->id)->lockForUpdate()->value('stage') === 'Recusado RGPD') {
-                    abort(403, 'O titular retirou o consentimento RGPD: este processo já não aceita dados novos do cliente.', ['X-Refusal-Reason' => '1']);
+                    abort(403, \App\Models\Proposal::rgpdClosedRefusalFor((int) $proposal->id), ['X-Refusal-Reason' => '1']);
                 }
 
                 if ($existingDocument) {
@@ -627,7 +627,14 @@ class CCDocumentController extends Controller
                 ], 400);
             }
 
-            DocumentStorageService::deleteDocument($document);
+            // LF-100724 — o disco recusou: o documento continua lá, não se diz «eliminado».
+            if (! DocumentStorageService::deleteDocument($document)) {
+                if ($request->header('X-Inertia')) {
+                    return redirect()->back()->withErrors(['file' => 'Não foi possível apagar o ficheiro. Tente novamente; se voltar a acontecer, contacte o suporte.']);
+                }
+
+                return response()->json(['success' => false, 'message' => 'Não foi possível apagar o ficheiro. Tente novamente; se voltar a acontecer, contacte o suporte.'], 500);
+            }
 
             // If this is an Inertia request, redirect back to reload the page
             if ($request->header('X-Inertia')) {

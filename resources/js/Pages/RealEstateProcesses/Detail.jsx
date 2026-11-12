@@ -819,9 +819,16 @@ export default function Detail({ auth, process, permissions = {}, sideMenu = {},
         const advertised = constants.advertisedStages || [];
         if (advertised.includes(selectedStage) && !advertised.includes(process.stage)) {
             const ad = process.advertising || {};
-            const message = ad.house_vetoed
-                ? `Ao passar para «${selectedStage}», o imóvel NÃO vai aparecer no site: está desativado em Gestão de Imóveis. Podes voltar a publicá-lo depois, no bloco «Anúncio do Imóvel».`
-                : `Ao passar para «${selectedStage}», o imóvel fica visível no site público imediatamente.`;
+            // LF-100650: só se promete «voltar a publicar» quando foi este
+            // processo que suspendeu o anúncio; o que a gestão desligou ou
+            // rejeitou (ou outro processo suspendeu) não volta por aqui. A
+            // frase de quem é vem do servidor, a mesma da recusa do «Voltar a
+            // publicar» (RealEstateProcessController::resumeRefusal).
+            const message = !ad.house_vetoed
+                ? `Ao passar para «${selectedStage}», o imóvel fica visível no site público imediatamente.`
+                : ad.house_veto_resumable
+                    ? `Ao passar para «${selectedStage}», o imóvel NÃO vai aparecer no site: o anúncio foi suspenso neste processo. Podes voltar a publicá-lo depois, no bloco «Anúncio do Imóvel».`
+                    : `Ao passar para «${selectedStage}», o imóvel NÃO vai aparecer no site. ${ad.house_veto_reason || "Só a gestão o pode voltar a ativar, em Gestão de Imóveis."}`;
             const warnings = [];
             if (!ad.house_vetoed && ad.photo_count === 0) warnings.push("• Atenção: o anúncio ainda não tem fotografias.");
             if (!ad.house_vetoed && !ad.has_listing_text) warnings.push("• Atenção: o anúncio ainda não tem texto.");

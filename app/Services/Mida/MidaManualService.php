@@ -241,7 +241,13 @@ class MidaManualService
             ]];
         }
 
-        $raw = $this->chunker->chunk($body);
+        // LF-100457: the PDF chunker does not know markdown headings, so the manual
+        // went in as blind 1400-char windows. Behind MIDA_MANUAL_MARKDOWN_SECTIONS
+        // (off by default; re-index with `php artisan mida:ingest-manual` after
+        // switching it either way) each heading section is its own passage.
+        $raw = config('services.mida.manual.markdown_sections')
+            ? (new MidaManualMarkdownSplitter)->split($body)
+            : $this->chunker->chunk($body);
 
         // The chunker drops passages under its 40-char floor; a short manual
         // body would otherwise vanish. Fall back to a single raw chunk.

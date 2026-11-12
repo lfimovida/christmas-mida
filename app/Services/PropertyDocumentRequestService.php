@@ -179,7 +179,7 @@ class PropertyDocumentRequestService
         }
         $proposal->property_docs_requested_at = now();
 
-        $uploadUrl = route('public.docs.show', ['token' => $proposal->docs_request_token]);
+        $uploadUrl = \App\Support\AppUrl::route('public.docs.show', ['token' => $proposal->docs_request_token]);
         $slots = self::slots();
 
         $emailSent = EmailNotificationService::send(
@@ -408,7 +408,7 @@ class PropertyDocumentRequestService
             $details = $proposal->proposalDetails;
             $firstHolder = self::firstHolder($proposal);
             $missing = self::missingRequired($proposal);
-            $uploadUrl = route('public.docs.show', ['token' => $proposal->docs_request_token]);
+            $uploadUrl = \App\Support\AppUrl::route('public.docs.show', ['token' => $proposal->docs_request_token]);
 
             $ok = EmailNotificationService::send(
                 'funding_property_documents_reminder',

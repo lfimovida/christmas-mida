@@ -39,4 +39,10 @@ final class Features
     {
         return (bool) config('features.dynamic_financial_settings', false);
     }
+
+    /** LF-1656 — pacote mensal para a contabilidade (ACCOUNTING_PACK_ENABLED). */
+    public static function accounting(): bool
+    {
+        return (bool) config('features.accounting', false);
+    }
 }

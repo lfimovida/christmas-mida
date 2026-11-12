@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { Head, Link, router, usePage } from "@inertiajs/react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Button } from "@/Components/ui/button";
+import { rgpdConsentTitle, rgpdConsentMessage } from "@/lib/rgpdConsentLabels";
 
 export default function NotificationsIndex({ auth, notifications, highlightId = null }) {
     const { unreadNotificationsCount = 0 } = usePage().props;
@@ -76,6 +77,7 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
             'post_training_followup_form_sent': 'Formulário de Acompanhamento Pós-Formação',
             'post_training_followup_form_submitted': 'Formulário de Acompanhamento Pós-Formação Submetido',
             'pdeads_eligible': 'Consultor Elegível para PDEADS',
+            'pdeads_renewal': 'Renovação do Curso PDEADS',
             'trainee_registered': 'Bem-vindo(a) à Academia',
             'trainee_reproved': 'Formando Reprovado',
             'quiz_available': 'Novo Teste de Avaliação',
@@ -110,6 +112,9 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
         // The backend stores the email subject in data.title (new types always
         // stay readable); the map covers existing types and old notifications,
         // which don't have a stored title.
+        // LF-1647: o rótulo dos avisos RGPD segue o motivo, não o tipo.
+        const rgpdTitle = rgpdConsentTitle(type, notification.data?.data?.reason);
+        if (rgpdTitle) return rgpdTitle;
         if (type === 'policy_payment_at_risk' && Number(notification.data?.data?.count ?? 1) > 1) {
             return 'Apólices em Risco';
         }
@@ -213,31 +218,24 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
                 return 'Um utilizador submeteu um formulário de acompanhamento pós-formação';
             case 'pdeads_eligible':
                 return `O/A consultor(a) ${data.consultant_name || ''} atingiu ${data.active_policies_count || 5} apólices ativas e está elegível para PDEADS`;
+            case 'pdeads_renewal': {
+                // LF-1654 — resumo diário: quantos expiraram e quantos entraram na janela.
+                const expiredCount = (data.expired || []).length;
+                const enteringCount = (data.entering || []).length;
+                const parts = [];
+                if (expiredCount) parts.push(`${expiredCount} com o curso expirado`);
+                if (enteringCount) parts.push(`${enteringCount} a entrar na janela de renovação`);
+                return `Curso PDEADS: ${parts.join(' e ') || 'renovações a rever'}`;
+            }
             case 'trainee_reproved':
                 return `O/A formando(a) ${data.trainee_name || ''} foi reprovado(a) no teste "${data.quiz_name || ''}" com ${data.score || 0}/${data.max_score || 0} pontos`;
-            case 'rgpd_consent_expired': {
-                const ref = data.proposal_number || (data.proposal_id ? `#${data.proposal_id}` : '');
-                const who = data.client_name ? ` — cliente ${data.client_name}` : '';
-                if (data.reason === 'client_explicit') {
-                    return `Cliente recusou o consentimento RGPD na proposta ${ref}${who}. Proposta marcada como recusada.`;
-                }
-                if (data.reason === 'client_withdrew_post_acceptance') {
-                    return `Cliente retirou o consentimento RGPD na proposta ${ref}${who}. Dados removidos e proposta marcada como recusada.`;
-                }
-                if (data.reason === 'late_addition_explicit') {
-                    return `Titular acrescentado a meio recusou o consentimento RGPD na proposta ${ref}${who}. O processo mantém-se.`;
-                }
-                return `Consentimento RGPD não recebido a tempo na proposta ${ref}${who}. Proposta marcada como recusada.`;
-            }
+            case 'rgpd_consent_expired':
+            case 'rgpd_consent_rejected':
+                return rgpdConsentMessage(notification.data?.type, data);
             case 'rgpd_consent_confirmed': {
                 const ref = data.proposal_number || (data.proposal_id ? `#${data.proposal_id}` : '');
                 const who = data.client_name ? ` — ${data.client_name}` : '';
                 return `Cliente aceitou o consentimento RGPD na proposta ${ref}${who}`;
-            }
-            case 'rgpd_consent_rejected': {
-                const ref = data.proposal_number || (data.proposal_id ? `#${data.proposal_id}` : '');
-                const who = data.client_name ? ` — ${data.client_name}` : '';
-                return `Cliente recusou o consentimento RGPD na proposta ${ref}${who}`;
             }
             case 'funding_bank_selected': {
                 const ref = data.proposal_number || (data.proposal_id ? `#${data.proposal_id}` : '');
@@ -637,6 +635,10 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
 
             case 'pdeads_eligible':
                 router.visit(route('pdeads.eligible'));
+                break;
+
+            case 'pdeads_renewal':
+                router.visit(route('pdeads.eligible') + '#renovacao');
                 break;
 
             case 'policy_status_changed': {

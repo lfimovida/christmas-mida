@@ -56,6 +56,9 @@ class NewPasswordController extends Controller
                     'remember_token' => Str::random(60),
                 ])->save();
 
+                // LF-100648 — repor a password termina todas as sessões abertas.
+                $user->endAllSessions();
+
                 event(new PasswordReset($user));
             }
         );
@@ -65,6 +68,12 @@ class NewPasswordController extends Controller
         // redirect them back to where they came from with their error message.
         if ($status == Password::PASSWORD_RESET) {
             return redirect()->route('login')->with('status', __($status));
+        }
+
+        // LF-100648 — um email sem conta recebe a mesma resposta que um link
+        // inválido: a submissão não revela quem tem conta (cf. LF-100369).
+        if ($status === Password::INVALID_USER) {
+            $status = Password::INVALID_TOKEN;
         }
 
         throw ValidationException::withMessages([

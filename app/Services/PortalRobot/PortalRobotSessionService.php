@@ -147,10 +147,13 @@ final class PortalRobotSessionService
                 // Um espaço que serve DOIS documentos do robô (IRS + nota de
                 // liquidação; não dívida AT + SS) não fica «cheio» com o
                 // primeiro: o que conta é se ESTE documento já veio do portal.
-                // Um carregamento à mão nesse espaço não diz qual dos dois é,
-                // por isso o outro continua a ser oferecido.
+                // Um carregamento à mão nesse espaço não diz qual dos dois é:
+                // o documento já foi submetido, por isso nenhum dos dois volta
+                // a ser oferecido, como no aviso à equipa (LF-100660).
                 $shared = count(array_keys(PortalRobotImportService::SLOT_TITLES, $slot->title !== null ? trim($slot->title) : '', true)) > 1;
-                if ($shared ? isset($filedByRobot[$holder->id][$doc]) : self::slotFilled($proposal, $slot, $holder)) {
+                if ($shared
+                    ? (isset($filedByRobot[$holder->id][$doc]) || self::slotFilled($proposal, $slot, $holder, exceptRobot: true))
+                    : self::slotFilled($proposal, $slot, $holder)) {
                     continue;
                 }
                 $offer[$holder->id][self::portalOf($doc)][] = $doc;
@@ -171,8 +174,11 @@ final class PortalRobotSessionService
             ?? $propertySlots->first(fn (FundingRequiredDocument $s) => trim($s->title) === $title);
     }
 
-    /** holder id → doc id → true, para o que o robô arquivou e ainda está nos documentos. */
-    private static function filedByRobot(Proposal $proposal): array
+    /**
+     * holder id → doc id → true, para o que o robô arquivou e ainda está nos
+     * documentos. Também a linha «Ainda em falta» do aviso à equipa (LF-100660).
+     */
+    public static function filedByRobot(Proposal $proposal): array
     {
         $rows = [];
         foreach (PortalRobotRun::where('proposal_id', $proposal->id)->get() as $run) {
@@ -185,7 +191,7 @@ final class PortalRobotSessionService
         if ($rows === []) {
             return [];
         }
-        $alive = Document::whereIn('id', array_column($rows, 2))->whereNull('purged_at')->pluck('id')->all();
+        $alive = self::aliveDocumentIds(array_column($rows, 2));
         $map = [];
         foreach ($rows as [$holderId, $doc, $documentId]) {
             if (in_array($documentId, $alive, true)) {
@@ -196,11 +202,31 @@ final class PortalRobotSessionService
         return $map;
     }
 
-    private static function slotFilled(Proposal $proposal, FundingRequiredDocument $slot, AccountHolder $holder): bool
+    /**
+     * Of these document ids, the ones still on the process (not deleted, not
+     * purged): what «filed by the robot» means for the offer and for the result
+     * card alike (LF-100687).
+     *
+     * @param  array<int, int|string>  $ids
+     * @return array<int, int>
+     */
+    private static function aliveDocumentIds(array $ids): array
+    {
+        $ids = array_values(array_unique(array_map('intval', $ids)));
+        if ($ids === []) {
+            return [];
+        }
+
+        return Document::whereIn('id', $ids)->whereNull('purged_at')->pluck('id')->map(fn ($id) => (int) $id)->all();
+    }
+
+    /** $exceptRobot: only a file that did not come from the portal robot counts (a hand upload). */
+    private static function slotFilled(Proposal $proposal, FundingRequiredDocument $slot, AccountHolder $holder, bool $exceptRobot = false): bool
     {
         return Document::where('proposal_id', $proposal->id)
             ->where('funding_required_document_id', $slot->id)
             ->when($slot->is_per_holder || $slot->isCcSlot(), fn ($q) => $q->where('account_holder_id', $holder->id))
+            ->when($exceptRobot, fn ($q) => $q->where(fn ($w) => $w->whereNull('origin')->orWhere('origin', '!=', PortalRobotImportService::ORIGIN)))
             ->whereNull('purged_at')
             ->exists();
     }
@@ -812,11 +838,19 @@ final class PortalRobotSessionService
         $filing = $session->status === 'done' && ! $run && $session->reason === null
             && $session->finished_at !== null && $session->finished_at->gt(now()->subMinutes(2));
         $active = $session->isActive() || $filing;
+        // LF-100687: a filed line follows its document. Once it is gone (the
+        // client or the team removed it, or it was purged), «obtido e enviado»
+        // would be false; the page says whether it is on offer again.
+        $alive = self::aliveDocumentIds(collect((array) $run?->documents)
+            ->filter(fn ($r) => in_array($r['outcome'] ?? null, ['filed', 'duplicate'], true) && ! empty($r['document_id']))
+            ->pluck('document_id')->all());
         $documents = [];
         foreach ((array) $session->documents as $doc) {
             $rows = $byDoc[$doc] ?? [];
+            $filedRows = collect($rows)->filter(fn ($r) => in_array($r['outcome'], ['filed', 'duplicate'], true));
             $state = $rows === [] ? ($active ? 'pending' : 'failed')
-                : (collect($rows)->contains(fn ($r) => in_array($r['outcome'], ['filed', 'duplicate'], true)) ? 'filed' : 'failed');
+                : ($filedRows->isEmpty() ? 'failed'
+                    : ($filedRows->contains(fn ($r) => in_array((int) ($r['document_id'] ?? 0), $alive, true)) ? 'filed' : 'removed'));
             $note = $state === 'failed' && $rows !== [] ? (PortalRobotImportService::OUTCOME_LABELS[$rows[0]['outcome']] ?? null) : null;
             $documents[] = [
                 'doc'   => $doc,
