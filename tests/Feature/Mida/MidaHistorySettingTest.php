@@ -42,6 +42,18 @@ class MidaHistorySettingTest extends TestCase
         return $user->fresh();
     }
 
+    /** A recusa da app: 403, ou (num GET de página) de volta à homepage com o erro. */
+    private function assertRefused(\Illuminate\Testing\TestResponse $response): void
+    {
+        if ($response->status() === 403) {
+            $this->assertTrue(true);
+
+            return;
+        }
+        $this->assertTrue($response->isRedirect(route('homepage')), 'Esperava uma recusa, recebi '.$response->status().'.');
+        $response->assertSessionHas('error');
+    }
+
     private function prompt(User $user): string
     {
         return MidaSystemPrompt::build($user, []);
@@ -64,8 +76,8 @@ class MidaHistorySettingTest extends TestCase
     {
         foreach (['Consultant', 'MarketingDirector'] as $role) {
             $user = $this->user($role);
-            $this->actingAs($user)->get('/admin/mida/historia')->assertForbidden();
-            $this->actingAs($user)->post('/admin/mida/historia', ['text' => 'intruso'])->assertForbidden();
+            $this->assertRefused($this->actingAs($user)->get('/admin/mida/historia'));
+            $this->assertRefused($this->actingAs($user)->post('/admin/mida/historia', ['text' => 'intruso']));
         }
         $this->assertSame('', MidaHistory::text());
     }

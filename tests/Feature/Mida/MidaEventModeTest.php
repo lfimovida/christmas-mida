@@ -138,13 +138,14 @@ class MidaEventModeTest extends TestCase
         $this->on();
         config(['services.mida.event_fallback_video_url' => 'https://videos.example.test/mida-ensaio.mp4']);
 
-        $this->actingAs($this->eventAccount())->get('/mida/evento')->assertOk()
+        $event = $this->eventAccount();
+        $this->actingAs($event)->get('/mida/evento')->assertOk()
             ->assertInertia(fn ($page) => $page->component('Mida/Evento')
                 ->where('fallbackVideoUrl', 'https://videos.example.test/mida-ensaio.mp4')
                 ->where('suppressMidaMount', true)
                 ->has('healthUrl'));
 
-        $this->actingAs($this->eventAccount())->getJson('/mida/evento/ligacao')->assertOk()->assertExactJson(['ok' => true]);
+        $this->actingAs($event)->getJson('/mida/evento/ligacao')->assertOk()->assertExactJson(['ok' => true]);
     }
 
     public function test_a_fallback_url_that_is_not_http_is_never_offered(): void

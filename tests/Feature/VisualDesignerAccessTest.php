@@ -170,6 +170,12 @@ class VisualDesignerAccessTest extends TestCase
             'mida.conversations.store',
             'mida.conversations.title',
             'mida.digest',
+            // LF-1737 — a página do evento só abre à conta do evento (o
+            // controlador dá 404 a qualquer outra, designer incluída); a
+            // fotografia da História da Mida segue quem usa a Mida.
+            'mida.event.health',
+            'mida.event.show',
+            'mida.history.photo',
             'mida.speech.token',
             'mida.visual-assets.current',
             'mida.visual-assets.environment',
