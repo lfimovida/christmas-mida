@@ -71,3 +71,14 @@ test('os passos do assistente de emissão com campos também só avançam com «
         assert.match(src, /Seguinte/, step);
     }
 });
+
+test('LF-100730: o «Criar Processo» de imobiliário também só cria com o botão', () => {
+    const src = readFileSync(resolve(root, 'resources/js/Pages/RealEstateProcesses/Create.jsx'), 'utf8');
+    transformSync(src, { loader: 'jsx' });
+    const forms = src.match(/<form\b[^>]*>/g) || [];
+    assert.equal(forms.length, 1, 'um só <form>');
+    assert.match(forms[0], /onSubmit=\{submit\}/);
+    assert.match(forms[0], /onKeyDown=\{enterDoesNotSubmit\}/);
+    assert.match(src, /import \{ enterDoesNotSubmit \} from "@\/lib\/enterDoesNotSubmit"/);
+    assert.match(src, /type="submit"[\s\S]{0,300}"Criar Processo"/);
+});
