@@ -715,6 +715,41 @@ class QaAccountsSeederTest extends TestCase
         $this->assertSame(1, \App\Models\ProposalEmailLog::where('proposal_id', $rem->id)->count());
     }
 
+    /** LF-100662: the warning is a visible note, and a re-seed undoes a «repor» of the bank email. */
+    public function test_aviso_visivel_e_novo_seed_repoe_o_contacto_depois_de_repor(): void
+    {
+        \App\Models\BankContact::create(['bank_name' => 'Banco A Real', 'email' => 'real-a@banco-real.example']);
+        \App\Models\BankContact::create(['bank_name' => 'Banco B Real', 'email' => 'real-b@banco-real.example']);
+
+        (new QaAccountsSeeder())->run();
+        (new QaAccountsSeeder())->run();
+
+        foreach (['QA-CS-%', 'QA-CT-%'] as $series) {
+            $p = Proposal::where('number', 'like', $series)->firstOrFail();
+            $notes = \App\Models\ProcessNote::where('proposal_id', $p->id)->get();
+            $this->assertCount(1, $notes, "{$series}: one warning note, not duplicated by a re-seed");
+            $this->assertStringContainsString('não limpar nem repor', $notes->first()->note);
+            $this->assertNull($notes->first()->assigned_to, 'internal note');
+        }
+
+        // «definido neste processo ✕» on the email: name and email blank, CC kept (measured in the app).
+        $cs = Proposal::where('number', 'like', 'QA-CS-%')->firstOrFail();
+        $row = \App\Models\ProposalBankManager::where('proposal_id', $cs->id)->firstOrFail();
+        $row->update(['gestor_nome' => null, 'email' => null]);
+        $this->assertSame('real-a@banco-real.example', \App\Support\BankContactLayers::forProposal($cs)->resolve(\App\Models\BankContact::where('bank_name', 'Banco A Real')->first())['email']);
+
+        (new QaAccountsSeeder())->run();
+        $row->refresh();
+        $this->assertSame('qa+banco-teste@invalid.example', $row->email);
+        $this->assertSame('[QA] Gestor Teste', $row->gestor_nome);
+        $this->assertSame(['qa+cc1@invalid.example', 'qa+cc2@invalid.example'], $row->cc_emails);
+
+        // An address the tester typed is still kept.
+        $row->update(['email' => 'escrito@invalid.example']);
+        (new QaAccountsSeeder())->run();
+        $this->assertSame('escrito@invalid.example', $row->fresh()->email);
+    }
+
     /** LF-100662 — sem override de email (fora de `testing`) nada fica armado; com override, tudo. */
     public function test_guarda_do_email_so_arma_com_override_ou_mailer_inofensivo(): void
     {

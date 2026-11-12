@@ -107,6 +107,9 @@ class QaAccountsSeeder extends Seeder
     /** Domínio reservado por RFC 2606: não entrega, aconteça o que acontecer. */
     private const EMAIL_DOMAIN = '@invalid.example';
 
+    /** LF-100662: internal note on the bank-communication test processes. */
+    private const BANK_EMAIL_WARNING = 'Processo de teste: não limpar nem repor («definido neste processo ✕») o email do banco. O contacto e os CC deste processo são de teste; ao repor, o processo passa a usar o contacto real do banco.';
+
     /**
      * Password única de todas as contas de QA.
      *
@@ -645,8 +648,9 @@ class QaAccountsSeeder extends Seeder
         ], 'CS');
 
         $ccCreated = $this->ensureProcessBankManager($process, $bank1, $recipient, $cc);
+        $this->ensureTestWarningNote($process, $owner);
 
-        $when = CarbonImmutable::now('Europe/Lisbon')->addDays(30)->setTime(10, 0);
+        $when =CarbonImmutable::now('Europe/Lisbon')->addDays(30)->setTime(10, 0);
         while ($when->isWeekend()) {
             $when = $when->addDay();
         }
@@ -681,6 +685,7 @@ class QaAccountsSeeder extends Seeder
         ], 'CT');
 
         $this->ensureProcessBankManager($reminders, $bank2, $recipient, $cc);
+        $this->ensureTestWarningNote($reminders, $owner);
 
         if ($remindersCreated) {
             // O que um primeiro envio real escreve (dispatchBankDocuments):
@@ -740,15 +745,34 @@ class QaAccountsSeeder extends Seeder
     private function ensureProcessBankManager(Proposal $process, \App\Models\BankContact $bank, string $email, array $cc): bool
     {
         $manager = ProposalBankManager::firstOrNew(['proposal_id' => $process->id, 'bank_name' => $bank->bank_name]);
-        if ($manager->exists) {
+        // A blank email on an existing row is what «definido neste processo ✕»
+        // (reset) leaves behind: the process then resolves the bank's REAL
+        // registry contact (production dump). Restore the synthetic contact in
+        // that case; any address the tester typed is kept as before.
+        if ($manager->exists && trim((string) $manager->email) !== '') {
             return false;
         }
         $manager->gestor_nome = self::NAME_PREFIX . 'Gestor Teste';
         $manager->email = $email;
-        $manager->cc_emails = $cc;
+        if (! $manager->exists || empty($manager->cc_emails)) {
+            $manager->cc_emails = $cc;
+        }
         $manager->save();
 
         return true;
+    }
+
+    /**
+     * The warning testers must see: an internal note in «Notas e histórico».
+     * `proposals.process_notes` (the legacy column) is shown on no screen.
+     * Idempotent by text, so a re-seed never duplicates it.
+     */
+    private function ensureTestWarningNote(Proposal $process, User $owner): void
+    {
+        \App\Models\ProcessNote::firstOrCreate(
+            ['proposal_id' => $process->id, 'note' => self::BANK_EMAIL_WARNING],
+            ['user_id' => $owner->id, 'assigned_to' => null]
+        );
     }
 
     /**
