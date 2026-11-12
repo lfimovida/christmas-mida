@@ -335,7 +335,7 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
             {/* LF-1413 — breadcrumbs com «Voltar» em todas as páginas exceto a inicial. */}
             {!isHomepage && <Breadcrumbs />}
 
-            <main className="overflow-x-clip">{children}</main>
+            <main className="overflow-x-clip lf-mida-clear">{children}</main>
 
             <NewTicketModal show={showTicketModal} onClose={() => setShowTicketModal(false)} />
 
