@@ -13,6 +13,9 @@ class MidaMessage extends Model
     // Response-only action: replaying history must never trigger navigation again.
     public ?array $navigation = null;
 
+    // LF-1737 — nomes dos convidados desta resposta (evento SSE `guest`); só na resposta, nunca persistido.
+    public array $guests = [];
+
     protected $guarded = [];
 
     protected $hidden = ['content_format', 'tool_calls'];

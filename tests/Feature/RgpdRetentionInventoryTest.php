@@ -703,7 +703,12 @@ class RgpdRetentionInventoryTest extends TestCase
 
         'email_notification_settings'         => self::CONFIG . ' (destinatários internos)',
         'email_notification_types'            => self::CONFIG,
-        'general_settings'                    => self::CONFIG,
+        // LF-1737 — NÃO só configuração: `mida_history_text` (texto livre com nomes
+        // de pessoas da equipa) e a fotografia da equipa em `storage/app/mida-history/`
+        // (chave `mida_history_photo`) são dados pessoais de colaboradores. Não são de
+        // clientes (o RGPD de titulares/processos não os alcança); apagam-se à mão em
+        // Admin → Mida (substituir/remover) e acabam com a campanha do evento.
+        'general_settings'                    => self::CONFIG.' — EXCEPTO mida_history_text e a fotografia mida-history/ (LF-1737): nomes e foto da equipa, apagados à mão em Admin → Mida',
         'real_estate_settings'                => self::CONFIG,
         'home_life_proposals'                 => self::SEGUROS,
         'import_conflicts'                    => self::SEGUROS . ' — conflitos da importação de apólices',

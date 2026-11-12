@@ -10,6 +10,14 @@ import { queryClient } from './lib/react-query';
 import { Toaster } from 'sonner';
 import MidaMount from '@/Components/Mida/MidaMount';
 import CookieConsentBanner from '@/Components/CookieConsent/CookieConsentBanner';
+import { useLivePageFlag } from '@/lib/livePageProps';
+
+// LF-1737 — a página do evento (televisão) não mostra o aviso de cookies: não
+// carrega rastreio nenhum, e sem consentimento fica sem rastreio.
+function CookieBannerMount() {
+    const suppress = useLivePageFlag('suppressCookieBanner');
+    return suppress ? null : <CookieConsentBanner />;
+}
 import { initTracking, setTrackingAuthenticated } from './lib/tracking';
 import { handleToast } from '@/Components/toast';
 import { makeInertiaExceptionHandler } from './lib/networkError';
@@ -169,7 +177,7 @@ createInertiaApp({
                     a falar através de uma navegação Inertia. Os props dela vêm
                     do store da página actual — ver MidaMount. */}
                 <MidaMount />
-                <CookieConsentBanner />
+                <CookieBannerMount />
             </QueryClientProvider>
         )
 

@@ -159,6 +159,7 @@ class MidaEventModeTest extends TestCase
             ->assertInertia(fn ($page) => $page->component('Mida/Evento')
                 ->where('fallbackVideoUrl', 'https://videos.example.test/mida-ensaio.mp4')
                 ->where('suppressMidaMount', true)
+                ->where('suppressCookieBanner', true)
                 ->has('healthUrl'));
 
         $this->actingAs($event)->getJson('/mida/evento/ligacao')->assertOk()->assertExactJson(['ok' => true]);
@@ -171,6 +172,25 @@ class MidaEventModeTest extends TestCase
             config(['services.mida.event_fallback_video_url' => $bad]);
             $this->assertSame('', MidaEventMode::fallbackVideoUrl(), $bad);
         }
+    }
+
+    public function test_the_returned_assistant_message_can_still_be_saved_after_a_turn(): void
+    {
+        $this->on();
+        $event = $this->eventAccount();
+        $this->actingAs($event);
+        $provider = (new MidaFakeProvider)
+            ->willCallTool('greet_guest', ['name' => 'Ana', 'area' => 'Crédito'])
+            ->willAnswer('Muito prazer, Ana!');
+        $this->app->instance(MidaProvider::class, $provider);
+        $conversation = MidaConversation::create(['user_id' => $event->id, 'title' => 'Nova conversa']);
+
+        $assistant = app(MidaChatService::class)->send($conversation, $event, 'Eu sou a Ana', ['shown_message_id' => null, 'voice' => true]);
+
+        // `guests` é só da resposta: não pode virar atributo (1054 Unknown column).
+        $this->assertArrayNotHasKey('guests', $assistant->getAttributes());
+        $assistant->tokens_used = 1;
+        $this->assertTrue($assistant->save());
     }
 
     public function test_the_event_account_has_exactly_greet_guest_and_no_memory(): void

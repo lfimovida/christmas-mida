@@ -6,6 +6,7 @@ import { Button } from "@/Components/ui/button";
 import MidaAvatar from "@/Components/Mida/Avatar/MidaAvatar";
 import { useMidaAzureVoice } from "@/Components/Mida/useMidaAzureVoice";
 import { stripMarkdownForSpeech } from "@/Components/Mida/speechText";
+import { logOut } from "@/lib/logout";
 import EventSetup from "@/Components/Mida/Event/EventSetup";
 import { GAMES, OPENING_LINE, nextGuests, parseSseBlocks } from "@/Components/Mida/Event/eventChecklist.js";
 
@@ -311,6 +312,9 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
                     <span className="grid h-9 w-9 place-items-center rounded-lg bg-surface-accent text-sm font-bold text-fg-on-accent">L&amp;F</span>
                     <strong>Mida · Jantar de Natal 2026</strong>
                     <span className="ml-auto text-xs text-fg-secondary">Conta do evento</span>
+                    <button type="button" onClick={logOut} className="rounded-lg border border-line px-3 py-1.5 text-xs font-semibold text-fg-primary hover:bg-surface-page">
+                        Terminar sessão
+                    </button>
                 </header>
                 <EventSetup
                     done={done}

@@ -34,6 +34,8 @@ class MidaEventController extends Controller
             'healthUrl' => route('mida.event.health'),
             // O palco tem a sua Mida; o widget flutuante não monta por cima.
             'suppressMidaMount' => true,
+            // Sem aviso de cookies por cima do palco; a página não carrega rastreio.
+            'suppressCookieBanner' => true,
             // A conta do evento tem voz e avatar seja qual for o papel
             // (MidaAccess::voiceForUser/avatarForUser); a voz precisa da chave.
             'eventVoice' => MidaAccess::voiceForUser($user, request()) && (bool) config('services.mida.speech.key'),
