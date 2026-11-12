@@ -424,6 +424,18 @@ Route::middleware('auth')->group(function () {
         Route::delete('/{release}', [\App\Http\Controllers\Admin\MidaVisualAssetsController::class, 'destroy'])->whereNumber('release')->middleware('authz:manage')->name('destroy');
     });
 
+    // LF-1737 — a Mida no jantar de Natal (modo evento): a página da lista de
+    // preparação + palco e o GET do passo «internet». Só a conta do evento com
+    // MIDA_EVENT_MODE_ENABLED; para o resto, 404 (MidaEventController).
+    Route::get('/mida/evento', [\App\Http\Controllers\MidaEventController::class, 'show'])->name('mida.event.show');
+    Route::get('/mida/evento/ligacao', [\App\Http\Controllers\MidaEventController::class, 'health'])->name('mida.event.health');
+    // LF-1737 item 3 — a fotografia da «História da Mida», a quem usa a Mida.
+    Route::get('/mida/historia/foto', [\App\Http\Controllers\Admin\MidaHistoryController::class, 'photo'])->name('mida.history.photo');
+    Route::middleware('role:CEO|SuperAdmin')->prefix('admin/mida/historia')->name('admin.mida.history.')->group(function () {
+        Route::get('/', [\App\Http\Controllers\Admin\MidaHistoryController::class, 'edit'])->name('edit');
+        Route::post('/', [\App\Http\Controllers\Admin\MidaHistoryController::class, 'update'])->name('update');
+    });
+
     // LF-100443 — MIDA knowledge sources are managed by SuperAdmin only.
     Route::middleware('role:SuperAdmin')->prefix('admin/mida/fontes')->name('admin.mida.sources.')->group(function () {
         Route::get('/', [\App\Http\Controllers\Admin\MidaDataSourcesController::class, 'index'])->name('index');

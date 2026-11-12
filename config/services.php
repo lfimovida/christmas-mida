@@ -217,6 +217,16 @@ return [
         // from. Flag-gated so it can be turned on/off per environment.
         'origin_story' => env('MIDA_ORIGIN_STORY', false),
 
+        // LF-1737 — o «modo evento» (jantar de Natal da L&F, 27/11): só para as
+        // contas de MIDA_EVENT_ACCOUNTS (emails separados por vírgulas), seja
+        // qual for o papel. Nesse modo a Mida não tem ferramentas da plataforma
+        // (só greet_guest, que não escreve nada) nem memórias, e a página
+        // /mida/evento existe. Desligado: as rotas dão 404 e o prompt é o de sempre.
+        'event_mode_enabled' => filter_var(EnvDefault::get('MIDA_EVENT_MODE_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
+        'event_accounts' => (string) EnvDefault::get('MIDA_EVENT_ACCOUNTS', ''),
+        // O vídeo do ensaio, para «Se a internet falhar». Vazio = sem botão.
+        'event_fallback_video_url' => (string) EnvDefault::get('MIDA_EVENT_FALLBACK_VIDEO_URL', ''),
+
         // Quem, de entre quem VÊ a Mida (Definições Gerais → «Quem vê a Mida»),
         // tem também o avatar 3D e a voz (microfone + leitura em voz alta).
         // Listas de cargos Spatie separadas por vírgula, definidas na Coolify por

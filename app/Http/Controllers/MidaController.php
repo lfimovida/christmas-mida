@@ -298,6 +298,8 @@ class MidaController extends Controller
                 'content' => $assistant->content,
                 'created_at' => $assistant->created_at,
                 'navigation' => $assistant->navigation,
+                // LF-1737 — os nomes que greet_guest pôs no palco (modo evento).
+                'guests' => $assistant->guests ?? [],
             ],
             'conversation' => $conversation->fresh()->only(['id', 'title']),
         ]);
@@ -312,7 +314,8 @@ class MidaController extends Controller
      * SSE contract (the frontend is written against exactly this):
      *   event: tool   data: {"name":"get_commission_summary","label":"A consultar as tuas comissões…"}
      *   event: delta  data: {"text":"…"}
-     *   event: done   data: {"message_id":123,"content":"<texto final>","tokens":1234}
+     *   event: guest  data: {"name":"Ana","area":"Crédito"}   (LF-1737, só no modo evento)
+ *   event: done   data: {"message_id":123,"content":"<texto final>","tokens":1234,"guests":[…]}
      *   event: error  data: {"message":"…"}            (PT-PT, user-facing)
      *
      * The stream ALWAYS ends after exactly one `done` or one `error`.
@@ -365,6 +368,7 @@ class MidaController extends Controller
                         'content' => (string) $fresh->content,
                         'tokens' => (int) ($assistant->tokens_used ?? 0),
                         'navigation' => $assistant->navigation,
+                        'guests' => $assistant->guests ?? [],
                     ]));
             } catch (RuntimeException $e) {
                 if (! $e instanceof \App\Services\Mida\MidaProviderException) {

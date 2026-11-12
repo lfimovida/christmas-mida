@@ -130,10 +130,10 @@ class MidaHistorySettingTest extends TestCase
 
         $this->assertStringNotContainsString(MidaHistory::PROMPT_MARKER, $this->prompt($consultant));
 
-        GeneralSetting::setValue(MidaHistory::TEXT_KEY, '   ');
+        GeneralSetting::updateOrCreate(['key' => MidaHistory::TEXT_KEY], ['value' => '   ', 'type' => 'string']);
         $this->assertStringNotContainsString(MidaHistory::PROMPT_MARKER, $this->prompt($consultant));
 
-        GeneralSetting::setValue(MidaHistory::TEXT_KEY, 'No jantar de Natal de 2026 conheci a equipa no Pinhão.');
+        GeneralSetting::updateOrCreate(['key' => MidaHistory::TEXT_KEY], ['value' => 'No jantar de Natal de 2026 conheci a equipa no Pinhão.', 'type' => 'string']);
         $prompt = $this->prompt($consultant);
         $this->assertStringContainsString(MidaHistory::PROMPT_MARKER, $prompt);
         $this->assertStringContainsString('conheci a equipa no Pinhão', $prompt);

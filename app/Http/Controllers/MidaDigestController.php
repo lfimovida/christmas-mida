@@ -24,6 +24,11 @@ class MidaDigestController extends Controller
 
     public function index(Request $request, MidaDigestService $service): JsonResponse
     {
+        // LF-1737 — a conta do evento não lê dados da plataforma, nem no resumo do dia.
+        if (\App\Support\MidaEventMode::forUser($request->user())) {
+            return response()->json(['items' => []]);
+        }
+
         return response()->json([
             'items' => $service->forUser($request->user()),
         ]);

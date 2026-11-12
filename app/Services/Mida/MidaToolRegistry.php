@@ -152,6 +152,7 @@ class MidaToolRegistry
     private const TOOL_LABELS = [
         'get_process_email_context' => 'A consultar as comunicações do processo…',
         'navigate_platform' => 'A preparar a navegação…',
+        'greet_guest' => 'A conhecer quem chegou…',
         'open_page' => 'A preparar a página…',
         'browser_fetch_policy_documents' => 'A preparar o portal da Real Vida…',
         'browser_fetch_site_documents' => 'A preparar o site da seguradora…',
@@ -480,6 +481,16 @@ class MidaToolRegistry
     private function userMayUse(string $name, array $tool, User $user): bool
     {
         if ($user->getRoleNames()->contains('Inactive')) {
+            return false;
+        }
+        // LF-1737 — modo evento (jantar de Natal): a conta do evento fala em voz
+        // alta a uma sala cheia. Seja qual for o papel, NENHUMA ferramenta da
+        // plataforma (nem memória, nem navegação): só greet_guest, que não lê
+        // nem escreve nada. E greet_guest não existe para mais ninguém.
+        if (\App\Support\MidaEventMode::forUser($user)) {
+            return $name === \App\Support\MidaEventMode::TOOL;
+        }
+        if ($name === \App\Support\MidaEventMode::TOOL) {
             return false;
         }
         // Para o 3D Designer a lista só estreita, nunca alarga.
@@ -986,6 +997,10 @@ class MidaToolRegistry
         }
 
         $this->reporter->toolBreadcrumb($name, $args, $user, $this->conversationId);
+
+        if ($name === \App\Support\MidaEventMode::TOOL) {
+            return $this->greetGuest($args);
+        }
 
         try {
             $beforeIds = $this->isWriteTool($name)
@@ -3637,6 +3652,23 @@ class MidaToolRegistry
      * positivo ou uma string só de dígitos. `[42]`, `true`, `"42abc"` e `42.9`
      * passavam por (int) ou FILTER_VALIDATE_INT e abriam o registo 1 ou 42.
      */
+    /**
+     * LF-1737 — greet_guest: nada vai à base de dados. O nome e a área voltam
+     * ao MidaChatService, que os entrega ao palco (o evento SSE `guest`).
+     */
+    private function greetGuest(#[\SensitiveParameter] array $args): array
+    {
+        $clean = static fn (mixed $value, int $max): string => mb_substr(trim(preg_replace('/[\p{C}\s]+/u', ' ', is_string($value) ? $value : '') ?? ''), 0, $max);
+        $rawName = trim(is_string($args['name'] ?? null) ? $args['name'] : '');
+        $name = $clean($rawName, \App\Support\MidaEventMode::NAME_MAX);
+        if ($name === '' || mb_strlen($rawName) > \App\Support\MidaEventMode::NAME_MAX) {
+            return $this->fail('Preciso do nome da pessoa (no máximo '.\App\Support\MidaEventMode::NAME_MAX.' caracteres).');
+        }
+        $guest = ['name' => $name, 'area' => $clean($args['area'] ?? '', \App\Support\MidaEventMode::AREA_MAX)];
+
+        return ['ok' => true, 'content' => json_encode(['shown' => true] + $guest, JSON_UNESCAPED_UNICODE), 'guest' => $guest];
+    }
+
     public static function positiveId(mixed $value): ?int
     {
         if (is_string($value) && preg_match('/^[0-9]{1,18}$/D', $value) === 1) {
@@ -4340,6 +4372,24 @@ class MidaToolRegistry
                             'source_id' => ['type' => 'integer', 'minimum' => 1, 'description' => 'ID de uma fonte local conhecida; nunca inventar IDs.'],
                             'from' => ['type' => 'string', 'description' => 'ISO 8601 com offset; limite inicial exclusivo.'],
                             'to' => ['type' => 'string', 'description' => 'ISO 8601 com offset; limite final inclusivo.'],
+                        ],
+                        'additionalProperties' => false,
+                    ],
+                ],
+            ],
+            // LF-1737 — a única ferramenta do modo evento (userMayUse). Não
+            // escreve nada: devolve o nome e a área para o palco mostrar.
+            \App\Support\MidaEventMode::TOOL => [
+                'roles' => '*',
+                'def' => [
+                    'name' => \App\Support\MidaEventMode::TOOL,
+                    'description' => 'Mostra no ecrã do jantar o nome de quem se acabou de apresentar («Eu sou… e trabalho em…»), para a sala ver. Chame uma vez por pessoa, quando ela disser o nome. Não guarda nada.',
+                    'parameters' => [
+                        'type' => 'object',
+                        'required' => ['name'],
+                        'properties' => [
+                            'name' => ['type' => 'string', 'description' => 'O nome próprio, como a pessoa o disse.'],
+                            'area' => ['type' => 'string', 'description' => 'Onde trabalha (ex.: Crédito, Seguros), se o disse.'],
                         ],
                         'additionalProperties' => false,
                     ],

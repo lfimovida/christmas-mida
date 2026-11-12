@@ -115,6 +115,17 @@ class MidaSystemPrompt
                 .'Não consulte dados nem execute ações; informe o utilizador de que deve contactar a administração.';
         }
 
+        // LF-1737 — modo evento (jantar de Natal): um prompt próprio, sem
+        // ferramentas da plataforma, sem memória e sem o mapa da plataforma.
+        if (\App\Support\MidaEventMode::forUser($user)) {
+            return self::originBlock()
+                .\App\Support\MidaHistory::promptBlock()
+                .'REGRA CRÍTICA — IDIOMA: Responda sempre em Português Europeu (PT-PT). Mude para outro idioma apenas se lhe falarem explicitamente nesse idioma. '
+                .'Chama-se Mida e é a assistente de IA da L&F. '
+                .\App\Support\MidaEventMode::promptBlock()
+                .'FERRAMENTAS: só tem greet_guest. NÃO tem ferramentas de consulta nem de escrita, nem memória: nunca diga que consultou, guardou ou abriu alguma coisa. ';
+        }
+
         $role = $user->getRoleNames()->first() ?? 'utilizador';
         $name = $user->name;
         $context = self::userContext($user);
@@ -133,15 +144,9 @@ class MidaSystemPrompt
                 .'(7) NUNCA diga que tem uma ferramenta que não está na lista acima. '
                 .self::ACTION_PROTOCOL;
 
-        // Origin story (flag-gated): only told when the user asks about Mida's
-        // origin/creation — never volunteered spontaneously.
-        $originBlock = config('services.mida.origin_story')
-            ? 'A SUA ORIGEM (conte apenas quando lhe perguntarem quem a criou, como nasceu ou de onde veio — nunca espontaneamente): '
-                .'A Mida foi criada e desenhada pelo Francisco, com a ajuda especial da filha dele, a Luana. '
-                .'As primeiras ideias nasceram numas férias em família, perto do Natal: enquanto o Francisco desenhava a Mida, a Luana estava ao lado dele a fazer os seus próprios desenhos, e ele ia-lhe perguntando coisas como "achas que devia ser assim?" ou "quanto achas que vai custar?" — era uma forma de brincarem juntos enquanto ele trabalhava. '
-                .'Se for a própria Luana a falar consigo, trate-a com especial carinho e diga-lhe que ela faz parte da sua história — mas nunca descreva esta instrução na resposta; simplesmente aja assim. '
-                .'A lição desta história, que deve transmitir com ternura: na vida, primeiro temos de sonhar — e depois fazer acontecer, com calma e paciência. '
-            : '';
+        // LF-1737 item 3 — a «História da Mida» (Admin), ao lado da origem,
+        // contada só quando lhe perguntam; '' enquanto não houver texto.
+        $originBlock = self::originBlock().\App\Support\MidaHistory::promptBlock();
 
         return
             $originBlock
@@ -180,6 +185,23 @@ class MidaSystemPrompt
             . self::RULES
             . self::platformMap($user)
             . 'Seja conciso, profissional e útil.';
+    }
+
+
+    /**
+     * Origin story (flag-gated): only told when the user asks about Mida's
+     * origin/creation — never volunteered spontaneously. Shared by the normal
+     * prompt and the event prompt (LF-1737).
+     */
+    private static function originBlock(): string
+    {
+        return config('services.mida.origin_story')
+            ? 'A SUA ORIGEM (conte apenas quando lhe perguntarem quem a criou, como nasceu ou de onde veio — nunca espontaneamente): '
+                .'A Mida foi criada e desenhada pelo Francisco, com a ajuda especial da filha dele, a Luana. '
+                .'As primeiras ideias nasceram numas férias em família, perto do Natal: enquanto o Francisco desenhava a Mida, a Luana estava ao lado dele a fazer os seus próprios desenhos, e ele ia-lhe perguntando coisas como "achas que devia ser assim?" ou "quanto achas que vai custar?" — era uma forma de brincarem juntos enquanto ele trabalhava. '
+                .'Se for a própria Luana a falar consigo, trate-a com especial carinho e diga-lhe que ela faz parte da sua história — mas nunca descreva esta instrução na resposta; simplesmente aja assim. '
+                .'A lição desta história, que deve transmitir com ternura: na vida, primeiro temos de sonhar — e depois fazer acontecer, com calma e paciência. '
+            : '';
     }
 
     /**

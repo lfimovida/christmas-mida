@@ -53,6 +53,12 @@ class MidaChatService
      */
     private bool $meetingTurn = false;
 
+    /**
+     * LF-1737 — a turn of the event account (MidaEventMode): only greet_guest,
+     * no memory, no page context, no carried processes, no navigation command.
+     */
+    private bool $eventTurn = false;
+
     /** Tools a meeting turn never offers. */
     private const MEETING_EXCLUDED_TOOLS = ['navigate_platform', 'remember', 'forget'];
 
@@ -295,10 +301,11 @@ class MidaChatService
         if (\Illuminate\Support\Facades\DB::connection()->getDriverName() === 'mysql') {
             $user = $user->fresh(['roles']) ?? throw new RuntimeException('A conversa já não está disponível.');
         }
+        $this->eventTurn = \App\Support\MidaEventMode::forUser($user);
 
         // LF-1559 — what the browser says about the page is a claim: only the
         // route resolved here and a record this user may see go any further.
-        $this->pageContext = app(MidaPageContext::class)->resolve($user, $client['page'] ?? null);
+        $this->pageContext = $this->eventTurn ? null : app(MidaPageContext::class)->resolve($user, $client['page'] ?? null);
         unset($client['page']);
         $client['page_record'] = $this->pageContext['record'] ?? null;
 
@@ -311,9 +318,10 @@ class MidaChatService
             && ($references = app(MidaWriteGate::class)->pendingReferences((int) $conversation->id, $user)) !== []) {
             return $this->fixedAnswer($conversation, $user, $userText, MidaWriteGate::tapOrReference($references), $emit);
         }
-        $carried = MidaProvenance::carried($conversation, $userText);
+        // LF-1737 — the event account reads no platform data: nothing is carried.
+        $carried = $this->eventTurn ? [] : MidaProvenance::carried($conversation, $userText);
         $store = app(MidaFragmentStore::class);
-        $emailMode = app(MidaEmailLifecycle::class)->conversationHasEmails((int) $conversation->id);
+        $emailMode = ! $this->eventTurn && app(MidaEmailLifecycle::class)->conversationHasEmails((int) $conversation->id);
         if ($emailMode && $carried === []) {
             $lastEmailProcess = app(MidaEmailLifecycle::class)->latestProcess((int) $conversation->id);
             if ($lastEmailProcess && app(MidaEmailContext::class)->canRead($user, $lastEmailProcess)) {
@@ -344,7 +352,7 @@ class MidaChatService
         }
         // Clear navigation commands must execute, not rely on the model
         // choosing a tool instead of merely saying "A abrir…".
-        $command = $this->meetingTurn ? null : app(MidaNavigation::class)->explicitCommand($userText);
+        $command = $this->meetingTurn || $this->eventTurn ? null : app(MidaNavigation::class)->explicitCommand($userText);
         if ($command !== null) {
             $question = $carried === [] ? $conversation->messages()->create(['role' => 'user', 'content' => $userText, 'tool_calls' => ['memory_ids' => [], 'memory_versions' => []]])
                 : $store->question($conversation, $userText, $user, $carried, $snapshots);
@@ -385,6 +393,12 @@ class MidaChatService
         if ($emailMode) {
             $toolDefs = array_values(array_filter($toolDefs, fn ($def) => ! in_array($def['function']['name'], [...$this->tools->availableWriteTools($user), 'remember', 'forget'], true)));
         }
+        if ($this->eventTurn) {
+            // Defence in depth: MidaToolRegistry::userMayUse already narrows it.
+            $toolDefs = array_values(array_filter($toolDefs, fn ($def) => $def['function']['name'] === \App\Support\MidaEventMode::TOOL));
+        }
+        // LF-1737 — the name chips greet_guest asked the stage to show.
+        $guests = [];
         $this->tools->forConversation($conversation->id);
         // Writes need the user's own confirmation in this message (MidaWriteGate).
         $this->tools->forTurn($userText, $client);
@@ -535,6 +549,12 @@ class MidaChatService
                 $toolStartedAt = microtime(true);
                 $result = ($memoryVersions !== [] || $requiredVersions !== []) && in_array($tc['name'], ['remember', 'forget'], true)
                     ? $store->memoryTool($memoryVersions, $user, $runTool, $requiredVersions) : $runTool();
+                if ($tc['name'] === \App\Support\MidaEventMode::TOOL && ($result['ok'] ?? false) && isset($result['guest'])) {
+                    $guests[] = $result['guest'];
+                    if ($emit) {
+                        $emit('guest', $result['guest']);
+                    }
+                }
                 if (isset($this->turnTelemetry['started_at'])) {
                     $this->turnTelemetry['tool_calls'][] = [
                         'name' => MidaToolRegistry::isKnownTool($tc['name']) ? $tc['name'] : 'unknown',
@@ -716,6 +736,7 @@ class MidaChatService
                 $store->emitMessage($assistant, $user, fn ($fresh) => $emit('delta', ['text' => (string) $fresh->content]));
             }
             $this->presentWriteActions($writeActions, $assistant, $user, $conversation);
+            $assistant->guests = $guests;
 
             return $assistant;
         }
@@ -843,6 +864,7 @@ class MidaChatService
         $this->maybeAutoTitle($conversation, $dependencies === [] && $memoryVersions === [] ? $userText : 'Consulta de processos');
 
         $assistant->navigation = $navigation;
+        $assistant->guests = $guests;
 
         if ($emit && ! $navigationWasEmitted && ! $liveDeltas) {
             if ($dependencies === [] && $memoryVersions === [] && $toolEvidence === [] && $bufferedDeltas !== []) {
@@ -955,7 +977,8 @@ class MidaChatService
         // to survive the end of a conversation, which the history never does.
         $recalled = [];
         // A meeting is heard by everyone in the call: the organiser's memory stays out.
-        $memoryBlock = $this->meetingTurn ? '' : $this->memoryBlock($user, $recalled);
+        // LF-1737 — nor in event mode: no memories at the Christmas dinner.
+        $memoryBlock = $this->meetingTurn || $this->eventTurn ? '' : $this->memoryBlock($user, $recalled);
         if ($recalled !== []) {
             foreach ($store->memorySnapshot($recalled, $user) as $id => $version) {
                 $memoryVersions[$id] = isset($memoryVersions[$id]) && $memoryVersions[$id] !== $version ? 0 : $version;
@@ -968,7 +991,7 @@ class MidaChatService
             $user,
             $this->tools->availableWriteTools($user),
             $memoryBlock,
-            ! $this->meetingTurn,
+            ! $this->meetingTurn && ! $this->eventTurn,
         );
 
         $messages = [['role' => 'system', 'content' => $system]];
@@ -993,7 +1016,7 @@ class MidaChatService
         }
         $merged = array_merge($messages, $history);
         // LF-1553 — «como faço / onde vejo …»: o manual primeiro (ver howToHint).
-        if (! $emailMode && ($hint = MidaSystemPrompt::howToHint($userText)) !== null) {
+        if (! $emailMode && ! $this->eventTurn && ($hint = MidaSystemPrompt::howToHint($userText)) !== null) {
             $merged[] = ['role' => 'system', 'content' => $hint];
         }
 
