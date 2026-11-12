@@ -49,24 +49,32 @@ export function nextSegmentIndex(current, key, total) {
 
 export default function SegmentedControl({ options = [], value, onChange, size = "M", label, className }) {
     const refs = useRef([]);
+    const warned = useRef(false);
     const s = SIZES[size] ?? SIZES.M;
-    const selectedIndex = options.findIndex((o) => o.value === value);
+    // Compared as text: a value read from the URL («3») still matches 3.
+    const same = (a, b) => a !== undefined && a !== null && String(a) === String(b);
+    const selectedIndex = options.findIndex((o) => same(o.value, value));
     // One tab stop: the selected option, or the first when nothing matches.
     const tabStop = selectedIndex >= 0 ? selectedIndex : 0;
 
-    if (options.length > SEGMENTED_MAX_OPTIONS && import.meta.env?.DEV) {
+    if (options.length > SEGMENTED_MAX_OPTIONS && import.meta.env?.DEV && !warned.current) {
+        warned.current = true;
         console.warn(`SegmentedControl: ${options.length} options; above ${SEGMENTED_MAX_OPTIONS} use a Filter Chip with a menu.`);
     }
 
     const pick = (i) => {
         const opt = options[i];
         if (!opt) return;
-        if (opt.value !== value) onChange?.(opt.value);
+        if (!same(opt.value, value)) onChange?.(opt.value);
         refs.current[i]?.focus?.();
     };
 
     const onKeyDown = (e) => {
-        const next = nextSegmentIndex(selectedIndex, e.key, options.length);
+        // Move from the option that has focus: if the parent updates `value`
+        // late (an Inertia visit) or not at all, two presses still go two steps.
+        const focused = refs.current.indexOf(e.target);
+        const from = focused >= 0 ? focused : selectedIndex;
+        const next = nextSegmentIndex(from, e.key, options.length);
         if (next === null) return;
         e.preventDefault();
         pick(next);

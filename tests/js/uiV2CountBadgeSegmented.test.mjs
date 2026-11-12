@@ -69,6 +69,12 @@ test('segmented: o contador aparece quando existe (0 incluído: num filtro, «0�
     assert.match(h, /Com proposta<\/button>/);
 });
 
+test('segmented: valor do URL em texto («3») ainda seleciona a opção 3', () => {
+    const h = html(SegmentedControl, { options: [{ value: 1, label: 'Um' }, { value: 3, label: 'Três' }], value: '3' });
+    const radios = [...h.matchAll(/<button[^>]*role="radio"[^>]*>/g)].map((m) => /aria-checked="true"/.test(m[0]));
+    assert.deepEqual(radios, [false, true]);
+});
+
 test('segmented: tamanhos M (36 px) e S (32 px: nunca abaixo do alvo de toque)', () => {
     const btn = (size) => html(SegmentedControl, { options: OPTS, value: 'all', size }).match(/<button[^>]*class="([^"]*)"/)[1];
     assert.match(btn('M'), /\bmin-h-9\b/);
