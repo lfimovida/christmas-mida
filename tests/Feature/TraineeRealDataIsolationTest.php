@@ -216,7 +216,17 @@ class TraineeRealDataIsolationTest extends TestCase
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
                 ->has('leads', 0)
-                ->where('origins', fn ($origins) => collect($origins)->sum('count') === 0));
+                ->where('origins', fn ($origins) => collect($origins)->sum('count') === 0)
+                // #910 validation: «+ Nova lead» was offered and ended in a 403.
+                ->where('can.create', false));
+    }
+
+    public function test_a_consultant_is_still_offered_new_lead(): void
+    {
+        $this->actingAs($this->makeUser('Consultant'))
+            ->get(route('leads.index'))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->where('can.create', true));
     }
 
     /**

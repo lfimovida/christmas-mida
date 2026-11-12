@@ -520,6 +520,9 @@ class LeadController extends Controller
             ],
             'can' => [
                 'seeAll' => $scopeIds === null,
+                // LF-100640 — in training mode store() refuses, so the page
+                // does not offer «+ Nova lead».
+                'create' => ! MockModeService::isMockModeEnabled(),
                 'assign' => true,
                 'distribute' => $this->canDistribute($user),
                 // LF-1137 — a exportação CSV das leads (a do LF-1131, agora por
