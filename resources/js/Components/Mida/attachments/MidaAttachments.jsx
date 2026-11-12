@@ -3,7 +3,7 @@ import { FaPaperclip, FaCamera } from "react-icons/fa";
 import { ACCEPT } from "./limits.js";
 import MidaAttachmentChip from "./MidaAttachmentChip.jsx";
 
-export { useMidaAttachments } from "./useMidaAttachments.js";
+export { useMidaAttachments, attachmentsRefused } from "./useMidaAttachments.js";
 
 /** Telemóvel/tablet: o browser abre a câmara a partir de um `capture`. */
 function useCoarsePointer() {

@@ -19,7 +19,7 @@ import { precheck, formatSize, REFUSED_COUNT, REFUSED_SIZE, REFUSED_TYPE, ACCEPT
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const mod = await loadModule('Components/Mida/attachments/MidaAttachments.jsx');
 const { default: Picker, CC_QUESTION } = await loadModule('Components/Mida/attachments/MidaCitizenCardPicker.jsx');
-const { useMidaAttachments, MidaAttachButtons, MidaPendingAttachments, MidaMessageAttachments } = mod;
+const { useMidaAttachments, attachmentsRefused, MidaAttachButtons, MidaPendingAttachments, MidaMessageAttachments } = mod;
 
 globalThis.document ??= { querySelector: () => null };
 const calls = [];
@@ -191,7 +191,7 @@ test('sent attachments are download links to the owner-only route', () => {
 test('the CC picker searches, calls /titular and shows the server refusal word for word', async () => {
     calls.length = 0;
     const refusal = 'Este titular ainda não assinou o consentimento RGPD: a leitura automática do CC só fica disponível depois da assinatura.';
-    reply = (method) => (method === 'get'
+    reply = (_method, url) => (url.endsWith('/titulares')
         ? Promise.resolve({ data: { results: [{ proposal_id: 11, process_number: 'LFS.11.001', account_holder_id: 22, name: 'Titular Sintético', first_holder: true }] } })
         : Promise.reject({ response: { status: 409, data: { message: refusal, read: false } } }));
     const unlocked = [];
@@ -202,7 +202,8 @@ test('the CC picker searches, calls /titular and shows the server refusal word f
     const input = all(tree, (n) => n.type === 'input')[0];
     act(() => input.props.onChange({ target: { value: 'Titular' } }));
     await act(async () => { await sleep(350); });
-    assert.deepEqual(calls[0], ['get', '/web-api/mida/attachments/5/titulares', { params: { q: 'Titular' } }]);
+    // POST com o nome no corpo: nunca no URL (logs de acesso, breadcrumbs do GlitchTip).
+    assert.deepEqual(calls[0], ['post', '/web-api/mida/attachments/5/titulares', { q: 'Titular' }]);
 
     const choice = all(tree, (n) => n.type === 'button' && n.props['data-mida-cc-choice'] === '11-22')[0];
     assert.ok(choice, 'o resultado aparece como escolha');
@@ -254,6 +255,79 @@ test('changing conversation (or person) drops the files waiting for the old one'
     await act(async () => { await hook.addFiles([file('b.pdf', 10, 'application/pdf')]); });
     props = { ...props, conversationId: null };
     act(() => bump());
+    assert.equal(hook.items.length, 0);
+    tree.unmount();
+});
+
+test('an upload that finishes after a conversation switch is dropped', async () => {
+    let props = { enabled: true, conversationId: 1, ensureConversation: async () => 1 };
+    let hook, bump, finish;
+    function Runner() {
+        const [, setV] = React.useState(0);
+        bump = () => setV((v) => v + 1);
+        hook = useMidaAttachments(props);
+        return null;
+    }
+    const tree = render(React.createElement(Runner));
+    reply = () => new Promise((resolve) => { finish = resolve; });
+    let pending;
+    await act(async () => { pending = hook.addFiles([file('a.pdf', 10, 'application/pdf')]); await sleep(0); });
+    assert.equal(hook.items.length, 1);
+    props = { ...props, conversationId: 2 };
+    act(() => bump());
+    assert.equal(hook.items.length, 0);
+    await act(async () => { finish({ data: { attachments: [{ id: 71, name: 'a.pdf', mime: 'application/pdf', size: 10 }] } }); await pending; });
+    assert.equal(hook.items.length, 0, 'o ficheiro da conversa anterior não aparece na nova');
+    let taken;
+    act(() => { taken = hook.take(); });
+    assert.equal(taken.length, 0);
+
+    // O mesmo com uma falha a chegar depois da troca: nenhum chip de erro na conversa nova.
+    await act(async () => { pending = hook.addFiles([file('b.pdf', 10, 'application/pdf')]); await sleep(0); });
+    let fail;
+    reply = () => new Promise((_r, reject) => { fail = reject; });
+    await act(async () => { pending = hook.addFiles([file('c.pdf', 10, 'application/pdf')]); await sleep(0); });
+    props = { ...props, conversationId: 3 };
+    act(() => bump());
+    await act(async () => { fail({ response: { status: 500, data: { message: 'x' } } }); await pending; });
+    assert.equal(hook.items.length, 0);
+    tree.unmount();
+});
+
+test('a refused message keeps its files unless the refusal is about the files', () => {
+    const r = (status, data) => ({ response: { status, data } });
+    assert.equal(attachmentsRefused(r(422, { message: 'Um dos ficheiros já não está disponível. Volte a anexá-lo.' })), true);
+    assert.equal(attachmentsRefused(r(422, { message: 'O envio de ficheiros à Mida não está disponível.' })), true);
+    assert.equal(attachmentsRefused(r(422, { message: 'x', errors: { 'attachment_ids.0': ['x'] } })), true);
+    assert.equal(attachmentsRefused(r(422, { message: 'x', errors: { attachment_ids: ['x'] } })), true);
+    // Outras recusas (texto longo de mais, página) devolvem os ficheiros à caixa.
+    assert.equal(attachmentsRefused(r(422, { message: 'O campo message não pode ter mais de 4000 caracteres.', errors: { message: ['x'] } })), false);
+    assert.equal(attachmentsRefused(r(429, { message: 'limite', limit_reached: true })), false);
+    assert.equal(attachmentsRefused(r(503, {})), false);
+    assert.equal(attachmentsRefused(new Error('rede')), false);
+    const widget = readFileSync(join(root, 'resources/js/Components/Mida/MidaWidget.jsx'), 'utf8');
+    assert.match(widget, /if \(!attachmentsRefused\(e\)\) attachments\.restore\(sentFiles\);/);
+});
+
+test('a switch while the conversation is being created sends nothing to the old one', async () => {
+    let created;
+    let props = { enabled: true, conversationId: 1, ensureConversation: () => new Promise((resolve) => { created = resolve; }) };
+    let hook, bump;
+    function Runner() {
+        const [, setV] = React.useState(0);
+        bump = () => setV((v) => v + 1);
+        hook = useMidaAttachments(props);
+        return null;
+    }
+    const tree = render(React.createElement(Runner));
+    calls.length = 0;
+    reply = () => Promise.resolve({ data: { attachments: [] } });
+    let pending;
+    await act(async () => { pending = hook.addFiles([file('a.pdf', 10, 'application/pdf')]); await sleep(0); });
+    props = { ...props, conversationId: 2 };
+    act(() => bump());
+    await act(async () => { created(1); await pending; });
+    assert.equal(calls.length, 0, 'nenhum upload para a conversa anterior');
     assert.equal(hook.items.length, 0);
     tree.unmount();
 });

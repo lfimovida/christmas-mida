@@ -177,7 +177,7 @@ class MidaAttachmentController extends Controller
     }
 
     /**
-     * GET /web-api/mida/attachments/{attachment}/titulares?q= — fatia B: os
+     * POST /web-api/mida/attachments/{attachment}/titulares (q) — fatia B: os
      * titulares que a pessoa pode indicar para um CC por ler (nome do titular
      * ou número do processo, 2+ caracteres, até 10). Só aparece o que o
      * /titular aceitaria antes do consentimento: processo de crédito que a Mida
@@ -189,7 +189,7 @@ class MidaAttachmentController extends Controller
     {
         $this->gate($request);
         $row = $this->ownedAttachment($attachment);
-        $q = trim((string) $request->query('q', ''));
+        $q = trim((string) $request->input('q', ''));
         $user = Auth::user();
         if (! $row->ccLocked() || $row->proposal_id !== null || mb_strlen($q) < 2 || mb_strlen($q) > 100
             || ! ProcessManagementAccess::allows($user)) {
@@ -199,6 +199,8 @@ class MidaAttachmentController extends Controller
         $like = '%'.addcslashes($q, '%_\\').'%';
         $scope = ProcessManagementAccess::proposalsQuery($user)
             ->where('stage', '!=', 'Recusado RGPD')->select('proposals.id');
+        // O âmbito vem ANTES do limit(30): sem ele, 30 titulares mais recentes
+        // fora do alcance da pessoa escondiam os dela (o filtro abaixo é por linha).
         $holders = AccountHolder::query()
             ->whereHas('fundingProposal', fn ($f) => $f->whereIn('proposal_id', $scope))
             ->where(fn ($w) => $w->where('name', 'like', $like)

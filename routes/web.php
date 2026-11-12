@@ -519,9 +519,11 @@ Route::middleware('auth')->group(function () {
             Route::post('/attachments/{attachment}/titular', [\App\Http\Controllers\MidaAttachmentController::class, 'linkCitizenCard'])
                 ->middleware(['authz:ownedAttachment', 'throttle:mida-attachments-link', \App\Http\Middleware\CitizenCardPrivacy::class])
                 ->whereNumber('attachment')->name('attachments.link-citizen-card');
-            // LF-1661 fatia B — a lista de processo/titular do seletor do CC.
-            Route::get('/attachments/{attachment}/titulares', [\App\Http\Controllers\MidaAttachmentController::class, 'holders'])
-                ->middleware(['authz:ownedAttachment', 'throttle:mida-attachments-holders'])
+            // LF-1661 fatia B — a lista de processo/titular do seletor do CC. POST
+            // e não GET: a pesquisa (nome de um titular) vai no corpo, fora do URL
+            // que os logs de acesso e os breadcrumbs do GlitchTip guardam.
+            Route::post('/attachments/{attachment}/titulares', [\App\Http\Controllers\MidaAttachmentController::class, 'holders'])
+                ->middleware(['authz:ownedAttachment', 'throttle:mida-attachments-holders', \App\Http\Middleware\CitizenCardPrivacy::class])
                 ->whereNumber('attachment')->name('attachments.holders');
         });
     });

@@ -5,6 +5,24 @@ import { precheck } from "./limits.js";
 export const UPLOAD_FAILED = "Não foi possível enviar o ficheiro. Tente novamente.";
 export const CONVERSATION_FAILED = "Não foi possível preparar a conversa. Tente novamente.";
 
+// As recusas (422) do envio que são sobre os PRÓPRIOS ficheiros (MidaController::
+// requestedAttachments, MidaTurnAttachments::INVALID): só nesses casos não voltam
+// à caixa. Qualquer outra recusa devolve-os, para não gastar outra vez o limite
+// diário a anexá-los de novo.
+const ATTACHMENT_REFUSALS = [
+    "Um dos ficheiros já não está disponível. Volte a anexá-lo.",
+    "O envio de ficheiros à Mida não está disponível.",
+];
+
+/** true = a mensagem falhou por causa dos ficheiros (não os devolver à caixa). */
+export function attachmentsRefused(error) {
+    const response = error?.response;
+    if (response?.status !== 422) return false;
+    const data = response.data ?? {};
+    if (ATTACHMENT_REFUSALS.includes(data.message)) return true;
+    return Object.keys(data.errors ?? {}).some((key) => key === "attachment_ids" || key.startsWith("attachment_ids."));
+}
+
 let seq = 0;
 const nextKey = () => `f-${Date.now()}-${++seq}`;
 

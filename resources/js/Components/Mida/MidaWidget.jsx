@@ -16,7 +16,7 @@ import { useMidaAzureVoice } from "./useMidaAzureVoice";
 import MidaAvatar from "./Avatar/MidaAvatar";
 import MidaProactive from "./MidaProactive";
 import { Button } from "@/Components/ui/button";
-import { useMidaAttachments, MidaAttachButtons, MidaPendingAttachments, MidaMessageAttachments } from "./attachments/MidaAttachments";
+import { useMidaAttachments, attachmentsRefused, MidaAttachButtons, MidaPendingAttachments, MidaMessageAttachments } from "./attachments/MidaAttachments";
 
 /**
  * Mida — floating AI-agent widget. Mounted once at the app root so it appears
@@ -321,7 +321,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
             }
         } catch (e) {
             if (gen !== turnGenRef.current) return;
-            if (e.response?.status !== 422) attachments.restore(sentFiles);
+            if (!attachmentsRefused(e)) attachments.restore(sentFiles);
             const msg =
                 e.response?.data?.message ||
                 "Ocorreu um erro ao contactar a Mida. Tente novamente.";

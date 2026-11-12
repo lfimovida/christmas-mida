@@ -34,7 +34,8 @@ export default function MidaCitizenCardPicker({ attachment, onUnlocked }) {
         setSearching(true);
         const timer = setTimeout(async () => {
             try {
-                const res = await window.axios.get(apiUrl(`/web-api/mida/attachments/${attachment.id}/titulares`), { params: { q } });
+                // POST: o nome pesquisado não fica no URL (logs, breadcrumbs do GlitchTip).
+                const res = await window.axios.post(apiUrl(`/web-api/mida/attachments/${attachment.id}/titulares`), { q });
                 if (request !== requestRef.current) return;
                 setResults(res?.data?.results ?? []);
             } catch (e) {
