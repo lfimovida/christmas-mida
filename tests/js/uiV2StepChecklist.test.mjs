@@ -43,7 +43,8 @@ test('step track: <ol> com nome, um <li> por passo, antes = feito, atual, depois
 test('step track: o estado também é dito por escrito (não só cor/visto)', () => {
     const out = html(StepTrack, { steps: FIVE, current: 2 });
     assert.equal(out.match(/<span class="sr-only">, concluído<\/span>/g).length, 2);
-    assert.equal(out.match(/<span class="sr-only">, passo atual<\/span>/g).length, 1);
+    // o passo atual é dito pelo aria-current; texto escrito faria o leitor dizê-lo duas vezes
+    assert.doesNotMatch(out, /passo atual/);
     // círculos e linhas escondidos do leitor de ecrã
     assert.equal(out.match(/<span aria-hidden="true" class="flex size-7/g).length, 5);
     assert.equal(out.match(/data-step-line=""/g).length, 4, 'uma linha entre cada par, nenhuma depois do último');
@@ -119,7 +120,8 @@ test('checklist: caixa escura com visto quando feito, vazia e contornada quando 
     const done = html(ChecklistItem, { label: 'x', done: true });
     const pend = html(ChecklistItem, { label: 'x' });
     assert.match(done, /<span aria-hidden="true" class="[^"]*border-action-selected bg-action-selected text-fg-inverse"><svg/);
-    assert.match(pend, /<span aria-hidden="true" class="[^"]*border-line-strong bg-surface-raised"><\/span>/);
+    assert.match(pend, /<span aria-hidden="true" class="[^"]*border-fg-secondary bg-surface-raised"><\/span>/);
+    assert.ok(ratio(semantic.fg.secondary, semantic.surface.raised) >= 3 && ratio(semantic.fg.secondary, semantic.surface.DEFAULT) >= 3, 'caixa em falta ≥ 3:1');
     assert.match(done, /min-h-11/, 'linha com 44 px de altura mínima');
 });
 
@@ -138,4 +140,48 @@ test('checklist: dica e ação opcionais; contador «N de T» só com showCount'
 
 test('checklist: aria-label passado em props não é apagado', () => {
     assert.match(html(Checklist, { 'aria-label': 'Passos do fecho' }), /aria-label="Passos do fecho"/);
+});
+
+// ---------------------------------------------------------------- review LOWs / mutations
+test('step track: linha horizontal sai do centro do círculo até ao centro do seguinte', () => {
+    const out = html(StepTrack, { steps: FIVE, current: 1 });
+    const line = out.match(/data-step-line="" class="([^"]*)"/)[1].split(' ');
+    for (const c of ['absolute', 'left-1/2', 'top-3.5', 'h-0.5', 'w-full', '-translate-y-1/2']) assert.ok(line.includes(c), c);
+    assert.match(out, /<li data-step="done" class="relative flex min-w-0 flex-1 flex-col items-center/);
+    assert.match(out, /size-7/, 'top-3.5 = metade de size-7');
+});
+
+test('step track: linha vertical centrada no círculo e até ao seguinte; espaço entre passos', () => {
+    const out = html(StepTrack, { steps: FIVE, current: 1, orientation: 'vertical' });
+    const line = out.match(/data-step-line="" class="([^"]*)"/)[1].split(' ');
+    for (const c of ['left-3.5', 'top-7', 'bottom-0', 'w-0.5', '-translate-x-1/2']) assert.ok(line.includes(c), c);
+    assert.match(out, /items-start gap-3 pb-4 last:pb-0/);
+});
+
+test('step track: nome do passo atual a negrito e escuro, nomes longos quebram, className no invólucro', () => {
+    const out = html(StepTrack, { steps: FIVE, current: 1, className: 'mt-6' });
+    assert.match(out, /^<div class="mt-6" data-step-track="horizontal">/);
+    assert.match(out, /break-words[^"]*font-semibold text-fg-primary">Cartão de Cidadão/);
+    assert.match(out, /break-words[^"]*text-fg-secondary">Seguro/);
+    assert.doesNotMatch(out, /truncate/);
+});
+
+test('step track: aria-label do chamador não é trocado por «Passos»', () => {
+    assert.match(html(StepTrack, { steps: FIVE, 'aria-label': 'Fecho do mês', label: undefined }), /<ol aria-label="Fecho do mês"/);
+});
+
+test('checklist: contagem atravessa fragmentos e ignora o que não é ChecklistItem; «N de T» descreve a lista', () => {
+    const frag = h(React.Fragment, null, h(ChecklistItem, { label: 'a', done: true, key: 1 }), h(ChecklistItem, { label: 'b', key: 2 }));
+    assert.deepEqual(checklistCount([frag, h('li', { key: 'x' }, 'outro')]), { done: 1, total: 2 });
+    const out = html(Checklist, { label: 'Docs', showCount: true }, frag);
+    const id = out.match(/<p id="([^"]+)"/)[1];
+    assert.match(out, new RegExp(`aria-describedby="${id.replace(/[:]/g, '\\$&')}"`));
+    assert.match(out, />1 de 2<\/p>/);
+    assert.doesNotMatch(html(Checklist, { label: 'Docs' }, frag), /aria-describedby/);
+});
+
+test('checklist: linhas separadas, texto ocupa o espaço, aviso em dev sem nome', () => {
+    const out = html(Checklist, { label: 'x' }, h(ChecklistItem, { label: 'a' }));
+    assert.match(out, /class="divide-y divide-line-subtle"/);
+    assert.match(out, /<span class="min-w-0 flex-1">/);
 });

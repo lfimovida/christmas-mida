@@ -14,8 +14,8 @@
 //   month close's 6 steps in a side card).
 // - Done: dark circle with a white tick. Current: gold circle with the number,
 //   aria-current="step", name in bold. Upcoming: outlined circle, grey number.
-//   Each step also says its state to screen readers («concluído», «passo
-//   atual»), so colour is never the only carrier of meaning.
+//   Done steps say «concluído» to screen readers and the current one is
+//   announced by aria-current, so colour is never the only carrier of meaning.
 // Fazer: up to ~6 steps with short names (one or two words).
 // Evitar: using it as navigation (it has no links); more than one current step;
 // long names (they wrap under the circles on desktop).
@@ -41,7 +41,9 @@ export function normaliseCurrent(current, total) {
     return Math.min(Math.max(n, 0), total);
 }
 
-const SR_STATE = { done: ", concluído", current: ", passo atual", upcoming: "" };
+// The current step is announced by aria-current="step"; writing it too would
+// make screen readers say it twice.
+const SR_STATE = { done: ", concluído", current: "", upcoming: "" };
 
 function Dot({ state, number }) {
     return (
@@ -85,7 +87,7 @@ export default function StepTrack({ steps, current = 0, label = "Passos", orient
                         data-step-line=""
                         className={cn(
                             "absolute",
-                            vertical ? "left-3.5 top-7 bottom-0 w-0.5 -translate-x-1/2" : "left-1/2 top-3.5 h-0.5 w-full",
+                            vertical ? "left-3.5 top-7 bottom-0 w-0.5 -translate-x-1/2" : "left-1/2 top-3.5 h-0.5 w-full -translate-y-1/2",
                             i < cur ? "bg-action-selected" : "bg-line"
                         )}
                     />
@@ -109,7 +111,7 @@ export default function StepTrack({ steps, current = 0, label = "Passos", orient
 
     return (
         <div className={className} data-step-track={vertical ? "vertical" : "horizontal"}>
-            <ol {...props} aria-label={label} className={cn("flex", vertical ? "flex-col" : "items-start")}>
+            <ol {...props} aria-label={props["aria-label"] ?? label} className={cn("flex", vertical ? "flex-col" : "items-start")}>
                 {items}
             </ol>
             {!vertical && total > 0 ? (
