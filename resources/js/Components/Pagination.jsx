@@ -1,6 +1,7 @@
 import { Button } from "@/Components/ui/button";
 import { cn } from "@/lib/utils";
 import { clampPage, pageWindow } from "@/lib/clientPagination";
+import { formatCountPt } from "@/lib/formatPt";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 
 // LF-100369 F6 — navegação entre páginas de uma lista paginada no cliente.
@@ -20,7 +21,9 @@ export default function Pagination({ page, pageCount, range, onPageChange, class
     return (
         <nav aria-label={label} className={cn("flex flex-col items-center gap-2", className)}>
             <p className="text-sm text-neutral-700" aria-live="polite">
-                {range ? `${range.from}–${range.to} de ${range.total}` : `Página ${current} de ${last}`}
+                {range
+                    ? `${formatCountPt(range.from)}–${formatCountPt(range.to)} de ${formatCountPt(range.total)}`
+                    : `Página ${current} de ${last}`}
             </p>
             <ul className="flex flex-wrap items-center justify-center gap-1">
                 <li>

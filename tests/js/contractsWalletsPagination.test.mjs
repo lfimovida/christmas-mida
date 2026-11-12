@@ -155,6 +155,13 @@ test('contratos: seguinte → página 2 na URL (pelo router), as linhas 26–50,
     tree.unmount();
 });
 
+test('contratos: o intervalo agrupa os milhares em pt-PT', () => {
+    setUrl('/painel/consulta-contratos?pagina=49');
+    const tree = mount(Contracts, contractProps(C(1234)));
+    assert.match(textOf(tree), /1\.201–1\.225 de 1\.234/);
+    tree.unmount();
+});
+
 test('contratos: ?pagina=2 ao abrir abre a 2; ?pagina=99 é corrigida para a última', () => {
     replaced = []; setUrl('/painel/consulta-contratos?pagina=2');
     let tree = mount(Contracts, contractProps(C(60)));
