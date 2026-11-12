@@ -155,10 +155,22 @@ test('contratos: seguinte → página 2 na URL (pelo router), as linhas 26–50,
     tree.unmount();
 });
 
-test('contratos: o intervalo agrupa os milhares em pt-PT', () => {
+test('paginator: o intervalo de quatro dígitos agrupa os milhares com ponto', () => {
     setUrl('/painel/consulta-contratos?pagina=49');
     const tree = mount(Contracts, contractProps(C(1234)));
     assert.match(textOf(tree), /1\.201–1\.225 de 1\.234/);
+    tree.unmount();
+});
+
+test('paginator: o intervalo de seis dígitos agrupa os milhares com ponto', async () => {
+    const { default: Pagination } = await compile('resources/js/Components/Pagination.jsx', 'pagination');
+    const tree = render(React.createElement(Pagination, {
+        page: 4939,
+        pageCount: 4939,
+        range: { from: 123451, to: 123456, total: 123456 },
+    }));
+    const rangeLabel = all(tree, (n) => n.props?.['aria-live'] === 'polite')[0];
+    assert.equal(textOf(rangeLabel), '123.451–123.456 de 123.456');
     tree.unmount();
 });
 
