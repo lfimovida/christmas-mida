@@ -3403,7 +3403,7 @@ function FineConflictChoice({ conflicts = [], bankName = '', choice = '', replac
     );
 }
 
-export function SimulationMapCard({ processId, proposalId, processNumber = "", clientName = "", initialScenarios = [], initialMapVersion = 0, initialMapSavedAt = null, canEdit = false, defaultLoanCapital = "", financingType = "", exclusiveBankColumn = null, defaultAcquisition = "", onRegisterPdf = null, fineExtractionEnabled = false, bankContacts = [], onRegisterFineAnalyzer = null, onFineAnalyzingChange = null, onFineErrorChange = null, lifeQuoteCoverages = "", bankFines = [], dpaCompositions = {}, bankChoice = {} }) {
+export function SimulationMapCard({ processId, proposalId, processNumber = "", clientName = "", initialScenarios = [], initialMapVersion = 0, initialMapSavedAt = null, canEdit = false, defaultLoanCapital = "", fineProcessAmount = "", financingType = "", exclusiveBankColumn = null, defaultAcquisition = "", onRegisterPdf = null, fineExtractionEnabled = false, bankContacts = [], onRegisterFineAnalyzer = null, onFineAnalyzingChange = null, onFineErrorChange = null, lifeQuoteCoverages = "", bankFines = [], dpaCompositions = {}, bankChoice = {} }) {
     // Multiopções (cenários) + coluna "ATUAL" só nas Transferências: o cliente já
     // tem um empréstimo e quer comparar a situação atual com as opções de mudança.
     const isTransfer = financingType === 'Transferência';
@@ -3529,7 +3529,9 @@ export function SimulationMapCard({ processId, proposalId, processNumber = "", c
     const chosenBankColumn = simChosenBankColumn(activeScenario, activeIdx, bankChoice);
     const isChosenBank = (bankIndex) => bankIndex === chosenBankColumn;
     // LF-1596: coluna preenchida por uma FINE com montante diferente do processo.
-    const amountWarningFor = (bankIndex) => fineColumnAmountWarning(activeScenario, bankIndex, defaultLoanCapital);
+    // Compara com o montante do aviso (com o fallback para o pedido), NÃO com o
+    // defaultLoanCapital, que semeia o mapa e o PDF e não muda (warn-only).
+    const amountWarningFor = (bankIndex) => fineColumnAmountWarning(activeScenario, bankIndex, fineProcessAmount);
     const chosenTooltip = chosenBankColumn !== -1
         ? `Cliente escolheu este banco${bankChoice?.selected_at ? ` em ${bankChoice.selected_at}` : ''}`
         : '';
@@ -4269,7 +4271,7 @@ export function SimulationMapCard({ processId, proposalId, processNumber = "", c
             // quando o montante aplicado difere do do processo, avisa-se (nada é
             // bloqueado nem alterado). A coluna fica com o mesmo aviso no mapa.
             const amountField = (groups || []).flatMap(g => g.fields).find(f => f.col === 'valorEmprestimo' && f.checked);
-            const amountMismatch = amountField ? fineLoanAmountMismatch(amountField.proposed, defaultLoanCapital) : null;
+            const amountMismatch = amountField ? fineLoanAmountMismatch(amountField.proposed, fineProcessAmount) : null;
             if (amountMismatch) {
                 handleToast({
                     message: 'Montante da FINE diferente do do processo',
@@ -9849,7 +9851,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             initialMapVersion={proposal?.simulationMapVersion || 0}
                                             initialMapSavedAt={proposal?.simulationMapSavedAt || null}
                                             canEdit={effectivePermissions.canEditSimulationMap}
-                                            defaultLoanCapital={fineProcessLoanAmount(fundingProposal.loan_capital, fundingProposal.requested_capital)}
+                                            defaultLoanCapital={fundingProposal.loan_capital ? parseFloat(fundingProposal.loan_capital).toFixed(2) : ""}
+                                            fineProcessAmount={fineProcessLoanAmount(fundingProposal.loan_capital, fundingProposal.requested_capital)}
                                             financingType={fundingProposal.financing_type || ""}
                                             exclusiveBankColumn={exclusiveBankColumn}
                                             defaultAcquisition={fundingProposal.acquisition_value ? parseFloat(fundingProposal.acquisition_value).toFixed(2) : ""}

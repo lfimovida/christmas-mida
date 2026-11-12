@@ -509,11 +509,14 @@ export function fineAmountPt(n) {
  * LF-1596 — o aviso de uma coluna do mapa preenchida por uma FINE cujo montante
  * (a célula «Valor do empréstimo») difere do do processo. Só colunas com FINE de
  * origem; uma coluna escrita à mão não tem a que se comparar. Só informativo.
+ * Diz «desta coluna», não «da FINE»: lê a célula ATUAL, que a gestora pode ter
+ * editado depois de aplicar a FINE.
  */
 export function fineColumnAmountWarning(scenario, col, processAmount) {
     const source = scenario?.expenses?.sourceBankFineId?.[col];
     if (!source) return null;
-    return fineLoanAmountMismatch(scenario?.expenses?.valorEmprestimo?.[col], processAmount)?.message ?? null;
+    const w = fineLoanAmountMismatch(scenario?.expenses?.valorEmprestimo?.[col], processAmount);
+    return w ? `O montante desta coluna (${w.fine}) difere do montante do processo (${w.process}). Confirme qual está correto.` : null;
 }
 
 /**
