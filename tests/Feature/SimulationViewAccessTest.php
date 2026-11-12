@@ -29,6 +29,16 @@ class SimulationViewAccessTest extends TestCase
         parent::setUp();
         $this->withoutVite();
         app(PermissionRegistrar::class)->forgetCachedPermissions();
+        // The Lead Centre reads the whole role list (structure scopes).
+        foreach ([
+            'SuperAdmin', 'CEO', 'Consultant', 'TeamDirector', 'JuniorDistrictDirector', 'Coordinator',
+            'OperationsDirector', 'NationalCoordinator', 'FinancialDirector',
+            'AdministrativeCoordinator', 'MarketingDirector', 'AcademyDirector',
+            'CreditManager', 'CreditTeamManager', 'NorthCoordinator', 'SouthCoordinator',
+            'Trainer', 'Trainee', 'RealEstateManager', 'RealEstateAgent', 'Inactive',
+        ] as $roleName) {
+            Role::findOrCreate($roleName, 'web');
+        }
     }
 
     private function user(string $role): User

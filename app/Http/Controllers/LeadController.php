@@ -550,7 +550,7 @@ class LeadController extends Controller
             'proposal:id,number',
             'creditSimulation',
             'person',
-            'simulations:id,lead_id,user_id,simulation_type,premium_total,capital,wants_contact,created_at',
+            'simulations:id,lead_id,user_id,is_public,assigned_id,simulation_type,premium_total,capital,wants_contact,created_at',
         ]);
 
         $scopeIds = $this->scopeIds($user);
