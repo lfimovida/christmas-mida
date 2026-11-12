@@ -84,7 +84,7 @@ function SaveAsDocument({ proposalId, messageId, categoryOptions, holderOptions 
                         ? holderOptions.find((h) => String(h.id) === String(holderId))
                         : null;
                     const where = [category.title, holder?.label].filter(Boolean).join(' · ');
-                    handleToast({ message: `Guardado em «${where}»`, description: 'Fica como um documento carregado pela equipa, já validado.', type: 'success' });
+                    handleToast({ message: `Guardado em «${where}»`, description: 'Fica como um documento carregado pela equipa, já validado.', type: 'success', overridesFlash: true });
                 },
                 onError: (errors) => handleToast({
                     message: 'Não foi possível guardar o documento',

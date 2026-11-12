@@ -10,7 +10,7 @@ final class MeetingPdf
 {
     public function render(MidaMeeting $meeting, string $kind, string $source): string
     {
-        $markdown = $kind === 'minutes' ? $source : null;
+        $markdown = $kind === 'minutes' ? self::withMeetingTitle($source, (string) $meeting->title) : null;
         $transcript = $kind === 'transcript' ? $this->transcript($source) : [];
 
         $html = $markdown === null ? null : Str::markdown($markdown, [
@@ -31,6 +31,17 @@ final class MeetingPdf
         return $pdf->output();
     }
 
+    /** Igual a minutesWithMeetingTitle (resources/js/lib/midaMeetings.js): o título genérico do worker dá lugar ao da reunião. */
+    public static function withMeetingTitle(string $text, string $title): string
+    {
+        $title = trim((string) preg_replace('/[\r\n]+/', ' ', $title));
+        if ($title === '') {
+            return $text;
+        }
+
+        return (string) preg_replace_callback('/^#\h+Ata\h+—\h+Reunião\h+—\h+ata para revisão\h*$/mu', fn () => '# Ata — '.$title, $text, 1);
+    }
+
     private function warnings(string $text, array $participants): array
     {
         $section = function (string $title) use ($text): string {
@@ -40,7 +51,7 @@ final class MeetingPdf
         };
         $warnings = [];
         if (preg_match_all('/\[\d+:\d{2}\]/', $section('Resumo')) >= 2) {
-            $warnings[] = 'O resumo recebido reproduz intervenções da transcrição. O conteúdo foi preservado para revisão.';
+            $warnings[] = 'O resumo cita falas da transcrição em vez de as resumir. Reveja-o antes de partilhar a ata.';
         }
         if (preg_match('/\[\d+:\d{2}\].*Mida:/u', $section('Decisões'))) {
             $warnings[] = 'As decisões recebidas incluem falas transcritas da Mida. Confirme possíveis repetições no conteúdo gerado.';
@@ -96,7 +107,9 @@ final class MeetingPdf
 
     private function time(mixed $seconds): string
     {
-        if (! is_numeric($seconds) || ! is_finite((float) $seconds) || (float) $seconds < 0) {
+        // Unknown rather than a wrong time. Not a duration limit: a float beyond the int range has no
+        // defined (int) conversion, and 1e300 was printed as a plausible-looking 00:00.
+        if (! is_numeric($seconds) || ! is_finite((float) $seconds) || (float) $seconds < 0 || (float) $seconds >= PHP_INT_MAX) {
             return '--:--';
         }
         $seconds = max(0, (int) round((float) $seconds));

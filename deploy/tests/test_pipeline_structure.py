@@ -37,6 +37,19 @@ class ProdPipeline(unittest.TestCase):
         self.assertIn("stageDependencies.Build_Prod_Robot.BuildPush_ProdRobot.outputs['robotImages.REGISTRY']",
                       job["variables"]["robotRegistry"])
 
+    def test_the_robot_deploy_receives_the_digests_the_build_pushed(self):
+        job = stages()["Deploy_Prod_Robot"]["jobs"][0]
+        for var, out in (("robotDigest", "ROBOT_DIGEST"), ("sessionDigest", "SESSION_DIGEST")):
+            self.assertIn(f"stageDependencies.Build_Prod_Robot.BuildPush_ProdRobot.outputs['robotImages.{out}']", job["variables"][var])
+        params = job["steps"][-1]["parameters"]
+        self.assertEqual(params["robotDigest"], "$(robotDigest)")
+        self.assertEqual(params["sessionDigest"], "$(sessionDigest)")
+        with open(os.path.join(ROOT, "deploy", "build-steps.yml"), encoding="utf-8") as f:
+            build = f.read()
+        self.assertIn("--metadata-file", build)
+        self.assertIn("variable=ROBOT_DIGEST;isOutput=true", build)
+        self.assertIn("variable=SESSION_DIGEST;isOutput=true", build)
+
     def test_the_app_stage_only_waits_for_sessions_and_never_deploys_the_robot(self):
         job = stages()["Deploy_Prod"]["jobs"][0]
         params = job["strategy"]["runOnce"]["deploy"]["steps"][-1]["parameters"]
@@ -47,3 +60,14 @@ class ProdPipeline(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DevPipeline(unittest.TestCase):
+    def test_only_the_dev_deploy_runs_latest_under_the_environment_lock(self):
+        # LF-100592: a newer dev deploy cancels older waiting ones; prod keeps the default (sequential)
+        st = stages()
+        self.assertEqual(st["Deploy_Dev"].get("lockBehavior"), "runLatest")
+        for name in ("Deploy_Prod", "Deploy_Prod_Robot", "Build_Dev"):
+            self.assertNotIn("lockBehavior", st[name])
+        with open(os.path.join(ROOT, "azure-pipelines.yml"), encoding="utf-8") as f:
+            self.assertNotIn("lockBehavior", yaml.safe_load(f))

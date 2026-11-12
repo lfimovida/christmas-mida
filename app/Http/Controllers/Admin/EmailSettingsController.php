@@ -634,6 +634,16 @@ class EmailSettingsController extends Controller
             $data['push_enabled'] = false;
         }
 
+        // LF-1526: no relatório ao cliente o consultor é a opção
+        // include_assigned; o campo do utilizador relacionado não é lido nem
+        // mostrado, por isso não se grava.
+        if ($type->key === 'client_report_sent') {
+            $data['user_related_field'] = null;
+            if (($data['recipient_type'] ?? null) === 'user_related') {
+                $data['recipient_type'] = 'emails';
+            }
+        }
+
         if ($type->allowsCopies()) {
             return $data;
         }

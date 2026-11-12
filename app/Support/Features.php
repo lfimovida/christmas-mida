@@ -45,4 +45,10 @@ final class Features
     {
         return (bool) config('features.platform_v2_shell', false);
     }
+
+    /** LF-1656 — pacote mensal para a contabilidade (ACCOUNTING_PACK_ENABLED). */
+    public static function accounting(): bool
+    {
+        return (bool) config('features.accounting', false);
+    }
 }

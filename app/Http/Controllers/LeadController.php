@@ -15,6 +15,7 @@ use App\Models\ProposalStatus;
 use App\Models\ProposalStatusHistory;
 use App\Models\User;
 use App\Services\EmailNotificationService;
+use App\Services\MockModeService;
 use App\Services\ProcessAssignmentService;
 use App\Support\CsvValue;
 use Illuminate\Http\Request;
@@ -78,7 +79,7 @@ class LeadController extends Controller
         'NorthCoordinator',
         'SouthCoordinator',
         'Trainer',
-        'Trainee',
+        // LF-100640 — o Formando saiu: não recebe leads reais.
         'RealEstateManager',
         'RealEstateAgent',
     ];
@@ -140,6 +141,12 @@ class LeadController extends Controller
      */
     private function applyScope($query, ?array $scopeIds)
     {
+        // LF-100640 — em modo de treino nenhuma lead real (substitui, para o
+        // Formando, a regra de leitura do LF-100251).
+        if (MockModeService::isMockModeEnabled()) {
+            return $query->whereRaw('1 = 0');
+        }
+
         // Mesma razão do scopeIds(): o filtro é o do modelo (LF-100243).
         return $query->visibleToScopeIds($scopeIds);
     }
@@ -153,6 +160,10 @@ class LeadController extends Controller
      */
     private function applyOwnedScope($query, ?array $scopeIds)
     {
+        if (MockModeService::isMockModeEnabled()) {
+            return $query->whereRaw('1 = 0'); // LF-100640
+        }
+
         if ($scopeIds === null) {
             return $query;
         }
@@ -223,9 +234,24 @@ class LeadController extends Controller
         ]);
     }
 
+    /**
+     * LF-100640 — o Formando está sempre em modo de treino e só chega a dados
+     * fictícios (André, 05/11). As leads são todas reais e não há leads de
+     * treino: nenhuma escrita no Centro de Leads (criar, apanhar, atribuir,
+     * editar, converter…) passa. A leitura fecha em applyScope()/canViewLead().
+     */
+    private function refuseInMockMode(): void
+    {
+        if (MockModeService::isMockModeEnabled()) {
+            abort(403, 'Em modo de treino não pode trabalhar leads reais.');
+        }
+    }
+
     /** Load a lead and 403 if it is outside the viewer's scope. */
     private function findScopedLead(int $id, User $user): Lead
     {
+        // LF-100640 — para o Formando uma lead real não existe.
+        abort_if(MockModeService::isMockModeEnabled(), 404);
         $lead = Lead::findOrFail($id);
 
         if (! $this->canViewLead($lead, $user, $this->scopeIds($user))) {
@@ -243,6 +269,10 @@ class LeadController extends Controller
      */
     private function canViewLead(Lead $lead, User $user, ?array $scopeIds): bool
     {
+        if (MockModeService::isMockModeEnabled()) {
+            return false; // LF-100640
+        }
+
         if ($scopeIds === null
             || in_array($lead->owner_id, $scopeIds, true)
             || in_array($lead->assigned_consultant_id, $scopeIds, true)) {
@@ -280,6 +310,7 @@ class LeadController extends Controller
 
     private function findOwnedLead(int $id, User $user): Lead
     {
+        abort_if(MockModeService::isMockModeEnabled(), 404); // LF-100640
         $lead = Lead::findOrFail($id);
         $scopeIds = $this->scopeIds($user);
 
@@ -489,6 +520,9 @@ class LeadController extends Controller
             ],
             'can' => [
                 'seeAll' => $scopeIds === null,
+                // LF-100640 — in training mode store() refuses, so the page
+                // does not offer «+ Nova lead».
+                'create' => ! MockModeService::isMockModeEnabled(),
                 'assign' => true,
                 'distribute' => $this->canDistribute($user),
                 // LF-1137 — a exportação CSV das leads (a do LF-1131, agora por
@@ -613,6 +647,7 @@ class LeadController extends Controller
     public function store(Request $request)
     {
         $user = Auth::user();
+        $this->refuseInMockMode();
 
         $request->merge(['email' => $request->email ? Str::lower($request->email) : null]);
 
@@ -686,6 +721,7 @@ class LeadController extends Controller
     public function update(Request $request, $id)
     {
         $user = Auth::user();
+        $this->refuseInMockMode();
         $lead = $this->findOwnedLead((int) $id, $user);
 
         // LF-100376: a lead de um processo «Recusado RGPD» foi expurgada pela
@@ -756,6 +792,7 @@ class LeadController extends Controller
     public function move(Request $request, $id)
     {
         $user = Auth::user();
+        $this->refuseInMockMode();
         $lead = $this->findOwnedLead((int) $id, $user);
 
         $validated = $request->validate([
@@ -783,6 +820,7 @@ class LeadController extends Controller
     public function assign(Request $request, $id)
     {
         $user = Auth::user();
+        $this->refuseInMockMode();
         $lead = $this->findScopedLead((int) $id, $user);
 
         $request->validate([
@@ -870,6 +908,7 @@ class LeadController extends Controller
     public function claim(Request $request, $id)
     {
         $user = Auth::user();
+        $this->refuseInMockMode();
         $lead = $this->findScopedLead((int) $id, $user);
 
         if (! $lead->isAvailableInPool()) {
@@ -892,6 +931,7 @@ class LeadController extends Controller
     public function distribute(Request $request, $id)
     {
         $user = Auth::user();
+        $this->refuseInMockMode();
 
         if (! $this->canDistribute($user)) {
             abort(403, 'Não tem permissão para distribuir leads.');
@@ -932,6 +972,7 @@ class LeadController extends Controller
     public function recordAttempt(Request $request, $id)
     {
         $user = Auth::user();
+        $this->refuseInMockMode();
         $lead = $this->findOwnedLead((int) $id, $user);
 
         $validated = $request->validate([
@@ -953,6 +994,7 @@ class LeadController extends Controller
     public function rescue(Request $request, $id)
     {
         $user = Auth::user();
+        $this->refuseInMockMode();
         $lead = $this->findScopedLead((int) $id, $user);
 
         $isOwnerOfWork = $lead->assigned_consultant_id === $user->id;
@@ -984,6 +1026,7 @@ class LeadController extends Controller
     public function updateFlags(Request $request, $id)
     {
         $user = Auth::user();
+        $this->refuseInMockMode();
         $lead = $this->findOwnedLead((int) $id, $user);
 
         $validated = $request->validate([
@@ -1007,6 +1050,7 @@ class LeadController extends Controller
     public function addNote(Request $request, $id)
     {
         $user = Auth::user();
+        $this->refuseInMockMode();
         $lead = $this->findOwnedLead((int) $id, $user);
 
         $validated = $request->validate([
@@ -1044,6 +1088,7 @@ class LeadController extends Controller
     public function convertToProposal(Request $request, $id)
     {
         $user = Auth::user();
+        $this->refuseInMockMode();
         $lead = $this->findOwnedLead((int) $id, $user);
 
         // Already converted → reopen the existing proposal instead of duplicating.
@@ -1496,6 +1541,7 @@ class LeadController extends Controller
     public function destroy(Request $request, $id)
     {
         $user = Auth::user();
+        $this->refuseInMockMode();
         if (! $this->canManageLeads($user)) {
             abort(403, 'Não tem permissão para apagar leads.');
         }

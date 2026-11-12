@@ -291,14 +291,12 @@ export default function CommissionSettings({ auth, settings, insuranceTypes, com
     const [saving, setSaving] = useState(false);
     const [newGcException, setNewGcException] = useState({ user_id: "", percentage: "" });
 
+    // The toast itself comes from the global server-flash owner (LF-1622);
+    // a successful save only resets the pending edits here.
     useEffect(() => {
         if (flash?.success) {
-            handleToast({ message: flash.success, type: "success" });
             setChanges({});
             setChangeReason("");
-        }
-        if (flash?.error) {
-            handleToast({ message: flash.error, type: "error" });
         }
     }, [flash]);
 

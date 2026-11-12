@@ -60,11 +60,19 @@ class RgpdConsentController extends Controller
         // page says so instead of offering it again.
         $partialWithdrawnAt = $isBlockedByFunding ? RgpdConsentWithdrawalService::partialWithdrawnAt($consent) : null;
 
+        // LF-1731: assinado e depois retirado pelo próprio titular é uma
+        // RETIRADA, não uma recusa. Ia para `expired` e a página dizia
+        // «Consentimento recusado — A tua recusa… foi registada» (validação do
+        // cliente de 10/11). A recusa antes de assinar e a expiração (signed_at
+        // nulo) continuam em `expired`.
+        $withdrewAfterSigning = $consent->isSigned() && $consent->isRejected();
+
         $state = match (true) {
             RgpdConsentWithdrawalService::hasPendingErasure((int) $consent->proposal_id) => 'withdrawal_pending',
             $wiped                  => 'withdrawn',
             $partialWithdrawnAt !== null => 'withdrawal_partial',
             $isBlockedByFunding     => 'withdrawal_blocked',
+            $withdrewAfterSigning   => 'withdrawn',
             $consent->isRejected()  => 'expired',
             $consent->isSigned()    => 'accepted',
             default                 => 'pending',
@@ -87,7 +95,7 @@ class RgpdConsentController extends Controller
             ],
             'signedAt' => $consent->signed_at?->toIso8601String(),
             'rejectedAt' => $consent->rejected_at?->toIso8601String(),
-            'withdrawnAt' => $wiped ? RgpdConsentWithdrawalService::withdrawnAt($consent)?->toIso8601String() : null,
+            'withdrawnAt' => ($wiped || $withdrewAfterSigning) ? RgpdConsentWithdrawalService::withdrawnAt($consent)?->toIso8601String() : null,
             'partialWithdrawnAt' => $partialWithdrawnAt?->toIso8601String(),
             // True when the client actively pressed "Recusar" (ip captured).
             // False when the cron timeout set rejected_at automatically.
@@ -673,6 +681,16 @@ class RgpdConsentController extends Controller
             // requests with the same value) reads the second before-value after
             // the first has committed, so it writes no second line.
             DB::transaction(function () use ($consent, $validated, $request) {
+                // LF-100724 — a linha do PROCESSO primeiro, como a retirada
+                // (RgpdConsentWithdrawalService). A verificação lá de cima corre
+                // fora de qualquer bloqueio: uma retirada que acabasse entre ela e
+                // esta escrita via o opt-in e o IP voltarem depois do expurgo.
+                $proposal = $consent->proposal_id
+                    ? \App\Models\Proposal::whereKey($consent->proposal_id)->lockForUpdate()->first()
+                    : null;
+                if ($validated['whatsapp_opt_in'] && $proposal?->rgpdWithdrawn()) {
+                    abort(404);
+                }
                 $holder = AccountHolder::whereKey($consent->account_holder_id)->lockForUpdate()->first();
                 if (! $holder) {
                     return;
