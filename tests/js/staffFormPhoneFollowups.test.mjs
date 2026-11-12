@@ -19,7 +19,7 @@ async function test(name, fn) {
 // Minimal stub DOM: elements know their tag, attributes and children; selectors
 // are matched by small predicates (enough for ERROR_SELECTOR / focusable).
 function el(tag, attrs = {}, children = []) {
-    const node = { tag, attrs, children, parentElement: null, calls: [] };
+    const node = { tag, attrs, children, parentElement: null, calls: [], id: attrs.id };
     children.forEach((c) => { c.parentElement = node; });
     node.matches = (sel) => matchSel(node, sel);
     node.querySelector = (sel) => walk(node).find((n) => n !== node && matchSel(n, sel)) ?? null;
@@ -29,6 +29,8 @@ function el(tag, attrs = {}, children = []) {
 }
 function walk(n) { return [n, ...n.children.flatMap(walk)]; }
 function matchSel(n, sel) {
+    const desc = sel.match(/^\[aria-describedby~="(.+)"\]$/);
+    if (desc) return (n.attrs['aria-describedby'] ?? '').split(/\s+/).includes(desc[1]);
     if (sel === ERROR_SELECTOR) return n.attrs['aria-invalid'] === 'true' || (n.tag === 'p' && n.attrs['aria-live'] === 'polite');
     // FOCUSABLE
     if (n.attrs.disabled) return false;
@@ -57,6 +59,16 @@ await test('a message focuses the first control of its own field', () => {
     assert.strictEqual(t.focus, roleField.querySelector('input'));
     assert.notStrictEqual(t.focus, null);
 });
+await test('TextInput shape: message in the label row, input outside its block, linked by aria-describedby', () => {
+    // <div><div><label/></div><p id="name-error"/></div><input aria-describedby="name-error"/>
+    const msg = el('p', { 'aria-live': 'polite', id: 'name-error' });
+    const input = el('input', { type: 'text', 'aria-describedby': 'name-error' });
+    const other = el('input', { type: 'text' });
+    const form = el('form', {}, [el('div', {}, [el('div', {}, [el('div', {}, [el('label')]), msg]), input]), other]);
+    msg.id = 'name-error';
+    const t = firstErrorTarget(form);
+    assert.strictEqual(t.show, msg); assert.strictEqual(t.focus, input);
+});
 await test('an aria-invalid input is shown and focused itself', () => {
     const email = el('input', { type: 'email', 'aria-invalid': 'true' });
     const form = el('form', {}, [el('input', { type: 'text' }), email]);
@@ -67,21 +79,39 @@ await test('no error: nothing to do', () => {
     assert.strictEqual(firstErrorTarget(el('form', {}, [el('input', { type: 'text' })])), null);
     assert.strictEqual(firstErrorTarget(null), null);
 });
-await test('scrollToFirstError waits a frame, centres, focuses without a second scroll', () => {
+function frames() {
+    const q = [];
+    return { win: { requestAnimationFrame: (f) => q.push(f), matchMedia: () => ({ matches: false }) }, step: () => { const f = q.shift(); f && f(); return !!f; }, pending: () => q.length };
+}
+await test('scrollToFirstError: never acts on the first frame (errors not rendered yet), then centres + focuses', () => {
     const { form, roleErr, roleBox } = scenario();
-    let frame = null;
-    const win = { requestAnimationFrame: (f) => { frame = f; }, matchMedia: () => ({ matches: false }) };
-    scrollToFirstError(form, win);
-    assert.deepStrictEqual(roleErr.calls, [], 'acted before the errors rendered');
-    frame();
+    const fr = frames();
+    scrollToFirstError(form, fr.win);
+    fr.step();
+    assert.deepStrictEqual(roleErr.calls, [], 'acted on the first frame');
+    fr.step();
     assert.deepStrictEqual(roleErr.calls, [['scroll', { block: 'center', behavior: 'smooth' }]]);
     assert.deepStrictEqual(roleBox.calls, [['focus', { preventScroll: true }]]);
+    assert.strictEqual(fr.pending(), 0);
+});
+await test('errors that render a few frames late are still found; gives up after maxFrames', () => {
+    const msg = el('p', { 'aria-live': 'polite' }); const box = el('input', { type: 'checkbox' });
+    const field = el('div', {}, [box]);
+    const form = el('form', {}, [field]);
+    const fr = frames();
+    scrollToFirstError(form, fr.win, 10);
+    for (let i = 0; i < 4; i++) fr.step();           // React commits on frame 4
+    field.children.push(msg); msg.parentElement = field;
+    fr.step();
+    assert.deepStrictEqual(box.calls, [['focus', { preventScroll: true }]]);
+    const empty = frames(); scrollToFirstError(el('form'), empty.win, 3);
+    let n = 0; while (empty.step()) n++;
+    assert.strictEqual(n, 5, `frames used: ${n}`); // 2 to start + 3 retries
 });
 await test('reduced motion: no smooth scroll', () => {
     const { form, roleErr } = scenario();
-    let frame = null;
-    scrollToFirstError(form, { requestAnimationFrame: (f) => { frame = f; }, matchMedia: () => ({ matches: true }) });
-    frame();
+    const fr = frames(); fr.win.matchMedia = () => ({ matches: true });
+    scrollToFirstError(form, fr.win); fr.step(); fr.step();
     assert.strictEqual(roleErr.calls[0][1].behavior, 'auto');
 });
 await test('Staff/Create wires it into the store submit', () => {

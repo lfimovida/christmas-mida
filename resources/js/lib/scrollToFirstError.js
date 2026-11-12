@@ -14,22 +14,38 @@ export function firstErrorTarget(root) {
     const hit = root?.querySelector?.(ERROR_SELECTOR);
     if (!hit) return null;
     if (hit.matches?.(FOCUSABLE)) return { show: hit, focus: hit };
-    // A message: focus the first control of the same field (its parent block).
-    const field = hit.parentElement;
-    return { show: hit, focus: field?.querySelector?.(FOCUSABLE) ?? null };
+    // A message: the control that cites it (TextInput puts the message in the
+    // label row, before the input and outside its block)…
+    const described = hit.id ? root.querySelector(`[aria-describedby~="${hit.id}"]`) : null;
+    if (described?.matches?.(FOCUSABLE)) return { show: hit, focus: described };
+    // …else the first control of the nearest enclosing block that has one
+    // (role pickers: the message sits above the options), never past `root`.
+    for (let block = hit.parentElement, depth = 0; block && depth < 3; block = block.parentElement, depth++) {
+        const control = block.querySelector?.(FOCUSABLE);
+        if (control) return { show: hit, focus: control };
+        if (block === root) break;
+    }
+    return { show: hit, focus: null };
 }
 
 /**
- * Wait one frame (the errors render after Inertia's onError), then scroll and
- * focus. Smooth only when the person has not asked for reduced motion.
+ * The errors render after Inertia's onError, and React may commit them a frame
+ * or two later (seen on DEV: one frame was not always enough). So: skip one
+ * frame, then look on each frame, up to `maxFrames`, and act on the first
+ * frame that has an error. Smooth scroll unless the person asked for reduced
+ * motion.
  */
-export function scrollToFirstError(root, win = typeof window !== "undefined" ? window : null) {
+export function scrollToFirstError(root, win = typeof window !== "undefined" ? window : null, maxFrames = 10) {
     if (!win || !root) return;
-    win.requestAnimationFrame(() => {
+    const attempt = (left) => {
         const target = firstErrorTarget(root);
-        if (!target) return;
+        if (!target) {
+            if (left > 0) win.requestAnimationFrame(() => attempt(left - 1));
+            return;
+        }
         const reduce = win.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
         target.show.scrollIntoView?.({ block: "center", behavior: reduce ? "auto" : "smooth" });
         target.focus?.focus?.({ preventScroll: true });
-    });
+    };
+    win.requestAnimationFrame(() => win.requestAnimationFrame(() => attempt(maxFrames)));
 }
