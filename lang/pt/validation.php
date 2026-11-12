@@ -158,5 +158,8 @@ return [
         'income_1' => 'rendimento do 1.º tomador',
         'income_2' => 'rendimento do 2.º tomador',
         'financing_type' => 'tipo de financiamento',
+        // LF-1640: the Manual image upload now shows the server message,
+        // which read «O campo "image" ...» with the English field name.
+        'image' => 'imagem',
     ],
 ];

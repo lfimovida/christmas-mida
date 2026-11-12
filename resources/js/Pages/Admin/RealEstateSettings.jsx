@@ -72,7 +72,7 @@ export default function RealEstateSettings({ auth, settings, statistics }) {
                 },
                 onError: (errors) => {
                     console.error('Error updating statistic:', Object.keys(errors ?? {}).join(', '));
-                    const errorMessage = errors.image?.[0] || errors.message || 'Ocorreu um erro ao atualizar a estatística. Por favor, tente novamente.';
+                    const errorMessage = errors.image || errors.message || 'Ocorreu um erro ao atualizar a estatística. Por favor, tente novamente.';
                     handleToast({
                         message: 'Erro ao atualizar estatística',
                         type: 'error',
@@ -84,7 +84,7 @@ export default function RealEstateSettings({ auth, settings, statistics }) {
     };
 
     const handleDeleteStatistic = (id) => {
-        if (confirm("Tem certeza que deseja eliminar esta estatística?")) {
+        if (confirm("Tem a certeza de que pretende eliminar esta estatística?")) {
             router.delete(route("admin.real-estate.statistics.destroy", id), {
                 onSuccess: () => router.reload(),
             });
@@ -122,7 +122,7 @@ export default function RealEstateSettings({ auth, settings, statistics }) {
                 },
                 onError: (errors) => {
                     console.error('Error creating statistic:', Object.keys(errors ?? {}).join(', '));
-                    const errorMessage = errors.image?.[0] || errors.message || 'Ocorreu um erro ao criar a estatística. Por favor, tente novamente.';
+                    const errorMessage = errors.image || errors.message || 'Ocorreu um erro ao criar a estatística. Por favor, tente novamente.';
                     handleToast({
                         message: 'Erro ao criar estatística',
                         type: 'error',
