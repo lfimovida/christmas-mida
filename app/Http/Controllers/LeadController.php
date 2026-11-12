@@ -609,10 +609,9 @@ class LeadController extends Controller
                     'premium_total' => $s->premium_total,
                     'capital' => $s->capital,
                     'wants_contact' => (bool) $s->wants_contact,
-                    // Same gate as simulation.view: insurance access, and the
-                    // simulation is ownerless or the viewer's own.
-                    'can_view' => (bool) $user->can_access_insurance
-                        && ($s->user_id === null || (int) $s->user_id === (int) $user->id),
+                    // Same gate as simulation.view (LF-100769): insurance access
+                    // and Simulation::viewableBy.
+                    'can_view' => (bool) $user->can_access_insurance && $s->viewableBy($user),
                     'created_at' => $s->created_at?->toIso8601String(),
                 ])->values(),
                 'timeline' => $lead->activities->map(fn ($a) => [

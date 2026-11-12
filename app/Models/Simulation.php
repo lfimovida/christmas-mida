@@ -79,6 +79,38 @@ class Simulation extends Model
         return $this->belongsTo(User::class, 'assigned_id');
     }
 
+    /** Roles that see every public simulation (the list's «Públicas» tab and its detail). */
+    public const DIRECTOR_ROLES = ['CEO', 'MarketingDirector', 'OperationsDirector'];
+
+    /**
+     * LF-100769 — who may open this simulation (simulacoes/{id}/ver, and the
+     * Lead Centre's link to it). The list's rule (SimulateController::
+     * indexSimulations): the owner; for a public simulation with no owner, the
+     * directors, the person it is assigned to, or whoever WORKS the lead it
+     * created (LeadController::userMayWorkLead: owner or assigned consultant
+     * in scope; a pool or unowned lead does NOT count, or every site lead would
+     * open its simulation to everyone). Ids are sequential: anything wider lets
+     * a user walk them and read every website visitor's email, phone and NIF.
+     */
+    public function viewableBy(User $user): bool
+    {
+        if ($this->user_id !== null) {
+            return (int) $this->user_id === (int) $user->id;
+        }
+        if (! $this->is_public) {
+            return false;
+        }
+        if (in_array($user->getRoleNames()->first(), self::DIRECTOR_ROLES, true)) {
+            return true;
+        }
+        if ($this->assigned_id !== null && (int) $this->assigned_id === (int) $user->id) {
+            return true;
+        }
+        $lead = $this->lead_id ? $this->lead : null;
+
+        return $lead !== null && app(\App\Http\Controllers\LeadController::class)->userMayWorkLead($lead, $user);
+    }
+
     /** LF-100249 — the Lead Centre lead this public simulation created or updated. */
     public function lead()
     {

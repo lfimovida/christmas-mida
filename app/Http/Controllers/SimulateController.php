@@ -2579,8 +2579,7 @@ class SimulateController extends Controller
         $userRole = $user->getRoleNames()->first();
 
         // Roles that can see ALL public simulations (unassigned and assigned)
-        $directorRoles = ['CEO', 'MarketingDirector', 'OperationsDirector'];
-        $canSeeAllPublic = in_array($userRole, $directorRoles);
+        $canSeeAllPublic = in_array($userRole, Simulation::DIRECTOR_ROLES, true);
 
         if ($tab === 'public') {
             // Public simulations: is_public = true and no user_id
@@ -2657,18 +2656,10 @@ class SimulateController extends Controller
 
     public function viewSimulation($id)
     {
-        // Allow viewing if:
-        // 1. User owns the simulation (user_id matches)
-        // 2. OR it's a public simulation (is_public = true and user_id is null)
-        $simulation = Simulation::where('id', $id)
-            ->where(function ($query) {
-                $query->where('user_id', Auth::id())
-                    ->orWhere(function ($q) {
-                        $q->where('is_public', true)
-                          ->whereNull('user_id');
-                    });
-            })
-            ->firstOrFail();
+        // LF-100769 — the list's rule (Simulation::viewableBy). Ids are
+        // sequential, so a refusal is a 404, like an id that does not exist.
+        $simulation = Simulation::find($id);
+        abort_unless($simulation && $simulation->viewableBy(Auth::user()), 404);
 
         // LF-100331 — uma simulação feita a partir de um microsite guarda o
         // slug do consultor no form_data (?consultor={slug}, LF-100313). O
