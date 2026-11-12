@@ -11631,7 +11631,8 @@ class ProcessManagementController extends Controller
         // Destinatários: o cliente (1º titular) recebe o relatório do "seu"
         // processo; e, em emails INDIVIDUAIS (cada um o seu, não em Bcc), as
         // cópias internas configuradas na página de Configurações de Emails
-        // (tipo "client_report_sent" — por defeito CEO, consultor e superior).
+        // (tipo "client_report_sent" — por defeito CEO e superior; o consultor
+        // só com a opção ligada, LF-1526).
         // Todos recebem o mesmo relatório + anexos, mas com a saudação adaptada
         // (cliente vs interno). Um admin altera os destinatários pela página.
         $recipients = [
@@ -11652,19 +11653,23 @@ class ProcessManagementController extends Controller
             // user_related = criador) APENAS nesta chamada (em memória; não é
             // gravado na config) e ficamos só com funções + emails específicos.
             $wantSuperior = (bool) $reportSetting->include_supervisor;
-            // LF-100188: só nos tipos de destinatário que lêem o campo — com
-            // «Por Funções» ou «Por Emails Específicos» a página esconde-o, e um
-            // valor antigo lá gravado não pode juntar uma cópia que não se vê.
-            $wantConsultant = in_array($reportSetting->recipient_type, ['user_related', 'mixed'], true)
-                && !empty($reportSetting->user_related_field)
-                && $reportSetting->user_related_field !== 'form_email';
+            // LF-1526 (André 05/11): o relatório leva os dados da FINE e o
+            // consultor só recebe cópia com a opção «Enviar cópia ao consultor
+            // responsável» da página (include_assigned neste tipo), desligada
+            // por omissão. O «Campo do Utilizador Relacionado» deixa de contar
+            // aqui: a página já não o mostra para este tipo, e um valor antigo
+            // lá gravado não pode voltar a juntar o consultor.
+            $wantConsultant = (bool) $reportSetting->include_assigned;
             $origSupervisor = $reportSetting->include_supervisor;
             $origField = $reportSetting->user_related_field;
+            $origAssigned = $reportSetting->include_assigned;
             $reportSetting->include_supervisor = false;
             $reportSetting->user_related_field = null;
+            $reportSetting->include_assigned = false;
             $configRecipients = \App\Services\EmailNotificationService::getRecipients($reportSetting, $proposal);
             $reportSetting->include_supervisor = $origSupervisor;
             $reportSetting->user_related_field = $origField;
+            $reportSetting->include_assigned = $origAssigned;
 
             foreach ($configRecipients as $rec) {
                 $email = $rec instanceof User ? $rec->email : (is_string($rec) ? $rec : null);
@@ -11676,9 +11681,9 @@ class ProcessManagementController extends Controller
                 }
             }
 
-            // Consultor responsável (se o "Utilizador Relacionado" estiver definido
-            // na config): o atribuído → senão o criador. Garante que em processos
-            // do site (sem criador) o responsável atribuído também recebe.
+            // Consultor responsável (só com a opção ligada, LF-1526): o
+            // atribuído → senão o criador. Garante que em processos do site
+            // (sem criador) o responsável atribuído também recebe.
             if ($wantConsultant) {
                 $consultant = $proposal->responsibleConsultant();
                 if ($consultant && filter_var($consultant->email, FILTER_VALIDATE_EMAIL)) {
