@@ -18,7 +18,9 @@
 // Evitar: letting someone move on with pending lines without saying which ones
 // and why (write the hint).
 // 2.0 tokens (design-tokens.js semantic: action-*, line-*, fg-*). Radius:
-// box rounded-lg (the guard allows none/lg/2xl/full).
+// box rounded-none. The Figma box has ~4 px corners, but the guard allows only
+// none/lg/2xl/full and rounded-lg turns a 20 px box into a circle that reads
+// as a radio button (seen in Chrome at 390). Revisit with the corners choice (F2).
 import { Children, Fragment, isValidElement, useId } from "react";
 import { Check } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -33,7 +35,7 @@ export function ChecklistItem({ label, done = false, hint, action, className, ..
             <span
                 aria-hidden="true"
                 className={cn(
-                    "mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-lg border",
+                    "mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-none border",
                     done ? "border-action-selected bg-action-selected text-fg-inverse" : "border-fg-secondary bg-surface-raised"
                 )}
             >

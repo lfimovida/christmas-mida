@@ -123,6 +123,9 @@ test('checklist: caixa escura com visto quando feito, vazia e contornada quando 
     assert.match(pend, /<span aria-hidden="true" class="[^"]*border-fg-secondary bg-surface-raised"><\/span>/);
     assert.ok(ratio(semantic.fg.secondary, semantic.surface.raised) >= 3 && ratio(semantic.fg.secondary, semantic.surface.DEFAULT) >= 3, 'caixa em falta ≥ 3:1');
     assert.match(done, /min-h-11/, 'linha com 44 px de altura mínima');
+    // caixa quadrada: rounded-lg num quadrado de 20 px fica um círculo (parece um radio)
+    assert.match(pend, /size-5 shrink-0 items-center justify-center rounded-none border/);
+    assert.doesNotMatch(pend + done, /rounded-(lg|full|2xl)/);
 });
 
 test('checklist: dica e ação opcionais; contador «N de T» só com showCount', () => {
