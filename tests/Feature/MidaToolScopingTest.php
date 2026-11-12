@@ -945,6 +945,27 @@ class MidaToolScopingTest extends TestCase
         $this->assertGreaterThan(0, LeadActivity::where('lead_id', $lead->id)->count());
     }
 
+    public function test_record_lead_contact_attempt_refuses_an_unclaimed_pool_lead_before_the_preview(): void
+    {
+        // LF-100657 (#48): a plataforma recusa (findOwnedLead); a Mida não pode
+        // mostrar a pré-visualização e falhar só na confirmação.
+        $this->actingAs($this->agent);
+        $lead = $this->leadFor(null, 'Lead do Centro', ['source' => 'centro_lf', 'pool_state' => 'pool']);
+
+        foreach ([true, false] as $dryRun) {
+            [$ok, $data] = $this->runTool(
+                'record_lead_contact_attempt',
+                ['lead_id' => $lead->id, 'outcome' => 'atendeu', 'dry_run' => $dryRun],
+                $this->agent
+            );
+            $this->assertFalse($ok);
+            $this->assertArrayNotHasKey('dry_run', (array) $data);
+        }
+
+        $this->assertSame(0, LeadActivity::where('lead_id', $lead->id)->count());
+        $this->assertSame(0, (int) $lead->fresh()->attempt_count);
+    }
+
     public function test_convert_lead_refuses_a_lead_outside_the_callers_structure(): void
     {
         $lead = $this->leadFor($this->otherAgent, 'Cliente Alheio', ['interest' => 'financiamento']);

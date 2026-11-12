@@ -1049,7 +1049,7 @@ class CreditSimulatorController extends Controller
             // há IMT/Selo da aquisição — ver CreditSimulatorService.
             'financing_type' => ['nullable', 'string', 'in:'.implode(',', CreditSimulatorService::financingTypes())],
             'term_years' => [
-                'required', 'integer', 'min:'.$minTerm, 'max:'.RealVidaHabitacaoSimulator::MAX_TERM_YEARS,
+                'required', 'integer', 'min:'.$minTerm,
                 // LF-14 — idade limite: o crédito tem de estar pago aos 75 (o
                 // prazo máximo sai da idade do proponente mais velho). Datas
                 // inválidas/ausentes não fazem falhar aqui — a regra própria da
@@ -1058,7 +1058,7 @@ class CreditSimulatorController extends Controller
                     $maxByAge = CreditSimulatorService::maxTermYearsByAge(
                         [$request->input('birth_date_1'), $request->input('birth_date_2')],
                         $maxAgeAtPayoff,
-                        RealVidaHabitacaoSimulator::MAX_TERM_YEARS
+                        CreditSimulatorService::maxTermYears()
                     );
 
                     // LF-100235 — com o proponente já na idade limite (ou perto
@@ -1080,6 +1080,16 @@ class CreditSimulatorController extends Controller
                         return;
                     }
 
+                    // LF-1726 — o teto (40) e a idade numa só regra, com UMA
+                    // mensagem: a do limite que de facto manda. Com 50 anos e 45
+                    // de prazo é a idade (25), não o teto; com 25 anos e 45 é o
+                    // teto. Assim o servidor diz o mesmo que o formulário.
+                    $ceiling = CreditSimulatorService::maxTermYears();
+                    if ((int) $value > $ceiling && $maxByAge >= $ceiling) {
+                        $fail(sprintf('O prazo máximo do crédito à habitação é de %d anos.', $ceiling));
+
+                        return;
+                    }
                     if ((int) $value > $maxByAge) {
                         $fail(sprintf(
                             'Com a idade indicada, o prazo máximo é de %d anos: o crédito tem de estar pago aos %d anos.',
@@ -1193,7 +1203,7 @@ class CreditSimulatorController extends Controller
         return [
             'minLoanAmount' => (float) config('credit_simulator.min_loan_amount', 25000),
             'minTermYears' => max(1, (int) config('credit_simulator.min_term_years', 5)),
-            'maxTermYears' => RealVidaHabitacaoSimulator::MAX_TERM_YEARS,
+            'maxTermYears' => CreditSimulatorService::maxTermYears(),
             'minBirthDate' => now()->subYears(self::MAX_AGE_YEARS)->format('Y-m-d'),
             'maxBirthDate' => now()->subDay()->format('Y-m-d'),
             // LF-14 — o frontend usa a idade limite para calcular o prazo máximo

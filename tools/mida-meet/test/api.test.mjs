@@ -199,7 +199,7 @@ test('artifacts: transcript, minutes and recording stream to the platform once t
     await w.worker.byUuid(u).outbox.drained();
     const [minutes] = platform.of(u, 'minutes');
     assert.equal(minutes.transcript_ready, false); // no Recall transcript: live Azure lines after the wait
-    assert.deepEqual(minutes.tasks[0], { text: 'Ficou decidido rever os seguros.', owner: null, due: null });
+    assert.deepEqual(minutes.tasks[0], { text: 'Ficou decidido rever os seguros. (00:00)', owner: null, due: null });
     assert.ok(fs.existsSync(h.lib.store.file(w.worker.byUuid(u).sid, 'recording.mp4')));
 });
 

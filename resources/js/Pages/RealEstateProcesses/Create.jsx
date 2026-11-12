@@ -7,6 +7,7 @@ import TextInput from "@/Components/TextInput";
 import InputError from "@/Components/InputError";
 import { matchesPersonQuery } from "@/lib/personSearch";
 import { PRIORITY_META, PRIORITY_ORDER, formatPrice } from "@/lib/realEstateProcess";
+import { enterDoesNotSubmit } from "@/lib/enterDoesNotSubmit";
 
 const PROPERTY_TYPES = ["Apartamento T0", "Apartamento T1", "Apartamento T2", "Apartamento T3", "Apartamento T4+", "Moradia T2", "Moradia T3", "Moradia T4", "Moradia T5+", "Terreno", "Loja / Escritório", "Armazém", "Quinta", "Outro"];
 
@@ -62,7 +63,8 @@ export default function Create({ auth, users = [], houses = [] }) {
                 </section>
 
                 <section className="bg-white rounded-2xl p-6 sm:p-8 shadow-sm max-w-4xl mx-auto">
-                    <form onSubmit={submit} className="space-y-8">
+                    {/* LF-100730 — só o botão «Criar Processo» cria o processo; Enter num campo não. */}
+                    <form onSubmit={submit} onKeyDown={enterDoesNotSubmit} className="space-y-8">
                         {errors.error && (
                             <div className="rounded-lg bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-800" role="alert">
                                 <p className="font-medium">Não foi possível criar o processo</p><p className="mt-1">{errors.error}</p>

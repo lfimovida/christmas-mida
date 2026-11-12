@@ -566,6 +566,9 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                 const setting = settings[type.id] || {};
                                                 // LF-100188: o link de definir password é pessoal — sem cópias.
                                                 const noCopies = type.allows_copies === false;
+                                                // LF-1526: o relatório leva as FINEs; o consultor só por
+                                                // opção própria (include_assigned), não pelo campo.
+                                                const consultantByOption = type.key === "client_report_sent";
                                                 return (
                                                     <div
                                                         key={type.id}
@@ -733,6 +736,12 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                                 <option value="user_related">Apenas o cliente</option>
                                                                                 <option value="mixed">Cliente + cópias internas (Funções + Emails)</option>
                                                                             </>
+                                                                        ) : consultantByOption ? (
+                                                                            <>
+                                                                                <option value="roles">Por Funções</option>
+                                                                                <option value="emails">Por Emails Específicos</option>
+                                                                                <option value="mixed">Misto (Funções + Emails)</option>
+                                                                            </>
                                                                         ) : (
                                                                             <>
                                                                                 <option value="roles">Por Funções</option>
@@ -822,7 +831,7 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                             <span className="text-xs text-neutral-600">fixo</span>
                                                                         </div>
                                                                     </div>
-                                                                ) : (setting.recipient_type === "user_related" ||
+                                                                ) : !consultantByOption && (setting.recipient_type === "user_related" ||
                                                                     setting.recipient_type === "mixed" ||
                                                                     setting.user_related_field === "form_email") && (
                                                                     <div>
@@ -910,10 +919,12 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                             />
                                                                             <span>
                                                                                 <span className="block text-sm font-medium text-neutral-800">
-                                                                                    Incluir responsável atribuído
+                                                                                    {consultantByOption ? "Enviar cópia ao consultor responsável" : "Incluir responsável atribuído"}
                                                                                 </span>
                                                                                 <span className="block text-xs text-neutral-600">
-                                                                                    Notifica também o utilizador a quem o processo está atribuído.
+                                                                                    {consultantByOption
+                                                                                        ? "Desligado por omissão: o relatório leva o mapa de simulações e as FINEs. Ligado, o consultor responsável pelo processo (o atribuído, senão quem o criou) recebe uma cópia."
+                                                                                        : "Notifica também o utilizador a quem o processo está atribuído."}
                                                                                 </span>
                                                                             </span>
                                                                         </label>

@@ -403,14 +403,7 @@ class DocumentUploadController extends Controller
                 ];
             }
         }
-        $sessions = \App\Models\PortalRobotSession::where('proposal_id', $proposal->id)
-            ->where('created_at', '>=', now()->subDay())
-            ->orderByDesc('id')
-            ->get()
-            ->unique(fn ($s) => $s->account_holder_id . ':' . $s->portal)
-            ->map(fn ($s) => $service::payload($s) + ['holder_id' => $s->account_holder_id])
-            ->values()
-            ->all();
+        $sessions = $service::pageSessions($proposal);
 
         return ($offers === [] && $sessions === []) ? null : [
             'offers'   => $offers,
@@ -771,7 +764,10 @@ class DocumentUploadController extends Controller
                 if (! $current || ($refusal = PropertyDocumentRequestService::clientDeleteRefusal($current)) !== null) {
                     return back()->withErrors(['file' => $refusal ?? 'Documento não encontrado.']);
                 }
-                DocumentStorageService::deleteDocument($current);
+                // LF-100724 — o disco recusou: o ficheiro continua lá, não se diz que saiu.
+                if (! DocumentStorageService::deleteDocument($current)) {
+                    return back()->withErrors(['file' => 'Não foi possível apagar o ficheiro. Tente novamente; se voltar a acontecer, contacte o suporte.']);
+                }
 
                 return back();
             });
@@ -839,7 +835,10 @@ class DocumentUploadController extends Controller
                 return back()->withErrors(['file' => $refusal]);
             }
 
-            DocumentStorageService::deleteDocument($current);
+            // LF-100724 — o disco recusou: o ficheiro continua lá, não se diz que saiu.
+            if (! DocumentStorageService::deleteDocument($current)) {
+                return back()->withErrors(['file' => 'Não foi possível apagar o ficheiro. Tente novamente; se voltar a acontecer, contacte o suporte.']);
+            }
 
             return back();
         });

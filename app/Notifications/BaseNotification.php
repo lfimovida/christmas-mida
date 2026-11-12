@@ -196,6 +196,15 @@ abstract class BaseNotification extends Notification implements ShouldQueue
      */
     public function shouldSend($notifiable, string $channel): bool
     {
+        // LF-100653 — um utilizador arquivado (Inactive) não recebe notificações
+        // de negócio, nem por notify() directo nem por job já em fila (este
+        // método corre no envio). Só as que são sobre ele próprio lhe chegam.
+        if ($notifiable instanceof \App\Models\User
+            && \App\Http\Middleware\EnsureUserIsActive::isInactive($notifiable)
+            && ! ($this->relatedModel instanceof \App\Models\User && $this->relatedModel->is($notifiable))) {
+            return false;
+        }
+
         return ! $this->blockedByRgpdWithdrawal();
     }
 

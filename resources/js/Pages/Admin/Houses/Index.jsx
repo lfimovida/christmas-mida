@@ -85,6 +85,17 @@ export default function HousesIndex({ auth, houses: initialHouses, agents, canMa
         }
     };
 
+    // LF-100650 — a casa está fora do site porque um processo suspendeu o
+    // anúncio; a gestão fica com a decisão e o processo deixa de a poder
+    // voltar a publicar.
+    const handleKeepOff = (id, location) => {
+        if (confirm(`Manter desligada a casa "${location}"? O processo deixa de poder voltar a publicá-la; só a gestão a poderá ativar.`)) {
+            router.patch(route("admin.houses.keep-off", id), {}, {
+                preserveScroll: true,
+            });
+        }
+    };
+
     const getListingTypeLabel = (type) => {
         return type === 'buy' ? 'Para Comprar' : 'Para Arrendar';
     };
@@ -404,6 +415,15 @@ export default function HousesIndex({ auth, houses: initialHouses, agents, canMa
                                                                 }`}
                                                             >
                                                                 {house.is_active ? "Desativar" : "Ativar"}
+                                                            </button>
+                                                        )}
+                                                        {isManager && house.suspended_by_process && (
+                                                            <button
+                                                                onClick={() => handleKeepOff(house.id, house.location)}
+                                                                title="Suspensa por um processo. Manter desligada: o processo deixa de poder voltar a publicar."
+                                                                className="px-4 py-2 rounded-full font-bold transition-colors text-center text-sm bg-neutral-200 hover:bg-neutral-300 text-neutral-800"
+                                                            >
+                                                                Manter desligada
                                                             </button>
                                                         )}
                                                         {/* RealEstateAgent cannot delete houses */}

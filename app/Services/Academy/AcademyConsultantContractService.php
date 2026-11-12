@@ -14,6 +14,7 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
@@ -256,7 +257,7 @@ class AcademyConsultantContractService
             'trainee_name' => $data['nome'],
             'trainee_user_id' => $trainee->user?->id,
             'cargo' => $data['cargo'],
-            'contract_url' => route('academy.trainee.contract'),
+            'contract_url' => \App\Support\AppUrl::route('academy.trainee.contract'),
             'date' => now()->format('d/m/Y'),
         ], $contract, $trainee->user?->email);
 
@@ -626,7 +627,10 @@ class AcademyConsultantContractService
         }
 
         $contract->loadMissing('trainee.user');
-        $stamp = now()->format('Ymd-His');
+        // LF-100652 — o carimbo ao segundo não basta: duas entregas no mesmo
+        // segundo davam os mesmos caminhos (e o mesmo token de revisão). O
+        // sufixo aleatório torna cada entrega única.
+        $stamp = now()->format('Ymd-His') . '-' . Str::lower(Str::random(8));
         $dir = 'academy/contracts/' . $contract->trainee_id;
 
         $signedPath = sprintf('%s/contrato-assinado-%s.%s', $dir, $stamp, self::MIME_EXTENSIONS[$signedMime]);
@@ -648,9 +652,9 @@ class AcademyConsultantContractService
         $this->putPrivate($idPath, file_get_contents($idDocument->getRealPath()));
 
         // Uma nova entrega substitui a anterior — a cópia antiga do BI não fica a
-        // viver no disco. Os nomes levam carimbo ao segundo: duas entregas no
-        // mesmo segundo (duplo clique) produzem o MESMO caminho, e apagar o
-        // "anterior" apagaria o ficheiro acabado de gravar — daí a exclusão.
+        // viver no disco. A exclusão protege o ficheiro acabado de gravar caso
+        // os caminhos coincidam (antes do sufixo do LF-100652 coincidiam no
+        // mesmo segundo).
         $this->deletePrivate($contract->signed_contract_path, except: [$signedPath, $idPath]);
         $this->deletePrivate($contract->id_document_path, except: [$signedPath, $idPath]);
 
@@ -672,7 +676,7 @@ class AcademyConsultantContractService
         $this->notify('academy_contract_received', [
             'trainee_name' => $traineeName,
             'trainee_id' => $contract->trainee_id,
-            'review_url' => route('academy.trainees.show', $contract->trainee_id),
+            'review_url' => \App\Support\AppUrl::route('academy.trainees.show', $contract->trainee_id),
             'date' => now()->format('d/m/Y'),
         ], $contract);
     }
@@ -707,20 +711,38 @@ class AcademyConsultantContractService
     // 3. Decisão
     // ------------------------------------------------------------------
 
+    /** LF-100652 — os ficheiros têm de ser os que o revisor viu. */
+    private function assertReviewedFiles(?AcademyConsultantContract $contract, ?string $reviewToken): void
+    {
+        if (!$contract || !is_string($reviewToken) || !hash_equals($contract->reviewToken(), $reviewToken)) {
+            throw new \RuntimeException('Os ficheiros do contrato mudaram depois da revisão; reveja de novo.');
+        }
+    }
+
     /**
      * Validar = conferiu a assinatura contra o BI. É AQUI que o formando passa
      * a consultor (ou DE / DDJ) e ganha acesso à plataforma.
      */
-    public function validateSignature(AcademyConsultantContract $contract, User $actor, string $targetRole, string $agentCode): void
+    public function validateSignature(AcademyConsultantContract $contract, User $actor, string $targetRole, string $agentCode, ?string $reviewToken = null): void
     {
         if (!$contract->awaitsDecision()) {
             throw new \RuntimeException('Não há uma entrega completa (contrato assinado + BI/CC) para validar.');
         }
+        $this->assertReviewedFiles($contract, $reviewToken);
 
         $contract->loadMissing('trainee.user');
         $trainee = $contract->trainee;
 
-        DB::transaction(function () use ($contract, $trainee, $actor, $targetRole, $agentCode) {
+        DB::transaction(function () use ($contract, $trainee, $actor, $targetRole, $agentCode, $reviewToken) {
+            // LF-100652 — confirma de novo com a linha bloqueada: uma entrega
+            // que entre entre a leitura e a conversão não passa.
+            $locked = AcademyConsultantContract::whereKey($contract->id)->lockForUpdate()->first();
+            // Duas validações em simultâneo: a segunda já não encontra a decisão pendente.
+            if (!$locked || !$locked->awaitsDecision()) {
+                throw new \RuntimeException('Não há uma entrega completa (contrato assinado + BI/CC) para validar.');
+            }
+            $this->assertReviewedFiles($locked, $reviewToken);
+
             $this->conversion->convert(
                 $trainee,
                 $targetRole,
@@ -747,18 +769,18 @@ class AcademyConsultantContractService
             'trainee_user_id' => $trainee->user?->id,
             'target_role' => $targetRole,
             'validated_by' => $actor->name,
-            'login_url' => route('login'),
+            'login_url' => \App\Support\AppUrl::route('login'),
             'date' => now()->format('d/m/Y'),
             // LF-1161 — a confirmação ao titular de que a cópia do BI/CC saiu,
             // e onde pode voltar a ler isso (a página do contrato, em leitura).
             // Só quando a purga aconteceu mesmo: purgeIdDocument() pode falhar e
             // deixar a cópia para a corrida seguinte, e aí não se afirma nada.
             'id_document_purged_on' => $contract->id_document_purged_at?->format('d/m/Y'),
-            'contract_url' => route('academy.trainee.contract'),
+            'contract_url' => \App\Support\AppUrl::route('academy.trainee.contract'),
         ], $contract, $trainee->user?->email);
     }
 
-    public function reject(AcademyConsultantContract $contract, User $actor, string $reason): void
+    public function reject(AcademyConsultantContract $contract, User $actor, string $reason, ?string $reviewToken = null): void
     {
         if (!$contract->awaitsDecision()) {
             throw new \RuntimeException('Não há uma entrega completa (contrato assinado + BI/CC) para rejeitar.');
@@ -766,12 +788,21 @@ class AcademyConsultantContractService
 
         $contract->loadMissing('trainee.user');
 
-        $contract->update([
-            'status' => AcademyConsultantContract::STATUS_REJECTED,
-            'rejected_by' => $actor->id,
-            'rejected_at' => now(),
-            'rejection_reason' => $reason,
-        ]);
+        // LF-100652 — com a linha bloqueada: não rejeita o que outra decisão já validou.
+        DB::transaction(function () use ($contract, $actor, $reason, $reviewToken) {
+            $locked = AcademyConsultantContract::whereKey($contract->id)->lockForUpdate()->first();
+            if (!$locked || !$locked->awaitsDecision()) {
+                throw new \RuntimeException('Não há uma entrega completa (contrato assinado + BI/CC) para rejeitar.');
+            }
+            // LF-100652 — a rejeição também é sobre os ficheiros que o revisor viu.
+            $this->assertReviewedFiles($locked, $reviewToken);
+            $contract->update([
+                'status' => AcademyConsultantContract::STATUS_REJECTED,
+                'rejected_by' => $actor->id,
+                'rejected_at' => now(),
+                'rejection_reason' => $reason,
+            ]);
+        });
 
         // LF-100185 — rejeitada a entrega, a cópia do BI/CC também sai: o
         // formando volta a enviar as duas peças quando corrigir o que falta.
@@ -781,7 +812,7 @@ class AcademyConsultantContractService
             'trainee_name' => $contract->trainee?->user?->name ?? 'Formando',
             'trainee_user_id' => $contract->trainee?->user?->id,
             'reason' => $reason,
-            'contract_url' => route('academy.trainee.contract'),
+            'contract_url' => \App\Support\AppUrl::route('academy.trainee.contract'),
             'date' => now()->format('d/m/Y'),
         ], $contract, $contract->trainee?->user?->email);
     }

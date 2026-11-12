@@ -642,6 +642,10 @@ class DocsAdvanceWithoutClientSubmissionTest extends TestCase
         $this->giveIdentityCc($proposal);
         $this->staffFillsTheRest($proposal);
         $proposal->forceFill(['stage' => 'Recusado RGPD'])->save();
+        \Illuminate\Support\Facades\DB::table('proposal_rgpd_consents')->insert([
+            'proposal_id' => $proposal->id, 'client_email' => 'c@x.test', 'token' => 'tok-docs-1',
+            'signed_at' => now()->subHour(), 'rejected_at' => now(), 'created_at' => now(), 'updated_at' => now(),
+        ]);
 
         $this->advance($proposal)
             ->assertForbidden()

@@ -76,7 +76,7 @@ class RealEstatePropertyDocsRequest extends Model
 
     public function publicUrl(): string
     {
-        return route('public.real-estate-property-docs.show', ['token' => $this->token]);
+        return \App\Support\AppUrl::route('public.real-estate-property-docs.show', ['token' => $this->token]);
     }
 
     public static function activeFor(RealEstateProcess $process): ?self
