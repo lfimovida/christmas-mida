@@ -247,7 +247,20 @@ class TraineeRealDataIsolationTest extends TestCase
         $this->actingAs($trainee)
             ->get(route('dashboard.leads'))
             ->assertOk()
-            ->assertInertia(fn (Assert $page) => $page->where('resultados.kpis.total', 0));
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('resultados.kpis.total', 0)
+                // #910 validation: the empty scope read «Tu e a tua equipa (0 pessoas)».
+                ->where('resultados.scope_label', 'Sem leads reais (modo de treino)'));
+    }
+
+    public function test_a_consultant_still_reads_only_their_own_leads_on_the_dashboard(): void
+    {
+        config(['lf.dashboards_available' => true]);
+
+        $this->actingAs($this->makeUser('Consultant'))
+            ->get(route('dashboard.leads'))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->where('resultados.scope_label', 'Apenas as tuas leads'));
     }
 
     public function test_a_trainee_gets_404_on_a_real_lead(): void
