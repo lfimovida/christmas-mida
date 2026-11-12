@@ -49,6 +49,11 @@ export function filterState({ value, options, allValue }) {
     return { list, all, current: fallback, active: false };
 }
 
+// Option focused when the menu opens: the chosen one, else the first.
+export function initialFocusIndex(list, current) {
+    return Math.max(0, (Array.isArray(list) ? list : []).findIndex((o) => same(o.value, current?.value)));
+}
+
 // Index focus moves to for a key in the menu, or null when the key does nothing.
 // index -1 = no option focused yet (ArrowDown then goes to the first).
 export function menuKeyIndex(key, index, count) {
@@ -58,6 +63,21 @@ export function menuKeyIndex(key, index, count) {
     if (key === "Home") return 0;
     if (key === "End") return count - 1;
     return null;
+}
+
+// What a pick does: always close; change only when another option was picked.
+export function pickResult(option, current) {
+    return { close: true, change: !same(option?.value, current?.value) };
+}
+
+// Chip colours per state (Figma Default | Active | Open).
+export function chipStateClass({ active, open }) {
+    return cn(
+        active
+            ? "border-action-selected bg-action-selected text-fg-inverse"
+            : "border-line bg-surface-raised text-fg-primary hover:bg-surface-muted",
+        open && (active ? "ring-2 ring-line-strong ring-offset-2" : "border-line-strong")
+    );
 }
 
 // The listbox inside the menu. Exported so the markup can be tested without a portal.
@@ -110,8 +130,9 @@ export default function FilterChip({ label, value, options, allValue, onChange, 
     const shown = current?.label ?? "—";
 
     const onPick = (o) => {
-        setOpen(false);
-        if (!same(o.value, current?.value)) onChange?.(o.value);
+        const r = pickResult(o, current);
+        if (r.close) setOpen(false);
+        if (r.change) onChange?.(o.value);
     };
 
     return (
@@ -124,10 +145,7 @@ export default function FilterChip({ label, value, options, allValue, onChange, 
                     className={cn(
                         "inline-flex min-h-9 max-w-full items-center gap-1.5 rounded-full border px-3.5 text-sm font-medium transition-colors duration-150 motion-reduce:transition-none",
                         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-line-focus focus-visible:ring-offset-2",
-                        active
-                            ? "border-action-selected bg-action-selected text-fg-inverse"
-                            : "border-line bg-surface-raised text-fg-primary hover:bg-surface-muted",
-                        open && (active ? "ring-2 ring-line-strong ring-offset-2" : "border-line-strong"),
+                        chipStateClass({ active, open }),
                         className
                     )}
                 >
@@ -142,11 +160,10 @@ export default function FilterChip({ label, value, options, allValue, onChange, 
                     align="start"
                     sideOffset={6}
                     collisionPadding={16}
-                    aria-label={label}
+                    aria-label={`Filtrar: ${label}`}
                     onOpenAutoFocus={(e) => {
                         e.preventDefault();
-                        const i = Math.max(0, list.findIndex((o) => same(o.value, current?.value)));
-                        itemsRef.current[i]?.focus();
+                        itemsRef.current[initialFocusIndex(list, current)]?.focus();
                     }}
                     className="z-50 max-h-[min(20rem,var(--radix-popover-content-available-height))] min-w-48 max-w-[calc(100vw-2rem)] overflow-y-auto sm:max-w-sm rounded-2xl border border-line-subtle bg-surface-raised p-1 shadow-lg"
                 >

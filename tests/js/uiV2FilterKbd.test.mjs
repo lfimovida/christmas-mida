@@ -14,7 +14,7 @@ import { loadModule } from './renderPage.mjs';
 const chipMod = await loadModule('Components/ui/v2/filter-chip.jsx');
 const kbdMod = await loadModule('Components/ui/v2/kbd.jsx');
 const FilterChip = chipMod.default;
-const { filterState, filterOptions, menuKeyIndex, FilterMenuList } = chipMod;
+const { filterState, filterOptions, menuKeyIndex, FilterMenuList, pickResult, chipStateClass, initialFocusIndex } = chipMod;
 const Kbd = kbdMod.default;
 const { kbdKeys } = kbdMod;
 const h = React.createElement;
@@ -64,6 +64,10 @@ test('filter chip: allValue define o «sem filtro»; valor desconhecido cai no a
     assert.equal(s.current.label, 'Dois');
     // sem valor = opção «todos»; opção com valor "" é válida
     assert.equal(filterState({ value: undefined, options: PRODUTOS }).active, false);
+    // «?produto=» (vazio) sem opção "" = sem filtro, nunca um chip Active vazio
+    s = filterState({ value: '', options: PRODUTOS });
+    assert.equal(s.active, false);
+    assert.equal(s.current.label, 'Todos');
     s = filterState({ value: '', options: [{ value: '', label: 'Todas' }, { value: 'a', label: 'A' }] });
     assert.equal(s.current.label, 'Todas');
     assert.equal(s.active, false);
@@ -143,21 +147,59 @@ test('menu: valor desconhecido — nenhuma opção selecionada, a primeira fica 
     assert.match(out, /^<ul[^>]*><li role="option" aria-selected="false" tabindex="0"/);
 });
 
-test('menu: escolher chama onPick com a opção; Enter/Espaço escolhem a opção focada', () => {
+test('menu: clique e Enter/Espaço escolhem a opção focada; setas movem o foco', () => {
     const { list, current } = st('all');
+    const fakes = list.map((o, i) => ({ i, focused: 0, focus() { this.focused += 1; } }));
     const picked = [];
-    const el = FilterMenuList({ label: 'P', list, current, onPick: (o) => picked.push(o.value), itemsRef: { current: [] } });
-    const items = el.props.children;
-    items[1].props.onClick();
+    const el = FilterMenuList({ label: 'P', list, current, onPick: (o) => picked.push(o.value), itemsRef: { current: fakes } });
+    el.props.children[1].props.onClick();
     assert.deepEqual(picked, ['ch']);
-    // teclado: sem documento (SSR) nada está focado → Enter não escolhe nada
-    let prevented = false;
-    el.props.onKeyDown({ key: 'Enter', preventDefault: () => (prevented = true) });
-    assert.deepEqual(picked, ['ch']);
-    assert.equal(prevented, false);
+    const prev = globalThis.document;
+    try {
+        for (const key of ['Enter', ' ']) {
+            globalThis.document = { activeElement: fakes[2] };
+            let prevented = false;
+            el.props.onKeyDown({ key, preventDefault: () => (prevented = true) });
+            assert.equal(prevented, true, key);
+        }
+        assert.deepEqual(picked, ['ch', 'vida', 'vida']);
+        globalThis.document = { activeElement: fakes[2] };
+        let prevented = false;
+        el.props.onKeyDown({ key: 'ArrowDown', preventDefault: () => (prevented = true) });
+        assert.equal(fakes[0].focused, 1, '↓ na última volta à primeira');
+        assert.equal(prevented, true);
+        globalThis.document = { activeElement: null };
+        el.props.onKeyDown({ key: 'ArrowDown', preventDefault: () => {} });
+        assert.equal(fakes[0].focused, 2, 'sem foco, ↓ vai à primeira');
+        el.props.onKeyDown({ key: 'Enter', preventDefault: () => assert.fail('Enter sem opção focada') });
+        assert.equal(picked.length, 3);
+        el.props.onKeyDown({ key: 'Tab', preventDefault: () => assert.fail('Tab não é tratado') });
+    } finally {
+        globalThis.document = prev;
+    }
 });
 
-test('chip: aberto e já Active ganha um anel; aberto sem filtro ganha borda forte', () => {
+test('escolher: fecha sempre, só muda quando é outra opção; foco inicial na escolhida', () => {
+    const cur = { value: 'ch' };
+    assert.deepEqual(pickResult({ value: 'ch' }, cur), { close: true, change: false });
+    assert.deepEqual(pickResult({ value: 'vida' }, cur), { close: true, change: true });
+    assert.deepEqual(pickResult({ value: 2 }, { value: '2' }), { close: true, change: false });
+    assert.equal(initialFocusIndex(PRODUTOS, { value: 'vida' }), 2);
+    assert.equal(initialFocusIndex(PRODUTOS, { value: 'nope' }), 0);
+    assert.equal(initialFocusIndex(null, null), 0);
+});
+
+test('chip: cores por estado — Default, Active, Open (borda forte), Open+Active (anel)', () => {
+    assert.match(chipStateClass({ active: false, open: false }), /border-line bg-surface-raised text-fg-primary/);
+    assert.doesNotMatch(chipStateClass({ active: false, open: false }), /ring-|border-line-strong/);
+    assert.match(chipStateClass({ active: true, open: false }), /border-action-selected bg-action-selected text-fg-inverse/);
+    assert.match(chipStateClass({ active: false, open: true }), /\bborder-line-strong\b/);
+    const ao = chipStateClass({ active: true, open: true });
+    assert.match(ao, /ring-2 ring-line-strong ring-offset-2/);
+    assert.match(ao, /border-action-selected/);
+});
+
+test('menu: o diálogo chama-se «Filtrar: Rótulo», a lista «Rótulo» (não lê o mesmo nome duas vezes)', () => {
     const src = chipMod.default.toString();
-    assert.match(src, /open && \(active \? "ring-2 ring-line-strong ring-offset-2" : "border-line-strong"\)/);
+    assert.match(src, /Filtrar: /);
 });
