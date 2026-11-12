@@ -12,7 +12,7 @@ import RequiredDocumentsCard from "../../ResponsibilityCards/RequiredDocuments";
 import PostTrainingFollowupCard from "../../ResponsibilityCards/PostTrainingFollowup";
 import NationalRankingCard from "../../ResponsibilityCards/NationalRanking";
 import ResponsibilityCard from "../../ResponsibilityCard";
-import { FaCube, FaDatabase } from "react-icons/fa";
+import { FaBookOpen, FaCube, FaDatabase } from "react-icons/fa";
 import { usePage } from "@inertiajs/react";
 import MidaMeetingsCard from "../../ResponsibilityCards/MidaMeetings";
 
@@ -61,6 +61,8 @@ export default function AdministrationResponsibilities({ isOpen, user, userRole 
             {canManageHomepageContent && <HomepageContentCard />}
             {isCEO && <GeneralSettingsCard />}
             {isSuperAdmin && <ResponsibilityCard Icon={FaDatabase} title="Fontes da Mida" onClick={route("admin.mida.sources.index")} />}
+            {/* LF-1737 — o texto e a fotografia que a Mida conta quando lhe perguntam pela sua história. */}
+            {(isCEO || isSuperAdmin) && <ResponsibilityCard Icon={FaBookOpen} title="História da Mida" onClick={route("admin.mida.history.edit")} />}
             {canManageMidaVisualAssets && <ResponsibilityCard Icon={FaCube} title="Assets visuais da Mida" onClick={route("admin.mida-assets.index")} />}
             {isCEO && <CreditSimulatorSettingsCard />}
             {/* Stays here, and not under Gestão Imobiliário, because the screen

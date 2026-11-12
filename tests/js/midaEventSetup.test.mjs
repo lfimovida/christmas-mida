@@ -12,7 +12,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { loadComponent, loadModule, renderPage, plain } from './renderPage.mjs';
 
-const { canStart, safeVideoUrl, SETUP_STEPS, nextGuests } = await loadModule('Components/Mida/Event/eventSetup.js');
+const { canStart, safeVideoUrl, SETUP_STEPS, nextGuests } = await loadModule('Components/Mida/Event/eventChecklist.js');
 const EventSetup = await loadComponent('Components/Mida/Event/EventSetup.jsx');
 
 const NONE = { tv: false, net: false, sound: false, mic: false };
@@ -40,9 +40,9 @@ test('canStart needs every one of steps 1-4', () => {
 
 test('«Começar» is disabled until steps 1-4 are done', () => {
     const base = { status: {}, onStep() {}, onStart() {}, fallbackVideoUrl: '' };
-    assert.match(startButton(renderPage(EventSetup, { ...base, done: NONE })), /disabled/);
-    assert.match(startButton(renderPage(EventSetup, { ...base, done: { ...ALL, mic: false } })), /disabled/);
-    assert.doesNotMatch(startButton(renderPage(EventSetup, { ...base, done: ALL })), /disabled/);
+    assert.match(startButton(renderPage(EventSetup, { ...base, done: NONE })), /\sdisabled=""/);
+    assert.match(startButton(renderPage(EventSetup, { ...base, done: { ...ALL, mic: false } })), /\sdisabled=""/);
+    assert.doesNotMatch(startButton(renderPage(EventSetup, { ...base, done: ALL })), /\sdisabled=""/);
 });
 
 test('the fallback button is hidden when the URL is empty, shown when it is set', () => {

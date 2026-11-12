@@ -1,0 +1,411 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Head, usePage } from "@inertiajs/react";
+import { FaCompress, FaMicrophone, FaMicrophoneSlash } from "react-icons/fa";
+import { apiUrl } from "@/Utils/apiUrl";
+import { Button } from "@/Components/ui/button";
+import MidaAvatar from "@/Components/Mida/Avatar/MidaAvatar";
+import { useMidaAzureVoice } from "@/Components/Mida/useMidaAzureVoice";
+import { stripMarkdownForSpeech } from "@/Components/Mida/speechText";
+import EventSetup from "@/Components/Mida/Event/EventSetup";
+import { GAMES, OPENING_LINE, nextGuests, parseSseBlocks } from "@/Components/Mida/Event/eventChecklist.js";
+
+/**
+ * LF-1737 — a Mida no jantar de Natal da L&F (27/11, Pinhão).
+ *
+ * Duas vistas, como na demo aprovada (/root/Shared/lf-team/LF-1737/):
+ *  - a lista de preparação (EventSetup): televisão, internet, som, microfone;
+ *    «Começar» só abre com os quatro feitos, e põe a página em ecrã inteiro;
+ *  - o palco: o avatar da Mida (o mesmo MidaAvatar/GLB de sempre; a versão de
+ *    Natal chega como troca de GLB, sem código), a última resposta em letra
+ *    grande, os nomes de quem se apresentou e os botões dos jogos.
+ *
+ * A conversa é a de sempre (/web-api/mida/conversations, streaming SSE) e a voz
+ * é o modo mãos-livres do Azure que já existe (useMidaAzureVoice, contínuo, com
+ * barge-in): esta página não reescreve nenhum dos dois. O servidor sabe que é a
+ * conta do evento (MidaEventMode) e por isso a Mida só tem greet_guest, cujo
+ * evento SSE `guest` acrescenta um nome ao palco. Nada é guardado aqui.
+ */
+
+const xsrf = () => decodeURIComponent((document.cookie.match(/XSRF-TOKEN=([^;]+)/) || [])[1] || "");
+
+/** Fala por frases enquanto a resposta chega (como o widget). */
+const splitSpeakable = (buffer) => {
+    const m = buffer.match(/^[\s\S]*[.!?…:\n]/);
+    if (!m) return [null, buffer];
+    return [m[0], buffer.slice(m[0].length)];
+};
+
+const ERROR_TEXT = "Ups, perdi a ligação por um instante. Podem repetir?";
+
+export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = false, eventAvatar = false }) {
+    const { midaVisualAssets = null } = usePage().props;
+
+    const [done, setDone] = useState({ tv: false, net: false, sound: false, mic: false });
+    const [status, setStatus] = useState({});
+    const [stage, setStage] = useState(false);
+    const [guests, setGuests] = useState([]);
+    const [answer, setAnswer] = useState(OPENING_LINE);
+    const [loading, setLoading] = useState(false);
+    const [typed, setTyped] = useState("");
+    const [micLevel, setMicLevel] = useState(0);
+
+    const avatarRef = useRef(null);
+    const conversationRef = useRef(null);
+    const stageRef = useRef(false);
+    stageRef.current = stage;
+    // O que fazer com o próximo texto ouvido / o fim da próxima fala.
+    const micTestRef = useRef(null);
+    const soundTestRef = useRef(null);
+    const sendRef = useRef(null);
+    const turnRef = useRef(0);
+
+    const markStep = useCallback((key, state, note = "") => {
+        setStatus((s) => ({ ...s, [key]: { state, note } }));
+        if (state === "ok") setDone((d) => ({ ...d, [key]: true }));
+        if (state === "fail") setDone((d) => ({ ...d, [key]: false }));
+    }, []);
+
+    const voice = useMidaAzureVoice({
+        continuous: stage,
+        onTranscript: (text) => {
+            if (micTestRef.current) {
+                micTestRef.current(text);
+                return;
+            }
+            if (stageRef.current) sendRef.current?.(text);
+        },
+        onViseme: (id) => avatarRef.current?.applyViseme?.(id),
+        onSpeechEnd: () => {
+            if (soundTestRef.current) {
+                soundTestRef.current();
+                return;
+            }
+            if (stageRef.current && !voiceRef.current?.listening) voiceRef.current?.startListening?.();
+        },
+    });
+    const voiceRef = useRef(voice);
+    voiceRef.current = voice;
+
+    // ------------------------------------------------------------ passos --
+
+    const checkInternet = useCallback(async () => {
+        markStep("net", "checking");
+        if (typeof navigator !== "undefined" && navigator.onLine === false) {
+            markStep("net", "fail", "O portátil diz que está sem rede. Ligue ao Wi-Fi ou ao router 4G/5G e tente outra vez.");
+            return;
+        }
+        try {
+            const res = await window.axios.get(healthUrl, { timeout: 8000 });
+            if (res.data?.ok === true) markStep("net", "ok");
+            else markStep("net", "fail", "O servidor da Mida não respondeu como devia. Tente outra vez.");
+        } catch {
+            markStep("net", "fail", "Sem ligação ao servidor da Mida. Mude de rede e tente outra vez.");
+        }
+    }, [healthUrl, markStep]);
+
+    const testSound = useCallback(() => {
+        if (!eventVoice) {
+            markStep("sound", "fail", "Esta conta não tem a voz da Mida ligada. Peça ajuda ao André.");
+            return;
+        }
+        markStep("sound", "checking");
+        const timer = setTimeout(() => {
+            soundTestRef.current = null;
+            markStep("sound", "fail", "Não consegui falar. Verifique a coluna e o volume e tente outra vez.");
+        }, 20000);
+        soundTestRef.current = () => {
+            clearTimeout(timer);
+            soundTestRef.current = null;
+            if (voiceRef.current?.error) markStep("sound", "fail", voiceRef.current.error);
+            else markStep("sound", "ok", "Se ouviu «Olá, L&F!», está pronto. Se não, suba o volume e teste outra vez.");
+        };
+        voiceRef.current?.speak?.("Olá, L&F!");
+    }, [eventVoice, markStep]);
+
+    const testMicrophone = useCallback(async () => {
+        if (!eventVoice) {
+            markStep("mic", "fail", "Esta conta não tem a voz da Mida ligada. Peça ajuda ao André.");
+            return;
+        }
+        markStep("mic", "checking", "Diga «teste» para o microfone.");
+        let stream = null;
+        let ctx = null;
+        let raf = null;
+        const stopMeter = () => {
+            if (raf) cancelAnimationFrame(raf);
+            stream?.getTracks?.().forEach((t) => t.stop());
+            ctx?.close?.().catch(() => {});
+            setMicLevel(0);
+        };
+        try {
+            stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            if (AudioCtx) {
+                ctx = new AudioCtx();
+                const analyser = ctx.createAnalyser();
+                analyser.fftSize = 512;
+                ctx.createMediaStreamSource(stream).connect(analyser);
+                const data = new Uint8Array(analyser.fftSize);
+                const tick = () => {
+                    analyser.getByteTimeDomainData(data);
+                    let peak = 0;
+                    for (const v of data) peak = Math.max(peak, Math.abs(v - 128));
+                    setMicLevel(Math.min(1, peak / 64));
+                    raf = requestAnimationFrame(tick);
+                };
+                tick();
+            }
+        } catch {
+            stopMeter();
+            markStep("mic", "fail", "O Chrome não deixou usar o microfone. Carregue no cadeado ao lado do endereço, permita o microfone e tente outra vez.");
+            return;
+        }
+        const timer = setTimeout(() => {
+            micTestRef.current = null;
+            voiceRef.current?.stopListening?.();
+            stopMeter();
+            markStep("mic", "fail", "Não ouvi nada. Aproxime o microfone, confirme que está ligado e tente outra vez.");
+        }, 15000);
+        micTestRef.current = (text) => {
+            clearTimeout(timer);
+            micTestRef.current = null;
+            voiceRef.current?.stopListening?.();
+            stopMeter();
+            markStep("mic", "ok", `Ouvi: «${String(text).trim().slice(0, 80)}».`);
+        };
+        voiceRef.current?.startListening?.();
+    }, [eventVoice, markStep]);
+
+    const onStep = useCallback((key) => {
+        if (key === "tv") markStep("tv", "ok");
+        if (key === "net") checkInternet();
+        if (key === "sound") testSound();
+        if (key === "mic") testMicrophone();
+    }, [markStep, checkInternet, testSound, testMicrophone]);
+
+    // A internet confirma-se sozinha ao abrir a página (e quando a rede volta).
+    useEffect(() => {
+        checkInternet();
+        const again = () => checkInternet();
+        window.addEventListener("online", again);
+        window.addEventListener("offline", again);
+        return () => {
+            window.removeEventListener("online", again);
+            window.removeEventListener("offline", again);
+        };
+    }, [checkInternet]);
+
+    // ------------------------------------------------------------- palco --
+
+    const ensureConversation = useCallback(async () => {
+        if (conversationRef.current) return conversationRef.current;
+        const res = await window.axios.post(apiUrl("/web-api/mida/conversations"));
+        conversationRef.current = res.data.conversation.id;
+        return conversationRef.current;
+    }, []);
+
+    const send = useCallback(async (raw) => {
+        const text = String(raw ?? "").trim();
+        if (!text) return;
+        const turn = ++turnRef.current;
+        voiceRef.current?.cancelSpeech?.();
+        setLoading(true);
+        let full = "";
+        let pending = "";
+        const say = (chunk) => {
+            if (!eventVoice) return;
+            const [speakable, rest] = splitSpeakable(chunk);
+            if (speakable && speakable.trim().length > 1) {
+                pending = rest;
+                voiceRef.current?.speakNext?.(speakable);
+            }
+        };
+        const handle = ({ event, data }) => {
+            if (turn !== turnRef.current) return;
+            if (event === "guest") setGuests((g) => nextGuests(g, data));
+            else if (event === "delta") {
+                full += data.text ?? "";
+                setAnswer(stripMarkdownForSpeech(full) || full);
+                pending += data.text ?? "";
+                say(pending);
+            } else if (event === "done") {
+                const streamed = full;
+                if (data.content) full = data.content;
+                (data.guests ?? []).forEach((guest) => setGuests((g) => nextGuests(g, guest)));
+                setAnswer(stripMarkdownForSpeech(full) || full);
+                if (eventVoice) {
+                    if (full !== streamed) voiceRef.current?.speak?.(full);
+                    else if (pending.trim()) voiceRef.current?.speakNext?.(pending);
+                }
+            } else if (event === "error") {
+                setAnswer(data.message || ERROR_TEXT);
+            }
+        };
+        try {
+            const id = await ensureConversation();
+            const response = await fetch(apiUrl(`/web-api/mida/conversations/${id}/messages/stream`), {
+                method: "POST",
+                credentials: "same-origin",
+                headers: {
+                    "Content-Type": "application/json",
+                    Accept: "text/event-stream",
+                    "X-Requested-With": "XMLHttpRequest",
+                    "X-XSRF-TOKEN": xsrf(),
+                },
+                body: JSON.stringify({ message: text, voice: true }),
+            });
+            if (!response.ok || !response.body || !/text\/event-stream/.test(response.headers.get("content-type") || "")) {
+                throw new Error(`Mida stream ${response.status}`);
+            }
+            const reader = response.body.getReader();
+            const decoder = new TextDecoder();
+            let raw = "";
+            // eslint-disable-next-line no-constant-condition
+            while (true) {
+                const { done: finished, value } = await reader.read();
+                if (finished) break;
+                raw += decoder.decode(value, { stream: true });
+                const parsed = parseSseBlocks(raw);
+                raw = parsed.rest;
+                parsed.events.forEach(handle);
+            }
+        } catch {
+            if (turn === turnRef.current) setAnswer(ERROR_TEXT);
+        } finally {
+            if (turn === turnRef.current) setLoading(false);
+        }
+    }, [ensureConversation, eventVoice]);
+    sendRef.current = send;
+
+    const start = useCallback(async () => {
+        try {
+            await document.documentElement.requestFullscreen?.();
+        } catch {
+            /* sem ecrã inteiro (permissão do browser): o palco abre na mesma */
+        }
+        setStage(true);
+        setAnswer(OPENING_LINE);
+        if (eventVoice) voiceRef.current?.speak?.(OPENING_LINE);
+    }, [eventVoice]);
+
+    const stop = useCallback(() => {
+        turnRef.current += 1;
+        voiceRef.current?.cancelSpeech?.();
+        voiceRef.current?.stopListening?.();
+        setStage(false);
+        if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+    }, []);
+
+    // Mãos-livres: o microfone abre ao entrar no palco e fica aberto (barge-in).
+    useEffect(() => {
+        if (stage && eventVoice && !voice.listening && !voice.speaking) voiceRef.current?.startListening?.();
+    }, [stage, eventVoice]); // eslint-disable-line react-hooks/exhaustive-deps
+
+    const avatarState = loading ? "thinking" : voice.speaking ? "speaking" : voice.listening ? "listening" : "idle";
+
+    if (!stage) {
+        return (
+            <div className="min-h-screen bg-surface-page font-sans text-fg-primary">
+                <Head title="Mida · Jantar de Natal" />
+                <header className="flex items-center gap-3 border-b border-line bg-surface-raised px-4 py-3 sm:px-6">
+                    <span className="grid h-9 w-9 place-items-center rounded-lg bg-surface-accent text-sm font-bold text-fg-on-accent">L&amp;F</span>
+                    <strong>Mida · Jantar de Natal 2026</strong>
+                    <span className="ml-auto text-xs text-fg-secondary">Conta do evento</span>
+                </header>
+                <EventSetup
+                    done={done}
+                    status={status}
+                    onStep={onStep}
+                    onStart={start}
+                    fallbackVideoUrl={fallbackVideoUrl}
+                    notice={!eventVoice ? "Esta conta não tem a voz da Mida ligada (lista MIDA_VOICE_ROLES e chave de voz do Azure): sem ela não há teste de som nem de microfone." : ""}
+                />
+                {status.mic?.state === "checking" && (
+                    <div className="fixed bottom-4 left-1/2 w-64 -translate-x-1/2 rounded-full bg-surface-raised p-2 shadow-lg" aria-label="Nível do microfone">
+                        <div className="h-2 rounded-full bg-status-positive transition-[width] duration-75 motion-reduce:transition-none" style={{ width: `${Math.round(micLevel * 100)}%` }} />
+                    </div>
+                )}
+            </div>
+        );
+    }
+
+    return (
+        <div className="fixed inset-0 overflow-auto bg-surface-band p-4 font-sans text-fg-on-band sm:p-7">
+            <Head title="Mida · Jantar de Natal" />
+            <div className="flex items-center justify-between gap-3 text-sm text-fg-on-band-secondary">
+                <span>Jantar de Natal L&amp;F · Pinhão · 27/11</span>
+                <Button type="button" variant="ghost" size="sm" onClick={stop} className="border-line-on-band text-fg-on-band [&:not(:disabled)]:hover:bg-surface-on-band-hover">
+                    <FaCompress className="h-3 w-3" /> Sair do ecrã inteiro
+                </Button>
+            </div>
+            <div className="mx-auto mt-6 grid max-w-7xl items-center gap-7 lg:grid-cols-2">
+                <div className="flex justify-center">
+                    <MidaAvatar
+                        ref={avatarRef}
+                        state={avatarState}
+                        variant="full"
+                        height={560}
+                        className="w-full"
+                        lipSync={eventVoice}
+                        static={!eventAvatar}
+                        assetUrls={midaVisualAssets}
+                        sceneConfig={midaVisualAssets?.scene}
+                    />
+                </div>
+                <div>
+                    <p className="min-h-[3em] text-xl leading-snug lg:text-3xl" aria-live="polite">{answer}</p>
+                    <p className="mt-5 inline-flex items-center gap-2 text-sm text-fg-on-band-secondary">
+                        {voice.listening ? <FaMicrophone className="h-4 w-4 text-status-positive" /> : <FaMicrophoneSlash className="h-4 w-4" />}
+                        {loading ? "A pensar…" : voice.speaking ? "A falar" : voice.listening ? "A ouvir" : "Microfone desligado"}
+                        {eventVoice && !voice.listening && !voice.speaking && (
+                            <button type="button" className="underline" onClick={() => voiceRef.current?.startListening?.()}>Ligar</button>
+                        )}
+                    </p>
+                    {voice.error && <p role="status" className="mt-2 text-sm text-fg-on-band-secondary">{voice.error}</p>}
+                    {guests.length > 0 && (
+                        <ul className="mt-5 flex flex-wrap gap-2" aria-label="Quem já se apresentou">
+                            {guests.map((g) => (
+                                <li key={g.name} className="rounded-full bg-surface-on-band px-4 py-1.5 text-base">
+                                    {g.name}{g.area ? ` · ${g.area}` : ""}
+                                </li>
+                            ))}
+                        </ul>
+                    )}
+                    <div className="mt-6 flex flex-wrap gap-2">
+                        {GAMES.map((game) => (
+                            <Button
+                                key={game.key}
+                                type="button"
+                                variant="ghost"
+                                disabled={loading}
+                                onClick={() => send(game.message)}
+                                className="border-line-on-band bg-surface-on-band text-fg-on-band [&:not(:disabled)]:hover:bg-surface-on-band-hover"
+                            >
+                                {game.label}
+                            </Button>
+                        ))}
+                    </div>
+                    <form
+                        className="mt-6 flex gap-2"
+                        onSubmit={(e) => {
+                            e.preventDefault();
+                            send(typed);
+                            setTyped("");
+                        }}
+                    >
+                        <label htmlFor="evento-escrever" className="sr-only">Escrever à Mida</label>
+                        <input
+                            id="evento-escrever"
+                            value={typed}
+                            onChange={(e) => setTyped(e.target.value)}
+                            maxLength={4000}
+                            placeholder="Ou escreva aqui…"
+                            className="min-w-0 flex-1 rounded-full border-line-on-band bg-surface-on-band px-4 text-fg-on-band placeholder:text-fg-on-band-secondary"
+                        />
+                        <Button type="submit" disabled={loading || !typed.trim()}>Enviar</Button>
+                    </form>
+                </div>
+            </div>
+        </div>
+    );
+}
