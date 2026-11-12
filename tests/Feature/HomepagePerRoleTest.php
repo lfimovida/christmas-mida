@@ -234,6 +234,8 @@ class HomepagePerRoleTest extends TestCase
      */
     private const OPENS_BY_REDIRECT = [
         'proposal.start-funding' => '/proposta/financiamentos/primeiro-titular',
+        // LF-100707: «Emitir propostas» limpa a proposta em curso e segue para o setor de negócio.
+        'proposal.reset-and-redirect' => '/proposta/sector-de-negocio',
         // O Gestor de Crédito aterra no painel de crédito.
         'dashboard' => '/painel/credito',
     ];
