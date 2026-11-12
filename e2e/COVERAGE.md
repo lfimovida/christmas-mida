@@ -11,7 +11,9 @@
 - **Recusa**: o papel é recusado — 403/404 ou redireccionado para fora — e a
   resposta não é 5xx nem um ecrã vazio.
 - **Coerência**: todos os links internos da página inicial de cada papel estão
-  na matriz (`e2e/smoke/access.ts`) ou em `IGNORED_HOME_LINKS` com razão.
+  na matriz (`e2e/smoke/access.ts`) ou em `IGNORED_HOME_LINKS` com razão; um
+  link-acção (`HOME_ACTION_LINKS`) só conta se o seu destino estiver na matriz
+  do papel.
 - **Regressão**: fluxo do princípio ao fim pela UI, com persistência
   verificada depois de recarregar quando há escrita.
 

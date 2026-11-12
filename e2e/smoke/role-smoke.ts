@@ -6,7 +6,7 @@ import { gotoReady } from '../helpers/wait.helper';
 import {
   ACCESS,
   HOMEPAGE_EXTRA,
-  IGNORED_HOME_LINKS,
+  homeLinksOutsideMatrix,
   KNOWN_WRONG_HOME_LINKS,
   REFUSAL_SHAPE,
   SETTINGS_OPEN,
@@ -94,12 +94,11 @@ export function roleSmoke(group: NonNullable<RoleDef['group']>): void {
         expect(
           links.filter((l) => !['/pagina-inicial', '/manual', '/notificacoes'].includes(l)).length,
         ).toBeGreaterThan(0);
-        const outside = links.filter(
-          (l) =>
-            !access.allowed.includes(l) &&
-            !(l in (access.redirects ?? {})) &&
-            !knownWrong.some((k) => k.path === l) &&
-            !IGNORED_HOME_LINKS.some((i) => i.pattern.test(l)),
+        // Links-acção (HOME_ACTION_LINKS) só passam se o destino estiver na matriz.
+        const outside = homeLinksOutsideMatrix(
+          links,
+          access,
+          knownWrong.map((k) => k.path),
         );
         expect(outside, 'link da página inicial fora da matriz (acrescenta a access.ts)').toEqual([]);
       });
