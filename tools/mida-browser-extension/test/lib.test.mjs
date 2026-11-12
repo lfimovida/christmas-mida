@@ -247,3 +247,17 @@ test('download match: after the action, allowlisted referrer/final URL, exact hr
   assert.equal(L.downloadMatches(base, { ...o, hosts: [] }), false);
   assert.equal(L.downloadMatches(null, o), false);
 });
+
+test('LF-1676: the public Real Vida site is built in; its PDFs download only on an exact href match', () => {
+  const WWW = 'www.realvidaseguros.pt';
+  assert.deepEqual(plain(L.DEFAULT_HOSTS), [RV, WWW]);
+  const page = `https://${WWW}/particulares/seguros-de-vida/real-habitacao`;
+  const doc = `https://${WWW}/documentos/0123456789abcdef0123456789abcdef01234567.pdf`;
+  assert.equal(L.fetchAllowed(doc, page, [WWW], [WWW]), true);
+  assert.equal(L.fetchAllowed(doc, page, [RV, WWW], [RV]), false); // the platform did not send this host
+  const since = Date.parse('2026-11-12T10:00:00.000Z');
+  const o = { builtIn: [RV, WWW], hosts: [WWW], since, href: doc };
+  const item = { startTime: '2026-11-12T10:00:01.000Z', referrer: page, url: doc, finalUrl: doc };
+  assert.equal(L.downloadMatches(item, o), true);
+  assert.equal(L.downloadMatches({ ...item, url: `https://${WWW}/documentos/other.pdf`, finalUrl: `https://${WWW}/documentos/other.pdf` }, o), false);
+});

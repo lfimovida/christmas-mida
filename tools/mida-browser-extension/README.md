@@ -2,7 +2,9 @@
 
 Chrome MV3 extension that lets Mida (the L&F platform assistant) drive **one** tab
 on the Real Vida agent portal (`https://online.realvidaseguros.pt`) using the
-person's own logged-in session. The person sees everything and can stop it.
+person's own logged-in session, or on a public insurer site the platform
+administration approved (`https://www.realvidaseguros.pt`, for a product's public
+documents). The person sees everything and can stop it.
 
 ## Install (load unpacked)
 
@@ -10,7 +12,9 @@ person's own logged-in session. The person sees everything and can stop it.
 2. Turn on **Developer mode** (top right).
 3. Click **Load unpacked** and select this folder (`tools/mida-browser-extension`).
 4. Optional: **Details → Extension options** to edit the built-in host list
-   (default `online.realvidaseguros.pt`).
+   (default `online.realvidaseguros.pt` and `www.realvidaseguros.pt`). A list saved
+   there replaces the default: if you saved one before, add `www.realvidaseguros.pt`
+   to it (or press «Repor» to go back to the default).
 
 After editing files, press the reload icon on the extension card and reload the
 platform tab (the old bridge loses its connection when the extension reloads).
@@ -49,6 +53,10 @@ platform tab (the old bridge loses its connection when the extension reloads).
 
 Adding a host outside `*.realvidaseguros.pt` in the options page is not enough:
 the manifest's `host_permissions` must also cover it.
+
+On the platform side, the public sites are listed in Admin → Definições Gerais
+(«Sites de seguradoras para a Mida», default `www.realvidaseguros.pt`); a site run
+only works on a host that is on that list, in the extension's list and in the manifest.
 
 ## Protocol (platform page ↔ extension)
 

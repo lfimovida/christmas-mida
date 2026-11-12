@@ -177,6 +177,12 @@ return [
         'browser_allow_postback' => EnvDefault::get('MIDA_BROWSER_ALLOW_POSTBACK', true),
         'browser_roles' => EnvDefault::get('MIDA_BROWSER_ROLES', 'CEO,AdministrativeCoordinator'),
         'browser_max_steps' => (int) EnvDefault::get('MIDA_BROWSER_MAX_STEPS', 25),
+        // LF-1676 — sites PÚBLICOS de seguradoras onde a Mida pode ir buscar os
+        // documentos de um produto (browser_fetch_site_documents). A lista em
+        // vigor edita-se em Admin → Definições Gerais (mida_browser_sites); este
+        // é o valor por omissão quando a definição não existe (hosts separados
+        // por vírgulas). O portal das apólices (browser_hosts) não muda.
+        'browser_sites' => EnvDefault::get('MIDA_BROWSER_SITES', 'www.realvidaseguros.pt'),
         // LF-100059 — fornecedor de IA por funcionalidade de TEXTO: `azure` (por
         // omissão) ou `fireworks`. MIDA_PROVIDER é o nome antigo do do chat e
         // continua a valer quando MIDA_AI_PROVIDER não está definida. A OCR do

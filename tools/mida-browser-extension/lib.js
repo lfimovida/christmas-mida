@@ -16,7 +16,8 @@
     'https://www.lfimovida.pt',
   ];
 
-  var DEFAULT_HOSTS = ['online.realvidaseguros.pt'];
+  // LF-1676: the agent portal (policy runs) and the public site (product documents).
+  var DEFAULT_HOSTS = ['online.realvidaseguros.pt', 'www.realvidaseguros.pt'];
 
   var LIMITS = {
     textChars: 6000,
