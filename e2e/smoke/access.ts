@@ -91,14 +91,40 @@ export const IGNORED_HOME_LINKS: { pattern: RegExp; why: string }[] = [
     pattern: /^\/proposta\/financiamentos\/iniciar$/,
     why: 'acção (inicia o assistente e redirecciona), não uma página',
   },
-  {
-    // LF-100707 (#1040): o cartão «Emitir Propostas» limpa a proposta em
-    // sessão e redirecciona para /proposta/sector-de-negocio (já na matriz).
-    pattern: /^\/proposta\/resetar-e-redirecionar$/,
-    why: 'acção (limpa a proposta em sessão e redirecciona), não uma página',
-  },
   { pattern: /^\/consultor\//, why: 'microsite público do próprio consultor (regression/rede/microsite-lead)' },
 ];
+
+/**
+ * Links-acção da página inicial: não são páginas, fazem uma coisa e
+ * redireccionam. Ao contrário de IGNORED_HOME_LINKS, só contam como «na
+ * matriz» para um papel que ABRE o destino (`allowed`; uma chave de
+ * `redirects` não chega: o papel é mandado para outro lado). Um papel que mostre o cartão sem poder abrir o destino fica
+ * vermelho, em vez de passar calado (nota do Ricardo no #1051).
+ */
+export const HOME_ACTION_LINKS: { pattern: RegExp; target: string; why: string }[] = [
+  {
+    // LF-100707 (#1040): o cartão «Emitir Propostas» limpa a proposta em
+    // sessão e redirecciona para o sector de negócio.
+    pattern: /^\/proposta\/resetar-e-redirecionar$/,
+    target: '/proposta/sector-de-negocio',
+    why: 'acção (limpa a proposta em sessão e redirecciona)',
+  },
+];
+
+/** Links da página inicial que a matriz do papel não explica (vazio = coerente). */
+export function homeLinksOutsideMatrix(
+  links: string[],
+  access: { allowed: string[]; redirects?: Record<string, string> },
+  knownWrong: string[] = [],
+): string[] {
+  const inMatrix = (p: string) => access.allowed.includes(p) || p in (access.redirects ?? {});
+  return links.filter((l) => {
+    if (inMatrix(l) || knownWrong.includes(l)) return false;
+    if (IGNORED_HOME_LINKS.some((i) => i.pattern.test(l))) return false;
+    const action = HOME_ACTION_LINKS.find((a) => a.pattern.test(l));
+    return !(action && access.allowed.includes(action.target));
+  });
+}
 
 // Rotas com guarda de papel explícita — a base das recusas.
 const GUARDED = [
