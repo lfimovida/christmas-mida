@@ -49,7 +49,8 @@ export default function MidaMount() {
     const visualAssets = useLivePageVisualAssets();
     const visualAssetsEnabled = useLivePageFlag("midaVisualAssetsEnabled");
     const suppress = useLivePageFlag("suppressMidaMount");
+    const chatUploads = useLivePageFlag("midaChatUploads");
 
     // Visual preview explicitly unmounts voice, digest and conversation effects.
-    return suppress ? null : <MidaWidget enabled={enabled} avatar={avatar} voice={voice} speech={speech} userId={userId} visualAssets={visualAssets} visualAssetsEnabled={visualAssetsEnabled} />;
+    return suppress ? null : <MidaWidget enabled={enabled} avatar={avatar} voice={voice} speech={speech} userId={userId} visualAssets={visualAssets} visualAssetsEnabled={visualAssetsEnabled} chatUploads={chatUploads} />;
 }

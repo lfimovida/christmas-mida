@@ -16,6 +16,7 @@ import { useMidaAzureVoice } from "./useMidaAzureVoice";
 import MidaAvatar from "./Avatar/MidaAvatar";
 import MidaProactive from "./MidaProactive";
 import { Button } from "@/Components/ui/button";
+import { useMidaAttachments, MidaAttachButtons, MidaPendingAttachments, MidaMessageAttachments } from "./attachments/MidaAttachments";
 
 /**
  * Mida — floating AI-agent widget. Mounted once at the app root so it appears
@@ -67,7 +68,7 @@ const NO_VOICE = Object.freeze({
     cancelSpeech: noop,
 });
 
-export default function MidaWidget({ enabled = false, avatar = false, voice = false, speech = false, userId = null, visualAssets = null, visualAssetsEnabled = false }) {
+export default function MidaWidget({ enabled = false, avatar = false, voice = false, speech = false, userId = null, visualAssets = null, visualAssetsEnabled = false, chatUploads = false }) {
     const [currentVisualAssets, setCurrentVisualAssets] = useState(visualAssets);
     const avatarRef = useRef(null);
     // The full-screen stage mounts its OWN MidaAvatar, and both are alive at once (the sheet stays
@@ -239,6 +240,8 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
         setConversationId(id);
         return id;
     }, [conversationId]);
+    // LF-1661 fatia B — ficheiros no chat (flag MIDA_CHAT_UPLOADS_ENABLED → prop midaChatUploads).
+    const attachments = useMidaAttachments({ enabled: enabled && chatUploads, conversationId, ensureConversation });
 
     // `dictated` lets voice input bypass the `input` state (which would be stale
     // in this closure); typed sends call send() with no argument.
@@ -255,6 +258,11 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
         if (!text || loading || historyBusy) {
             // Um ditado recusado aqui não pode marcar o próximo texto escrito
             // (ou o toque em «Confirmar») como voz.
+            lastInputVoiceRef.current = false;
+            return;
+        }
+        // LF-1661 — um ficheiro ainda a carregar iria na mensagem seguinte, não nesta.
+        if (attachments.busy) {
             lastInputVoiceRef.current = false;
             return;
         }
@@ -282,9 +290,11 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
         // Com a flag desligada não sai nada da página (prop partilhado midaPlatformActions).
         const livePage = getLivePage();
         if (livePage.props?.midaPlatformActions) client.page = midaPageContext(livePage);
+        const sentFiles = attachments.take();
+        if (sentFiles.length) client.attachment_ids = sentFiles.map((a) => a.id);
 
         setInput("");
-        setMessages((m) => [...m, { id: `u-${Date.now()}`, role: "user", content: text }]);
+        setMessages((m) => [...m, { id: `u-${Date.now()}`, role: "user", content: text, ...(sentFiles.length ? { attachments: sentFiles } : {}) }]);
         setLoading(true);
 
         try {
@@ -311,6 +321,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
             }
         } catch (e) {
             if (gen !== turnGenRef.current) return;
+            if (e.response?.status !== 422) attachments.restore(sentFiles);
             const msg =
                 e.response?.data?.message ||
                 "Ocorreu um erro ao contactar a Mida. Tente novamente.";
@@ -324,7 +335,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                 loadConversations();
             }
         }
-    }, [input, loading, historyBusy, ensureConversation, navigate, loadConversations]);
+    }, [input, loading, historyBusy, ensureConversation, navigate, loadConversations, attachments]);
 
     /**
      * Consume the server-sent stream of a reply. Returns false when the endpoint is not available,
@@ -775,6 +786,8 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
     // The composer lives in BOTH the side sheet and the full-screen stage. It existed only inside
     // the sheet, which is why full screen had no way to type and no microphone button.
     const composer = (opaque = true) => (
+            <>
+            <MidaPendingAttachments attachments={attachments} />
             <form
                 onSubmit={(e) => {
                     e.preventDefault();
@@ -783,6 +796,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                 className={`border-t p-3 flex items-end gap-2 ${opaque ? "bg-white" : "bg-white/85 backdrop-blur border-white/60"}`}
                 style={{ paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 0.75rem)" }}
             >
+                <MidaAttachButtons attachments={attachments} disabled={loading || historyBusy} />
                 {sttSupported && (
                     <button
                         type="button"
@@ -815,13 +829,14 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                 />
                 <button
                     type="submit"
-                    disabled={loading || historyBusy || !input.trim()}
+                    disabled={loading || historyBusy || attachments.busy || !input.trim()}
                     aria-label="Enviar"
                     className="flex items-center justify-center h-10 w-10 rounded-lg bg-neutral-900 text-white hover:bg-primary disabled:opacity-40 transition-colors"
                 >
                     <IoSend className="h-4 w-4" />
                 </button>
             </form>
+            </>
     );
 
     return (
@@ -955,7 +970,10 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                             <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3">
                                 {toolStatus && <p className="text-xs text-neutral-600 italic mb-2">{toolStatus}</p>}
                                 {messages.slice(-6).map((m) => (
-                                    <MidaMessage key={m.id} role={m.role} content={m.content} />
+                                    <Fragment key={m.id}>
+                                    <MidaMessage role={m.role} content={m.content} />
+                                    {chatUploads && m.attachments?.length > 0 && <MidaMessageAttachments items={m.attachments} />}
+                                    </Fragment>
                                 ))}
                                 {messages.length === 0 && (
                                     <p className="text-sm text-neutral-600">
@@ -1140,6 +1158,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                         {messages.map((m, i) => (
                             <Fragment key={m.id}>
                                 <MidaMessage role={m.role} content={m.content} />
+                                {chatUploads && m.attachments?.length > 0 && <MidaMessageAttachments items={m.attachments} />}
                                 {/* Um toque confirma pela referência: é o caminho por voz e entre separadores. */}
                                 {i === messages.length - 1 && m.role === "assistant" && !loading && actionReferences(m.content).map((ref) => (
                                     <div key={ref} className="flex justify-start">

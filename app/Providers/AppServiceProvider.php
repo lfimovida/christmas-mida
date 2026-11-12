@@ -543,6 +543,7 @@ class AppServiceProvider extends ServiceProvider
             // LF-1661 — anexos do chat da Mida (o limite diário de ficheiros é à parte).
             'mida-attachments-upload' => 20,
             'mida-attachments-link' => 10,
+            'mida-attachments-holders' => 60,
         ] as $name => $perMinute) {
             RateLimiter::for($name, fn (Request $request) => Limit::perMinute($perMinute)
                 ->by($request->user()?->id ?: $request->ip()));
