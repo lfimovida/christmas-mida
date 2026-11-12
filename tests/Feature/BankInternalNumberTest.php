@@ -297,6 +297,14 @@ class BankInternalNumberTest extends TestCase
             ->post(route('bancos-mutuantes.store'), ['bank_name' => 'Banco Novo', 'lf_internal_number' => str_repeat('9', 65)])
             ->assertSessionHasErrors('lf_internal_number');
 
+        // Only letters, digits, space and . / _ - (t44 LOW 1): it lands in the subject.
+        foreach (['[LF-999]', "12\r\nBcc: x@y.z", 'ab<script>'] as $bad) {
+            $this->actingAs($this->creditManager)
+                ->post(route('bancos-mutuantes.store'), ['bank_name' => 'Banco Novo', 'lf_internal_number' => $bad])
+                ->assertSessionHasErrors('lf_internal_number');
+        }
+        $this->assertFalse(BankContact::where('bank_name', 'Banco Novo')->exists());
+
         $this->actingAs($this->creditManager)
             ->post(route('bancos-mutuantes.store'), ['bank_name' => 'Banco Novo', 'lf_internal_number' => 'BN-1'])
             ->assertRedirect();

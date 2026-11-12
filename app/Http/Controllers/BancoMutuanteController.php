@@ -37,6 +37,13 @@ class BancoMutuanteController extends Controller
      */
     public const COMPANY_EDITOR_ROLES = ['CEO', 'AdministrativeCoordinator', 'CreditManager'];
 
+    /**
+     * LF-1755 — it goes into the subject of every email to the bank: letters,
+     * digits, space and . / _ - only. No brackets (a «[LF-…]» would read as a
+     * process token on a reply) and no line breaks.
+     */
+    private const INTERNAL_NUMBER_RULES = ['nullable', 'string', 'max:64', 'regex:/^[A-Za-z0-9 .\/_-]+$/'];
+
     /** Quem tem contacto próprio por banco: as gestoras, que são atribuídas a processos. */
     public const PERSONAL_LAYER_ROLES = ['CreditTeamManager', 'CreditManager'];
 
@@ -86,7 +93,7 @@ class BancoMutuanteController extends Controller
         $data = $request->validate([
             'bank_name' => ['required', 'string', 'max:255'],
             // LF-1755: L&F's own number at this bank (quoted in every email to it).
-            'lf_internal_number' => ['nullable', 'string', 'max:64'],
+            'lf_internal_number' => self::INTERNAL_NUMBER_RULES,
             'logo' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:16384'],
         ]);
 
@@ -117,7 +124,7 @@ class BancoMutuanteController extends Controller
     {
         $data = $request->validate([
             'bank_name' => ['required', 'string', 'max:255'],
-            'lf_internal_number' => ['nullable', 'string', 'max:64'],
+            'lf_internal_number' => self::INTERNAL_NUMBER_RULES,
             'gestor_nome' => ['nullable', 'string', 'max:255'],
             'gestor_contacto' => ['nullable', 'string', 'max:255'],
             'email' => ['nullable', 'email', 'max:255'],
