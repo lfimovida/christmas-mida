@@ -311,7 +311,8 @@ class CreditSimulatorLeadCentreTest extends TestCase
     public static function everyRole(): array
     {
         return [
-            ['Consultant'], ['Trainee'], ['TeamDirector'], ['JuniorDistrictDirector'], ['CreditTeamManager'], ['RealEstateAgent'],
+            // LF-100640: sem o Formando, que já não vê leads reais.
+            ['Consultant'], ['TeamDirector'], ['JuniorDistrictDirector'], ['CreditTeamManager'], ['RealEstateAgent'],
             ['CEO'], ['SuperAdmin'], ['CreditManager'], ['MarketingDirector'], ['OperationsDirector'],
             ['FinancialDirector'], ['NationalCoordinator'], ['Coordinator'], ['AdministrativeCoordinator'],
         ];
