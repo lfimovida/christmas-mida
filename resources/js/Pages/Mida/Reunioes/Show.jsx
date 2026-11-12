@@ -239,7 +239,7 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, financ
                                     {TABS.map(([key, label]) => (
                                         <button key={key} id={`meeting-tab-${key}`} type="button" role="tab" aria-selected={tab === key} aria-controls={`meeting-panel-${key}`}
                                             tabIndex={tab === key ? 0 : -1} onClick={() => setTab(key)}
-                                            className={`px-3 py-2 text-sm font-semibold -mb-px border-b-2 ${tab === key ? "border-accent text-primary" : "border-transparent text-neutral-500 hover:text-primary"}`}>
+                                            className={`px-3 py-2 text-sm font-semibold -mb-px border-b-2 ${tab === key ? "border-accent text-primary" : "border-transparent text-neutral-600 hover:text-primary"}`}>
                                             {label}
                                         </button>
                                     ))}
