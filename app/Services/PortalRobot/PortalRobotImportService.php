@@ -404,9 +404,10 @@ final class PortalRobotImportService
      * Um espaço vazio aparece pelo seu título. Um espaço que serve DOIS
      * documentos do robô (IRS + nota de liquidação; não dívida AT + SS) não
      * fica completo com o primeiro (LF-100660): se só tem ficheiros do robô,
-     * aparece o documento que falta, pelo nome, como a página já o oferece
+     * aparece o documento que falta, pelo nome, como a página o oferece
      * (PortalRobotSessionService::offer). Um ficheiro carregado à mão nesse
-     * espaço não diz qual dos dois é, por isso o espaço conta como entregue.
+     * espaço não diz qual dos dois é, por isso o espaço conta como entregue
+     * (e a página deixa de oferecer as duas metades).
      */
     public static function missingPortalSlots(Proposal $proposal, AccountHolder $holder): array
     {
