@@ -7200,6 +7200,11 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                         </tr>
                     </thead>
                     <tbody>
+                        {/* LF-1755: o número da L&F em cada banco (Bancos Mutuantes), só leitura. */}
+                        <tr>
+                            <td className="text-sm text-neutral-700 py-2 pr-4 whitespace-nowrap">Nº interno L&amp;F</td>
+                            {ordered.map((b) => (<td key={b.id} className="px-2 py-2 align-top text-sm font-semibold text-neutral-900">{b.lf_internal_number || <span className="font-normal text-neutral-500">—</span>}</td>))}
+                        </tr>
                         <tr>
                             <td className="text-sm text-neutral-700 py-2 pr-4 whitespace-nowrap">Nome</td>
                             {ordered.map((b) => (<td key={b.id} className="px-2 py-2 align-top"><GestorCell proposalId={proposalId} bank={b} field="gestor_nome" placeholder="Nome Apelido" canManage={canManage} /></td>))}

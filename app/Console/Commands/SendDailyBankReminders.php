@@ -352,7 +352,8 @@ class SendDailyBankReminders extends Command
 
         // Same correlation contract as any other email to a bank: the token,
         // the holders' name and NIF, and a Message-ID of our own (LF-100095).
-        $subject = BankEmailCorrelation::subject($proposal, 'Lembrete — pedido de simulação');
+        // LF-1755: built per bank below, with L&F's own number at that bank.
+        $subjectFor = fn (?string $bankInternalNumber) => BankEmailCorrelation::subject($proposal, 'Lembrete — pedido de simulação', null, $bankInternalNumber);
 
         $layers = BankContactLayers::forProposal($proposal);
 
@@ -372,6 +373,8 @@ class SendDailyBankReminders extends Command
             if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
                 continue;
             }
+            $bankInternalNumber = \App\Support\BankInternalNumber::for($bank?->id, $log->bank_name, $proposal->id);
+            $subject = $subjectFor($bankInternalNumber);
             // LF-1100: the CC this process set for this bank goes along.
             $cc = \App\Support\BankProcessCc::for($proposal->id, [$log->bank_name, $log->recipient_name], $email, $log->bank_id ? (int) $log->bank_id : null);
 
@@ -381,7 +384,7 @@ class SendDailyBankReminders extends Command
                 // One Mailable per attempt — see GcSenderFallback: a sender
                 // rejection of the GC's own address is retried once from the
                 // financing mailbox.
-                $buildReminder = function (?array $from, ?string $messageId) use ($log, $processNumber, $firstHolder, $subject) {
+                $buildReminder = function (?array $from, ?string $messageId) use ($log, $processNumber, $firstHolder, $subject, $bankInternalNumber) {
                     $mail = new ProcessDocumentsToBanksMail(
                         bankName: $log->bank_name,
                         noteText: self::REMINDER_TEXT,
@@ -393,6 +396,7 @@ class SendDailyBankReminders extends Command
                         subjectOverride: $subject,
                         outgoingMessageId: $messageId,
                         keepSubjectNotice: true,
+                        bankInternalNumber: $bankInternalNumber,
                     );
                     if ($from) {
                         $mail->from($from['address'], $from['name'])->replyTo($from['address'], $from['name']);

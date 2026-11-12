@@ -255,6 +255,7 @@ function BankDetail({ bank, onBack, canEditCompany = false, hasPersonalLayer = f
         // PATCH, so a picked logo would arrive as an empty request (LF-1103).
         _method: "patch",
         bank_name: bank.bank_name || "",
+        lf_internal_number: bank.lf_internal_number || "",
         gestor_nome: bank.gestor_nome || "",
         gestor_contacto: bank.gestor_contacto || "",
         email: bank.email || "",
@@ -335,6 +336,22 @@ function BankDetail({ bank, onBack, canEditCompany = false, hasPersonalLayer = f
                     {errors.bank_name && <p className="mt-1 text-sm text-red-600">{errors.bank_name}</p>}
                     {errors.logo && <p className="mt-1 text-sm text-red-600">{errors.logo}</p>}
                 </div>
+            </div>
+
+            {/* LF-1755: o número da L&F neste banco — vai em todos os emails da plataforma a este banco. */}
+            <div className="w-full md:w-1/2 mb-8">
+                <SectionTitle>Número interno L&amp;F</SectionTitle>
+                <input
+                    type="text"
+                    aria-label="Número interno L&F"
+                    value={data.lf_internal_number}
+                    onChange={(e) => setData("lf_internal_number", e.target.value)}
+                    placeholder="O número da L&F neste banco"
+                    maxLength={64}
+                    className={PILL}
+                />
+                <p className="mt-1 text-xs text-neutral-600">Vai no assunto e no corpo de todos os emails da plataforma a este banco.</p>
+                {errors.lf_internal_number && <p className="mt-1 text-sm text-red-600">{errors.lf_internal_number}</p>}
             </div>
 
             {/* Gestor Comercial Responsável */}
