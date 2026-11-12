@@ -221,7 +221,9 @@ return [
         // contas de MIDA_EVENT_ACCOUNTS (emails separados por vírgulas), seja
         // qual for o papel. Nesse modo a Mida não tem ferramentas da plataforma
         // (só greet_guest, que não escreve nada) nem memórias, e a página
-        // /mida/evento existe. Desligado: as rotas dão 404 e o prompt é o de sempre.
+        // /mida/evento existe; a conta fica confinada a essa página
+        // (RestrictMidaEventAccount). Desligado: as rotas dão 404 e o prompt é
+        // o de sempre, e uma conta ainda na lista só pode sair.
         'event_mode_enabled' => filter_var(EnvDefault::get('MIDA_EVENT_MODE_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
         'event_accounts' => (string) EnvDefault::get('MIDA_EVENT_ACCOUNTS', ''),
         // O vídeo do ensaio, para «Se a internet falhar». Vazio = sem botão.

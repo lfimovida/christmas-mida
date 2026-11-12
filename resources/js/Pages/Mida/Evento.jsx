@@ -318,7 +318,7 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
                     onStep={onStep}
                     onStart={start}
                     fallbackVideoUrl={fallbackVideoUrl}
-                    notice={!eventVoice ? "Esta conta não tem a voz da Mida ligada (lista MIDA_VOICE_ROLES e chave de voz do Azure): sem ela não há teste de som nem de microfone." : ""}
+                    notice={!eventVoice ? "A voz da Mida não está configurada neste ambiente (falta a chave de voz do Azure): sem ela não há teste de som nem de microfone." : ""}
                 />
                 {status.mic?.state === "checking" && (
                     <div className="fixed lf-lift-above-cookies left-1/2 w-64 -translate-x-1/2 rounded-full bg-surface-raised p-2 shadow-lg" style={{ "--lf-lift-base": "1rem" }} aria-label="Nível do microfone">
