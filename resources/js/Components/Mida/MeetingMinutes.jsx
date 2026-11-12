@@ -20,5 +20,5 @@ const components = {
 
 export default function MeetingMinutes({ text, participants = [], title = "" }) {
     const warnings = minutesWarnings(text, participants);
-    return <div className="text-sm text-gray-800 break-words">{warnings.length > 0 && <div className="rounded border border-neutral-200 bg-neutral-50 p-3 mb-4"><p className="font-semibold text-neutral-800">Antes de partilhar a ata</p><ul className="list-disc pl-5 text-neutral-700 mt-2">{warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul></div>}<ReactMarkdown skipHtml remarkPlugins={[remarkGfm]} components={components}>{minutesWithMeetingTitle(text || "", title)}</ReactMarkdown></div>;
+    return <div className="text-sm text-gray-800 break-words">{warnings.length > 0 && <div className="rounded-lg border border-neutral-200 bg-neutral-50 p-3 mb-4"><p className="font-semibold text-neutral-800">Antes de partilhar a ata</p><ul className="list-disc pl-5 text-neutral-700 mt-2">{warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul></div>}<ReactMarkdown skipHtml remarkPlugins={[remarkGfm]} components={components}>{minutesWithMeetingTitle(text || "", title)}</ReactMarkdown></div>;
 }

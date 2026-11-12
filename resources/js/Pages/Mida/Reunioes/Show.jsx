@@ -122,7 +122,7 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, financ
                         </div>
 
                         {meeting.status === "failed" && meeting.failure_reason && (
-                            <p className="mb-4 rounded-md bg-red-50 border border-red-200 px-3 py-2 text-sm text-red-800" role="status">
+                            <p className="mb-4 rounded-lg bg-red-50 border border-red-200 px-3 py-2 text-sm text-red-800" role="status">
                                 <span className="font-semibold">Porque falhou: </span>{meeting.failure_reason}
                             </p>
                         )}
@@ -228,7 +228,7 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, financ
 
                         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-6">
                             <section className="lg:col-span-2 bg-white rounded-lg shadow-sm p-5" aria-label="Detalhe da reunião">
-                                <div role="tablist" aria-label="Detalhe da reunião" className="flex gap-2 border-b border-gray-200 mb-4"
+                                <div role="tablist" aria-label="Detalhe da reunião" className="flex gap-2 border-b border-neutral-200 mb-4"
                                     onKeyDown={(e) => {
                                         const next = nextTab(TABS.map(([key]) => key), tab, e.key);
                                         if (!next) return;
@@ -239,7 +239,7 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, financ
                                     {TABS.map(([key, label]) => (
                                         <button key={key} id={`meeting-tab-${key}`} type="button" role="tab" aria-selected={tab === key} aria-controls={`meeting-panel-${key}`}
                                             tabIndex={tab === key ? 0 : -1} onClick={() => setTab(key)}
-                                            className={`px-3 py-2 text-sm font-semibold -mb-px border-b-2 ${tab === key ? "border-accent text-primary" : "border-transparent text-gray-500 hover:text-primary"}`}>
+                                            className={`px-3 py-2 text-sm font-semibold -mb-px border-b-2 ${tab === key ? "border-accent text-primary" : "border-transparent text-neutral-500 hover:text-primary"}`}>
                                             {label}
                                         </button>
                                     ))}
