@@ -34,8 +34,8 @@ class MidaEventController extends Controller
             'healthUrl' => route('mida.event.health'),
             // O palco tem a sua Mida; o widget flutuante não monta por cima.
             'suppressMidaMount' => true,
-            // A voz e o avatar seguem as listas de sempre (MIDA_VOICE_ROLES,
-            // MIDA_AVATAR_ROLES): o papel da conta do evento tem de lá estar.
+            // A conta do evento tem voz e avatar seja qual for o papel
+            // (MidaAccess::voiceForUser/avatarForUser); a voz precisa da chave.
             'eventVoice' => MidaAccess::voiceForUser($user, request()) && (bool) config('services.mida.speech.key'),
             'eventAvatar' => MidaAccess::avatarForUser($user, request()),
         ]);

@@ -104,6 +104,9 @@ return Application::configure(basePath: dirname(__DIR__))
             \App\Http\Middleware\EnsureUserIsActive::class,
             // LF-1437 — o «3D Designer» é negado por omissão (VisualDesignerAccess).
             \App\Http\Middleware\RestrictVisualDesigner::class,
+            // LF-1737 — a conta do jantar de Natal só chega à página do evento
+            // (e, com a flag desligada, só a sair).
+            \App\Http\Middleware\RestrictMidaEventAccount::class,
             \App\Http\Middleware\HandleInertiaRequests::class,
             \Illuminate\Http\Middleware\AddLinkHeadersForPreloadedAssets::class,
             // \App\Http\Middleware\EnsureProposalSessionExists::class,
@@ -135,6 +138,8 @@ return Application::configure(basePath: dirname(__DIR__))
             // LF-1437 — as rotas auth:web do grupo api (comissões, salários,
             // notícias) também ficam fora do alcance do «3D Designer».
             \App\Http\Middleware\RestrictVisualDesigner::class,
+            // LF-1737 — e da conta do jantar de Natal.
+            \App\Http\Middleware\RestrictMidaEventAccount::class,
             \Illuminate\Routing\Middleware\SubstituteBindings::class, // Model binding
         ]);
 
@@ -143,6 +148,11 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->prependToPriorityList(
             before: \Illuminate\Routing\Middleware\SubstituteBindings::class,
             prepend: \App\Http\Middleware\RestrictVisualDesigner::class,
+        );
+        // LF-1737 — idem para a conta do jantar de Natal.
+        $middleware->prependToPriorityList(
+            before: \Illuminate\Routing\Middleware\SubstituteBindings::class,
+            prepend: \App\Http\Middleware\RestrictMidaEventAccount::class,
         );
 
         // LF-100289 — o StartSessionIfCookie (fotografias de imóveis) corre onde

@@ -9,8 +9,11 @@ use App\Models\User;
  *
  * Quem o tem: as contas de MIDA_EVENT_ACCOUNTS (emails separados por vírgulas),
  * seja qual for o papel, e só com MIDA_EVENT_MODE_ENABLED ligada. Não há papel
- * novo nem permissão nova: a conta do evento é criada por uma pessoa e posta na
- * lista; a flag é desligada a 28/11.
+ * novo nem permissão nova: a conta do evento é criada por uma pessoa com o
+ * papel mais baixo que houver e posta na lista; a flag é desligada a 28/11.
+ * A conta vê a Mida, com voz e avatar, seja qual for o papel (MidaAccess), e
+ * fica confinada às rotas da página do evento (RestrictMidaEventAccount);
+ * com a flag desligada e o email ainda na lista, só pode sair.
  *
  * O que muda para essa conta (e só para ela):
  *  - a Mida não tem NENHUMA ferramenta da plataforma — processos, leads,
@@ -56,7 +59,18 @@ final class MidaEventMode
     /** Esta conta está em modo evento? (flag ligada E email na lista) */
     public static function forUser(?User $user): bool
     {
-        if ($user === null || ! self::enabled()) {
+        return self::enabled() && self::isListedAccount($user);
+    }
+
+    /**
+     * O email desta conta está em MIDA_EVENT_ACCOUNTS? Só a lista, SEM a flag:
+     * é o que o RestrictMidaEventAccount usa para confinar a conta — à página
+     * do evento enquanto a flag está ligada, e a nada (só sair) depois de ela
+     * ser desligada, mesmo que ninguém desative a conta a 28/11.
+     */
+    public static function isListedAccount(?User $user): bool
+    {
+        if ($user === null) {
             return false;
         }
         $email = mb_strtolower(trim((string) $user->email));

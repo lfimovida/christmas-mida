@@ -2,16 +2,22 @@
 
 namespace Tests\Feature\Mida;
 
+use App\Http\Middleware\RestrictMidaEventAccount;
+use App\Models\GeneralSetting;
+use App\Models\Lead;
 use App\Models\MidaConversation;
 use App\Models\User;
+use App\Services\MidaDigest\MidaDigestService;
 use App\Services\Mida\Contracts\MidaProvider;
 use App\Services\Mida\MidaChatService;
 use App\Services\Mida\MidaSystemPrompt;
 use App\Services\Mida\MidaToolRegistry;
 use App\Support\MidaEventMode;
+use App\Support\MidaHistory;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
 use Spatie\Permission\Models\Role;
 use Tests\Fixtures\MidaFakeProvider;
 use Tests\TestCase;
@@ -60,6 +66,12 @@ class MidaEventModeTest extends TestCase
         return $this->user('CEO', self::EVENT_EMAIL);
     }
 
+    /** A conta do evento como deve ser criada: o papel mais baixo (Consultant, sem estrutura). */
+    private function minimalEventAccount(): User
+    {
+        return $this->user('Consultant', self::EVENT_EMAIL);
+    }
+
     private function on(): void
     {
         config(['services.mida.event_mode_enabled' => true]);
@@ -78,12 +90,16 @@ class MidaEventModeTest extends TestCase
 
     // ------------------------------------------------------------ flag off --
 
-    public function test_with_the_flag_off_the_routes_404_and_nothing_changes(): void
+    public function test_with_the_flag_off_the_routes_are_gone_and_nothing_changes(): void
     {
         $event = $this->eventAccount();
+        $other = $this->user('CEO', 'nao-listado@synthetic.test');
 
-        $this->actingAs($event)->get('/mida/evento')->assertNotFound();
-        $this->actingAs($event)->getJson('/mida/evento/ligacao')->assertNotFound();
+        // Fora da lista: a página não existe.
+        $this->actingAs($other)->get('/mida/evento')->assertNotFound();
+        $this->actingAs($other)->getJson('/mida/evento/ligacao')->assertNotFound();
+        // Na lista: a conta só pode sair (RestrictMidaEventAccount).
+        $this->actingAs($event)->getJson('/mida/evento/ligacao')->assertForbidden();
 
         $this->assertFalse(MidaEventMode::forUser($event));
         $this->assertStringNotContainsString(MidaEventMode::PROMPT_MARKER, $this->prompt($event));
@@ -266,12 +282,47 @@ class MidaEventModeTest extends TestCase
         $this->app->instance(MidaProvider::class, $provider);
         $conversation = MidaConversation::create(['user_id' => $event->id, 'title' => 'Nova conversa']);
 
+        // Um registo que esta conta PODE ler (a lead é dela): sem a guarda do
+        // modo evento, MidaPageContext resolvia-o e a referência ia ao modelo.
+        $lead = Lead::create(['name' => 'Cliente Sintético', 'phone' => '910000000', 'source' => 'pessoal',
+            'interest' => 'seguro', 'status' => 'novo', 'owner_id' => $event->id, 'assigned_consultant_id' => $event->id]);
+        $this->assertNotNull(app(\App\Services\Mida\MidaPageContext::class)->resolve($event, ['path' => '/leads/'.$lead->id, 'record' => ['type' => 'lead', 'id' => $lead->id]])['record'] ?? null,
+            'premissa: fora do modo evento esta conta veria o registo da página');
+
         app(MidaChatService::class)->send($conversation, $event, 'Olá', ['shown_message_id' => null, 'voice' => true,
-            'page' => ['path' => '/leads', 'record' => null]]);
+            'page' => ['path' => '/leads/'.$lead->id, 'record' => ['type' => 'lead', 'id' => $lead->id]]]);
 
         $system = implode("\n", array_map(fn ($m) => (string) $m['content'], $provider->messagesWithRole('system')));
-        $this->assertStringNotContainsString('está a ver', $system);
+        $this->assertStringNotContainsString('CONTEXTO DA PÁGINA', $system);
+        $this->assertStringNotContainsString($lead->reference(), $system);
+        $this->assertStringNotContainsString('(id '.$lead->id.')', $system);
         $this->assertSame(1, $provider->turns());
+    }
+
+    public function test_a_tool_the_registry_lets_through_is_still_never_offered_in_event_mode(): void
+    {
+        $this->on();
+        $event = $this->eventAccount();
+        $this->actingAs($event);
+        // Um registo que deixa passar uma ferramenta da plataforma (um engano
+        // futuro em userMayUse): o filtro do MidaChatService tira-a na mesma.
+        $leaky = new class(app(\App\Services\Mida\MidaKnowledgeService::class), app(\App\Services\Mida\MidaDreSearchService::class), app(\App\Services\Mida\MidaExternalSearchService::class), app(\App\Services\Mida\MidaMemoryService::class), app(\App\Services\Mida\MidaErrorReporter::class)) extends MidaToolRegistry
+        {
+            public function definitionsForUser(User $user): array
+            {
+                return [...parent::definitionsForUser($user), ['type' => 'function', 'function' => [
+                    'name' => 'list_processes', 'description' => 'x', 'parameters' => ['type' => 'object', 'properties' => new \stdClass],
+                ]]];
+            }
+        };
+        $this->app->instance(MidaToolRegistry::class, $leaky);
+        $provider = (new MidaFakeProvider)->willAnswer('Olá!');
+        $this->app->instance(MidaProvider::class, $provider);
+        $conversation = MidaConversation::create(['user_id' => $event->id, 'title' => 'Nova conversa']);
+
+        app(MidaChatService::class)->send($conversation, $event, 'Olá', ['shown_message_id' => null, 'voice' => true]);
+
+        $this->assertSame(['greet_guest'], $provider->offeredTools(0));
     }
 
     public function test_the_stream_sends_a_guest_event(): void
@@ -294,7 +345,140 @@ class MidaEventModeTest extends TestCase
     public function test_the_daily_digest_is_empty_for_the_event_account(): void
     {
         $this->on();
+        $event = $this->eventAccount();
+        // Um resumo que NÃO está vazio para esta conta: só a guarda do
+        // MidaDigestController o pode esvaziar.
+        $this->app->instance(MidaDigestService::class, new class extends MidaDigestService
+        {
+            public function forUser(User $user): array
+            {
+                return [['key' => 'leads', 'text' => '3 leads sem contacto', 'url' => '/leads', 'severity' => 'warning']];
+            }
+        });
+        $this->assertNotSame([], app(MidaDigestService::class)->forUser($event), 'premissa');
 
-        $this->actingAs($this->eventAccount())->getJson('/web-api/mida/digest')->assertOk()->assertExactJson(['items' => []]);
+        // A rota está fora das rotas do evento (403); a guarda do controlador
+        // vê-se com o middleware de fora.
+        $this->actingAs($event)->getJson('/web-api/mida/digest')->assertForbidden();
+        $this->withoutMiddleware(RestrictMidaEventAccount::class)
+            ->actingAs($event)->getJson('/web-api/mida/digest')->assertOk()->assertExactJson(['items' => []]);
+    }
+
+    // --------------------------------------- the account itself (HIGH a/b/c) --
+
+    public function test_a_minimal_role_event_account_sees_mida_with_voice_and_avatar(): void
+    {
+        $this->on();
+        config(['services.mida.speech.key' => 'chave-de-teste', 'services.mida.voice_roles' => 'none', 'services.mida.avatar_roles' => 'none']);
+        $event = $this->minimalEventAccount();
+
+        $this->actingAs($event)->get('/mida/evento')->assertOk()
+            ->assertInertia(fn ($page) => $page->component('Mida/Evento')
+                ->where('eventVoice', true)
+                ->where('eventAvatar', true)
+                ->where('midaEnabled', true));
+        $this->assertSame(['greet_guest'], $this->toolNames($event));
+
+        // Fora da lista, o mesmo papel continua sem Mida (lista por omissão).
+        $consultant = $this->user('Consultant', 'consultor@synthetic.test');
+        $this->assertFalse(\App\Support\MidaAccess::forUser($consultant));
+        $this->assertFalse(\App\Support\MidaAccess::voiceForUser($consultant));
+    }
+
+    public function test_the_event_account_reaches_the_routes_the_event_page_needs(): void
+    {
+        $this->on();
+        $event = $this->minimalEventAccount();
+
+        $this->actingAs($event)->get('/mida/evento')->assertOk();
+        $this->actingAs($event)->getJson('/mida/evento/ligacao')->assertOk();
+        $this->actingAs($event)->getJson('/sessao/utilizador')->assertOk();
+        $this->actingAs($event)->postJson('/web-api/mida/conversations')->assertSuccessful();
+        $id = MidaConversation::where('user_id', $event->id)->value('id');
+        $this->assertNotNull($id);
+        $this->app->instance(MidaProvider::class, (new MidaFakeProvider)->willAnswer('Olá!'));
+        $this->actingAs($event)->postJson("/web-api/mida/conversations/{$id}/messages", ['message' => 'Olá'])->assertOk();
+    }
+
+    public function test_the_event_account_is_sent_back_from_any_other_page_and_refused_elsewhere(): void
+    {
+        $this->on();
+        $event = $this->minimalEventAccount();
+
+        $this->actingAs($event)->get(route('leads.index'))->assertRedirect(route('mida.event.show'));
+        $this->actingAs($event)->get('/')->assertRedirect(route('mida.event.show'));
+        $this->actingAs($event)->getJson(route('leads.index'))->assertForbidden();
+        $this->actingAs($event)->getJson('/web-api/mida/conversations')->assertForbidden();
+        $this->actingAs($event)->post('/admin/mida/historia', ['text' => 'intruso'])->assertForbidden();
+        $this->actingAs($event)->getJson('/api/news')->assertForbidden();
+        $this->assertAuthenticatedAs($event);
+    }
+
+    public function test_a_ceo_event_account_cannot_touch_the_mida_history(): void
+    {
+        $this->on();
+        Storage::fake('local');
+        // Com o papel CEO, o role:CEO|SuperAdmin deixaria passar: a recusa é do confinamento.
+        $event = $this->eventAccount();
+
+        $this->actingAs($event)->get(route('admin.mida.history.edit'))->assertRedirect(route('mida.event.show'));
+        $this->actingAs($event)->post(route('admin.mida.history.update'), ['text' => 'reescrito'])->assertForbidden();
+        $this->actingAs($event)->post(route('admin.mida.history.update'), ['text' => 'x', 'photo' => \Illuminate\Http\UploadedFile::fake()->image('a.jpg')])->assertForbidden();
+        $this->assertSame('', MidaHistory::text());
+        $this->assertFalse(MidaHistory::hasPhoto());
+    }
+
+    public function test_with_the_flag_off_a_listed_account_can_only_log_out(): void
+    {
+        $event = $this->minimalEventAccount();
+        $this->assertTrue(MidaEventMode::isListedAccount($event));
+        $this->assertFalse(MidaEventMode::forUser($event));
+
+        $this->actingAs($event)->get('/mida/evento')->assertRedirect(route('login'));
+        $this->assertGuest();
+        $this->actingAs($event)->get(route('leads.index'))->assertRedirect(route('login'));
+        $this->assertGuest();
+        $this->actingAs($event)->getJson('/web-api/mida/digest')->assertForbidden();
+        $this->actingAs($event)->post('/admin/mida/historia', ['text' => 'intruso'])->assertForbidden();
+        $this->actingAs($event)->postJson('/web-api/mida/conversations')->assertForbidden();
+        $this->assertSame(0, MidaConversation::where('user_id', $event->id)->count());
+
+        $this->actingAs($event)->post(route('logout'))->assertRedirect();
+        $this->assertGuest();
+    }
+
+    public function test_a_normal_ceo_is_never_touched_by_the_confinement(): void
+    {
+        foreach ([true, false] as $flag) {
+            config(['services.mida.event_mode_enabled' => $flag]);
+            $ceo = $this->user('CEO', "ceo-{$flag}@synthetic.test");
+
+            $this->assertFalse(MidaEventMode::isListedAccount($ceo));
+            $response = $this->actingAs($ceo)->get(route('leads.index'));
+            $this->assertNotSame(route('mida.event.show'), $response->headers->get('Location'));
+            $this->assertNotSame(route('login'), $response->headers->get('Location'));
+            $this->assertNotContains($response->status(), [403], "flag={$flag}");
+            $this->actingAs($ceo)->getJson('/web-api/mida/digest')->assertOk();
+            $this->assertAuthenticatedAs($ceo);
+        }
+    }
+
+    // ------------------------------------------------------------ LOW 5 --
+
+    public function test_the_mida_history_stays_out_of_meeting_turns(): void
+    {
+        GeneralSetting::updateOrCreate(['key' => MidaHistory::TEXT_KEY], ['value' => 'No jantar de Natal conheci a equipa no Pinhão.', 'type' => 'string']);
+        $ceo = $this->user('CEO', 'organizador@synthetic.test');
+        $this->actingAs($ceo);
+
+        foreach ([false => true, true => false] as $meeting => $expected) {
+            $provider = (new MidaFakeProvider)->willAnswer('OK');
+            $this->app->instance(MidaProvider::class, $provider);
+            $conversation = MidaConversation::create(['user_id' => $ceo->id, 'title' => 'Nova conversa']);
+
+            app(MidaChatService::class)->send($conversation, $ceo, 'Olá', ['shown_message_id' => null, 'voice' => true, 'meeting' => (bool) $meeting]);
+
+            $this->assertSame($expected, str_contains($provider->systemPrompt(0), MidaHistory::PROMPT_MARKER), 'meeting='.var_export((bool) $meeting, true));
+        }
     }
 }

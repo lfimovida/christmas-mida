@@ -992,6 +992,7 @@ class MidaChatService
             $this->tools->availableWriteTools($user),
             $memoryBlock,
             ! $this->meetingTurn && ! $this->eventTurn,
+            ! $this->meetingTurn,
         );
 
         $messages = [['role' => 'system', 'content' => $system]];

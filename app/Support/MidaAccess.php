@@ -148,7 +148,13 @@ class MidaAccess
 
     /**
      * The single answer both the shared `midaEnabled` prop and the web-api gate
-     * use: configured AND (the user's role is on the list OR god mode).
+     * use: configured AND (the user's role is on the list OR god mode OR the
+     * event account — LF-1737).
+     *
+     * LF-1737 — a conta do evento (MidaEventMode::forUser) vê a Mida seja qual
+     * for o papel, para poder ter o papel mais baixo: a Mida dela não tem
+     * ferramentas da plataforma (só greet_guest) e a conta só chega às rotas da
+     * página do evento (RestrictMidaEventAccount).
      */
     public static function forUser(?User $user, ?Request $request = null): bool
     {
@@ -156,7 +162,7 @@ class MidaAccess
             return false;
         }
 
-        return self::allowsUser($user) || self::godMode($request);
+        return self::allowsUser($user) || MidaEventMode::forUser($user) || self::godMode($request);
     }
 
     // ---------------------------------------------------------------- ACADEMY --
@@ -221,16 +227,18 @@ class MidaAccess
         return self::roleList(config('services.mida.voice_roles'));
     }
 
-    /** Sees her AND is on the avatar list. */
+    /** Sees her AND is on the avatar list (or is the event account, LF-1737). */
     public static function avatarForUser(?User $user, ?Request $request = null): bool
     {
-        return self::forUser($user, $request) && $user->hasAnyRole(self::avatarRoles());
+        return self::forUser($user, $request)
+            && (MidaEventMode::forUser($user) || $user->hasAnyRole(self::avatarRoles()));
     }
 
-    /** Sees her AND is on the voice list. */
+    /** Sees her AND is on the voice list (or is the event account, LF-1737). */
     public static function voiceForUser(?User $user, ?Request $request = null): bool
     {
-        return self::forUser($user, $request) && $user->hasAnyRole(self::voiceRoles());
+        return self::forUser($user, $request)
+            && (MidaEventMode::forUser($user) || $user->hasAnyRole(self::voiceRoles()));
     }
 
     /**

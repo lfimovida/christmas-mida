@@ -107,8 +107,11 @@ class MidaSystemPrompt
     /**
      * @param  string  $memoryBlock  Long-term memory recall (MidaMemoryService::promptBlock).
      *                               Empty when Mida knows nothing about this user yet.
+     * @param  bool  $withHistory  LF-1737 — false on a meeting turn: the «História da Mida»
+     *                             (names, the team photo) stays out of calls that can have
+     *                             people from outside the company.
      */
-    public static function build(User $user, array $availableWriteTools, string $memoryBlock = '', bool $withMemory = true): string
+    public static function build(User $user, array $availableWriteTools, string $memoryBlock = '', bool $withMemory = true, bool $withHistory = true): string
     {
         if ($user->getRoleNames()->contains('Inactive')) {
             return 'Responda em Português Europeu. A conta está inativa e a Mida não está disponível. NÃO tem ferramentas de escrita nem de consulta. '
@@ -119,7 +122,7 @@ class MidaSystemPrompt
         // ferramentas da plataforma, sem memória e sem o mapa da plataforma.
         if (\App\Support\MidaEventMode::forUser($user)) {
             return self::originBlock()
-                .\App\Support\MidaHistory::promptBlock()
+                .($withHistory ? \App\Support\MidaHistory::promptBlock() : '')
                 .'REGRA CRÍTICA — IDIOMA: Responda sempre em Português Europeu (PT-PT). Mude para outro idioma apenas se lhe falarem explicitamente nesse idioma. '
                 .'Chama-se Mida e é a assistente de IA da L&F. '
                 .\App\Support\MidaEventMode::promptBlock()
@@ -145,8 +148,9 @@ class MidaSystemPrompt
                 .self::ACTION_PROTOCOL;
 
         // LF-1737 item 3 — a «História da Mida» (Admin), ao lado da origem,
-        // contada só quando lhe perguntam; '' enquanto não houver texto.
-        $originBlock = self::originBlock().\App\Support\MidaHistory::promptBlock();
+        // contada só quando lhe perguntam; '' enquanto não houver texto. Fora
+        // das reuniões (Mida Meet), onde pode haver pessoas de fora da empresa.
+        $originBlock = self::originBlock().($withHistory ? \App\Support\MidaHistory::promptBlock() : '');
 
         return
             $originBlock
