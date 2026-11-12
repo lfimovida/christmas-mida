@@ -109,7 +109,10 @@ export default function ShellBand({
                             <Plus className="h-4 w-4" aria-hidden="true" />
                             <span className="hidden sm:inline">Novo</span>
                         </Dropdown.Trigger>
-                        <Dropdown.Content>
+                        {/* Ancorado à esquerda: o «+» está do lado esquerdo da banda e,
+                            ancorado à direita (o valor por omissão), o menu de 192 px
+                            abria para fora do ecrã a 360 px (Vitor, #992). */}
+                        <Dropdown.Content align="left">
                             <button
                                 type="button"
                                 onClick={onNewTicket}
