@@ -24,6 +24,7 @@ import { installFilterMemory } from '@/lib/filterMemory';
 import { recordVisit } from '@/lib/breadcrumbs';
 import { buildSentryOptions } from '@/lib/sentryOptions';
 import { scrubTokens } from '@/lib/sentryScrub';
+import { formatDocumentTitle } from '@/lib/pageTitle';
 
 // Only initialise Glitchtip outside of local — set VITE_SENTRY_ENVIRONMENT to
 // development|production on the dev/prod servers to opt in.
@@ -119,7 +120,8 @@ router.on('invalid', (event) => {
 });
 
 createInertiaApp({
-    title: (title) => title ? `${appName} - ${title}` : appName,
+    // LF-1728 — nome da página primeiro, marca no fim (como o <title> do servidor).
+    title: (title) => formatDocumentTitle(title, appName),
     resolve: guardPageResolve(
         (name) => resolvePageComponent(`./Pages/${name}.jsx`, import.meta.glob('./Pages/**/*.jsx')),
         chunkReload.run,
