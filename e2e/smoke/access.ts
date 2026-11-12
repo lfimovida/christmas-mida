@@ -91,6 +91,12 @@ export const IGNORED_HOME_LINKS: { pattern: RegExp; why: string }[] = [
     pattern: /^\/proposta\/financiamentos\/iniciar$/,
     why: 'acção (inicia o assistente e redirecciona), não uma página',
   },
+  {
+    // LF-100707 (#1040): o cartão «Emitir Propostas» limpa a proposta em
+    // sessão e redirecciona para /proposta/sector-de-negocio (já na matriz).
+    pattern: /^\/proposta\/resetar-e-redirecionar$/,
+    why: 'acção (limpa a proposta em sessão e redirecciona), não uma página',
+  },
   { pattern: /^\/consultor\//, why: 'microsite público do próprio consultor (regression/rede/microsite-lead)' },
 ];
 
