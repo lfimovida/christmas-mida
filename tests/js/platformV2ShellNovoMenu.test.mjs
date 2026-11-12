@@ -66,7 +66,10 @@ writeFileSync(
      function Page() {
          const [open, setOpen] = useState(false);
          return (<>
-             <ShellBand user={{ name: 'Teste' }} canRegisterStaff showProcessEmail emailUnread={3} unreadCount={5}
+             <ShellBand user={{ name: 'Teste' }} canRegisterStaff unreadCount={5}
+                 {...(new URLSearchParams(location.search).has('minimo')
+                     ? { showNotifications: false, showProcessEmail: false }
+                     : { showProcessEmail: true, emailUnread: 3 })}
                  accountEntries={<a href="/perfil">Perfil</a>} onNewTicket={() => setOpen(true)} />
              <main><a href="/atras">Link da página por trás</a></main>
              <NewTicketModal show={open} onClose={() => setOpen(false)} />
@@ -93,7 +96,7 @@ const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewp
 <style>${readFileSync(cssOut, 'utf8')}</style></head><body><div id="app"></div><script>${readFileSync(bundle, 'utf8')}</script></body></html>`;
 
 const servidor = createServer((req, res) => {
-    if (req.url === '/') {
+    if (req.url === '/' || req.url.startsWith('/?')) {
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
         res.end(html);
         return;
@@ -121,17 +124,21 @@ if (!browser) {
 
 const GATILHO = '[data-tour="header-ticket"] button';
 
-async function abrir(largura) {
+async function abrir(largura, { minimo = false } = {}) {
     const page = await browser.newPage({ viewport: { width: largura, height: 740 } });
     page.on('pageerror', (e) => console.error('     pageerror:', e.message));
-    await page.goto(url, { waitUntil: 'load' });
+    await page.goto(minimo ? `${url}?minimo` : url, { waitUntil: 'load' });
     await page.waitForSelector(GATILHO);
     return page;
 }
 
-for (const largura of [320, 360, 390, 768, 1440]) {
-    await test(`${largura} px: o menu «+ Novo» abre todo dentro do ecrã`, async () => {
-        const page = await abrir(largura);
+// Dois conjuntos de ícones: todos (email + sino + conta) e o mínimo (sem sino nem
+// email: o Designer 3D), onde o «+» fica muito mais à direita.
+const CASOS = [320, 360, 390, 414, 639, 768, 1440].flatMap((l) => [[l, false], [l, true]]);
+for (const [largura, minimo] of CASOS) {
+    await test(`${largura} px${minimo ? ' (sem sino nem email)' : ''}: o menu «+ Novo» abre todo dentro do ecrã`, async () => {
+        const page = await abrir(largura, { minimo });
+        const larguraFechado = await page.evaluate(() => document.documentElement.scrollWidth);
         await page.click(GATILHO);
         await page.waitForTimeout(400); // transição de entrada
         const caixas = await page.evaluate(() =>
@@ -146,6 +153,9 @@ for (const largura of [320, 360, 390, 768, 1440]) {
         for (const c of caixas) {
             assert.ok(c.left >= 0 && c.right <= largura, `«${c.t}» de ${Math.round(c.left)} a ${Math.round(c.right)} sai do ecrã de ${largura}`);
         }
+        // Abrir o menu não pode criar scroll horizontal que a página fechada não tinha.
+        const larguraAberto = await page.evaluate(() => document.documentElement.scrollWidth);
+        assert.ok(larguraAberto <= Math.max(largura, larguraFechado), `com o menu aberto a página tem ${larguraAberto} px de largura (fechado: ${larguraFechado})`);
         await page.close();
     });
 }

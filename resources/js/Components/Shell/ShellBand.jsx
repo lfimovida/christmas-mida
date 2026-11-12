@@ -1,4 +1,5 @@
 import { Link } from "@inertiajs/react";
+import { useState } from "react";
 import { BookOpen, LifeBuoy, Mail, Plus, UserPlus } from "lucide-react";
 import ApplicationLogo from "@/Components/ApplicationLogo";
 import Breadcrumbs from "@/Components/Breadcrumbs";
@@ -70,6 +71,21 @@ export function longDate(date = new Date()) {
     }
 }
 
+// O menu «+ Novo» tem 192 px (w-48). O «+» muda de sítio conforme os ícones
+// que cada cargo vê à direita dele, por isso o lado para onde o menu abre
+// decide-se ao abrir, pela posição real do botão: para a direita se couber,
+// senão para a esquerda, senão o lado com mais espaço (Vitor, #992: a 360 px
+// abria cortado à esquerda; com menos ícones, à esquerda passava a cortar
+// do lado direito).
+const MENU_PX = 192;
+const MARGEM_PX = 8;
+export function novoMenuAlign(rect, viewportWidth) {
+    if (!rect || !viewportWidth) return "right";
+    if (rect.left + MENU_PX <= viewportWidth - MARGEM_PX) return "left";
+    if (rect.right - MENU_PX >= MARGEM_PX) return "right";
+    return viewportWidth - rect.left >= rect.right ? "left" : "right";
+}
+
 export default function ShellBand({
     user,
     isHomepage = false,
@@ -87,6 +103,11 @@ export default function ShellBand({
     onNewTicket = () => {},
     now = new Date(),
 }) {
+    const [novoAlign, setNovoAlign] = useState("left");
+    const medirNovo = (e) => {
+        const r = e.currentTarget.querySelector("button")?.getBoundingClientRect();
+        if (r) setNovoAlign(novoMenuAlign(r, window.innerWidth));
+    };
     return (
         <header data-testid="shell-band" className="w-full bg-surface-band text-fg-on-band">
             <div className="px-4 pb-4 pt-3 sm:px-8 sm:pb-5 sm:pt-4 lg:px-10">
@@ -100,7 +121,7 @@ export default function ShellBand({
                     {/* `header-ticket`: o passo «Pedir ajuda» da visita guiada aponta
                         para aqui (o «Novo ticket» vive neste menu). No telemóvel só
                         o «+», para a linha caber em 360 px. */}
-                    <div data-tour="header-ticket" className="inline-flex">
+                    <div data-tour="header-ticket" className="inline-flex" onPointerDownCapture={medirNovo} onKeyDownCapture={medirNovo}>
                     <Dropdown>
                         <Dropdown.Trigger
                             label="Novo"
@@ -109,10 +130,7 @@ export default function ShellBand({
                             <Plus className="h-4 w-4" aria-hidden="true" />
                             <span className="hidden sm:inline">Novo</span>
                         </Dropdown.Trigger>
-                        {/* Ancorado à esquerda: o «+» está do lado esquerdo da banda e,
-                            ancorado à direita (o valor por omissão), o menu de 192 px
-                            abria para fora do ecrã a 360 px (Vitor, #992). */}
-                        <Dropdown.Content align="left">
+                        <Dropdown.Content align={novoAlign}>
                             <button
                                 type="button"
                                 onClick={onNewTicket}
