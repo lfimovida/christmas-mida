@@ -16,7 +16,8 @@ export function firstErrorTarget(root) {
     if (hit.matches?.(FOCUSABLE)) return { show: hit, focus: hit };
     // A message: the control that cites it (TextInput puts the message in the
     // label row, before the input and outside its block)…
-    const described = hit.id ? root.querySelector(`[aria-describedby~="${hit.id}"]`) : null;
+    const id = hit.id ? (globalThis.CSS?.escape ? CSS.escape(hit.id) : hit.id.replace(/["\\]/g, "\\$&")) : "";
+    const described = id ? root.querySelector(`[aria-describedby~="${id}"]`) : null;
     if (described?.matches?.(FOCUSABLE)) return { show: hit, focus: described };
     // …else the first control of the nearest enclosing block that has one
     // (role pickers: the message sits above the options), never past `root`.
