@@ -6609,7 +6609,7 @@ class ProcessManagementController extends Controller
             return redirect()->back()->with('warning', $clientEmailWarning);
         }
 
-        return redirect()->back()->with('success', 'Stage updated successfully');
+        return redirect()->back()->with('success', 'Processo guardado com sucesso.');
     }
 
     /**
@@ -6967,7 +6967,7 @@ class ProcessManagementController extends Controller
                 $mockProcess['proposal_details']['account_holders'] = $accountHolders;
                 MockModeService::updateMockProcess($proposalId, $mockProcess);
 
-                return redirect()->back()->with('success', 'Account holder updated successfully');
+                return redirect()->back()->with('success', 'Titular guardado.');
             }
 
             abort(404, 'Account holder not found');
@@ -7073,7 +7073,7 @@ class ProcessManagementController extends Controller
                 ->update(['superseded_at' => now()]);
         }
 
-        return redirect()->back()->with('success', 'Account holder updated successfully');
+        return redirect()->back()->with('success', 'Titular guardado.');
     }
 
     /**

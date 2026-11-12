@@ -71,7 +71,12 @@ test('D1: o id é o mesmo que um handleToast da página com o mesmo texto (não 
 
 test('D1/D5: app.jsx liga as regras aos eventos do router', () => {
     const src = readFileSync(join(root, 'resources/js/app.jsx'), 'utf8');
-    assert.match(src, /router\.on\('navigate',[\s\S]*?globalFlashToasts\(event\.detail\.page\)\.forEach\(\(t\) => handleToast\(t\)\)/);
+    // LF-1622 — the flash owner (lib/serverFlash) is fed by the three events:
+    // navigate (first page only), success (every visit, same URL included)
+    // and finish (closes the response window).
+    assert.match(src, /router\.on\('navigate',[\s\S]*?serverFlash\.navigate\(event\.detail\.page\)/);
+    assert.match(src, /router\.on\('success', \(event\) => serverFlash\.success\(event\.detail\.page\)\)/);
+    assert.match(src, /router\.on\('finish', \(\) => serverFlash\.finish\(\)\)/);
     // O «sem rede» é do LF-100070 (makeInertiaExceptionHandler); um segundo
     // tratador de `exception` daria dois toasts para a mesma falha.
     assert.equal((src.match(/router\.on\('exception'/g) || []).length, 1, 'um só tratador de exception');
