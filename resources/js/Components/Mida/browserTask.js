@@ -64,7 +64,7 @@ export async function runBrowserTask(action, { post, send = sendToExtension, onS
     if (!hello.ok) {
         return { type: "stop", message: "A extensão da Mida para o Chrome não está instalada ou ativa neste browser. Instale-a (Carregar expandida) e tente outra vez." };
     }
-    onStatus("A abrir o portal da Real Vida…");
+    onStatus(action.label ? `A abrir ${action.label}…` : "A abrir o portal da Real Vida…");
     let response = await send("start", { url: action.start_url, hosts: action.hosts, allowPostback: action.allow_postback === true });
     for (let i = 0; i < maxSteps; i++) {
         if (stopped()) return stopTask();
@@ -90,12 +90,22 @@ export async function runBrowserTask(action, { post, send = sendToExtension, onS
 }
 
 /** O texto da resposta final da Mida no chat. */
+/**
+ * #1034 review: texto vindo de uma página (nome do ficheiro, texto da ligação)
+ * não pode virar markdown ou HTML no chat. O servidor já o limpa; aqui é a
+ * segunda barreira: fora os caracteres que fazem ligações, imagens ou HTML.
+ */
+export function plainPageText(text) {
+    return String(text ?? "").replace(/[\[\]<>`\\]/g, " ").replace(/\s{2,}/g, " ").trim();
+}
+
 export function browserTaskSummary(final) {
     const lines = [String(final?.message || "Terminei.")];
     const docs = Array.isArray(final?.documents) ? final.documents : [];
     if (docs.length) {
         lines.push("", `Descarregado para o seu computador (pasta de transferências do Chrome)${final.policy_number ? `, apólice ${final.policy_number}` : ""}:`);
-        for (const d of docs) lines.push(`- ${d.name}`);
+        // Sites públicos (LF-1676): o texto da ligação e o URL de origem de cada ficheiro.
+        for (const d of docs) lines.push(`- ${d.label ? `${plainPageText(d.label)}: ` : ""}${plainPageText(d.name)}${d.source ? ` (origem: ${plainPageText(d.source)})` : ""}`);
     }
     return lines.join("\n");
 }

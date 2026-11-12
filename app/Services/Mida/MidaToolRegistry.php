@@ -154,6 +154,7 @@ class MidaToolRegistry
         'navigate_platform' => 'A preparar a navegação…',
         'open_page' => 'A preparar a página…',
         'browser_fetch_policy_documents' => 'A preparar o portal da Real Vida…',
+        'browser_fetch_site_documents' => 'A preparar o site da seguradora…',
         'get_house' => 'A consultar a casa…',
         'get_current_user' => 'A confirmar quem és…',
         'list_processes' => 'A consultar os processos de crédito…',
@@ -516,6 +517,9 @@ class MidaToolRegistry
             $name === 'open_page' => MidaPageContext::enabled(),
             // LF-1676 fase 1 — flag + papel da lista + seguros; a apólice é verificada na execução.
             $name === \App\Services\Mida\Browser\MidaBrowser::TOOL => \App\Services\Mida\Browser\MidaBrowser::allows($user) && \App\Support\ReviewProposalsAccess::allows($user),
+            // LF-1676 — documentos PÚBLICOS de um produto: a mesma flag e papéis, sem
+            // ReviewProposalsAccess (não há cliente nem apólice); precisa de um site aprovado.
+            $name === \App\Services\Mida\Browser\MidaBrowser::SITE_TOOL => \App\Services\Mida\Browser\MidaBrowser::allows($user) && \App\Services\Mida\Browser\MidaBrowser::siteHosts() !== [],
             $name === 'get_house' => MidaPageContext::enabled() && \App\Support\HousingManagementAccess::allows($user),
             in_array($name, ['navigate_platform', 'get_current_user', 'remember', 'forget', 'search_user_manual',
                 'search_product_docs', 'search_internal_docs', 'search_dre', 'search_asf', 'search_bdp', 'search_impic'], true) => true,
@@ -1006,6 +1010,7 @@ class MidaToolRegistry
                 'navigate_platform' => app(MidaNavigation::class)->resolve($args, $user),
                 'open_page' => app(MidaNavigation::class)->openPage($args, $user, $this),
                 \App\Services\Mida\Browser\MidaBrowser::TOOL => $this->browserFetchPolicyDocuments($args, $user),
+                \App\Services\Mida\Browser\MidaBrowser::SITE_TOOL => $this->browserFetchSiteDocuments($args, $user),
                 'get_house' => $this->getHouse($args, $user),
                 'get_current_user' => $this->getCurrentUser($user),
                 'list_processes' => $this->listProcesses($args, $user),
@@ -1342,6 +1347,29 @@ class MidaToolRegistry
         return ['ok' => true, 'navigation' => $action, 'content' => json_encode([
             'started' => true, 'policy_number' => (string) $policy->number,
             'note' => 'O widget abre a Real Vida no Chrome do utilizador com a extensão da Mida.',
+        ], JSON_UNESCAPED_UNICODE)];
+    }
+
+    /** LF-1676 — os documentos públicos de um produto num site de seguradora aprovado. */
+    private function browserFetchSiteDocuments(array $args, User $user): array
+    {
+        $browser = \App\Services\Mida\Browser\MidaBrowser::class;
+        if (! $browser::allows($user) || $this->conversationId === null || $browser::siteHosts() === []) {
+            return $this->fail('Esta função não está disponível.');
+        }
+        $request = trim((string) ($args['request'] ?? ''));
+        if ($request === '') {
+            return $this->fail('Diga que documentos procura (ex.: «documentos do Real Habitação»).');
+        }
+        $startUrl = $browser::siteStartUrl(is_string($args['start_url'] ?? null) ? $args['start_url'] : null);
+        if ($startUrl === null) {
+            return $this->fail('Esse endereço não está na lista de sites aprovados. Sites aprovados: '.implode(', ', $browser::siteHosts()).'.');
+        }
+        $action = app($browser)->startSite($user, $this->conversationId, $request, $startUrl);
+
+        return ['ok' => true, 'navigation' => $action, 'content' => json_encode([
+            'started' => true, 'site' => parse_url($startUrl, PHP_URL_HOST),
+            'note' => 'O widget abre o site no Chrome do utilizador com a extensão da Mida.',
         ], JSON_UNESCAPED_UNICODE)];
     }
 
@@ -4335,6 +4363,21 @@ class MidaToolRegistry
                     'parameters' => [
                         'type' => 'object', 'required' => ['policy_id'],
                         'properties' => ['policy_id' => ['type' => 'integer', 'minimum' => 1]],
+                        'additionalProperties' => false,
+                    ],
+                ],
+            ],
+            \App\Services\Mida\Browser\MidaBrowser::SITE_TOOL => [
+                'roles' => '*',
+                'def' => [
+                    'name' => \App\Services\Mida\Browser\MidaBrowser::SITE_TOOL,
+                    'description' => 'Abre no Chrome do utilizador (extensão da Mida) o site PÚBLICO de uma seguradora da lista aprovada pela L&F e descarrega para o computador dele os documentos públicos de um PRODUTO (Condições Gerais, Informações Pré-contratuais/IPID, Brochura, Ficha de produto). Use quando o utilizador pedir para ir buscar/descarregar os documentos de um produto a um site de seguradora (ex.: «Descarrega os documentos do Real Habitação da Real Vida»). Para os documentos da apólice de um cliente, use browser_fetch_policy_documents. Não precisa de apólice nem de sessão iniciada.',
+                    'parameters' => [
+                        'type' => 'object', 'required' => ['request'],
+                        'properties' => [
+                            'request' => ['type' => 'string', 'maxLength' => 300, 'description' => 'O que a pessoa quer, nas palavras dela (ex.: «documentos do Real Habitação»).'],
+                            'start_url' => ['type' => 'string', 'maxLength' => 2048, 'description' => 'Opcional: URL https num site aprovado por onde começar. Sem ele, começa na página inicial do primeiro site aprovado.'],
+                        ],
                         'additionalProperties' => false,
                     ],
                 ],
