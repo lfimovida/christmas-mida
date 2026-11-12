@@ -1,6 +1,6 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo } from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Head, Link, router, usePage } from '@inertiajs/react';
+import { Head, Link, router } from '@inertiajs/react';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 import { handleToast } from '@/Components/toast';
@@ -8,7 +8,6 @@ import { fieldClass } from "@/lib/fieldStyles";
 import { cn } from "@/lib/utils";
 
 export default function Index({ auth, questionSet, submissions, users, allQuestionSets, selectedQuestionSetId, activeSetUserStatuses, initialTab, isViewer }) {
-    const { flash } = usePage().props;
     const [activeTab, setActiveTab] = useState(isViewer ? 'submissions' : (initialTab || 'users'));
     const [selectedUsers, setSelectedUsers] = useState([]);
     const [userFilterType, setUserFilterType] = useState('all'); // 'all', 'Consultant', 'TeamDirector', 'JuniorDistrictDirector'
@@ -79,22 +78,6 @@ export default function Index({ auth, questionSet, submissions, users, allQuesti
             setSelectedUsers(newSelections);
         }
     };
-
-    // Handle flash messages
-    useEffect(() => {
-        if (flash?.success) {
-            handleToast({
-                type: 'success',
-                message: flash.success,
-            });
-        }
-        if (flash?.error) {
-            handleToast({
-                type: 'error',
-                message: flash.error,
-            });
-        }
-    }, [flash]);
 
     const handleCloseQuestionSet = () => {
         if (!window.confirm('Tem a certeza que quer fechar este conjunto de perguntas? Não poderá enviar mais formulários com ele, mas as submissões existentes serão mantidas.')) return;

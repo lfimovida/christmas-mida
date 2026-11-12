@@ -63,6 +63,35 @@ class Document extends Model
     }
 
     /**
+     * LF-100657 (auditoria #66) — todos os documentos de um processo, para o
+     * apagar ou expurgar: os do proposal_id e os ligados SÓ a um titular dele
+     * (proposal_id nulo, account_holder_id de um titular deste processo —
+     * linhas de código antigo; a leitura em Proposal já as trata como do
+     * titular). Selecionar só pelo proposal_id deixava esses ficheiros no
+     * disco depois de uma retirada do RGPD ou de «Eliminar Processo».
+     *
+     * Um documento com o proposal_id de OUTRO processo nunca entra, mesmo que
+     * aponte para um titular deste.
+     */
+    public function scopeOfProcess($query, Proposal $proposal)
+    {
+        $proposalId = (int) $proposal->id;
+        $holderIds = (int) $proposal->business_sector_id === 2
+            ? AccountHolder::whereIn(
+                'funding_proposal_id',
+                FundingProposal::where('proposal_id', $proposalId)->select('id')
+            )->pluck('id')->all()
+            : [];
+
+        return $query->where(function ($q) use ($proposalId, $holderIds) {
+            $q->where('proposal_id', $proposalId);
+            if ($holderIds !== []) {
+                $q->orWhere(fn ($h) => $h->whereNull('proposal_id')->whereIn('account_holder_id', $holderIds));
+            }
+        });
+    }
+
+    /**
      * The funding required-document slot this file fills (for client uploads).
      */
     /**

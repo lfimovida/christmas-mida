@@ -262,8 +262,8 @@ class EmailNotificationTypesSeeder extends Seeder
             ],
             [
                 'key' => 'rgpd_consent_rejected',
-                'name' => 'Proposta Recusada (RGPD não aceite)',
-                'description' => 'Email enviado ao cliente quando 7 dias passam sem aceitação do RGPD.',
+                'name' => 'Consentimento RGPD Recusado ou Retirado (cliente)',
+                'description' => 'Email enviado ao cliente quando o consentimento RGPD é recusado, não é aceite em 7 dias ou é retirado depois de assinado.',
                 'category' => 'financing',
                 'is_active' => true,
                 'default_setting' => [
@@ -276,8 +276,8 @@ class EmailNotificationTypesSeeder extends Seeder
             ],
             [
                 'key' => 'rgpd_consent_expired',
-                'name' => 'Consentimento RGPD Expirado',
-                'description' => 'Dispara quando o consentimento RGPD expira sem aceitação (após 7 dias sem resposta do cliente).',
+                'name' => 'Consentimento RGPD Recusado, Expirado ou Retirado (equipa)',
+                'description' => 'Dispara quando o consentimento RGPD é recusado, expira sem aceitação (após 7 dias sem resposta do cliente) ou é retirado pelo cliente.',
                 'category' => 'financing',
                 'is_active' => true,
                 'default_setting' => [
@@ -500,15 +500,16 @@ class EmailNotificationTypesSeeder extends Seeder
                 // este tipo estiver desligado.
                 'key' => 'client_report_sent',
                 'name' => 'Relatório enviado ao cliente',
-                'description' => 'Relatório do processo de crédito enviado ao cliente (com o mapa de simulações e as FINEs em anexo). Esta configuração define quem recebe CÓPIA além do cliente (ex.: CEO e responsável hierárquico) e desligá-la impede o envio ao cliente.',
+                'description' => 'Relatório do processo de crédito enviado ao cliente (com o mapa de simulações e as FINEs em anexo). Esta configuração define quem recebe CÓPIA além do cliente (ex.: CEO e responsável hierárquico; o consultor responsável só com a opção própria, desligada por omissão) e desligá-la impede o envio ao cliente.',
                 'category' => 'financing',
                 'is_active' => true,
+                // LF-1526: sem consultor por omissão (a opção é include_assigned).
                 'default_setting' => [
                     'is_enabled' => true,
                     'recipient_type' => 'mixed',
                     'recipient_roles' => ['CEO'],
                     'recipient_emails' => [],
-                    'user_related_field' => 'creator_id',
+                    'user_related_field' => null,
                 ],
             ],
             [

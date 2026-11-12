@@ -1,7 +1,7 @@
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { router } from "@inertiajs/react";
-import { opensInNewTab } from "@/lib/midaLinks";
+import { midaImageSrc, opensInNewTab } from "@/lib/midaLinks";
 import { tourLink } from "@/lib/guidedTour";
 import { getLivePageProps } from "@/lib/livePageProps";
 
@@ -14,6 +14,20 @@ export const MIDA_CLOSE_EVENT = "mida:close";
  * answer in markdown.
  */
 const markdownComponents = {
+    // LF-100651 — a resposta leva texto de terceiros (um nome de lead do
+    // formulário público, notas de processos) e do modelo: um
+    // `![x](https://fora/…?dados)` fazia o browser de quem lê pedir esse URL
+    // sem clique nenhum (IP, user agent, e o que o URL levasse). Só passam as
+    // capturas do Manual (midaImageSrc, lista fechada); o resto fica o texto
+    // alternativo. O avatar não passa por aqui.
+    img: ({ src, alt }) => {
+        const safe = midaImageSrc(src, typeof window !== "undefined" ? window.location.origin : null);
+        if (safe) {
+            return <img src={safe} alt={alt ?? ""} loading="lazy" className="max-w-full rounded-lg my-1" />;
+        }
+
+        return alt ? <span>{alt}</span> : null;
+    },
     a: ({ node, ...props }) => {
         // Only links that leave the app open isolated. Mida also emits internal links
         // (e.g. /processos/detalhe/123); sending those to a new tab would drop the user

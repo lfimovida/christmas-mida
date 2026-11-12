@@ -141,13 +141,11 @@ class AcademyContractIdRetentionReviewTest extends TestCase
     }
 
     /**
-     * "Concluir Formação" é a via manual de conversão (o botão desaparece
-     * quando já existe contrato, mas o endpoint continua a existir e uma página
-     * aberta antes de o contrato ser gerado ainda o mostra). Converter por aí
-     * também é uma decisão: a cópia do BI/CC perdeu a finalidade e não pode
-     * ficar legível para a Academia até a janela de retenção fechar.
+     * LF-100652 — "Concluir Formação" é a via manual, só para quem não tem
+     * contrato. Com uma entrega a aguardar decisão, converter por aí saltava a
+     * conferência dos ficheiros: recusa-se e a cópia do BI/CC fica como está.
      */
-    public function test_the_manual_completion_path_also_deletes_the_id_document(): void
+    public function test_the_manual_completion_path_is_refused_while_a_contract_awaits_decision(): void
     {
         $trainee = $this->makeTrainee();
         $contract = $this->makeSubmittedContract($trainee);
@@ -158,25 +156,11 @@ class AcademyContractIdRetentionReviewTest extends TestCase
                 'target_role' => 'Consultant',
                 'agent_code' => '5200',
             ])
-            ->assertSessionDoesntHaveErrors();
+            ->assertSessionHasErrors('error');
 
-        $contract->refresh();
-
-        Storage::disk('private')->assertMissing($idPath);
-        $this->assertNull($contract->id_document_path);
-        $this->assertSame(AcademyConsultantContract::PURGE_CONVERTED, $contract->id_document_purge_reason);
-        $this->assertNotNull($contract->id_document_purged_at);
-
-        // O contrato assinado fica (finalidade contratual) e o BI já não abre.
-        Storage::disk('private')->assertExists($contract->signed_contract_path);
-        $this->actingAs($this->director)
-            ->get(route('academy.trainees.contract.file', [$trainee->id, 'identificacao']))
-            ->assertStatus(410);
-        $this->actingAs($this->director)
-            ->get(route('academy.trainees.contract.file', [$trainee->id, 'assinado']))
-            ->assertOk();
-
-        $this->assertTrue($trainee->user->fresh()->hasRole('Consultant'));
+        $this->assertSame('submitted', $contract->fresh()->status);
+        Storage::disk('private')->assertExists($idPath);
+        $this->assertFalse($trainee->user->fresh()->hasRole('Consultant'));
     }
 
     /**
@@ -228,7 +212,7 @@ class AcademyContractIdRetentionReviewTest extends TestCase
 
         // A Academia já não consegue validar nem rejeitar esta entrega.
         $this->actingAs($this->director)
-            ->post(route('academy.trainees.contract.validate', $trainee->id), [
+            ->post(route('academy.trainees.contract.validate', $trainee->id), ['review_token' => \App\Models\AcademyConsultantContract::where('trainee_id', $trainee->id)->first()->reviewToken(), 
                 'target_role' => 'Consultant',
                 'agent_code' => '5201',
             ])
@@ -251,12 +235,11 @@ class AcademyContractIdRetentionReviewTest extends TestCase
     }
 
     /**
-     * Validation of PR #289 (F1) — promoting a trainee from /equipa converts them
-     * without going through the contract. The ID copy must leave the disk right
-     * there, not linger readable until the window closes and then be stamped
-     * "expired" about someone who is already a consultant.
+     * LF-100652 (antes, PR #289 F1) — promover um formando em /equipa convertia-o
+     * sem passar pelo contrato e apagava o BI/CC. Com uma entrega a aguardar
+     * decisão a troca de cargo é recusada e os ficheiros ficam.
      */
-    public function test_a_role_change_in_the_team_page_also_deletes_the_id_document(): void
+    public function test_a_role_change_in_the_team_page_is_refused_while_a_contract_awaits_decision(): void
     {
         $ceo = User::factory()->create();
         $ceo->assignRole('CEO');
@@ -271,20 +254,12 @@ class AcademyContractIdRetentionReviewTest extends TestCase
                 'role' => (string) Role::findByName('Consultant', 'web')->id,
                 'supervisor' => '',
             ])
-            ->assertSessionDoesntHaveErrors();
+            ->assertSessionHasErrors();
 
-        $this->assertTrue($trainee->user->fresh()->hasRole('Consultant'));
-        $this->assertSame('completed', $trainee->fresh()->status);
-
-        $contract->refresh();
-        Storage::disk('private')->assertMissing($idPath);
-        $this->assertNull($contract->id_document_path);
-        $this->assertSame(AcademyConsultantContract::PURGE_CONVERTED, $contract->id_document_purge_reason);
-        Storage::disk('private')->assertExists($contract->signed_contract_path);
-
-        $this->actingAs($ceo)
-            ->get(route('academy.trainees.contract.file', [$trainee->id, 'identificacao']))
-            ->assertStatus(410);
+        $this->assertFalse($trainee->user->fresh()->hasRole('Consultant'));
+        $this->assertNotSame('completed', $trainee->fresh()->status);
+        Storage::disk('private')->assertExists($idPath);
+        $this->assertSame($idPath, $contract->fresh()->id_document_path);
     }
 
     /**

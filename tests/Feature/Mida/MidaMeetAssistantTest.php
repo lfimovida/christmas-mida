@@ -227,6 +227,38 @@ final class MidaMeetAssistantTest extends TestCase
         $this->assertSame(1, $this->notes($proposal->id));
     }
 
+    // LF-100651 — o limite diário de mensagens da Mida vale para o organizador também aqui.
+    public function test_an_organizer_over_the_daily_limit_gets_the_limit_message_and_no_provider_call(): void
+    {
+        $provider = (new MidaFakeProvider)->alwaysAnswers('NUNCA');
+        $this->app->instance(MidaProvider::class, $provider);
+        \App\Models\GeneralSetting::updateOrCreate(['key' => \App\Support\MidaDailyLimit::SETTING_KEY], ['value' => '1', 'type' => 'integer']);
+        $this->assertTrue(\App\Support\MidaDailyLimit::consume($this->ceo), 'a mensagem do dia gasta no chat');
+        $meeting = $this->meeting();
+
+        [$response] = $this->say($meeting, 'como estás?');
+        $response->assertOk()->assertJson(['handled' => true, 'reply' => \App\Support\MidaDailyLimit::MESSAGE]);
+        $this->assertSame(0, $provider->turns(), 'nothing reached the model');
+    }
+
+    public function test_a_spoken_yes_over_the_daily_limit_executes_nothing(): void
+    {
+        [$proposal] = $this->creditProcess($this->ceo, 'LF-MEET-LIMIT', 'Synthetic Meeting Holder');
+        $provider = $this->noteProvider($proposal->id);
+        $meeting = $this->meeting();
+        [$asked] = $this->say($meeting, 'adiciona uma nota ao processo.');
+        $asked->assertOk()->assertJson(['awaiting_confirmation' => true]);
+        $turns = $provider->turns();
+
+        \App\Models\GeneralSetting::updateOrCreate(['key' => \App\Support\MidaDailyLimit::SETTING_KEY], ['value' => '1', 'type' => 'integer']);
+        [$done] = $this->say($meeting, 'Sim.', ['follow_up' => true]);
+        $done->assertOk()->assertJson(['handled' => true, 'executed' => []]);
+        $this->assertStringStartsWith(\App\Support\MidaDailyLimit::MESSAGE, $done->json('reply'));
+        $this->assertSame($turns, $provider->turns(), 'the yes never reached the model');
+        $this->assertSame(0, $this->notes($proposal->id));
+        $this->assertNotNull(DB::table('mida_write_actions')->value('superseded_at'), 'the action is cancelled, not left open');
+    }
+
     public function test_a_no_or_another_request_cancels_and_nothing_is_written(): void
     {
         [$proposal] = $this->creditProcess($this->ceo, 'LF-MEET-NO', 'Synthetic Meeting Holder');

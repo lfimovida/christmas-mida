@@ -829,6 +829,85 @@ class PortalRobotSessionTest extends TestCase
         $this->assertSame([], $this->robotHistory($third));
     }
 
+    public function test_lf1629_the_page_re_reads_its_sessions_without_the_uuid(): void
+    {
+        $proposal = $this->process();
+        $session = $this->openSession($proposal);
+        $this->serviceCallback($session->uuid, 'authenticated', [])->assertOk();
+        $other = $this->process();
+
+        $r = $this->getJson(route('public.docs.portal.index', ['token' => $proposal->docs_request_token]))->assertOk();
+        $this->assertSame('collecting', $r->json('sessions.0.status'));
+        $this->assertTrue($r->json('sessions.0.active'));
+        $this->assertSame($this->holder($proposal)->id, $r->json('sessions.0.holder_id'));
+        $this->assertStringNotContainsString($session->uuid, $r->getContent(), 'never the uuid (MED-1)');
+        // the same list the page gets on load
+        $this->get(route('public.docs.show', ['token' => $proposal->docs_request_token]))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('portalRobot.sessions', $r->json('sessions')));
+        // another process's link sees only its own
+        $this->getJson(route('public.docs.portal.index', ['token' => $other->docs_request_token]))->assertOk()->assertJsonPath('sessions', []);
+        // flag off: as if it did not exist
+        config(['portal_robot.enabled' => false]);
+        $this->getJson(route('public.docs.portal.index', ['token' => $proposal->docs_request_token]))->assertNotFound();
+    }
+
+    /**
+     * LF-100687 (DEV, process 5097, 09/11/2026): the client removed the
+     * certificate the robot had filed, and the result card still read
+     * «obtido e enviado à nossa equipa» while the same certificate was
+     * offered again just below it.
+     */
+    public function test_lf100687_a_filed_document_the_client_removed_reads_as_removed_and_is_offered_again(): void
+    {
+        $proposal = $this->process();
+        $token = $proposal->docs_request_token;
+        $session = $this->openSession($proposal);
+        $this->serviceCallback($session->uuid, 'authenticated', ['how' => 'detected'])->assertOk();
+        $this->serviceCallback($session->uuid, 'result', self::resultPayload(['at_irs' => 'ok', 'at_domicilio' => 'ok']))->assertOk();
+        $docs = Document::where('proposal_id', $proposal->id)->where('origin', 'portal')->get();
+        $this->assertCount(2, $docs);
+        $row = collect(PortalRobotRun::findOrFail($session->fresh()->portal_robot_run_id)->documents)->firstWhere('doc', 'at_domicilio');
+        $this->assertSame('filed', $row['outcome']);
+        $domicilio = Document::findOrFail($row['document_id']);
+
+        $this->delete(route('public.docs.delete', $token), ['document_id' => $domicilio->id])->assertSessionHasNoErrors();
+        $this->assertNull(Document::find($domicilio->id), 'the client removed it');
+
+        $states = fn (array $s) => array_column($s['documents'], 'state', 'doc');
+        $index = $this->getJson(route('public.docs.portal.index', ['token' => $token]))->assertOk();
+        $this->assertSame(['at_irs' => 'filed', 'at_domicilio' => 'removed'], $states($index->json('sessions.0')));
+        $show = $this->getJson(route('public.docs.portal.show', ['token' => $token, 'uuid' => $session->uuid]), $this->tab())->assertOk();
+        $this->assertSame(['at_irs' => 'filed', 'at_domicilio' => 'removed'], $states($show->json('session')));
+        // the same certificate is on offer again, the IRS proof (still there) is not
+        $offered = [];
+        $this->get(route('public.docs.show', ['token' => $token]))
+            ->assertInertia(function (AssertableInertia $page) use (&$offered) {
+                $offered = collect($page->toArray()['props']['portalRobot']['offers'])->where('portal', 'at')->flatMap(fn ($o) => array_column($o['docs'], 'doc'))->all();
+            });
+        $this->assertContains('at_domicilio', $offered);
+        $this->assertNotContains('at_irs', $offered);
+
+        // the client uploads his own copy by hand: the robot's line stays «removed», the certificate is no longer offered
+        $this->post(route('public.docs.upload', $token), [
+            'required_document_id' => $domicilio->funding_required_document_id,
+            'account_holder_id'    => $this->holder($proposal)->id,
+            'file'                 => \Illuminate\Http\UploadedFile::fake()->create('domicilio.pdf', 40, 'application/pdf'),
+        ])->assertSessionHasNoErrors();
+        $index = $this->getJson(route('public.docs.portal.index', ['token' => $token]))->assertOk();
+        $this->assertSame('removed', $states($index->json('sessions.0'))['at_domicilio']);
+        $this->get(route('public.docs.show', ['token' => $token]))
+            ->assertInertia(function (AssertableInertia $page) use (&$offered) {
+                $offered = collect($page->toArray()['props']['portalRobot']['offers'] ?? [])->where('portal', 'at')->flatMap(fn ($o) => array_column($o['docs'], 'doc'))->all();
+            });
+        $this->assertNotContains('at_domicilio', $offered);
+
+        // a document taken away by the platform (purged), not by the client, reads the same: no longer «obtido e enviado»
+        $irs = collect(PortalRobotRun::findOrFail($session->fresh()->portal_robot_run_id)->documents)->firstWhere('doc', 'at_irs');
+        Document::whereKey($irs['document_id'])->update(['purged_at' => now()]);
+        $index = $this->getJson(route('public.docs.portal.index', ['token' => $token]))->assertOk();
+        $this->assertSame(['at_irs' => 'removed', 'at_domicilio' => 'removed'], $states($index->json('sessions.0')));
+    }
+
     public function test_a_slot_shared_by_two_portal_documents_keeps_offering_the_other_one(): void
     {
         Notification::fake();
@@ -842,6 +921,32 @@ class PortalRobotSessionTest extends TestCase
                 ->where('portalRobot.offers.0.docs', fn ($docs) => collect($docs)->pluck('doc')->all() === ['at_liquidacao', 'at_domicilio', 'at_predial_negativa'])
                 ->where('portalRobot.offers.1.docs.0.doc', 'ss_nao_divida')
                 ->where('portalRobot.sessions.0.status', 'done'));
+    }
+
+    public function test_lf100660_a_hand_upload_in_a_shared_slot_stops_offering_both_of_its_documents(): void
+    {
+        $proposal = $this->process();
+        $token = $proposal->docs_request_token;
+        $irsSlot = (int) \App\Models\FundingRequiredDocument::forType('Financiamento a 100%')->where('title', 'Declaração de IRS + Nota de Liquidação')->value('id');
+        // the client uploads one IRS file by hand: it does not say which of the two it is
+        $this->post(route('public.docs.upload', $token), [
+            'required_document_id' => $irsSlot,
+            'account_holder_id'    => $this->holder($proposal)->id,
+            'file'                 => \Illuminate\Http\UploadedFile::fake()->create('irs.pdf', 40, 'application/pdf'),
+        ])->assertSessionHasNoErrors();
+
+        $offered = [];
+        $this->get(route('public.docs.show', ['token' => $token]))
+            ->assertInertia(function (AssertableInertia $page) use (&$offered) {
+                $offered = collect($page->toArray()['props']['portalRobot']['offers'] ?? [])->where('portal', 'at')->flatMap(fn ($o) => array_column($o['docs'], 'doc'))->all();
+            });
+        $this->assertNotContains('at_irs', $offered);
+        $this->assertNotContains('at_liquidacao', $offered, 'the slot was submitted by hand: the other half is not offered either');
+        // the other portal documents are still on offer
+        $this->assertContains('at_domicilio', $offered);
+
+        $this->start($proposal, 'at', ['at_liquidacao'])->assertStatus(422);
+        $this->start($proposal, 'at', ['at_domicilio'])->assertCreated();
     }
 
     /** The same vector is checked on the Node side (tools/portal-robot/test/stream-unit.test.mjs). */

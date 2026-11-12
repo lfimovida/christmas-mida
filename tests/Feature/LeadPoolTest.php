@@ -631,6 +631,40 @@ class LeadPoolTest extends TestCase
         $this->assertSame('novo', $lead->fresh()->status);
     }
 
+    /**
+     * LF-100657 (auditoria #48): registar uma tentativa é uma escrita. Numa
+     * lead da bolsa (ou sem dono) por apanhar, um consultor de fora não pode
+     * mexer no attempt_count, no resultado, no estado nem deixar nota — o
+     * ecrã nem lhe mostra o formulário, mas o POST directo passava.
+     */
+    public function test_consultant_cannot_record_an_attempt_on_an_unclaimed_lead(): void
+    {
+        $consultant = $this->makeUser('Consultant');
+        $pool = $this->poolLead();
+        $unowned = $this->poolLead(['pool_state' => 'none', 'phone' => '910000001']);
+        $this->assertTrue($pool->isAvailableInPool());
+        $this->assertTrue($unowned->isUnowned());
+
+        foreach ([$pool, $unowned] as $lead) {
+            $this->actingAs($consultant)
+                ->post(route('leads.attempt', $lead->id), ['outcome' => 'atendeu', 'note' => 'falei com ela'])
+                ->assertStatus(403);
+
+            $lead->refresh();
+            $this->assertSame(0, (int) $lead->attempt_count);
+            $this->assertNull($lead->contact_outcome);
+            $this->assertNull($lead->first_attempt_at);
+            $this->assertSame('novo', $lead->status);
+        }
+
+        // Âncora: depois de a apanhar, a mesma pessoa regista a tentativa.
+        $pool->update(['pool_state' => 'distributed', 'assigned_consultant_id' => $consultant->id]);
+        $this->actingAs($consultant)
+            ->post(route('leads.attempt', $pool->id), ['outcome' => 'atendeu'])
+            ->assertRedirect();
+        $this->assertSame(1, (int) $pool->fresh()->attempt_count);
+    }
+
     public function test_consultant_cannot_convert_an_unclaimed_pool_lead(): void
     {
         $consultant = $this->makeUser('Consultant');
