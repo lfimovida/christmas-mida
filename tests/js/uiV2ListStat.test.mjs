@@ -45,7 +45,7 @@ const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p);
 test('list row: <ul>/<li>, título forte numa linha, subtítulo e meta neutral-600', () => {
     const out = renderToStaticMarkup(h(List, null, h(ListRow, { title: 'Ana Martins', subtitle: 'Crédito habitação · Banco A', meta: 'há 2 dias', aside: h('span', null, 'Proposta') })));
     assert.match(out, /^<ul class="[^"]*\bdivide-y\b[^"]*\bdivide-neutral-100\b[^"]*"><li class="/);
-    assert.match(out, /<p class="[^"]*\btruncate\b[^"]*\bfont-semibold\b[^"]*\btext-neutral-900\b[^"]*">Ana Martins<\/p>/);
+    assert.match(out, /<p class="[^"]*\btruncate\b[^"]*\bfont-semibold\b[^"]*\btext-neutral-900\b[^"]*" title="Ana Martins">Ana Martins<\/p>/);
     assert.match(out, /<p class="[^"]*\btruncate\b[^"]*\btext-neutral-600\b[^"]*">Crédito habitação · Banco A<\/p>/);
     assert.match(out, /<div class="[^"]*\bitems-end\b[^"]*"><span>Proposta<\/span><span class="[^"]*\btext-neutral-600\b[^"]*">há 2 dias<\/span><\/div>/);
     assert.ok(ratio(color('neutral', '600'), '#FFFFFF') >= 4.5, 'texto secundário passa 4,5:1 no branco');
@@ -69,6 +69,13 @@ test('list row: alvo de toque ≥ 44 px; partes vazias não deixam caixas; `as` 
     assert.match(html(ListRow, { title: 'X', leading: h('span', null, 'AM') }), /<div class="shrink-0"><span>AM<\/span><\/div>/);
 });
 
+test('list row: título longo corta-se dentro da linha (min-w-0) e mostra-se inteiro no hover; a coluna da direita não come a linha', () => {
+    const out = html(ListRow, { title: 'Rui Tavares — nome muito comprido', aside: h('span', null, 'Em análise'), meta: 'Hoje' });
+    assert.match(out, /<div class="(?=[^"]*\bmin-w-0\b)(?=[^"]*\bflex-1\b)[^"]*"><p class="[^"]*\btruncate\b[^"]*" title="Rui Tavares — nome muito comprido">/);
+    assert.match(out, /<div class="(?=[^"]*\bmax-w-\[50%\])(?=[^"]*\bshrink-0\b)(?=[^"]*\bitems-end\b)[^"]*"><span>Em análise/);
+    assert.doesNotMatch(html(ListRow, { title: h('b', null, 'nó') }), / title=/, 'título que não é texto não vai para o atributo');
+});
+
 // --------------------------------------------------------------- Stat Tile
 test('stat tile: <dl> em grelha 2 colunas no telemóvel, cols a partir de sm; valor inválido cai em 4', () => {
     assert.match(html(StatGrid, {}), /^<dl class="[^"]*\bgrid-cols-2\b[^"]*\bsm:grid-cols-4\b/);
@@ -82,6 +89,9 @@ test('stat tile: rótulo <dt> por cima do valor <dd> grande em algarismos tabula
     assert.match(out, /^<div data-stat-tile="negative" class="[^"]*"><dt class="[^"]*\btext-danger\b[^"]*">Em atraso<\/dt><dd class="(?=[^"]*\btext-2xl\b)(?=[^"]*\btabular-nums\b)[^"]*">23<\/dd><\/div>$/);
     for (const value of [null, undefined, '', false, NaN]) assert.match(html(StatTile, { label: 'L', value }), />—<\/dd>/, String(value));
     assert.match(html(StatTile, { label: 'L', value: 0 }), />0<\/dd>/);
+    assert.match(out, /<dt class="[^"]*\bbreak-words\b/);
+    assert.doesNotMatch(out, /<dt class="[^"]*\btruncate\b/, 'o rótulo é o significado: quebra, nunca corta');
+    assert.match(html(StatTile, { label: 'L', value: 1, tone: 'positive', 'data-stat-tile': 'x' }), /data-stat-tile="positive"/, 'props não estragam o tom calculado');
 });
 
 test('stat tile: 4 tons do Figma com caixas próprias; desconhecido e nomes do prototype caem no neutral', () => {

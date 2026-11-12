@@ -10,7 +10,12 @@
 // - href: the whole row opens the record. The title is the ONE link of the
 //   row and a pseudo-element stretches it over the row, so a screen reader
 //   does not hear the same destination three times. Interactive things inside
-//   `aside` need `relative z-10` to stay clickable above it.
+//   `aside` need `relative z-10` to stay clickable above it; text under the
+//   link (a phone in the subtitle) cannot be selected, so put copyable data
+//   in the record, not in a linked row.
+// - A string title also goes to the `title` attribute, so the full text shows
+//   on hover when it is truncated. The right column takes at most half the
+//   row.
 // - as: element for the row (default "li"; use "div" outside a List).
 // Fazer: one line of title, the state on the right. Evitar: more than one
 // action per row (open the record instead); a selection box (comes with the
@@ -40,7 +45,7 @@ export function ListRow({ title, subtitle, leading, aside, meta, href, as: Comp 
         >
             {has(leading) ? <div className="shrink-0">{leading}</div> : null}
             <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-semibold leading-5 text-neutral-900">
+                <p className="truncate text-sm font-semibold leading-5 text-neutral-900" title={typeof title === "string" ? title : undefined}>
                     {href ? (
                         <Link
                             href={href}
@@ -55,7 +60,7 @@ export function ListRow({ title, subtitle, leading, aside, meta, href, as: Comp 
                 {has(subtitle) ? <p className="truncate text-sm leading-5 text-neutral-600">{subtitle}</p> : null}
             </div>
             {has(aside) || has(meta) ? (
-                <div className="flex shrink-0 flex-col items-end gap-1">
+                <div className="flex max-w-[50%] shrink-0 flex-col items-end gap-1 text-right">
                     {has(aside) ? aside : null}
                     {has(meta) ? <span className="text-xs leading-4 text-neutral-600">{meta}</span> : null}
                 </div>

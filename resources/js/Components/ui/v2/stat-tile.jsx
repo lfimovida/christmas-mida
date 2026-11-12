@@ -4,8 +4,9 @@
 // no trend, no target, no link.
 //
 // - StatGrid: 2 columns on phone, `cols` (2, 3 or 4) from sm up. A <dl>.
-// - StatTile: label (<dt>, caption, neutral-600 / tone ink) above the value
-//   (<dd>, 2xl, tabular figures).
+// - StatTile: label (<dt>, caption, neutral-600 / tone ink; wraps, never cut)
+//   above the value (<dd>, 2xl, tabular figures). Always inside a StatGrid
+//   (it emits <dt>/<dd>).
 // - tone: neutral (white with a thin border) · positive · negative · caution
 //   (soft tone background, label + value in the tone ink). Unknown → neutral.
 //   The label says what the number is; the colour only adds emphasis.
@@ -38,7 +39,7 @@ export function StatTile({ label, value, tone = "neutral", className, ...props }
     const blank = value === null || value === undefined || value === "" || value === false || Number.isNaN(value);
     return (
         <div {...props} data-stat-tile={key} className={cn("flex min-w-0 flex-col gap-1 rounded-lg px-4 py-3", t.box, className)}>
-            <dt className={cn("truncate text-xs font-medium leading-4", t.label)}>{label}</dt>
+            <dt className={cn("break-words text-xs font-medium leading-4", t.label)}>{label}</dt>
             <dd className={cn("text-2xl font-semibold leading-8 tabular-nums", t.value)}>{blank ? "—" : value}</dd>
         </div>
     );
