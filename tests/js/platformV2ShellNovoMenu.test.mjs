@@ -197,6 +197,21 @@ for (const largura of [360, 1440]) {
     });
 }
 
+// Um clique sem ponteiro nem tecla (leitor de ecrã em modo de navegação, ou
+// `.click()`): o lado também tem de ser medido.
+await test('360 px (sem sino nem email): abrir com um click() sintético também cabe', async () => {
+    const page = await abrir(360, { minimo: true });
+    await page.evaluate((g) => document.querySelector(g).click(), GATILHO);
+    await page.waitForTimeout(400);
+    const r = await page.evaluate(() => {
+        const e = [...document.querySelectorAll('[data-tour="header-ticket"] button')].find((b) => /Novo ticket/.test(b.textContent));
+        const b = e.getBoundingClientRect();
+        return { left: b.left, right: b.right };
+    });
+    assert.ok(r.left >= 0 && r.right <= 360, `«Novo ticket» de ${Math.round(r.left)} a ${Math.round(r.right)}`);
+    await page.close();
+});
+
 await browser.close();
 servidor.close();
 

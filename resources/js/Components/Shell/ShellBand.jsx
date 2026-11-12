@@ -121,7 +121,7 @@ export default function ShellBand({
                     {/* `header-ticket`: o passo «Pedir ajuda» da visita guiada aponta
                         para aqui (o «Novo ticket» vive neste menu). No telemóvel só
                         o «+», para a linha caber em 360 px. */}
-                    <div data-tour="header-ticket" className="inline-flex" onPointerDownCapture={medirNovo} onKeyDownCapture={medirNovo}>
+                    <div data-tour="header-ticket" className="inline-flex" onPointerDownCapture={medirNovo} onKeyDownCapture={medirNovo} onClickCapture={medirNovo}>
                     <Dropdown>
                         <Dropdown.Trigger
                             label="Novo"
