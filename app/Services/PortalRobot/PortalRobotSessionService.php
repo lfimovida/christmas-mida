@@ -147,10 +147,13 @@ final class PortalRobotSessionService
                 // Um espaço que serve DOIS documentos do robô (IRS + nota de
                 // liquidação; não dívida AT + SS) não fica «cheio» com o
                 // primeiro: o que conta é se ESTE documento já veio do portal.
-                // Um carregamento à mão nesse espaço não diz qual dos dois é,
-                // por isso o outro continua a ser oferecido.
+                // Um carregamento à mão nesse espaço não diz qual dos dois é:
+                // o documento já foi submetido, por isso nenhum dos dois volta
+                // a ser oferecido, como no aviso à equipa (LF-100660).
                 $shared = count(array_keys(PortalRobotImportService::SLOT_TITLES, $slot->title !== null ? trim($slot->title) : '', true)) > 1;
-                if ($shared ? isset($filedByRobot[$holder->id][$doc]) : self::slotFilled($proposal, $slot, $holder)) {
+                if ($shared
+                    ? (isset($filedByRobot[$holder->id][$doc]) || self::slotFilled($proposal, $slot, $holder, exceptRobot: true))
+                    : self::slotFilled($proposal, $slot, $holder)) {
                     continue;
                 }
                 $offer[$holder->id][self::portalOf($doc)][] = $doc;
@@ -171,8 +174,11 @@ final class PortalRobotSessionService
             ?? $propertySlots->first(fn (FundingRequiredDocument $s) => trim($s->title) === $title);
     }
 
-    /** holder id → doc id → true, para o que o robô arquivou e ainda está nos documentos. */
-    private static function filedByRobot(Proposal $proposal): array
+    /**
+     * holder id → doc id → true, para o que o robô arquivou e ainda está nos
+     * documentos. Também a linha «Ainda em falta» do aviso à equipa (LF-100660).
+     */
+    public static function filedByRobot(Proposal $proposal): array
     {
         $rows = [];
         foreach (PortalRobotRun::where('proposal_id', $proposal->id)->get() as $run) {
@@ -214,11 +220,13 @@ final class PortalRobotSessionService
         return Document::whereIn('id', $ids)->whereNull('purged_at')->pluck('id')->map(fn ($id) => (int) $id)->all();
     }
 
-    private static function slotFilled(Proposal $proposal, FundingRequiredDocument $slot, AccountHolder $holder): bool
+    /** $exceptRobot: only a file that did not come from the portal robot counts (a hand upload). */
+    private static function slotFilled(Proposal $proposal, FundingRequiredDocument $slot, AccountHolder $holder, bool $exceptRobot = false): bool
     {
         return Document::where('proposal_id', $proposal->id)
             ->where('funding_required_document_id', $slot->id)
             ->when($slot->is_per_holder || $slot->isCcSlot(), fn ($q) => $q->where('account_holder_id', $holder->id))
+            ->when($exceptRobot, fn ($q) => $q->where(fn ($w) => $w->whereNull('origin')->orWhere('origin', '!=', PortalRobotImportService::ORIGIN)))
             ->whereNull('purged_at')
             ->exists();
     }

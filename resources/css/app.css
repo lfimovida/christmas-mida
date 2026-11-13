@@ -148,7 +148,7 @@ textarea::placeholder {
 @layer base {
   :root {
         --radius: 8px;
-        color: #201e1d; /* neutral-900 (LF-100710: era rgb(33, 33, 33)) */
+        color: theme('colors.neutral.900');
     }
 }
 

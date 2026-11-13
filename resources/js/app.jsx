@@ -15,7 +15,7 @@ import { handleToast } from '@/Components/toast';
 import { makeInertiaExceptionHandler } from './lib/networkError';
 import { installChunkReload, guardPageResolve } from '@/lib/chunkReload';
 import { initLivePageProps, getLivePageProps, subscribeLivePageProps } from '@/lib/livePageProps';
-import { globalFlashToasts } from '@/lib/flashToast';
+import { serverFlash } from '@/lib/serverFlash';
 import { invalidResponseAction } from '@/lib/inertiaFeedback';
 import { installDraftSessionSync } from '@/Utils/draftStorage';
 import { guardBackForwardLoad, installHistoryGuard, readInitialPage } from '@/lib/historyGuard';
@@ -24,6 +24,7 @@ import { installFilterMemory } from '@/lib/filterMemory';
 import { recordVisit } from '@/lib/breadcrumbs';
 import { buildSentryOptions } from '@/lib/sentryOptions';
 import { scrubTokens } from '@/lib/sentryScrub';
+import { formatDocumentTitle } from '@/lib/pageTitle';
 
 // Only initialise Glitchtip outside of local — set VITE_SENTRY_ENVIRONMENT to
 // development|production on the dev/prod servers to opt in.
@@ -101,12 +102,17 @@ const appName = import.meta.env.VITE_APP_NAME || 'Grupo L&F';
 // só nas ~36 que o liam; o «não tem permissão» do RoleMiddleware nunca se
 // via). `navigate` dispara também no carregamento inicial. Regras e dedupe em
 // lib/flashToast.globalFlashToasts.
+// LF-1622 — `navigate` não dispara num back() (mesmo URL): o flash passou a
+// sair no `success` de cada visita, uma vez por objeto, e o servidor ganha ao
+// texto fixo do onSuccess da página. Regras em lib/serverFlash.
 router.on('navigate', (event) => {
     // LF-1413 — o «Voltar» dos breadcrumbs só usa history.back() quando há
     // uma página anterior neste documento (lib/breadcrumbs.js).
     recordVisit(event.detail.page);
-    globalFlashToasts(event.detail.page).forEach((t) => handleToast(t));
+    serverFlash.navigate(event.detail.page);
 });
+router.on('success', (event) => serverFlash.success(event.detail.page));
+router.on('finish', () => serverFlash.finish());
 
 // LF-100369 D5 — o «sem rede» é o tratador do LF-100070, lá em cima.
 // LF-100369 D5 — 500/419 deixam de abrir o iframe cru do Inertia.
@@ -119,7 +125,8 @@ router.on('invalid', (event) => {
 });
 
 createInertiaApp({
-    title: (title) => title ? `${appName} - ${title}` : appName,
+    // LF-1728 — nome da página primeiro, marca no fim (como o <title> do servidor).
+    title: (title) => formatDocumentTitle(title, appName),
     resolve: guardPageResolve(
         (name) => resolvePageComponent(`./Pages/${name}.jsx`, import.meta.glob('./Pages/**/*.jsx')),
         chunkReload.run,

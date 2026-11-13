@@ -24,7 +24,7 @@ use Symfony\Component\Console\Output\BufferedOutput;
 class ImportCarteira extends Command
 {
     protected $signature = 'import:carteira
-        {path=docs/carteira.xlsx : Path to the carteira Excel file}
+        {path=docs/carteira.xlsx : Path to the carteira Excel file (docs/ is not in the container image: pass the path explicitly)}
         {--dry-run : Parse and validate without inserting}
         {--agent= : Import only a specific agent code}
         {--force : Overwrite existing policies instead of skipping}';

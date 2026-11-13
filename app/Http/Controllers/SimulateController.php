@@ -17,6 +17,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use App\Exceptions\InsurerHttpException;
 use App\Exceptions\InsurerRejectedSimulationException;
@@ -1451,8 +1452,13 @@ class SimulateController extends Controller
                     'notes' => $note,
                 ]);
 
+            // LF-100637 — uma correspondência por provar não junta esta simulação
+            // à lead de outra pessoa; a lead vem na mesma, marcada, para o aviso,
+            // e o unconfirmed_lead_id guarda o vínculo para a eliminação.
             if ($lead) {
-                $simulation->forceFill(['lead_id' => $lead->id])->save();
+                $simulation->forceFill($lead->captureContactsUnconfirmed
+                    ? ['unconfirmed_lead_id' => $lead->id]
+                    : ['lead_id' => $lead->id, 'unconfirmed_lead_id' => null])->save();
             }
 
             return $lead;
@@ -2129,10 +2135,15 @@ class SimulateController extends Controller
                         'premium_total' => $premiumTotal,
                         'capital' => $capital,
                         'detail_url' => $lead ? route('leads.show', $lead->id) : null,
+                        'contacts_unconfirmed' => (bool) $lead?->captureContactsUnconfirmed,
                     ];
                     // A returning visitor whose lead is already being worked:
                     // the assignee hears about it directly, not twice.
                     $assignee = $this->leadAssignee($lead);
+                    // LF-100637 — at most one such alert per lead per hour.
+                    if ($lead?->captureContactsUnconfirmed && ! LeadCaptureService::claimUnconfirmedAlert($lead)) {
+                        return $simulation;
+                    }
                     // LF-100369 D13 — o aviso geral «Nova Lead Criada» só sai
                     // para uma lead que nasceu agora (ou sem lead, se a captura
                     // falhou): fundida numa lead já aberta não é nova. O
@@ -2460,103 +2471,172 @@ class SimulateController extends Controller
     /** Cap on that list, so a long-lived session cannot grow without bound. */
     private const LOOKUP_GRANT_LIMIT = 100;
 
+    /**
+     * LF-100637 — validade (minutos) do link de acesso enviado por email, e a
+     * pausa entre dois envios para o mesmo endereço.
+     */
+    private const ACCESS_LINK_TTL_MINUTES = 30;
+    private const ACCESS_LINK_RESEND_COOLDOWN_MINUTES = 3;
+
+    /**
+     * LF-100637 — tetos de envio do link: a consulta é um botão anónimo de
+     * «enviar email a este endereço». Ultrapassados, a resposta é a mesma e
+     * não sai nada.
+     */
+    private const ACCESS_LINK_MAX_PER_ADDRESS_PER_DAY = 5;
+    private const ACCESS_LINK_MAX_PER_IP_PER_HOUR = 20;
+    private const ACCESS_LINK_MAX_PER_HOUR = 200;
+
+    /** LF-100637 — o hash do link aberto neste browser, à espera do botão. */
+    private const ACCESS_PENDING_SESSION_KEY = 'public_simulation_access_pending';
+
     // Public view methods
 
     /**
-     * "Consultar Simulações" — public lookup by email and/or phone (LF-100143).
+     * "Consultar Simulações" — public lookup (LF-100143, LF-100637).
      *
      * This endpoint is unauthenticated, CSRF-exempt (bootstrap/app.php) and the
      * `publico` group carries no auth, so anything returned here is returned to
-     * whoever asks. It used to answer with the raw Eloquent models, and
-     * Simulation has no $hidden — so every hit shipped form_data (NIF, data de
-     * nascimento, profissão, respostas de saúde), api_response and, worst of
-     * all, public_token: the credential that opens the simulation for good.
-     * A 9-digit PT mobile space is enumerable, so that was a credential vending
-     * machine.
+     * whoever asks. LF-100143 took the token and form_data out of the JSON, but
+     * the lookup still opened the matched simulations in the caller's session:
+     * knowing someone's email or phone was enough to read their NIF and health
+     * answers one request later (audit lead #7).
      *
-     * Two changes:
-     *  1. An explicit projection — only the four fields the listing renders.
-     *     No token, no form_data, no api_response. The projection is the fix;
-     *     the model's $hidden is only defence in depth behind it.
-     *  2. The "Ver detalhes" link no longer carries the permanent token. The
-     *     matched ids are recorded in THIS browser session and the detail page
-     *     is opened by id through viewPublicSimulationFromLookup(). The token
-     *     keeps working for the links we email out; it just never crosses this
-     *     boundary any more.
+     * LF-100637: a contact value is an identifier, not proof. The lookup now
+     * takes an email only, opens nothing and lists nothing; when that address
+     * has public simulations it is sent a one-time link (Email Settings type
+     * `public_simulation_access_link`). The answer is the same either way, and
+     * the whole send runs after the client is released (under a sync queue a
+     * hit would otherwise take as long as the SMTP call), so neither the text
+     * nor the timing tells whether an address has simulations.
      */
     public function publicSimulations(Request $request)
     {
         if ($request->isMethod('post')) {
-            $email = $request->input('email');
-            $phone = $request->input('phone');
+            $email = Str::lower(trim((string) $request->input('email')));
 
-            if (empty($email) && empty($phone)) {
+            if ($email === '' || ! filter_var($email, FILTER_VALIDATE_EMAIL)) {
                 return response()->json([
                     'success' => false,
-                    'error' => 'Por favor, forneça pelo menos um email ou telefone.',
+                    'error' => 'Por favor, indique o email com que fez a simulação.',
                 ], 400);
             }
 
-            $query = Simulation::where('is_public', true);
-
-            if (!empty($email)) {
-                $email = Str::lower($email);
-                $query->where('email', $email);
+            // Com o tipo desligado não sai link nenhum, para ninguém: dizê-lo
+            // não revela nada sobre o endereço.
+            if (! \App\Services\EmailNotificationService::isEnabled('public_simulation_access_link')) {
+                return response()->json([
+                    'success' => false,
+                    'error' => 'A consulta de simulações está temporariamente indisponível. Por favor, tente novamente mais tarde.',
+                ], 503);
             }
 
-            if (!empty($phone)) {
-                $query->where('phone', $phone);
-            }
-
-            $simulations = $query->orderBy('created_at', 'desc')->get();
-
-            // Grant this session the right to open exactly these simulations,
-            // accumulating across searches so an earlier result stays clickable.
-            // Capped: the newest grants are the ones worth keeping.
-            if ($request->hasSession()) {
-                $granted = array_values(array_unique(array_merge(
-                    (array) $request->session()->get(self::LOOKUP_GRANT_SESSION_KEY, []),
-                    $simulations->pluck('id')->all()
-                )));
-                $request->session()->put(
-                    self::LOOKUP_GRANT_SESSION_KEY,
-                    array_slice($granted, -self::LOOKUP_GRANT_LIMIT)
-                );
-            }
+            $ip = (string) $request->ip();
+            \App\Support\ReleaseClientEarly::afterResponse(fn () => $this->sendPublicSimulationAccessLink($email, $ip));
 
             return response()->json([
                 'success' => true,
-                'simulations' => $simulations->map(fn (Simulation $simulation) => [
-                    'id'                 => $simulation->id,
-                    'simulation_type'    => $simulation->simulation_type,
-                    'premium_fractioned' => $simulation->premium_fractioned,
-                    'created_at'         => $simulation->created_at?->toIso8601String(),
-                ])->all(),
+                'message' => 'Se existirem simulações associadas a este email, enviámos para esse endereço um link de acesso. O link é válido durante '
+                    . self::ACCESS_LINK_TTL_MINUTES . ' minutos e só pode ser usado uma vez.',
             ]);
         }
 
-        return Inertia::render('Simulations/PublicIndex');
+        // Simulations this session already opened through a link stay listed,
+        // so "Voltar à pesquisa" from a detail page does not lose them.
+        $pending = $request->hasSession() ? $request->session()->get(self::ACCESS_PENDING_SESSION_KEY) : null;
+
+        return Inertia::render('Simulations/PublicIndex', [
+            'simulations' => $this->lookupListing($this->grantedSimulationIds($request)),
+            'accessPending' => is_string($pending) && $this->accessLinkEmail($pending) !== null,
+            'accessLinkInvalid' => $request->hasSession() && (bool) $request->session()->get('public_simulation_access_invalid'),
+            'accessNeedsCookies' => $request->has('ligacao') && ! ($request->hasSession() && $request->session()->has('public_simulation_access_seen')),
+        ])->toResponse($request)->withHeaders(['Referrer-Policy' => 'no-referrer']);
+    }
+
+    /**
+     * LF-100637 — where the emailed link lands. Opening it uses nothing up
+     * (mail scanners fetch links before the person does): it remembers the link
+     * in this session and redirects to a clean address, so no page script ever
+     * runs with a live token in the URL (tracking, browser Sentry). The visitor
+     * confirms with a button, which is the POST below.
+     */
+    public function showPublicSimulationAccess(Request $request, string $token)
+    {
+        $hash = hash('sha256', $token);
+        // ?ligacao=1 + este marcador na sessão: se a página não o encontrar, o
+        // browser não guarda cookies e o link nunca poderá ser usado.
+        $redirect = redirect()->route('simulations.public', ['ligacao' => 1]);
+        $request->session()->put('public_simulation_access_seen', true);
+
+        if ($this->accessLinkEmail($hash) !== null) {
+            $request->session()->put(self::ACCESS_PENDING_SESSION_KEY, $hash);
+        } else {
+            $redirect->with('public_simulation_access_invalid', true);
+        }
+
+        return $redirect->withHeaders(['Referrer-Policy' => 'no-referrer']);
+    }
+
+    /**
+     * LF-100637 — uses the one-time link this session opened: grants it the
+     * public simulations of the address the link was mailed to and lists them.
+     * Cache::add is the atomic claim (Cache::pull is a get + a forget, so two
+     * simultaneous requests could both use the link).
+     */
+    public function usePublicSimulationAccess(Request $request)
+    {
+        $hash = $request->hasSession() ? $request->session()->pull(self::ACCESS_PENDING_SESSION_KEY) : null;
+        $email = is_string($hash) ? $this->accessLinkEmail($hash) : null;
+
+        if ($email !== null && ! Cache::add('public-simulation-access-used:' . $hash, true, now()->addMinutes(self::ACCESS_LINK_TTL_MINUTES))) {
+            $email = null;
+        }
+
+        if ($email === null) {
+            return response()->json([
+                'success' => false,
+                'error' => 'Este link já foi usado ou expirou. Peça um novo link abaixo.',
+            ], 410);
+        }
+
+        Cache::forget($this->accessLinkCacheKey($hash));
+
+        $ids = Simulation::where('is_public', true)
+            ->where('email', $email)
+            ->pluck('id')
+            ->all();
+
+        // Grant this session the right to open exactly these simulations,
+        // accumulating across links so an earlier result stays clickable.
+        // Capped: the newest grants are the ones worth keeping.
+        if ($request->hasSession()) {
+            $granted = array_values(array_unique(array_merge($this->grantedSimulationIds($request), $ids)));
+            $request->session()->put(
+                self::LOOKUP_GRANT_SESSION_KEY,
+                array_slice($granted, -self::LOOKUP_GRANT_LIMIT)
+            );
+        }
+
+        return response()->json([
+            'success' => true,
+            'simulations' => $this->lookupListing($ids),
+        ]);
     }
 
     /**
      * Detail page reached from the lookup above — by id, gated on the session
-     * grant that the lookup wrote. Same view as the tokenized link; the point
-     * is only that the caller never has to be handed the permanent token.
+     * grant that the one-time link wrote.
      */
     public function viewPublicSimulationFromLookup(Request $request, $id)
     {
-        $granted = $request->hasSession()
-            ? (array) $request->session()->get(self::LOOKUP_GRANT_SESSION_KEY, [])
-            : [];
-
-        abort_unless(in_array((int) $id, array_map('intval', $granted), true), 404);
+        abort_unless(in_array((int) $id, $this->grantedSimulationIds($request), true), 404);
 
         $simulation = Simulation::where('id', $id)
             ->where('is_public', true)
             ->firstOrFail();
 
         return Inertia::render('Simulations/PublicView', [
-            'simulation' => $simulation,
+            'simulation' => $this->publicDetail($simulation),
         ]);
     }
 
@@ -2567,8 +2647,148 @@ class SimulateController extends Controller
             ->firstOrFail();
 
         return Inertia::render('Simulations/PublicView', [
-            'simulation' => $simulation,
+            'simulation' => $this->publicDetail($simulation),
         ]);
+    }
+
+    /**
+     * LF-100637 — what a public detail page may show. form_data (NIF, data de
+     * nascimento, respostas de saúde) and api_response never leave the server
+     * on a public page: the page used to print both as raw JSON.
+     */
+    private function publicDetail(Simulation $simulation): array
+    {
+        return [
+            'id'                 => $simulation->id,
+            'simulation_type'    => $simulation->simulation_type,
+            'created_at'         => $simulation->created_at?->toIso8601String(),
+            'email'              => $simulation->email,
+            'phone'              => $simulation->phone,
+            'premium_total'      => $simulation->premium_total,
+            'premium_fractioned' => $simulation->premium_fractioned,
+        ];
+    }
+
+    /** The four fields the listing renders (LF-100143) — never more. */
+    private function lookupListing(array $ids): array
+    {
+        if ($ids === []) {
+            return [];
+        }
+
+        return Simulation::where('is_public', true)
+            ->whereIn('id', $ids)
+            ->orderBy('created_at', 'desc')
+            ->get()
+            ->map(fn (Simulation $simulation) => [
+                'id'                 => $simulation->id,
+                'simulation_type'    => $simulation->simulation_type,
+                'premium_fractioned' => $simulation->premium_fractioned,
+                'created_at'         => $simulation->created_at?->toIso8601String(),
+            ])->all();
+    }
+
+    /** @return int[] */
+    private function grantedSimulationIds(Request $request): array
+    {
+        return $request->hasSession()
+            ? array_map('intval', (array) $request->session()->get(self::LOOKUP_GRANT_SESSION_KEY, []))
+            : [];
+    }
+
+    private function accessLinkCacheKey(string $hash): string
+    {
+        // Only the hash is stored: the cache (a DB table in prod) and the
+        // session never hold a usable link.
+        return 'public-simulation-access:' . $hash;
+    }
+
+    private function accessLinkCurrentKey(string $email): string
+    {
+        return 'public-simulation-access-current:' . hash('sha256', $email);
+    }
+
+    /**
+     * The address of a link still valid: not expired, not used, and the newest
+     * one sent to that address (a new link invalidates the older ones).
+     */
+    private function accessLinkEmail(string $hash): ?string
+    {
+        $email = Cache::get($this->accessLinkCacheKey($hash));
+
+        return is_string($email) && $email !== '' && Cache::get($this->accessLinkCurrentKey($email)) === $hash
+            ? $email
+            : null;
+    }
+
+    /**
+     * LF-100637 — mails the one-time link, only when the address has public
+     * simulations, at most once per cooldown per address and under the caps
+     * above (the lookup is an anonymous "email this address" button). Runs
+     * after the response. Best effort.
+     */
+    private function sendPublicSimulationAccessLink(string $email, string $ip): void
+    {
+        try {
+            if (! Simulation::where('is_public', true)->where('email', $email)->exists()) {
+                return;
+            }
+
+            $caps = [
+                ['public-simulation-access-address:' . hash('sha256', $email), self::ACCESS_LINK_MAX_PER_ADDRESS_PER_DAY, 86400],
+                ['public-simulation-access-ip:' . $ip, self::ACCESS_LINK_MAX_PER_IP_PER_HOUR, 3600],
+                ['public-simulation-access-global', self::ACCESS_LINK_MAX_PER_HOUR, 3600],
+            ];
+            foreach ($caps as [$key, $max]) {
+                if (RateLimiter::tooManyAttempts($key, $max)) {
+                    if ($key === 'public-simulation-access-global') {
+                        Log::warning('Public simulation access link: overall hourly cap reached, no links are going out.');
+                    }
+
+                    return;
+                }
+            }
+
+            $cooldownKey = 'public-simulation-access-sent:' . hash('sha256', $email);
+            if (! Cache::add(
+                $cooldownKey,
+                true,
+                now()->addMinutes(self::ACCESS_LINK_RESEND_COOLDOWN_MINUTES)
+            )) {
+                return;
+            }
+
+            foreach ($caps as [$key, , $decay]) {
+                RateLimiter::hit($key, $decay);
+            }
+
+            $token = Str::random(64);
+            $hash = hash('sha256', $token);
+            $expires = now()->addMinutes(self::ACCESS_LINK_TTL_MINUTES);
+            Cache::put($this->accessLinkCacheKey($hash), $email, $expires);
+
+            $sent = \App\Services\EmailNotificationService::send('public_simulation_access_link', [
+                'email' => $email,
+                'access_url' => route('simulations.public.access', $token),
+                'expires_minutes' => self::ACCESS_LINK_TTL_MINUTES,
+            ], null, $email);
+
+            // A failed send costs nobody a slot, and the older link keeps working:
+            // only a link that went out replaces it.
+            if (! $sent) {
+                Cache::forget($this->accessLinkCacheKey($hash));
+                Cache::forget($cooldownKey);
+                foreach ($caps as [$key, , $decay]) {
+                    RateLimiter::decrement($key, $decay);
+                }
+
+                return;
+            }
+
+            Cache::put($this->accessLinkCurrentKey($email), $hash, $expires);
+        } catch (\Throwable $e) {
+            Log::warning('Failed to send the public simulation access link: ' . $e->getMessage());
+        }
     }
 
     // Authenticated simulations methods
@@ -2579,8 +2799,7 @@ class SimulateController extends Controller
         $userRole = $user->getRoleNames()->first();
 
         // Roles that can see ALL public simulations (unassigned and assigned)
-        $directorRoles = ['CEO', 'MarketingDirector', 'OperationsDirector'];
-        $canSeeAllPublic = in_array($userRole, $directorRoles);
+        $canSeeAllPublic = in_array($userRole, Simulation::DIRECTOR_ROLES, true);
 
         if ($tab === 'public') {
             // Public simulations: is_public = true and no user_id
@@ -2593,12 +2812,9 @@ class SimulateController extends Controller
                 $query->where('assigned_id', $user->id);
             }
 
+            // LF-100637 — the list links to the staff page (simulation.view), so
+            // it no longer needs the token Simulation hides.
             $simulations = $query->orderBy('created_at', 'desc')->paginate(20);
-            // The backoffice list links to the public page, so staff need the
-            // token here. It is opted back in deliberately — Simulation hides
-            // public_token by default since LF-100143 — and this branch is
-            // already behind auth + the role checks above.
-            $simulations->getCollection()->each->makeVisible('public_token');
         } else {
             // My simulations: linked to authenticated user
             $simulations = Simulation::where('user_id', Auth::id())
@@ -2657,18 +2873,10 @@ class SimulateController extends Controller
 
     public function viewSimulation($id)
     {
-        // Allow viewing if:
-        // 1. User owns the simulation (user_id matches)
-        // 2. OR it's a public simulation (is_public = true and user_id is null)
-        $simulation = Simulation::where('id', $id)
-            ->where(function ($query) {
-                $query->where('user_id', Auth::id())
-                    ->orWhere(function ($q) {
-                        $q->where('is_public', true)
-                          ->whereNull('user_id');
-                    });
-            })
-            ->firstOrFail();
+        // LF-100769 — the list's rule (Simulation::viewableBy). Ids are
+        // sequential, so a refusal is a 404, like an id that does not exist.
+        $simulation = Simulation::find($id);
+        abort_unless($simulation && $simulation->viewableBy(Auth::user()), 404);
 
         // LF-100331 — uma simulação feita a partir de um microsite guarda o
         // slug do consultor no form_data (?consultor={slug}, LF-100313). O
@@ -2755,9 +2963,18 @@ class SimulateController extends Controller
         // paralelo e ambos viam lead_id a null — duas leads gémeas. O lock
         // de linha serializa-os: o segundo já encontra a lead do primeiro.
         $lead = null;
+        // LF-100637 — vem da linha: o pedido sem contacto novo também a lê.
+        $contactsUnconfirmed = $simulation->unconfirmed_lead_id !== null;
         if ($data['wants_contact'] && ($email || $phone)) {
             $lead = DB::transaction(function () use ($simulation, $email, $phone, $data) {
                 $fresh = Simulation::whereKey($simulation->id)->lockForUpdate()->firstOrFail();
+                // LF-100637 — repetir o pedido com os mesmos contactos não acrescenta
+                // uma segunda entrada à cronologia da lead, enquanto ela estiver
+                // aberta; fechada (ou convertida), o pedido segue a captura normal.
+                $repeated = $fresh->unconfirmed_lead_id !== null
+                    && Lead::whereKey($fresh->unconfirmed_lead_id)->whereNotIn('status', ['ganho', 'perdido'])->whereNull('proposal_id')->exists()
+                    && Str::lower((string) ($email ?? $fresh->email)) === Str::lower((string) $fresh->email)
+                    && Lead::normalisePhone($phone ?? $fresh->phone) === Lead::normalisePhone($fresh->phone);
                 $fresh->forceFill([
                     'email' => $email ?? $fresh->email,
                     'phone' => $phone ?? $fresh->phone,
@@ -2774,16 +2991,18 @@ class SimulateController extends Controller
                 // A lead nasce aqui quando ainda não existe (fluxo novo: o
                 // quote correu sem contacto) — espelha o que saveSimulation()
                 // fazia no passo 1. Sem contacto continua a não haver lead.
-                $lead = (!$fresh->lead_id && ($fresh->email || $fresh->phone))
+                $lead = $repeated ? null : ((!$fresh->lead_id && ($fresh->email || $fresh->phone))
                     ? $this->captureSimulationLead($fresh, $fresh->email, $fresh->phone)
-                    : $fresh->lead;
+                    : $fresh->lead);
 
                 // A cópia para $simulation vem DEPOIS de a lead ficar gravada:
                 // copiada antes, levava lead_id a null e o resto do pedido
                 // (nota «Pediu para ser contactado», aviso ao consultor) não
                 // via a lead criada pelo modal.
                 $simulation->setRawAttributes($fresh->getAttributes(), true);
-                $simulation->setRelation('lead', $lead);
+                // LF-100637 — o resto do pedido (nota, aviso ao consultor) não
+                // toca na lead de outra pessoa; o aviso abaixo segue com a marca.
+                $simulation->setRelation('lead', $lead?->captureContactsUnconfirmed ? null : $lead);
 
                 return $lead;
             });
@@ -2793,7 +3012,11 @@ class SimulateController extends Controller
             // «Cliente quer ser contactado» deste mesmo pedido (abaixo) não
             // recebe também o «Nova Lead»: um pedido, uma notificação por
             // pessoa. Os destinatários de cada tipo não mudam.
-            if ($lead) {
+            // LF-100637 — at most one "unconfirmed" alert per lead per hour. That
+            // flagged alert is the only one an unconfirmed request sends: it reaches
+            // the usual recipients, and the unflagged "wants contact" stays out.
+            $contactsUnconfirmed = $simulation->unconfirmed_lead_id !== null;
+            if ($lead && (! $contactsUnconfirmed || LeadCaptureService::claimUnconfirmedAlert($lead))) {
                 $alert = [
                     'simulation_type' => $simulation->simulation_type,
                     'email' => $simulation->email,
@@ -2801,9 +3024,10 @@ class SimulateController extends Controller
                     'premium_total' => $simulation->premium_total,
                     'capital' => $simulation->capital,
                     'detail_url' => route('leads.show', $lead->id),
+                    'contacts_unconfirmed' => $lead->captureContactsUnconfirmed,
                 ];
                 $assignee = $this->leadAssignee($lead);
-                $wantsContactFollows = ! $oldWantsContact;
+                $wantsContactFollows = ! $oldWantsContact && ! $contactsUnconfirmed;
                 $skip = [];
                 if ($wantsContactFollows) {
                     $wantsAssigneeId = $lead->assigned_consultant_id;
@@ -2833,7 +3057,7 @@ class SimulateController extends Controller
         $simulation->save();
 
         // Send email notification if wants_contact changed to true
-        if (!$oldWantsContact && $simulation->wants_contact) {
+        if (!$oldWantsContact && $simulation->wants_contact && ! $contactsUnconfirmed) {
             // LF-100249 — the request lands on the lead as well, where the team
             // works it.
             try {
