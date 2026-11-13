@@ -327,6 +327,7 @@ test('LF-100716: switch on but the server in list mode (web not asked) → list 
   // A list run stays a list run: a later command cannot widen it.
   assert.equal((await w.send('start', START)).ok, true);
   assert.equal((await w.send('open', { url: WEB, hosts: H, web: true })).error, 'host_not_allowed');
+  assert.deepEqual(w.calls.updated, [], 'refused before navigating');
 });
 
 test('LF-100716: both on → any https site; the denylist is refused at start and on open', async () => {
