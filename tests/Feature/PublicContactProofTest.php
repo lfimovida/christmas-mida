@@ -269,6 +269,44 @@ class PublicContactProofTest extends TestCase
         Notification::assertSentTimes(PublicSimulationAccessLinkNotification::class, 4);
     }
 
+    /** LF-100799 review (#1121): on top of 3 per 2 h, at most 6 per 24 h per address; a used link clears it. */
+    public function test_an_address_gets_at_most_six_links_a_day_until_one_is_used(): void
+    {
+        Notification::fake();
+        $this->simulation();
+        $this->simulation(['email' => 'outro@example.test']);
+        $this->withoutMiddleware(ThrottleRequests::class);
+
+        // Three 2-hour windows of 3 lookups each, all within 24 h: only 6 links go out.
+        for ($window = 0; $window < 3; $window++) {
+            for ($i = 0; $i < 3; $i++) {
+                $this->lookup('cliente@example.test')->assertOk();
+                $this->travel(4)->minutes();
+            }
+            $this->travel(121)->minutes();
+        }
+        Notification::assertSentTimes(PublicSimulationAccessLinkNotification::class, 6);
+
+        // A second address: 6 links in two windows, the owner uses the newest (links last
+        // 30 min) and the next window sends again, which the day cap alone would refuse.
+        for ($window = 0; $window < 2; $window++) {
+            if ($window > 0) {
+                $this->travel(121)->minutes();
+            }
+            for ($i = 0; $i < 3; $i++) {
+                $this->lookup('outro@example.test')->assertOk();
+                $this->travel(4)->minutes();
+            }
+        }
+        Notification::assertSentTimes(PublicSimulationAccessLinkNotification::class, 12);
+        $this->get($this->mailedAccessUrl('outro@example.test'))->assertRedirect();
+        $this->postJson(route('simulations.public.access.use'))->assertOk()->assertJson(['success' => true]);
+        $this->forgetTerminatingCallbacks();
+        $this->travel(121)->minutes();
+        $this->lookup('outro@example.test')->assertOk();
+        Notification::assertSentTimes(PublicSimulationAccessLinkNotification::class, 13);
+    }
+
     /** LF-100799: the owner using a link frees the address cap someone else may have spent. */
     public function test_using_a_link_frees_the_address_cap(): void
     {

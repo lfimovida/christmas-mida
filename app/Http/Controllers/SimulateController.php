@@ -2485,10 +2485,13 @@ class SimulateController extends Controller
      *
      * LF-100799 — o teto por endereço conta pedidos de QUALQUER pessoa: quem
      * conhece um email podia gastá-lo e deixar o dono sem link. Passa a 3 por
-     * 2 h (antes 5 por 24 h) e um link usado liberta o endereço.
+     * 2 h (antes 5 por 24 h) e um link usado liberta o endereço. Por cima, no
+     * máximo 6 por 24 h (revisão do #1121: só o teto de 2 h deixava chegar 36
+     * emails não pedidos por dia); um link usado limpa os dois.
      */
     private const ACCESS_LINK_MAX_PER_ADDRESS = 3;
     private const ACCESS_LINK_ADDRESS_WINDOW_SECONDS = 7200;
+    private const ACCESS_LINK_MAX_PER_ADDRESS_PER_DAY = 6;
     private const ACCESS_LINK_MAX_PER_IP_PER_HOUR = 20;
     private const ACCESS_LINK_MAX_PER_HOUR = 200;
 
@@ -2608,6 +2611,7 @@ class SimulateController extends Controller
         // LF-100799: o dono usou o link: os pedidos que gastaram o teto deste
         // endereço (dele ou de um estranho) deixam de contar.
         RateLimiter::clear($this->accessLinkAddressKey($email));
+        RateLimiter::clear($this->accessLinkAddressDayKey($email));
 
         $ids = Simulation::where('is_public', true)
             ->where('email', $email)
@@ -2717,6 +2721,12 @@ class SimulateController extends Controller
         return 'public-simulation-access-address:' . hash('sha256', $email);
     }
 
+    /** LF-100799 — o teto diário por endereço (por cima do de 2 h). */
+    private function accessLinkAddressDayKey(string $email): string
+    {
+        return 'public-simulation-access-address-day:' . hash('sha256', $email);
+    }
+
     private function accessLinkCurrentKey(string $email): string
     {
         return 'public-simulation-access-current:' . hash('sha256', $email);
@@ -2750,6 +2760,7 @@ class SimulateController extends Controller
 
             $caps = [
                 [$this->accessLinkAddressKey($email), self::ACCESS_LINK_MAX_PER_ADDRESS, self::ACCESS_LINK_ADDRESS_WINDOW_SECONDS],
+                [$this->accessLinkAddressDayKey($email), self::ACCESS_LINK_MAX_PER_ADDRESS_PER_DAY, 86400],
                 ['public-simulation-access-ip:' . $ip, self::ACCESS_LINK_MAX_PER_IP_PER_HOUR, 3600],
                 ['public-simulation-access-global', self::ACCESS_LINK_MAX_PER_HOUR, 3600],
             ];
