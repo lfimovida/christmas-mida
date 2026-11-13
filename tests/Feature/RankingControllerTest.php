@@ -127,8 +127,9 @@ class RankingControllerTest extends TestCase
         $d = $this->person('Consultant', 'Duarte');
         $this->policy($a, '2026-06-10');
         $this->policy($b, '2026-05-31');
-        $this->policy($c, '2026-05-31 23:59:59');
-        $this->policy($d, '2026-06-01 00:00:00');
+        // start_date é DATE: a hora não chega à BD, a fronteira é o dia.
+        $this->policy($c, '2026-05-31');
+        $this->policy($d, '2026-06-01');
 
         $may = $this->props($this->ceo(), ['year' => 2026, 'month' => 5]);
         $this->assertSame(['Bruno', 'Carla'], $this->names($may['general']['consultores']));
@@ -277,6 +278,27 @@ class RankingControllerTest extends TestCase
         $june = $this->props($this->ceo(), ['sector' => 'fundings', 'year' => 2026, 'month' => 6]);
         $this->assertSame(['Diretor B'], $this->names($june['general']['de']));
         $this->assertEqualsWithDelta(300.0, $june['general']['de'][0]['value'], 0.005);
+
+        // O histórico usa a equipa do FIM de cada mês: com âncora em Julho, o
+        // mês anterior (Junho) começa com A e acaba com B -> conta para B.
+        $history = $this->props($this->ceo(), ['sector' => 'fundings', 'year' => 2026, 'month' => 7, 'history' => 1])['history'];
+        $this->assertSame([2026, 6], [$history[0]['year'], $history[0]['month']]);
+        $this->assertSame(['Diretor B'], $this->names($history[0]['de']));
+    }
+
+    public function test_t8b_a_estrutura_soma_a_arvore_toda(): void
+    {
+        // DDJ -> DE -> consultor: a estrutura do DDJ inclui o neto.
+        $ddj = $this->person('JuniorDistrictDirector', 'DDJ');
+        $de = $this->person('TeamDirector', 'Diretor', $ddj);
+        $c = $this->person('Consultant', 'Ana', $de);
+        $this->funding($ddj, '2026-06-05', 10);
+        $this->funding($de, '2026-06-05', 100);
+        $this->funding($c, '2026-06-05', 1000);
+
+        $props = $this->props($this->ceo(), ['sector' => 'fundings', 'year' => 2026, 'month' => 6]);
+        $this->assertEqualsWithDelta(1110.0, $props['general']['ddj'][0]['value'], 0.005);
+        $this->assertEqualsWithDelta(1100.0, $props['general']['de'][0]['value'], 0.005);
     }
 
     public function test_t9_quem_esta_a_zero_sai_e_os_empates_vao_por_nome(): void
@@ -307,6 +329,10 @@ class RankingControllerTest extends TestCase
         $this->assertSame(4, $mine['viewer']['row']['rank']);
         $this->assertNotContains('Sem Produção', $this->names($rows));
         $this->assertNotContains('Zero', $this->names($rows));
+
+        // Fora do Top 3 o assert acima não protege nada: quem está a zero
+        // não tem posição própria (se contasse, seria o 5.º).
+        $this->assertNull($this->props($zero, ['sector' => 'fundings'])['viewer']['row']);
     }
 
     public function test_t10_separadores_por_papel(): void
@@ -347,6 +373,14 @@ class RankingControllerTest extends TestCase
         $props = $this->props($idle, ['sector' => 'fundings']);
         $this->assertSame('consultores', $props['viewer']['tab']);
         $this->assertNull($props['viewer']['row']);
+
+        // Em seguros a linha do próprio também não leva o valor (API) ao cliente.
+        $this->policy($me, '2026-06-05', 250);
+        $props = $this->props($me);
+        $this->assertTrue($props['filters']['hideValues']);
+        $this->assertSame(1, $props['viewer']['row']['rank']);
+        $this->assertArrayHasKey('value', $props['viewer']['row']);
+        $this->assertNull($props['viewer']['row']['value']);
 
         // CEO não está em nenhum ranking.
         $props = $this->props($this->ceo(), ['sector' => 'fundings']);
