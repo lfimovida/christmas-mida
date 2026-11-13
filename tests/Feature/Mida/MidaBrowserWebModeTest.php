@@ -630,6 +630,14 @@ class MidaBrowserWebModeTest extends TestCase
         $this->assertFalse(MidaBrowser::webAllowed('https://online.realvidaseguros.pt/'));
     }
 
+    /** t44 LOW-C: um subdomínio do portal das apólices também nunca passa pela lista. */
+    public function test_an_allow_entry_never_opens_a_subdomain_of_the_policy_portal(): void
+    {
+        config(['services.mida.browser_web_allow' => 'x.online.realvidaseguros.pt=CEO, www.cgd.pt=CEO']);
+        $this->assertSame(['www.cgd.pt'], MidaBrowser::webAllowHosts($this->ceo));
+        $this->assertFalse(MidaBrowser::webAllowed('https://x.online.realvidaseguros.pt/', ['x.online.realvidaseguros.pt']), 'nem passada à mão');
+    }
+
     public function test_an_allow_entry_matches_the_exact_host_only(): void
     {
         config(['services.mida.browser_web_allow' => 'google.com=CEO, cgd.pt=CEO, drive.google.com=CEO']);

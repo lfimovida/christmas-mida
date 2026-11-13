@@ -244,7 +244,7 @@ class MidaBrowser
             [$host, $roles] = array_pad(explode('=', $entry, 2), 2, '');
             $host = strtolower(trim($host));
             $roles = array_values(array_filter(array_map('trim', explode('|', $roles))));
-            if ($roles === [] || ! preg_match(self::SITE_HOST_RE, $host) || self::hostFixedDenied($host) || in_array($host, self::hosts(), true) || in_array($host, $hosts, true)) {
+            if ($roles === [] || ! preg_match(self::SITE_HOST_RE, $host) || self::hostFixedDenied($host) || self::inDomains($host, self::hosts()) || in_array($host, $hosts, true)) {
                 continue;
             }
             if ($user->hasAnyRole($roles)) {
@@ -260,7 +260,7 @@ class MidaBrowser
      * lista de bloqueio. O portal das apólices (hosts(), t44 MED-1) também fica
      * de fora: só se chega lá pela ferramenta da apólice, com as suas verificações.
      * $allow (webAllowHosts() da pessoa, host EXATO) vence os sites com sessão,
-     * nunca a parte fixa nem o portal.
+     * nunca a parte fixa nem o portal (nem um subdomínio dele, t44 LOW-C).
      *
      * @param  list<string>  $allow
      */
@@ -275,7 +275,7 @@ class MidaBrowser
         if ($host === null || self::hostFixedDenied($host)) {
             return false;
         }
-        if (in_array($host, $allow, true) && ! in_array($host, self::hosts(), true)) {
+        if (in_array($host, $allow, true) && ! self::inDomains($host, self::hosts())) {
             return true;
         }
 
