@@ -39,6 +39,8 @@ export function observationFrom(response) {
         url: typeof snap.url === "string" ? snap.url : null,
         title: typeof snap.title === "string" ? snap.title.slice(0, 500) : null,
         text: typeof snap.text === "string" ? snap.text.slice(0, 20000) : null,
+        // LF-100716: a extensão diz se correu na web inteira; sem isso o servidor aplica as regras da lista.
+        web: snap.web === true,
         links: Array.isArray(snap.links) ? snap.links.slice(0, 300).map((l) => ({ n: l.n, text: String(l.text ?? "").slice(0, 120), href: typeof l.href === "string" ? l.href.slice(0, 2048) : null, kind: l.kind === "postback" ? "postback" : "href", ...(l.kind === "postback" && typeof l.target === "string" ? { target: l.target.slice(0, 200) } : {}) })) : [],
     };
     if (r.download && typeof r.download === "object") {
@@ -65,7 +67,7 @@ export async function runBrowserTask(action, { post, send = sendToExtension, onS
         return { type: "stop", message: "A extensão da Mida para o Chrome não está instalada ou ativa neste browser. Instale-a (Carregar expandida) e tente outra vez." };
     }
     onStatus(action.label ? `A abrir ${action.label}…` : "A abrir o portal da Real Vida…");
-    let response = await send("start", { url: action.start_url, hosts: action.hosts, allowPostback: action.allow_postback === true });
+    let response = await send("start", { url: action.start_url, hosts: action.hosts, allowPostback: action.allow_postback === true, web: action.web === true });
     for (let i = 0; i < maxSteps; i++) {
         if (stopped()) return stopTask();
         const res = await post(action.run_id, "step", { observation: observationFrom(response) });
@@ -78,10 +80,10 @@ export async function runBrowserTask(action, { post, send = sendToExtension, onS
         }
         if (next.type === "click") {
             onStatus(`A abrir «${next.label || "ligação"}»…`);
-            response = await send("click", { n: next.n, allowPostback: next.allow_postback === true, hosts: next.hosts });
+            response = await send("click", { n: next.n, allowPostback: next.allow_postback === true, hosts: next.hosts, web: next.web === true });
         } else if (next.type === "fetch") {
             onStatus(`A descarregar «${next.label || "documento"}»…`);
-            response = await send("fetch", { n: next.n, allowPostback: next.allow_postback === true, hosts: next.hosts }, { timeoutMs: 90000 });
+            response = await send("fetch", { n: next.n, allowPostback: next.allow_postback === true, hosts: next.hosts, web: next.web === true }, { timeoutMs: 90000 });
         } else {
             response = await send("snapshot");
         }

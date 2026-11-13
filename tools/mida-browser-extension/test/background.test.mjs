@@ -24,9 +24,11 @@ function boot(opts = {}) {
     runtime: { id: 'ext', onMessage: events() },
     storage: {
       session: { get: async () => ({}), set: async () => {} },
-      local: { get: async () => ({}), set: async () => {} },
+      // LF-100716: opts.webMode = the «Permitir a web inteira» switch; opts.granted = Chrome's https://*/* permission.
+      local: { get: async (k) => (k === 'webMode' && opts.webMode ? { webMode: true } : {}), set: async () => {} },
       onChanged: events(),
     },
+    permissions: { contains: async ({ origins }) => opts.granted !== false && JSON.stringify(origins) === '["https://*/*"]' },
     tabs: {
       onUpdated: events(), onRemoved: events(),
       get: async (id) => { if (!tabs.has(id)) throw new Error('no tab'); return { ...tabs.get(id) }; },
@@ -293,4 +295,70 @@ test('worker console output is status words only', async () => {
   await w.send('snapshot', {});
   assert.ok(w.logs.length > 0);
   for (const l of w.logs) assert.match(l, /^\[mida\]( [a-z_]+)+$/);
+});
+
+// ---------------------------------------------------------------- LF-100716: whole-web mode
+
+const WEB = 'https://www.example-restaurante.pt/menu';
+
+test('LF-100716: switch off → list rules even when the platform asks for the whole web', async () => {
+  const w = boot();
+  assert.equal((await w.send('hello', {})).result.web, false);
+  assert.equal((await w.send('start', { url: WEB, hosts: H, web: true })).error, 'host_not_allowed');
+  assert.equal(w.calls.created.length, 0);
+  // On the list it still works, and says it is NOT on the whole web.
+  const r = await w.send('start', { ...START, web: true });
+  assert.equal(r.ok, true);
+  assert.equal(r.result.web, false);
+});
+
+test('LF-100716: switch on without Chrome\'s permission → list rules', async () => {
+  const w = boot({ webMode: true, granted: false });
+  assert.equal((await w.send('hello', {})).result.web, false);
+  assert.equal((await w.send('start', { url: WEB, hosts: H, web: true })).error, 'host_not_allowed');
+});
+
+test('LF-100716: switch on but the server in list mode (web not asked) → list rules', async () => {
+  const w = boot({ webMode: true });
+  assert.equal((await w.send('hello', {})).result.web, true);
+  assert.equal((await w.send('start', { url: WEB, hosts: H })).error, 'host_not_allowed');
+  assert.equal((await w.send('start', { url: WEB, hosts: H, web: false })).error, 'host_not_allowed');
+  assert.equal(w.calls.created.length, 0);
+  // A list run stays a list run: a later command cannot widen it.
+  assert.equal((await w.send('start', START)).ok, true);
+  assert.equal((await w.send('open', { url: WEB, hosts: H, web: true })).error, 'host_not_allowed');
+});
+
+test('LF-100716: both on → any https site; the denylist is refused at start and on open', async () => {
+  const w = boot({ webMode: true });
+  const r = await w.send('start', { url: WEB, hosts: H, web: true });
+  assert.equal(r.ok, true);
+  assert.equal(r.result.web, true);
+  for (const url of ['https://lf.outsmartis.dev/admin', 'https://www.lfimovida.pt/', 'https://mail.google.com/', 'https://webmail.empresa.pt/',
+    'https://127.0.0.1/', 'https://192.168.1.1/', 'https://[::1]/', 'http://www.example-restaurante.pt/', 'https://intranet/']) {
+    assert.equal((await w.send('open', { url, hosts: H, web: true })).error, 'host_not_allowed', url);
+    assert.equal((await w.send('start', { url, hosts: H, web: true })).error, 'host_not_allowed', url);
+  }
+});
+
+test('LF-100716: a redirect onto a denied host ends a whole-web run', async () => {
+  const w = boot({ webMode: true });
+  assert.equal((await w.send('start', { url: WEB, hosts: H, web: true })).ok, true);
+  w.tabs.get(10).url = 'https://mail.google.com/mail/u/0/';
+  w.chrome.tabs.onUpdated.fire(10, { url: 'https://mail.google.com/mail/u/0/' }, {});
+  assert.equal(await eventually(async () => (await w.send('snapshot', {})).error, 'host_not_allowed'), 'host_not_allowed');
+});
+
+test('LF-100716: turning the switch off mid-run narrows the run back to the list', async () => {
+  const w = boot({ webMode: true });
+  assert.equal((await w.send('start', { url: WEB, hosts: H, web: true })).ok, true);
+  w.chrome.storage.onChanged.fire({ webMode: { newValue: false } }, 'local');
+  assert.equal((await w.send('snapshot', {})).error, 'host_not_allowed');
+});
+
+test('LF-100716: whole-web fetch still only downloads from the page\'s own host', async () => {
+  const w = boot({ webMode: true, driver: { resolveDownload: { ok: true, kind: 'href', href: 'https://cdn.other-site.pt/a.pdf' } } });
+  assert.equal((await w.send('start', { url: WEB, hosts: H, web: true })).ok, true);
+  assert.equal((await w.send('fetch', { n: 1, hosts: H, web: true })).error, 'host_not_allowed');
+  assert.equal(w.calls.downloads.length, 0);
 });

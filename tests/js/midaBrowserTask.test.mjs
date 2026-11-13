@@ -40,8 +40,8 @@ test('start → click → fetch → done, each step relayed to the server and th
 
     assert.strictEqual(final.type, 'done');
     assert.deepStrictEqual(f.sent.map((s) => s.type), ['hello', 'start', 'click', 'fetch', 'stop']);
-    assert.deepStrictEqual(f.sent[1].payload, { url: action.start_url, hosts: action.hosts, allowPostback: true });
-    assert.deepStrictEqual(f.sent[2].payload, { n: 1, allowPostback: true, hosts: action.hosts });
+    assert.deepStrictEqual(f.sent[1].payload, { url: action.start_url, hosts: action.hosts, allowPostback: true, web: false });
+    assert.deepStrictEqual(f.sent[2].payload, { n: 1, allowPostback: true, hosts: action.hosts, web: false });
     // The server gets the file NAME, size and state only: never bytes nor a path.
     const third = f.posted[2].body.observation;
     assert.deepStrictEqual(third.download, { filename: 'CP.pdf', size: 1, state: 'complete' });
@@ -88,7 +88,7 @@ test('site runs: the start goes to the approved site with postbacks off', async 
     const f = fakes([{ type: 'done', message: 'Feito.' }]);
     const statuses = [];
     await runBrowserTask(site, { post: f.post, send: f.send, onStatus: (t) => statuses.push(t) });
-    assert.deepStrictEqual(f.sent[1].payload, { url: site.start_url, hosts: site.hosts, allowPostback: false });
+    assert.deepStrictEqual(f.sent[1].payload, { url: site.start_url, hosts: site.hosts, allowPostback: false, web: false });
     assert.strictEqual(statuses[0], 'A abrir o site www.realvidaseguros.pt…');
 });
 
@@ -98,4 +98,28 @@ test('#1034 review: page text in the summary cannot form a markdown link or HTML
     assert.ok(!text.includes('<'), text);
     assert.match(text, /Atualize os dados/);
     assert.strictEqual(plainPageText('`a` [b] <c>'), 'a b c');
+});
+
+test('LF-100716: a whole-web run asks the extension for the web; each step relays the server\'s web flag', async () => {
+    const web = { kind: 'browser_task', label: 'o site dre.pt', run_id: 'c'.repeat(32), start_url: 'https://dre.pt/', hosts: ['www.realvidaseguros.pt'], allow_postback: false, web: true };
+    const f = fakes([
+        { type: 'click', n: 1, label: 'Lei', allow_postback: false, hosts: web.hosts, web: true },
+        { type: 'click', n: 2, label: 'Outra', allow_postback: false, hosts: web.hosts, web: false },
+        { type: 'done', message: 'Feito.' },
+    ]);
+    await runBrowserTask(web, { post: f.post, send: f.send });
+    assert.deepStrictEqual(f.sent[1].payload, { url: web.start_url, hosts: web.hosts, allowPostback: false, web: true });
+    assert.strictEqual(f.sent[2].payload.web, true);
+    assert.strictEqual(f.sent[3].payload.web, false);
+    // 'true' (string) is not true.
+    const f2 = fakes([{ type: 'done', message: 'x' }]);
+    await runBrowserTask({ ...web, web: 'true' }, { post: f2.post, send: f2.send });
+    assert.strictEqual(f2.sent[1].payload.web, false);
+});
+
+test('LF-100716: the observation says whether the extension ran on the whole web (only a strict true counts)', () => {
+    assert.strictEqual(observationFrom({ ok: true, result: { url: 'https://dre.pt/', links: [], web: true } }).web, true);
+    assert.strictEqual(observationFrom({ ok: true, result: { url: 'https://dre.pt/', links: [], web: 'true' } }).web, false);
+    assert.strictEqual(observationFrom({ ok: true, result: { url: 'https://dre.pt/', links: [] } }).web, false);
+    assert.strictEqual(observationFrom({ ok: true, result: { download: { filename: 'a.pdf', size: 1, state: 'complete' }, snapshot: { url: 'https://dre.pt/', links: [], web: true } } }).web, true);
 });

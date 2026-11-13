@@ -8,7 +8,7 @@
 (function (root) {
   'use strict';
 
-  var VERSION = '0.1.0';
+  var VERSION = '0.2.0';
 
   var PLATFORM_ORIGINS = [
     'https://lf.outsmartis.dev',
@@ -18,6 +18,25 @@
 
   // LF-1676: the agent portal (policy runs) and the public site (product documents).
   var DEFAULT_HOSTS = ['online.realvidaseguros.pt', 'www.realvidaseguros.pt'];
+
+  // LF-100716 — «Permitir a web inteira» (options): the optional host permission it asks for.
+  var WEB_ORIGINS = ['https://*/*'];
+
+  // LF-100716 — the denylist of the whole-web mode. A host is refused when it IS
+  // one of these domains or a subdomain of one. The SAME list is
+  // MidaBrowser::DENIED_DOMAINS on the server; a test compares the two.
+  var DENIED_DOMAINS = [
+    'lfimovida.pt', 'outsmartis.dev',
+    'gmail.com', 'mail.google.com', 'outlook.com', 'outlook.live.com', 'outlook.office.com', 'outlook.office365.com',
+    'hotmail.com', 'live.com', 'mail.yahoo.com', 'mail.proton.me', 'icloud.com', 'mail.sapo.pt', 'webmail.meo.pt',
+    'localhost', 'local', 'internal', 'lan', 'intranet', 'home.arpa', 'arpa', 'ts.net',
+    'nip.io', 'sslip.io', 'xip.io', 'localtest.me', 'lvh.me',
+  ];
+
+  // First host label that means mail or a hosting panel (MidaBrowser::DENIED_LABELS).
+  var DENIED_LABELS = [
+    'mail', 'webmail', 'email', 'correio', 'owa', 'imap', 'smtp', 'pop', 'pop3', 'roundcube', 'cpanel', 'webdisk', 'autodiscover',
+  ];
 
   var LIMITS = {
     textChars: 6000,
@@ -75,22 +94,63 @@
     }
   }
 
-  /** https only, exact hostname match against the intersection, no credentials in the URL. */
+  /**
+   * LF-100716 — denied host: a denied domain or subdomain, a mail label, the
+   * platform itself, an IP (v4, v6, or the numeric/hex forms a browser reads as
+   * one) or a name without a dot.
+   */
+  function hostDenied(host) {
+    if (typeof host !== 'string') return true;
+    var h = host.trim().toLowerCase().replace(/\.$/, '');
+    if (h === '' || h.indexOf('.') === -1 || h.indexOf(':') !== -1 || h.indexOf('[') !== -1) return true;
+    var labels = h.split('.');
+    if (/^(\d+|0x[0-9a-f]*)$/.test(labels[labels.length - 1]) || DENIED_LABELS.indexOf(labels[0]) !== -1) return true;
+    var platform = PLATFORM_ORIGINS.map(function (o) { return o.replace(/^https:\/\//, ''); });
+    var all = DENIED_DOMAINS.concat(platform);
+    for (var i = 0; i < all.length; i++) {
+      if (h === all[i] || h.slice(-(all[i].length + 1)) === '.' + all[i]) return true;
+    }
+    return false;
+  }
+
+  /** No credentials in the URL. */
+  function hostAllowedShape(u) {
+    if (u.username || u.password) return false;
+    return true;
+  }
+
+  /** https only, exact hostname match against the intersection, no credentials in the URL, never a denied host. */
   function hostAllowed(url, builtIn, platformHosts) {
     var u = parseUrl(url);
     if (!u || u.protocol !== 'https:') return false;
-    if (u.username || u.password) return false;
+    if (!hostAllowedShape(u)) return false;
     var host = u.hostname.toLowerCase().replace(/\.$/, '');
+    if (hostDenied(host)) return false;
     return effectiveHosts(builtIn, platformHosts).indexOf(host) !== -1;
   }
 
-  /** Download (fetch) targets: allowlisted AND on the same host as the page the run tab shows. */
-  function fetchAllowed(url, pageUrl, builtIn, platformHosts) {
+  /** LF-100716 — whole-web mode: https, default port, no credentials, not a denied host. */
+  function webAllowed(url) {
+    var u = parseUrl(url);
+    if (!u || u.protocol !== 'https:') return false;
+    if (u.port !== '') return false;
+    return hostAllowedShape(u) && !hostDenied(u.hostname);
+  }
+
+  /** The rule of a run: ctx.web === true -> denylist only; otherwise the host lists. */
+  function urlAllowed(url, ctx) {
+    var c = ctx || {};
+    return c.web === true ? webAllowed(url) : hostAllowed(url, c.builtIn, c.hosts);
+  }
+
+  /** Download (fetch) targets: allowed AND on the same host as the page the run tab shows. */
+  function fetchAllowed(url, pageUrl, builtIn, platformHosts, web) {
     var u = parseUrl(url);
     var p = parseUrl(pageUrl);
     if (!u || !p) return false;
     if (u.hostname.toLowerCase() !== p.hostname.toLowerCase()) return false;
-    return hostAllowed(url, builtIn, platformHosts) && hostAllowed(pageUrl, builtIn, platformHosts);
+    var ctx = { builtIn: builtIn, hosts: platformHosts, web: web === true };
+    return urlAllowed(url, ctx) && urlAllowed(pageUrl, ctx);
   }
 
   function isPlatformOrigin(origin) {
@@ -150,7 +210,7 @@
       return { ok: true, kind: 'postback', target: c.target, argument: c.argument };
     }
     if (c.kind === 'href') {
-      if (!hostAllowed(c.href, ctx && ctx.builtIn, ctx && ctx.hosts)) return { ok: false, error: 'host_not_allowed' };
+      if (!urlAllowed(c.href, ctx)) return { ok: false, error: 'host_not_allowed' };
       return { ok: true, kind: 'href', href: c.href };
     }
     return { ok: false, error: 'not_a_link' };
@@ -221,7 +281,7 @@
 
   /**
    * Does a chrome.downloads item belong to the action Mida just performed?
-   * opts = {builtIn, hosts, since (ms epoch when the action started), href?}.
+   * opts = {builtIn, hosts, web?, since (ms epoch when the action started), href?}.
    * Must have started at/after `since`, its referrer or final URL must be on an
    * allowed host, and for an 'href' download its URL must be exactly that href.
    * No fallback: anything else is not ours.
@@ -232,7 +292,7 @@
     // 2 s slack: Chrome may round startTime down; host + URL checks still apply.
     if (!(started >= opts.since - 2000)) return false;
     var finalUrl = item.finalUrl || item.url;
-    if (!hostAllowed(item.referrer, opts.builtIn, opts.hosts) && !hostAllowed(finalUrl, opts.builtIn, opts.hosts)) return false;
+    if (!urlAllowed(item.referrer, opts) && !urlAllowed(finalUrl, opts)) return false;
     if (typeof opts.href === 'string' && item.url !== opts.href && item.finalUrl !== opts.href) return false;
     return true;
   }
@@ -261,6 +321,7 @@
     if (COMMAND_TYPES.indexOf(msg.type) === -1) return 'bad_request';
     var p = msg.payload || {};
     if (typeof p !== 'object') return 'bad_request';
+    if (p.web !== undefined && typeof p.web !== 'boolean') return 'bad_request';
     switch (msg.type) {
       case 'start':
       case 'open':
@@ -337,6 +398,12 @@
     VERSION: VERSION,
     PLATFORM_ORIGINS: PLATFORM_ORIGINS,
     DEFAULT_HOSTS: DEFAULT_HOSTS,
+    WEB_ORIGINS: WEB_ORIGINS,
+    DENIED_DOMAINS: DENIED_DOMAINS,
+    DENIED_LABELS: DENIED_LABELS,
+    hostDenied: hostDenied,
+    webAllowed: webAllowed,
+    urlAllowed: urlAllowed,
     LIMITS: LIMITS,
     ERRORS: ERRORS,
     COMMAND_TYPES: COMMAND_TYPES,

@@ -183,6 +183,12 @@ return [
         // é o valor por omissão quando a definição não existe (hosts separados
         // por vírgulas). O portal das apólices (browser_hosts) não muda.
         'browser_sites' => EnvDefault::get('MIDA_BROWSER_SITES', 'www.realvidaseguros.pt'),
+        // LF-100716 — `list` (por omissão): só os sites da lista acima. `smart`
+        // («modo inteligente», André 12-13/11): qualquer site https fora da lista
+        // de bloqueio (MidaBrowser::DENIED_DOMAINS), depois de o modelo julgar que
+        // o pedido é útil para o trabalho na L&F. Só vale com a opção «Permitir a
+        // web inteira» também ligada na extensão; senão aplicam-se as regras da lista.
+        'browser_web_mode' => EnvDefault::get('MIDA_BROWSER_WEB_MODE', 'list'),
         // LF-100059 — fornecedor de IA por funcionalidade de TEXTO: `azure` (por
         // omissão) ou `fireworks`. MIDA_PROVIDER é o nome antigo do do chat e
         // continua a valer quando MIDA_AI_PROVIDER não está definida. A OCR do

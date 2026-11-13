@@ -520,7 +520,9 @@ class MidaToolRegistry
             $name === \App\Services\Mida\Browser\MidaBrowser::TOOL => \App\Services\Mida\Browser\MidaBrowser::allows($user) && \App\Support\ReviewProposalsAccess::allows($user),
             // LF-1676 — documentos PÚBLICOS de um produto: a mesma flag e papéis, sem
             // ReviewProposalsAccess (não há cliente nem apólice); precisa de um site aprovado.
-            $name === \App\Services\Mida\Browser\MidaBrowser::SITE_TOOL => \App\Services\Mida\Browser\MidaBrowser::allows($user) && \App\Services\Mida\Browser\MidaBrowser::siteHosts() !== [],
+            // LF-100716: no modo inteligente (web inteira) a lista pode estar vazia.
+            $name === \App\Services\Mida\Browser\MidaBrowser::SITE_TOOL => \App\Services\Mida\Browser\MidaBrowser::allows($user)
+                && (\App\Services\Mida\Browser\MidaBrowser::webMode() || \App\Services\Mida\Browser\MidaBrowser::siteHosts() !== []),
             $name === 'get_house' => MidaPageContext::enabled() && \App\Support\HousingManagementAccess::allows($user),
             in_array($name, ['navigate_platform', 'get_current_user', 'remember', 'forget', 'search_user_manual',
                 'search_product_docs', 'search_internal_docs', 'search_dre', 'search_asf', 'search_bdp', 'search_impic'], true) => true,
@@ -1358,7 +1360,8 @@ class MidaToolRegistry
     private function browserFetchSiteDocuments(array $args, User $user): array
     {
         $browser = \App\Services\Mida\Browser\MidaBrowser::class;
-        if (! $browser::allows($user) || $this->conversationId === null || $browser::siteHosts() === []) {
+        $web = $browser::webMode();
+        if (! $browser::allows($user) || $this->conversationId === null || (! $web && $browser::siteHosts() === [])) {
             return $this->fail('Esta função não está disponível.');
         }
         $request = trim((string) ($args['request'] ?? ''));
@@ -1367,7 +1370,13 @@ class MidaToolRegistry
         }
         $startUrl = $browser::siteStartUrl(is_string($args['start_url'] ?? null) ? $args['start_url'] : null);
         if ($startUrl === null) {
-            return $this->fail('Esse endereço não está na lista de sites aprovados. Sites aprovados: '.implode(', ', $browser::siteHosts()).'.');
+            return $this->fail($web
+                ? 'Esse endereço não é permitido: só sites https, fora do correio, da própria plataforma e de endereços internos.'
+                : 'Esse endereço não está na lista de sites aprovados. Sites aprovados: '.implode(', ', $browser::siteHosts()).'.');
+        }
+        // LF-100716 — modo inteligente: o modelo julga só o pedido («útil para a L&F?») antes de abrir o browser.
+        if ($web && ! app(\App\Services\Mida\Browser\MidaBrowserJudge::class)->judge($user, $request, parse_url($startUrl, PHP_URL_HOST))['allowed']) {
+            return $this->fail(\App\Services\Mida\Browser\MidaBrowserJudge::REFUSAL);
         }
         $action = app($browser)->startSite($user, $this->conversationId, $request, $startUrl);
 
@@ -4395,7 +4404,10 @@ class MidaToolRegistry
                 'roles' => '*',
                 'def' => [
                     'name' => \App\Services\Mida\Browser\MidaBrowser::SITE_TOOL,
-                    'description' => 'Abre no Chrome do utilizador (extensão da Mida) o site PÚBLICO de uma seguradora da lista aprovada pela L&F e descarrega para o computador dele os documentos públicos de um PRODUTO (Condições Gerais, Informações Pré-contratuais/IPID, Brochura, Ficha de produto). Use quando o utilizador pedir para ir buscar/descarregar os documentos de um produto a um site de seguradora (ex.: «Descarrega os documentos do Real Habitação da Real Vida»). Para os documentos da apólice de um cliente, use browser_fetch_policy_documents. Não precisa de apólice nem de sessão iniciada.',
+                    'description' => \App\Services\Mida\Browser\MidaBrowser::webMode()
+                        // LF-100716 — modo inteligente: a web inteira, para pedidos de trabalho.
+                        ? 'Abre um site no Chrome do utilizador (extensão da Mida) e, para um pedido de TRABALHO na L&F, lê páginas, segue ligações e descarrega documentos para o computador dele (ex.: documentos de um produto de uma seguradora, uma lei, o menu e o contacto de um restaurante para um almoço de trabalho). Só lê e descarrega: nunca escreve, reserva nem paga. Indique start_url (https; pode ser uma pesquisa, ex.: https://duckduckgo.com/html/?q=...). Para os documentos da apólice de um cliente, use browser_fetch_policy_documents. Não pede palavras-passe.'
+                        : 'Abre no Chrome do utilizador (extensão da Mida) o site PÚBLICO de uma seguradora da lista aprovada pela L&F e descarrega para o computador dele os documentos públicos de um PRODUTO (Condições Gerais, Informações Pré-contratuais/IPID, Brochura, Ficha de produto). Use quando o utilizador pedir para ir buscar/descarregar os documentos de um produto a um site de seguradora (ex.: «Descarrega os documentos do Real Habitação da Real Vida»). Para os documentos da apólice de um cliente, use browser_fetch_policy_documents. Não precisa de apólice nem de sessão iniciada.',
                     'parameters' => [
                         'type' => 'object', 'required' => ['request'],
                         'properties' => [
