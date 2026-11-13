@@ -22,13 +22,17 @@ use Illuminate\Support\Facades\Storage;
  * vídeos da Academia, etc. guardam caminhos nas mesmas pastas). Um URL antigo
  * «…/storage/<caminho>» conta como o caminho, e um valor em JSON conta com
  * cada texto lá dentro. É de propósito largo: na dúvida
- * um ficheiro conta como usado, para a lista nunca nomear um ficheiro vivo.
+ * um ficheiro conta como usado. Mesmo assim é uma heurística (um caminho numa
+ * coluna com outro nome não é visto): antes de apagar alguma coisa da lista,
+ * uma pessoa confirma ficheiro a ficheiro. Ficheiros com menos de --min-age
+ * minutos ficam de fora (uploads a meio).
  */
 class ListOrphanDocumentFiles extends Command
 {
     protected $signature = 'documents:orphan-files
                             {--json : Escreve o resultado completo em JSON}
-                            {--limit=50 : Quantos caminhos mostrar na consola}';
+                            {--limit=50 : Quantos caminhos mostrar na consola}
+                            {--min-age=60 : Ignora ficheiros alterados há menos de N minutos (uploads a meio)}';
 
     protected $description = 'Lista (não apaga) os ficheiros de documentos no disco sem linha na base de dados (LF-100203).';
 
@@ -40,6 +44,10 @@ class ListOrphanDocumentFiles extends Command
     public function handle(): int
     {
         $referenced = $this->referencedPaths();
+        // An upload writes the file before its row commits (contracts, client
+        // email attachments, generated videos): a young file is not an orphan yet.
+        $cutoff = now()->subMinutes(max(0, (int) $this->option('min-age')))->getTimestamp();
+        $skippedYoung = 0;
 
         $orphans = [];
         foreach (self::DISKS as $disk) {
@@ -50,6 +58,10 @@ class ListOrphanDocumentFiles extends Command
                 }
                 foreach ($storage->allFiles($directory) as $path) {
                     if (isset($referenced[$path])) {
+                        continue;
+                    }
+                    if ($storage->lastModified($path) > $cutoff) {
+                        $skippedYoung++;
                         continue;
                     }
                     $orphans[] = [
@@ -73,6 +85,8 @@ class ListOrphanDocumentFiles extends Command
         if ($this->option('json')) {
             $this->line(json_encode([
                 'orphans' => count($orphans),
+                'skipped_recent' => $skippedYoung,
+                'scanned_at' => now()->toIso8601String(),
                 'bytes' => array_sum(array_column($orphans, 'bytes')),
                 'summary' => array_values($summary),
                 'files' => $orphans,
@@ -82,6 +96,7 @@ class ListOrphanDocumentFiles extends Command
         }
 
         $this->info(count($orphans).' ficheiro(s) sem linha na base de dados, '.$this->humanBytes(array_sum(array_column($orphans, 'bytes'))).'. Nada foi apagado.');
+        $this->line('Varrido às '.now()->format('Y-m-d H:i').'; '.$skippedYoung.' ficheiro(s) recente(s) ignorado(s) (--min-age).');
         if ($summary !== []) {
             $this->table(['Disco', 'Pasta', 'Ficheiros', 'Tamanho'], array_map(
                 fn ($row) => [$row['disk'], $row['directory'], $row['files'], $this->humanBytes($row['bytes'])],
@@ -104,7 +119,7 @@ class ListOrphanDocumentFiles extends Command
     {
         $columns = DB::table('information_schema.COLUMNS')
             ->where('TABLE_SCHEMA', DB::getDatabaseName())
-            ->whereIn('DATA_TYPE', ['varchar', 'char', 'text', 'tinytext', 'mediumtext', 'longtext'])
+            ->whereIn('DATA_TYPE', ['varchar', 'char', 'text', 'tinytext', 'mediumtext', 'longtext', 'json'])
             ->where(function ($q) {
                 $q->where('COLUMN_NAME', 'like', '%path%')
                     ->orWhere('COLUMN_NAME', 'like', '%file%')
@@ -146,10 +161,12 @@ class ListOrphanDocumentFiles extends Command
                 return;
             }
         }
-        $paths[ltrim($value, '/')] = true;
-        $at = strpos($value, '/storage/');
-        if ($at !== false) {
-            $paths[substr($value, $at + strlen('/storage/'))] = true;
+        foreach (array_unique([$value, rawurldecode($value)]) as $candidate) {
+            $paths[ltrim($candidate, '/')] = true;
+            $at = strpos($candidate, '/storage/');
+            if ($at !== false) {
+                $paths[substr($candidate, $at + strlen('/storage/'))] = true;
+            }
         }
     }
 

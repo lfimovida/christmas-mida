@@ -121,6 +121,7 @@ class DocumentOrphanFilesTest extends TestCase
         // a path held inside a JSON value of some other path-like column
         Document::create(['name' => 'Json', 'path' => null, 'url' => json_encode(['files' => ['commissions/json-held.pdf']])]);
 
+        $this->travel(2)->hours(); // past --min-age (60 min)
         $this->assertSame(0, \Illuminate\Support\Facades\Artisan::call('documents:orphan-files', ['--json' => true]));
         $out = json_decode(trim(\Illuminate\Support\Facades\Artisan::output()), true);
 
@@ -138,11 +139,41 @@ class DocumentOrphanFilesTest extends TestCase
         Storage::fake('private');
         Storage::fake('public');
         Storage::disk('private')->put('academy/x/a.pdf', 'a');
+        $this->travel(2)->hours();
 
         $this->artisan('documents:orphan-files')
             ->expectsOutputToContain('1 ficheiro(s) sem linha na base de dados, 0 KB. Nada foi apagado.')
             ->expectsOutputToContain('private: academy/x/a.pdf')
             ->assertSuccessful();
         Storage::disk('private')->assertExists('academy/x/a.pdf');
+    }
+
+    /** In-flight uploads write the file before the row commits: a young file is not listed (review #1124). */
+    public function test_files_younger_than_min_age_are_not_listed(): void
+    {
+        Storage::fake('private');
+        Storage::fake('public');
+        Storage::disk('private')->put('proposals/9/just-uploaded.pdf', 'new');
+
+        \Illuminate\Support\Facades\Artisan::call('documents:orphan-files', ['--json' => true]);
+        $young = json_decode(trim(\Illuminate\Support\Facades\Artisan::output()), true);
+        $this->assertSame(0, $young['orphans']);
+        $this->assertSame(1, $young['skipped_recent']);
+
+        \Illuminate\Support\Facades\Artisan::call('documents:orphan-files', ['--json' => true, '--min-age' => 0]);
+        $this->assertSame(1, json_decode(trim(\Illuminate\Support\Facades\Artisan::output()), true)['orphans']);
+    }
+
+    /** An old /storage URL with escaped characters still counts as the file it names (review #1124). */
+    public function test_an_escaped_legacy_url_still_references_its_file(): void
+    {
+        Storage::fake('private');
+        Storage::fake('public');
+        Storage::disk('public')->put('documents/Cartão Cidadão.pdf', 'cc');
+        Document::create(['name' => 'CC antigo', 'path' => null, 'url' => 'https://lfimovida.pt/storage/documents/Cart%C3%A3o%20Cidad%C3%A3o.pdf']);
+        $this->travel(2)->hours();
+
+        \Illuminate\Support\Facades\Artisan::call('documents:orphan-files', ['--json' => true]);
+        $this->assertSame(0, json_decode(trim(\Illuminate\Support\Facades\Artisan::output()), true)['orphans']);
     }
 }
