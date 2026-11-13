@@ -450,7 +450,7 @@
 
   var LOG_WORDS = COMMAND_TYPES.concat(ERRORS, [
     'ok', 'injected', 'loaded', 'navigating', 'quiet', 'stopped', 'run_ended', 'overlay',
-    'download_started', 'download_complete',
+    'download_started', 'download_complete', 'download_refused',
   ]);
 
   /** Console logging restricted to fixed status words: page text can never reach the console. */

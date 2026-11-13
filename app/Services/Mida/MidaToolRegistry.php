@@ -1356,6 +1356,26 @@ class MidaToolRegistry
         ], JSON_UNESCAPED_UNICODE)];
     }
 
+    /**
+     * LF-100716 — as palavras da própria pessoa para o juízo do browser: as 2
+     * mensagens anteriores dela nesta conversa e a deste turno (a mais recente
+     * no fim). Só mensagens com role 'user' (nunca texto da Mida nem de
+     * páginas). Sem mensagem neste turno: nenhuma (o juízo diz «não»).
+     *
+     * @return list<string>
+     */
+    private function personMessages(): array
+    {
+        if ($this->turnText === null || trim($this->turnText) === '') {
+            return [];
+        }
+        $previous = $this->conversationId === null ? [] : \App\Models\MidaMessage::where('conversation_id', $this->conversationId)
+            ->where('role', 'user')->where('content', '!=', 'Removido')
+            ->orderByDesc('id')->limit(\App\Services\Mida\Browser\MidaBrowserJudge::MAX_MESSAGES - 1)->pluck('content')->reverse()->map(fn ($c) => (string) $c)->values()->all();
+
+        return [...$previous, $this->turnText];
+    }
+
     /** LF-1676 — os documentos públicos de um produto num site de seguradora aprovado. */
     private function browserFetchSiteDocuments(array $args, User $user): array
     {
@@ -1375,9 +1395,9 @@ class MidaToolRegistry
                 ? 'Esse endereço não é permitido: só sites https, fora do correio, de contas com sessão iniciada (bancos, Finanças, redes sociais, Google Drive), do portal das apólices, da própria plataforma e de endereços internos.'
                 : 'Esse endereço não está na lista de sites aprovados. Sites aprovados: '.implode(', ', $browser::siteHosts()).'.');
         }
-        // LF-100716 — modo inteligente: o modelo julga a mensagem da PRÓPRIA pessoa neste turno
-        // («útil para a L&F?»), não o pedido que o modelo do chat escreveu, antes de abrir o browser.
-        if ($web && ! app(\App\Services\Mida\Browser\MidaBrowserJudge::class)->judge($user, $this->turnText, parse_url($startUrl, PHP_URL_HOST))['allowed']) {
+        // LF-100716 — modo inteligente: o modelo julga as mensagens da PRÓPRIA pessoa (as últimas,
+        // para um «sim» ter contexto), nunca o pedido que o modelo do chat escreveu, antes de abrir o browser.
+        if ($web && ! app(\App\Services\Mida\Browser\MidaBrowserJudge::class)->judge($user, $this->personMessages(), parse_url($startUrl, PHP_URL_HOST))['allowed']) {
             return $this->fail(\App\Services\Mida\Browser\MidaBrowserJudge::REFUSAL);
         }
         $action = app($browser)->startSite($user, $this->conversationId, $request, $startUrl);

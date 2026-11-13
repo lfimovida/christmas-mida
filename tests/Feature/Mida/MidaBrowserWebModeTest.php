@@ -70,6 +70,9 @@ class MidaBrowserWebModeTest extends TestCase
                 if (str_contains($messages[0]['content'], 'útil para o TRABALHO na L&F')) {
                     $this->model->judged[] = $messages;
                     $answer = array_shift($this->model->judge) ?? '{"useful":"no","reason":"sem resposta"}';
+                    if ($answer instanceof \Closure) {
+                        $answer = $answer($messages);
+                    }
                     if ($answer instanceof \Throwable) {
                         throw $answer;
                     }
@@ -462,5 +465,48 @@ class MidaBrowserWebModeTest extends TestCase
         $documents = $this->step($runId, $this->page(self::WEB))->json('action.documents');
         $this->assertSame(['Menu.PDF'], array_column($documents, 'name'));
         $this->assertTrue(collect($this->logs)->contains(fn ($l) => ($l[1]['event'] ?? null) === 'download_type_refused'));
+    }
+
+    /**
+     * Um «sim» sozinho não é recusado: o juízo vê as últimas mensagens da PESSOA
+     * (nunca as da Mida). O modelo falso decide pelo que vê: «Tribunal» → sim.
+     */
+    public function test_a_short_follow_up_is_judged_with_the_persons_previous_messages(): void
+    {
+        $byContent = fn (array $messages) => str_contains($messages[1]['content'], 'Tribunal')
+            ? '{"useful":"yes","reason":"Tribunal."}' : '{"useful":"no","reason":"Sem contexto de trabalho."}';
+        $say = fn (string $role, string $content) => $this->conversation->messages()->create(['role' => $role, 'content' => $content, 'tokens_used' => 0,
+            'tool_calls' => ['untrusted_content' => false, 'memory_ids' => [], 'memory_versions' => []]]);
+
+        $say('user', 'procura o horário do Tribunal de Lisboa');
+        $say('assistant', 'Quer que abra o site do Tribunal? SEGREDO-DA-MIDA');
+        $this->model->judge[] = $byContent;
+        $result = $this->start(['request' => 'horário do Tribunal de Lisboa', 'start_url' => 'https://www.tribunais.org.pt/'], 'sim');
+        $this->assertTrue($result['ok'], json_encode($result, JSON_UNESCAPED_UNICODE));
+        $seen = $this->model->judged[0][1]['content'];
+        $this->assertStringContainsString("<pedido>\nprocura o horário do Tribunal de Lisboa\nsim\n</pedido>", $seen, 'as duas, a mais recente no fim');
+        $this->assertStringNotContainsString('SEGREDO-DA-MIDA', $seen, 'nunca texto da Mida');
+        $text = "procura o horário do Tribunal de Lisboa\nsim";
+        $this->assertSame(['user_id' => $this->ceo->id, 'verdict' => 'yes', 'reason_code' => 'model_yes', 'host' => 'www.tribunais.org.pt',
+            'request_length' => mb_strlen($text), 'request_sha256' => hash('sha256', $text)], $this->judgeLogs()[0]);
+
+        // Uma pessoa noutra conversa: um pedido pessoal e depois «sim» continua «não».
+        $this->conversation = MidaConversation::create(['user_id' => $this->ceo->id, 'title' => 'Outra']);
+        $say('user', 'bilhetes para o concerto de sábado');
+        $this->model->judge[] = $byContent;
+        $result = $this->start(['request' => 'horário do Tribunal de Lisboa', 'start_url' => 'https://www.tribunais.org.pt/'], 'sim');
+        $this->assertFalse($result['ok']);
+        $this->assertStringContainsString("bilhetes para o concerto de sábado\nsim", $this->model->judged[1][1]['content']);
+    }
+
+    /** Só as últimas 3 mensagens da pessoa contam (e a deste turno é a última). */
+    public function test_the_judge_sees_at_most_the_last_three_person_messages(): void
+    {
+        foreach (['um', 'dois', 'tres', 'quatro'] as $w) {
+            $this->conversation->messages()->create(['role' => 'user', 'content' => "mensagem {$w}", 'tokens_used' => 0, 'tool_calls' => []]);
+        }
+        $this->model->judge[] = '{"useful":"yes","reason":"ok"}';
+        $this->start(['request' => 'x', 'start_url' => self::WEB], 'mensagem atual');
+        $this->assertStringContainsString("<pedido>\nmensagem tres\nmensagem quatro\nmensagem atual\n</pedido>", $this->model->judged[0][1]['content']);
     }
 }

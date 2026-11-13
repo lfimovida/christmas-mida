@@ -249,9 +249,7 @@ function watchDownload(ctx, href) {
       var it = items && items[0];
       if (!it) return finish({ error: 'download_interrupted' });
       // LF-100716: on the whole web a download that ended on a denied host, or is not a document, is cancelled and deleted.
-      var refused = opts.web !== true ? null
-        : (!L.webAllowed(it.finalUrl || it.url) ? 'download_host_not_allowed'
-          : (L.documentTypeDenied(it.filename) ? 'download_type_not_allowed' : null));
+      var refused = opts.web !== true ? null : downloadRefusal(it);
       if (refused) {
         if (discarding) return;
         discarding = true;
@@ -260,11 +258,7 @@ function watchDownload(ctx, href) {
       if (it.state === 'complete' || it.state === 'interrupted' || why === 'timeout') finish({ item: it });
     }, function () { finish({ error: 'download_interrupted' }); });
   }
-  async function discard(it) {
-    try { await chrome.downloads.cancel(it.id); } catch (e) { /* already complete */ }
-    try { await chrome.downloads.removeFile(it.id); } catch (e) { /* cancel removed the partial file */ }
-    try { await chrome.downloads.erase({ id: it.id }); } catch (e) { /* gone */ }
-  }
+  function discard(it) { return discardDownload(it.id); }
   function onCreated(item) {
     if (chosen === null && L.downloadMatches(item, opts)) choose(item.id);
   }
@@ -283,6 +277,64 @@ function watchDownload(ctx, href) {
   chrome.downloads.onChanged.addListener(onChanged);
   return { promise: p, cancel: function () { finish({ error: 'cancelled' }); } };
 }
+
+// ------------------------------------------------------------------ downloads of a whole-web run
+
+var discarded = new Set();
+
+/** Cancel a download and delete its file (once per id). */
+async function discardDownload(id) {
+  if (discarded.has(id)) return;
+  discarded.add(id);
+  try { await chrome.downloads.cancel(id); } catch (e) { /* already complete */ }
+  try { await chrome.downloads.removeFile(id); } catch (e) { /* cancel removed the partial file */ }
+  try { await chrome.downloads.erase({ id: id }); } catch (e) { /* gone */ }
+}
+
+/** Why a whole-web download is refused (denied final host, not a document), or null. */
+function downloadRefusal(it) {
+  if (!L.webAllowed(it.finalUrl || it.url)) return 'download_host_not_allowed';
+  if (L.documentTypeDenied(it.filename)) return 'download_type_not_allowed';
+  return null;
+}
+
+/**
+ * LF-100716 — downloads a page starts by itself during a whole-web run (not
+ * through fetch_document) get the same checks. A download item has no tab id:
+ * it belongs to the run when its referrer is on the run tab's current host.
+ * Checked when created and again when Chrome knows its file name / final URL.
+ */
+var runDownloads = new Set();
+
+async function runTabHost() {
+  if (state.stopped || state.web !== true || !webSwitch) return null;
+  var t = await getTab(state.runTabId);
+  var u = t && t.url ? (function () { try { return new URL(t.url); } catch (e) { return null; } })() : null;
+  return u ? u.hostname.toLowerCase() : null;
+}
+
+async function checkRunDownload(id) {
+  var items;
+  try { items = await chrome.downloads.search({ id: id }); } catch (e) { return; }
+  var it = items && items[0];
+  if (it && downloadRefusal(it)) { log('download_refused'); await discardDownload(id); }
+}
+
+chrome.downloads.onCreated.addListener(function (item) {
+  ready.then(async function () {
+    var host = await runTabHost();
+    var ref = item.referrer ? (function () { try { return new URL(item.referrer).hostname.toLowerCase(); } catch (e) { return null; } })() : null;
+    if (!host || ref !== host) return;
+    runDownloads.add(item.id);
+    await checkRunDownload(item.id);
+  });
+});
+
+chrome.downloads.onChanged.addListener(function (delta) {
+  if (!runDownloads.has(delta.id) || !(delta.filename || delta.finalUrl || delta.state)) return;
+  if (delta.state && delta.state.current !== 'in_progress') runDownloads.delete(delta.id);
+  checkRunDownload(delta.id);
+});
 
 // ------------------------------------------------------------------ commands
 

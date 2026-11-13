@@ -447,3 +447,48 @@ test('LF-100716: a list (policy) run keeps any file type, as before', async () =
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.deepEqual(w.calls.discarded, []);
 });
+
+// ---------------------------------------------------------------- LF-100716: downloads a page starts by itself
+
+function pageDownload(w, id, { url, finalUrl, referrer, filename = '' }) {
+  const item = { id, url, finalUrl: finalUrl || url, referrer, filename, state: 'in_progress', startTime: new Date().toISOString() };
+  w.downloads.set(id, item);
+  w.chrome.downloads.onCreated.fire({ ...item });
+  return item;
+}
+const settle = () => new Promise((r) => setTimeout(r, 30));
+
+test('LF-100716: a download the page starts by itself in a whole-web run is checked like fetch_document', async () => {
+  const w = boot({ webMode: true });
+  assert.equal((await w.send('start', { url: WEB, hosts: H, web: true })).ok, true);
+  // Not a document: refused once Chrome knows the file name.
+  const exe = pageDownload(w, 50, { url: 'https://www.example-restaurante.pt/get?id=1', referrer: WEB });
+  await settle();
+  assert.deepEqual(w.calls.discarded, [], 'no name yet: nothing decided');
+  exe.filename = '/home/ana/Downloads/setup.exe';
+  w.chrome.downloads.onChanged.fire({ id: 50, filename: { current: exe.filename } });
+  await settle();
+  assert.deepEqual(w.calls.discarded, ['cancel 50', 'removeFile 50', 'erase 50']);
+  // Redirected to a denied host: refused at once.
+  pageDownload(w, 51, { url: 'https://www.example-restaurante.pt/menu.pdf', finalUrl: 'https://192.168.1.1/menu.pdf', referrer: WEB });
+  await settle();
+  assert.deepEqual(w.calls.discarded.slice(3), ['cancel 51', 'removeFile 51', 'erase 51']);
+  // A PDF from the run's site is kept.
+  pageDownload(w, 52, { url: 'https://www.example-restaurante.pt/menu.pdf', referrer: WEB, filename: '/home/ana/Downloads/menu.pdf' });
+  await settle();
+  assert.equal(w.calls.discarded.length, 6);
+});
+
+test('LF-100716: downloads from other tabs, list runs, or after the run stopped are left alone', async () => {
+  const w = boot({ webMode: true });
+  assert.equal((await w.send('start', { url: WEB, hosts: H, web: true })).ok, true);
+  pageDownload(w, 60, { url: 'https://outro.pt/setup.exe', referrer: 'https://outro.pt/', filename: '/d/setup.exe' });
+  await w.send('stop', {});
+  pageDownload(w, 61, { url: 'https://www.example-restaurante.pt/setup.exe', referrer: WEB, filename: '/d/setup.exe' });
+  const list = boot({ webMode: true });
+  assert.equal((await list.send('start', START)).ok, true);
+  pageDownload(list, 62, { url: `https://${RV}/x.zip`, referrer: PAGE, filename: '/d/x.zip' });
+  await settle();
+  assert.deepEqual(w.calls.discarded, []);
+  assert.deepEqual(list.calls.discarded, []);
+});
