@@ -80,6 +80,10 @@
     loadTimeoutMs: 20000,
     quietMs: 4000,
     cursorMs: 600,
+    // LF-100716 (TOConline): open shadow roots read by a snapshot (Polymer / web-component apps).
+    shadowRoots: 200,
+    shadowDepth: 8,
+    shadowElements: 20000,
   };
 
   var ERRORS = [
@@ -264,14 +268,21 @@
   // WebForms: javascript:__doPostBack('ctl00$Main$lnkDocs','') (optional trailing ;)
   var POSTBACK_RE = /^javascript:\s*__doPostBack\(\s*'([^'\\]*)'\s*,\s*'([^'\\]*)'\s*\)\s*;?\s*$/i;
 
+  // LF-100716 (TOConline) — a hash ROUTE of a single-page app («#/faturas», «#!/x»).
+  // A bare «#» or an in-page anchor («#top») is not one.
+  var HASH_ROUTE_RE = /^#!?\//;
+
   /**
    * Classify an <a>'s raw href attribute.
+   * A hash route («#/faturas», or an absolute URL whose fragment is one) keeps
+   * its fragment and resolves to the absolute same-document URL; any other
+   * fragment is dropped (and a bare «#…» is not a link).
    * -> {kind:'href', href:<absolute>} | {kind:'postback', target, argument} | {kind:null, reason}
    */
   function classifyHref(rawHref, baseUrl) {
     if (typeof rawHref !== 'string') return { kind: null, reason: 'no_href' };
     var raw = rawHref.trim();
-    if (raw === '' || raw.charAt(0) === '#') return { kind: null, reason: 'no_href' };
+    if (raw === '' || (raw.charAt(0) === '#' && !HASH_ROUTE_RE.test(raw))) return { kind: null, reason: 'no_href' };
     // Strip whitespace/control chars browsers ignore inside a scheme ("java\tscript:").
     var squashed = raw.replace(/[\u0000-\u0020]/g, '');
     if (/^javascript:/i.test(squashed)) {
@@ -282,7 +293,7 @@
     var u = parseUrl(raw, baseUrl);
     if (!u) return { kind: null, reason: 'bad_url' };
     if (u.protocol !== 'https:' && u.protocol !== 'http:') return { kind: null, reason: 'scheme' };
-    u.hash = '';
+    if (!HASH_ROUTE_RE.test(u.hash)) u.hash = '';
     return { kind: 'href', href: u.href };
   }
 
@@ -302,7 +313,7 @@
   function clickGuard(el, cmd, ctx) {
     if (!el) return { ok: false, error: 'element_not_found' };
     if (tagOf(el) !== 'A') return { ok: false, error: 'not_a_link' };
-    for (var p = el.parentElement; p; p = p.parentElement) {
+    for (var p = parentOf(el); p; p = parentOf(p)) {
       if (FORBIDDEN_CLICK_TAGS.indexOf(tagOf(p)) !== -1) return { ok: false, error: 'not_a_link' };
     }
     var raw = typeof el.getAttribute === 'function' ? el.getAttribute('href') : null;
@@ -323,8 +334,48 @@
   // Text inside these is never put in a snapshot (form values, scripts, our own overlay).
   var TEXT_SKIP_TAGS = ['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'INPUT', 'TEXTAREA', 'SELECT', 'OPTION', 'BUTTON'];
 
+  /**
+   * LF-100716 (TOConline) — the parent element, crossing a shadow root to its
+   * host, so a link or text inside a web component still sees the controls
+   * (BUTTON, SELECT…) and our overlay around it.
+   */
+  function parentOf(el) {
+    if (!el) return null;
+    if (el.parentElement) return el.parentElement;
+    var n = el.parentNode;
+    return n && n.host && typeof n.host === 'object' ? n.host : null;
+  }
+
+  /**
+   * LF-100716 (TOConline) — the roots a snapshot reads: the document and every
+   * OPEN shadow root under it, recursively (el.shadowRoot; a CLOSED root is
+   * null there and stays invisible). Capped: at most LIMITS.shadowRoots roots,
+   * LIMITS.shadowDepth levels and LIMITS.shadowElements elements scanned, so a
+   * huge app cannot make the snapshot run away. Read-only: nothing is touched.
+   * root needs querySelectorAll('*'). -> {roots, capped}
+   */
+  function openRoots(root) {
+    var roots = [root];
+    var capped = false;
+    var scanned = 0;
+    var queue = [{ node: root, depth: 0 }];
+    while (queue.length) {
+      var cur = queue.shift();
+      var els = cur.node && typeof cur.node.querySelectorAll === 'function' ? cur.node.querySelectorAll('*') : [];
+      for (var i = 0; i < els.length; i++) {
+        if (++scanned > LIMITS.shadowElements) return { roots: roots, capped: true };
+        var sr = els[i].shadowRoot;
+        if (!sr || typeof sr !== 'object') continue;
+        if (cur.depth + 1 > LIMITS.shadowDepth || roots.length >= LIMITS.shadowRoots) { capped = true; continue; }
+        roots.push(sr);
+        queue.push({ node: sr, depth: cur.depth + 1 });
+      }
+    }
+    return { roots: roots, capped: capped };
+  }
+
   function isExcludedTextContainer(el) {
-    for (var p = el; p; p = p.parentElement) {
+    for (var p = el; p; p = parentOf(p)) {
       if (TEXT_SKIP_TAGS.indexOf(tagOf(p)) !== -1) return true;
       if (typeof p.getAttribute === 'function' && p.getAttribute('data-mida-overlay') !== null) return true;
     }
@@ -526,6 +577,8 @@
     isPlatformOrigin: isPlatformOrigin,
     classifyHref: classifyHref,
     clickGuard: clickGuard,
+    parentOf: parentOf,
+    openRoots: openRoots,
     isExcludedTextContainer: isExcludedTextContainer,
     collapseText: collapseText,
     assembleSnapshot: assembleSnapshot,

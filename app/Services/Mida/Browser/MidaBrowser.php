@@ -914,7 +914,10 @@ class MidaBrowser
     {
         $parts = parse_url($url);
 
-        return is_array($parts) ? (($parts['host'] ?? '').($parts['path'] ?? '')) : '';
+        // LF-100716 (TOConline): a hash route («#/faturas») is the page of a single-page app; keep it so the model tells links apart.
+        $route = isset($parts['fragment']) && preg_match('~^!?/~', $parts['fragment']) ? '#'.$parts['fragment'] : '';
+
+        return is_array($parts) ? (($parts['host'] ?? '').($parts['path'] ?? '').$route) : '';
     }
 
     private static function safeName(string $name, string $ext): string
