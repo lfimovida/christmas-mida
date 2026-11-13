@@ -83,6 +83,7 @@ class FundingExtraDocumentTemplateTest extends TestCase
             'name'                => 'Ana Ferreira',
             'email'               => 'ana@cliente.test',
             'phone_number'        => '912345678',
+            'nif'                 => '245678913',
             'first_holder'        => true,
         ])->save();
         (new ProposalRgpdConsent())->forceFill([
@@ -90,6 +91,7 @@ class FundingExtraDocumentTemplateTest extends TestCase
             'account_holder_id' => $holder->id,
             'client_email'      => $holder->email,
             'client_name'       => $holder->name,
+            'client_nif'        => '245678913',
             'token'             => Str::random(48),
             'sent_at'           => now()->subDays(2),
             'signed_at'         => now()->subDay(),
@@ -338,6 +340,26 @@ class FundingExtraDocumentTemplateTest extends TestCase
             ->delete(route('process.docs.extra-requests.destroy', ['proposalId' => $proposal->id, 'requestId' => $mapa->id]))
             ->assertSessionHasErrors('extra_requests');
         Storage::disk('private')->assertExists($mapa->fresh()->template_path);
+    }
+
+    public function test_the_rgpd_withdrawal_deletes_the_template_file_and_its_name(): void
+    {
+        $proposal = $this->makeProcess();
+        $this->store($proposal, ['RGPD da Ana'], [$this->pdf('RGPD Ana Ferreira.pdf')]);
+        $rgpd = $this->extra($proposal, 'RGPD da Ana');
+        $path = $rgpd->template_path;
+
+        if (! ProposalStatus::where('slug', 'funding-rgpd-rejected')->exists()) {
+            (new ProposalStatus())->forceFill(['slug' => 'funding-rgpd-rejected', 'name' => 'Recusado RGPD', 'business_sector_id' => 2])->save();
+        }
+        $consent = ProposalRgpdConsent::where('proposal_id', $proposal->id)->firstOrFail();
+        $result = \App\Services\RgpdConsentWithdrawalService::withdraw($consent, '245678913', \Illuminate\Http\Request::create('/', 'POST'));
+        $this->assertNotSame(\App\Services\RgpdConsentWithdrawalService::RESULT_NIF_MISMATCH, $result);
+
+        $row = FundingRequiredDocument::findOrFail($rgpd->id);
+        $this->assertNull($row->template_path);
+        $this->assertNull($row->template_name);
+        Storage::disk('private')->assertMissing($path);
     }
 
     public function test_a_disk_that_refuses_the_delete_is_reported_not_ignored(): void
