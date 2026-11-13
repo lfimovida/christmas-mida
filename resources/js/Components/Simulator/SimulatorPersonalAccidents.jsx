@@ -16,6 +16,7 @@ import ProfessionAutocomplete from "./ProfessionAutocomplete";
 import InfoTip from "@/Components/InfoTip";
 import { fetchWithCsrfRetry } from "@/lib/fetchWithCsrfRetry";
 import { simulatorFailureContact } from "@/lib/simulatorFailureContact";
+import { withHoneypot } from "@/lib/publicHoneypot";
 
 // `ageLimits` ({ min, max }) comes from SimulateController (ProductLimits) —
 // the same bounds the server enforces before calling Real Vida (LF-1153).
@@ -332,7 +333,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false, ageLimits
                     headers: {
                         "Content-Type": "application/json",
                     },
-                    body: JSON.stringify(payload),
+                    body: JSON.stringify(withHoneypot(payload, isPublic)),
                 },
                 {
                     onRetry: () => {

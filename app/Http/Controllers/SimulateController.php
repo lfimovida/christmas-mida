@@ -43,6 +43,21 @@ class SimulateController extends Controller
      */
     private const INSURER_UNAVAILABLE_MESSAGE = 'Não foi possível contactar a seguradora. Tente novamente dentro de instantes.';
 
+    /**
+     * LF-100805 — os quatro simuladores públicos de seguros são anónimos, sem
+     * CSRF, e cada pedido válido chama a Real Vida (que limita o IP do nosso
+     * servidor) e põe uma lead no Centro de Leads. O throttle public-forms é
+     * por IP (20/min); muitos IPs juntos não tinham teto. Este é o teto
+     * global, só dos simuladores PÚBLICOS: os internos (com sessão) não contam
+     * nem são travados.
+     */
+    public const PUBLIC_INSURER_CALLS_PER_HOUR = 120;
+
+    public const PUBLIC_INSURER_CALLS_KEY = 'public-insurance-sim-global';
+
+    /** O campo-armadilha, como no simulador de crédito (M-7). */
+    private const HONEYPOT_FIELD = 'website';
+
     /** family_relationships.rv_code for «Cônjuge» (the API's grauParentesco). */
     private const RV_RELATIONSHIP_SPOUSE = 2;
 
@@ -2256,8 +2271,47 @@ class SimulateController extends Controller
     }
 
     // Public POST endpoints
+    /**
+     * LF-100805 — antes de qualquer validação: o honeypot e o teto global.
+     * As duas recusas dão a MESMA resposta que uma falha da seguradora (503),
+     * para o robô não aprender nem o nome do campo nem o teto.
+     */
+    private function publicSimulatorGuard(Request $request, string $label): ?\Illuminate\Http\JsonResponse
+    {
+        $honeypot = $request->input(self::HONEYPOT_FIELD);
+        $tripped = is_array($honeypot) || (is_string($honeypot) && trim($honeypot) !== '');
+
+        if ($tripped) {
+            Log::info("{$label}: honeypot preenchido — submissão ignorada, sem chamar a seguradora.");
+        } elseif (RateLimiter::tooManyAttempts(self::PUBLIC_INSURER_CALLS_KEY, self::PUBLIC_INSURER_CALLS_PER_HOUR)) {
+            // Um aviso por hora, não um por pedido recusado.
+            if (Cache::add(self::PUBLIC_INSURER_CALLS_KEY.':warned', true, 3600)) {
+                Log::warning('Simuladores públicos de seguros: teto global atingido ('.self::PUBLIC_INSURER_CALLS_PER_HOUR.'/h) — pedidos recusados até a janela abrir.', [
+                    'rota' => $request->route()?->getName(),
+                ]);
+            }
+        } else {
+            return null;
+        }
+
+        return response()->json([
+            'success' => false,
+            'error'   => self::INSURER_UNAVAILABLE_MESSAGE,
+        ], 503);
+    }
+
+    /** Conta uma chamada pública à seguradora (só as que vão mesmo sair). */
+    private function countPublicInsurerCall(): void
+    {
+        RateLimiter::hit(self::PUBLIC_INSURER_CALLS_KEY, 3600);
+    }
+
     public function simulateVPPublic(Request $request)
     {
+        if ($blocked = $this->publicSimulatorGuard($request, 'VP Public Simulation')) {
+            return $blocked;
+        }
+
         Log::info("VP Public Simulation Request", $this->simulationLogContext($request->all()));
 
         // Validate NIF if provided
@@ -2276,6 +2330,8 @@ class SimulateController extends Controller
         if ($validationError = $this->validateVPRequest($request)) {
             return $validationError;
         }
+
+        $this->countPublicInsurerCall();
 
         try {
             $token = $this->getRVToken('vp');
@@ -2308,6 +2364,10 @@ class SimulateController extends Controller
 
     public function simulateVHPublic(Request $request)
     {
+        if ($blocked = $this->publicSimulatorGuard($request, 'VH Public Simulation')) {
+            return $blocked;
+        }
+
         Log::info("VH Public Simulation Request", $this->simulationLogContext($request->all()));
 
         // Validate NIF if provided
@@ -2322,6 +2382,8 @@ class SimulateController extends Controller
                 'error' => $nifError,
             ], 400);
         }
+
+        $this->countPublicInsurerCall();
 
         try {
             $result = $this->getSimulationResultForVH($request->all());
@@ -2365,6 +2427,10 @@ class SimulateController extends Controller
 
     public function simulateHealthPublic(Request $request)
     {
+        if ($blocked = $this->publicSimulatorGuard($request, 'Health Public Simulation')) {
+            return $blocked;
+        }
+
         Log::info("Health Public Simulation Request", $this->simulationLogContext($request->all()));
 
         // Validate NIF if provided
@@ -2383,6 +2449,8 @@ class SimulateController extends Controller
         if ($validationError = $this->validateHealthRequest($request)) {
             return $validationError;
         }
+
+        $this->countPublicInsurerCall();
 
         try {
             $token = $this->getRVToken('health');
@@ -2412,6 +2480,10 @@ class SimulateController extends Controller
 
     public function simulatePersonalAccidentsPublic(Request $request)
     {
+        if ($blocked = $this->publicSimulatorGuard($request, 'Personal Accidents Public Simulation')) {
+            return $blocked;
+        }
+
         Log::info("Personal Accidents Public Simulation Request", $this->simulationLogContext($request->all()));
 
         // LF-1136 (revisão 05/09) — era o único dos cinco simuladores públicos
@@ -2435,6 +2507,8 @@ class SimulateController extends Controller
         if ($validationError = $this->validatePersonalAccidentsRequest($request)) {
             return $validationError;
         }
+
+        $this->countPublicInsurerCall();
 
         try {
             $token = $this->getRVToken('personal-accidents');

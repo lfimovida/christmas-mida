@@ -25,6 +25,7 @@ import { validateVpForm, erroredFieldLabels, serverFieldErrors } from "@/lib/vpF
 import { simulatorFailureContact } from "@/lib/simulatorFailureContact";
 import { fieldClass } from "@/lib/fieldStyles";
 import { cn } from "@/lib/utils";
+import { withHoneypot } from "@/lib/publicHoneypot";
 
 export default function SimulatorVP({
     paymentSplittings,
@@ -228,7 +229,7 @@ export default function SimulatorVP({
                     headers: {
                         "Content-Type": "application/json",
                     },
-                    body: JSON.stringify(updatedFormData)
+                    body: JSON.stringify(withHoneypot(updatedFormData, isPublic))
                 },
                 {
                     onRetry: () => {

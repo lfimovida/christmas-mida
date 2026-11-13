@@ -19,6 +19,7 @@ import { handleToast } from "@/Components/toast";
 import { fetchWithCsrfRetry } from "@/lib/fetchWithCsrfRetry";
 import { validateHealthForm, householdWithoutRow, clearedHousehold } from "@/lib/healthFormRules";
 import { simulatorFailureContact } from "@/lib/simulatorFailureContact";
+import { withHoneypot } from "@/lib/publicHoneypot";
 
 export default function SimulatorHealth({ familyRelationships, isPublic = false, consultor = null }) {
     const [loading, setLoading] = useState(false);
@@ -298,7 +299,7 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false,
                                                 headers: {
                                                     "Content-Type": "application/json",
                                                 },
-                                                body: JSON.stringify(submitData),
+                                                body: JSON.stringify(withHoneypot(submitData, isPublic)),
                                             },
                                             {
                                                 onRetry: () => {
