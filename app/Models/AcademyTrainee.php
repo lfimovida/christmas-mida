@@ -110,6 +110,15 @@ class AcademyTrainee extends Model
                 ->get()
                 ->each
                 ->delete();
+
+            // LF-100203 — os documentos do formando (documents.trainee_id, ON
+            // DELETE CASCADE) também pelo modelo: a cascata apagava as linhas e
+            // deixava os ficheiros no disco sem nada que os encontrasse. Um
+            // ficheiro que o disco recusa apagar trava o apagar do formando
+            // (exceção), como em «Eliminar Processo»: tentar de novo continua.
+            \App\Services\DocumentStorageService::deleteDocumentsOrFail(
+                Document::where('trainee_id', $trainee->id)->get()
+            );
         });
 
         // LF-1161 — `users.academy_contract_id` (o cartão «O Meu Contrato»)
