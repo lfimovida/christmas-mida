@@ -384,6 +384,9 @@ Route::group(['prefix' => 'publico'], function () {
     Route::get('/docs/{token}', [\App\Http\Controllers\DocumentUploadController::class, 'show'])->name('public.docs.show');
     Route::get('/docs/{token}/ver/{documentId}', [\App\Http\Controllers\DocumentUploadController::class, 'viewDocument'])->name('public.docs.view')
         ->where('documentId', '[0-9]{1,18}'); // LF-100471: id não numérico/enorme era um 500
+    // LF-1792 — o formulário que a gestora anexou a um pedido «Outros documentos».
+    Route::get('/docs/{token}/formulario/{requestId}', [\App\Http\Controllers\DocumentUploadController::class, 'downloadExtraTemplate'])->name('public.docs.extra-template')
+        ->where('requestId', '[0-9]{1,18}');
     Route::post('/docs/{token}/upload', [\App\Http\Controllers\DocumentUploadController::class, 'upload'])->name('public.docs.upload');
     Route::delete('/docs/{token}/upload', [\App\Http\Controllers\DocumentUploadController::class, 'deleteUpload'])->name('public.docs.delete');
     Route::post('/docs/{token}/submit', [\App\Http\Controllers\DocumentUploadController::class, 'submit'])->name('public.docs.submit');
@@ -856,6 +859,20 @@ Route::middleware('auth')->group(function () {
             ->middleware('authz:canManageDocsValidation,canEditProposal')
             ->whereNumber('requestId')
             ->name('process.docs.extra-requests.destroy');
+        // LF-1792 — o formulário (opcional) de um pedido: anexar/substituir,
+        // tirar, e descarregar (este com a regra dos documentos do processo).
+        Route::post('/{proposalId}/docs/pedidos-adicionais/{requestId}/formulario', [\App\Http\Controllers\ProcessManagementController::class, 'storeExtraDocRequestTemplate'])
+            ->middleware('authz:canManageDocsValidation,canEditProposal')
+            ->whereNumber('requestId')
+            ->name('process.docs.extra-requests.template.store');
+        Route::delete('/{proposalId}/docs/pedidos-adicionais/{requestId}/formulario', [\App\Http\Controllers\ProcessManagementController::class, 'destroyExtraDocRequestTemplate'])
+            ->middleware('authz:canManageDocsValidation,canEditProposal')
+            ->whereNumber('requestId')
+            ->name('process.docs.extra-requests.template.destroy');
+        Route::get('/{proposalId}/docs/pedidos-adicionais/{requestId}/formulario', [\App\Http\Controllers\ProcessManagementController::class, 'showExtraDocRequestTemplate'])
+            ->middleware('authz:canViewProposalDocuments')
+            ->whereNumber('requestId')
+            ->name('process.docs.extra-requests.template.show');
         // LF-1460 — documentos do imóvel para a avaliação: pedir/reenviar,
         // lembrar o cliente, e o estado «Avaliação pedida em <data>».
         Route::post('/{proposalId}/imovel/pedido', [\App\Http\Controllers\ProcessManagementController::class, 'sendPropertyDocsRequest'])

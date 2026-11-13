@@ -282,6 +282,9 @@ class RgpdRetentionInventoryTest extends TestCase
         'funding_required_documents.subtitle' => self::PURGED_TEXT.' (purgeDocuments) nas linhas de um processo; nas da lista dos tipos é texto de referência',
         'funding_required_documents.financing_type' => 'mantida: o tipo de financiamento (ou o marcador #processo), sem dados do titular',
         'funding_required_documents.kind' => 'mantida: discriminador técnico (cc, imovel, extra), sem dados do titular',
+        // LF-1792 — o formulário que a gestora anexa a um pedido «Outros documentos» (pode vir preenchido com dados do cliente).
+        'funding_required_documents.template_path' => 'expurgada (purgeDocuments): o ficheiro é apagado do disco e o caminho anulado',
+        'funding_required_documents.template_name' => 'expurgada (purgeDocuments): o nome original do ficheiro, anulado',
         'fine_extractions.confidence' => self::PURGED_TEXT.' (purgeFines)',
         'fine_extractions.error_message' => self::PURGED_TEXT.' (purgeFines)',
         'fine_extractions.extracted' => self::PURGED_TEXT.' (purgeFines)',
