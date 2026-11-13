@@ -147,7 +147,7 @@ test('DNR rules: the regex rules match labels, IPs and dotless names only', () =
   for (const u of ['https://10.0.0.1/', 'https://[::1]/', 'https://0x7f.1/', 'https://2130706433/', 'https://169.254.169.254/latest']) assert.ok(ips.test(u), u);
   for (const u of ['https://www.example.pt/', 'https://a.b1.pt/x/1.2', 'https://www.realvidaseguros.pt/']) assert.ok(!ips.test(u) && !dotless.test(u), u);
   assert.ok(dotless.test('https://intranet/') && dotless.test('http://router:8080/'));
-  assert.deepEqual(Array.from(rules, (r) => r.id), [...L.DNR_RULE_IDS]);
+  assert.deepEqual(Array.from(rules, (r) => r.id), [...L.DNR_RULE_IDS].slice(0, 5), 'rule 6 (allow) only with an allow list');
 });
 
 // ------------------------------------------- LF-100716 (TOConline, André 13/11): explicit allow list
@@ -157,7 +157,7 @@ test('allow list: beats the logged-in and policy-portal lists on the whole web, 
   assert.equal(L.webAllowed('https://app.toconline.pt/', allow), true);
   assert.equal(L.webAllowed('https://app.toconline.pt/#/faturas', allow), true);
   assert.equal(L.webAllowed('https://www.cgd.pt/', allow), true, 'a logged-in domain named in the allow list');
-  assert.equal(L.webAllowed(PAGE, allow), true, 'the policy portal named in the allow list');
+  assert.equal(L.webAllowed(PAGE, allow), false, 'the policy portal named in the allow list: never beaten (LF-100716 A)');
   // Without the entry: unchanged.
   assert.equal(L.webAllowed('https://www.cgd.pt/'), false);
   assert.equal(L.webAllowed(PAGE), false);
@@ -178,14 +178,35 @@ test('allow list: never beats the fixed denylist (platform, webmail, mail labels
   assert.deepEqual([...L.allowList(allow)], ['app.toconline.pt']);
 });
 
+test('allow list: an entry naming the policy portal is dropped (never beats it)', () => {
+  const RVH = L.POLICY_HOSTS[0];
+  assert.deepEqual([...L.allowList([RVH, 'app.toconline.pt'])], ['app.toconline.pt']);
+  assert.equal(L.webAllowed(`https://${RVH}/`, [RVH]), false);
+  assert.ok(!JSON.stringify(L.dnrRules(10, [RVH])).includes('"id":6'), 'no allow rule for the portal');
+});
+
+test('allow list: exact host only (google.com does not unlock its subdomains), page and DNR', () => {
+  const allow = ['google.com', 'cgd.pt', 'drive.google.com'];
+  assert.equal(L.webAllowed('https://google.com/', allow), true);
+  for (const u of ['https://docs.google.com/', 'https://accounts.google.com/', 'https://www.cgd.pt/', 'https://x.cgd.pt/']) assert.equal(L.webAllowed(u, allow), false, u);
+  assert.equal(L.webAllowed('https://drive.google.com/', allow), true, 'the exact host, when listed');
+  assert.equal(L.webAllowed('https://sub.drive.google.com/', allow), false, 'a subdomain of a listed logged-in host');
+  const rule = L.dnrRules(10, ['google.com', 'drive.google.com']).find((r) => r.id === 6);
+  const re = new RegExp(rule.condition.regexFilter);
+  assert.ok(re.test('https://google.com/x') && re.test('https://google.com:443/') && re.test('https://google.com') && re.test('https://drive.google.com/'));
+  assert.ok(!re.test('https://docs.google.com/') && !re.test('https://sub.drive.google.com/') && !re.test('https://google.com.evil.pt/')
+    && !re.test('https://evil.pt/google.com') && !re.test('https://xgoogle.com/') && !re.test('https://googleXcom/'));
+});
+
 test('allow list: the DNR rules exclude it only from the logged-in/portal rule, never from the fixed rules', () => {
   const rules = L.dnrRules(10, ['app.toconline.pt', 'www.cgd.pt', 'lf.outsmartis.dev', 'mail.google.com']);
   assert.deepEqual([...rules.map((r) => r.id)], [...L.DNR_RULE_IDS]);
-  for (const r of rules.slice(0, 4)) assert.equal(r.condition.excludedRequestDomains, undefined, `rule ${r.id}`);
-  assert.deepEqual([...rules[4].condition.excludedRequestDomains], ['app.toconline.pt', 'www.cgd.pt']);
+  for (const r of rules.slice(0, 5)) assert.equal(r.condition.excludedRequestDomains, undefined, `rule ${r.id}`);
+  assert.equal(rules[5].action.type, 'allow');
+  assert.match(rules[5].condition.regexFilter, /^\^https:\/\/\(app\\\.toconline\\\.pt\|www\\\.cgd\\\.pt\)/);
   assert.ok(rules[0].condition.requestDomains.includes('mail.google.com'));
   assert.ok(!rules[0].condition.requestDomains.includes('cgd.pt'), 'logged-in sites moved to rule 5');
-  assert.equal(L.dnrRules(10, [])[4].condition.excludedRequestDomains, undefined);
+  assert.equal(L.dnrRules(10, []).length, 5, 'no allow rule without a list');
 });
 
 test('allow list: a malformed allow payload is a bad request', () => {

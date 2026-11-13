@@ -226,9 +226,10 @@ class MidaBrowser
     /**
      * LF-100716 (TOConline, André 13/11) — MIDA_BROWSER_WEB_ALLOW: lista explícita
      * `host=Papel1|Papel2, …` (ex.: `app.toconline.pt=FinancialDirector|CEO`). Para
-     * quem tem um desses papéis, o host (e os subdomínios) passa numa corrida na web
-     * inteira mesmo que esteja nos sites com sessão (LOGGED_IN_DOMAINS) ou no portal
-     * das apólices (hosts()). Nunca vence a parte fixa (hostFixedDenied). Entradas
+     * quem tem um desses papéis, esse host EXATO (sem subdomínios) passa numa corrida na web
+     * inteira mesmo que esteja nos sites com sessão (LOGGED_IN_DOMAINS). Nunca vence a
+     * parte fixa (hostFixedDenied) nem o portal das apólices (hosts(): entradas
+     * com esses hosts são descartadas). Entradas
      * sem papéis ou com host inválido são ignoradas.
      *
      * @return list<string>
@@ -243,7 +244,7 @@ class MidaBrowser
             [$host, $roles] = array_pad(explode('=', $entry, 2), 2, '');
             $host = strtolower(trim($host));
             $roles = array_values(array_filter(array_map('trim', explode('|', $roles))));
-            if ($roles === [] || ! preg_match(self::SITE_HOST_RE, $host) || self::hostFixedDenied($host) || in_array($host, $hosts, true)) {
+            if ($roles === [] || ! preg_match(self::SITE_HOST_RE, $host) || self::hostFixedDenied($host) || in_array($host, self::hosts(), true) || in_array($host, $hosts, true)) {
                 continue;
             }
             if ($user->hasAnyRole($roles)) {
@@ -258,8 +259,8 @@ class MidaBrowser
      * Modo inteligente: https, porta normal, sem credenciais no URL e fora da
      * lista de bloqueio. O portal das apólices (hosts(), t44 MED-1) também fica
      * de fora: só se chega lá pela ferramenta da apólice, com as suas verificações.
-     * $allow (webAllowHosts() da pessoa) vence os sites com sessão e o portal,
-     * nunca a parte fixa.
+     * $allow (webAllowHosts() da pessoa, host EXATO) vence os sites com sessão,
+     * nunca a parte fixa nem o portal.
      *
      * @param  list<string>  $allow
      */
@@ -274,7 +275,7 @@ class MidaBrowser
         if ($host === null || self::hostFixedDenied($host)) {
             return false;
         }
-        if (self::inDomains($host, $allow)) {
+        if (in_array($host, $allow, true) && ! in_array($host, self::hosts(), true)) {
             return true;
         }
 

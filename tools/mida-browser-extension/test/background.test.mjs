@@ -395,7 +395,8 @@ test('LF-100716: a whole-web run puts the denylist rules on the run tab BEFORE i
   assert.deepEqual(w.calls.created, [{ url: 'about:blank', active: true }]);
   assert.deepEqual(w.calls.order.slice(0, 2), ['rules_on', `goto ${WEB}`]);
   const on = w.calls.rules[0];
-  assert.deepEqual(on.removeRuleIds, [1, 2, 3, 4, 5]);
+  assert.deepEqual(on.removeRuleIds, [1, 2, 3, 4, 5, 6]);
+  assert.equal(on.addRules.length, 5, 'sem lista explícita, sem regra 6');
   for (const r of on.addRules) {
     assert.deepEqual(r.condition.tabIds, [10]);
     assert.deepEqual(r.condition.resourceTypes, ['main_frame', 'sub_frame', 'xmlhttprequest']);
@@ -404,9 +405,9 @@ test('LF-100716: a whole-web run puts the denylist rules on the run tab BEFORE i
   for (const d of ['mail.google.com', 'lfimovida.pt', 'nip.io']) assert.ok(on.addRules[0].condition.requestDomains.includes(d), d);
   // LF-100716 (TOConline): sites com sessão e o portal numa regra própria (a única que a lista explícita pode excluir).
   for (const d of ['cgd.pt', RV]) assert.ok(on.addRules[4].condition.requestDomains.includes(d), d);
-  assert.equal(on.addRules[4].condition.excludedRequestDomains, undefined, 'sem lista explícita, nada excluído');
+  assert.equal(on.addRules[4].condition.excludedRequestDomains, undefined, 'nunca exclusões (apanhariam subdomínios)');
   await w.send('stop', {});
-  assert.deepEqual(w.calls.rules.at(-1), { removeRuleIds: [1, 2, 3, 4, 5], addRules: [] });
+  assert.deepEqual(w.calls.rules.at(-1), { removeRuleIds: [1, 2, 3, 4, 5, 6], addRules: [] });
 });
 
 test('LF-100716: a list run gets no whole-web rules (and clears any left over)', async () => {
@@ -505,11 +506,14 @@ test('LF-100716 (TOConline): the run\'s allow list opens a logged-in/portal host
   // Without allow: the policy portal and a bank stay refused on the whole web.
   assert.equal((await w.send('start', { url: PAGE, hosts: H, web: true })).error, 'host_not_allowed');
   assert.equal((await w.send('start', { url: 'https://www.cgd.pt/', hosts: H, web: true, allow: ['app.toconline.pt'] })).error, 'host_not_allowed');
-  // With allow: allowed, and the DNR rule 5 excludes it.
-  const r = await w.send('start', { url: PAGE, hosts: H, web: true, allow: [RV, 'lf.outsmartis.dev'] });
+  // With allow: allowed (a policy host in allow is dropped: still refused), and DNR rule 6 allows the exact host only.
+  assert.equal((await w.send('start', { url: PAGE, hosts: H, web: true, allow: [RV] })).error, 'host_not_allowed', 'allow never beats the policy portal');
+  const r = await w.send('start', { url: 'https://www.cgd.pt/', hosts: H, web: true, allow: [RV, 'lf.outsmartis.dev', 'www.cgd.pt'] });
   assert.equal(r.ok, true, JSON.stringify(r));
   const on = w.calls.rules.filter((u) => u.addRules.length).at(-1);
-  assert.deepEqual(on.addRules[4].condition.excludedRequestDomains, [RV], 'never the platform');
+  assert.equal(on.addRules[5].id, 6);
+  assert.equal(on.addRules[5].action.type, 'allow');
+  assert.equal(on.addRules[5].condition.regexFilter, '^https://(www\\.cgd\\.pt)(?::443)?(?:[/?#]|$)', 'exact host only, never the platform or the portal');
   // A later click with a WIDER allow list than the run's is narrowed to the run's.
   const w2 = boot({ webMode: true });
   assert.equal((await w2.send('start', { url: TOC, hosts: [], web: true, allow: ['app.toconline.pt'] })).ok, true);
@@ -538,10 +542,11 @@ test('LF-100716 (TOConline): an invoice download from an allowed host is kept (p
     assert.equal(r.ok, true, `${filename} ${JSON.stringify(r)}`);
     assert.deepEqual(w.calls.discarded, [], filename);
   }
-  // A host the extension itself lists (the policy portal) named in the allow list: its download is kept too.
-  const w = boot({ webMode: true, referrer: PAGE, driver: { resolveDownload: { ok: true, kind: 'href', href: `https://${RV}/doc/1.pdf` } } });
-  assert.equal((await w.send('start', { url: PAGE, hosts: [], web: true, allow: [RV] })).ok, true);
-  const r = await w.send('fetch', { n: 1, hosts: [], web: true, allow: [RV] });
+  // A logged-in host named in the allow list: its download is kept too.
+  const CGD = 'https://www.cgd.pt/';
+  const w = boot({ webMode: true, referrer: CGD, driver: { resolveDownload: { ok: true, kind: 'href', href: `${CGD}doc/1.pdf` } } });
+  assert.equal((await w.send('start', { url: CGD, hosts: [], web: true, allow: ['www.cgd.pt'] })).ok, true);
+  const r = await w.send('fetch', { n: 1, hosts: [], web: true, allow: ['www.cgd.pt'] });
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.deepEqual(w.calls.discarded, []);
 });

@@ -168,11 +168,12 @@
 
   /**
    * LF-100716 (TOConline) — the run's explicit allow list from the server
-   * (MIDA_BROWSER_WEB_ALLOW, for the person's roles): valid hostnames only and
-   * never a host of the fixed denylist.
+   * (MIDA_BROWSER_WEB_ALLOW, for the person's roles): valid hostnames only,
+   * never a host of the fixed denylist and never a policy-portal host. Exact host
+   * only (no subdomains): see webAllowed and DNR rule 6.
    */
   function allowList(list) {
-    return normalizeHostList(list).filter(function (h) { return !hostFixedDenied(h); });
+    return normalizeHostList(list).filter(function (h) { return !hostFixedDenied(h) && POLICY_HOSTS.indexOf(h) === -1; });
   }
 
   /** No credentials in the URL. */
@@ -202,7 +203,7 @@
     if (u.port !== '') return false;
     var host = u.hostname.toLowerCase().replace(/\.+$/, '');
     if (!hostAllowedShape(u) || hostFixedDenied(host)) return false;
-    if (inDomains(host, allowList(allow))) return true;
+    if (allowList(allow).indexOf(host) !== -1) return true;
     return !inDomains(host, LOGGED_IN_DOMAINS) && !inDomains(host, POLICY_HOSTS);
   }
 
@@ -215,7 +216,7 @@
   }
 
   // declarativeNetRequest session rule ids of the run tab (one run tab at a time).
-  var DNR_RULE_IDS = [1, 2, 3, 4, 5];
+  var DNR_RULE_IDS = [1, 2, 3, 4, 5, 6];
 
   /**
    * LF-100716 — whole-web runs: session rules (only for the run tab) that block
@@ -237,10 +238,15 @@
       { id: 3, priority: 1, action: block, condition: condition({ regexFilter: '^[a-z]+://(\\[|[^/?#:]*\\.(?:[0-9]+|0x[0-9a-f]*)(?:[:/?#]|$)|[0-9]+(?:[:/?#]|$))' }) },
       // A name without a dot (intranet, router).
       { id: 4, priority: 1, action: block, condition: condition({ regexFilter: '^[a-z]+://[^/?#:.]+(?:[:/?#]|$)' }) },
-      // Logged-in sites and the policy portal, except the run's explicit allow list (never the fixed rules above).
-      { id: 5, priority: 1, action: block, condition: condition(Object.assign({ requestDomains: LOGGED_IN_DOMAINS.concat(POLICY_HOSTS) },
-        allowList(allow).length ? { excludedRequestDomains: allowList(allow) } : {})) },
-    ];
+      // Logged-in sites and the policy portal (no exclusions: excludedRequestDomains would also match subdomains).
+      { id: 5, priority: 1, action: block, condition: condition({ requestDomains: LOGGED_IN_DOMAINS.concat(POLICY_HOSTS) }) },
+    ].concat(allowList(allow).length ? [
+      // The run's explicit allow list: an allow rule of higher priority anchored on the EXACT host
+      // (regexFilter; requestDomains/excludedRequestDomains match subdomains). allowList() never
+      // holds a fixed-denied or policy host, so rules 1-4 never need to lose to it.
+      { id: 6, priority: 2, action: { type: 'allow' }, condition: condition({
+        regexFilter: '^https://(' + allowList(allow).map(function (h) { return h.replace(/[.]/g, '\\.'); }).join('|') + ')(?::443)?(?:[/?#]|$)' }) },
+    ] : []);
   }
 
   /** The rule of a run: ctx.web === true -> denylist only; otherwise the host lists. */

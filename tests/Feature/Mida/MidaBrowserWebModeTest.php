@@ -540,7 +540,7 @@ class MidaBrowserWebModeTest extends TestCase
     private function tocConfig(): void
     {
         config([
-            'services.mida.browser_hosts' => 'online.realvidaseguros.pt,app.toconline.pt',
+            'services.mida.browser_hosts' => 'online.realvidaseguros.pt',
             'services.mida.browser_roles' => 'CEO,AdministrativeCoordinator,FinancialDirector',
             'services.mida.browser_web_allow' => 'app.toconline.pt=FinancialDirector|CEO',
         ]);
@@ -591,8 +591,6 @@ class MidaBrowserWebModeTest extends TestCase
     {
         $this->tocConfig();
         $fd = $this->person('FinancialDirector');
-        // Sem a entrada, app.toconline.pt (em MIDA_BROWSER_HOSTS) é recusado na web inteira.
-        $this->assertFalse(MidaBrowser::webAllowed(self::TOC));
         $this->assertSame(['app.toconline.pt'], MidaBrowser::webAllowHosts($fd));
         $this->assertTrue(MidaBrowser::webAllowed(self::TOC, MidaBrowser::webAllowHosts($fd)));
 
@@ -618,13 +616,27 @@ class MidaBrowserWebModeTest extends TestCase
         // A entrada abre só o TOConline: um banco continua fora.
         $this->assertSame('link_host_not_allowed', $this->actingAs($fd)->postJson("/web-api/mida/browser-runs/{$runId}/step", ['observation' => $this->page(self::TOC, $links)])->json('action.note'));
 
-        // Outra função (na lista de papéis do browser, mas não na entrada): recusado antes do juízo.
-        $judged = count($this->model->judged);
-        $other = $this->startAs($this->person('AdministrativeCoordinator'), ['request' => 'faturas de outubro', 'start_url' => self::TOC], self::TOC_ASK);
-        $this->assertFalse($other['ok']);
-        $this->assertArrayNotHasKey('navigation', $other);
-        $this->assertCount($judged, $this->model->judged);
         $this->assertSame([], MidaBrowser::webAllowHosts($this->person('AdministrativeCoordinator')));
+    }
+
+    public function test_an_allow_entry_never_beats_the_policy_portal(): void
+    {
+        config(['services.mida.browser_web_allow' => 'online.realvidaseguros.pt=CEO, www.cgd.pt=CEO']);
+        $this->assertSame(['www.cgd.pt'], MidaBrowser::webAllowHosts($this->ceo), 'a entrada com o portal das apólices é descartada');
+        $this->assertFalse(MidaBrowser::webAllowed('https://online.realvidaseguros.pt/', ['online.realvidaseguros.pt']), 'nem passada à mão');
+        $this->assertFalse(MidaBrowser::webAllowed('https://online.realvidaseguros.pt/'));
+    }
+
+    public function test_an_allow_entry_matches_the_exact_host_only(): void
+    {
+        config(['services.mida.browser_web_allow' => 'google.com=CEO, cgd.pt=CEO, drive.google.com=CEO']);
+        $allow = MidaBrowser::webAllowHosts($this->ceo);
+        $this->assertSame(['google.com', 'cgd.pt', 'drive.google.com'], $allow);
+        $this->assertTrue(MidaBrowser::webAllowed('https://google.com/', $allow));
+        $this->assertTrue(MidaBrowser::webAllowed('https://drive.google.com/', $allow), 'o host exato, quando listado');
+        foreach (['https://docs.google.com/', 'https://accounts.google.com/', 'https://www.cgd.pt/', 'https://sub.drive.google.com/'] as $url) {
+            $this->assertFalse(MidaBrowser::webAllowed($url, $allow), $url);
+        }
     }
 
     public function test_the_allow_entry_never_unlocks_the_platform_webmail_an_ip_or_plain_http(): void
