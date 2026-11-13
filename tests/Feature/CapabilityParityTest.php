@@ -36,6 +36,7 @@ use App\Policies\MidaMeetingPolicy;
 use App\Services\Commissions\GenericCommissionMethods;
 use App\Services\Reminders\AtRiskPolicyService;
 use App\Services\Reminders\ClientContactVisibility;
+use App\Support\AcademyRecordScope;
 use App\Support\Capabilities\CapabilityCatalogue;
 use App\Support\Capabilities\RouteCapabilities;
 use App\Support\HomepageNavigationAccess;
@@ -798,6 +799,8 @@ class CapabilityParityTest extends TestCase
             'tickets.gerir' => $any(SupportTicket::MANAGER_ROLES),
             'pos_formacao.administrar' => $any(self::constant(PostTrainingFollowupController::class, 'ADMIN_ROLES')),
             'academia.formador' => $any(AcademyTraineeFormacaoController::REPLY_ROLES),
+            // LF-100495 (auditoria #13 #41 #42): quem passa por cima do âmbito do formador.
+            'academia.gerir' => $any(AcademyRecordScope::MANAGER_ROLES),
             'mida.usar' => fn (User $u) => MidaAccess::allowsUser($u),
             'mida.modo_deus' => $any(MidaAccess::GOD_MODE_ROLES),
             'mida.reunioes' => fn (User $u) => app(MidaMeetingPolicy::class)->viewAny($u)->allowed(),
