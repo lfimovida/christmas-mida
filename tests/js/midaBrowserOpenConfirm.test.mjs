@@ -1,5 +1,6 @@
 // LF-100716 (t42 UI MED) — o aviso «A Mida quer abrir: <URL>» leva o foco para
-// «Abrir» ao aparecer, é anunciado (alertdialog + aria-live) e Esc = «Cancelar».
+// «Cancelar» ao aparecer (um segundo Enter não abre o site), é um alertdialog e
+// Esc dentro do aviso = «Cancelar» (sem listener no document: não fecha a Mida).
 // Render real com o reactHarness; `document` é um stub com listeners de teclado
 // e o foco é observado com um `focus()` espião (como atRiskPopupA11y).
 //
@@ -39,30 +40,34 @@ const URL_ = 'https://www.exemplo.pt/pesquisa?q=seguro';
 let passed = 0;
 function test(name, fn) { focused = null; listeners.clear(); fn(); passed++; console.log('  ok -', name); }
 
-test('ao aparecer, o foco vai para «Abrir» e o aviso é anunciado', () => {
+test('ao aparecer, o foco vai para «Cancelar» (nunca «Abrir») e o aviso é um alertdialog', () => {
     const answers = [];
     const tree = render(React.createElement(BrowserOpenConfirm, { url: URL_, onAnswer: (a) => answers.push(a) }));
     const dialog = all(tree, (n) => n.props?.role === 'alertdialog')[0];
     assert.ok(dialog, 'alertdialog');
-    assert.strictEqual(dialog.props['aria-live'], 'assertive');
+    assert.strictEqual(dialog.props['aria-live'], undefined);
     const described = all(tree, (n) => n.props?.id === dialog.props['aria-describedby'])[0];
     assert.strictEqual(textOf(described), `A Mida quer abrir: ${URL_}`);
     assert.ok(focused, 'alguém recebeu o foco');
     assert.strictEqual(focused.type, 'button');
-    assert.strictEqual(textOf(focused), 'Abrir');
+    assert.strictEqual(textOf(focused), 'Cancelar');
     assert.deepStrictEqual(answers, []);
     tree.unmount();
 });
 
-test('Esc = «Cancelar»; outra tecla não responde; ao sair, o listener sai', () => {
+test('Esc dentro do aviso = «Cancelar» e não sobe; outra tecla não responde; nenhum listener no document', () => {
     const answers = [];
     const tree = render(React.createElement(BrowserOpenConfirm, { url: URL_, onAnswer: (a) => answers.push(a) }));
-    press('Enter');
+    const dialog = all(tree, (n) => n.props?.role === 'alertdialog')[0];
+    let stopped = 0;
+    const key = (k) => act(() => dialog.props.onKeyDown({ key: k, preventDefault() {}, stopPropagation() { stopped++; } }));
+    key('Enter');
     assert.deepStrictEqual(answers, []);
-    press('Escape');
+    key('Escape');
     assert.deepStrictEqual(answers, [false]);
-    tree.unmount();
+    assert.strictEqual(stopped, 1);
     assert.strictEqual((listeners.get('keydown') ?? new Set()).size, 0);
+    tree.unmount();
 });
 
 test('os botões respondem true / false', () => {

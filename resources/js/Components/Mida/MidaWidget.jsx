@@ -186,6 +186,9 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
     // LF-1676 fase 1 — a Mida a conduzir o separador da Real Vida (extensão).
     const [browserTask, setBrowserTask] = useState(null);
     const browserStopRef = useRef(false);
+    // t42: um «A Mida quer abrir» por responder quando o widget desmonta → «Cancelar» (a corrida não fica à espera).
+    const browserConfirmRef = useRef(null);
+    useEffect(() => () => { browserConfirmRef.current?.(false); browserConfirmRef.current = null; }, []);
     const startBrowserTask = useCallback(async (action) => {
         if (!action?.run_id) return;
         browserStopRef.current = false;
@@ -197,10 +200,11 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                 onStatus: (status) => setBrowserTask({ status }),
                 stopped: () => browserStopRef.current,
                 // LF-100716: web inteira → a pessoa vê o URL completo e carrega em «Abrir».
-                confirmOpen: (url) => new Promise((resolve) => setBrowserTask({
-                    status: "",
-                    confirm: { url, answer: (yes) => { setBrowserTask({ status: yes ? "A abrir…" : "" }); resolve(yes === true); } },
-                })),
+                confirmOpen: (url) => new Promise((resolve) => {
+                    const answer = (yes) => { browserConfirmRef.current = null; setBrowserTask({ status: yes ? "A abrir…" : "" }); resolve(yes === true); };
+                    browserConfirmRef.current = answer;
+                    setBrowserTask({ status: "", confirm: { url, answer } });
+                }),
             });
         } catch (e) {
             await sendToExtension("stop", {}, { timeoutMs: 2000 });
