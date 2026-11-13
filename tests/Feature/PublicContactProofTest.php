@@ -231,6 +231,25 @@ class PublicContactProofTest extends TestCase
         }
     }
 
+    /**
+     * LF-100799 — one lookup, as its own request. The test app is reused between requests and
+     * Application::terminate() re-runs EVERY callback registered so far, so an earlier lookup's
+     * deferred send would run again on each later request (in prod each request terminates its
+     * own). Same reset as RvsOutageCreditSimulatorAlertTest.
+     */
+    private function lookup(string $email): \Illuminate\Testing\TestResponse
+    {
+        $response = $this->postJson('/publico/simulacoes', ['email' => $email]);
+        $this->forgetTerminatingCallbacks();
+
+        return $response;
+    }
+
+    private function forgetTerminatingCallbacks(): void
+    {
+        (new \ReflectionProperty($this->app, 'terminatingCallbacks'))->setValue($this->app, []);
+    }
+
     /** LF-100799: 3 links per address per 2 h (was 5 per 24 h): a stranger costs the owner at most 2 h. */
     public function test_an_address_gets_at_most_three_links_per_two_hours(): void
     {
@@ -239,14 +258,14 @@ class PublicContactProofTest extends TestCase
         $this->withoutMiddleware(ThrottleRequests::class);
 
         for ($i = 0; $i < 4; $i++) {
-            $this->postJson('/publico/simulacoes', ['email' => 'cliente@example.test'])
+            $this->lookup('cliente@example.test')
                 ->assertOk()->assertJson(['success' => true]);
             $this->travel(4)->minutes();
         }
         Notification::assertSentTimes(PublicSimulationAccessLinkNotification::class, 3);
 
         $this->travel(121)->minutes();
-        $this->postJson('/publico/simulacoes', ['email' => 'cliente@example.test'])->assertOk();
+        $this->lookup('cliente@example.test')->assertOk();
         Notification::assertSentTimes(PublicSimulationAccessLinkNotification::class, 4);
     }
 
@@ -258,20 +277,21 @@ class PublicContactProofTest extends TestCase
         $this->withoutMiddleware(ThrottleRequests::class);
 
         for ($i = 0; $i < 3; $i++) {
-            $this->postJson('/publico/simulacoes', ['email' => 'cliente@example.test'])->assertOk();
+            $this->lookup('cliente@example.test')->assertOk();
             $this->travel(4)->minutes();
         }
         Notification::assertSentTimes(PublicSimulationAccessLinkNotification::class, 3);
         // Cap reached: a 4th lookup sends nothing.
-        $this->postJson('/publico/simulacoes', ['email' => 'cliente@example.test'])->assertOk();
+        $this->lookup('cliente@example.test')->assertOk();
         Notification::assertSentTimes(PublicSimulationAccessLinkNotification::class, 3);
 
         // The owner opens and uses the newest link.
         $this->get($this->mailedAccessUrl('cliente@example.test'))->assertRedirect();
         $this->postJson(route('simulations.public.access.use'))->assertOk()->assertJson(['success' => true]);
+        $this->forgetTerminatingCallbacks();
 
         $this->travel(4)->minutes();
-        $this->postJson('/publico/simulacoes', ['email' => 'cliente@example.test'])->assertOk();
+        $this->lookup('cliente@example.test')->assertOk();
         Notification::assertSentTimes(PublicSimulationAccessLinkNotification::class, 4);
     }
 
@@ -281,15 +301,15 @@ class PublicContactProofTest extends TestCase
         Notification::fake();
         $this->simulation();
         $this->withoutMiddleware(ThrottleRequests::class);
-        $answer = $this->postJson('/publico/simulacoes', ['email' => 'ninguem@example.test'])->assertOk()->json();
+        $answer = $this->lookup('ninguem@example.test')->assertOk()->json();
 
         Log::spy();
         for ($i = 0; $i < 200; $i++) {
             RateLimiter::hit('public-simulation-access-global', 3600);
         }
-        $this->assertSame($answer, $this->postJson('/publico/simulacoes', ['email' => 'cliente@example.test'])->assertOk()->json());
+        $this->assertSame($answer, $this->lookup('cliente@example.test')->assertOk()->json());
         $this->travel(4)->minutes();
-        $this->assertSame($answer, $this->postJson('/publico/simulacoes', ['email' => 'cliente@example.test'])->assertOk()->json());
+        $this->assertSame($answer, $this->lookup('cliente@example.test')->assertOk()->json());
 
         Notification::assertNothingSent();
         Log::shouldHaveReceived('error')
@@ -695,21 +715,6 @@ class PublicContactProofTest extends TestCase
 
         $this->get($old);
         $this->postJson(route('simulations.public.access.use'))->assertOk();
-    }
-
-    public function test_the_overall_cap_leaves_a_warning(): void
-    {
-        Notification::fake();
-        $this->simulation();
-        $this->withoutMiddleware(ThrottleRequests::class);
-        for ($i = 0; $i < 200; $i++) {
-            RateLimiter::hit('public-simulation-access-global', 3600);
-        }
-        Log::spy();
-
-        $this->postJson('/publico/simulacoes', ['email' => 'cliente@example.test'])->assertOk();
-
-        Log::shouldHaveReceived('warning')->withArgs(fn ($message) => str_contains($message, 'overall hourly cap'));
     }
 
     public function test_a_browser_without_cookies_is_told_why_the_link_does_not_open(): void
