@@ -78,7 +78,10 @@ export async function runBrowserTask(action, { post, send = sendToExtension, onS
         return { type: "stop", message: "A extensão da Mida para o Chrome não está instalada ou ativa neste browser. Instale-a (Carregar expandida) e tente outra vez." };
     }
     onStatus(action.label ? `A abrir ${action.label}…` : "A abrir o portal da Real Vida…");
-    let response = await send("start", { url: startUrl, hosts: action.hosts, allowPostback: action.allow_postback === true, web: action.web === true });
+    // LF-100716 (TOConline): `allow` = os hosts com sessão que o servidor autorizou para esta pessoa (só na web inteira).
+    // As corridas de lista não levam `allow` (o pedido à extensão não muda).
+    const allow = (a) => (a.web === true ? { allow: Array.isArray(a.allow) ? a.allow.filter((h) => typeof h === "string") : [] } : {});
+    let response = await send("start", { url: startUrl, hosts: action.hosts, allowPostback: action.allow_postback === true, web: action.web === true, ...allow(action) });
     for (let i = 0; i < maxSteps; i++) {
         if (stopped()) return stopTask();
         const res = await post(action.run_id, "step", { observation: observationFrom(response) });
@@ -91,10 +94,10 @@ export async function runBrowserTask(action, { post, send = sendToExtension, onS
         }
         if (next.type === "click") {
             onStatus(`A abrir «${next.label || "ligação"}»…`);
-            response = await send("click", { n: next.n, allowPostback: next.allow_postback === true, hosts: next.hosts, web: next.web === true });
+            response = await send("click", { n: next.n, allowPostback: next.allow_postback === true, hosts: next.hosts, web: next.web === true, ...allow(next) });
         } else if (next.type === "fetch") {
             onStatus(`A descarregar «${next.label || "documento"}»…`);
-            response = await send("fetch", { n: next.n, allowPostback: next.allow_postback === true, hosts: next.hosts, web: next.web === true }, { timeoutMs: 90000 });
+            response = await send("fetch", { n: next.n, allowPostback: next.allow_postback === true, hosts: next.hosts, web: next.web === true, ...allow(next) }, { timeoutMs: 90000 });
         } else {
             response = await send("snapshot");
         }

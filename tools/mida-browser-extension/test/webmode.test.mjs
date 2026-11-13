@@ -149,3 +149,51 @@ test('DNR rules: the regex rules match labels, IPs and dotless names only', () =
   assert.ok(dotless.test('https://intranet/') && dotless.test('http://router:8080/'));
   assert.deepEqual(Array.from(rules, (r) => r.id), [...L.DNR_RULE_IDS]);
 });
+
+// ------------------------------------------- LF-100716 (TOConline, André 13/11): explicit allow list
+
+test('allow list: beats the logged-in and policy-portal lists on the whole web, nowhere else', () => {
+  const allow = ['app.toconline.pt', 'www.cgd.pt', RV];
+  assert.equal(L.webAllowed('https://app.toconline.pt/', allow), true);
+  assert.equal(L.webAllowed('https://app.toconline.pt/#/faturas', allow), true);
+  assert.equal(L.webAllowed('https://www.cgd.pt/', allow), true, 'a logged-in domain named in the allow list');
+  assert.equal(L.webAllowed(PAGE, allow), true, 'the policy portal named in the allow list');
+  // Without the entry: unchanged.
+  assert.equal(L.webAllowed('https://www.cgd.pt/'), false);
+  assert.equal(L.webAllowed(PAGE), false);
+  assert.equal(L.webAllowed('https://www.cgd.pt/', ['app.toconline.pt']), false, 'only the listed host');
+  // List mode ignores it.
+  assert.equal(L.urlAllowed('https://app.toconline.pt/', { builtIn: [RV], hosts: [RV], allow }), false);
+  assert.equal(L.urlAllowed('https://app.toconline.pt/', { web: true, allow }), true);
+});
+
+test('allow list: never beats the fixed denylist (platform, webmail, mail labels, IPs, private names, http)', () => {
+  const allow = ['lf.outsmartis.dev', 'lfimovida.pt', 'mail.google.com', 'webmail.empresa.pt', '10.0.0.5', '192.168.1.1', 'printer.local',
+    'x.nip.io', 'intranet', 'app.toconline.pt'];
+  for (const url of ['https://lf.outsmartis.dev/', 'https://www.lfimovida.pt/', 'https://mail.google.com/', 'https://webmail.empresa.pt/',
+    'https://10.0.0.5/', 'https://192.168.1.1/', 'https://printer.local/', 'https://x.nip.io/', 'https://intranet/',
+    'http://app.toconline.pt/', 'https://app.toconline.pt:8443/', 'https://u:p@app.toconline.pt/']) {
+    assert.equal(L.webAllowed(url, allow), false, url);
+  }
+  assert.deepEqual([...L.allowList(allow)], ['app.toconline.pt']);
+});
+
+test('allow list: the DNR rules exclude it only from the logged-in/portal rule, never from the fixed rules', () => {
+  const rules = L.dnrRules(10, ['app.toconline.pt', 'www.cgd.pt', 'lf.outsmartis.dev', 'mail.google.com']);
+  assert.deepEqual([...rules.map((r) => r.id)], [...L.DNR_RULE_IDS]);
+  for (const r of rules.slice(0, 4)) assert.equal(r.condition.excludedRequestDomains, undefined, `rule ${r.id}`);
+  assert.deepEqual([...rules[4].condition.excludedRequestDomains], ['app.toconline.pt', 'www.cgd.pt']);
+  assert.ok(rules[0].condition.requestDomains.includes('mail.google.com'));
+  assert.ok(!rules[0].condition.requestDomains.includes('cgd.pt'), 'logged-in sites moved to rule 5');
+  assert.equal(L.dnrRules(10, [])[4].condition.excludedRequestDomains, undefined);
+});
+
+test('allow list: a malformed allow payload is a bad request', () => {
+  assert.equal(L.validateCommand({ id: 1, type: 'start', payload: { url: 'https://a.pt/', hosts: [], allow: 'app.toconline.pt' } }), 'bad_request');
+  assert.equal(L.validateCommand({ id: 1, type: 'start', payload: { url: 'https://a.pt/', hosts: [], allow: ['app.toconline.pt'] } }), null);
+});
+
+test('invoices: pdf, xml, csv and xlsx are document types', () => {
+  for (const f of ['FT 2026-10.pdf', 'saft.xml', 'faturas.csv', 'faturas.xlsx']) assert.equal(L.documentTypeDenied(f), false, f);
+  assert.equal(L.documentTypeDenied('setup.exe'), true);
+});

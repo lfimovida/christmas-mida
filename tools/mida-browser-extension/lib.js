@@ -63,7 +63,7 @@
 
   // LF-100716 (t44 LOW-2) — whole-web downloads: document types only
   // (MidaBrowser::DOCUMENT_EXTENSIONS).
-  var DOCUMENT_EXTENSIONS = ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'csv', 'txt', 'odt', 'ods', 'jpg', 'jpeg', 'png'];
+  var DOCUMENT_EXTENSIONS = ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'csv', 'txt', 'odt', 'ods', 'jpg', 'jpeg', 'png', 'xml'];
 
   // First host label that means mail or a hosting panel (MidaBrowser::DENIED_LABELS).
   var DENIED_LABELS = [
@@ -139,15 +139,36 @@
     return false;
   }
 
-  function hostDenied(host) {
-    if (typeof host !== 'string') return true;
-    var h = host.trim().toLowerCase().replace(/\.+$/, '');
+  function cleanHost(host) {
+    return typeof host === 'string' ? host.trim().toLowerCase().replace(/\.+$/, '') : '';
+  }
+
+  /**
+   * LF-100716 (TOConline, 13/11) — the FIXED part of the denylist (platform,
+   * webmail, mail labels, IPs, private names, no dot). Nothing unlocks it, not
+   * even the server's explicit allow list (MidaBrowser::hostFixedDenied).
+   */
+  function hostFixedDenied(host) {
+    var h = cleanHost(host);
     // Anything but [a-z0-9.-] (IPv6 brackets, %-escapes, non-ASCII not yet punycoded) is refused.
     if (h === '' || h.indexOf('.') === -1 || !/^[a-z0-9.-]+$/.test(h)) return true;
     var labels = h.split('.');
     if (/^(\d+|0x[0-9a-f]*)$/.test(labels[labels.length - 1]) || DENIED_LABELS.indexOf(labels[0]) !== -1) return true;
     var platform = PLATFORM_ORIGINS.map(function (o) { return o.replace(/^https:\/\//, ''); });
-    return inDomains(h, DENIED_DOMAINS.concat(LOGGED_IN_DOMAINS, platform));
+    return inDomains(h, DENIED_DOMAINS.concat(platform));
+  }
+
+  function hostDenied(host) {
+    return hostFixedDenied(host) || inDomains(cleanHost(host), LOGGED_IN_DOMAINS);
+  }
+
+  /**
+   * LF-100716 (TOConline) — the run's explicit allow list from the server
+   * (MIDA_BROWSER_WEB_ALLOW, for the person's roles): valid hostnames only and
+   * never a host of the fixed denylist.
+   */
+  function allowList(list) {
+    return normalizeHostList(list).filter(function (h) { return !hostFixedDenied(h); });
   }
 
   /** No credentials in the URL. */
@@ -166,13 +187,19 @@
     return effectiveHosts(builtIn, platformHosts).indexOf(host) !== -1;
   }
 
-  /** LF-100716 — whole-web mode: https, default port, no credentials, not a denied host. */
-  function webAllowed(url) {
+  /**
+   * LF-100716 — whole-web mode: https, default port, no credentials, not a denied host.
+   * `allow` (the server's explicit list for this run) beats only the logged-in
+   * and policy-portal lists, never the fixed denylist.
+   */
+  function webAllowed(url, allow) {
     var u = parseUrl(url);
     if (!u || u.protocol !== 'https:') return false;
     if (u.port !== '') return false;
     var host = u.hostname.toLowerCase().replace(/\.+$/, '');
-    return hostAllowedShape(u) && !hostDenied(host) && !inDomains(host, POLICY_HOSTS);
+    if (!hostAllowedShape(u) || hostFixedDenied(host)) return false;
+    if (inDomains(host, allowList(allow))) return true;
+    return !inDomains(host, LOGGED_IN_DOMAINS) && !inDomains(host, POLICY_HOSTS);
   }
 
   /** A downloaded file name with a non-document extension (none = decided by the name Chrome gives it). */
@@ -184,14 +211,14 @@
   }
 
   // declarativeNetRequest session rule ids of the run tab (one run tab at a time).
-  var DNR_RULE_IDS = [1, 2, 3, 4];
+  var DNR_RULE_IDS = [1, 2, 3, 4, 5];
 
   /**
    * LF-100716 — whole-web runs: session rules (only for the run tab) that block
    * page, frame and XHR requests to the denylist before they leave the browser,
    * so a redirect never reaches a denied host while the run is still stopping.
    */
-  function dnrRules(tabId) {
+  function dnrRules(tabId, allow) {
     var condition = function (extra) {
       var c = { tabIds: [tabId], resourceTypes: ['main_frame', 'sub_frame', 'xmlhttprequest'] };
       for (var k in extra) c[k] = extra[k];
@@ -200,28 +227,31 @@
     var platform = PLATFORM_ORIGINS.map(function (o) { return o.replace(/^https:\/\//, ''); });
     var block = { type: 'block' };
     return [
-      { id: 1, priority: 1, action: block, condition: condition({ requestDomains: DENIED_DOMAINS.concat(LOGGED_IN_DOMAINS, POLICY_HOSTS, platform) }) },
+      { id: 1, priority: 1, action: block, condition: condition({ requestDomains: DENIED_DOMAINS.concat(platform) }) },
       { id: 2, priority: 1, action: block, condition: condition({ regexFilter: '^[a-z]+://(' + DENIED_LABELS.join('|') + ')\\.' }) },
       // IP literals: [v6], all-numeric, or a numeric/hex last label.
       { id: 3, priority: 1, action: block, condition: condition({ regexFilter: '^[a-z]+://(\\[|[^/?#:]*\\.(?:[0-9]+|0x[0-9a-f]*)(?:[:/?#]|$)|[0-9]+(?:[:/?#]|$))' }) },
       // A name without a dot (intranet, router).
       { id: 4, priority: 1, action: block, condition: condition({ regexFilter: '^[a-z]+://[^/?#:.]+(?:[:/?#]|$)' }) },
+      // Logged-in sites and the policy portal, except the run's explicit allow list (never the fixed rules above).
+      { id: 5, priority: 1, action: block, condition: condition(Object.assign({ requestDomains: LOGGED_IN_DOMAINS.concat(POLICY_HOSTS) },
+        allowList(allow).length ? { excludedRequestDomains: allowList(allow) } : {})) },
     ];
   }
 
   /** The rule of a run: ctx.web === true -> denylist only; otherwise the host lists. */
   function urlAllowed(url, ctx) {
     var c = ctx || {};
-    return c.web === true ? webAllowed(url) : hostAllowed(url, c.builtIn, c.hosts);
+    return c.web === true ? webAllowed(url, c.allow) : hostAllowed(url, c.builtIn, c.hosts);
   }
 
   /** Download (fetch) targets: allowed AND on the same host as the page the run tab shows. */
-  function fetchAllowed(url, pageUrl, builtIn, platformHosts, web) {
+  function fetchAllowed(url, pageUrl, builtIn, platformHosts, web, allow) {
     var u = parseUrl(url);
     var p = parseUrl(pageUrl);
     if (!u || !p) return false;
     if (u.hostname.toLowerCase() !== p.hostname.toLowerCase()) return false;
-    var ctx = { builtIn: builtIn, hosts: platformHosts, web: web === true };
+    var ctx = { builtIn: builtIn, hosts: platformHosts, web: web === true, allow: allow };
     return urlAllowed(url, ctx) && urlAllowed(pageUrl, ctx);
   }
 
@@ -394,6 +424,7 @@
     var p = msg.payload || {};
     if (typeof p !== 'object') return 'bad_request';
     if (p.web !== undefined && typeof p.web !== 'boolean') return 'bad_request';
+    if (p.allow !== undefined && !isStringArray(p.allow)) return 'bad_request';
     switch (msg.type) {
       case 'start':
       case 'open':
@@ -480,6 +511,8 @@
     dnrRules: dnrRules,
     documentTypeDenied: documentTypeDenied,
     hostDenied: hostDenied,
+    hostFixedDenied: hostFixedDenied,
+    allowList: allowList,
     webAllowed: webAllowed,
     urlAllowed: urlAllowed,
     LIMITS: LIMITS,

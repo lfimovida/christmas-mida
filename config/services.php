@@ -189,6 +189,12 @@ return [
         // o pedido é útil para o trabalho na L&F. Só vale com a opção «Permitir a
         // web inteira» também ligada na extensão; senão aplicam-se as regras da lista.
         'browser_web_mode' => EnvDefault::get('MIDA_BROWSER_WEB_MODE', 'list'),
+        // LF-100716 (TOConline, André 13/11) — `host=Papel1|Papel2, …` (ex.:
+        // `app.toconline.pt=FinancialDirector|CEO`): no modo inteligente, para quem
+        // tem um desses papéis, o host passa mesmo que esteja nos sites com sessão ou
+        // no portal das apólices. Nunca a plataforma, o correio web, IPs nem nomes
+        // privados. Vazio por omissão.
+        'browser_web_allow' => EnvDefault::get('MIDA_BROWSER_WEB_ALLOW', ''),
         // LF-100059 — fornecedor de IA por funcionalidade de TEXTO: `azure` (por
         // omissão) ou `fireworks`. MIDA_PROVIDER é o nome antigo do do chat e
         // continua a valer quando MIDA_AI_PROVIDER não está definida. A OCR do

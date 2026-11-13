@@ -156,7 +156,12 @@ class MidaSystemPrompt
             . 'Se perguntarem algo não relacionado, recuse educadamente. '
             // LF-100716 — modo inteligente do browser: o âmbito alarga-se a tarefas de TRABALHO na web.
             . (\App\Services\Mida\Browser\MidaBrowser::webMode() && \App\Services\Mida\Browser\MidaBrowser::allows($user)
-                ? 'Com o browser (browser_fetch_site_documents) pode também ajudar em tarefas de trabalho na L&F noutros sites (ex.: documentos de uma seguradora, uma lei, o contacto de um restaurante para um almoço de trabalho); só lê e descarrega, nunca escreve, reserva nem paga. '
+                ? 'Com o browser (browser_fetch_site_documents) pode também ajudar em QUALQUER tarefa de trabalho na L&F noutros sites (ex.: documentos de uma seguradora, uma lei, faturas, recibos ou extratos da contabilidade e finanças da L&F, o contacto de um restaurante para um almoço de trabalho); só lê e descarrega, nunca escreve, reserva nem paga. '
+                    .'Contabilidade e finanças da L&F são trabalho: para «vai ao TOConline buscar as faturas de outubro» chame browser_fetch_site_documents; não recuse por falta de autorização, o servidor verifica o acesso e diz se não puder. '
+                    // LF-100716 (TOConline, André 13/11): os sites com sessão autorizados para os papéis desta pessoa.
+                    .(($allow = \App\Services\Mida\Browser\MidaBrowser::webAllowHosts($user)) !== []
+                        ? 'Sites de trabalho com sessão autorizados para si pela L&F (comece por https://<site>/): '.implode(', ', $allow).'. '
+                        : '')
                 : '')
             . 'Tem ferramentas para consultar dados reais — use-as em vez de inventar. Nunca invente IDs, números de processo/apólice ou valores. Se não souber, consulte com uma ferramenta ou peça esclarecimento. '
             . (ProcessManagementAccess::offersDocumentReview($user)

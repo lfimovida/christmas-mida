@@ -395,15 +395,18 @@ test('LF-100716: a whole-web run puts the denylist rules on the run tab BEFORE i
   assert.deepEqual(w.calls.created, [{ url: 'about:blank', active: true }]);
   assert.deepEqual(w.calls.order.slice(0, 2), ['rules_on', `goto ${WEB}`]);
   const on = w.calls.rules[0];
-  assert.deepEqual(on.removeRuleIds, [1, 2, 3, 4]);
+  assert.deepEqual(on.removeRuleIds, [1, 2, 3, 4, 5]);
   for (const r of on.addRules) {
     assert.deepEqual(r.condition.tabIds, [10]);
     assert.deepEqual(r.condition.resourceTypes, ['main_frame', 'sub_frame', 'xmlhttprequest']);
     assert.equal(r.action.type, 'block');
   }
-  for (const d of ['mail.google.com', 'lfimovida.pt', 'cgd.pt', RV, 'nip.io']) assert.ok(on.addRules[0].condition.requestDomains.includes(d), d);
+  for (const d of ['mail.google.com', 'lfimovida.pt', 'nip.io']) assert.ok(on.addRules[0].condition.requestDomains.includes(d), d);
+  // LF-100716 (TOConline): sites com sessão e o portal numa regra própria (a única que a lista explícita pode excluir).
+  for (const d of ['cgd.pt', RV]) assert.ok(on.addRules[4].condition.requestDomains.includes(d), d);
+  assert.equal(on.addRules[4].condition.excludedRequestDomains, undefined, 'sem lista explícita, nada excluído');
   await w.send('stop', {});
-  assert.deepEqual(w.calls.rules.at(-1), { removeRuleIds: [1, 2, 3, 4], addRules: [] });
+  assert.deepEqual(w.calls.rules.at(-1), { removeRuleIds: [1, 2, 3, 4, 5], addRules: [] });
 });
 
 test('LF-100716: a list run gets no whole-web rules (and clears any left over)', async () => {
@@ -491,4 +494,46 @@ test('LF-100716: downloads from other tabs, list runs, or after the run stopped 
   await settle();
   assert.deepEqual(w.calls.discarded, []);
   assert.deepEqual(list.calls.discarded, []);
+});
+
+// ------------------------------------------- LF-100716 (TOConline, André 13/11): explicit allow list
+
+const TOC = 'https://app.toconline.pt/';
+
+test('LF-100716 (TOConline): the run\'s allow list opens a logged-in/portal host on the whole web; not without it, not in list mode', async () => {
+  const w = boot({ webMode: true });
+  // Without allow: the policy portal and a bank stay refused on the whole web.
+  assert.equal((await w.send('start', { url: PAGE, hosts: H, web: true })).error, 'host_not_allowed');
+  assert.equal((await w.send('start', { url: 'https://www.cgd.pt/', hosts: H, web: true, allow: ['app.toconline.pt'] })).error, 'host_not_allowed');
+  // With allow: allowed, and the DNR rule 5 excludes it.
+  const r = await w.send('start', { url: PAGE, hosts: H, web: true, allow: [RV, 'lf.outsmartis.dev'] });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  const on = w.calls.rules.filter((u) => u.addRules.length).at(-1);
+  assert.deepEqual(on.addRules[4].condition.excludedRequestDomains, [RV], 'never the platform');
+  // A later click with a WIDER allow list than the run's is narrowed to the run's.
+  const w2 = boot({ webMode: true });
+  assert.equal((await w2.send('start', { url: TOC, hosts: [], web: true, allow: ['app.toconline.pt'] })).ok, true);
+  assert.equal((await w2.send('open', { url: 'https://www.cgd.pt/', hosts: [], web: true, allow: ['app.toconline.pt', 'www.cgd.pt'] })).error, 'host_not_allowed');
+  // Switch off (list rules): allow is ignored.
+  const w3 = boot({ webMode: false });
+  assert.equal((await w3.send('start', { url: TOC, hosts: [], web: true, allow: ['app.toconline.pt'] })).error, 'host_not_allowed');
+});
+
+test('LF-100716 (TOConline): the allow list never opens the platform, webmail or an IP', async () => {
+  const w = boot({ webMode: true });
+  for (const url of ['https://lf.outsmartis.dev/', 'https://mail.google.com/', 'https://192.168.1.1/', 'https://webmail.empresa.pt/']) {
+    const host = new URL(url).hostname;
+    assert.equal((await w.send('start', { url, hosts: [host], web: true, allow: [host] })).error, 'host_not_allowed', url);
+  }
+  assert.equal(w.calls.created.length, 0);
+});
+
+test('LF-100716 (TOConline): an invoice download from an allowed host is kept (pdf and xml)', async () => {
+  for (const filename of ['/home/ana/Downloads/FT 2026-10.pdf', '/home/ana/Downloads/saft.xml']) {
+    const w = boot({ webMode: true, filename, referrer: TOC, driver: { resolveDownload: { ok: true, kind: 'href', href: `${TOC}doc/1` } } });
+    assert.equal((await w.send('start', { url: TOC, hosts: [], web: true, allow: ['app.toconline.pt'] })).ok, true);
+    const r = await w.send('fetch', { n: 1, hosts: [], web: true, allow: ['app.toconline.pt'] });
+    assert.equal(r.ok, true, `${filename} ${JSON.stringify(r)}`);
+    assert.deepEqual(w.calls.discarded, [], filename);
+  }
 });

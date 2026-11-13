@@ -108,13 +108,28 @@ test('LF-100716: a whole-web run asks the extension for the web; each step relay
         { type: 'done', message: 'Feito.' },
     ]);
     await runBrowserTask(web, { post: f.post, send: f.send, confirmOpen: async () => true });
-    assert.deepStrictEqual(f.sent[1].payload, { url: web.start_url, hosts: web.hosts, allowPostback: false, web: true });
+    assert.deepStrictEqual(f.sent[1].payload, { url: web.start_url, hosts: web.hosts, allowPostback: false, web: true, allow: [] });
     assert.strictEqual(f.sent[2].payload.web, true);
     assert.strictEqual(f.sent[3].payload.web, false);
     // 'true' (string) is not true.
     const f2 = fakes([{ type: 'done', message: 'x' }]);
     await runBrowserTask({ ...web, web: 'true' }, { post: f2.post, send: f2.send, confirmOpen: async () => true });
     assert.strictEqual(f2.sent[1].payload.web, false);
+});
+
+test('LF-100716 (TOConline): the server\'s explicit allow list goes to the extension on whole-web commands only', async () => {
+    const web = { kind: 'browser_task', label: 'o site app.toconline.pt', run_id: 'e'.repeat(32), start_url: 'https://app.toconline.pt/', hosts: [], allow_postback: false, web: true, allow: ['app.toconline.pt', 7] };
+    const f = fakes([
+        { type: 'click', n: 1, label: 'Faturas', allow_postback: false, hosts: [], web: true, allow: ['app.toconline.pt'] },
+        { type: 'fetch', n: 2, label: 'PDF', allow_postback: false, hosts: [], web: true, allow: ['app.toconline.pt'] },
+        { type: 'click', n: 3, label: 'Lista', allow_postback: false, hosts: ['www.realvidaseguros.pt'], web: false, allow: ['app.toconline.pt'] },
+        { type: 'done', message: 'Feito.' },
+    ]);
+    await runBrowserTask(web, { post: f.post, send: f.send, confirmOpen: async () => true });
+    assert.deepStrictEqual(f.sent[1].payload.allow, ['app.toconline.pt'], 'só strings');
+    assert.deepStrictEqual(f.sent[2].payload.allow, ['app.toconline.pt']);
+    assert.deepStrictEqual(f.sent[3].payload.allow, ['app.toconline.pt']);
+    assert.ok(!('allow' in f.sent[4].payload), 'um passo de lista não leva allow');
 });
 
 test('LF-100716: the observation says whether the extension ran on the whole web (only a strict true counts)', () => {

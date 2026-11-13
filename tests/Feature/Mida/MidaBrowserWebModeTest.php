@@ -509,4 +509,163 @@ class MidaBrowserWebModeTest extends TestCase
         $this->start(['request' => 'x', 'start_url' => self::WEB], 'mensagem atual');
         $this->assertStringContainsString("<pedido>\nmensagem tres\nmensagem quatro\nmensagem atual\n</pedido>", $this->model->judged[0][1]['content']);
     }
+
+    // ------------------------------------------------ TOConline (André 13/11, pronto para segunda) --
+
+    private const TOC = 'https://app.toconline.pt/';
+
+    private const TOC_ASK = 'vai ao TOConline buscar as faturas de outubro';
+
+    /** Uma pessoa com o papel dado, acesso a seguros e a conversa dela. */
+    private function person(string $role): User
+    {
+        Role::findOrCreate($role, 'web');
+        $user = User::factory()->create(['can_access_insurance' => true]);
+        $user->assignRole($role);
+
+        return $user;
+    }
+
+    private function startAs(User $user, array $args, string $personText): array
+    {
+        $conversation = MidaConversation::create(['user_id' => $user->id, 'title' => 'Teste']);
+        $registry = app(MidaToolRegistry::class);
+        $registry->forConversation($conversation->id);
+        $registry->forTurn($personText);
+
+        return $registry->execute(MidaBrowser::SITE_TOOL, $args, $user);
+    }
+
+    /** DEV de hoje: app.toconline.pt também em MIDA_BROWSER_HOSTS; a entrada explícita para a Direção Financeira e o CEO. */
+    private function tocConfig(): void
+    {
+        config([
+            'services.mida.browser_hosts' => 'online.realvidaseguros.pt,app.toconline.pt',
+            'services.mida.browser_roles' => 'CEO,AdministrativeCoordinator,FinancialDirector',
+            'services.mida.browser_web_allow' => 'app.toconline.pt=FinancialDirector|CEO',
+        ]);
+    }
+
+    public function test_smart_mode_offers_the_site_tool_for_accounting_and_the_prompt_does_not_refuse_it(): void
+    {
+        $this->tocConfig();
+        $fd = $this->person('FinancialDirector');
+        $defs = collect(app(MidaToolRegistry::class)->definitionsForUser($fd))->keyBy(fn ($d) => $d['function']['name']);
+        $this->assertTrue($defs->has(MidaBrowser::SITE_TOOL));
+        $description = $defs[MidaBrowser::SITE_TOOL]['function']['description'];
+        $this->assertStringContainsString('QUALQUER tarefa de TRABALHO', $description);
+        $this->assertStringContainsString('TOConline', $description);
+        $this->assertStringContainsString('não recuse por falta de autorização', $description);
+        $this->assertStringContainsString('TOConline', $defs[MidaBrowser::SITE_TOOL]['function']['parameters']['properties']['request']['description']);
+
+        $prompt = \App\Services\Mida\MidaSystemPrompt::build($fd, []);
+        $this->assertStringContainsString('Contabilidade e finanças da L&F são trabalho', $prompt);
+        $this->assertStringContainsString('autorizados para si pela L&F (comece por https://<site>/): app.toconline.pt.', $prompt);
+
+        // Outra função sem entrada: o âmbito alarga-se, mas nenhum site com sessão é anunciado.
+        $this->assertStringNotContainsString('autorizados para si', \App\Services\Mida\MidaSystemPrompt::build($this->person('AdministrativeCoordinator'), []));
+
+        // Modo lista: tudo como hoje.
+        config(['services.mida.browser_web_mode' => 'list']);
+        $prompt = \App\Services\Mida\MidaSystemPrompt::build($fd, []);
+        $this->assertStringNotContainsString('TOConline', $prompt);
+        $defs = collect(app(MidaToolRegistry::class)->definitionsForUser($fd))->keyBy(fn ($d) => $d['function']['name']);
+        $this->assertStringNotContainsString('TOConline', json_encode($defs[MidaBrowser::SITE_TOOL], JSON_UNESCAPED_UNICODE));
+    }
+
+    /** O juízo (modelo falso que só diz «sim» se o prompt aceitar contabilidade da L&F) aceita o pedido do TOConline. */
+    public function test_the_judge_prompt_counts_lf_accounting_as_work(): void
+    {
+        $this->tocConfig();
+        $this->model->judge[] = fn (array $messages) => str_contains($messages[0]['content'], 'contabilidade e finanças da própria L&F')
+            && str_contains($messages[0]['content'], 'TOConline')
+            ? '{"useful":"yes","reason":"Faturas da L&F."}' : '{"useful":"no","reason":"Fora do trabalho."}';
+        $result = $this->startAs($this->person('FinancialDirector'), ['request' => 'faturas de outubro no TOConline', 'start_url' => self::TOC], self::TOC_ASK);
+
+        $this->assertTrue($result['ok'], json_encode($result, JSON_UNESCAPED_UNICODE));
+        $this->assertStringContainsString("<pedido>\n".self::TOC_ASK."\n</pedido>", $this->model->judged[0][1]['content']);
+        $this->assertStringContainsString('app.toconline.pt', $this->model->judged[0][1]['content']);
+    }
+
+    public function test_the_explicit_allow_entry_opens_toconline_for_the_listed_roles_only(): void
+    {
+        $this->tocConfig();
+        $fd = $this->person('FinancialDirector');
+        // Sem a entrada, app.toconline.pt (em MIDA_BROWSER_HOSTS) é recusado na web inteira.
+        $this->assertFalse(MidaBrowser::webAllowed(self::TOC));
+        $this->assertSame(['app.toconline.pt'], MidaBrowser::webAllowHosts($fd));
+        $this->assertTrue(MidaBrowser::webAllowed(self::TOC, MidaBrowser::webAllowHosts($fd)));
+
+        $this->model->judge[] = '{"useful":"yes","reason":"Faturas da L&F."}';
+        $result = $this->startAs($fd, ['request' => 'faturas de outubro', 'start_url' => self::TOC], self::TOC_ASK);
+        $this->assertTrue($result['ok'], json_encode($result, JSON_UNESCAPED_UNICODE));
+        $this->assertSame(self::TOC, $result['navigation']['start_url']);
+        $this->assertTrue($result['navigation']['web']);
+        $this->assertSame(['app.toconline.pt'], $result['navigation']['allow']);
+
+        // Cada passo: a página e as ligações no TOConline passam; o action leva a lista para a extensão.
+        $runId = $result['navigation']['run_id'];
+        $this->model->queue = [['click_link', ['n' => 1]], ['fetch_document', ['n' => 2]], ['click_link', ['n' => 3]]];
+        $links = [
+            ['n' => 1, 'text' => 'Faturas', 'href' => 'https://app.toconline.pt/documentos/faturas?mes=10', 'kind' => 'href'],
+            ['n' => 2, 'text' => 'FT 2026/10 PDF', 'href' => 'https://app.toconline.pt/documentos/1.pdf', 'kind' => 'href'],
+            ['n' => 3, 'text' => 'Banco', 'href' => 'https://www.cgd.pt/', 'kind' => 'href'],
+        ];
+        $action = $this->actingAs($fd)->postJson("/web-api/mida/browser-runs/{$runId}/step", ['observation' => $this->page(self::TOC, $links)])->json('action');
+        $this->assertSame('click', $action['type'], json_encode($action));
+        $this->assertSame(['app.toconline.pt'], $action['allow']);
+        $this->assertSame('fetch', $this->actingAs($fd)->postJson("/web-api/mida/browser-runs/{$runId}/step", ['observation' => $this->page(self::TOC, $links)])->json('action.type'));
+        // A entrada abre só o TOConline: um banco continua fora.
+        $this->assertSame('link_host_not_allowed', $this->actingAs($fd)->postJson("/web-api/mida/browser-runs/{$runId}/step", ['observation' => $this->page(self::TOC, $links)])->json('action.note'));
+
+        // Outra função (na lista de papéis do browser, mas não na entrada): recusado antes do juízo.
+        $judged = count($this->model->judged);
+        $other = $this->startAs($this->person('AdministrativeCoordinator'), ['request' => 'faturas de outubro', 'start_url' => self::TOC], self::TOC_ASK);
+        $this->assertFalse($other['ok']);
+        $this->assertArrayNotHasKey('navigation', $other);
+        $this->assertCount($judged, $this->model->judged);
+        $this->assertSame([], MidaBrowser::webAllowHosts($this->person('AdministrativeCoordinator')));
+    }
+
+    public function test_the_allow_entry_never_unlocks_the_platform_webmail_an_ip_or_plain_http(): void
+    {
+        config(['services.mida.browser_web_allow' => 'lf.outsmartis.dev=CEO, plataforma.example.pt=CEO, mail.google.com=CEO, webmail.empresa.pt=CEO, '
+            .'192.168.1.1=CEO, 10.0.0.5=CEO, printer.local=CEO, x.nip.io=CEO, intranet=CEO, www.cgd.pt=CEO, www.dropbox.com=, =CEO, sem-papeis.pt']);
+        $this->assertSame(['www.cgd.pt'], MidaBrowser::webAllowHosts($this->ceo), 'só a entrada válida, com papéis e fora da parte fixa');
+        $allow = ['lf.outsmartis.dev', 'plataforma.example.pt', 'mail.google.com', 'webmail.empresa.pt', '192.168.1.1', 'printer.local', 'x.nip.io', 'app.toconline.pt'];
+        foreach (['https://lf.outsmartis.dev/', 'https://plataforma.example.pt/admin', 'https://mail.google.com/', 'https://webmail.empresa.pt/',
+            'https://192.168.1.1/', 'https://printer.local/', 'https://x.nip.io/', 'http://app.toconline.pt/', 'https://app.toconline.pt:8443/'] as $url) {
+            $this->assertFalse(MidaBrowser::webAllowed($url, $allow), $url);
+        }
+        $this->assertTrue(MidaBrowser::webAllowed('https://www.cgd.pt/', MidaBrowser::webAllowHosts($this->ceo)));
+        $this->assertFalse(MidaBrowser::webAllowed('https://www.dropbox.com/', MidaBrowser::webAllowHosts($this->ceo)), 'entrada sem papéis');
+
+        foreach (['https://lf.outsmartis.dev/', 'https://192.168.1.1/', 'https://mail.google.com/'] as $url) {
+            $result = $this->start(['request' => 'documentos', 'start_url' => $url]);
+            $this->assertFalse($result['ok'], $url);
+        }
+        $this->assertSame([], $this->model->judged);
+    }
+
+    public function test_list_mode_ignores_the_allow_entry(): void
+    {
+        $this->tocConfig();
+        config(['services.mida.browser_web_mode' => 'list']);
+        $fd = $this->person('FinancialDirector');
+        $result = $this->startAs($fd, ['request' => 'faturas de outubro', 'start_url' => self::TOC], self::TOC_ASK);
+        $this->assertFalse($result['ok'], 'fora da lista de sites');
+        $result = $this->startAs($fd, ['request' => 'documentos do Real Habitação'], 'documentos do Real Habitação');
+        $this->assertTrue($result['ok']);
+        $this->assertFalse($result['navigation']['web']);
+        $this->assertSame([], $result['navigation']['allow']);
+        $this->assertSame([], $this->model->judged);
+    }
+
+    public function test_invoice_downloads_pdf_xml_csv_xlsx_are_documents(): void
+    {
+        foreach (['FT 2026-10.pdf', 'SAFT-PT 2026-10.xml', 'faturas.csv', 'faturas.xlsx'] as $name) {
+            $this->assertFalse(MidaBrowser::documentTypeDenied($name), $name);
+        }
+        $this->assertTrue(MidaBrowser::documentTypeDenied('setup.exe'));
+    }
 }

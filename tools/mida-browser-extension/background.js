@@ -12,7 +12,7 @@ var log = L.makeLogger(function (s) { console.log(s); });
 // ------------------------------------------------------------------ state
 // Persisted in storage.session so a suspended worker still remembers "stopped".
 
-var state = { stopped: false, runTabId: null, hosts: [], offHost: false, web: false };
+var state = { stopped: false, runTabId: null, hosts: [], offHost: false, web: false, allow: [] };
 var builtIn = L.DEFAULT_HOSTS.slice();
 // LF-100716 — «Permitir a web inteira» (options, off by default).
 var webSwitch = false;
@@ -51,12 +51,14 @@ async function webGranted() {
 
 /** The rule of the run (the switch is read again at every check: turning it off narrows a running run). */
 function runCtx() {
-  return { builtIn: builtIn, hosts: state.hosts, web: state.web === true && webSwitch };
+  return { builtIn: builtIn, hosts: state.hosts, web: state.web === true && webSwitch, allow: state.allow || [] };
 }
 
-/** The rule of one command: never wider than the run's. */
-function cmdCtx(hosts, web) {
-  return { builtIn: builtIn, hosts: hosts, web: web === true && runCtx().web };
+/** The rule of one command: never wider than the run's (its allow list is a subset of the run's). */
+function cmdCtx(hosts, web, allow) {
+  var runAllow = state.allow || [];
+  return { builtIn: builtIn, hosts: hosts, web: web === true && runCtx().web,
+    allow: L.allowList(allow).filter(function (h) { return runAllow.indexOf(h) !== -1; }) };
 }
 
 // ------------------------------------------------------------------ helpers
@@ -72,7 +74,7 @@ async function setRunRules(tabId) {
   if (!chrome.declarativeNetRequest) return;
   try {
     await chrome.declarativeNetRequest.updateSessionRules({
-      removeRuleIds: L.DNR_RULE_IDS, addRules: tabId === null ? [] : L.dnrRules(tabId),
+      removeRuleIds: L.DNR_RULE_IDS, addRules: tabId === null ? [] : L.dnrRules(tabId, state.allow),
     });
   } catch (e) { /* rules are a second layer: the host checks still stop the run */ }
 }
@@ -227,7 +229,7 @@ async function firePostback(tabId, target, argument) {
  * the in-progress item when downloadDoneMs runs out.
  */
 function watchDownload(ctx, href) {
-  var opts = { builtIn: ctx.builtIn, hosts: ctx.hosts, web: ctx.web === true, since: Date.now(), href: href };
+  var opts = { builtIn: ctx.builtIn, hosts: ctx.hosts, web: ctx.web === true, allow: ctx.allow, since: Date.now(), href: href };
   var chosen = null;
   var discarding = false;
   var done;
@@ -293,7 +295,7 @@ async function discardDownload(id) {
 
 /** Why a whole-web download is refused (denied final host, not a document), or null. */
 function downloadRefusal(it) {
-  if (!L.webAllowed(it.finalUrl || it.url)) return 'download_host_not_allowed';
+  if (!L.webAllowed(it.finalUrl || it.url, state.allow)) return 'download_host_not_allowed';
   if (L.documentTypeDenied(it.filename)) return 'download_type_not_allowed';
   return null;
 }
@@ -351,11 +353,13 @@ async function handle(cmd) {
   if (cmd.type === 'start') {
     // LF-100716: the whole web only when the platform asks for it AND the switch (with Chrome's permission) is on.
     var web = p.web === true && await webGranted();
-    if (!L.urlAllowed(p.url, { builtIn: builtIn, hosts: p.hosts, web: web })) return fail('host_not_allowed');
+    if (!L.urlAllowed(p.url, { builtIn: builtIn, hosts: p.hosts, web: web, allow: web ? L.allowList(p.allow) : [] })) return fail('host_not_allowed');
     state.stopped = false;
     state.offHost = false;
     state.web = web;
     state.hosts = L.normalizeHostList(p.hosts);
+    // LF-100716 (TOConline): the server's explicit allow list, only on the whole web and never over the fixed denylist.
+    state.allow = web ? L.allowList(p.allow) : [];
     var existing = await getTab(state.runTabId);
     var tab;
     if (web) {
@@ -376,7 +380,7 @@ async function handle(cmd) {
   if (state.stopped) return fail('stopped_by_user');
   var hosts = p.hosts || state.hosts;
   // A snapshot has no payload: the run's rule. Other commands carry their own (never wider).
-  var ctx = cmd.type === 'snapshot' ? runCtx() : cmdCtx(hosts, p.web);
+  var ctx = cmd.type === 'snapshot' ? runCtx() : cmdCtx(hosts, p.web, p.allow);
   var rt = await runTab(ctx);
   if (rt.error) return fail(rt.error);
   var tabId = rt.tab.id;
@@ -419,7 +423,7 @@ async function handle(cmd) {
     if (state.stopped) return fail('stopped_by_user');
 
     var nav = null;
-    if (target.kind === 'href' && !L.fetchAllowed(target.href, rt.tab.url, ctx.builtIn, ctx.hosts, ctx.web)) return fail('host_not_allowed');
+    if (target.kind === 'href' && !L.fetchAllowed(target.href, rt.tab.url, ctx.builtIn, ctx.hosts, ctx.web, ctx.allow)) return fail('host_not_allowed');
     var dl = watchDownload(ctx, target.kind === 'href' ? target.href : undefined);
     if (target.kind === 'href') {
       try {

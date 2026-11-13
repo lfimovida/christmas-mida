@@ -145,7 +145,7 @@
   async function click(n, cmd, ctx) {
     var el = linkFor(n);
     if (!el) return { ok: false, error: 'element_not_found' };
-    var g = L.clickGuard(el, cmd, { pageUrl: location.href, builtIn: ctx.builtIn, hosts: ctx.hosts, web: ctx.web === true });
+    var g = L.clickGuard(el, cmd, { pageUrl: location.href, builtIn: ctx.builtIn, hosts: ctx.hosts, web: ctx.web === true, allow: ctx.allow });
     if (!g.ok) { log(g.error); return g; }
     await pointAt(el);
     if (g.kind === 'href') {
@@ -167,9 +167,9 @@
   async function resolveDownload(n, cmd, ctx) {
     var el = linkFor(n);
     if (!el) return { ok: false, error: 'element_not_found' };
-    var g = L.clickGuard(el, cmd, { pageUrl: location.href, builtIn: ctx.builtIn, hosts: ctx.hosts, web: ctx.web === true });
+    var g = L.clickGuard(el, cmd, { pageUrl: location.href, builtIn: ctx.builtIn, hosts: ctx.hosts, web: ctx.web === true, allow: ctx.allow });
     if (!g.ok) { log(g.error); return g; }
-    if (g.kind === 'href' && !L.fetchAllowed(g.href, location.href, ctx.builtIn, ctx.hosts, ctx.web === true)) {
+    if (g.kind === 'href' && !L.fetchAllowed(g.href, location.href, ctx.builtIn, ctx.hosts, ctx.web === true, ctx.allow)) {
       return { ok: false, error: 'host_not_allowed' };
     }
     await pointAt(el);
