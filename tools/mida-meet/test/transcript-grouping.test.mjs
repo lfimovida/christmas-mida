@@ -52,8 +52,10 @@ test('interleaved cross-talk is joined back per speaker', () => {
         frag('André', 3, 'de'), frag('Francisco', 3, 'Sim.'), frag('André', 3.1, 'empresas já e vou contactar.'),
     ]);
     assert.deepEqual(out.map((l) => `${l.speaker}: ${l.text}`), [
-        'André: Ainda não... Tenho uma lista de empresas já e vou contactar.',
-        'Francisco: ter a comunicação. Dizem-me uma coisa. Sim.',
+        'André: Ainda não...',
+        'Francisco: ter a comunicação.',
+        'André: Tenho uma lista de empresas já e vou contactar.',
+        'Francisco: Dizem-me uma coisa. Sim.',
     ]);
 });
 
@@ -64,4 +66,24 @@ test('cross-talk joining stops at a long pause, at Mida speaking and beyond thre
     assert.deepEqual(mida.map((l) => l.text), ['um', 'olá', 'dois']);
     const far = groupLines([frag('Ana', 0, 'a'), frag('Rui', 0.1, 'b'), frag('Eva', 0.2, 'c'), frag('Zé', 0.3, 'd'), frag('Lu', 0.4, 'e'), frag('Ana', 0.5, 'f')]);
     assert.deepEqual(far.map((l) => l.text), ['a', 'b', 'c', 'd', 'e', 'f']);
+});
+
+// Adversarial review of #1094: an ordinary question -> answer -> next question at normal pace must keep its
+// order, or «Eu.» would read as the answer to the second question.
+test('a closed turn is never joined back across an answer', () => {
+    const f = (speaker, rel, text, end) => ({ speaker, rel, end, text });
+    const out = groupLines([f('Ana', 0, 'Quem trata da proposta?', 1.5), f('Rui', 2, 'Eu.', 2.4),
+        f('Ana', 3, 'Ótimo. E o contrato fica com quem?', 4.5), f('Eva', 5, 'Eu trato.', 5.5)]);
+    assert.deepEqual(out.map((l) => `${l.speaker}: ${l.text}`), [
+        'Ana: Quem trata da proposta?', 'Rui: Eu.', 'Ana: Ótimo. E o contrato fica com quem?', 'Eva: Eu trato.',
+    ]);
+    // Not cross-talk either: an unfinished fragment followed by a reply after a normal pause.
+    const paced = groupLines([f('Ana', 0, 'Então o contrato', 1), f('Rui', 2, 'Sim', 2.3), f('Ana', 3, 'fica comigo', 3.5)]);
+    assert.deepEqual(paced.map((l) => l.text), ['Então o contrato', 'Sim', 'fica comigo']);
+});
+
+test('Mida speaking (passed as midaTimes) blocks a cross-talk join', () => {
+    const lines = [frag('Ana', 0, 'Eu'), frag('Rui', 0.2, 'ok'), frag('Ana', 0.4, 'trato disso.')];
+    assert.deepEqual(groupLines(lines).map((l) => l.text), ['Eu trato disso.', 'ok']);
+    assert.deepEqual(groupLines(lines, { midaTimes: [0.3] }).map((l) => l.text), ['Eu', 'ok', 'trato disso.']);
 });
