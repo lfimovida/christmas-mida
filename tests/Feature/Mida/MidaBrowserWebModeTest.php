@@ -601,6 +601,9 @@ class MidaBrowserWebModeTest extends TestCase
         $this->assertTrue($result['navigation']['web']);
         $this->assertSame(['app.toconline.pt'], $result['navigation']['allow']);
 
+        // Os passos exigem que a pessoa veja a Mida («Quem vê a Mida»), como no DEV.
+        \App\Models\GeneralSetting::updateOrCreate(['key' => 'mida_visible_roles'], ['value' => '["CEO","FinancialDirector"]', 'type' => 'json']);
+
         // Cada passo: a página e as ligações no TOConline passam; o action leva a lista para a extensão.
         $runId = $result['navigation']['run_id'];
         $this->model->queue = [['click_link', ['n' => 1]], ['fetch_document', ['n' => 2]], ['click_link', ['n' => 3]]];
