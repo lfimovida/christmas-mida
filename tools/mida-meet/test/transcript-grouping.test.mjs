@@ -87,3 +87,26 @@ test('Mida speaking (passed as midaTimes) blocks a cross-talk join', () => {
     assert.deepEqual(groupLines(lines).map((l) => l.text), ['Eu trato disso.', 'ok']);
     assert.deepEqual(groupLines(lines, { midaTimes: [0.3] }).map((l) => l.text), ['Eu', 'ok', 'trato disso.']);
 });
+
+// Re-review of #1094 @4b221f3: each guard pinned by its own case.
+test('cross-talk join needs a cut-off line, real overlap and no Mida in between', () => {
+    const f = (speaker, rel, text, end) => ({ speaker, rel, end, text });
+    const txt = (out) => out.map((l) => `${l.speaker}: ${l.text}`);
+    // Closed sentence, even with overlapping lines: no join.
+    assert.deepEqual(txt(groupLines([f('Ana', 0, 'Quem trata da proposta?', 1.2), f('Rui', 1.1, 'Eu.', 1.5), f('Ana', 1.6, 'E o contrato?', 2)])),
+        ['Ana: Quem trata da proposta?', 'Rui: Eu.', 'Ana: E o contrato?']);
+    // Quick turn-taking without punctuation (answer starts after the question ended): no join.
+    assert.deepEqual(txt(groupLines([f('Ana', 0, 'quem fica com', 0.8), f('Rui', 0.9, 'eu fico', 1.2), f('Ana', 1.3, 'a parte do banco', 3)])),
+        ['Ana: quem fica com', 'Rui: eu fico', 'Ana: a parte do banco']);
+    // A line in between that starts after a pause: no join.
+    assert.deepEqual(txt(groupLines([f('Ana', 0, 'eu vou', 0.4), f('Rui', 0.3, 'sim', 0.7), f('Eva', 2.0, 'não', 2.2), f('Ana', 2.4, 'tratar', 2.6)])),
+        ['Ana: eu vou', 'Rui: sim', 'Eva: não', 'Ana: tratar']);
+    // Real overlap: joined.
+    const overlap = [f('Ana', 0, 'eu vou', 0.8), f('Rui', 0.5, 'sim', 0.9), f('Ana', 1.0, 'tratar disso.', 1.4)];
+    assert.deepEqual(txt(groupLines(overlap)), ['Ana: eu vou tratar disso.', 'Rui: sim']);
+    // Mida at the same instant as the first fragment blocks it.
+    assert.deepEqual(groupLines(overlap, { midaTimes: [0] }).length, 3);
+    // A Mida line in the input (overlapping) blocks it too.
+    assert.deepEqual(txt(groupLines([f('Ana', 0, 'eu vou', 1), { speaker: 'Mida', rel: 0.5, end: 0.9, text: 'olá', mida: true }, f('Ana', 1.1, 'tratar.', 1.4)])),
+        ['Ana: eu vou', 'Mida: olá', 'Ana: tratar.']);
+});

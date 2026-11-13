@@ -49,22 +49,23 @@ export function groupLines(lines, { gap = 2.5, maxChars = 500, midaTimes = [] } 
         } else {
             // LF-1780: in cross-talk two speakers' fragments interleave word by word («André: empresas já e
             // vou contactar» between «Francisco: Sim.»). Reach back up to CROSSTALK_BACK lines for the same
-            // speaker's line, but only when that line was cut off mid-sentence and every line in between
-            // overlaps it in time or starts within half a second of the line before it. An ordinary
-            // question → answer → next question (each turn closed) is never reordered.
+            // speaker's line, but only when that line was cut off mid-sentence, every line in between
+            // started while it was still being spoken (real overlap, not quick turn-taking), the new
+            // fragment follows the last line within half a second, and Mida did not speak in between.
+            // An ordinary question → answer → next question is never reordered.
             for (let k = out.length - 2; k >= 0 && k >= out.length - 1 - CROSSTALK_BACK; k--) {
+                if (out[k].mida || out[k + 1].mida) break; // never join across Mida speaking
+                if (out[k].speaker !== l.speaker) continue;
                 const cand = out[k];
-                if (cand.mida || out[k + 1].mida) break; // never join across Mida speaking
-                const next = out[k + 1];
-                if (!Number.isFinite(next.rel) || !Number.isFinite(endOf(out[k])) || next.rel - endOf(out[k]) > 0.5) break;
-                if (cand.speaker !== l.speaker) continue;
                 const candEnd = endOf(cand);
-                if (Number.isFinite(candEnd) && Number.isFinite(l.rel) && l.rel - candEnd <= gap && !closesSentence(cand.text)
-                    && !barriers.some((t) => t > cand.rel && t <= l.rel)) target = cand;
+                const between = out.slice(k + 1);
+                const overlapped = Number.isFinite(candEnd) && between.every((x) => Number.isFinite(x.rel) && x.rel <= candEnd);
+                const last = out.at(-1);
+                const follows = Number.isFinite(l.rel) && Number.isFinite(endOf(last)) && l.rel - endOf(last) <= 0.5 && l.rel - candEnd <= gap;
+                const midaBetween = barriers.some((t) => t >= cand.rel && t <= l.rel);
+                if (overlapped && follows && !midaBetween && !closesSentence(cand.text)) target = cand;
                 break;
             }
-            const last = out.at(-1);
-            if (target && (!Number.isFinite(last.rel) || !Number.isFinite(endOf(last)) || l.rel - endOf(last) > 0.5)) target = null;
         }
         if (target && !l.mida && !target.mida && l.rel >= target.rel && target.text.length + l.text.length < maxChars) {
             target.text = `${target.text} ${l.text}`.replace(/\s+([,.!?;:])/g, '$1');
