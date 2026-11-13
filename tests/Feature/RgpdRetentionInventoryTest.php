@@ -217,7 +217,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'reminder_logs' => 'ledger de lembretes chaveado por NIF de apólice, sem ligação a um processo de crédito — LF-100135',
         'real_estate_rgpd_consents' => 'consentimento de um processo IMOBILIÁRIO (outro setor); a retirada do crédito não o alcança — retenção do imobiliário é o LF-100135',
         // --- outro registo, fora do processo ---
-        'academy_candidates'      => 'candidato da academia, não titular de um processo — LF-100185 / LF-100129; o currículo (linha em `documents`) é apagado pelo `academy:purge-candidate-cvs` — LF-319',
+        'academy_candidates'      => 'candidato da academia, não titular de um processo — LF-100185 / LF-100129; os documentos do candidato não inscrito (currículo, cópia do CC, certidões: linhas em `documents` com `candidate_id`) são apagados pelo `academy:purge-candidate-cvs` ao fim da janela — LF-319 / LF-100803; os de um candidato com formando ficam (pergunta 1 do LF-100803)',
 
         'academy_consultant_contracts' => 'contrato de consultor de um formando da Academia, não titular de um processo de crédito; a cópia do BI/CC apaga-se na decisão ou pelo `academy:purge-contract-id-documents` — LF-100185 (o resto do contrato: LF-1159)',
         'business_partners' => 'parceiro de negócio (entidade), não titular',
