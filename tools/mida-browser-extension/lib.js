@@ -26,12 +26,44 @@
   // one of these domains or a subdomain of one. The SAME list is
   // MidaBrowser::DENIED_DOMAINS on the server; a test compares the two.
   var DENIED_DOMAINS = [
+    // The platform.
     'lfimovida.pt', 'outsmartis.dev',
+    // Webmail.
     'gmail.com', 'mail.google.com', 'outlook.com', 'outlook.live.com', 'outlook.office.com', 'outlook.office365.com',
-    'hotmail.com', 'live.com', 'mail.yahoo.com', 'mail.proton.me', 'icloud.com', 'mail.sapo.pt', 'webmail.meo.pt',
-    'localhost', 'local', 'internal', 'lan', 'intranet', 'home.arpa', 'arpa', 'ts.net',
-    'nip.io', 'sslip.io', 'xip.io', 'localtest.me', 'lvh.me',
+    'outlook.cloud.microsoft', 'hotmail.com', 'live.com', 'mail.yahoo.com', 'mail.proton.me', 'proton.me', 'app.tuta.com',
+    'icloud.com', 'mail.sapo.pt', 'webmail.meo.pt',
+    // Local and private names (suffixes).
+    'localhost', 'local', 'internal', 'lan', 'intranet', 'home', 'box', 'ip', 'home.arpa', 'arpa', 'ts.net',
+    // Public names that resolve to private IPs (or to whatever the asker wants).
+    'nip.io', 'sslip.io', 'xip.io', 'localtest.me', 'lvh.me', 'localho.st', 'traefik.me', 'vcap.me', '1u.ms', 'rbndr.us',
   ];
+
+  // LF-100716 — logged-in / personal-account sites, blocked by default (decision
+  // 13/11 via the chief of staff: the run uses the person's own cookies). The ONE
+  // list to edit to loosen it; the SAME list is MidaBrowser::LOGGED_IN_DOMAINS
+  // on the server, and a test compares the two.
+  var LOGGED_IN_DOMAINS = [
+    // L&F's own mail host (config/process_email.php).
+    'mail.lfimovida.pt',
+    // Google (Drive, Docs, accounts), Microsoft 365.
+    'drive.google.com', 'docs.google.com', 'accounts.google.com',
+    'sharepoint.com', 'onedrive.live.com', 'teams.microsoft.com',
+    // Messaging and social networks.
+    'web.whatsapp.com', 'linkedin.com', 'facebook.com', 'instagram.com', 'x.com', 'twitter.com',
+    // State (Finanças, Segurança Social Direta).
+    'portaldasfinancas.gov.pt', 'seg-social.pt',
+    // Homebanking and payments (the whole domain, public pages too).
+    'cgd.pt', 'millenniumbcp.pt', 'novobanco.pt', 'santander.pt', 'bancobpi.pt', 'bancoctt.pt', 'montepio.pt',
+    'creditoagricola.pt', 'activobank.pt', 'paypal.com',
+  ];
+
+  // LF-100716 (t44 MED-1) — the policy portal (MidaBrowser::hosts() default):
+  // never on a whole-web run, only through the policy tool and its checks.
+  var POLICY_HOSTS = ['online.realvidaseguros.pt'];
+
+  // LF-100716 (t44 LOW-2) — whole-web downloads: document types only
+  // (MidaBrowser::DOCUMENT_EXTENSIONS).
+  var DOCUMENT_EXTENSIONS = ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'csv', 'txt', 'odt', 'ods', 'jpg', 'jpeg', 'png'];
 
   // First host label that means mail or a hosting panel (MidaBrowser::DENIED_LABELS).
   var DENIED_LABELS = [
@@ -54,6 +86,7 @@
     'stopped_by_user', 'host_not_allowed', 'no_run_tab', 'element_not_found',
     'not_a_link', 'postback_not_allowed', 'load_timeout', 'fetch_failed',
     'download_not_started', 'download_interrupted', 'bad_request',
+    'download_host_not_allowed', 'download_type_not_allowed',
   ];
 
   var COMMAND_TYPES = ['hello', 'start', 'snapshot', 'click', 'open', 'fetch', 'stop'];
@@ -64,7 +97,7 @@
 
   function normalizeHost(h) {
     if (typeof h !== 'string') return null;
-    var v = h.trim().toLowerCase().replace(/\.$/, '');
+    var v = h.trim().toLowerCase().replace(/\.+$/, '');
     return HOSTNAME_RE.test(v) ? v : null;
   }
 
@@ -99,18 +132,22 @@
    * platform itself, an IP (v4, v6, or the numeric/hex forms a browser reads as
    * one) or a name without a dot.
    */
+  function inDomains(h, list) {
+    for (var i = 0; i < list.length; i++) {
+      if (h === list[i] || h.slice(-(list[i].length + 1)) === '.' + list[i]) return true;
+    }
+    return false;
+  }
+
   function hostDenied(host) {
     if (typeof host !== 'string') return true;
-    var h = host.trim().toLowerCase().replace(/\.$/, '');
-    if (h === '' || h.indexOf('.') === -1 || h.indexOf(':') !== -1 || h.indexOf('[') !== -1) return true;
+    var h = host.trim().toLowerCase().replace(/\.+$/, '');
+    // Anything but [a-z0-9.-] (IPv6 brackets, %-escapes, non-ASCII not yet punycoded) is refused.
+    if (h === '' || h.indexOf('.') === -1 || !/^[a-z0-9.-]+$/.test(h)) return true;
     var labels = h.split('.');
     if (/^(\d+|0x[0-9a-f]*)$/.test(labels[labels.length - 1]) || DENIED_LABELS.indexOf(labels[0]) !== -1) return true;
     var platform = PLATFORM_ORIGINS.map(function (o) { return o.replace(/^https:\/\//, ''); });
-    var all = DENIED_DOMAINS.concat(platform);
-    for (var i = 0; i < all.length; i++) {
-      if (h === all[i] || h.slice(-(all[i].length + 1)) === '.' + all[i]) return true;
-    }
-    return false;
+    return inDomains(h, DENIED_DOMAINS.concat(LOGGED_IN_DOMAINS, platform));
   }
 
   /** No credentials in the URL. */
@@ -134,7 +171,42 @@
     var u = parseUrl(url);
     if (!u || u.protocol !== 'https:') return false;
     if (u.port !== '') return false;
-    return hostAllowedShape(u) && !hostDenied(u.hostname);
+    var host = u.hostname.toLowerCase().replace(/\.+$/, '');
+    return hostAllowedShape(u) && !hostDenied(host) && !inDomains(host, POLICY_HOSTS);
+  }
+
+  /** A downloaded file name with a non-document extension (none = decided by the name Chrome gives it). */
+  function documentTypeDenied(name) {
+    var base = downloadBasename(name);
+    var dot = base.lastIndexOf('.');
+    var ext = dot === -1 ? '' : base.slice(dot + 1).toLowerCase();
+    return ext !== '' && DOCUMENT_EXTENSIONS.indexOf(ext) === -1;
+  }
+
+  // declarativeNetRequest session rule ids of the run tab (one run tab at a time).
+  var DNR_RULE_IDS = [1, 2, 3, 4];
+
+  /**
+   * LF-100716 — whole-web runs: session rules (only for the run tab) that block
+   * page, frame and XHR requests to the denylist before they leave the browser,
+   * so a redirect never reaches a denied host while the run is still stopping.
+   */
+  function dnrRules(tabId) {
+    var condition = function (extra) {
+      var c = { tabIds: [tabId], resourceTypes: ['main_frame', 'sub_frame', 'xmlhttprequest'] };
+      for (var k in extra) c[k] = extra[k];
+      return c;
+    };
+    var platform = PLATFORM_ORIGINS.map(function (o) { return o.replace(/^https:\/\//, ''); });
+    var block = { type: 'block' };
+    return [
+      { id: 1, priority: 1, action: block, condition: condition({ requestDomains: DENIED_DOMAINS.concat(LOGGED_IN_DOMAINS, POLICY_HOSTS, platform) }) },
+      { id: 2, priority: 1, action: block, condition: condition({ regexFilter: '^[a-z]+://(' + DENIED_LABELS.join('|') + ')\\.' }) },
+      // IP literals: [v6], all-numeric, or a numeric/hex last label.
+      { id: 3, priority: 1, action: block, condition: condition({ regexFilter: '^[a-z]+://(\\[|[^/?#:]*\\.(?:[0-9]+|0x[0-9a-f]*)(?:[:/?#]|$)|[0-9]+(?:[:/?#]|$))' }) },
+      // A name without a dot (intranet, router).
+      { id: 4, priority: 1, action: block, condition: condition({ regexFilter: '^[a-z]+://[^/?#:.]+(?:[:/?#]|$)' }) },
+    ];
   }
 
   /** The rule of a run: ctx.web === true -> denylist only; otherwise the host lists. */
@@ -401,6 +473,12 @@
     WEB_ORIGINS: WEB_ORIGINS,
     DENIED_DOMAINS: DENIED_DOMAINS,
     DENIED_LABELS: DENIED_LABELS,
+    LOGGED_IN_DOMAINS: LOGGED_IN_DOMAINS,
+    POLICY_HOSTS: POLICY_HOSTS,
+    DOCUMENT_EXTENSIONS: DOCUMENT_EXTENSIONS,
+    DNR_RULE_IDS: DNR_RULE_IDS,
+    dnrRules: dnrRules,
+    documentTypeDenied: documentTypeDenied,
     hostDenied: hostDenied,
     webAllowed: webAllowed,
     urlAllowed: urlAllowed,

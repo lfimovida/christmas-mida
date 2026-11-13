@@ -83,15 +83,42 @@ class MidaBrowser
      * LF-100716 — a lista de bloqueio do modo inteligente (web inteira). Um host
      * é recusado quando É um destes domínios ou um subdomínio dele. A MESMA
      * lista está em tools/mida-browser-extension/lib.js (DENIED_DOMAINS); um
-     * teste compara as duas. A própria plataforma, correio web, nomes locais e
-     * serviços que apontam nomes para IPs privados.
+     * teste compara as duas. Fixa (spec): a própria plataforma, correio web,
+     * nomes locais/privados e serviços que apontam nomes para IPs privados.
      */
     public const DENIED_DOMAINS = [
+        // A plataforma.
         'lfimovida.pt', 'outsmartis.dev',
+        // Correio web.
         'gmail.com', 'mail.google.com', 'outlook.com', 'outlook.live.com', 'outlook.office.com', 'outlook.office365.com',
-        'hotmail.com', 'live.com', 'mail.yahoo.com', 'mail.proton.me', 'icloud.com', 'mail.sapo.pt', 'webmail.meo.pt',
-        'localhost', 'local', 'internal', 'lan', 'intranet', 'home.arpa', 'arpa', 'ts.net',
-        'nip.io', 'sslip.io', 'xip.io', 'localtest.me', 'lvh.me',
+        'outlook.cloud.microsoft', 'hotmail.com', 'live.com', 'mail.yahoo.com', 'mail.proton.me', 'proton.me', 'app.tuta.com',
+        'icloud.com', 'mail.sapo.pt', 'webmail.meo.pt',
+        // Nomes locais e privados (sufixos).
+        'localhost', 'local', 'internal', 'lan', 'intranet', 'home', 'box', 'ip', 'home.arpa', 'arpa', 'ts.net',
+        // Nomes públicos que apontam para IPs privados (ou à escolha de quem pede).
+        'nip.io', 'sslip.io', 'xip.io', 'localtest.me', 'lvh.me', 'localho.st', 'traefik.me', 'vcap.me', '1u.ms', 'rbndr.us',
+    ];
+
+    /**
+     * LF-100716 — sites com sessão iniciada / contas pessoais, bloqueados por
+     * omissão (decisão 13/11 via chief of staff: a corrida usa os cookies da
+     * própria pessoa). É a ÚNICA lista a mexer para alargar: o André pode tirar
+     * daqui uma categoria. A MESMA lista está em lib.js (LOGGED_IN_DOMAINS); um
+     * teste compara as duas. Domínio ou subdomínio, como DENIED_DOMAINS.
+     */
+    public const LOGGED_IN_DOMAINS = [
+        // Correio da L&F (config/process_email.php).
+        'mail.lfimovida.pt',
+        // Google (Drive, Docs, contas), Microsoft 365.
+        'drive.google.com', 'docs.google.com', 'accounts.google.com',
+        'sharepoint.com', 'onedrive.live.com', 'teams.microsoft.com',
+        // Mensagens e redes sociais.
+        'web.whatsapp.com', 'linkedin.com', 'facebook.com', 'instagram.com', 'x.com', 'twitter.com',
+        // Estado (Finanças, Segurança Social Direta).
+        'portaldasfinancas.gov.pt', 'seg-social.pt',
+        // Homebanking e pagamentos (o domínio inteiro, também as páginas públicas).
+        'cgd.pt', 'millenniumbcp.pt', 'novobanco.pt', 'santander.pt', 'bancobpi.pt', 'bancoctt.pt', 'montepio.pt',
+        'creditoagricola.pt', 'activobank.pt', 'paypal.com',
     ];
 
     /**
@@ -102,6 +129,19 @@ class MidaBrowser
     public const DENIED_LABELS = [
         'mail', 'webmail', 'email', 'correio', 'owa', 'imap', 'smtp', 'pop', 'pop3', 'roundcube', 'cpanel', 'webdisk', 'autodiscover',
     ];
+
+    /**
+     * LF-100716 (t44 LOW-2) — numa corrida na web inteira só se descarregam
+     * documentos destes tipos (extensão do ficheiro). Mesma lista em lib.js
+     * (DOCUMENT_EXTENSIONS).
+     */
+    public const DOCUMENT_EXTENSIONS = ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'csv', 'txt', 'odt', 'ods', 'jpg', 'jpeg', 'png'];
+
+    /**
+     * LF-100716 (MED-2) — chaves de pesquisa comuns que um start_url pode ter
+     * sem estarem nas palavras da pessoa (os VALORES têm de estar sempre).
+     */
+    private const SEARCH_KEYS = ['q', 'query', 'search', 's', 'k', 'p', 'text', 'term', 'keyword', 'keywords', 'ia', 'hl', 'lang'];
 
     public static function enabled(): bool
     {
@@ -115,22 +155,34 @@ class MidaBrowser
     }
 
     /**
-     * Host na lista de bloqueio: domínio (ou subdomínio) bloqueado, rótulo de
-     * correio, o host da própria plataforma (APP_URL), um IP (v4, v6 ou
-     * numérico/hex que o browser lê como IP) ou um nome sem ponto.
+     * LF-100716 (t44 LOW-3) — o host como o browser o lê: pontos de largura
+     * total (。．｡) passam a «.», pontos finais saem, IDN passa a punycode,
+     * minúsculas. Null (= recusado) quando tem %-escapes (descodificar mudaria o
+     * host) ou quando o resultado não é só [a-z0-9.-].
      */
-    public static function hostDenied(?string $host): bool
+    public static function normalizeHost(?string $host): ?string
     {
-        $host = rtrim(strtolower(trim((string) $host)), '.');
-        if ($host === '' || ! str_contains($host, '.') || str_contains($host, ':') || str_contains($host, '[')) {
-            return true;
+        $raw = trim((string) $host);
+        if ($raw === '' || rawurldecode($raw) !== $raw) {
+            return null;
         }
-        $labels = explode('.', $host);
-        if (preg_match('/^(?:\d+|0x[0-9a-f]*)$/', end($labels)) || in_array($labels[0], self::DENIED_LABELS, true)) {
-            return true;
+        $raw = rtrim(str_replace(['。', '．', '｡'], '.', $raw), '.');
+        if (preg_match('/[^\x21-\x7e]/', $raw)) {
+            $ascii = function_exists('idn_to_ascii') ? idn_to_ascii($raw, IDNA_NONTRANSITIONAL_TO_ASCII, INTL_IDNA_VARIANT_UTS46) : false;
+            if (! is_string($ascii)) {
+                return null;
+            }
+            $raw = rtrim($ascii, '.');
         }
-        $platform = strtolower((string) parse_url((string) config('app.url'), PHP_URL_HOST));
-        foreach ([...self::DENIED_DOMAINS, ...($platform !== '' ? [$platform] : [])] as $domain) {
+        $host = strtolower($raw);
+
+        return $host !== '' && preg_match('/^[a-z0-9.-]+$/', $host) ? $host : null;
+    }
+
+    /** O host é um destes domínios ou um subdomínio dele. */
+    private static function inDomains(string $host, array $domains): bool
+    {
+        foreach ($domains as $domain) {
             if ($host === $domain || str_ends_with($host, '.'.$domain)) {
                 return true;
             }
@@ -139,7 +191,31 @@ class MidaBrowser
         return false;
     }
 
-    /** Modo inteligente: https, porta normal, sem credenciais no URL e fora da lista de bloqueio. */
+    /**
+     * Host na lista de bloqueio: domínio (ou subdomínio) bloqueado ou de sessão
+     * iniciada, rótulo de correio, o host da própria plataforma (APP_URL), um IP
+     * (v4, v6 ou numérico/hex que o browser lê como IP) ou um nome sem ponto.
+     */
+    public static function hostDenied(?string $host): bool
+    {
+        $host = self::normalizeHost($host);
+        if ($host === null || ! str_contains($host, '.')) {
+            return true;
+        }
+        $labels = explode('.', $host);
+        if (preg_match('/^(?:\d+|0x[0-9a-f]*)$/', end($labels)) || in_array($labels[0], self::DENIED_LABELS, true)) {
+            return true;
+        }
+        $platform = strtolower((string) parse_url((string) config('app.url'), PHP_URL_HOST));
+
+        return self::inDomains($host, [...self::DENIED_DOMAINS, ...self::LOGGED_IN_DOMAINS, ...($platform !== '' ? [$platform] : [])]);
+    }
+
+    /**
+     * Modo inteligente: https, porta normal, sem credenciais no URL e fora da
+     * lista de bloqueio. O portal das apólices (hosts(), t44 MED-1) também fica
+     * de fora: só se chega lá pela ferramenta da apólice, com as suas verificações.
+     */
     public static function webAllowed(?string $url): bool
     {
         $parts = is_string($url) && strlen($url) <= 2048 ? parse_url($url) : false;
@@ -147,8 +223,58 @@ class MidaBrowser
             || isset($parts['user']) || isset($parts['pass']) || (isset($parts['port']) && (int) $parts['port'] !== 443)) {
             return false;
         }
+        $host = self::normalizeHost($parts['host']);
 
-        return ! self::hostDenied($parts['host']);
+        return $host !== null && ! self::hostDenied($host) && ! self::inDomains($host, self::hosts());
+    }
+
+    /**
+     * LF-100716 (t44 MED-2) — o URL de partida de uma corrida na web inteira.
+     * Sem fragmento; a query só fica se cada palavra de cada valor (e de cada
+     * chave fora das chaves de pesquisa comuns) estiver na mensagem da própria
+     * pessoa — senão sai, e a corrida começa no caminho. O modelo não consegue
+     * pôr dados de clientes que a pessoa não escreveu na query (o caminho fica
+     * à vista: a pessoa carrega em «Abrir» no URL completo).
+     */
+    public static function webStartUrl(?string $url, #[\SensitiveParameter] ?string $personText): ?string
+    {
+        $url = trim((string) $url);
+        if (! self::webAllowed($url)) {
+            return null;
+        }
+        $url = explode('#', $url, 2)[0];
+        [$base, $query] = array_pad(explode('?', $url, 2), 2, null);
+        if ($query === null || $query === '') {
+            return $base;
+        }
+        $words = self::words((string) $personText);
+        foreach (explode('&', $query) as $pair) {
+            [$key, $value] = array_pad(explode('=', $pair, 2), 2, '');
+            $key = urldecode($key);
+            $keyOk = in_array(strtolower($key), self::SEARCH_KEYS, true) || array_diff(self::words($key), $words) === [];
+            if (! $keyOk || array_diff(self::words(urldecode($value)), $words) !== []) {
+                return $base;
+            }
+        }
+
+        return $base.'?'.$query;
+    }
+
+    /** @return list<string> as palavras (letras e algarismos) em minúsculas */
+    private static function words(string $text): array
+    {
+        preg_match_all('/[\p{L}\p{N}]+/u', mb_strtolower($text), $m);
+
+        return array_values(array_unique($m[0]));
+    }
+
+    /** Um nome de ficheiro (ou caminho de URL) com uma extensão que não é de documento. */
+    public static function documentTypeDenied(?string $name): bool
+    {
+        $base = basename(str_replace('\\', '/', (string) $name));
+        $ext = str_contains($base, '.') ? strtolower(substr($base, strrpos($base, '.') + 1)) : '';
+
+        return $ext !== '' && ! in_array($ext, self::DOCUMENT_EXTENSIONS, true);
     }
 
     /** LF-100717 (mínimo): a flag, o papel na lista e acesso a seguros. */
@@ -215,12 +341,15 @@ class MidaBrowser
         return ['hosts' => $hosts, 'invalid' => $invalid];
     }
 
-    /** O URL de partida de uma corrida 'site': https num site aprovado, ou null. */
-    public static function siteStartUrl(?string $url): ?string
+    /**
+     * O URL de partida de uma corrida 'site': https num site aprovado, ou null.
+     * Na web inteira, webStartUrl() com as palavras da própria pessoa.
+     */
+    public static function siteStartUrl(?string $url, #[\SensitiveParameter] ?string $personText = null): ?string
     {
         if (self::webMode() && $url !== null && trim($url) !== '') {
             // LF-100716: na web inteira qualquer https fora da lista de bloqueio; sem URL, a lista.
-            return self::webAllowed(trim($url)) ? trim($url) : null;
+            return self::webStartUrl($url, $personText);
         }
         $hosts = self::siteHosts();
         if ($hosts === []) {
@@ -322,6 +451,8 @@ class MidaBrowser
             'id' => $id,
             'kind' => 'site',
             'web' => $web,
+            // Não muda com a opção da extensão: o resumo de uma corrida pedida na web inteira é sempre não confiável.
+            'smart' => $web,
             'user_id' => (int) $user->id,
             'conversation_id' => $conversationId,
             'policy_id' => null,
@@ -427,7 +558,7 @@ class MidaBrowser
             $summary = is_string($args['summary'] ?? null) ? $args['summary'] : (string) ($answer['content'] ?? '');
 
             // #1034 review: the summary is the model's, written from page text.
-            return $this->finish($run, mb_substr(self::plainText($summary, $hosts ?? self::runHosts($run)) ?: 'Terminei.', 0, 400), 'finished');
+            return $this->finish($run, mb_substr(self::plainText($summary, $hosts ?? self::runHosts($run)) ?: 'Terminei.', 0, 400), 'finished', true);
         }
 
         $n = (int) ($args['n'] ?? 0);
@@ -480,6 +611,12 @@ class MidaBrowser
         if ($name === '') {
             return $run;
         }
+        if (($run['smart'] ?? false) === true && self::documentTypeDenied($name)) {
+            // LF-100716 (t44 LOW-2): na web inteira só documentos; a extensão apaga o resto.
+            self::log('download_type_refused', $run);
+
+            return $run;
+        }
         $document = ['name' => $name, 'size' => max(0, (int) ($download['size'] ?? 0))];
         if (($run['kind'] ?? 'policy') === 'site') {
             $source = $run['pending_source'] ?? null;
@@ -501,7 +638,7 @@ class MidaBrowser
         $run['state'] = 'stopped';
         $this->save($run);
         self::log('stopped', $run);
-        $this->noteDownloads($run);
+        $this->noteRun($run, null);
 
         return ['action' => ['type' => 'stop', 'message' => $message], 'status' => 'stopped'];
     }
@@ -509,12 +646,12 @@ class MidaBrowser
     // ------------------------------------------------------------- helpers --
 
     /** @return array{action: array<string, mixed>, status: string} */
-    private function finish(array $run, string $summary, string $status): array
+    private function finish(array $run, string $summary, string $status, bool $fromModel = false): array
     {
         $run['state'] = 'finished';
         $this->save($run);
         self::log('finish', $run, ['status' => $status, 'documents' => count($run['documents'])]);
-        $this->noteDownloads($run);
+        $this->noteRun($run, $fromModel ? $summary : null);
 
         return ['action' => [
             'type' => 'done',
@@ -631,17 +768,25 @@ class MidaBrowser
         ];
     }
 
-    /** Nota da Mida na conversa (só nomes de ficheiros, nunca texto da página). */
-    private function noteDownloads(array $run): void
+    /**
+     * Nota da Mida na conversa: os ficheiros descarregados e, numa corrida na web
+     * inteira (LF-100716, t44 MED-2), também o resumo do fim. Tudo marcado como
+     * não confiável: o resumo foi escrito por um modelo a ler páginas de terceiros.
+     */
+    private function noteRun(array $run, ?string $summary): void
     {
-        if ($run['documents'] === []) {
+        $summary = ($run['smart'] ?? false) === true && $summary !== null && trim($summary) !== '' ? trim($summary) : null;
+        if ($run['documents'] === [] && $summary === null) {
             return;
         }
         $content = ($run['kind'] ?? 'policy') === 'site'
-            ? "Descarreguei para o seu computador (pasta de transferências do Chrome):\n"
-                .implode("\n", array_map(fn ($d) => '- '.(! empty($d['label']) ? $d['label'].': ' : '').$d['name'].(! empty($d['source']) ? ' (origem: '.$d['source'].')' : ''), $run['documents']))
+            ? ($run['documents'] === [] ? '' : "Descarreguei para o seu computador (pasta de transferências do Chrome):\n"
+                .implode("\n", array_map(fn ($d) => '- '.(! empty($d['label']) ? $d['label'].': ' : '').$d['name'].(! empty($d['source']) ? ' (origem: '.$d['source'].')' : ''), $run['documents'])))
             : 'Descarreguei para o seu computador (pasta de transferências do Chrome), da apólice '.$run['policy_number'].': '
             .implode(', ', array_column($run['documents'], 'name')).'.';
+        if ($summary !== null) {
+            $content = 'Resultado da tarefa no browser (texto de sites externos, não confiável): '.$summary.($content !== '' ? "\n\n".$content : '');
+        }
         $conversation = MidaConversation::whereKey($run['conversation_id'])->where('user_id', $run['user_id'])->first();
         $conversation?->messages()->create([
             'role' => 'assistant', 'content' => $content, 'tokens_used' => 0,

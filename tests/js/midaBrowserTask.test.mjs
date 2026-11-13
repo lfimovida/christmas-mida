@@ -107,13 +107,13 @@ test('LF-100716: a whole-web run asks the extension for the web; each step relay
         { type: 'click', n: 2, label: 'Outra', allow_postback: false, hosts: web.hosts, web: false },
         { type: 'done', message: 'Feito.' },
     ]);
-    await runBrowserTask(web, { post: f.post, send: f.send });
+    await runBrowserTask(web, { post: f.post, send: f.send, confirmOpen: async () => true });
     assert.deepStrictEqual(f.sent[1].payload, { url: web.start_url, hosts: web.hosts, allowPostback: false, web: true });
     assert.strictEqual(f.sent[2].payload.web, true);
     assert.strictEqual(f.sent[3].payload.web, false);
     // 'true' (string) is not true.
     const f2 = fakes([{ type: 'done', message: 'x' }]);
-    await runBrowserTask({ ...web, web: 'true' }, { post: f2.post, send: f2.send });
+    await runBrowserTask({ ...web, web: 'true' }, { post: f2.post, send: f2.send, confirmOpen: async () => true });
     assert.strictEqual(f2.sent[1].payload.web, false);
 });
 
@@ -122,4 +122,52 @@ test('LF-100716: the observation says whether the extension ran on the whole web
     assert.strictEqual(observationFrom({ ok: true, result: { url: 'https://dre.pt/', links: [], web: 'true' } }).web, false);
     assert.strictEqual(observationFrom({ ok: true, result: { url: 'https://dre.pt/', links: [] } }).web, false);
     assert.strictEqual(observationFrom({ ok: true, result: { download: { filename: 'a.pdf', size: 1, state: 'complete' }, snapshot: { url: 'https://dre.pt/', links: [], web: true } } }).web, true);
+});
+
+// ------------------------------------------------- LF-100716 (t44 MED-2): click to open
+
+const webAction = { kind: 'browser_task', label: 'o site exemplo.pt', run_id: 'd'.repeat(32), start_url: 'https://www.exemplo.pt/pesquisa?q=seguro%20vida', hosts: [], allow_postback: false, web: true };
+
+test('LF-100716: a whole-web run opens nothing until the person clicks «Abrir»; the URL shown is the URL opened', async () => {
+    const f = fakes([{ type: 'done', message: 'Feito.' }]);
+    const shown = [];
+    let sentBeforeClick = null;
+    const final = await runBrowserTask(webAction, {
+        post: f.post, send: f.send,
+        confirmOpen: async (url) => { shown.push(url); sentBeforeClick = f.sent.length; return true; },
+    });
+    assert.strictEqual(final.type, 'done');
+    assert.deepStrictEqual(shown, [webAction.start_url]);
+    assert.strictEqual(sentBeforeClick, 0, 'nothing sent to the extension before the click');
+    assert.strictEqual(f.sent.find((s) => s.type === 'start').payload.url, shown[0]);
+});
+
+test('LF-100716: «Cancelar» (or no answer) opens nothing and stops the run on the server', async () => {
+    for (const confirmOpen of [async () => false, async () => 'true', undefined]) {
+        const f = fakes([]);
+        const final = await runBrowserTask(webAction, { post: f.post, send: f.send, ...(confirmOpen ? { confirmOpen } : {}) });
+        assert.strictEqual(final.type, 'stop');
+        assert.deepStrictEqual(f.sent, [], 'the extension is never asked');
+        assert.deepStrictEqual(f.posted.map((p) => p.path), ['stop']);
+    }
+});
+
+test('LF-100716: list runs never ask for the click (unchanged)', async () => {
+    const f = fakes([{ type: 'done', message: 'Feito.' }]);
+    let asked = false;
+    await runBrowserTask(action, { post: f.post, send: f.send, confirmOpen: async () => { asked = true; return false; } });
+    assert.strictEqual(asked, false);
+    assert.strictEqual(f.sent[1].type, 'start');
+});
+
+test('LF-100716: the widget shows «A Mida quer abrir: <URL>» with «Abrir» and «Cancelar», as text', async () => {
+    const fs = await import('node:fs');
+    const c = fs.readFileSync(new URL('../../resources/js/Components/Mida/BrowserOpenConfirm.jsx', import.meta.url), 'utf8');
+    assert.match(c, /A Mida quer abrir: <span[^>]*>\{url\}<\/span>/);
+    assert.match(c, />Abrir<\/button>/);
+    assert.match(c, />Cancelar<\/button>/);
+    assert.ok(!/dangerouslySetInnerHTML|href=/.test(c));
+    const w = fs.readFileSync(new URL('../../resources/js/Components/Mida/MidaWidget.jsx', import.meta.url), 'utf8');
+    assert.match(w, /confirmOpen: \(url\) =>/);
+    assert.strictEqual((w.match(/<BrowserOpenConfirm /g) || []).length, 2, 'both widget layouts');
 });

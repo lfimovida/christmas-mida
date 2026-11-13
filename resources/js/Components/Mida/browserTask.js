@@ -53,13 +53,24 @@ export function observationFrom(response) {
  * Conduz uma corrida até ao fim. `post(runId, path, body)` chama o servidor;
  * `send(type, payload)` a extensão; `onStatus(text)` mostra o passo;
  * `stopped()` diz se a pessoa carregou em «Parar» no widget.
+ * `confirmOpen(url)` (LF-100716, t44 MED-2): numa corrida na web inteira a
+ * pessoa vê «A Mida quer abrir: <URL completo>» e carrega em «Abrir»; resolve
+ * true/false. Nada abre antes, e o URL aberto é exatamente o mostrado. Sem
+ * confirmOpen, uma corrida na web inteira não abre (falha fechada). As corridas
+ * de lista não mudam.
  * Resolve com a ação final do servidor ({type: 'done'|'stop', message, documents?}).
  */
-export async function runBrowserTask(action, { post, send = sendToExtension, onStatus = () => {}, stopped = () => false, maxSteps = 40 }) {
+export async function runBrowserTask(action, { post, send = sendToExtension, onStatus = () => {}, stopped = () => false, confirmOpen = async () => false, maxSteps = 40 }) {
     async function stopTask(message = "Parou o controlo do browser.") {
         await send("stop");
         const res = await post(action.run_id, "stop", {});
         return res?.action || { type: "stop", message };
+    }
+
+    const startUrl = action.start_url;
+    if (action.web === true && (typeof startUrl !== "string" || (await confirmOpen(startUrl)) !== true)) {
+        await post(action.run_id, "stop", {});
+        return { type: "stop", message: "Não abri o site." };
     }
 
     const hello = await send("hello", {}, { timeoutMs: 1500 });
@@ -67,7 +78,7 @@ export async function runBrowserTask(action, { post, send = sendToExtension, onS
         return { type: "stop", message: "A extensão da Mida para o Chrome não está instalada ou ativa neste browser. Instale-a (Carregar expandida) e tente outra vez." };
     }
     onStatus(action.label ? `A abrir ${action.label}…` : "A abrir o portal da Real Vida…");
-    let response = await send("start", { url: action.start_url, hosts: action.hosts, allowPostback: action.allow_postback === true, web: action.web === true });
+    let response = await send("start", { url: startUrl, hosts: action.hosts, allowPostback: action.allow_postback === true, web: action.web === true });
     for (let i = 0; i < maxSteps; i++) {
         if (stopped()) return stopTask();
         const res = await post(action.run_id, "step", { observation: observationFrom(response) });

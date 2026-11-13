@@ -1368,14 +1368,16 @@ class MidaToolRegistry
         if ($request === '') {
             return $this->fail('Diga que documentos procura (ex.: «documentos do Real Habitação»).');
         }
-        $startUrl = $browser::siteStartUrl(is_string($args['start_url'] ?? null) ? $args['start_url'] : null);
+        // LF-100716 (t44 MED-2): na web inteira a query do start_url só fica com as palavras da própria pessoa.
+        $startUrl = $browser::siteStartUrl(is_string($args['start_url'] ?? null) ? $args['start_url'] : null, $this->turnText);
         if ($startUrl === null) {
             return $this->fail($web
-                ? 'Esse endereço não é permitido: só sites https, fora do correio, da própria plataforma e de endereços internos.'
+                ? 'Esse endereço não é permitido: só sites https, fora do correio, de contas com sessão iniciada (bancos, Finanças, redes sociais, Google Drive), do portal das apólices, da própria plataforma e de endereços internos.'
                 : 'Esse endereço não está na lista de sites aprovados. Sites aprovados: '.implode(', ', $browser::siteHosts()).'.');
         }
-        // LF-100716 — modo inteligente: o modelo julga só o pedido («útil para a L&F?») antes de abrir o browser.
-        if ($web && ! app(\App\Services\Mida\Browser\MidaBrowserJudge::class)->judge($user, $request, parse_url($startUrl, PHP_URL_HOST))['allowed']) {
+        // LF-100716 — modo inteligente: o modelo julga a mensagem da PRÓPRIA pessoa neste turno
+        // («útil para a L&F?»), não o pedido que o modelo do chat escreveu, antes de abrir o browser.
+        if ($web && ! app(\App\Services\Mida\Browser\MidaBrowserJudge::class)->judge($user, $this->turnText, parse_url($startUrl, PHP_URL_HOST))['allowed']) {
             return $this->fail(\App\Services\Mida\Browser\MidaBrowserJudge::REFUSAL);
         }
         $action = app($browser)->startSite($user, $this->conversationId, $request, $startUrl);
@@ -4406,7 +4408,7 @@ class MidaToolRegistry
                     'name' => \App\Services\Mida\Browser\MidaBrowser::SITE_TOOL,
                     'description' => \App\Services\Mida\Browser\MidaBrowser::webMode()
                         // LF-100716 — modo inteligente: a web inteira, para pedidos de trabalho.
-                        ? 'Abre um site no Chrome do utilizador (extensão da Mida) e, para um pedido de TRABALHO na L&F, lê páginas, segue ligações e descarrega documentos para o computador dele (ex.: documentos de um produto de uma seguradora, uma lei, o menu e o contacto de um restaurante para um almoço de trabalho). Só lê e descarrega: nunca escreve, reserva nem paga. Indique start_url (https; pode ser uma pesquisa, ex.: https://duckduckgo.com/html/?q=...). Para os documentos da apólice de um cliente, use browser_fetch_policy_documents. Não pede palavras-passe.'
+                        ? 'Abre um site no Chrome do utilizador (extensão da Mida) e, para um pedido de TRABALHO na L&F, lê páginas, segue ligações e descarrega documentos para o computador dele (ex.: documentos de um produto de uma seguradora, uma lei, o menu e o contacto de um restaurante para um almoço de trabalho). Só lê e descarrega: nunca escreve, reserva nem paga. Indique start_url (https; pode ser uma pesquisa, ex.: https://duckduckgo.com/html/?q=..., só com palavras que a pessoa escreveu). A pessoa vê o endereço e carrega em «Abrir» antes de o browser o abrir. Para os documentos da apólice de um cliente, use browser_fetch_policy_documents. Não pede palavras-passe.'
                         : 'Abre no Chrome do utilizador (extensão da Mida) o site PÚBLICO de uma seguradora da lista aprovada pela L&F e descarrega para o computador dele os documentos públicos de um PRODUTO (Condições Gerais, Informações Pré-contratuais/IPID, Brochura, Ficha de produto). Use quando o utilizador pedir para ir buscar/descarregar os documentos de um produto a um site de seguradora (ex.: «Descarrega os documentos do Real Habitação da Real Vida»). Para os documentos da apólice de um cliente, use browser_fetch_policy_documents. Não precisa de apólice nem de sessão iniciada.',
                     'parameters' => [
                         'type' => 'object', 'required' => ['request'],

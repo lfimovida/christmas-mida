@@ -62,6 +62,20 @@ function cmdCtx(hosts, web) {
 // ------------------------------------------------------------------ helpers
 
 function fail(code) { return { ok: false, error: code }; }
+
+/**
+ * LF-100716 — whole-web runs: block requests from the run tab to the denylist
+ * (declarativeNetRequest session rules, tabIds = the run tab) for as long as
+ * the run lasts. tabId null removes them.
+ */
+async function setRunRules(tabId) {
+  if (!chrome.declarativeNetRequest) return;
+  try {
+    await chrome.declarativeNetRequest.updateSessionRules({
+      removeRuleIds: L.DNR_RULE_IDS, addRules: tabId === null ? [] : L.dnrRules(tabId),
+    });
+  } catch (e) { /* rules are a second layer: the host checks still stop the run */ }
+}
 function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
 
 async function getTab(id) {
@@ -151,6 +165,7 @@ async function endRun(offHost) {
   state.offHost = !!offHost;
   if (offHost) state.runTabId = null;
   await save();
+  if (offHost) await setRunRules(null);
   log('run_ended');
 }
 
@@ -181,6 +196,7 @@ async function afterLoad(tabId, outcome, ctx) {
 async function doStop() {
   state.stopped = true;
   await save();
+  await setRunRules(null);
   log('stopped');
   var t = await getTab(state.runTabId);
   if (t) {
@@ -213,6 +229,7 @@ async function firePostback(tabId, target, argument) {
 function watchDownload(ctx, href) {
   var opts = { builtIn: ctx.builtIn, hosts: ctx.hosts, web: ctx.web === true, since: Date.now(), href: href };
   var chosen = null;
+  var discarding = false;
   var done;
   var p = new Promise(function (resolve) { done = resolve; });
   var startTimer = setTimeout(function () {
@@ -231,14 +248,29 @@ function watchDownload(ctx, href) {
     chrome.downloads.search({ id: chosen }).then(function (items) {
       var it = items && items[0];
       if (!it) return finish({ error: 'download_interrupted' });
+      // LF-100716: on the whole web a download that ended on a denied host, or is not a document, is cancelled and deleted.
+      var refused = opts.web !== true ? null
+        : (!L.webAllowed(it.finalUrl || it.url) ? 'download_host_not_allowed'
+          : (L.documentTypeDenied(it.filename) ? 'download_type_not_allowed' : null));
+      if (refused) {
+        if (discarding) return;
+        discarding = true;
+        return discard(it).then(function () { finish({ error: refused }); });
+      }
       if (it.state === 'complete' || it.state === 'interrupted' || why === 'timeout') finish({ item: it });
     }, function () { finish({ error: 'download_interrupted' }); });
+  }
+  async function discard(it) {
+    try { await chrome.downloads.cancel(it.id); } catch (e) { /* already complete */ }
+    try { await chrome.downloads.removeFile(it.id); } catch (e) { /* cancel removed the partial file */ }
+    try { await chrome.downloads.erase({ id: it.id }); } catch (e) { /* gone */ }
   }
   function onCreated(item) {
     if (chosen === null && L.downloadMatches(item, opts)) choose(item.id);
   }
   function onChanged(delta) {
-    if (delta.id === chosen && delta.state && delta.state.current !== 'in_progress') lookup('changed');
+    if (delta.id !== chosen) return;
+    if ((delta.state && delta.state.current !== 'in_progress') || delta.finalUrl || delta.filename) lookup('changed');
   }
   function finish(v) {
     clearTimeout(startTimer);
@@ -274,8 +306,16 @@ async function handle(cmd) {
     state.hosts = L.normalizeHostList(p.hosts);
     var existing = await getTab(state.runTabId);
     var tab;
-    if (existing) tab = await chrome.tabs.update(existing.id, { url: p.url, active: true });
-    else tab = await chrome.tabs.create({ url: p.url, active: true });
+    if (web) {
+      // The denylist rules are on the tab BEFORE it loads the first URL (a redirect may fire at once).
+      tab = existing || await chrome.tabs.create({ url: 'about:blank', active: true });
+      await setRunRules(tab.id);
+      tab = await chrome.tabs.update(tab.id, { url: p.url, active: true });
+    } else {
+      await setRunRules(null);
+      if (existing) tab = await chrome.tabs.update(existing.id, { url: p.url, active: true });
+      else tab = await chrome.tabs.create({ url: p.url, active: true });
+    }
     state.runTabId = tab.id;
     await save();
     return afterLoad(tab.id, await waitComplete(tab.id, L.LIMITS.loadTimeoutMs), runCtx());
@@ -400,5 +440,5 @@ chrome.tabs.onUpdated.addListener(function (tabId, info) {
 });
 
 chrome.tabs.onRemoved.addListener(function (tabId) {
-  if (tabId === state.runTabId) { state.runTabId = null; save(); }
+  if (tabId === state.runTabId) { state.runTabId = null; save(); setRunRules(null); }
 });

@@ -4,7 +4,7 @@
   "version": "0.2.0",
   "description": "Lets Mida (L&F platform) drive one tab with your own session: read pages, follow links, download documents. Real Vida by default; the whole web only if you turn it on in the options. You see everything and can stop it.",
   "minimum_chrome_version": "114",
-  "permissions": ["tabs", "scripting", "storage", "downloads"],
+  "permissions": ["tabs", "scripting", "storage", "downloads", "declarativeNetRequestWithHostAccess"],
   "host_permissions": [
     "https://*.realvidaseguros.pt/*",
     "https://lf.outsmartis.dev/*",

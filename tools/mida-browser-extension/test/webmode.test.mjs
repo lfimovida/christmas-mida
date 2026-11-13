@@ -72,13 +72,15 @@ test('validateCommand: web must be a boolean when present', () => {
 function phpList(php, name) {
   const m = new RegExp(`const ${name} = \\[([\\s\\S]*?)\\];`).exec(php);
   assert.ok(m, `MidaBrowser::${name} not found`);
-  return [...m[1].matchAll(/'([^']*)'/g)].map((x) => x[1]);
+  return [...m[1].replace(/\/\/[^\n]*/g, '').matchAll(/'([^']*)'/g)].map((x) => x[1]);
 }
 
 test('the denylist is the same on both sides (lib.js = MidaBrowser.php)', () => {
   const php = fs.readFileSync(path.join(DIR, '..', '..', 'app', 'Services', 'Mida', 'Browser', 'MidaBrowser.php'), 'utf8');
   assert.deepEqual([...L.DENIED_DOMAINS], phpList(php, 'DENIED_DOMAINS'));
   assert.deepEqual([...L.DENIED_LABELS], phpList(php, 'DENIED_LABELS'));
+  assert.deepEqual([...L.LOGGED_IN_DOMAINS], phpList(php, 'LOGGED_IN_DOMAINS'));
+  assert.deepEqual([...L.DOCUMENT_EXTENSIONS], phpList(php, 'DOCUMENT_EXTENSIONS'));
   assert.ok(L.DENIED_DOMAINS.length > 10);
 });
 
@@ -91,4 +93,58 @@ test('manifest: the whole web is an OPTIONAL https-only permission; options ask 
   assert.match(o, /chrome\.permissions\.request\(\{ origins: L\.WEB_ORIGINS \}\)/);
   assert.match(src('options.html'), /<input id="web" type="checkbox">/);
   assert.ok(!/id="web"[^>]*checked/.test(src('options.html')), 'off by default');
+});
+
+// ---------------------------------------------------------------- LF-100716 fix round 1
+
+test('MED-1: the policy portal is denied on the whole web, still allowed on the list', () => {
+  assert.equal(L.webAllowed(PAGE), false);
+  assert.equal(L.webAllowed('https://sub.online.realvidaseguros.pt/'), false);
+  assert.equal(L.webAllowed('https://www.realvidaseguros.pt/'), true, 'the public site stays open');
+  assert.equal(L.hostAllowed(PAGE, [RV], [RV]), true);
+  // Same host as the server default (config services.mida.browser_hosts).
+  const cfg = fs.readFileSync(path.join(DIR, '..', '..', 'config', 'services.php'), 'utf8');
+  assert.match(cfg, new RegExp(`'browser_hosts' => EnvDefault::get\\('MIDA_BROWSER_HOSTS', '${L.POLICY_HOSTS.join(',').replace(/\./g, '\\.')}'\\)`));
+});
+
+test('logged-in sites and the new private-name suffixes are denied (and subdomains)', () => {
+  for (const host of ['outlook.cloud.microsoft', 'proton.me', 'account.proton.me', 'app.tuta.com', 'drive.google.com', 'docs.google.com',
+    'accounts.google.com', 'lfimovida.sharepoint.com', 'onedrive.live.com', 'teams.microsoft.com', 'web.whatsapp.com',
+    'www.linkedin.com', 'pt-pt.facebook.com', 'www.instagram.com', 'x.com', 'mobile.twitter.com', 'www.portaldasfinancas.gov.pt',
+    'sitfiscal.portaldasfinancas.gov.pt', 'app.seg-social.pt', 'www.cgd.pt', 'ind.millenniumbcp.pt', 'www.novobanco.pt',
+    'www.santander.pt', 'www.bancobpi.pt', 'www.bancoctt.pt', 'www.montepio.pt', 'www.creditoagricola.pt', 'www.activobank.pt',
+    'www.paypal.com', 'mail.lfimovida.pt',
+    'nas.box', 'router.home', 'x.ip', 'pc.lan', 'printer.local', 'svc.internal', 'a.localhost',
+    'localho.st', 'a.localho.st', 'x.traefik.me', 'x.vcap.me', '127.0.0.1.nip.io', 'x.sslip.io', 'x.lvh.me', 'x.1u.ms', 'x.rbndr.us']) {
+    assert.equal(L.webAllowed(`https://${host}/`), false, host);
+  }
+  for (const host of ['www.dre.pt', 'www.asf.com.pt', 'www.bportugal.pt', 'www.google.com', 'www.boxer.pt', 'www.home.pt']) {
+    assert.equal(L.webAllowed(`https://${host}/`), true, host);
+  }
+});
+
+test('LOW-3: %-escapes, fullwidth dots and trailing dots cannot slip past the host check', () => {
+  for (const url of ['https://www.lfimovida%2Ept/', 'https://www。lfimovida．pt/', 'https://www.lfimovida.pt./', 'https://www.lfimovida.pt../',
+    'https://mail%2Egoogle.com/', 'https://ｍａｉｌ.google.com/']) {
+    assert.equal(L.webAllowed(url), false, url);
+  }
+  assert.equal(L.hostDenied('www.lfimovida.pt..'), true);
+  assert.equal(L.hostDenied('caf\u00e9.pt'), true, 'non-ASCII must arrive punycoded');
+});
+
+test('LOW-2: only document types are kept from a whole-web download', () => {
+  for (const f of ['a.pdf', 'B.DOCX', '/x/y/c.xlsx', 'C:\\d\\e.csv', 'f.txt', 'g.odt', 'h.ods', 'i.jpg', 'j.jpeg', 'k.png', 'l.doc', 'm.xls', 'noext']) {
+    assert.equal(L.documentTypeDenied(f), false, f);
+  }
+  for (const f of ['setup.exe', 'a.pdf.exe', 'x.zip', 'y.html', 'z.js', 'w.msi', 'v.dmg', 'u.bat', 's.svg']) assert.equal(L.documentTypeDenied(f), true, f);
+});
+
+test('DNR rules: the regex rules match labels, IPs and dotless names only', () => {
+  const rules = L.dnrRules(7);
+  const [, labels, ips, dotless] = rules.map((r) => r.condition.regexFilter && new RegExp(r.condition.regexFilter));
+  assert.ok(labels.test('https://mail.empresa.pt/') && labels.test('https://webmail.x.pt/') && !labels.test('https://mailchimp.com/'));
+  for (const u of ['https://10.0.0.1/', 'https://[::1]/', 'https://0x7f.1/', 'https://2130706433/', 'https://169.254.169.254/latest']) assert.ok(ips.test(u), u);
+  for (const u of ['https://www.example.pt/', 'https://a.b1.pt/x/1.2', 'https://www.realvidaseguros.pt/']) assert.ok(!ips.test(u) && !dotless.test(u), u);
+  assert.ok(dotless.test('https://intranet/') && dotless.test('http://router:8080/'));
+  assert.deepEqual(Array.from(rules, (r) => r.id), [...L.DNR_RULE_IDS]);
 });

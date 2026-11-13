@@ -17,7 +17,7 @@ function events() {
 function boot(opts = {}) {
   const tabs = new Map([[1, { id: 1, url: 'https://lf.outsmartis.dev/mida', status: 'complete' }]]);
   let nextTab = 10;
-  const calls = { exec: [], created: [], updated: [], downloads: [] };
+  const calls = { exec: [], created: [], updated: [], downloads: [], rules: [], order: [], discarded: [] };
   const downloads = new Map();
   const driver = opts.driver || {};
   const chrome = {
@@ -29,6 +29,10 @@ function boot(opts = {}) {
       onChanged: events(),
     },
     permissions: { contains: async ({ origins }) => opts.granted !== false && JSON.stringify(origins) === '["https://*/*"]' },
+    // LF-100716: the run tab's denylist rules (session rules).
+    declarativeNetRequest: {
+      updateSessionRules: async (u) => { calls.rules.push(JSON.parse(JSON.stringify(u))); calls.order.push(u.addRules.length ? 'rules_on' : 'rules_off'); },
+    },
     tabs: {
       onUpdated: events(), onRemoved: events(),
       get: async (id) => { if (!tabs.has(id)) throw new Error('no tab'); return { ...tabs.get(id) }; },
@@ -37,7 +41,7 @@ function boot(opts = {}) {
         tabs.set(t.id, t); calls.created.push({ url, active }); return { ...t };
       },
       update: async (id, { url, active }) => {
-        const t = tabs.get(id); if (url) t.url = url; calls.updated.push({ id, url, active }); return { ...t };
+        const t = tabs.get(id); if (url) t.url = url; calls.updated.push({ id, url, active }); calls.order.push(`goto ${url}`); return { ...t };
       },
     },
     scripting: {
@@ -59,7 +63,7 @@ function boot(opts = {}) {
       download: async ({ url }) => {
         calls.downloads.push(url);
         const dlUrl = opts.downloadUrl || url;
-        const item = { id: 99, url: dlUrl, finalUrl: dlUrl, referrer: PAGE, filename: '/home/ana/Downloads/Apolice 1.pdf',
+        const item = { id: 99, url: dlUrl, finalUrl: opts.finalUrl || dlUrl, referrer: opts.referrer || PAGE, filename: opts.filename || '/home/ana/Downloads/Apolice 1.pdf',
           fileSize: 1234, bytesReceived: 1234, state: 'in_progress', startTime: new Date().toISOString() };
         downloads.set(99, item);
         setTimeout(() => {
@@ -70,6 +74,9 @@ function boot(opts = {}) {
         return 99;
       },
       search: async ({ id }) => (downloads.has(id) ? [{ ...downloads.get(id) }] : []),
+      cancel: async (id) => { calls.discarded.push(`cancel ${id}`); },
+      removeFile: async (id) => { calls.discarded.push(`removeFile ${id}`); },
+      erase: async ({ id }) => { calls.discarded.push(`erase ${id}`); },
     },
   };
   const ctx = { chrome, console: { log: (s) => logs.push(s) }, URL, setTimeout, clearTimeout, Promise };
@@ -362,4 +369,81 @@ test('LF-100716: whole-web fetch still only downloads from the page\'s own host'
   assert.equal((await w.send('start', { url: WEB, hosts: H, web: true })).ok, true);
   assert.equal((await w.send('fetch', { n: 1, hosts: H, web: true })).error, 'host_not_allowed');
   assert.equal(w.calls.downloads.length, 0);
+});
+
+// ---------------------------------------------------------------- LF-100716 fix round 1 (t44 + adversarial)
+
+test('LF-100716 MED-1: the policy portal is never opened by a whole-web run (list runs still reach it)', async () => {
+  const w = boot({ webMode: true });
+  assert.equal((await w.send('start', { url: PAGE, hosts: H, web: true })).error, 'host_not_allowed');
+  assert.equal((await w.send('start', { url: WEB, hosts: H, web: true })).ok, true);
+  assert.equal((await w.send('open', { url: PAGE, hosts: H, web: true })).error, 'host_not_allowed');
+  assert.equal((await w.send('start', START)).ok, true, 'a policy (list) run still opens the portal');
+});
+
+test('LF-100716: logged-in sites (bank, Finanças, Drive, LinkedIn) are refused on a whole-web run', async () => {
+  const w = boot({ webMode: true });
+  for (const url of ['https://www.cgd.pt/', 'https://www.portaldasfinancas.gov.pt/', 'https://drive.google.com/', 'https://www.linkedin.com/feed/']) {
+    assert.equal((await w.send('start', { url, hosts: H, web: true })).error, 'host_not_allowed', url);
+  }
+  assert.equal(w.calls.created.length, 0);
+});
+
+test('LF-100716: a whole-web run puts the denylist rules on the run tab BEFORE it loads, and removes them at stop', async () => {
+  const w = boot({ webMode: true });
+  assert.equal((await w.send('start', { url: WEB, hosts: H, web: true })).ok, true);
+  assert.deepEqual(w.calls.created, [{ url: 'about:blank', active: true }]);
+  assert.deepEqual(w.calls.order.slice(0, 2), ['rules_on', `goto ${WEB}`]);
+  const on = w.calls.rules[0];
+  assert.deepEqual(on.removeRuleIds, [1, 2, 3, 4]);
+  for (const r of on.addRules) {
+    assert.deepEqual(r.condition.tabIds, [10]);
+    assert.deepEqual(r.condition.resourceTypes, ['main_frame', 'sub_frame', 'xmlhttprequest']);
+    assert.equal(r.action.type, 'block');
+  }
+  for (const d of ['mail.google.com', 'lfimovida.pt', 'cgd.pt', RV, 'nip.io']) assert.ok(on.addRules[0].condition.requestDomains.includes(d), d);
+  await w.send('stop', {});
+  assert.deepEqual(w.calls.rules.at(-1), { removeRuleIds: [1, 2, 3, 4], addRules: [] });
+});
+
+test('LF-100716: a list run gets no whole-web rules (and clears any left over)', async () => {
+  const w = boot({ webMode: true });
+  assert.equal((await w.send('start', START)).ok, true);
+  assert.ok(w.calls.rules.every((u) => u.addRules.length === 0));
+});
+
+test('LF-100716: a redirect off-host also removes the run tab rules', async () => {
+  const w = boot({ webMode: true });
+  assert.equal((await w.send('start', { url: WEB, hosts: H, web: true })).ok, true);
+  w.tabs.get(10).url = 'https://mail.google.com/';
+  w.chrome.tabs.onUpdated.fire(10, { url: 'https://mail.google.com/' }, {});
+  assert.equal(await eventually(async () => w.calls.order.at(-1), 'rules_off'), 'rules_off');
+});
+
+test('LF-100716: a whole-web download that ends on a denied host is cancelled and deleted', async () => {
+  const w = boot({ webMode: true, finalUrl: 'https://10.0.0.1/a.pdf', referrer: WEB, driver: { resolveDownload: { ok: true, kind: 'href', href: `${WEB}.pdf` } } });
+  assert.equal((await w.send('start', { url: WEB, hosts: H, web: true })).ok, true);
+  assert.equal((await w.send('fetch', { n: 1, hosts: H, web: true })).error, 'download_host_not_allowed');
+  assert.deepEqual(w.calls.discarded, ['cancel 99', 'removeFile 99', 'erase 99']);
+});
+
+test('LF-100716 LOW-2: a whole-web download that is not a document is cancelled and deleted; a PDF is kept', async () => {
+  const w = boot({ webMode: true, filename: '/home/ana/Downloads/setup.exe', referrer: WEB, driver: { resolveDownload: { ok: true, kind: 'href', href: `${WEB}.pdf` } } });
+  assert.equal((await w.send('start', { url: WEB, hosts: H, web: true })).ok, true);
+  assert.equal((await w.send('fetch', { n: 1, hosts: H, web: true })).error, 'download_type_not_allowed');
+  assert.deepEqual(w.calls.discarded, ['cancel 99', 'removeFile 99', 'erase 99']);
+
+  const ok = boot({ webMode: true, referrer: WEB, driver: { resolveDownload: { ok: true, kind: 'href', href: `${WEB}.pdf` } } });
+  assert.equal((await ok.send('start', { url: WEB, hosts: H, web: true })).ok, true);
+  const r = await ok.send('fetch', { n: 1, hosts: H, web: true });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(ok.calls.discarded, []);
+});
+
+test('LF-100716: a list (policy) run keeps any file type, as before', async () => {
+  const w = boot({ filename: '/home/ana/Downloads/Apolice.zip', driver: { resolveDownload: { ok: true, kind: 'href', href: `https://${RV}/Doc.ashx?id=1` } } });
+  assert.equal((await w.send('start', START)).ok, true);
+  const r = await w.send('fetch', { n: 1, hosts: H });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(w.calls.discarded, []);
 });

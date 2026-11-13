@@ -11,36 +11,45 @@ use Throwable;
 /**
  * LF-100716 — «modo inteligente» (André 12-13/11): antes de uma corrida na web
  * inteira, UMA pergunta ao modelo: «este pedido é útil para o trabalho na
- * L&F?». Só o pedido da pessoa é julgado, nunca texto de páginas. A resposta é
- * JSON estrito {"useful":"yes"|"no","reason":"..."}; qualquer outra coisa
- * (texto, chaves a mais, falha do modelo) conta como «não».
+ * L&F?». Julga a ÚLTIMA MENSAGEM DA PRÓPRIA PESSOA (a do turno), nunca o
+ * pedido que o modelo do chat escreveu nos argumentos nem texto de páginas;
+ * sem essa mensagem, «não». A resposta é JSON estrito
+ * {"useful":"yes"|"no","reason":"..."} (aceita espaços à volta e uma cerca
+ * ```json); qualquer outra coisa (texto, chaves a mais, falha do modelo) é «não».
  *
- * Log: quem, o pedido, o veredicto, a razão e o host; nunca texto de páginas.
+ * Log (RGPD): quem, o veredicto, um código de razão, o host e o tamanho e o
+ * sha256 da mensagem; nunca o texto da mensagem, a razão do modelo nem páginas.
  */
 class MidaBrowserJudge
 {
     public const REFUSAL = 'Não abro o browser para isso: o pedido não parece útil para o trabalho na L&F.';
 
-    /** @return array{allowed: bool, reason: string} */
-    public function judge(User $user, string $request, ?string $host): array
+    /**
+     * @param  string|null  $personText  a mensagem da pessoa neste turno (MidaToolRegistry::forTurn)
+     * @return array{allowed: bool, reason: string}
+     */
+    public function judge(User $user, #[\SensitiveParameter] ?string $personText, ?string $host): array
     {
-        $request = mb_substr(trim((string) preg_replace('/\s+/u', ' ', $request)), 0, 300);
+        $text = mb_substr(trim((string) preg_replace('/\s+/u', ' ', (string) $personText)), 0, 1000);
         $verdict = null;
-        $exception = null;
-        try {
-            $answer = MidaProviderFactory::forConsumer(self::class, app(MidaProvider::class))->chat($this->messages($request, $host));
-            $verdict = self::parse(is_string($answer['content'] ?? null) ? $answer['content'] : '');
-        } catch (Throwable $e) {
-            $exception = $e::class;
+        $code = 'no_person_message';
+        if ($text !== '') {
+            try {
+                $answer = MidaProviderFactory::forConsumer(self::class, app(MidaProvider::class))->chat($this->messages($text, $host));
+                $verdict = self::parse(is_string($answer['content'] ?? null) ? $answer['content'] : '');
+                $code = $verdict === null ? 'unparsable' : 'model_'.$verdict['useful'];
+            } catch (Throwable $e) {
+                $code = 'provider_error';
+            }
         }
         $allowed = ($verdict['useful'] ?? null) === 'yes';
         Log::info('Mida browser judge', [
             'user_id' => (int) $user->id,
-            'request' => $request,
             'verdict' => $verdict['useful'] ?? 'unparsable',
-            'reason' => $verdict['reason'] ?? null,
+            'reason_code' => $code,
             'host' => $host,
-            ...($exception ? ['exception' => $exception] : []),
+            'request_length' => mb_strlen($text),
+            'request_sha256' => hash('sha256', $text),
         ]);
 
         return ['allowed' => $allowed, 'reason' => $verdict['reason'] ?? ''];
@@ -53,7 +62,12 @@ class MidaBrowserJudge
      */
     public static function parse(string $content): ?array
     {
-        $data = json_decode(trim($content), true, 3);
+        $content = trim($content);
+        // Uma cerca ```json … ``` (ou ``` … ```) à volta do JSON; dentro, o JSON tem de ser o mesmo.
+        if (preg_match('/^```(?:json)?\s*(.*?)\s*```$/is', $content, $m)) {
+            $content = $m[1];
+        }
+        $data = json_decode($content, true, 3);
         if (! is_array($data) || array_is_list($data)) {
             return null;
         }
@@ -83,7 +97,7 @@ class MidaBrowserJudge
 
         return [
             ['role' => 'system', 'content' => $system],
-            ['role' => 'user', 'content' => 'Site de partida: '.($host ?? '(não indicado)')."\n<pedido>\n"
+            ['role' => 'user', 'content' => 'Site de partida: '.($host ?? '(não indicado)')."\nMensagem da pessoa:\n<pedido>\n"
                 .str_replace(['<pedido>', '</pedido>'], '', $request)."\n</pedido>"],
         ];
     }
