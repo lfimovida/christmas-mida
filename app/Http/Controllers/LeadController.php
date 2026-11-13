@@ -1671,7 +1671,7 @@ class LeadController extends Controller
      */
     private function purgeLinkedSimulations(Lead $lead): void
     {
-        $simulationIds = $lead->simulations()->pluck('id');
+        $simulationIds = \App\Models\Simulation::idsForErasedLeads([$lead->id]);
         if ($simulationIds->isEmpty()) {
             return;
         }

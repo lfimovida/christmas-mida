@@ -10,6 +10,22 @@ class Simulation extends Model
 {
     use HasFactory;
 
+    /**
+     * LF-100637 — what erasing these leads erases: the simulations on them and
+     * those whose contact matched them unproven (unconfirmed_lead_id).
+     *
+     * @param  iterable<int>  $leadIds
+     */
+    public static function idsForErasedLeads(iterable $leadIds): \Illuminate\Support\Collection
+    {
+        $leadIds = collect($leadIds)->all();
+
+        return static::query()
+            ->whereIn('lead_id', $leadIds)
+            ->orWhereIn('unconfirmed_lead_id', $leadIds)
+            ->pluck('id');
+    }
+
     protected $fillable = [
         'simulation_type',
         'is_public',
@@ -37,13 +53,15 @@ class Simulation extends Model
      * This is defence in depth ONLY. The real fix is the explicit projection in
      * SimulateController::publicSimulations() — do not lean on this list.
      *
-     * form_data / api_response are deliberately NOT hidden: the token-gated
-     * detail pages (Simulations/PublicView, Simulations/View) render them back
-     * to the person the data belongs to. Their exposure is fixed at the
-     * boundary that leaked them, not by blinding the whole model.
+     * form_data / api_response are deliberately NOT hidden: the staff detail
+     * page (Simulations/View) renders them. Their exposure is fixed at the
+     * boundary that leaked them, not by blinding the whole model — since
+     * LF-100637 the public pages get SimulateController::publicDetail().
      */
     protected $hidden = [
         'public_token',
+        // LF-100637 — on a public page it would say the contact matched a lead.
+        'unconfirmed_lead_id',
     ];
 
     protected $casts = [
