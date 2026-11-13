@@ -110,3 +110,26 @@ test('cross-talk join needs a cut-off line, real overlap and no Mida in between'
     assert.deepEqual(txt(groupLines([f('Ana', 0, 'eu vou', 1), { speaker: 'Mida', rel: 0.5, end: 0.9, text: 'olá', mida: true }, f('Ana', 1.1, 'tratar.', 1.4)])),
         ['Ana: eu vou', 'Mida: olá', 'Ana: tratar.']);
 });
+
+// Third review of #1094 @fd944cb: the remaining guards, each with its own input.
+test('cross-talk: ellipsis, gap, three lines back, first match and span limits', () => {
+    const f = (speaker, rel, text, end) => ({ speaker, rel, end, text });
+    const txt = (out) => out.map((l) => `${l.speaker}: ${l.text}`);
+    // «...» is an unfinished turn: joined.
+    assert.deepEqual(txt(groupLines([f('Ana', 0, 'eu vou...', 1), f('Rui', 0.8, 'sim', 1.1), f('Ana', 1.3, 'tratar disso', 1.6)])),
+        ['Ana: eu vou... tratar disso', 'Rui: sim']);
+    // More than `gap` after the candidate ended: not joined, even when the line in between overlapped.
+    assert.deepEqual(txt(groupLines([f('Ana', 0, 'eu vou', 0.5), f('Rui', 0.4, 'ah sim claro claro', 5.0), f('Ana', 5.2, 'tratar', 5.5)])),
+        ['Ana: eu vou', 'Rui: ah sim claro claro', 'Ana: tratar']);
+    // Three speakers: two lines back is within reach.
+    assert.deepEqual(txt(groupLines([f('Ana', 0, 'eu', 1), f('Rui', 0.5, 'não', 0.8), f('Eva', 0.9, 'sim', 1.2), f('Ana', 1.4, 'trato.', 1.6)])),
+        ['Ana: eu trato.', 'Rui: não', 'Eva: sim']);
+    // Five lines back is beyond CROSSTALK_BACK, even with full overlap.
+    const far = groupLines([f('Ana', 0, 'eu', 2), f('B', 0.1, 'b', 1.15), f('C', 0.2, 'c', 1.15), f('D', 0.3, 'd', 1.15), f('E', 0.4, 'e', 1.15), f('Ana', 1.2, 'trato.', 1.5)]);
+    assert.equal(far.length, 6);
+    // Only the nearest line of the same speaker is a candidate: a closed nearer line is not skipped for an older open one.
+    assert.deepEqual(txt(groupLines([f('Ana', 0, 'eu vou', 3), f('Rui', 0.5, 'hm', 0.9), f('Ana', 1.5, 'Certo.', 1.6), f('Rui', 1.6, 'ok', 3.1), f('Ana', 3.2, 'tratar', 3.4)])),
+        ['Ana: eu vou', 'Rui: hm', 'Ana: Certo.', 'Rui: ok', 'Ana: tratar']);
+    // A bad provider `end` must not let a join reach back minutes.
+    assert.equal(groupLines([f('Ana', 0, 'eu vou', 1000), f('Rui', 300, 'x', 301), f('Eva', 600, 'y', 600.1), f('Ana', 600.2, 'tratar', 600.5)]).length, 4);
+});

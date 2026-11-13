@@ -24,6 +24,7 @@ const fmt = (sec) => {
  * ponytail: time/length heuristic, not sentence detection - revisit if blocks still read choppy.
  */
 const CROSSTALK_BACK = 3;
+const CROSSTALK_SPAN = 30; // seconds: a cross-talk turn never spans more
 // A fragment that closes a sentence (. ? !, but not «...») is a finished turn: an answer after it belongs to it.
 const closesSentence = (text) => /[.?!]["»”)]*\s*$/.test(text) && !/(\.\.\.|…)["»”)]*\s*$/.test(text);
 
@@ -61,7 +62,8 @@ export function groupLines(lines, { gap = 2.5, maxChars = 500, midaTimes = [] } 
                 const between = out.slice(k + 1);
                 const overlapped = Number.isFinite(candEnd) && between.every((x) => Number.isFinite(x.rel) && x.rel <= candEnd);
                 const last = out.at(-1);
-                const follows = Number.isFinite(l.rel) && Number.isFinite(endOf(last)) && l.rel - endOf(last) <= 0.5 && l.rel - candEnd <= gap;
+                const follows = Number.isFinite(l.rel) && Number.isFinite(endOf(last)) && l.rel - endOf(last) <= 0.5 && l.rel - candEnd <= gap
+                    && l.rel - cand.rel <= CROSSTALK_SPAN; // a bad provider `end` must not reach back minutes
                 const midaBetween = barriers.some((t) => t >= cand.rel && t <= l.rel);
                 if (overlapped && follows && !midaBetween && !closesSentence(cand.text)) target = cand;
                 break;
