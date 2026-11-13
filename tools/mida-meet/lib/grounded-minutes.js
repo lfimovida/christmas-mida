@@ -51,12 +51,20 @@ export function validateBlockOutput(output, lines = []) {
     }
 }
 
+// LF-1780: «Participante» is the transcript's placeholder for an unknown speaker and Mida is never
+// the owner, so neither may stand as «Responsável»: the task reads «Por definir» instead.
+const NOT_AN_OWNER = new Set(['participante', 'mida']);
+const owner = (value) => {
+    const name = str(value, 100);
+    return name && !NOT_AN_OWNER.has(name.trim().toLowerCase()) ? name : null;
+};
+
 export function normalizeBlock(output) {
     return {
         resumo: str(output?.resumo, 2000),
         decisoes: list(output, 'decisoes', textItem),
         tarefas: list(output, 'tarefas', x => (str(x?.tarefa)
-            ? { tarefa: str(x.tarefa), responsavel: str(x.responsavel, 100) || null, prazo: str(x.prazo, 100) || null, instante: instant(x.instante) } : null)),
+            ? { tarefa: str(x.tarefa), responsavel: owner(x.responsavel), prazo: str(x.prazo, 100) || null, instante: instant(x.instante) } : null)),
         questoes_em_aberto: list(output, 'questoes_em_aberto', textItem),
     };
 }
