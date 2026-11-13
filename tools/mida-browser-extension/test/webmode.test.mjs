@@ -113,7 +113,8 @@ test('logged-in sites and the new private-name suffixes are denied (and subdomai
     'www.linkedin.com', 'pt-pt.facebook.com', 'www.instagram.com', 'x.com', 'mobile.twitter.com', 'www.portaldasfinancas.gov.pt',
     'sitfiscal.portaldasfinancas.gov.pt', 'app.seg-social.pt', 'www.cgd.pt', 'ind.millenniumbcp.pt', 'www.novobanco.pt',
     'www.santander.pt', 'www.bancobpi.pt', 'www.bancoctt.pt', 'www.montepio.pt', 'www.creditoagricola.pt', 'www.activobank.pt',
-    'www.paypal.com', 'mail.lfimovida.pt',
+    'www.paypal.com', 'mail.lfimovida.pt', 'calendar.google.com', 'myaccount.google.com', 'photos.google.com', 'www.office.com',
+    'www.microsoft365.com', 'onedrive.com', 'www.dropbox.com', 'app.revolut.com', 'www.bankinter.pt',
     'nas.box', 'router.home', 'x.ip', 'pc.lan', 'printer.local', 'svc.internal', 'a.localhost',
     'localho.st', 'a.localho.st', 'x.traefik.me', 'x.vcap.me', '127.0.0.1.nip.io', 'x.sslip.io', 'x.lvh.me', 'x.1u.ms', 'x.rbndr.us']) {
     assert.equal(L.webAllowed(`https://${host}/`), false, host);

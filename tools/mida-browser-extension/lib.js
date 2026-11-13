@@ -45,16 +45,16 @@
   var LOGGED_IN_DOMAINS = [
     // L&F's own mail host (config/process_email.php).
     'mail.lfimovida.pt',
-    // Google (Drive, Docs, accounts), Microsoft 365.
-    'drive.google.com', 'docs.google.com', 'accounts.google.com',
-    'sharepoint.com', 'onedrive.live.com', 'teams.microsoft.com',
+    // Google (Drive, Docs, Calendar, Photos, accounts), Microsoft 365, Dropbox.
+    'drive.google.com', 'docs.google.com', 'accounts.google.com', 'calendar.google.com', 'myaccount.google.com', 'photos.google.com',
+    'sharepoint.com', 'onedrive.live.com', 'onedrive.com', 'teams.microsoft.com', 'office.com', 'microsoft365.com', 'dropbox.com',
     // Messaging and social networks.
     'web.whatsapp.com', 'linkedin.com', 'facebook.com', 'instagram.com', 'x.com', 'twitter.com',
     // State (Finanças, Segurança Social Direta).
     'portaldasfinancas.gov.pt', 'seg-social.pt',
     // Homebanking and payments (the whole domain, public pages too).
     'cgd.pt', 'millenniumbcp.pt', 'novobanco.pt', 'santander.pt', 'bancobpi.pt', 'bancoctt.pt', 'montepio.pt',
-    'creditoagricola.pt', 'activobank.pt', 'paypal.com',
+    'creditoagricola.pt', 'activobank.pt', 'bankinter.pt', 'revolut.com', 'paypal.com',
   ];
 
   // LF-100716 (t44 MED-1) — the policy portal (MidaBrowser::hosts() default):

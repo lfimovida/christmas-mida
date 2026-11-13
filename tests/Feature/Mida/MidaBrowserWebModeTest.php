@@ -338,6 +338,9 @@ class MidaBrowserWebModeTest extends TestCase
             'www.instagram.com', 'x.com', 'twitter.com', 'www.portaldasfinancas.gov.pt', 'sitfiscal.portaldasfinancas.gov.pt', 'app.seg-social.pt',
             'www.cgd.pt', 'ind.millenniumbcp.pt', 'www.novobanco.pt', 'www.santander.pt', 'www.bancobpi.pt', 'www.bancoctt.pt', 'www.montepio.pt',
             'www.creditoagricola.pt', 'www.activobank.pt', 'www.paypal.com',
+            // t44 LOW (opcional): mais contas pessoais.
+            'calendar.google.com', 'myaccount.google.com', 'photos.google.com', 'www.office.com', 'www.microsoft365.com', 'onedrive.com',
+            'www.dropbox.com', 'app.revolut.com', 'www.bankinter.pt',
         ] as $host) {
             $this->assertFalse(MidaBrowser::webAllowed("https://{$host}/"), $host);
         }

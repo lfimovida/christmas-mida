@@ -109,16 +109,16 @@ class MidaBrowser
     public const LOGGED_IN_DOMAINS = [
         // Correio da L&F (config/process_email.php).
         'mail.lfimovida.pt',
-        // Google (Drive, Docs, contas), Microsoft 365.
-        'drive.google.com', 'docs.google.com', 'accounts.google.com',
-        'sharepoint.com', 'onedrive.live.com', 'teams.microsoft.com',
+        // Google (Drive, Docs, Agenda, Fotos, contas), Microsoft 365, Dropbox.
+        'drive.google.com', 'docs.google.com', 'accounts.google.com', 'calendar.google.com', 'myaccount.google.com', 'photos.google.com',
+        'sharepoint.com', 'onedrive.live.com', 'onedrive.com', 'teams.microsoft.com', 'office.com', 'microsoft365.com', 'dropbox.com',
         // Mensagens e redes sociais.
         'web.whatsapp.com', 'linkedin.com', 'facebook.com', 'instagram.com', 'x.com', 'twitter.com',
         // Estado (Finanças, Segurança Social Direta).
         'portaldasfinancas.gov.pt', 'seg-social.pt',
         // Homebanking e pagamentos (o domínio inteiro, também as páginas públicas).
         'cgd.pt', 'millenniumbcp.pt', 'novobanco.pt', 'santander.pt', 'bancobpi.pt', 'bancoctt.pt', 'montepio.pt',
-        'creditoagricola.pt', 'activobank.pt', 'paypal.com',
+        'creditoagricola.pt', 'activobank.pt', 'bankinter.pt', 'revolut.com', 'paypal.com',
     ];
 
     /**
