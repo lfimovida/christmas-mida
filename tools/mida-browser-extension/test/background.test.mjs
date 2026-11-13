@@ -513,7 +513,9 @@ test('LF-100716 (TOConline): the run\'s allow list opens a logged-in/portal host
   // A later click with a WIDER allow list than the run's is narrowed to the run's.
   const w2 = boot({ webMode: true });
   assert.equal((await w2.send('start', { url: TOC, hosts: [], web: true, allow: ['app.toconline.pt'] })).ok, true);
-  assert.equal((await w2.send('open', { url: 'https://www.cgd.pt/', hosts: [], web: true, allow: ['app.toconline.pt', 'www.cgd.pt'] })).error, 'host_not_allowed');
+  const wider = await w2.send('open', { url: 'https://www.cgd.pt/', hosts: [], web: true, allow: ['app.toconline.pt', 'www.cgd.pt'] });
+  assert.equal(wider.error, 'host_not_allowed');
+  assert.ok(!w2.calls.updated.some((u) => u.url === 'https://www.cgd.pt/'), 'the tab never goes there');
   // Switch off (list rules): allow is ignored.
   const w3 = boot({ webMode: false });
   assert.equal((await w3.send('start', { url: TOC, hosts: [], web: true, allow: ['app.toconline.pt'] })).error, 'host_not_allowed');
@@ -536,4 +538,10 @@ test('LF-100716 (TOConline): an invoice download from an allowed host is kept (p
     assert.equal(r.ok, true, `${filename} ${JSON.stringify(r)}`);
     assert.deepEqual(w.calls.discarded, [], filename);
   }
+  // A host the extension itself lists (the policy portal) named in the allow list: its download is kept too.
+  const w = boot({ webMode: true, referrer: PAGE, driver: { resolveDownload: { ok: true, kind: 'href', href: `https://${RV}/doc/1.pdf` } } });
+  assert.equal((await w.send('start', { url: PAGE, hosts: [], web: true, allow: [RV] })).ok, true);
+  const r = await w.send('fetch', { n: 1, hosts: [], web: true, allow: [RV] });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(w.calls.discarded, []);
 });
