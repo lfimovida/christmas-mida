@@ -319,8 +319,11 @@ class DocumentStorageService
      * Returns false when a disk refused the delete (disks are configured not
      * to throw, so a failed delete is only a false) — LF-100657: a caller that
      * records the file as gone must check it.
+     *
+     * $logContext (LF-100803): a caller whose paths may name a person (the
+     * recruitment purge) passes the ids to log instead of the path.
      */
-    public static function deleteFile(?string $path): bool
+    public static function deleteFile(?string $path, ?array $logContext = null): bool
     {
         if (!$path) {
             return true;
@@ -329,7 +332,7 @@ class DocumentStorageService
         $ok = true;
         foreach ([self::DISK, 'public'] as $disk) {
             if (Storage::disk($disk)->exists($path) && Storage::disk($disk)->delete($path) === false) {
-                Log::warning('Could not delete stored file', ['disk' => $disk, 'path' => $path]);
+                Log::warning('Could not delete stored file', ['disk' => $disk] + ($logContext ?? ['path' => $path]));
                 $ok = false;
             }
         }

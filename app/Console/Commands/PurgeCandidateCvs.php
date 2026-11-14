@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Models\AcademyCandidate;
 use App\Models\AcademyTrainee;
+use App\Models\CandidateNote;
 use App\Models\Document;
 use App\Services\DocumentStorageService;
 use Illuminate\Console\Command;
@@ -24,7 +25,8 @@ use Illuminate\Support\Facades\Log;
  * um candidato recusado ficava no disco para sempre. Mesma regra, mesma
  * janela, mesmas guardas; o nome do comando fica (é o que o agendamento
  * chama). A janela conta do envio do documento: não existe data da mudança
- * de estado do candidato. Candidatos convertidos (com formando) ficam como
+ * de estado do candidato, por isso o candidato também tem de estar parado a
+ * janela inteira (sem edição nem nota). Candidatos convertidos (com formando) ficam como
  * hoje — pergunta 1 do LF-100803.
  */
 class PurgeCandidateCvs extends Command
@@ -37,6 +39,16 @@ class PurgeCandidateCvs extends Command
      * status that drifts out of step never costs an advanced candidate the CV.
      */
     public const NOT_ADVANCED = ['pending', 'rejected'];
+
+    /**
+     * LF-100803 (review t41 of #1128) — a document that also hangs off another
+     * record (a proposal, a holder, a trainee, a house, a real-estate process)
+     * is that record's too: never purged here, whatever its candidate_id says.
+     */
+    public const OTHER_PARENTS = [
+        'proposal_id', 'account_holder_id', 'policyholder_id', 'insured_person_id',
+        'trainee_id', 'house_id', 'real_estate_process_id',
+    ];
 
     protected $signature = 'academy:purge-candidate-cvs {--dry-run : Mostra o que seria apagado sem apagar nada}';
 
@@ -61,11 +73,26 @@ class PurgeCandidateCvs extends Command
         $dryRun = (bool) $this->option('dry-run');
         $cutoff = now()->subDays($days);
 
+        // LF-100803 (review t41 of #1128) — «pending» is every active funnel
+        // stage (novo, entrevista, documentacao, pronto): a candidate still in
+        // «documentação» would lose the CC they just sent. The window therefore
+        // also needs the CANDIDATE idle for the whole window: not edited
+        // (updated_at, which a stage move or a rejection sets) and no note
+        // (every stage move writes one). A rejected candidate's window thus
+        // runs from the rejection, not from the upload. (whereNotNull in the
+        // NOT IN subqueries: one NULL there would make NOT IN match nothing.)
         $documents = Document::query()
             ->whereNotNull('candidate_id')
             ->where('created_at', '<=', $cutoff)
+            ->where(function ($q) {
+                foreach (self::OTHER_PARENTS as $column) {
+                    $q->whereNull($column);
+                }
+            })
             ->whereIn('candidate_id', AcademyCandidate::whereIn('status', PurgeCandidateCvs::NOT_ADVANCED)
-                ->whereNotIn('id', AcademyTrainee::select('candidate_id'))
+                ->whereNotIn('id', AcademyTrainee::whereNotNull('candidate_id')->select('candidate_id'))
+                ->where(fn ($q) => $q->whereNull('updated_at')->orWhere('updated_at', '<=', $cutoff))
+                ->whereNotIn('id', CandidateNote::whereNotNull('candidate_id')->where('created_at', '>', $cutoff)->select('candidate_id'))
                 ->select('id'))
             ->orderBy('id')
             ->get(['id', 'candidate_id', 'document_type', 'path', 'created_at']);
@@ -88,7 +115,7 @@ class PurgeCandidateCvs extends Command
                 continue;
             }
 
-            DocumentStorageService::deleteFile($document->path);
+            DocumentStorageService::deleteFile($document->path, ['document_id' => $document->id]);
 
             // Disks do not throw on a failed delete. If the bytes are still
             // there, keep the row: it is what the next run finds them by.
