@@ -74,11 +74,16 @@
     try { chrome.runtime.sendMessage({ kind: 'driver-pause' }); } catch (err) { /* worker gone */ }
     setPaused(true);
   }
+  // On WINDOW in the capture phase (t44 review of #1168): window is the first
+  // node of every event path, so a page listener that calls stopPropagation()
+  // on document or below can no longer hide the person's input from Mida.
   function watchPerson() {
-    if (watching || typeof document.addEventListener !== 'function') return;
+    var target = typeof window !== 'undefined' && window && typeof window.addEventListener === 'function'
+      ? window : (typeof document.addEventListener === 'function' ? document : null);
+    if (watching || !target) return;
     watching = true;
-    document.addEventListener('pointerdown', onPerson, true);
-    document.addEventListener('keydown', onPerson, true);
+    target.addEventListener('pointerdown', onPerson, true);
+    target.addEventListener('keydown', onPerson, true);
   }
 
   function setPaused(paused) {

@@ -167,3 +167,30 @@ test('driver click on a hash route: location.assign of the absolute same-host UR
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.deepEqual(assigned, [`${TOC}#/faturas`]);
 });
+
+// ------------------------------------------------------------- the person takes the tab back
+
+test('pause watch: listens on WINDOW in the capture phase, so a page stopPropagation on document cannot hide a real input', () => {
+  const { doc, location } = fakeDocument([{ tag: 'p', text: 'x' }]);
+  const onWindow = [];
+  const onDocument = [];
+  const sent = [];
+  doc.addEventListener = (type, fn, capture) => onDocument.push({ type, fn, capture });
+  const ctx = { document: doc, location, URL, console: { log() {} }, NodeFilter: { SHOW_TEXT: 4 }, WeakMap, Map, setTimeout, Promise,
+    window: { addEventListener: (type, fn, capture) => onWindow.push({ type, fn, capture }) },
+    chrome: { runtime: { sendMessage: (m) => sent.push(m) } } };
+  ctx.globalThis = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(src('lib.js'), ctx);
+  vm.runInContext(src('driver.js'), ctx);
+  ctx.__midaDriver.showOverlay();
+
+  assert.deepEqual(onWindow.map((l) => [l.type, l.capture]), [['pointerdown', true], ['keydown', true]]);
+  assert.deepEqual(onDocument, [], 'nothing on document: a page capture listener on window/document would run first there');
+
+  const down = onWindow[0].fn;
+  down({ isTrusted: false, composedPath: () => [] });
+  assert.deepEqual(sent, [], 'a synthetic event never pauses');
+  down({ isTrusted: true, composedPath: () => [] });
+  assert.deepEqual(JSON.parse(JSON.stringify(sent)), [{ kind: 'driver-pause' }]);
+});
