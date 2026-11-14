@@ -565,7 +565,7 @@ class MidaBrowser
      * these out; this is the server's own check): palavra-passe, cartão, PIN,
      * CVV, IBAN, códigos de acesso.
      */
-    private const SENSITIVE_FIELD_WORDS = '/(pass|senha|palavra[- ]?chave|pwd|\bpin\b|cvv|cvc|cart[aã]o|\bcard|iban|\botp\b|c[oó]digo (de )?(acesso|verifica|seguran)|token)/iu';
+    private const SENSITIVE_FIELD_WORDS = '/(pass|senha|palavra[- ]?chave|pwd|\bpin\b|cvv|cvc|cart[aã]o|\bcard|iban|\botp\b|c[oó]digo (de )?(acesso|verifica|seguran)|token|\blogin|\buser(name)?\b|utilizador|e-?mail|\bnif\b|contribuinte)/iu';
 
     public const TYPE_CHARS = 200;
 
@@ -665,7 +665,7 @@ class MidaBrowser
 
         // LF-100715 — the tab tools that are not a link: type in a field, scroll, back.
         if (in_array($name, ['type_text', 'scroll', 'go_back'], true)) {
-            return $this->tabStep($run, $name, $args, $fields, $url);
+            return $this->tabStep($run, $name, $args, $fields, $url, (string) ($observation['title'] ?? '')."\n".(string) ($observation['text'] ?? ''));
         }
 
         $n = (int) ($args['n'] ?? 0);
@@ -715,7 +715,7 @@ class MidaBrowser
      * @param  array<int, array{label: string, type: string}>  $fields
      * @return array{action: array<string, mixed>, status: string}
      */
-    private function tabStep(array $run, string $name, array $args, array $fields, ?string $url): array
+    private function tabStep(array $run, string $name, array $args, array $fields, ?string $url, #[\SensitiveParameter] string $pageText = ''): array
     {
         $f = (int) ($args['f'] ?? 0);
         $text = is_string($args['text'] ?? null) ? $args['text'] : '';
@@ -725,6 +725,8 @@ class MidaBrowser
             ! isset($fields[$f]) => 'unknown_field',
             ! self::typedTextValid($text) => 'text_not_allowed',
             ($run['kind'] ?? 'policy') === 'site' && self::looksPersonal($text) => 'personal_data',
+            // #1176 t44 MED: a name from the request (an injected page may ask for it) never goes into a third-party site.
+            ($run['kind'] ?? 'policy') === 'site' && self::typedFromRequest($text, (string) ($run['request'] ?? ''), $pageText) => 'personal_data',
             default => null,
         };
         $run['history'][] = ['step' => $run['steps'], 'action' => $name, 'link' => $name === 'type_text' ? ($fields[$f]['label'] ?? null) : null, 'refused' => $refusal];
@@ -746,6 +748,53 @@ class MidaBrowser
             default => ['type' => 'back'] + $rules,
         }, 'status' => 'running'];
     }
+
+    /**
+     * #1176 (t44 MED) — the text carries what looks like a person's name taken
+     * from the request («documentos da apólice da Maria Santos»): a capitalised
+     * word of the request that the page itself does not show, when it is a
+     * common Portuguese first name or surname, or when two or more such words
+     * are typed. A product the person asked for passes («Real Habitação» on a
+     * page that shows «Real»); so does any word the page shows. In site and
+     * whole-web runs only: looksPersonal() misses names, and a filter-as-you-type
+     * page sends what is typed by XHR, which the POST rule does not block.
+     * A heuristic, not a guarantee: a rare name typed alone still passes.
+     */
+    public static function typedFromRequest(#[\SensitiveParameter] string $text, #[\SensitiveParameter] string $request, #[\SensitiveParameter] string $pageText): bool
+    {
+        if (! preg_match_all('/(?<!\p{L})\p{Lu}[\p{L}\'’-]{2,}/u', $request, $m)) {
+            return false;
+        }
+        $word = fn (string $w) => '/(?<!\p{L})'.preg_quote($w, '/').'(?!\p{L})/u';
+        $typed = mb_strtolower($text);
+        $page = mb_strtolower($pageText);
+        $hits = [];
+        foreach (array_unique(array_map('mb_strtolower', $m[0])) as $w) {
+            if (preg_match($word($w), $typed) && ! preg_match($word($w), $page)) {
+                $hits[] = $w;
+            }
+        }
+
+        return count($hits) >= 2 || array_intersect($hits, self::COMMON_NAMES) !== [];
+    }
+
+    /** #1176 — common Portuguese first names and surnames (lower case), for typedFromRequest(). */
+    private const COMMON_NAMES = [
+        'maria', 'ana', 'joão', 'joao', 'josé', 'jose', 'antónio', 'antonio', 'manuel', 'francisco', 'carlos', 'paulo', 'pedro',
+        'luís', 'luis', 'miguel', 'rui', 'nuno', 'jorge', 'tiago', 'ricardo', 'bruno', 'andré', 'andre', 'diogo', 'rafael', 'hugo',
+        'sérgio', 'sergio', 'fernando', 'mário', 'mario', 'vítor', 'vitor', 'filipe', 'gonçalo', 'goncalo', 'duarte', 'rodrigo', 'martim',
+        'tomás', 'tomas', 'afonso', 'gabriel', 'daniel', 'david', 'marco', 'alexandre', 'eduardo', 'ivo', 'joaquim', 'rita', 'sara',
+        'joana', 'inês', 'ines', 'marta', 'catarina', 'beatriz', 'mariana', 'sofia', 'carla', 'sandra', 'patrícia', 'patricia',
+        'cláudia', 'claudia', 'susana', 'paula', 'helena', 'isabel', 'teresa', 'fátima', 'fatima', 'cristina', 'sónia', 'sonia',
+        'filipa', 'liliana', 'luana', 'juliana', 'vera', 'diana', 'raquel', 'andreia', 'daniela', 'leonor', 'matilde', 'carolina',
+        'margarida', 'lúcia', 'lucia', 'rosa', 'conceição', 'conceicao', 'graça', 'graca', 'alice', 'laura', 'carmo',
+        'silva', 'santos', 'ferreira', 'pereira', 'oliveira', 'costa', 'rodrigues', 'martins', 'jesus', 'sousa', 'fernandes',
+        'gonçalves', 'goncalves', 'gomes', 'lopes', 'marques', 'alves', 'almeida', 'ribeiro', 'pinto', 'carvalho', 'teixeira',
+        'moreira', 'correia', 'mendes', 'nunes', 'soares', 'vieira', 'monteiro', 'cardoso', 'rocha', 'neves', 'coelho', 'cruz',
+        'cunha', 'pires', 'ramos', 'reis', 'simões', 'simoes', 'antunes', 'matos', 'fonseca', 'machado', 'araújo', 'araujo',
+        'barbosa', 'tavares', 'lourenço', 'lourenco', 'castro', 'figueiredo', 'azevedo', 'freitas', 'barros', 'henriques',
+        'conde', 'baptista', 'batista', 'campos', 'miranda', 'sá', 'magalhães', 'magalhaes', 'faria', 'leite', 'brito', 'guerreiro',
+    ];
 
     /** LF-100715 — 1 to 200 characters, one line, no control characters. */
     public static function typedTextValid(string $text): bool

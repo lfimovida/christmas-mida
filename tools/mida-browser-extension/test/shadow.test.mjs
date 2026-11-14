@@ -241,18 +241,20 @@ test('LF-100715 snapshot: a visible password field marks the page as a login (an
     { tag: 'input', attrs: { type: 'password', name: 'pw' }, value: 'hunter2' }]);
   const snap = JSON.parse(JSON.stringify(driver.snapshot()));
   assert.equal(snap.login, true);
-  assert.deepEqual(snap.fields.map((f) => f.label), ['Utilizador']);
+  // #1176 t44 LOW-1: the user-name field of a login form is not typeable either (two-step logins).
+  assert.deepEqual(snap.fields.map((f) => f.label), []);
   assert.ok(!JSON.stringify(snap).includes('hunter2'));
 });
 
-test('LF-100715 typeInto: writes field f of the last snapshot + input/change events; never a key or a submit', async () => {
+test('LF-100715 typeInto: writes field f of the last snapshot + an input event only; never change, a key or a submit', async () => {
   const { driver, inputs } = driverOn(FORM);
   driver.snapshot();
   const ctx = { builtIn: [], hosts: [], web: true, allow: [] };
   const r = await driver.typeInto(1, 'Real Habitação', ctx);
   assert.deepEqual(JSON.parse(JSON.stringify(r)), { ok: true });
   assert.equal(inputs[0].value, 'Real Habitação');
-  assert.deepEqual(inputs[0].events, ['input', 'change']);
+  // #1176 t3z: no 'change': a WebForms AutoPostBack onchange would form.submit() (no submit event to cancel).
+  assert.deepEqual(inputs[0].events, ['input']);
   assert.equal((await driver.typeInto(9, 'x', ctx)).error, 'field_not_found');
   assert.equal((await driver.typeInto(1, 'a\nb', ctx)).error, 'text_not_allowed');
 });
@@ -317,4 +319,26 @@ test('pause watch (t3z M4): a real click on the banner\'s own buttons is not «t
   ctx.__midaDriver.setPaused(false);
   assert.equal(parts['.resume'].hidden, true, '«Continuar» hides again when Mida resumes');
   assert.match(parts['.msg'].textContent, /a controlar/);
+});
+
+// ------------------------------------------------------------- #1176 t3z: AutoPostBack fields
+const AUTOPOSTBACK = 'javascript:setTimeout(\'__doPostBack(\\\'ctl00$Main$txtPesquisa\\\',\\\'\\\')\', 0)';
+
+test('#1176 (t3z): a field with an inline postback/submit handler is never listed', () => {
+  const { driver } = driverOn([
+    { tag: 'input', attrs: { type: 'text', placeholder: 'Pesquisa apólice', onchange: AUTOPOSTBACK } },
+    { tag: 'input', attrs: { type: 'text', placeholder: 'Filtro', onkeyup: 'this.form.submit()' } },
+    { tag: 'input', attrs: { type: 'text', placeholder: 'Ano', oninput: 'filtra(this.value)' } },
+  ]);
+  const snap = JSON.parse(JSON.stringify(driver.snapshot()));
+  assert.deepEqual(snap.fields.map((f) => f.label), ['Ano'], 'a plain oninput filter stays; postback/submit handlers go');
+});
+
+test('#1176 (t3z): a field that gets a postback handler after the snapshot is refused at type time, nothing typed', async () => {
+  const { driver, inputs } = driverOn([{ tag: 'input', attrs: { type: 'text', placeholder: 'Pesquisa apólice' } }]);
+  driver.snapshot();
+  inputs[0].setAttribute('onchange', AUTOPOSTBACK);
+  const r = await driver.typeInto(1, 'Real Habitação', { builtIn: [], hosts: [], web: true, allow: [] });
+  assert.equal(r.error, 'field_not_allowed');
+  assert.deepEqual(inputs[0].events || [], []);
 });

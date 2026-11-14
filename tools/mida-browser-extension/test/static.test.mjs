@@ -66,9 +66,9 @@ test('the driver never focuses, submits or synthesises events; it types only in 
     /execCommand/, /\.select\(/, /setRangeText|setSelectionRange/, /\.value\s*=/, /innerHTML\s*=(?![\s\S]{0,12}'<style>)/]) {
     assert.ok(!re.test(rest), `driver.js outside typeInto matches ${re}`);
   }
-  // typeInto: the value, then exactly an input and a change event. Never a key, Enter, a click or a submit.
-  assert.deepEqual(body.match(/new\s+\w*Event\([^)]*\)/g), ["new Event('input', { bubbles: true })", "new Event('change', { bubbles: true })"]);
-  assert.equal((body.match(/dispatchEvent/g) || []).length, 2);
+  // typeInto: the value, then exactly one input event (#1176: no change, it runs WebForms AutoPostBack). Never a key, Enter, a click or a submit.
+  assert.deepEqual(body.match(/new\s+\w*Event\([^)]*\)/g), ["new Event('input', { bubbles: true })"]);
+  assert.equal((body.match(/dispatchEvent/g) || []).length, 1);
   for (const re of [/Keyboard|keydown|keypress|keyup|Enter/, /\.submit\(|requestSubmit/, /\.click\(/, /\.focus\(/, /execCommand/]) {
     assert.ok(!re.test(body), `typeInto matches ${re}`);
   }

@@ -46,7 +46,15 @@ platform tab (the old bridge loses its connection when the extension reloads).
 
 ## What it cannot do (by design)
 
-- Type into fields, focus inputs, submit forms, click `<button>`, `<input>`,
+- Type anything but a short search/filter term (`type_text`, LF-100715) into a
+  field the last snapshot listed. Never into a password, card, one-time-code,
+  login/user-name, e-mail or NIF field, nor a field whose inline handler posts
+  back or submits (WebForms AutoPostBack). Typing fires one `input` event only:
+  no `change` (it runs AutoPostBack), no key, no Enter. Outside the policy portal
+  the server refuses personal data (NIF, phone, e-mail, IBAN) and a name taken
+  from the request that the page does not show (a heuristic: common Portuguese
+  names, or two such words).
+- Focus inputs, submit forms, click `<button>`, `<input>`,
   `<select>`, `<textarea>`, `<label>` or anything other than an `<a href>`.
   An `<a>` inside the page's `<form>` is fine (WebForms wraps every page in one);
   an `<a>` nested inside a control is not.

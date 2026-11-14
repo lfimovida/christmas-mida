@@ -180,6 +180,9 @@
       label: label || el.getAttribute('placeholder') || el.getAttribute('title') || '',
       disabled: el.disabled === true || el.getAttribute('disabled') !== null,
       readOnly: el.readOnly === true || el.getAttribute('readonly') !== null,
+      // #1176 t3z: inline handlers, so a field that posts back or submits on its own is refused.
+      handlers: ['onchange', 'oninput', 'onkeyup', 'onkeydown', 'onkeypress', 'onblur', 'onfocusout']
+        .map(function (a) { return el.getAttribute(a) || ''; }).join(' '),
     };
   }
 
@@ -288,8 +291,10 @@
     }
     await pointAt(el);
     el.value = text;
+    // Only 'input' (#1176 t3z): a WebForms AutoPostBack field runs __doPostBack →
+    // form.submit() on 'change', and form.submit() fires no submit event the
+    // guard could cancel. Filter-as-you-type pages listen to 'input'.
     el.dispatchEvent(new Event('input', { bubbles: true }));
-    el.dispatchEvent(new Event('change', { bubbles: true }));
     log('typed');
     return { ok: true };
   }

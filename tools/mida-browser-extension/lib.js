@@ -283,7 +283,9 @@
   // password, file, hidden or a textarea (phase 1: find things, not fill forms).
   var TYPEABLE_TYPES = ['', 'text', 'search', 'number'];
   var SENSITIVE_AUTOCOMPLETE = /^(cc-|one-time-code$|current-password$|new-password$)/;
-  var SENSITIVE_WORDS = /(pass|senha|palavra[- ]?chave|pwd|\bpin\b|cvv|cvc|cart[aã]o|\bcard|iban|\botp\b|c[oó]digo (de )?(acesso|verifica|seguran)|token)/i;
+  var SENSITIVE_WORDS = /(pass|senha|palavra[- ]?chave|pwd|\bpin\b|cvv|cvc|cart[aã]o|\bcard|iban|\botp\b|c[oó]digo (de )?(acesso|verifica|seguran)|token|\blogin|\buser(name)?\b|utilizador|e-?mail|\bnif\b|contribuinte)/i;
+  // #1176 t3z: an inline handler that posts the form back or submits it.
+  var SUBMITTING_HANDLER = /__doPostBack|submit/i;
 
   /**
    * Is a field Mida must never type into nor read? f = {tag, type, autocomplete,
@@ -303,6 +305,7 @@
     if (String(f.tag || '').toLowerCase() !== 'input') return false;
     if (TYPEABLE_TYPES.indexOf(String(f.type || '').toLowerCase()) === -1) return false;
     if (f.disabled || f.readOnly) return false;
+    if (SUBMITTING_HANDLER.test(String(f.handlers || ''))) return false;
     return !fieldSensitive(f);
   }
 
