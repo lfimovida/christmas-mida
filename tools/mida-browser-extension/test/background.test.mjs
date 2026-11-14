@@ -17,7 +17,7 @@ function events() {
 function boot(opts = {}) {
   const tabs = new Map([[1, { id: 1, url: 'https://lf.outsmartis.dev/mida', status: 'complete' }]]);
   let nextTab = 10;
-  const calls = { exec: [], created: [], updated: [], downloads: [], rules: [], order: [], discarded: [] };
+  const calls = { exec: [], created: [], updated: [], downloads: [], rules: [], order: [], discarded: [], grouped: [], groupUpdates: [] };
   const downloads = new Map();
   const driver = opts.driver || {};
   const chrome = {
@@ -33,7 +33,10 @@ function boot(opts = {}) {
     declarativeNetRequest: {
       updateSessionRules: async (u) => { calls.rules.push(JSON.parse(JSON.stringify(u))); calls.order.push(u.addRules.length ? 'rules_on' : 'rules_off'); },
     },
+    // LF-100714: the run tab's «Mida» group.
+    tabGroups: { update: async (id, props) => { calls.groupUpdates.push({ id, ...props }); return { id }; } },
     tabs: {
+      group: async ({ tabIds }) => { calls.grouped.push(JSON.parse(JSON.stringify(tabIds))); return 5; },
       onUpdated: events(), onRemoved: events(),
       get: async (id) => { if (!tabs.has(id)) throw new Error('no tab'); return { ...tabs.get(id) }; },
       create: async ({ url, active }) => {
@@ -95,7 +98,7 @@ function boot(opts = {}) {
       if (keep !== true) resolve('ignored');
     });
   }
-  return { chrome, tabs, calls, send, platform, logs, downloads, raw: (m, s) => chrome.runtime.onMessage.ls[0](m, s, () => {}) };
+  return { chrome, tabs, calls, send, platform, logs, downloads, lib: ctx.MidaLib, raw: (m, s) => chrome.runtime.onMessage.ls[0](m, s, () => {}) };
 }
 
 const H = [RV];
@@ -549,4 +552,83 @@ test('LF-100716 (TOConline): an invoice download from an allowed host is kept (p
   const r = await w.send('fetch', { n: 1, hosts: [], web: true, allow: ['www.cgd.pt'] });
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.deepEqual(w.calls.discarded, []);
+});
+
+// ------------------------------------------------------------------ LF-100714
+
+test('LF-100714: the run tab, and only the run tab, goes into a «Mida» tab group', async () => {
+  const w = boot();
+  await w.send('start', START);
+  assert.deepEqual(w.calls.grouped, [[10]]);
+  assert.deepEqual(w.calls.groupUpdates, [{ id: 5, title: 'Mida', color: 'purple' }]);
+  assert.ok(!w.calls.grouped.flat().includes(1), 'the platform tab is never grouped');
+});
+
+test('LF-100714: a real input in the run tab pauses; «Continuar» lets the waiting command through', async () => {
+  const w = boot();
+  await w.send('start', START);
+  w.raw({ kind: 'driver-pause' }, { id: 'ext', tab: { id: 10 } });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.ok(w.calls.exec.some((c) => c.func && c.func.includes('setPaused') && JSON.stringify(c.args) === '[true]'), 'banner shows the pause');
+  const waiting = w.send('snapshot', {});
+  setTimeout(() => w.raw({ kind: 'driver-resume' }, { id: 'ext', tab: { id: 10 } }), 300);
+  assert.equal((await waiting).ok, true);
+});
+
+test('LF-100714: paused with no «Continuar» → paused_by_user; a pause from another tab is ignored', async () => {
+  const w = boot();
+  w.lib.LIMITS.pauseWaitMs = 250;
+  await w.send('start', START);
+  w.raw({ kind: 'driver-pause' }, { id: 'ext', tab: { id: 777 } });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal((await w.send('snapshot', {})).ok, true, 'not the run tab');
+  w.raw({ kind: 'driver-pause' }, { id: 'ext', tab: { id: 10 } });
+  await new Promise((r) => setTimeout(r, 20));
+  const t0 = Date.now();
+  assert.equal((await w.send('click', { n: 1, hosts: H })).error, 'paused_by_user');
+  assert.ok(Date.now() - t0 >= 200, 'it waited for the person first');
+});
+
+test('LF-100714: «Parar» from the conversation answers at once while a command waits on a pause', async () => {
+  const w = boot();
+  w.lib.LIMITS.pauseWaitMs = 5000;
+  await w.send('start', START);
+  w.raw({ kind: 'driver-pause' }, { id: 'ext', tab: { id: 10 } });
+  await new Promise((r) => setTimeout(r, 20));
+  const waiting = w.send('snapshot', {});
+  const t0 = Date.now();
+  assert.equal((await w.send('stop', {})).ok, true);
+  assert.ok(Date.now() - t0 < 1000, 'stop did not queue behind the paused command');
+  assert.equal((await waiting).error, 'stopped_by_user');
+});
+
+test('LF-100714: 30 actions per task (start, open, click, fetch; snapshots are free), then run_limit and stopped', async () => {
+  const w = boot();
+  w.lib.LIMITS.runActions = 3;
+  await w.send('start', START); // 1
+  assert.equal((await w.send('snapshot', {})).ok, true);
+  assert.equal((await w.send('snapshot', {})).ok, true);
+  assert.equal((await w.send('click', { n: 1, hosts: H })).ok, true); // 2
+  assert.equal((await w.send('open', { url: PAGE, hosts: H })).ok, true); // 3
+  assert.equal((await w.send('click', { n: 1, hosts: H })).error, 'run_limit'); // 4
+  assert.equal((await w.send('snapshot', {})).error, 'stopped_by_user');
+  // A new task starts with a fresh count.
+  assert.equal((await w.send('start', START)).ok, true);
+  assert.equal((await w.send('click', { n: 1, hosts: H })).ok, true);
+});
+
+test('LF-100714: 10 minutes per task, then run_limit', async () => {
+  const w = boot();
+  w.lib.LIMITS.runMs = 1500; // start alone waits ~300 ms for the tab to load
+  await w.send('start', START);
+  assert.equal((await w.send('snapshot', {})).ok, true);
+  await new Promise((r) => setTimeout(r, 1600));
+  assert.equal((await w.send('snapshot', {})).error, 'run_limit');
+});
+
+test('LF-100714: the default limits are 10 minutes, 30 actions and a 25 s pause wait', () => {
+  const w = boot();
+  assert.equal(w.lib.LIMITS.runMs, 600000);
+  assert.equal(w.lib.LIMITS.runActions, 30);
+  assert.equal(w.lib.LIMITS.pauseWaitMs, 25000);
 });

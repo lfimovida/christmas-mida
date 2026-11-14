@@ -12,7 +12,9 @@ var log = L.makeLogger(function (s) { console.log(s); });
 // ------------------------------------------------------------------ state
 // Persisted in storage.session so a suspended worker still remembers "stopped".
 
-var state = { stopped: false, runTabId: null, hosts: [], offHost: false, web: false, allow: [] };
+var state = { stopped: false, runTabId: null, hosts: [], offHost: false, web: false, allow: [],
+  // LF-100714 — when the task started, how many actions it took, paused by the person, its tab group.
+  startedAt: 0, actions: 0, paused: false, groupId: null };
 var builtIn = L.DEFAULT_HOSTS.slice();
 // LF-100716 — «Permitir a web inteira» (options, off by default).
 var webSwitch = false;
@@ -207,6 +209,48 @@ async function doStop() {
   }
 }
 
+/**
+ * LF-100714 — the run tab sits in its own «Mida» tab group. Only the run tab is
+ * ever grouped: the person's other tabs and groups are never touched.
+ */
+async function groupRunTab(tabId) {
+  if (!chrome.tabs.group || !chrome.tabGroups) return;
+  try {
+    var t = await getTab(tabId);
+    if (t && state.groupId !== null && t.groupId === state.groupId) return;
+    var gid = await chrome.tabs.group({ tabIds: [tabId] });
+    state.groupId = gid;
+    await chrome.tabGroups.update(gid, { title: 'Mida', color: 'purple' });
+  } catch (e) { /* grouping is a courtesy: the frame and banner still show control */ }
+}
+
+async function showPaused(paused) {
+  var t = await getTab(state.runTabId);
+  if (!t) return;
+  try { await callDriver(t.id, function (p) { return globalThis.__midaDriver && globalThis.__midaDriver.setPaused(p); }, [paused]); }
+  catch (e) { /* tab navigating: the next command shows it */ }
+}
+
+/** LF-100714 — the task's own limits (time, actions), checked before every action. -> error code | null */
+async function overLimit(countsAsAction) {
+  if (!state.startedAt) return null; // no task yet: the run-tab check answers no_run_tab
+  if (Date.now() - state.startedAt > L.LIMITS.runMs) return 'run_limit';
+  if (countsAsAction) {
+    state.actions += 1;
+    await save();
+    if (state.actions > L.LIMITS.runActions) return 'run_limit';
+  }
+  return null;
+}
+
+/** LF-100714 — while paused, wait for «Continuar» (or «Parar»), at most pauseWaitMs. */
+async function waitWhilePaused() {
+  var end = Date.now() + L.LIMITS.pauseWaitMs;
+  while (state.paused && !state.stopped && Date.now() < end) await sleep(200);
+  if (state.stopped) return 'stopped_by_user';
+  return state.paused ? 'paused_by_user' : null;
+}
+
 /** Run WebForms' own __doPostBack in the page world. -> true | false (no such function). */
 async function firePostback(tabId, target, argument) {
   try {
@@ -356,6 +400,9 @@ async function handle(cmd) {
     if (!L.urlAllowed(p.url, { builtIn: builtIn, hosts: p.hosts, web: web, allow: web ? L.allowList(p.allow) : [] })) return fail('host_not_allowed');
     state.stopped = false;
     state.offHost = false;
+    state.paused = false;
+    state.startedAt = Date.now();
+    state.actions = 1; // the start itself
     state.web = web;
     state.hosts = L.normalizeHostList(p.hosts);
     // LF-100716 (TOConline): the server's explicit allow list, only on the whole web and never over the fixed denylist.
@@ -374,10 +421,15 @@ async function handle(cmd) {
     }
     state.runTabId = tab.id;
     await save();
+    await groupRunTab(tab.id);
     return afterLoad(tab.id, await waitComplete(tab.id, L.LIMITS.loadTimeoutMs), runCtx());
   }
 
   if (state.stopped) return fail('stopped_by_user');
+  var paused = await waitWhilePaused();
+  if (paused) return fail(paused);
+  var limit = await overLimit(cmd.type !== 'snapshot');
+  if (limit) { await doStop(); return fail(limit); }
   var hosts = p.hosts || state.hosts;
   // A snapshot has no payload: the run's rule. Other commands carry their own (never wider).
   var ctx = cmd.type === 'snapshot' ? runCtx() : cmdCtx(hosts, p.web, p.allow);
@@ -476,7 +528,22 @@ chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
     });
     return false;
   }
+  if (msg.kind === 'driver-pause' || msg.kind === 'driver-resume') {
+    ready.then(async function () {
+      if (!sender.tab || sender.tab.id !== state.runTabId || state.stopped) return;
+      state.paused = msg.kind === 'driver-pause';
+      await save();
+      log(state.paused ? 'paused' : 'resumed');
+      await showPaused(state.paused);
+    });
+    return false;
+  }
   if (msg.kind === 'platform-command' && fromPlatform(sender)) {
+    // LF-100714 — «Parar» from the conversation never waits behind a paused command.
+    if (msg.cmd && msg.cmd.type === 'stop') {
+      handle(msg.cmd).then(sendResponse, function () { sendResponse(fail('fetch_failed')); });
+      return true;
+    }
     enqueue(function () { return handle(msg.cmd); })
       .then(sendResponse, function () { sendResponse(fail('fetch_failed')); });
     return true;

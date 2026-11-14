@@ -36,21 +36,55 @@
       '.hl{position:fixed;border:3px solid #f59e0b;border-radius:4px;background:rgba(245,158,11,.15);display:none;pointer-events:none}' +
       '</style>' +
       '<div class="frame"></div>' +
-      '<div class="banner"><span>A Mida está a controlar este separador</span><button type="button">Parar</button></div>' +
+      '<div class="banner"><span class="msg">A Mida está a controlar este separador</span>' +
+      '<button type="button" class="resume" hidden>Continuar</button><button type="button" class="stop">Parar</button></div>' +
       '<div class="hl"></div><div class="cursor"></div>';
-    shadow.querySelector('button').addEventListener('click', function (e) {
+    shadow.querySelector('.stop').addEventListener('click', function (e) {
       if (!e.isTrusted) return; // only a real click by the person
       try { chrome.runtime.sendMessage({ kind: 'driver-stop' }); } catch (err) { /* worker gone */ }
       removeOverlay();
+    });
+    shadow.querySelector('.resume').addEventListener('click', function (e) {
+      if (!e.isTrusted) return;
+      try { chrome.runtime.sendMessage({ kind: 'driver-resume' }); } catch (err) { /* worker gone */ }
+      setPaused(false);
     });
     (document.body || document.documentElement).appendChild(host);
     ui = {
       host: host,
       cursor: shadow.querySelector('.cursor'),
       hl: shadow.querySelector('.hl'),
+      msg: shadow.querySelector('.msg'),
+      resume: shadow.querySelector('.resume'),
     };
+    watchPerson();
     log('overlay');
     return ui;
+  }
+
+  // LF-100714 — the person takes the tab back: a REAL click or key (isTrusted;
+  // Mida never synthesises events, it follows links with location.assign) on
+  // the page while Mida controls it pauses the task. The banner's own buttons
+  // are not «the page».
+  var watching = false;
+  function onPerson(e) {
+    if (!e.isTrusted || !ui || !ui.host.isConnected) return;
+    var path = typeof e.composedPath === 'function' ? e.composedPath() : [];
+    if (path.indexOf(ui.host) !== -1) return;
+    try { chrome.runtime.sendMessage({ kind: 'driver-pause' }); } catch (err) { /* worker gone */ }
+    setPaused(true);
+  }
+  function watchPerson() {
+    if (watching || typeof document.addEventListener !== 'function') return;
+    watching = true;
+    document.addEventListener('pointerdown', onPerson, true);
+    document.addEventListener('keydown', onPerson, true);
+  }
+
+  function setPaused(paused) {
+    if (!ui) return;
+    ui.msg.textContent = paused ? 'A Mida está em pausa: mexeu neste separador' : 'A Mida está a controlar este separador';
+    ui.resume.hidden = !paused;
   }
 
   function removeOverlay() {
@@ -194,6 +228,7 @@
     click: click,
     resolveDownload: resolveDownload,
     showOverlay: function () { buildOverlay(); return true; },
+    setPaused: function (paused) { buildOverlay(); setPaused(paused === true); return true; },
     removeOverlay: function () { removeOverlay(); return true; },
   };
   log('injected');

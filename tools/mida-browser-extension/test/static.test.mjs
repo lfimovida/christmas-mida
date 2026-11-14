@@ -10,7 +10,9 @@ test('manifest: MV3, minimum permissions, no cookies/webRequest/<all_urls>', () 
   const m = JSON.parse(src('manifest.json'));
   assert.equal(m.manifest_version, 3);
   // LF-100716: DNR only in its host-access form (rules block the run tab's requests to the denylist).
-  assert.deepEqual(m.permissions.sort(), ['declarativeNetRequestWithHostAccess', 'downloads', 'scripting', 'storage', 'tabs']);
+  // LF-100714: tabGroups for the run tab's «Mida» group. Never debugger, cookies, history or webRequest.
+  assert.deepEqual(m.permissions.sort(), ['declarativeNetRequestWithHostAccess', 'downloads', 'scripting', 'storage', 'tabGroups', 'tabs']);
+  for (const p of ['debugger', 'cookies', 'history', 'webRequest', 'webRequestBlocking']) assert.ok(!m.permissions.includes(p), p);
   assert.deepEqual(m.host_permissions, [
     'https://*.realvidaseguros.pt/*', 'https://lf.outsmartis.dev/*', 'https://lfimovida.pt/*',
     'https://www.lfimovida.pt/*',
@@ -64,6 +66,11 @@ test('visible control: frame, banner text, Parar button, 600 ms cursor', () => {
   assert.match(d, /transition:left \.6s ease,top \.6s ease/);
   assert.match(src('lib.js'), /cursorMs: 600/);
   assert.match(d, /kind: 'driver-stop'/);
+  // LF-100714: a real input pauses; «Continuar» resumes; synthetic events never count.
+  assert.ok(d.includes('>Continuar</button>'));
+  assert.match(d, /kind: 'driver-pause'/);
+  assert.match(d, /kind: 'driver-resume'/);
+  assert.match(d, /if \(!e\.isTrusted \|\| !ui/);
   assert.match(d, /mode: 'closed'/);
 });
 
