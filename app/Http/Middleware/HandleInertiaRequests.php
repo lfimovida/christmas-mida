@@ -226,13 +226,15 @@ class HandleInertiaRequests extends Middleware
             // read from DashboardAccess's own route→roles map so a homepage
             // card and the gate can never disagree. DashboardCard and
             // ContractsCard render nothing for a denied target instead of
-            // leading to "Acesso Negado". Homepage only — the only page that
-            // draws those cards; null everywhere else.
+            // leading to "Acesso Negado". Homepage and the /painel routes
+            // (CEODashboard hides denied tabs, LF-1795); null everywhere else.
             // Route::has(): o mapa pode classificar uma rota antes de ela
             // existir (uma rota que chega noutro PR em voo — ver o comentário
             // de 'dashboard.close'). Nomear ao cliente uma rota que não existe
             // não esconde cartão nenhum e rebenta em quem tente route($nome).
-            'deniedDashboardPanels' => $user && $request->routeIs('homepage')
+            // LF-1795: também nas rotas do painel, onde o CEODashboard (que serve
+            // o CEO e o SuperAdmin) esconde os separadores recusados.
+            'deniedDashboardPanels' => $user && $request->routeIs('homepage', 'dashboard*')
                 ? array_keys(array_filter(
                     DashboardAccess::ROUTE_ROLES,
                     fn (array $roles, string $name) => \Illuminate\Support\Facades\Route::has($name)
