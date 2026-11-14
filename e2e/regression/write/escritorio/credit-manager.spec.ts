@@ -192,6 +192,11 @@ test.describe('Super Gestora de Crédito — cria, esbarra no RGPD, atribui', ()
       // LF-1622: a mensagem do servidor ganha (ProcessManagementController::updateCreditManager).
       page.getByRole('region', { name: /Notifications/ }).getByText(`Gestor(a) de Crédito atribuída: ${gcName}.`),
     ).toBeVisible();
+    // LF-1622: UM aviso só. Contado já (sem esperar): o duplicado nasceria no
+    // mesmo instante, e um toHaveCount com retry passava quando ele expirasse.
+    expect(
+      await page.locator('[data-sonner-toast]').filter({ hasText: /Gestor\(a\) de Crédito (atualizada|atribuída)/ }).count(),
+    ).toBe(1);
     // Sem responsável, a página ofereceria a GC também como responsável — aqui
     // o responsável é o Consultor, e a pergunta não aparece.
     await expect(page.getByText('Definir também como responsável?')).toHaveCount(0);

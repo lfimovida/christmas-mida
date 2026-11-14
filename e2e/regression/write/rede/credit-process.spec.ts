@@ -102,6 +102,9 @@ for (const [role, persists] of [
         ? 'Proposta de financiamento emitida com sucesso!'
         : 'Proposta de financiamento (Modo de Treino) emitida com sucesso!';
       await expect(toasts.getByText(emitted)).toBeVisible();
+      // LF-1622: um aviso só — em treino a página diria «…financiamento emitida…»
+      // ao lado do do servidor; no consultor seriam dois iguais. Contado já, sem retry.
+      expect(await toasts.locator('[data-sonner-toast]').filter({ hasText: /Proposta de financiamento .*emitida com sucesso/ }).count()).toBe(1);
       // A etapa lista os processos mais antigos primeiro e só uma página deles
       // (as corridas anteriores deixam lá os seus): pesquisa-se pelo nome.
       await page.getByPlaceholder('Nome do cliente ou GC...').locator('visible=true').fill(client);
@@ -112,7 +115,7 @@ for (const [role, persists] of [
         // LF-1756: o processo fictício fica na sessão e aparece na lista, mas
         // os contadores só contam o que está na base de dados: «RGPD enviado» = 0.
         await expect(card).toBeVisible();
-        await expect(page.getByRole('button', { name: '0 RGPD enviado' }).locator('visible=true').first()).toBeVisible();
+        await expect(page.getByRole('button', { name: '0 RGPD enviado', exact: true }).locator('visible=true').first()).toBeVisible();
         await gotoReady(page, '/processos');
         await expect(page.getByText('Dados não são reais.')).toBeVisible();
       }
