@@ -26,8 +26,10 @@ class AcademyQuizzesController extends Controller
         $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin']);
 
         if ($trainer) {
-            // Trainers see only their own quizzes
-            $quizzes = AcademyQuiz::where('formador_id', $trainer->id)
+            // Os testes dele e os do diretor da academia (formador_id null), os
+            // mesmos que show() lhe abre (Q9 do André, 07/11) e que o painel conta
+            // (LF-100824). Os de outros formadores não.
+            $quizzes = AcademyQuiz::where(fn ($q) => $q->where('formador_id', $trainer->id)->orWhereNull('formador_id'))
                 ->with(['module', 'trainer.user:id,name', 'questions'])
                 ->withCount('questions')
                 ->orderBy('created_at', 'desc')
