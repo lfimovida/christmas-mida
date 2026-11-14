@@ -1826,7 +1826,9 @@ class SimulateController extends Controller
 
                 // API ocasionalmente devolve 200 com array vazio — nunca é resposta legítima.
                 // Não cacheamos para a próxima tentativa poder recuperar.
-                if (!is_array($data) || count($data) === 0) {
+                // LF-100806 (revisão do #1131): um objeto de erro com 200
+                // ({"error": …}) é um array PHP não vazio, mas não é uma lista.
+                if (!is_array($data) || !array_is_list($data) || count($data) === 0) {
                     Log::warning("Personal Accidents Professions: API returned empty/invalid payload", [
                         'url' => $url,
                         'status' => $response->status(),
@@ -1952,7 +1954,9 @@ class SimulateController extends Controller
                 // LF-100806 — só uma lista entra na cache. Vazia pode ser
                 // legítima (profissão sem perguntas) ou um soluço da API, como
                 // a das profissões: fica 10 min em vez de 1 h.
-                if (is_array($data)) {
+                // Revisão do #1131: uma resposta 200 com um objeto de erro
+                // ({"error": …}) não são perguntas; só uma lista JSON entra.
+                if (is_array($data) && array_is_list($data)) {
                     Cache::put($cacheKey, $data, $data === [] ? now()->addMinutes(10) : now()->addHour());
                 }
                 Log::info("Personal Accidents Questions Success", ['data' => $data]);

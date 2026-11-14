@@ -92,6 +92,27 @@ class PublicPersonalAccidentsLookupCapTest extends TestCase
         $this->getJson('/simular/acidentes-pessoais/perguntas/5')->assertOk()->assertJsonPath('data', self::QUESTIONS);
     }
 
+    /** Revisão do #1131: um 200 com um objeto de erro não entra na cache como se fosse a lista. */
+    public function test_a_200_error_object_is_never_cached_as_questions_or_professions(): void
+    {
+        $this->fakeRealVida([
+            '*sims/apg/question/*' => Http::sequence()
+                ->push(['error' => 'Serviço em manutenção'], 200)
+                ->push(self::QUESTIONS, 200),
+            '*sims/apg/profession*' => Http::sequence()
+                ->push(['error' => 'Serviço em manutenção'], 200)
+                ->push([['id' => 5, 'nome' => 'Professor']], 200),
+        ]);
+
+        $this->getJson('/simular/acidentes-pessoais/perguntas/5');
+        $this->getJson('/simular/acidentes-pessoais/perguntas/5')->assertOk()->assertJsonPath('data', self::QUESTIONS);
+
+        $this->getJson('/simular/acidentes-pessoais/profissoes')->assertStatus(503);
+        $this->getJson('/simular/acidentes-pessoais/profissoes')->assertOk()->assertJsonPath('data.0.nome', 'Professor');
+
+        $this->assertSame(4, $this->lookupCalls(), 'um objeto de erro ficou em cache');
+    }
+
     public function test_an_empty_questions_list_is_kept_10_minutes_not_an_hour(): void
     {
         $this->fakeRealVida(['*sims/apg/question/*' => Http::sequence()
