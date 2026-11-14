@@ -1834,10 +1834,7 @@ class SimulateController extends Controller
                         'status' => $response->status(),
                         'body' => $response->body(),
                     ]);
-                    return response()->json([
-                        'success' => false,
-                        'error' => 'A lista de profissões está temporariamente indisponível. Tente novamente dentro de instantes.',
-                    ], 503);
+                    return $this->lookupFailure(); // LF-100808: a mesma resposta de qualquer falha
                 }
 
                 Cache::put($cacheKey, $data, now()->addHour());
@@ -1956,9 +1953,14 @@ class SimulateController extends Controller
                 // a das profissões: fica 10 min em vez de 1 h.
                 // Revisão do #1131: uma resposta 200 com um objeto de erro
                 // ({"error": …}) não são perguntas; só uma lista JSON entra.
-                if (is_array($data) && array_is_list($data)) {
-                    Cache::put($cacheKey, $data, $data === [] ? now()->addMinutes(10) : now()->addHour());
+                if (! is_array($data) || ! array_is_list($data)) {
+                    // LF-100808 — um 200 com um objeto de erro não são
+                    // perguntas: falha genérica, o corpo fica só no log de cima.
+                    Log::warning('Personal Accidents Questions: API returned a non-list payload', ['status' => $response->status()]);
+
+                    return $this->lookupFailure();
                 }
+                Cache::put($cacheKey, $data, $data === [] ? now()->addMinutes(10) : now()->addHour());
                 Log::info("Personal Accidents Questions Success", ['data' => $data]);
                 return response()->json([
                     'success' => true,

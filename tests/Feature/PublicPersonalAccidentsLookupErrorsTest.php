@@ -99,4 +99,12 @@ class PublicPersonalAccidentsLookupErrorsTest extends TestCase
 
         $this->assertGenericFailure($this->actingAs(User::factory()->create())->getJson($url));
     }
+
+    #[DataProvider('lookups')]
+    public function test_a_200_error_object_is_a_generic_failure_too(string $url, string $pattern): void
+    {
+        $this->fakeRealVida([$pattern => Http::response(['error' => 'INTERNAL-RV-STACK em manutenção'], 200)]);
+
+        $this->assertGenericFailure($this->getJson($url));
+    }
 }
