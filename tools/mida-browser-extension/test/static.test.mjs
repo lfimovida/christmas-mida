@@ -101,6 +101,13 @@ test('visible control: frame, banner text, Parar button, 600 ms cursor', () => {
   assert.match(d, /kind: 'driver-resume'/);
   assert.match(d, /if \(!e\.isTrusted \|\| !ui/);
   assert.match(d, /mode: 'closed'/);
+  // t42 review of #1168: `.banner button{all:unset}` resets display, so «Continuar» needs its own [hidden] rule
+  // (a test reading only the hidden attribute would stay green while the button shows).
+  assert.ok(d.includes('.banner button{all:unset'), 'the reset is still there, so the rule below is needed');
+  assert.ok(d.includes("'.banner button[hidden]{display:none}'"), '«Continuar» stays hidden while Mida runs');
+  // LOW: the banner is not capped at half the window (no left:50% + translateX).
+  assert.ok(!/\.banner\{[^}]*translateX/.test(d));
+  assert.match(d, /\.banner\{[^}]*max-width:calc\(100vw - 16px\)/);
 });
 
 test('no bytes of a document are ever sent to the platform', () => {
