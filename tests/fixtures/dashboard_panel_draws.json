@@ -40,6 +40,7 @@
       "cs",
       "ddjs",
       "des",
+      "leads",
       "people",
       "production",
       "wallets"
@@ -57,6 +58,7 @@
       "close",
       "contracts",
       "expenses",
+      "leads",
       "payments",
       "production",
       "total",
@@ -122,7 +124,8 @@
       "people"
     ],
     "CreditManager": [
-      "credit"
+      "credit",
+      "leads"
     ],
     "CreditTeamManager": [
       "charges",
@@ -138,6 +141,7 @@
       "cs",
       "ddjs",
       "des",
+      "leads",
       "people",
       "production",
       "wallets"
@@ -146,6 +150,7 @@
       "cs",
       "ddjs",
       "des",
+      "leads",
       "people",
       "production",
       "wallets"

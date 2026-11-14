@@ -22,8 +22,9 @@ use Tests\TestCase;
  * qualquer papel a abre) e responde 200 com `reference` = esse separador, mas o
  * painel desse papel (Pages/Dashboard/Index.jsx) não o desenha: o SuperAdmin
  * nos 8 separadores da empresa, a coordenação, a Financeira e a Gestora de
- * Crédito em /painel/leads, o Marketing em /painel/leads (voltava a desenhar a
- * página dele).
+ * Crédito em /painel/leads (o cartão «Leads» da página inicial levava-as a uma
+ * página em branco), o Marketing em /painel/leads (voltava a desenhar a página
+ * dele).
  *
  * tests/fixtures/dashboard_panel_draws.json diz o que cada painel desenha, e o
  * tests/js/dashboardRouteDrawsPanel.test.mjs prova que o ficheiro bate com o
@@ -123,20 +124,22 @@ class DashboardRouteLandsOnDrawnTabTest extends TestCase
             .implode("\n  ", $blank));
     }
 
-    /** LF-1796: os painéis sem separador Leads vão para casa em /painel/leads. */
-    public function test_os_papeis_sem_separador_leads_vao_para_casa(): void
+    /**
+     * LF-1796: a página inicial da coordenação, da Financeira e da Super
+     * Gestora de Crédito tem o cartão «Leads» (HomepageCardRouteCoherenceTest),
+     * que abre /painel/leads. O painel delas desenha as Leads nessa rota (sem
+     * separador novo), em vez da página em branco.
+     */
+    public function test_os_papeis_com_cartao_leads_veem_as_leads_em_painel_leads(): void
     {
-        foreach (['Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator', 'FinancialDirector', 'CreditManager'] as $role) {
-            $this->assertNotContains('leads', $this->draws[$role], "{$role}: o painel passou a desenhar Leads, rever LEADS_HIDDEN_ROLES");
+        foreach (['Coordinator', 'NorthCoordinator', 'SouthCoordinator', 'FinancialDirector', 'CreditManager'] as $role) {
+            $this->assertContains('leads', $this->draws[$role], "{$role}: o painel deixou de desenhar as Leads");
 
-            $response = $this->actingAs($this->userWithRole($role))->get(route('dashboard.leads'));
-
-            // O Coordenador Nacional nas páginas que o #412 lhe tirou recebe a
-            // resposta do `national-coordinator.blocked` (página inicial).
-            $home = $role === 'NationalCoordinator'
-                && in_array('national-coordinator.blocked', Route::getRoutes()->getByName('dashboard.leads')->gatherMiddleware(), true)
-                ? route('homepage') : route('dashboard');
-            $response->assertRedirect($home);
+            $response = $this->actingAs($this->userWithRole($role))->get(route('dashboard.leads'))->assertOk();
+            $page = $response->viewData('page');
+            $this->assertSame('Dashboard/Index', $page['component'], $role);
+            $this->assertSame('leads', $page['props']['reference'], $role);
+            auth()->logout();
         }
     }
 
