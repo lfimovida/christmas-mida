@@ -223,7 +223,8 @@ class MidaChatService
         $this->turnTelemetry = [];
         $error = null;
         try {
-            return $turn();
+            // LF-1784 (a) — the usage rows of this turn carry the conversation.
+            return MidaAiUsageRecorder::during(['conversation_id' => $conversationId], $turn);
         } catch (Throwable $e) {
             $error = $e;
             throw $e;

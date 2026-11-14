@@ -429,6 +429,8 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
         $context = $this->attemptContext($outcome, $e);
         $this->lastCall = $context + ['attempts' => $this->callAttempts];
         Log::info('Mida provider call', ['provider' => $this->name(), 'model' => $this->model()] + $context);
+        // LF-1784 (a) — one usage row per call (numbers only; never throws).
+        MidaAiUsageRecorder::recordChat($this->name(), $this->model(), $this->lastCall);
     }
 
     // ------------------------------------------------------------ internals --
