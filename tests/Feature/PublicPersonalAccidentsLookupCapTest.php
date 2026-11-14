@@ -88,7 +88,7 @@ class PublicPersonalAccidentsLookupCapTest extends TestCase
             ->push('erro', 500)
             ->push(self::QUESTIONS, 200)]);
 
-        $this->getJson('/simular/acidentes-pessoais/perguntas/5')->assertStatus(500);
+        $this->getJson('/simular/acidentes-pessoais/perguntas/5')->assertStatus(503); // LF-100808: falha genérica, como uma falha da seguradora
         $this->getJson('/simular/acidentes-pessoais/perguntas/5')->assertOk()->assertJsonPath('data', self::QUESTIONS);
     }
 

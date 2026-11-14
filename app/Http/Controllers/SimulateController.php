@@ -1761,6 +1761,21 @@ class SimulateController extends Controller
         }
     }
 
+    /**
+     * LF-100808 — estas consultas são anónimas: numa falha da Real Vida (token
+     * vazio, resposta não-2xx, exceção) o visitante recebe a mesma resposta de
+     * uma falha da seguradora (503), nunca o corpo, o status ou a mensagem da
+     * exceção (que traz o URL/anfitrião da seguradora). O detalhe fica só no
+     * log, que já é escrito antes de cada retorno.
+     */
+    private function lookupFailure(): \Illuminate\Http\JsonResponse
+    {
+        return response()->json([
+            'success' => false,
+            'error' => self::INSURER_UNAVAILABLE_MESSAGE,
+        ], 503);
+    }
+
     public function getPersonalAccidentsProfessions()
     {
         $cacheKey = 'rv_personal_accidents_professions';
@@ -1782,10 +1797,7 @@ class SimulateController extends Controller
 
             if (empty($token)) {
                 Log::error("Personal Accidents Professions: Token is empty");
-                return response()->json([
-                    'success' => false,
-                    'error' => 'Failed to retrieve authentication token.',
-                ], 401);
+                return $this->lookupFailure();
             }
 
             // Use APG API endpoint
@@ -1842,10 +1854,7 @@ class SimulateController extends Controller
                 'error' => $errorMessage
             ]);
 
-            return response()->json([
-                'success' => false,
-                'error' => 'Failed to fetch professions: ' . $errorMessage,
-            ], $response->status());
+            return $this->lookupFailure();
         } catch (InsurerNotConfiguredException) {
             // LF-100406: sem credenciais não se pede nada à Real Vida; o
             // WARNING já saiu. A página mostra o toast de erro que já tinha.
@@ -1857,10 +1866,7 @@ class SimulateController extends Controller
             Log::error("Personal Accidents Professions Exception: " . $e->getMessage(), [
                 'trace' => $e->getTraceAsString()
             ]);
-            return response()->json([
-                'success' => false,
-                'error' => $e->getMessage(),
-            ], 500);
+            return $this->lookupFailure();
         }
     }
 
@@ -1923,10 +1929,7 @@ class SimulateController extends Controller
 
             if (empty($token)) {
                 Log::error("Personal Accidents Questions: Token is empty");
-                return response()->json([
-                    'success' => false,
-                    'error' => 'Failed to retrieve authentication token.',
-                ], 401);
+                return $this->lookupFailure();
             }
 
             $url = "https://sims.realvidaseguros.pt/sims/apg/question/{$professionId}";
@@ -1967,10 +1970,7 @@ class SimulateController extends Controller
                 'error' => $errorMessage
             ]);
 
-            return response()->json([
-                'success' => false,
-                'error' => 'Failed to fetch questions: ' . $errorMessage,
-            ], $response->status());
+            return $this->lookupFailure();
         } catch (InsurerNotConfiguredException) {
             // LF-100406: sem credenciais não se pede nada à Real Vida; o
             // WARNING já saiu. A página mostra o toast de erro que já tinha.
@@ -1982,10 +1982,7 @@ class SimulateController extends Controller
             Log::error("Personal Accidents Questions Exception: " . $e->getMessage(), [
                 'trace' => $e->getTraceAsString()
             ]);
-            return response()->json([
-                'success' => false,
-                'error' => $e->getMessage(),
-            ], 500);
+            return $this->lookupFailure();
         }
     }
 
