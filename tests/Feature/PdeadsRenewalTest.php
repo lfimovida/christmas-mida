@@ -414,6 +414,11 @@ class PdeadsRenewalTest extends TestCase
                     if ($n instanceof User && in_array($n->id, $this->failing, true)) {
                         throw new \RuntimeException('550 caixa cheia');
                     }
+                    // Destinatária por endereço (Definições de Email → emails).
+                    if ($n instanceof \Illuminate\Notifications\AnonymousNotifiable
+                        && in_array(mb_strtolower((string) ($n->routes['mail'] ?? '')), $this->failing, true)) {
+                        throw new \RuntimeException('550 caixa cheia');
+                    }
                 }
                 parent::send($notifiables, $notification);
             }
@@ -527,6 +532,129 @@ class PdeadsRenewalTest extends TestCase
         $this->artisan('pdeads:renewal-alerts')->assertSuccessful();
 
         $fake->assertNotSentTo($second, PdeadsRenewalNotification::class);
+        $this->assertSame([], GeneralSetting::getValue('pdeads_renewal_retry', []));
+    }
+
+    // ------------------------- LF-100704: revisões t3y/t3z do #1139 (LOWs) --
+
+    private function at(string $day): void
+    {
+        Carbon::setTestNow(Carbon::parse("{$day} 09:00", 'Europe/Lisbon'));
+    }
+
+    public function test_the_retry_still_runs_on_day_six_and_stops_on_day_seven(): void
+    {
+        $second = $this->person('FinancialDirector');
+        $failing = [$second->id];
+        $fake = $this->failingFor($failing);
+        $this->withCourse('2025-09-01');
+        $this->artisan('pdeads:renewal-alerts')->assertSuccessful(); // dia 0: 08/11
+
+        // Dia 6 (14/11): caixa arranjada, ainda dentro da janela — recebe.
+        $failing = [];
+        $this->at('2026-11-14');
+        $this->artisan('pdeads:renewal-alerts')->assertSuccessful();
+        $fake->assertSentToTimes($second, PdeadsRenewalNotification::class, 1);
+    }
+
+    public function test_the_retry_is_dropped_on_day_seven_exactly(): void
+    {
+        $second = $this->person('FinancialDirector');
+        $failing = [$second->id];
+        $fake = $this->failingFor($failing);
+        $this->withCourse('2025-09-01');
+        $this->artisan('pdeads:renewal-alerts')->assertSuccessful(); // dia 0: 08/11
+
+        // Dia 7 (15/11): a repetição já caiu, mesmo com a caixa arranjada.
+        $failing = [];
+        $this->at('2026-11-15');
+        $this->artisan('pdeads:renewal-alerts')->assertSuccessful();
+        $fake->assertNotSentTo($second, PdeadsRenewalNotification::class);
+        $this->assertSame([], GeneralSetting::getValue('pdeads_renewal_retry', []));
+    }
+
+    public function test_a_corrected_validity_still_in_the_window_is_not_sent_twice(): void
+    {
+        $second = $this->person('FinancialDirector');
+        $failing = [$second->id];
+        $fake = $this->failingFor($failing);
+        $person = $this->withCourse('2025-09-01');
+        $this->artisan('pdeads:renewal-alerts')->assertSuccessful();
+
+        // Data do curso corrigida (01/09 → 03/09): continua expirado, com outra validade.
+        // O aviso normal volta a armar-se e chega às duas; a repetição antiga não junta outro.
+        $failing = [];
+        $person->forceFill(['pdeads_course_on' => '2025-09-03'])->save();
+        $this->at('2026-11-09');
+        $this->artisan('pdeads:renewal-alerts')->assertSuccessful();
+
+        $fake->assertSentToTimes($second, PdeadsRenewalNotification::class, 1);
+        $fake->assertSentTo($second, PdeadsRenewalNotification::class, fn ($n) => array_column($n->logData()['expired'], 'expires_on') === ['03/09/2026']);
+        $fake->assertSentToTimes($this->director, PdeadsRenewalNotification::class, 2);
+        $this->assertSame([], GeneralSetting::getValue('pdeads_renewal_retry', []));
+    }
+
+    public function test_a_partial_retry_never_resends_to_who_already_got_it(): void
+    {
+        $b = $this->person('FinancialDirector');
+        $c = $this->person('FinancialDirector');
+        $failing = [$b->id, $c->id];
+        $fake = $this->failingFor($failing);
+        $this->withCourse('2025-09-01');
+        $this->artisan('pdeads:renewal-alerts')->assertSuccessful(); // A recebe; B e C falham
+
+        $failing = [$c->id];
+        $this->at('2026-11-09');
+        $this->artisan('pdeads:renewal-alerts')->assertSuccessful(); // B recebe; C falha
+        $this->at('2026-11-10');
+        $this->artisan('pdeads:renewal-alerts')->assertSuccessful(); // só C é tentada
+        $fake->assertSentToTimes($b, PdeadsRenewalNotification::class, 1);
+
+        $failing = [];
+        $this->at('2026-11-11');
+        $this->artisan('pdeads:renewal-alerts')->assertSuccessful();
+        $fake->assertSentToTimes($c, PdeadsRenewalNotification::class, 1);
+        $fake->assertSentToTimes($b, PdeadsRenewalNotification::class, 1);
+        $fake->assertSentToTimes($this->director, PdeadsRenewalNotification::class, 1);
+        $this->assertSame([], GeneralSetting::getValue('pdeads_renewal_retry', []));
+    }
+
+    public function test_a_dry_run_with_an_expired_retry_changes_nothing(): void
+    {
+        $second = $this->person('FinancialDirector');
+        $failing = [$second->id];
+        $this->failingFor($failing);
+        $this->withCourse('2025-09-01');
+        $this->artisan('pdeads:renewal-alerts')->assertSuccessful();
+        $before = GeneralSetting::where('key', 'pdeads_renewal_retry')->value('value');
+        $this->assertNotSame('[]', $before);
+
+        $this->at('2026-11-20');
+        $this->artisan('pdeads:renewal-alerts', ['--dry-run' => true])->assertSuccessful();
+
+        $this->assertSame($before, GeneralSetting::where('key', 'pdeads_renewal_retry')->value('value'));
+    }
+
+    public function test_an_address_recipient_is_stored_as_a_hash_not_the_email(): void
+    {
+        $setting = EmailNotificationSetting::whereHas('notificationType', fn ($q) => $q->where('key', 'pdeads_renewal'))->firstOrFail();
+        $setting->forceFill(['recipient_type' => 'emails', 'recipient_emails' => ['ok@example.test', 'Falha.Caixa@Example.test']])->save();
+        $failing = ['falha.caixa@example.test'];
+        $fake = $this->failingFor($failing);
+        $this->withCourse('2025-09-01');
+
+        $this->artisan('pdeads:renewal-alerts')->assertSuccessful();
+
+        $raw = (string) GeneralSetting::where('key', 'pdeads_renewal_retry')->value('value');
+        $this->assertStringContainsString('mailh:', $raw);
+        $this->assertStringNotContainsString('@', $raw);
+        $this->assertStringNotContainsStringIgnoringCase('falha.caixa', $raw);
+
+        // A repetição continua a encontrar a destinatária pelo hash.
+        $failing = [];
+        $this->at('2026-11-09');
+        $this->artisan('pdeads:renewal-alerts')->assertSuccessful();
+        $fake->assertSentOnDemand(PdeadsRenewalNotification::class, fn ($n, $channels, $notifiable) => ($notifiable->routes['mail'] ?? null) === 'Falha.Caixa@Example.test');
         $this->assertSame([], GeneralSetting::getValue('pdeads_renewal_retry', []));
     }
 }

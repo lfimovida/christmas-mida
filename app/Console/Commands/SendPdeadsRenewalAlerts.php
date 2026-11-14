@@ -27,9 +27,14 @@ use Illuminate\Support\Facades\Log;
  * LF-100704 — o aviso sai a cada destinatária em separado. Se só algumas o
  * recebem, o registo avança (quem recebeu não volta a receber) e as que
  * falharam ficam em `general_settings.pdeads_renewal_retry` (só ids, tipo e
- * validade; sem nomes): nas corridas seguintes repete-se só para elas, até
- * receberem, saírem das Definições de Email ou passarem RETRY_DAYS dias.
+ * validade; sem nomes; uma destinatária por endereço fica como hash, nunca o
+ * endereço): nas corridas seguintes repete-se só para elas, até receberem,
+ * saírem das Definições de Email ou passarem RETRY_DAYS dias.
  * Se ninguém recebe, nada avança e tudo sai no dia seguinte, como antes.
+ *
+ * Limite conhecido: o sininho é gravado antes do email, por isso uma
+ * utilizadora cuja caixa continua a falhar vê-o a cada tentativa — até
+ * RETRY_DAYS vezes para o mesmo aviso (o dia do aviso e as repetições).
  */
 class SendPdeadsRenewalAlerts extends Command
 {
@@ -43,6 +48,19 @@ class SendPdeadsRenewalAlerts extends Command
 
     /** Uma morada que falha sempre não pode receber tentativas para sempre. */
     public const RETRY_DAYS = 7;
+
+    /**
+     * A chave guardada no registo de repetições: `user:<id>` como está; um
+     * endereço (`mail:<endereço>`) vira um HMAC com a APP_KEY, para não guardar
+     * um email nas Definições Gerais. Rodar a APP_KEY só faz cair as repetições
+     * por endereço pendentes (no máximo RETRY_DAYS dias).
+     */
+    public static function storedKey(string $key): string
+    {
+        return str_starts_with($key, 'mail:')
+            ? 'mailh:' . hash_hmac('sha256', substr($key, 5), (string) config('app.key'))
+            : $key;
+    }
 
     public function handle(): int
     {
@@ -165,18 +183,21 @@ class SendPdeadsRenewalAlerts extends Command
      * Um envio por destinatária (as outras ficam em skipRecipientKeys), para
      * saber quem recebeu. Continua tudo a passar pelas Definições de Email.
      *
-     * @param  list<string>|null  $only  só estas chaves (as que ainda lá estão)
-     * @return array{delivered: list<string>, failed: list<string>}
+     * @param  list<string>|null  $only  só estas chaves guardadas (storedKey; as que ainda lá estão)
+     * @return array{delivered: list<string>, failed: list<string>}  chaves guardadas
      */
     private function sendToEach(array $payload, ?array $only = null): array
     {
         $keys = EmailNotificationService::recipientKeys('pdeads_renewal');
-        $targets = $only === null ? $keys : array_values(array_intersect($keys, $only));
         $outcome = ['delivered' => [], 'failed' => []];
 
-        foreach ($targets as $key) {
+        foreach ($keys as $key) {
+            $stored = self::storedKey($key);
+            if ($only !== null && ! in_array($stored, $only, true)) {
+                continue;
+            }
             $ok = EmailNotificationService::send('pdeads_renewal', $payload, skipRecipientKeys: array_values(array_diff($keys, [$key])));
-            $outcome[$ok ? 'delivered' : 'failed'][] = $key;
+            $outcome[$ok ? 'delivered' : 'failed'][] = $stored;
         }
 
         return $outcome;
