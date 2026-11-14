@@ -11,6 +11,7 @@ use App\Services\ProcessEmail\EmailSummaryBatcher;
 use App\Services\ProcessEmail\MailboxLinker;
 use App\Services\ProcessEmail\ProcessEmailSummarizer;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Tests\Concerns\MakesProcessEmailFixtures;
 use Tests\TestCase;
 
@@ -127,6 +128,67 @@ class ProcessEmailDaySummaryInvalidationTest extends TestCase
             ->where('status', ProcessEmailSummary::STATUS_COMPLETED)->count());
     }
 
+    /**
+     * t3z adv-2 (M1): the race the in-transaction forgetDaySummary exists for.
+     * The outer forgetEmail runs, THEN a summary that read the email commits,
+     * THEN the unlink transaction runs: that summary must go too.
+     */
+    public function test_a_day_summary_written_between_the_outer_forget_and_the_unlink_transaction_is_deleted(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '5001');
+        $day = now()->startOfDay();
+        $leaving = $this->email($gc, $proposal, ['body_text' => 'O cliente ganha 3000 euros.', 'sent_at' => $day->copy()->addHours(11)]);
+
+        $planted = false;
+        DB::listen(function ($query) use (&$planted, $proposal, $day, $leaving, $gc) {
+            if ($planted || ! preg_match('/^delete from [`"]?process_email_summaries/i', $query->sql)) {
+                return;
+            }
+            $planted = true; // only after the FIRST (outer) delete
+            ProcessEmailSummary::forceCreate([
+                'proposal_id' => $proposal->id, 'day' => $day->toDateString(), 'summary' => 'O cliente ganha 3000 euros.',
+                'status' => ProcessEmailSummary::STATUS_COMPLETED, 'email_count' => 1, 'last_email_id' => $leaving->id, 'generated_by' => $gc->id,
+            ]);
+        });
+
+        app(MailboxLinker::class)->unlink($gc, $leaving->fresh());
+
+        $this->assertTrue($planted, 'the outer forget ran a delete on process_email_summaries');
+        $this->assertNull($leaving->fresh()->proposal_id);
+        $this->assertSame(0, ProcessEmailSummary::where('proposal_id', $proposal->id)->whereDate('day', $day->toDateString())->count(),
+            'the summary that read the email, committed after the outer forget, is gone');
+    }
+
+    /**
+     * t3z adv-2 (M3): generate() re-checks the emails at write time. Here the
+     * email leaves the day WITHOUT the invalidator (no summary deleted, the
+     * pending row stays), so only that re-check stops the write.
+     */
+    public function test_generate_fails_the_run_when_an_email_left_the_day_without_the_invalidator(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '5001');
+        $day = now()->startOfDay();
+        $emails = [];
+        for ($i = 1; $i <= ProcessEmailSummarizer::MAX_EMAILS + 1; $i++) {
+            $emails[] = $this->email($gc, $proposal, ['body_text' => "mensagem {$i}.", 'sent_at' => $day->copy()->addMinutes(10 * $i)]);
+        }
+        $this->provider(fn () => ProcessEmail::whereKey($emails[0]->id)->update(['proposal_id' => null]));
+
+        EmailSummaryBatcher::$pauser = function (int $ms) {};
+        try {
+            $this->summarize($gc, $proposal, $day->toDateString())->assertStatus(202);
+        } finally {
+            EmailSummaryBatcher::$pauser = null;
+        }
+
+        $rows = ProcessEmailSummary::where('proposal_id', $proposal->id)->get();
+        $this->assertCount(1, $rows, 'the pending row was not deleted by anyone');
+        $this->assertSame(ProcessEmailSummary::STATUS_FAILED, $rows->first()->status);
+        $this->assertStringNotContainsString('Resumo do dia.', (string) $rows->first()->summary);
+    }
+
     public function test_day_summary_goes_stale_when_an_email_content_changes(): void
     {
         $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
@@ -143,6 +205,22 @@ class ProcessEmailDaySummaryInvalidationTest extends TestCase
         // The recorder writes bank_name after the email is stored; the prompt reads it.
         $first->update(['bank_name' => 'Banco X']);
         $this->assertTrue($this->stale($gc, $proposal, $d), 'bank_name changed, same count and id');
+    }
+
+    /** t3z adv-2 (M8): a changed text with the same count, newest id and bank also goes stale. */
+    public function test_day_summary_goes_stale_when_an_email_body_changes(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '5001');
+        $day = now()->startOfDay();
+        $first = $this->email($gc, $proposal, ['body_text' => 'Segue a FINE.', 'sent_at' => $day->copy()->addHours(10)]);
+        $this->provider();
+        $this->summarize($gc, $proposal, $day->toDateString())->assertOk();
+        $d = $day->toDateString();
+        $this->assertFalse($this->stale($gc, $proposal, $d));
+
+        $first->update(['body_text' => 'Segue a FINE assinada.']);
+        $this->assertTrue($this->stale($gc, $proposal, $d), 'body changed, same count, id and bank');
     }
 
     public function test_day_summary_goes_stale_when_an_attachment_is_stored_later(): void
