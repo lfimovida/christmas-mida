@@ -7,3 +7,4 @@ export { ActionRow } from "./action-row";
 export { StatusPill, PILL_TONES } from "./status-pill";
 export { WithAside } from "./aside";
 export { FOCUS_RING } from "./focus";
+export { Icon, ICONS, ICON_SIZES } from "./icons";

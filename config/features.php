@@ -80,6 +80,18 @@ return [
     ),
 
     /*
+    | LF-1681 — Plataforma 2.0, A2: a letra Geist no lugar da BwModelica (mesmos
+    | tamanhos e layout). Desligado por omissão; liga-se com
+    | PLATFORM_V2_TYPE_ENABLED=true. Desligado, o <html> não leva
+    | data-type="v2" e a letra é a de hoje para todos. Lê-se
+    | App\Support\Features::platformV2Type() (ou `features.platformV2Type`).
+    */
+    'platform_v2_type' => filter_var(
+        EnvDefault::get('PLATFORM_V2_TYPE_ENABLED', false),
+        FILTER_VALIDATE_BOOLEAN
+    ),
+
+    /*
     | LF-1656 — «Contabilidade»: o pacote mensal de faturas, recibos e despesas
     | que a Direção Financeira envia à contabilidade (ZIP + Excel). Desligado
     | por omissão; liga-se com ACCOUNTING_PACK_ENABLED=true. Desligado, as rotas
