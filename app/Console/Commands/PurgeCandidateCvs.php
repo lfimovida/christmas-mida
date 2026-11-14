@@ -48,6 +48,9 @@ class PurgeCandidateCvs extends Command
     public const OTHER_PARENTS = [
         'proposal_id', 'account_holder_id', 'policyholder_id', 'insured_person_id',
         'trainee_id', 'house_id', 'real_estate_process_id',
+        // Reviews t41/t43 of #1128: the other owner FKs on documents (the
+        // documents library treats them as owners too).
+        'commission_id', 'salary_payment_id', 'funding_required_document_id', 'property_required_document_id',
     ];
 
     protected $signature = 'academy:purge-candidate-cvs {--dry-run : Mostra o que seria apagado sem apagar nada}';
