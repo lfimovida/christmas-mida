@@ -218,6 +218,15 @@ class MidaBrowserTabToolsTest extends TestCase
         $this->assertSame('type', $this->step($runId, $this->page(['text' => 'Balcão de Santos']))->json('action.type'));
     }
 
+    /** #1176 t44 re-review: the request may name the client in lower case. */
+    public function test_a_lower_case_name_in_the_request_is_caught_too(): void
+    {
+        $runId = $this->runId('condições do real habitação da apólice da maria santos');
+        $this->model->queue = [['type_text', ['f' => 1, 'text' => 'Maria Santos']], ['type_text', ['f' => 1, 'text' => 'Real Habitação']]];
+        $this->assertSame('personal_data', $this->step($runId, $this->page())->json('action.note'));
+        $this->assertSame('type', $this->step($runId, $this->page())->json('action.type'), 'the product still passes');
+    }
+
     public function test_two_capitalised_words_from_the_request_that_the_page_does_not_show_are_refused_even_if_unknown_names(): void
     {
         $runId = $this->runId('documentos do seguro do Xavyer Kowalczyk');

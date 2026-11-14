@@ -762,20 +762,21 @@ class MidaBrowser
      */
     public static function typedFromRequest(#[\SensitiveParameter] string $text, #[\SensitiveParameter] string $request, #[\SensitiveParameter] string $pageText): bool
     {
-        if (! preg_match_all('/(?<!\p{L})\p{Lu}[\p{L}\'’-]{2,}/u', $request, $m)) {
-            return false;
-        }
         $word = fn (string $w) => '/(?<!\p{L})'.preg_quote($w, '/').'(?!\p{L})/u';
         $typed = mb_strtolower($text);
         $page = mb_strtolower($pageText);
-        $hits = [];
-        foreach (array_unique(array_map('mb_strtolower', $m[0])) as $w) {
-            if (preg_match($word($w), $typed) && ! preg_match($word($w), $page)) {
-                $hits[] = $w;
+        $leaks = fn (string $w) => preg_match($word($w), $typed) === 1 && preg_match($word($w), $page) !== 1;
+        // A common name from the request, in any case (t44: «apólice da maria santos»).
+        preg_match_all('/\p{L}[\p{L}\'’-]{2,}/u', mb_strtolower($request), $all);
+        foreach (array_unique(array_intersect($all[0], self::COMMON_NAMES)) as $w) {
+            if ($leaks($w)) {
+                return true;
             }
         }
+        // Two or more capitalised request words the page does not show («Xavyer Kowalczyk»).
+        preg_match_all('/(?<!\p{L})\p{Lu}[\p{L}\'’-]{2,}/u', $request, $caps);
 
-        return count($hits) >= 2 || array_intersect($hits, self::COMMON_NAMES) !== [];
+        return count(array_filter(array_unique(array_map('mb_strtolower', $caps[0])), $leaks)) >= 2;
     }
 
     /** #1176 — common Portuguese first names and surnames (lower case), for typedFromRequest(). */
@@ -793,7 +794,7 @@ class MidaBrowser
         'moreira', 'correia', 'mendes', 'nunes', 'soares', 'vieira', 'monteiro', 'cardoso', 'rocha', 'neves', 'coelho', 'cruz',
         'cunha', 'pires', 'ramos', 'reis', 'simões', 'simoes', 'antunes', 'matos', 'fonseca', 'machado', 'araújo', 'araujo',
         'barbosa', 'tavares', 'lourenço', 'lourenco', 'castro', 'figueiredo', 'azevedo', 'freitas', 'barros', 'henriques',
-        'conde', 'baptista', 'batista', 'campos', 'miranda', 'sá', 'magalhães', 'magalhaes', 'faria', 'leite', 'brito', 'guerreiro',
+        'conde', 'baptista', 'batista', 'miranda', 'sá', 'magalhães', 'magalhaes', 'faria', 'leite', 'brito', 'guerreiro',
     ];
 
     /** LF-100715 — 1 to 200 characters, one line, no control characters. */
