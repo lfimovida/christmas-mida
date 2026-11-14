@@ -194,3 +194,40 @@ test('pause watch: listens on WINDOW in the capture phase, so a page stopPropaga
   down({ isTrusted: true, composedPath: () => [] });
   assert.deepEqual(JSON.parse(JSON.stringify(sent)), [{ kind: 'driver-pause' }]);
 });
+
+test('pause watch (t3z M4): a real click on the banner\'s own buttons is not «the person» and never pauses; setPaused toggles «Continuar»', () => {
+  const { doc, location } = fakeDocument([{ tag: 'p', text: 'x' }]);
+  const onWindow = [];
+  const sent = [];
+  const parts = {};
+  let host = null;
+  const make = doc.createElement;
+  doc.createElement = () => {
+    host = make();
+    host.attachShadow = () => ({ set innerHTML(v) {}, querySelector: (sel) => (parts[sel] = parts[sel] || { addEventListener() {}, style: {}, hidden: true, textContent: '' }) });
+    return host;
+  };
+  const ctx = { document: doc, location, URL, console: { log() {} }, NodeFilter: { SHOW_TEXT: 4 }, WeakMap, Map, setTimeout, Promise,
+    window: { addEventListener: (type, fn, capture) => onWindow.push({ type, fn, capture }) },
+    chrome: { runtime: { sendMessage: (m) => sent.push(m) } } };
+  ctx.globalThis = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(src('lib.js'), ctx);
+  vm.runInContext(src('driver.js'), ctx);
+  ctx.__midaDriver.showOverlay();
+  const [down, key] = onWindow.map((l) => l.fn);
+
+  down({ isTrusted: true, composedPath: () => [{}, host, doc.body] });
+  key({ isTrusted: true, composedPath: () => [host] });
+  assert.deepEqual(sent, [], 'a click or key inside the banner (e.g. «Continuar») does not pause again');
+  assert.equal(parts['.resume'].hidden, true);
+
+  down({ isTrusted: true, composedPath: () => [doc.body] });
+  assert.deepEqual(JSON.parse(JSON.stringify(sent)), [{ kind: 'driver-pause' }], 'a real click on the page pauses');
+  assert.equal(parts['.resume'].hidden, false, '«Continuar» shows while paused');
+  assert.match(parts['.msg'].textContent, /em pausa/);
+
+  ctx.__midaDriver.setPaused(false);
+  assert.equal(parts['.resume'].hidden, true, '«Continuar» hides again when Mida resumes');
+  assert.match(parts['.msg'].textContent, /a controlar/);
+});

@@ -27,10 +27,12 @@
     shadow.innerHTML =
       '<style>' +
       '.frame{position:fixed;inset:0;border:4px solid #7c3aed;box-sizing:border-box;pointer-events:none}' +
-      '.banner{position:fixed;top:8px;left:50%;transform:translateX(-50%);display:flex;gap:12px;align-items:center;' +
+      '.banner{position:fixed;top:8px;left:8px;right:8px;margin:0 auto;width:max-content;max-width:calc(100vw - 16px);box-sizing:border-box;display:flex;gap:12px;align-items:center;' +
       'background:#7c3aed;color:#fff;font:600 14px/1.2 system-ui,sans-serif;padding:8px 12px;border-radius:8px;' +
       'box-shadow:0 2px 10px rgba(0,0,0,.3);pointer-events:auto}' +
       '.banner button{all:unset;cursor:pointer;background:#fff;color:#7c3aed;padding:4px 10px;border-radius:6px;font-weight:700}' +
+      // t42 review of #1168: `all:unset` also resets display, so the [hidden] UA rule stopped hiding «Continuar».
+      '.banner button[hidden]{display:none}' +
       '.cursor{position:fixed;width:18px;height:18px;margin:-9px 0 0 -9px;border-radius:50%;background:#f59e0b;' +
       'border:2px solid #fff;box-shadow:0 0 0 2px #7c3aed;left:50%;top:50%;transition:left .6s ease,top .6s ease;pointer-events:none}' +
       '.hl{position:fixed;border:3px solid #f59e0b;border-radius:4px;background:rgba(245,158,11,.15);display:none;pointer-events:none}' +
@@ -88,7 +90,7 @@
 
   function setPaused(paused) {
     if (!ui) return;
-    ui.msg.textContent = paused ? 'A Mida está em pausa: mexeu neste separador' : 'A Mida está a controlar este separador';
+    ui.msg.textContent = paused ? 'A Mida está em pausa porque mexeu neste separador' : 'A Mida está a controlar este separador';
     ui.resume.hidden = !paused;
   }
 

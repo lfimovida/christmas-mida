@@ -575,6 +575,40 @@ test('LF-100714: a real input in the run tab pauses; «Continuar» lets the wait
   assert.equal((await waiting).ok, true);
 });
 
+test('LF-100714 (t3z): a pause by clicking a link survives the navigation: the new page gets the driver and the «Continuar» banner', async () => {
+  const w = boot();
+  await w.send('start', START);
+  w.raw({ kind: 'driver-pause' }, { id: 'ext', tab: { id: 10 } });
+  await new Promise((r) => setTimeout(r, 20));
+  const before = w.calls.exec.length;
+  // The click navigated the run tab: a new page on an allowed host finished loading.
+  w.tabs.get(10).url = `https://${RV}/outra`;
+  w.chrome.tabs.onUpdated.fire(10, { status: 'complete' }, {});
+  const reinjected = await eventually(() => w.calls.exec.slice(before).some((c) => c.tabId === 10 && c.files && c.files.includes('driver.js')), true);
+  assert.equal(reinjected, true, 'the driver is injected into the new page');
+  const shown = await eventually(() => w.calls.exec.slice(before).some((c) => c.tabId === 10 && c.func && c.func.includes('setPaused') && JSON.stringify(c.args) === '[true]'), true);
+  assert.equal(shown, true, 'the new page shows the pause banner with «Continuar»');
+  // «Continuar» from the new page lets the waiting command through.
+  const waiting = w.send('snapshot', {});
+  setTimeout(() => w.raw({ kind: 'driver-resume' }, { id: 'ext', tab: { id: 10 } }), 100);
+  assert.equal((await waiting).ok, true);
+});
+
+test('LF-100714: a page load while NOT paused, or in another tab, injects nothing', async () => {
+  const w = boot();
+  await w.send('start', START);
+  const before = w.calls.exec.length;
+  w.chrome.tabs.onUpdated.fire(10, { status: 'complete' }, {});
+  w.raw({ kind: 'driver-pause' }, { id: 'ext', tab: { id: 10 } });
+  await new Promise((r) => setTimeout(r, 20));
+  const afterPause = w.calls.exec.length;
+  w.chrome.tabs.onUpdated.fire(1, { status: 'complete' }, {});
+  await new Promise((r) => setTimeout(r, 30));
+  const injects = (from, to) => w.calls.exec.slice(from, to).filter((c) => c.files);
+  assert.deepEqual(injects(before, afterPause), [], 'not paused: no inject');
+  assert.deepEqual(injects(afterPause), [], 'another tab: no inject');
+});
+
 test('LF-100714: paused with no «Continuar» → paused_by_user; a pause from another tab is ignored', async () => {
   const w = boot();
   w.lib.LIMITS.pauseWaitMs = 250;

@@ -40,6 +40,9 @@ platform tab (the old bridge loses its connection when the extension reloads).
 - Limit every task to 10 minutes and 30 actions (start, open, click, fetch; reading a
   page is free), whatever the platform asks (`run_limit`). «Parar» in the conversation
   answers at once, even while a command waits on a pause.
+  An action already under way (a click or page open) may still finish after «Parar»;
+  the next command then fails with `stopped_by_user`. If the person's click opens
+  another page in the Mida tab, the banner comes back on that page, still paused.
 
 ## What it cannot do (by design)
 

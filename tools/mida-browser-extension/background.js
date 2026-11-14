@@ -553,7 +553,20 @@ chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
 
 // A redirect off the allowlist (or onto a denied host, in whole-web mode) ends the run immediately.
 chrome.tabs.onUpdated.addListener(function (tabId, info) {
-  if (!info.url || tabId !== state.runTabId) return;
+  if (tabId !== state.runTabId) return;
+  // LF-100714 (t3z review of #1168): the person's click on a link both pauses
+  // and navigates. The new page has no driver, so without this there is no
+  // banner and «Continuar» cannot be reached. Re-inject and show the pause.
+  if (info.status === 'complete') {
+    ready.then(async function () {
+      if (tabId !== state.runTabId || !state.paused || state.stopped) return;
+      var t = await getTab(tabId);
+      if (!t || !t.url || !L.urlAllowed(t.url, runCtx())) return;
+      try { await inject(tabId); } catch (e) { return; /* not scriptable: the run ends on its limits */ }
+      await showPaused(true);
+    });
+  }
+  if (!info.url) return;
   ready.then(function () {
     if (tabId === state.runTabId && !L.urlAllowed(info.url, runCtx())) {
       log('host_not_allowed');
