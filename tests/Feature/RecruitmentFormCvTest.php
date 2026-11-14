@@ -340,6 +340,9 @@ class RecruitmentFormCvTest extends TestCase
         $candidate->forceFill(['status' => $status])->save();
         $cv = $this->cvOf($candidate);
         $cv->forceFill(['created_at' => now()->subDays($daysAgo)])->save();
+        // LF-100803: the sweep also needs the candidate idle for the window;
+        // here nothing happened to them since the CV arrived.
+        AcademyCandidate::whereKey($candidate->id)->toBase()->update(['updated_at' => now()->subDays($daysAgo)]);
 
         return [$candidate, $cv];
     }
