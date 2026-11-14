@@ -21,7 +21,9 @@ function build(spec, parent, parentNode) {
     getAttribute: (k) => (k in attrs ? attrs[k] : null), setAttribute: (k, v) => { attrs[k] = String(v); },
     removeAttribute: (k) => { delete attrs[k]; }, getClientRects: () => [1],
     scrollIntoView() {}, getBoundingClientRect: () => ({ left: 0, top: 0, width: 10, height: 10 }), innerText: spec.text || '',
-    shadowRoot: null, children: [], texts: [],
+    shadowRoot: null, children: [], texts: [], events: [],
+    // LF-100715: a field's value is only ever WRITTEN by typeInto (the snapshot never reads it).
+    value: spec.value, dispatchEvent(ev) { this.events.push(ev.type); return true; },
   };
   if (spec.text) e.texts.push({ nodeValue: spec.text, parentElement: e });
   e.children = (spec.children || []).map((c) => build(c, e));
@@ -42,7 +44,9 @@ function walk(list, out) { for (const e of list) { out.push(e); walk(e.children,
 function select(kids, sel) {
   const all = walk(kids, []);
   const r = sel === '*' ? all : sel === 'a[href]' ? all.filter((e) => e.tagName === 'A' && e.getAttribute('href') !== null)
-    : sel === '[data-mida-n]' ? all.filter((e) => e.getAttribute('data-mida-n') !== null) : [];
+    : sel === '[data-mida-n]' ? all.filter((e) => e.getAttribute('data-mida-n') !== null)
+    : sel === '[data-mida-f]' ? all.filter((e) => e.getAttribute('data-mida-f') !== null)
+    : sel === 'input' ? all.filter((e) => e.tagName === 'INPUT') : [];
   r.forEach = Array.prototype.forEach;
   return r;
 }
@@ -185,7 +189,7 @@ test('pause watch: listens on WINDOW in the capture phase, so a page stopPropaga
   vm.runInContext(src('driver.js'), ctx);
   ctx.__midaDriver.showOverlay();
 
-  assert.deepEqual(onWindow.map((l) => [l.type, l.capture]), [['pointerdown', true], ['keydown', true]]);
+  assert.deepEqual(onWindow.map((l) => [l.type, l.capture]), [['pointerdown', true], ['keydown', true], ['submit', true]]);
   assert.deepEqual(onDocument, [], 'nothing on document: a page capture listener on window/document would run first there');
 
   const down = onWindow[0].fn;
@@ -193,4 +197,87 @@ test('pause watch: listens on WINDOW in the capture phase, so a page stopPropaga
   assert.deepEqual(sent, [], 'a synthetic event never pauses');
   down({ isTrusted: true, composedPath: () => [] });
   assert.deepEqual(JSON.parse(JSON.stringify(sent)), [{ kind: 'driver-pause' }]);
+});
+
+// ------------------------------------------------------------- LF-100715: fields, login, typing, no submit
+
+const FORM = [
+  { tag: 'p', text: 'Pesquisa de produtos' },
+  { tag: 'input', attrs: { type: 'search', 'aria-label': 'Pesquisar produto' }, value: 'SEGREDO-VALOR-1' },
+  { tag: 'input', attrs: { type: 'text', name: 'cardnumber', placeholder: 'Número do cartão' }, value: '4111111111111111' },
+  { tag: 'input', attrs: { type: 'text', autocomplete: 'billing cc-number', placeholder: 'Pagamento' } },
+  { tag: 'input', attrs: { type: 'text', autocomplete: 'one-time-code', placeholder: 'Código' } },
+  { tag: 'input', attrs: { type: 'email', placeholder: 'Email' } },
+  { tag: 'input', attrs: { type: 'text', placeholder: 'Desligado', disabled: '' } },
+  { tag: 'input', attrs: { placeholder: 'Filtrar por ano' }, value: 'SEGREDO-VALOR-2' },
+];
+
+function driverOn(body) {
+  const { doc, location } = fakeDocument(body);
+  const onWindow = [];
+  const ctx = { document: doc, location, URL, console: { log() {} }, NodeFilter: { SHOW_TEXT: 4 }, WeakMap, Map, setTimeout, Promise,
+    Event: class { constructor(type, o) { this.type = type; this.bubbles = !!(o && o.bubbles); } },
+    window: { addEventListener: (type, fn, capture) => onWindow.push({ type, fn, capture }), innerHeight: 800, scrollBy() {} },
+    chrome: { runtime: { sendMessage() {} } } };
+  ctx.globalThis = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(src('lib.js'), ctx);
+  ctx.MidaLib.LIMITS.cursorMs = 0;
+  vm.runInContext(src('driver.js'), ctx);
+  return { driver: ctx.__midaDriver, doc, onWindow, inputs: walk(doc.kids, []).filter((e) => e.tagName === 'INPUT') };
+}
+
+test('LF-100715 snapshot: typeable fields listed by label and kind, NEVER a value; card, cc-*, one-time-code, email and disabled left out', () => {
+  const { driver } = driverOn(FORM);
+  const snap = JSON.parse(JSON.stringify(driver.snapshot()));
+  assert.deepEqual(snap.fields, [{ f: 1, label: 'Pesquisar produto', type: 'search' }, { f: 2, label: 'Filtrar por ano', type: 'text' }]);
+  assert.equal(snap.login, false);
+  const all = JSON.stringify(snap);
+  for (const secret of ['SEGREDO-VALOR', '4111111111111111', 'cart', 'Pagamento', 'Código']) assert.ok(!all.includes(secret), secret);
+});
+
+test('LF-100715 snapshot: a visible password field marks the page as a login (and the field is never listed)', () => {
+  const { driver } = driverOn([{ tag: 'input', attrs: { type: 'text', name: 'user', placeholder: 'Utilizador' } },
+    { tag: 'input', attrs: { type: 'password', name: 'pw' }, value: 'hunter2' }]);
+  const snap = JSON.parse(JSON.stringify(driver.snapshot()));
+  assert.equal(snap.login, true);
+  assert.deepEqual(snap.fields.map((f) => f.label), ['Utilizador']);
+  assert.ok(!JSON.stringify(snap).includes('hunter2'));
+});
+
+test('LF-100715 typeInto: writes field f of the last snapshot + input/change events; never a key or a submit', async () => {
+  const { driver, inputs } = driverOn(FORM);
+  driver.snapshot();
+  const ctx = { builtIn: [], hosts: [], web: true, allow: [] };
+  const r = await driver.typeInto(1, 'Real Habitação', ctx);
+  assert.deepEqual(JSON.parse(JSON.stringify(r)), { ok: true });
+  assert.equal(inputs[0].value, 'Real Habitação');
+  assert.deepEqual(inputs[0].events, ['input', 'change']);
+  assert.equal((await driver.typeInto(9, 'x', ctx)).error, 'field_not_found');
+  assert.equal((await driver.typeInto(1, 'a\nb', ctx)).error, 'text_not_allowed');
+});
+
+test('LF-100715 typeInto: a field the page turned into a password (or a card field) after the snapshot is refused', async () => {
+  const { driver, inputs } = driverOn(FORM);
+  driver.snapshot();
+  inputs[0].setAttribute('type', 'password');
+  const r = await driver.typeInto(1, 'abc', { builtIn: [], hosts: [], web: true, allow: [] });
+  assert.equal(r.error, 'field_not_allowed');
+  assert.equal(inputs[0].value, 'SEGREDO-VALOR-1', 'untouched');
+  inputs[6].setAttribute('name', 'cvv');
+  assert.equal((await driver.typeInto(2, 'abc', { builtIn: [], hosts: [], web: true, allow: [] })).error, 'field_not_allowed');
+});
+
+test('LF-100715 submit guard: a form submit is cancelled while Mida controls the tab; after the person pauses it goes through', () => {
+  const { driver, onWindow } = driverOn(FORM);
+  driver.showOverlay();
+  const submit = onWindow.find((l) => l.type === 'submit').fn;
+  const ev = () => ({ isTrusted: false, prevented: false, stopped: false, preventDefault() { this.prevented = true; }, stopImmediatePropagation() { this.stopped = true; } });
+  const a = ev();
+  submit(a);
+  assert.equal(a.prevented && a.stopped, true, 'a page script submit is cancelled');
+  onWindow.find((l) => l.type === 'pointerdown').fn({ isTrusted: true, composedPath: () => [] });
+  const b = ev();
+  submit(b);
+  assert.equal(b.prevented, false, 'the person took the tab back: their submit is theirs');
 });

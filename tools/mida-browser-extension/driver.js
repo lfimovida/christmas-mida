@@ -1,8 +1,9 @@
 /*
  * Injected (isolated world) into the run tab, after lib.js. Exposes
  * globalThis.__midaDriver, called by background.js through
- * chrome.scripting.executeScript. Never types, focuses or submits anything,
- * never reads form values.
+ * chrome.scripting.executeScript. Never focuses or submits anything, never
+ * reads form values. LF-100715: it types in ONE place, typeInto(), only into a
+ * short non-sensitive field of the last snapshot, and never presses Enter.
  */
 (function () {
   'use strict';
@@ -14,7 +15,10 @@
   // n -> element, from the LAST snapshot only (kept in the isolated world, so
   // the page cannot swap the mapping; the attribute is re-checked too).
   var lastLinks = new Map();
+  // LF-100715 — f -> field, from the last snapshot only (same rule as the links).
+  var lastFields = new Map();
   var ui = null;
+  var isPaused = false;
 
   // ---------------------------------------------------------------- overlay
 
@@ -67,6 +71,15 @@
   // the page while Mida controls it pauses the task. The banner's own buttons
   // are not «the page».
   var watching = false;
+  // LF-100715 — a form submit Mida did not see the person start (a page script
+  // reacting to typed text, requestSubmit) is cancelled while Mida controls the
+  // tab. The person's own Enter or click pauses Mida first, so theirs goes through.
+  function onSubmit(e) {
+    if (!ui || !ui.host.isConnected || isPaused) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    log('submit_refused');
+  }
   function onPerson(e) {
     if (!e.isTrusted || !ui || !ui.host.isConnected) return;
     var path = typeof e.composedPath === 'function' ? e.composedPath() : [];
@@ -84,9 +97,11 @@
     watching = true;
     target.addEventListener('pointerdown', onPerson, true);
     target.addEventListener('keydown', onPerson, true);
+    target.addEventListener('submit', onSubmit, true);
   }
 
   function setPaused(paused) {
+    isPaused = paused === true;
     if (!ui) return;
     ui.msg.textContent = paused ? 'A Mida está em pausa: mexeu neste separador' : 'A Mida está a controlar este separador';
     ui.resume.hidden = !paused;
@@ -150,10 +165,27 @@
     return parts;
   }
 
+  // LF-100715 — what a field is, for the rules in lib.js. Never its value.
+  function describeField(el) {
+    var label = el.getAttribute('aria-label') || '';
+    if (!label && el.labels && el.labels.length) label = el.labels[0].innerText || '';
+    return {
+      tag: String(el.tagName || '').toLowerCase(),
+      type: el.getAttribute('type') || '',
+      autocomplete: el.getAttribute('autocomplete') || '',
+      name: el.getAttribute('name') || '',
+      id: el.getAttribute('id') || '',
+      label: label || el.getAttribute('placeholder') || el.getAttribute('title') || '',
+      disabled: el.disabled === true || el.getAttribute('disabled') !== null,
+      readOnly: el.readOnly === true || el.getAttribute('readonly') !== null,
+    };
+  }
+
   function snapshot() {
     var rootList = roots();
     rootList.forEach(function (r) {
       r.querySelectorAll('[data-mida-n]').forEach(function (el) { el.removeAttribute('data-mida-n'); });
+      r.querySelectorAll('[data-mida-f]').forEach(function (el) { el.removeAttribute('data-mida-f'); });
     });
     lastLinks = new Map();
     var anchors = [];
@@ -176,6 +208,27 @@
       a.setAttribute('data-mida-n', String(t.n));
       lastLinks.set(t.n, a);
     });
+    // LF-100715 — fields Mida may type into (label and kind only) and whether the
+    // page asks for a login (a visible password field): then Mida stops and asks.
+    lastFields = new Map();
+    var inputs = [];
+    var login = false;
+    rootList.forEach(function (r) {
+      Array.prototype.forEach.call(r.querySelectorAll('input'), function (el) {
+        if (L.isExcludedTextContainer(L.parentOf(el)) || !visible(el)) return;
+        var d = describeField(el);
+        if (d.type.toLowerCase() === 'password') login = true;
+        inputs.push({ el: el, d: d });
+      });
+    });
+    var fr = L.assembleFields(inputs.map(function (x) { return x.d; }));
+    fr.tagged.forEach(function (t) {
+      var el = inputs[t.index].el;
+      el.setAttribute('data-mida-f', String(t.f));
+      lastFields.set(t.f, el);
+    });
+    res.snapshot.fields = fr.fields;
+    res.snapshot.login = login;
     buildOverlay();
     log('snapshot');
     return res.snapshot;
@@ -208,6 +261,44 @@
     return { ok: true, kind: 'postback', target: g.target, argument: g.argument };
   }
 
+  // ---------------------------------------------------------------- type (LF-100715)
+
+  function fieldFor(f) {
+    var el = lastFields.get(f);
+    if (!el || !el.isConnected || el.getAttribute('data-mida-f') !== String(f)) return null;
+    return el;
+  }
+
+  /**
+   * The ONLY place the driver writes to a page: the text goes into field f of
+   * the last snapshot (re-checked now: the page may have turned it into a
+   * password field since), followed by the input and change events a page
+   * listens to. Never Enter, never a key, never a submit: a search that needs
+   * Enter or a button stays for the person (phase 1, D2 a).
+   */
+  async function typeInto(f, text, ctx) {
+    var el = fieldFor(f);
+    if (!el) return { ok: false, error: 'field_not_found' };
+    if (!L.fieldTypeable(describeField(el))) { log('field_not_allowed'); return { ok: false, error: 'field_not_allowed' }; }
+    if (!L.typeTextValid(text)) return { ok: false, error: 'text_not_allowed' };
+    if (!L.urlAllowed(location.href, { builtIn: ctx.builtIn, hosts: ctx.hosts, web: ctx.web === true, allow: ctx.allow })) {
+      return { ok: false, error: 'host_not_allowed' };
+    }
+    await pointAt(el);
+    el.value = text;
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+    log('typed');
+    return { ok: true };
+  }
+
+  /** LF-100715 — scroll the page by most of a screen (lazy lists load more). */
+  function scrollPage(direction) {
+    var h = Math.round((window.innerHeight || 800) * 0.8);
+    window.scrollBy(0, direction === 'up' ? -h : h);
+    return true;
+  }
+
   // ---------------------------------------------------------------- download
 
   /**
@@ -232,6 +323,8 @@
     snapshot: snapshot,
     click: click,
     resolveDownload: resolveDownload,
+    typeInto: typeInto,
+    scrollPage: scrollPage,
     showOverlay: function () { buildOverlay(); return true; },
     setPaused: function (paused) { buildOverlay(); setPaused(paused === true); return true; },
     removeOverlay: function () { removeOverlay(); return true; },

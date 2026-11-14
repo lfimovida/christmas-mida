@@ -26,24 +26,53 @@ test('manifest: MV3, minimum permissions, no cookies/webRequest/<all_urls>', () 
   assert.ok(m.content_scripts[0].matches.every((x) => !x.includes('realvida')));
 });
 
+// LF-100715 — the ONLY places allowed to name a password: lib.js rejects URLs
+// with userinfo and classifies sensitive fields; the driver marks a login page.
+const PASSWORD_OK = {
+  'lib.js': ['u.username || u.password', "var SENSITIVE_AUTOCOMPLETE = /^(cc-|one-time-code$|current-password$|new-password$)/;", "if (type === 'password') return true;"],
+  'driver.js': ["if (d.type.toLowerCase() === 'password') login = true;"],
+};
+
+/** The body of `async function typeInto(...)` in driver.js (up to its closing brace at 2-space indent). */
+function typeIntoBody() {
+  const c = code('driver.js');
+  const start = c.indexOf('async function typeInto(');
+  assert.ok(start !== -1, 'typeInto exists');
+  const end = c.indexOf('\n  }\n', start);
+  return { body: c.slice(start, end), rest: c.slice(0, start) + c.slice(end) };
+}
+
 test('no cookie access, no credential storage, no form values read anywhere', () => {
   for (const f of FILES) {
-    const c = code(f);
+    let c = code(f);
     assert.ok(!/chrome\.cookies|document\.cookie/.test(c), `${f}: cookies`);
-    // lib.js rejects URLs with userinfo (u.password); nothing else may mention passwords.
-    assert.ok(!/password/i.test(c.replace('u.username || u.password', '')), `${f}: password`);
-    // options.js reads its own textarea (the host list), never a page.
-    if (f !== 'options.js') assert.ok(!/\.value\b/.test(c), `${f}: reads .value`);
+    for (const ok of PASSWORD_OK[f] || []) {
+      assert.ok(c.includes(ok), `${f}: expected allowed line «${ok}»`);
+      c = c.replace(ok, '');
+    }
+    assert.ok(!/password/i.test(c), `${f}: password`);
+    // options.js reads its own textarea (the host list), never a page. The driver WRITES one
+    // value, in typeInto (next test); it never reads one.
+    if (f === 'driver.js') {
+      assert.deepEqual(c.match(/\.value\b[^\n]*/g), ['.value = text;'], 'driver.js: the only .value is the write in typeInto');
+    } else if (f !== 'options.js') assert.ok(!/\.value\b/.test(c), `${f}: reads .value`);
     assert.ok(!/localStorage|sessionStorage|indexedDB/.test(c), `${f}: web storage`);
   }
 });
 
-test('the driver never types, focuses, submits or synthesises events', () => {
-  const c = code('driver.js');
+test('the driver never focuses, submits or synthesises events; it types only in typeInto (LF-100715)', () => {
+  const { body, rest } = typeIntoBody();
   for (const re of [/\.focus\(/, /\.submit\(/, /requestSubmit/, /dispatchEvent/, /new\s+\w*Event\(/, /\.click\(/,
-    /execCommand/, /\.select\(/, /setRangeText|setSelectionRange/, /innerHTML\s*=(?![\s\S]{0,12}'<style>)/]) {
-    assert.ok(!re.test(c), `driver.js matches ${re}`);
+    /execCommand/, /\.select\(/, /setRangeText|setSelectionRange/, /\.value\s*=/, /innerHTML\s*=(?![\s\S]{0,12}'<style>)/]) {
+    assert.ok(!re.test(rest), `driver.js outside typeInto matches ${re}`);
   }
+  // typeInto: the value, then exactly an input and a change event. Never a key, Enter, a click or a submit.
+  assert.deepEqual(body.match(/new\s+\w*Event\([^)]*\)/g), ["new Event('input', { bubbles: true })", "new Event('change', { bubbles: true })"]);
+  assert.equal((body.match(/dispatchEvent/g) || []).length, 2);
+  for (const re of [/Keyboard|keydown|keypress|keyup|Enter/, /\.submit\(|requestSubmit/, /\.click\(/, /\.focus\(/, /execCommand/]) {
+    assert.ok(!re.test(body), `typeInto matches ${re}`);
+  }
+  assert.match(body, /L\.fieldTypeable\(describeField\(el\)\)/, 'the field is re-checked at typing time');
   // The only page-world code is the worker's __doPostBack call with parsed arguments.
   assert.equal((code('background.js').match(/world: world/g) || []).length, 1);
   assert.equal((code('background.js').match(/'MAIN'/g) || []).length, 1);

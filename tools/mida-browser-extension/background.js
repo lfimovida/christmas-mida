@@ -14,7 +14,9 @@ var log = L.makeLogger(function (s) { console.log(s); });
 
 var state = { stopped: false, runTabId: null, hosts: [], offHost: false, web: false, allow: [],
   // LF-100714 — when the task started, how many actions it took, paused by the person, its tab group.
-  startedAt: 0, actions: 0, paused: false, groupId: null };
+  startedAt: 0, actions: 0, paused: false, groupId: null,
+  // LF-100715 — the policy portal's __doPostBack links are the only POSTs a run may send.
+  allowPostback: false };
 var builtIn = L.DEFAULT_HOSTS.slice();
 // LF-100716 — «Permitir a web inteira» (options, off by default).
 var webSwitch = false;
@@ -70,13 +72,19 @@ function fail(code) { return { ok: false, error: code }; }
 /**
  * LF-100716 — whole-web runs: block requests from the run tab to the denylist
  * (declarativeNetRequest session rules, tabIds = the run tab) for as long as
- * the run lasts. tabId null removes them.
+ * the run lasts. LF-100715 — every run without postbacks also blocks POST
+ * navigations from the run tab (L.postRule). tabId null removes them.
  */
+function runRules(tabId) {
+  if (tabId === null) return [];
+  return (state.web === true ? L.dnrRules(tabId, state.allow) : []).concat(state.allowPostback === true ? [] : [L.postRule(tabId)]);
+}
+
 async function setRunRules(tabId) {
   if (!chrome.declarativeNetRequest) return;
   try {
     await chrome.declarativeNetRequest.updateSessionRules({
-      removeRuleIds: L.DNR_RULE_IDS, addRules: tabId === null ? [] : L.dnrRules(tabId, state.allow),
+      removeRuleIds: L.DNR_RULE_IDS.concat([L.POST_RULE_ID]), addRules: runRules(tabId),
     });
   } catch (e) { /* rules are a second layer: the host checks still stop the run */ }
 }
@@ -404,6 +412,7 @@ async function handle(cmd) {
     state.startedAt = Date.now();
     state.actions = 1; // the start itself
     state.web = web;
+    state.allowPostback = p.allowPostback === true;
     state.hosts = L.normalizeHostList(p.hosts);
     // LF-100716 (TOConline): the server's explicit allow list, only on the whole web and never over the fixed denylist.
     state.allow = web ? L.allowList(p.allow) : [];
@@ -418,6 +427,8 @@ async function handle(cmd) {
       await setRunRules(null);
       if (existing) tab = await chrome.tabs.update(existing.id, { url: p.url, active: true });
       else tab = await chrome.tabs.create({ url: p.url, active: true });
+      // LF-100715: the POST rule (the first load is a GET; the rule is on before any later step).
+      await setRunRules(tab.id);
     }
     state.runTabId = tab.id;
     await save();
@@ -500,6 +511,30 @@ async function handle(cmd) {
     var snap = await afterLoad(tabId, navOutcome, ctx);
     if (!snap.ok) return snap;
     return { ok: true, result: { download: L.downloadResult(out.item), snapshot: snap.result } };
+  }
+
+  // LF-100715 — type into a field of the last snapshot (never Enter, never submit).
+  if (cmd.type === 'type') {
+    try { await inject(tabId); } catch (e) { return fail('no_run_tab'); }
+    var typed = await callDriver(tabId, function (f, text, ctx) { return globalThis.__midaDriver.typeInto(f, text, ctx); }, [p.f, p.text, ctx]);
+    if (!typed || !typed.ok) return fail((typed && typed.error) || 'field_not_found');
+    if (state.stopped) return fail('stopped_by_user');
+    await sleep(L.LIMITS.typeSettleMs); // a filter-as-you-type list redraws
+    return snapshotOf(tabId, ctx);
+  }
+
+  if (cmd.type === 'scroll') {
+    try { await inject(tabId); } catch (e) { return fail('no_run_tab'); }
+    await callDriver(tabId, function (d) { return globalThis.__midaDriver.scrollPage(d); }, [p.direction]);
+    await sleep(L.LIMITS.typeSettleMs);
+    return snapshotOf(tabId, ctx);
+  }
+
+  if (cmd.type === 'back') {
+    var back = watchNavigation(tabId);
+    try { await chrome.tabs.goBack(tabId); } catch (e) { back.cancel(); return fail('no_history'); }
+    back.arm();
+    return afterLoad(tabId, await back.promise, ctx);
   }
 
   return fail('bad_request');

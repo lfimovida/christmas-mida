@@ -17,7 +17,7 @@ function events() {
 function boot(opts = {}) {
   const tabs = new Map([[1, { id: 1, url: 'https://lf.outsmartis.dev/mida', status: 'complete' }]]);
   let nextTab = 10;
-  const calls = { exec: [], created: [], updated: [], downloads: [], rules: [], order: [], discarded: [], grouped: [], groupUpdates: [] };
+  const calls = { exec: [], created: [], updated: [], downloads: [], rules: [], order: [], discarded: [], grouped: [], groupUpdates: [], typed: [], scrolled: [], back: [] };
   const downloads = new Map();
   const driver = opts.driver || {};
   const chrome = {
@@ -43,6 +43,12 @@ function boot(opts = {}) {
         const t = { id: nextTab++, url, status: 'complete', active };
         tabs.set(t.id, t); calls.created.push({ url, active }); return { ...t };
       },
+      // LF-100715: back = the tab's own history (opts.noHistory: nothing to go back to).
+      goBack: async (id) => {
+        if (opts.noHistory) throw new Error('Cannot find a next page in history.');
+        calls.back.push(id);
+        setTimeout(() => { chrome.tabs.onUpdated.fire(id, { status: 'loading' }); chrome.tabs.onUpdated.fire(id, { status: 'complete' }); }, 5);
+      },
       update: async (id, { url, active }) => {
         const t = tabs.get(id); if (url) t.url = url; calls.updated.push({ id, url, active }); calls.order.push(`goto ${url}`); return { ...t };
       },
@@ -58,6 +64,9 @@ function boot(opts = {}) {
         if (s.includes('__doPostBack')) { if (driver.onPostback) driver.onPostback(); return [{ result: true }]; }
         if (s.includes('.click(')) return [{ result: driver.click || { ok: true, kind: 'href' } }];
         if (s.includes('resolveDownload')) return [{ result: driver.resolveDownload }];
+        // LF-100715
+        if (s.includes('typeInto')) { calls.typed.push(JSON.parse(JSON.stringify(args))); return [{ result: driver.typeInto || { ok: true } }]; }
+        if (s.includes('scrollPage')) { calls.scrolled.push(args[0]); return [{ result: true }]; }
         return [{}];
       },
     },
@@ -398,9 +407,11 @@ test('LF-100716: a whole-web run puts the denylist rules on the run tab BEFORE i
   assert.deepEqual(w.calls.created, [{ url: 'about:blank', active: true }]);
   assert.deepEqual(w.calls.order.slice(0, 2), ['rules_on', `goto ${WEB}`]);
   const on = w.calls.rules[0];
-  assert.deepEqual(on.removeRuleIds, [1, 2, 3, 4, 5, 6]);
-  assert.equal(on.addRules.length, 5, 'sem lista explícita, sem regra 6');
-  for (const r of on.addRules) {
+  assert.deepEqual(on.removeRuleIds, [1, 2, 3, 4, 5, 6, 7]);
+  // LF-100715: + the POST rule (7), since a whole-web run never allows postbacks.
+  assert.equal(on.addRules.length, 6, 'sem lista explícita, sem regra 6; com a regra 7 (POST)');
+  assert.equal(on.addRules[5].id, 7);
+  for (const r of on.addRules.slice(0, 5)) {
     assert.deepEqual(r.condition.tabIds, [10]);
     assert.deepEqual(r.condition.resourceTypes, ['main_frame', 'sub_frame', 'xmlhttprequest']);
     assert.equal(r.action.type, 'block');
@@ -410,7 +421,7 @@ test('LF-100716: a whole-web run puts the denylist rules on the run tab BEFORE i
   for (const d of ['cgd.pt', RV]) assert.ok(on.addRules[4].condition.requestDomains.includes(d), d);
   assert.equal(on.addRules[4].condition.excludedRequestDomains, undefined, 'nunca exclusões (apanhariam subdomínios)');
   await w.send('stop', {});
-  assert.deepEqual(w.calls.rules.at(-1), { removeRuleIds: [1, 2, 3, 4, 5, 6], addRules: [] });
+  assert.deepEqual(w.calls.rules.at(-1), { removeRuleIds: [1, 2, 3, 4, 5, 6, 7], addRules: [] });
 });
 
 test('LF-100716: a list run gets no whole-web rules (and clears any left over)', async () => {
@@ -631,4 +642,65 @@ test('LF-100714: the default limits are 10 minutes, 30 actions and a 25 s pause 
   assert.equal(w.lib.LIMITS.runMs, 600000);
   assert.equal(w.lib.LIMITS.runActions, 30);
   assert.equal(w.lib.LIMITS.pauseWaitMs, 25000);
+});
+
+// ------------------------------------------------------------- LF-100715: type, scroll, back, no POST
+
+const SITE_START = { url: PAGE, hosts: H, allowPostback: false };
+
+test('LF-100715: a run without postbacks blocks POST navigations from the run tab; the policy portal (postbacks) does not', async () => {
+  const w = boot();
+  assert.equal((await w.send('start', SITE_START)).ok, true);
+  const on = w.calls.rules.at(-1);
+  assert.deepEqual(on.addRules, [{ id: 7, priority: 3, action: { type: 'block' },
+    condition: { tabIds: [10], resourceTypes: ['main_frame', 'sub_frame'], requestMethods: ['post'] } }]);
+  await w.send('stop', {});
+  assert.deepEqual(w.calls.rules.at(-1).addRules, [], 'removed at stop');
+
+  const portal = boot();
+  assert.equal((await portal.send('start', START)).ok, true);
+  assert.ok(portal.calls.rules.every((u) => u.addRules.length === 0), 'the policy portal keeps its __doPostBack links');
+});
+
+test('LF-100715: type sends field n and the text to the driver, then a fresh snapshot; never a submit flag', async () => {
+  const w = boot();
+  await w.send('start', SITE_START);
+  const r = await w.send('type', { f: 2, text: 'Real Habitação', hosts: H });
+  assert.equal(r.ok, true);
+  assert.equal(typeof r.result.url, 'string', 'the answer is the page after typing');
+  assert.deepEqual(w.calls.typed[0].slice(0, 2), [2, 'Real Habitação']);
+  assert.equal((await w.send('type', { f: 2, text: 'x', hosts: H, submit: true })).error, 'bad_request');
+  assert.equal((await w.send('type', { f: 2, text: 'linha\nnova', hosts: H })).error, 'bad_request');
+  assert.equal((await w.send('type', { f: 2, text: 'x'.repeat(201), hosts: H })).error, 'bad_request');
+  assert.equal(w.calls.typed.length, 1);
+});
+
+test('LF-100715: the driver refusing a field passes through (sensitive, gone)', async () => {
+  const w = boot({ driver: { typeInto: { ok: false, error: 'field_not_allowed' } } });
+  await w.send('start', SITE_START);
+  assert.equal((await w.send('type', { f: 1, text: 'abc', hosts: H })).error, 'field_not_allowed');
+});
+
+test('LF-100715: scroll and back answer with a snapshot; back with no history is no_history', async () => {
+  const w = boot();
+  await w.send('start', SITE_START);
+  assert.equal((await w.send('scroll', { direction: 'down', hosts: H })).ok, true);
+  assert.deepEqual(w.calls.scrolled, ['down']);
+  assert.equal((await w.send('scroll', { direction: 'left', hosts: H })).error, 'bad_request');
+  assert.equal((await w.send('back', { hosts: H })).ok, true);
+  assert.deepEqual(w.calls.back, [10]);
+  assert.equal((await w.send('back', { hosts: H, url: 'https://evil.pt/' })).error, 'bad_request', 'back never takes a URL');
+
+  const n = boot({ noHistory: true });
+  await n.send('start', SITE_START);
+  assert.equal((await n.send('back', { hosts: H })).error, 'no_history');
+});
+
+test('LF-100715: type, scroll and back count as actions (the 30-action limit)', async () => {
+  const w = boot();
+  await w.send('start', SITE_START);
+  w.lib.LIMITS.runActions = 3;
+  assert.equal((await w.send('scroll', { direction: 'down', hosts: H })).ok, true);
+  assert.equal((await w.send('type', { f: 1, text: 'a', hosts: H })).ok, true);
+  assert.equal((await w.send('back', { hosts: H })).error, 'run_limit');
 });
