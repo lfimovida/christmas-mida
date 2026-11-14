@@ -399,4 +399,134 @@ class PdeadsRenewalTest extends TestCase
         $this->assertStringContainsString('Expira nos próximos 60 dias', $html);
         $this->assertStringContainsString('#renovacao', $html);
     }
+
+    // ------------------------------------------- LF-100704: envios parciais --
+
+    /** Um fake cujo envio rebenta para as pessoas de $failing (o transporte do email). */
+    private function failingFor(array &$failing): NotificationFake
+    {
+        $fake = new class extends NotificationFake {
+            public array $failing = [];
+
+            public function send($notifiables, $notification)
+            {
+                foreach (collect($notifiables instanceof \Illuminate\Support\Collection ? $notifiables : [$notifiables]) as $n) {
+                    if ($n instanceof User && in_array($n->id, $this->failing, true)) {
+                        throw new \RuntimeException('550 caixa cheia');
+                    }
+                }
+                parent::send($notifiables, $notification);
+            }
+        };
+        $fake->failing = &$failing;
+        Notification::swap($fake);
+
+        return $fake;
+    }
+
+    public function test_a_partial_send_retries_only_the_recipient_that_failed(): void
+    {
+        $second = $this->person('FinancialDirector');
+        $failing = [$second->id];
+        $fake = $this->failingFor($failing);
+        $person = $this->withCourse('2025-09-01');
+
+        $this->artisan('pdeads:renewal-alerts')->assertSuccessful();
+
+        // A primeira recebeu; o registo avança; a segunda fica a dever.
+        $fake->assertSentToTimes($this->director, PdeadsRenewalNotification::class, 1);
+        $fake->assertNotSentTo($second, PdeadsRenewalNotification::class);
+        $this->assertSame('2026-09-01', $person->fresh()->pdeads_expiry_notified_on->toDateString());
+
+        // Dia seguinte, a caixa ainda cheia: só a segunda é tentada, a primeira nunca repete.
+        Carbon::setTestNow(Carbon::parse('2026-11-09 09:00', 'Europe/Lisbon'));
+        $this->artisan('pdeads:renewal-alerts')->assertSuccessful();
+        $fake->assertSentToTimes($this->director, PdeadsRenewalNotification::class, 1);
+
+        // Caixa arranjada: a segunda recebe o aviso que lhe faltava, com a mesma pessoa.
+        $failing = [];
+        Carbon::setTestNow(Carbon::parse('2026-11-10 09:00', 'Europe/Lisbon'));
+        $this->artisan('pdeads:renewal-alerts')->assertSuccessful();
+        $fake->assertSentToTimes($second, PdeadsRenewalNotification::class, 1);
+        $fake->assertSentTo($second, PdeadsRenewalNotification::class, fn ($n) => array_column($n->logData()['expired'], 'user_id') === [$person->id]);
+        $fake->assertSentToTimes($this->director, PdeadsRenewalNotification::class, 1);
+
+        // Entregue: nada fica pendente e nada volta a sair.
+        $this->assertSame([], GeneralSetting::getValue('pdeads_renewal_retry', []));
+        Carbon::setTestNow(Carbon::parse('2026-11-11 09:00', 'Europe/Lisbon'));
+        $this->artisan('pdeads:renewal-alerts')->assertSuccessful();
+        $fake->assertSentToTimes($second, PdeadsRenewalNotification::class, 1);
+    }
+
+    public function test_when_nobody_gets_it_everyone_is_retried_as_before(): void
+    {
+        $second = $this->person('FinancialDirector');
+        $failing = [$this->director->id, $second->id];
+        $fake = $this->failingFor($failing);
+        $person = $this->withCourse('2025-09-01');
+
+        $this->artisan('pdeads:renewal-alerts')->assertSuccessful();
+        $this->assertNull($person->fresh()->pdeads_expiry_notified_on);
+        $this->assertSame([], GeneralSetting::getValue('pdeads_renewal_retry', []));
+
+        $failing = [];
+        $this->artisan('pdeads:renewal-alerts')->assertSuccessful();
+        $fake->assertSentToTimes($this->director, PdeadsRenewalNotification::class, 1);
+        $fake->assertSentToTimes($second, PdeadsRenewalNotification::class, 1);
+        $this->assertSame('2026-09-01', $person->fresh()->pdeads_expiry_notified_on->toDateString());
+    }
+
+    public function test_the_retry_is_dropped_after_seven_days(): void
+    {
+        $second = $this->person('FinancialDirector');
+        $failing = [$second->id];
+        $fake = $this->failingFor($failing);
+        $this->withCourse('2025-09-01');
+
+        $this->artisan('pdeads:renewal-alerts')->assertSuccessful();
+        $this->assertNotSame([], GeneralSetting::getValue('pdeads_renewal_retry', []));
+
+        $failing = [];
+        Carbon::setTestNow(Carbon::parse('2026-11-16 09:00', 'Europe/Lisbon'));
+        $this->artisan('pdeads:renewal-alerts')->assertSuccessful();
+
+        $fake->assertNotSentTo($second, PdeadsRenewalNotification::class);
+        $this->assertSame([], GeneralSetting::getValue('pdeads_renewal_retry', []));
+    }
+
+    public function test_a_recipient_removed_from_email_settings_is_not_retried(): void
+    {
+        $second = $this->person('FinancialDirector');
+        $failing = [$second->id];
+        $fake = $this->failingFor($failing);
+        $this->withCourse('2025-09-01');
+        $this->artisan('pdeads:renewal-alerts')->assertSuccessful();
+
+        $failing = [];
+        $second->removeRole('FinancialDirector');
+        Carbon::setTestNow(Carbon::parse('2026-11-09 09:00', 'Europe/Lisbon'));
+        $this->artisan('pdeads:renewal-alerts')->assertSuccessful();
+
+        $fake->assertNotSentTo($second, PdeadsRenewalNotification::class);
+        $fake->assertSentToTimes($this->director, PdeadsRenewalNotification::class, 1);
+        $this->assertSame([], GeneralSetting::getValue('pdeads_renewal_retry', []));
+    }
+
+    public function test_a_renewed_course_drops_the_person_from_the_retry(): void
+    {
+        $second = $this->person('FinancialDirector');
+        $failing = [$second->id];
+        $fake = $this->failingFor($failing);
+        $person = $this->withCourse('2025-09-01');
+        $this->artisan('pdeads:renewal-alerts')->assertSuccessful();
+
+        // Renovou entretanto: a validade avisada já não é a dele; nada a repetir.
+        $failing = [];
+        $person->forceFill(['pdeads_course_on' => '2026-11-01'])->save();
+        Carbon::setTestNow(Carbon::parse('2026-11-09 09:00', 'Europe/Lisbon'));
+        $this->artisan('pdeads:renewal-alerts')->assertSuccessful();
+
+        $fake->assertNotSentTo($second, PdeadsRenewalNotification::class);
+        $this->assertSame([], GeneralSetting::getValue('pdeads_renewal_retry', []));
+    }
 }
