@@ -105,7 +105,8 @@ test.describe('Biblioteca de documentos — carregar, atribuir, apagar', () => {
     await form.getByRole('button', { name: 'Guardar Documento' }).click();
     expect((await store).status()).toBeLessThan(400);
     created = true;
-    await expect(page.getByText('Documento criado com sucesso!')).toBeVisible();
+    // LF-1622: a mensagem do servidor ganha ao texto da página (ponto final, não «!»).
+    await expect(page.getByText('Documento criado com sucesso.')).toBeVisible();
 
     // Persistência: recarregar a gestão e encontrar o cartão pelo nome.
     await gotoReady(page, '/admin/documentos');

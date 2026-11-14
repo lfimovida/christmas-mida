@@ -28,6 +28,8 @@ const STAGE_RGPD = '/processos/etapa/RGPD%20enviado';
 // isMockModeEnabled): o assistente corre até ao fim e diz «emitida», mas nada
 // é gravado — o ecrã avisa «Dados não são reais». É por desenho; o teste
 // prova as duas coisas.
+// Desde o LF-1756 o cartão fictício aparece na etapa (guardado na sessão),
+// com o contador a 0, porque nada entrou na base de dados.
 for (const [role, persists] of [
   ['consultant', true],
   ['trainee', false],
@@ -95,7 +97,11 @@ for (const [role, persists] of [
       await form.getByRole('button', { name: 'Enviar Proposta' }).click();
       expect((await emit).status()).toBeLessThan(400);
       await page.waitForURL((u) => u.pathname === STAGE_RGPD);
-      await expect(toasts.getByText('Proposta de financiamento emitida com sucesso!')).toBeVisible();
+      // LF-1622: a mensagem do servidor ganha; em modo de treino diz «(Modo de Treino)».
+      const emitted = persists
+        ? 'Proposta de financiamento emitida com sucesso!'
+        : 'Proposta de financiamento (Modo de Treino) emitida com sucesso!';
+      await expect(toasts.getByText(emitted)).toBeVisible();
       // A etapa lista os processos mais antigos primeiro e só uma página deles
       // (as corridas anteriores deixam lá os seus): pesquisa-se pelo nome.
       await page.getByPlaceholder('Nome do cliente ou GC...').locator('visible=true').fill(client);
@@ -103,9 +109,10 @@ for (const [role, persists] of [
       if (persists) {
         await expect(card).toBeVisible();
       } else {
-        // Âncora: a pesquisa correu e não encontrou nada; o hub avisa o modo.
-        await expect(page.getByRole('heading', { name: 'Sem resultados', level: 3 })).toBeVisible();
-        await expect(card).toHaveCount(0);
+        // LF-1756: o processo fictício fica na sessão e aparece na lista, mas
+        // os contadores só contam o que está na base de dados: «RGPD enviado» = 0.
+        await expect(card).toBeVisible();
+        await expect(page.getByRole('button', { name: '0 RGPD enviado' }).locator('visible=true').first()).toBeVisible();
         await gotoReady(page, '/processos');
         await expect(page.getByText('Dados não são reais.')).toBeVisible();
       }
