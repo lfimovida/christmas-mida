@@ -867,12 +867,36 @@ class DashboardController extends Controller
         ],
     ];
 
+    /**
+     * LF-1796 — roles whose dashboard has no Leads tab
+     * (Pages/Dashboard/Index.jsx): the coordination panel (Coordenador,
+     * Nacional, Norte, Sul), the Financeira's and the Super Gestor(a) de
+     * Crédito's. `dashboard.leads` is SELF_SCOPED, so any role opens it, and
+     * for these it answered 200 with a blank page. They go home, like
+     * CHARGES_HIDDEN_ROLES. The Marketing panel draws the Leads figures
+     * instead (LF-1797), so it is not here.
+     *
+     * Presentation, not authorization — see the note on PAYMENTS_HIDDEN_ROLES.
+     */
+    private const LEADS_HIDDEN_ROLES = [
+        'Coordinator',
+        'NationalCoordinator',
+        'NorthCoordinator',
+        'SouthCoordinator',
+        'FinancialDirector',
+        'CreditManager',
+    ];
+
     public function leads()
     {
         $user = Auth::user();
         $user_role = $user->getRoleNames()->first();
         // Name of the page does not have spaces thus we need to remove the space from the role. I.e if the role is Diretor De Equipa the page will rbe DiretorDeEquipa
         $user_role = str_replace(' ', '', $user_role);
+
+        if (in_array($user_role, self::LEADS_HIDDEN_ROLES, true)) {
+            return redirect()->route('dashboard');
+        }
 
         // Leads are scoped to what the viewer is responsible for — see
         // leadsScopeIds() (same visibility as the Leads CRM board/report). Every

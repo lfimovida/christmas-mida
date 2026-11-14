@@ -170,4 +170,34 @@ for (const r of Object.keys(ROUTE_ROLES)) {
     assert.ok(ceo.includes(r), `CEO: perdeu o separador ${r}`);
 }
 
-console.log(`  ok - dashboardRouteDrawsPanel (${checked} pares rota×papel do ROUTE_ROLES desenham um corpo; SuperAdmin = painel do CEO sem ${deniedFor('SuperAdmin').length} separadores recusados)`);
+// --- 4. LF-1796 / LF-1797: o que o painel de CADA papel desenha, rota a rota. ---
+// tests/fixtures/dashboard_panel_draws.json diz, por papel do RolesSeeder, que
+// separadores (references) o painel desenha. Este teste prova que o ficheiro
+// diz a verdade (igualdade exata com o render real); o
+// tests/Feature/DashboardRouteLandsOnDrawnTabTest.php prova o outro lado: toda
+// a rota /painel que responde 200 a um papel aterra numa reference que está na
+// lista dele. Juntos: nenhuma rota do painel responde 200 em branco, incluindo
+// as SELF_SCOPED (Pessoal, Leads, Cobranças), que qualquer papel abre.
+// 'people' é a página de entrada: conta se desenhar alguma coisa (o painel do
+// Marketing não tem separadores e desenha sempre o mesmo); as outras só contam
+// se abrirem um corpo que não aparece sem referência.
+const fixture = JSON.parse(readFileSync(join(root, 'tests/fixtures/dashboard_panel_draws.json'), 'utf8'));
+const ALL_REFS = ['people', 'leads', 'charges', ...Object.keys(ROUTE_ROLES).map((r) => r.replace(/^dashboard\./, ''))];
+const drawsFor = (role) => {
+    const pageRole = role.replace(/ /g, '');
+    const none = bodies(render(pageRole, '__nenhuma__'));
+    return ALL_REFS.filter((ref) => {
+        const got = bodies(render(pageRole, ref));
+        return ref === 'people' ? got.size > 0 : [...got].some((b) => !none.has(b));
+    }).sort();
+};
+const actual = Object.fromEntries(Object.keys(fixture.roles).map((role) => [role, drawsFor(role)]));
+if (process.env.LF_PRINT_PANEL_DRAWS) console.log(JSON.stringify(actual, null, 2));
+for (const role of Object.keys(fixture.roles)) {
+    assert.deepStrictEqual(actual[role], [...fixture.roles[role]].sort(),
+        `${role}: o painel desenha [${actual[role].join(', ')}] mas dashboard_panel_draws.json diz [${fixture.roles[role].join(', ')}]`);
+}
+// O Marketing tem de desenhar as Leads (o cartão da página inicial leva-o lá).
+assert.ok(actual.MarketingDirector.includes('leads'), 'MarketingDirector: /painel/leads voltou a desenhar a página do Marketing');
+
+console.log(`  ok - dashboardRouteDrawsPanel (${checked} pares rota×papel do ROUTE_ROLES desenham um corpo; SuperAdmin = painel do CEO sem ${deniedFor('SuperAdmin').length} separadores recusados; ${Object.keys(fixture.roles).length} papéis iguais ao dashboard_panel_draws.json)`);
