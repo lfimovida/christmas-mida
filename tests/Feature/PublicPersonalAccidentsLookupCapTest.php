@@ -92,6 +92,23 @@ class PublicPersonalAccidentsLookupCapTest extends TestCase
         $this->getJson('/simular/acidentes-pessoais/perguntas/5')->assertOk()->assertJsonPath('data', self::QUESTIONS);
     }
 
+    public function test_an_empty_questions_list_is_kept_10_minutes_not_an_hour(): void
+    {
+        $this->fakeRealVida(['*sims/apg/question/*' => Http::sequence()
+            ->push([], 200)
+            ->push(self::QUESTIONS, 200)]);
+
+        $this->getJson('/simular/acidentes-pessoais/perguntas/5')->assertOk()->assertJsonPath('data', []);
+
+        $this->travel(9)->minutes();
+        $this->getJson('/simular/acidentes-pessoais/perguntas/5')->assertOk()->assertJsonPath('data', []);
+        $this->assertSame(1, $this->lookupCalls(), 'a lista vazia não ficou em cache');
+
+        $this->travel(2)->minutes();
+        $this->getJson('/simular/acidentes-pessoais/perguntas/5')->assertOk()->assertJsonPath('data', self::QUESTIONS);
+        $this->assertSame(2, $this->lookupCalls(), 'a lista vazia ficou mais de 10 min');
+    }
+
     public function test_the_global_cap_refuses_an_anonymous_miss_like_an_outage_without_calling_the_insurer(): void
     {
         $this->fakeInsurer();
