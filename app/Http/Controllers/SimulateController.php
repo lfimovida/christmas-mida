@@ -55,6 +55,16 @@ class SimulateController extends Controller
 
     public const PUBLIC_INSURER_CALLS_KEY = 'public-insurance-sim-global';
 
+    /**
+     * Revisões t40/t42 do #1127: sem isto um só IP (20/min no public-forms)
+     * gastava o teto global em ~6 min e bloqueava as simulações públicas de
+     * toda a gente durante até 1 h. Cada IP tem o seu orçamento por hora,
+     * bem abaixo do global; o global fica para muitos IPs juntos.
+     */
+    public const PUBLIC_INSURER_CALLS_PER_IP_PER_HOUR = 10;
+
+    public const PUBLIC_INSURER_CALLS_IP_KEY = 'public-insurance-sim-ip|';
+
     /** O campo-armadilha, como no simulador de crédito (M-7). */
     private const HONEYPOT_FIELD = 'website';
 
@@ -2283,10 +2293,12 @@ class SimulateController extends Controller
 
         if ($tripped) {
             Log::info("{$label}: honeypot preenchido — submissão ignorada, sem chamar a seguradora.");
+        } elseif (RateLimiter::tooManyAttempts(self::PUBLIC_INSURER_CALLS_IP_KEY.$request->ip(), self::PUBLIC_INSURER_CALLS_PER_IP_PER_HOUR)) {
+            Log::info("{$label}: orçamento por IP esgotado — pedido recusado sem chamar a seguradora.");
         } elseif (RateLimiter::tooManyAttempts(self::PUBLIC_INSURER_CALLS_KEY, self::PUBLIC_INSURER_CALLS_PER_HOUR)) {
-            // Um aviso por hora, não um por pedido recusado.
+            // Um erro por hora (chega ao GlitchTip), não um por pedido recusado.
             if (Cache::add(self::PUBLIC_INSURER_CALLS_KEY.':warned', true, 3600)) {
-                Log::warning('Simuladores públicos de seguros: teto global atingido ('.self::PUBLIC_INSURER_CALLS_PER_HOUR.'/h) — pedidos recusados até a janela abrir.', [
+                Log::error('Simuladores públicos de seguros: teto global atingido ('.self::PUBLIC_INSURER_CALLS_PER_HOUR.'/h) — pedidos recusados até a janela abrir.', [
                     'rota' => $request->route()?->getName(),
                 ]);
             }
@@ -2300,10 +2312,11 @@ class SimulateController extends Controller
         ], 503);
     }
 
-    /** Conta uma chamada pública à seguradora (só as que vão mesmo sair). */
-    private function countPublicInsurerCall(): void
+    /** Conta uma chamada pública à seguradora (só as que vão mesmo sair): no global e no IP. */
+    private function countPublicInsurerCall(Request $request): void
     {
         RateLimiter::hit(self::PUBLIC_INSURER_CALLS_KEY, 3600);
+        RateLimiter::hit(self::PUBLIC_INSURER_CALLS_IP_KEY.$request->ip(), 3600);
     }
 
     public function simulateVPPublic(Request $request)
@@ -2331,7 +2344,7 @@ class SimulateController extends Controller
             return $validationError;
         }
 
-        $this->countPublicInsurerCall();
+        $this->countPublicInsurerCall($request);
 
         try {
             $token = $this->getRVToken('vp');
@@ -2383,7 +2396,7 @@ class SimulateController extends Controller
             ], 400);
         }
 
-        $this->countPublicInsurerCall();
+        $this->countPublicInsurerCall($request);
 
         try {
             $result = $this->getSimulationResultForVH($request->all());
@@ -2450,7 +2463,7 @@ class SimulateController extends Controller
             return $validationError;
         }
 
-        $this->countPublicInsurerCall();
+        $this->countPublicInsurerCall($request);
 
         try {
             $token = $this->getRVToken('health');
@@ -2508,7 +2521,7 @@ class SimulateController extends Controller
             return $validationError;
         }
 
-        $this->countPublicInsurerCall();
+        $this->countPublicInsurerCall($request);
 
         try {
             $token = $this->getRVToken('personal-accidents');

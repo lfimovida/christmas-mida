@@ -9,6 +9,7 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
 use Tests\Feature\Support\FakesRealVida;
 use Tests\TestCase;
@@ -32,6 +33,8 @@ class PublicInsuranceSimulatorCapTest extends TestCase
 
         Cache::flush();
         RateLimiter::clear(SimulateController::PUBLIC_INSURER_CALLS_KEY);
+        RateLimiter::clear(SimulateController::PUBLIC_INSURER_CALLS_IP_KEY.'203.0.113.10');
+        RateLimiter::clear(SimulateController::PUBLIC_INSURER_CALLS_IP_KEY.'203.0.113.11');
         config([
             'services.real_vida.vp.username' => 'u',
             'services.real_vida.vp.password' => 'p',
@@ -136,5 +139,50 @@ class PublicInsuranceSimulatorCapTest extends TestCase
             SimulateController::PUBLIC_INSURER_CALLS_PER_HOUR,
             RateLimiter::attempts(SimulateController::PUBLIC_INSURER_CALLS_KEY)
         );
+    }
+
+    public function test_one_ip_cannot_spend_the_global_budget_it_has_its_own_hourly_budget(): void
+    {
+        // Revisões t40/t42 do #1127: a 20/min um só IP gastava os 120/h em
+        // ~6 min e bloqueava toda a gente. Agora pára no seu orçamento.
+        $this->fakeRealVida();
+        $hot = ['REMOTE_ADDR' => '203.0.113.10'];
+
+        for ($i = 0; $i < SimulateController::PUBLIC_INSURER_CALLS_PER_IP_PER_HOUR; $i++) {
+            $this->withServerVariables($hot)->postJson(route('simulate-vp-public'), $this->vpPayload())->assertOk();
+        }
+        $calls = count(Http::recorded());
+
+        $this->withServerVariables($hot)->postJson(route('simulate-vp-public'), $this->vpPayload())
+            ->assertStatus(503)
+            ->assertJsonPath('error', self::UNAVAILABLE);
+        $this->assertSame($calls, count(Http::recorded()), 'O pedido acima do orçamento do IP não pode chamar a Real Vida.');
+
+        // Os outros visitantes continuam a simular.
+        $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.11'])
+            ->postJson(route('simulate-vp-public'), $this->vpPayload())->assertOk();
+        $this->assertLessThan(
+            SimulateController::PUBLIC_INSURER_CALLS_PER_HOUR,
+            RateLimiter::attempts(SimulateController::PUBLIC_INSURER_CALLS_KEY)
+        );
+    }
+
+    public function test_the_global_cap_trip_is_an_error_once_per_hour(): void
+    {
+        $this->fakeRealVida();
+        for ($i = 0; $i < SimulateController::PUBLIC_INSURER_CALLS_PER_HOUR; $i++) {
+            RateLimiter::hit(SimulateController::PUBLIC_INSURER_CALLS_KEY, 3600);
+        }
+        Log::spy();
+
+        foreach (['198.51.100.1', '198.51.100.2', '198.51.100.3'] as $ip) {
+            $this->withServerVariables(['REMOTE_ADDR' => $ip])
+                ->postJson(route('simulate-vp-public'), $this->vpPayload())->assertStatus(503);
+        }
+
+        // Erro (chega ao GlitchTip), uma vez por hora — não um por pedido.
+        Log::shouldHaveReceived('error')
+            ->withArgs(fn ($message) => str_contains($message, 'teto global'))
+            ->once();
     }
 }
