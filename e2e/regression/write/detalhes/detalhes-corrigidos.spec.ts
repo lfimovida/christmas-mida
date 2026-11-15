@@ -118,7 +118,8 @@ test.describe('Notícias e Manual — edição', () => {
     const path = `/admin/noticias/${ids.newsId}/editar`;
     await openDetail(page, path);
 
-    await expect(heading(page, 2, 'Editar Notícia')).toBeVisible();
+    // O layout desenha o cabeçalho como migalha de pão (texto), não como heading.
+    await expect(page.getByText('Editar Notícia', { exact: true })).toBeVisible();
     await expect(fieldByTitle(page, 'Título')).toHaveValue(NEWS_TITLE);
     done(pageErrors, path);
   });
@@ -127,7 +128,7 @@ test.describe('Notícias e Manual — edição', () => {
     const path = `/admin/manual/${ids.manualId}/editar`;
     await openDetail(page, path);
 
-    await expect(heading(page, 2, 'Editar Artigo do Manual')).toBeVisible();
+    await expect(page.getByText('Editar Artigo do Manual', { exact: true })).toBeVisible();
     await expect(fieldByTitle(page, 'Título')).toHaveValue(MANUAL_TITLE);
     done(pageErrors, path);
   });
