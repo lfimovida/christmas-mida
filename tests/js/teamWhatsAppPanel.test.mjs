@@ -80,4 +80,55 @@ test('conversa longa começa recolhida (como o crédito, > 10)', () => {
     assert.ok(!html.includes('data-testid="team-whatsapp-messages"'), html);
 });
 
+// ---------------------------------------------------------------- LF-1772
+
+const comms = {
+    ...panel,
+    timeline: [
+        { key: 'wa-2', channel: 'whatsapp', direction: 'inbound', author: 'Maria Proprietária', body: 'Quinta está ótimo.', status_label: 'Simulação — recebida', at_formatted: '11/11/2026 10:05' },
+        { key: 'email-7', channel: 'email', direction: 'outbound', author: 'Envio automático', body: 'Assunto: Lembrete', status_label: 'Lembrete automático', at_formatted: '10/11/2026 12:00' },
+    ],
+    window: { open: true, until: '2026-11-12T10:05:00+00:00', until_formatted: '12/11/2026 10:05' },
+    templates: [
+        { key: 'cpcv_assinado', label: 'Falta o CPCV assinado', from_email: 'CPCV assinado', text: 'Olá Maria! Falta o CPCV. Ana, Grupo L&F', meta_approved: false },
+    ],
+};
+
+test('LF-1772: «Comunicações» mostra a linha do tempo do servidor, pela ordem dada, com o canal de cada item', () => {
+    const html = renderPage(Panel, { panel: comms, userId: 1 });
+    assert.ok(html.includes('>Comunicações</h2>'), html);
+    assert.ok(html.includes('data-testid="team-communications-timeline"'), html);
+    const wa = html.indexOf('Quinta está ótimo.');
+    const mail = html.indexOf('Assunto: Lembrete');
+    assert.ok(wa > -1 && mail > wa, 'newest first, as the server sorted it');
+    assert.ok(html.includes('data-channel="email"') && html.includes('data-channel="whatsapp"'), html);
+    for (const chip of ['Tudo', 'WhatsApp', 'Email']) assert.ok(html.includes(`>${chip}</button>`), chip);
+    assert.ok(html.includes('aria-pressed="true"'), html);
+});
+
+test('LF-1772: janela aberta = texto livre permitido e o modelo é opcional', () => {
+    const html = renderPage(Panel, { panel: comms, userId: 1 });
+    assert.ok(/data-open="true"/.test(html) && /12\/11\/2026 10:05/.test(html), html);
+    assert.ok(html.includes('Sem modelo (texto livre)'), html);
+    assert.ok(!/<option value=""[^>]*disabled/.test(html), html);
+    assert.ok(!/<textarea[^>]*readonly/i.test(html), html);
+    assert.ok(html.includes('por aprovar na Meta'), html);
+});
+
+test('LF-1772: janela fechada = só modelo; o texto do modelo aparece e não se edita', () => {
+    const html = renderPage(Panel, { panel: { ...comms, window: { open: false, until: null, until_formatted: null } }, userId: 1 });
+    assert.ok(/data-open="false"/.test(html) && html.includes('só pode enviar um modelo'), html);
+    assert.ok(/<option value=""[^>]*disabled/.test(html), html);
+    assert.ok(/<textarea[^>]*readonly/i.test(html), html);
+    assert.ok(html.includes('Olá Maria! Falta o CPCV. Ana, Grupo L&amp;F'), html);
+});
+
+test('LF-1772: quem só lê não vê a janela nem os modelos; sem timeline (painel antigo) fica como antes', () => {
+    const ro = renderPage(Panel, { panel: { ...comms, can_write: false, can_simulate_inbound: false }, userId: 1 });
+    assert.ok(!ro.includes('data-testid="team-whatsapp-window"') && !ro.includes('data-testid="team-whatsapp-template"'), ro);
+    assert.ok(ro.includes('Assunto: Lembrete'), 'reading the timeline is still allowed');
+    const old = renderPage(Panel, { panel, userId: 1 });
+    assert.ok(!old.includes('>Comunicações</h2>') && !old.includes('team-communications-timeline'), old);
+});
+
 console.log(`${passed} passed`);
