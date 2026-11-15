@@ -85,6 +85,8 @@ class MidaTrainerTraineesToolTest extends TestCase
         $this->assertTrue($result['ok'], $result['content']);
         $data = json_decode($result['content'], true);
         $this->assertSame(['Ana Sintetica'], array_column($data['trainees'], 'name'));
+        $this->assertSame(1, $data['total']);
+        $this->assertSame(1, $data['shown']);
         $this->assertSame(50, $data['trainees'][0]['overall_videos_pct']);
         $this->assertSame(['Turma Sintetica A'], $data['trainees'][0]['classes']);
         $this->assertSame(now()->subDay()->toDateString(), $data['trainees'][0]['last_video_completed_at']);

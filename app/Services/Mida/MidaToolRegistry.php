@@ -2472,12 +2472,6 @@ class MidaToolRegistry
     // ---------------------------------------------------------- READ: ACADEMIA --
 
     /**
-     * The caller's OWN academy progress. Mirrors
-     * AcademyTraineesController::myProgress(): curriculum filtered by the
-     * candidate's cargo, video completion from academy_video_progress and the
-     * best graded attempt per quiz.
-     */
-    /**
      * LF-100886 — the trainer's own trainees, scoped exactly like
      * AcademyTraineesController::trainerIndex (active enrollment in a class the
      * trainer leads). Names, status and progress only: no contacts.
@@ -2503,9 +2497,9 @@ class MidaToolRegistry
                 $q->where(fn ($w) => $w->whereHas('candidate', fn ($c) => $c->where('nome_completo', 'like', '%'.$search.'%'))
                     ->orWhereHas('user', fn ($u) => $u->where('name', 'like', '%'.$search.'%')));
             })
-            ->orderBy('registration_date', 'desc')
-            ->limit(50)
-            ->get();
+            ->orderBy('registration_date', 'desc');
+        $total = (clone $trainees)->count();
+        $trainees = $trainees->limit(50)->get();
 
         $modulesByTipo = [];
         $rows = $trainees->map(function (AcademyTrainee $trainee) use (&$modulesByTipo) {
@@ -2535,9 +2529,15 @@ class MidaToolRegistry
             ];
         })->values()->all();
 
-        return $this->ok(['is_trainer' => true, 'total' => count($rows), 'trainees' => $rows]);
+        return $this->ok(['is_trainer' => true, 'total' => $total, 'shown' => count($rows), 'trainees' => $rows]);
     }
 
+    /**
+     * The caller's OWN academy progress. Mirrors
+     * AcademyTraineesController::myProgress(): curriculum filtered by the
+     * candidate's cargo, video completion from academy_video_progress and the
+     * best graded attempt per quiz.
+     */
     private function getAcademyProgress(array $args, User $user): array
     {
         $trainee = AcademyTrainee::where('user_id', $user->id)
