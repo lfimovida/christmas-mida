@@ -98,6 +98,9 @@ class RetentionFundAndRappelTierTest extends TestCase
         // A regeneration of this month, and a later month, must not count.
         $this->priorCommission($user, self::YEAR, self::MONTH, 999);
         $this->priorCommission($user, self::YEAR, self::MONTH + 1, 999);
+        // Another person's prior retention never counts towards this user's cap (t3z review: dropping the
+        // user_id filter survived the file).
+        $this->priorCommission(User::factory()->create(), self::YEAR, self::MONTH - 1, 999);
 
         $this->assertSame(10.0, $this->retention($this->grossWithholding(10), $user));
     }
