@@ -6,6 +6,7 @@ use App\Models\Policy;
 use App\Models\RealEstateProcess;
 use App\Services\Reminders\ClientContactResolver;
 use App\Services\TeamWhatsApp\TeamWhatsApp;
+use App\Services\TeamWhatsApp\TeamWhatsAppTemplates;
 use App\Support\Features;
 use App\Support\PhoneNumber;
 use Illuminate\Http\RedirectResponse;
@@ -30,14 +31,30 @@ class TeamWhatsAppController extends Controller
         abort_unless(Features::whatsappTeams(), 404);
 
         $validated = $request->validate([
-            'body' => 'required|string|max:' . TeamWhatsApp::MAX_BODY,
-        ], [], ['body' => 'mensagem']);
-        $body = trim($validated['body']);
-        if ($body === '') {
-            return back()->withErrors(['body' => 'Escreva a mensagem.']);
-        }
+            'template' => 'nullable|string|max:64',
+            'body' => 'required_without:template|nullable|string|max:' . TeamWhatsApp::MAX_BODY,
+        ], [], ['body' => 'mensagem', 'template' => 'modelo']);
 
-        [$team, $type, $subjectId, $phone] = $this->resolveWritable($subject, $id);
+        [$team, $type, $subjectId, $phone, $clientName] = $this->resolveWritable($subject, $id);
+
+        // LF-1772: com modelo, o texto é o do modelo, preenchido aqui (o que o
+        // browser manda em `body` não conta). Sem modelo, só com a janela de
+        // 24 h aberta — a regra da Meta, já na fase 1 para não ensinar o
+        // contrário à equipa.
+        if (! empty($validated['template'])) {
+            $body = TeamWhatsAppTemplates::render($team, $validated['template'], $clientName, Auth::user()->name);
+            if ($body === null) {
+                return back()->withErrors(['template' => 'Modelo desconhecido para esta equipa.']);
+            }
+        } else {
+            $body = trim((string) $validated['body']);
+            if ($body === '') {
+                return back()->withErrors(['body' => 'Escreva a mensagem.']);
+            }
+            if (! TeamWhatsApp::window($type, $subjectId)['open']) {
+                return back()->withErrors(['body' => 'A janela de 24 h está fechada: só pode enviar um modelo.']);
+            }
+        }
 
         TeamWhatsApp::recordOutbound(Auth::user(), $team, $type, $subjectId, $phone, $body);
 
@@ -64,11 +81,12 @@ class TeamWhatsAppController extends Controller
     }
 
     /**
-     * The subject, checked the way its page checks it, plus the client's number.
+     * The subject, checked the way its page checks it, plus the client's number
+     * and name (LF-1772: the name fills the templates).
      * 404 when the user may not see it (as the page), 403 when they see it but
      * may not write. The number is null when there is no usable one.
      *
-     * @return array{0:string,1:string,2:int,3:?string}
+     * @return array{0:string,1:string,2:int,3:?string,4:?string}
      */
     private function resolveWritable(string $subject, int $id): array
     {
@@ -82,10 +100,11 @@ class TeamWhatsAppController extends Controller
             if (! TeamWhatsApp::policyWritableBy($user, $policy)) {
                 abort(403, 'Sem permissão para escrever ao cliente desta apólice.');
             }
-            $raw = ClientContactResolver::for([$policy->taxpayer_number], [$policy->id])
-                ->contact($policy->taxpayer_number, $policy->id, null)['phone'];
+            $contact = ClientContactResolver::for([$policy->taxpayer_number], [$policy->id])
+                ->contact($policy->taxpayer_number, $policy->id, $policy->holder_name);
 
-            return ['seguros', TeamWhatsApp::SUBJECT_POLICY, (int) $policy->id, $this->usablePhone($raw)];
+            return ['seguros', TeamWhatsApp::SUBJECT_POLICY, (int) $policy->id, $this->usablePhone($contact['phone'] ?? null),
+                ($contact['name'] ?? null) ?: $policy->holder_name];
         }
 
         if ($subject === 'imobiliario') {
@@ -97,7 +116,7 @@ class TeamWhatsAppController extends Controller
                 abort(403, 'Sem permissão para escrever ao cliente deste processo.');
             }
 
-            return ['imobiliario', TeamWhatsApp::SUBJECT_REAL_ESTATE, (int) $process->id, $this->usablePhone($process->owner_phone)];
+            return ['imobiliario', TeamWhatsApp::SUBJECT_REAL_ESTATE, (int) $process->id, $this->usablePhone($process->owner_phone), $process->owner_name];
         }
 
         abort(404);
