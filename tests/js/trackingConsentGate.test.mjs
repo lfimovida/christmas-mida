@@ -300,11 +300,15 @@ test('nos simuladores as tags carregam e o gtag recebe o URL sem tokens', async 
     initTracking();
 
     assert.ok(browser.sources().some((src) => src.includes('googletagmanager.com')));
-    const configCall = browser.window.dataLayer.map((args) => [...args]).find((args) => args[0] === 'config');
-    assert.deepEqual(configCall[2], {
+    const calls = browser.window.dataLayer.map((args) => [...args]);
+    const expected = {
         page_location: 'https://lf-staging-consent.outsmartis.dev/publico/simular/vida-pleno',
         page_referrer: 'https://lf-staging-consent.outsmartis.dev/publico/docs/:token',
-    });
+    };
+    assert.deepEqual(calls.find((args) => args[0] === 'set')[1], expected);
+    assert.deepEqual(calls.find((args) => args[0] === 'config')[2], expected);
+    // The pixel must not send its own PageView (with the new URL) on Inertia visits.
+    assert.equal(browser.window.fbq.disablePushState, true);
 });
 
 test('uma visita Inertia de um simulador para uma página de token recarrega para tirar as tags', async () => {

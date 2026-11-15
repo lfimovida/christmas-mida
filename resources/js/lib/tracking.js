@@ -131,10 +131,14 @@ function loadGoogleAds(id) {
     window.gtag('js', new Date());
     // LF-100874: never the raw URL. gtag's default page_view sends
     // location.href and document.referrer; send the scrubbed ones instead.
-    window.gtag('config', id, {
+    // `set` makes them the default for every later event too (conversions),
+    // `config` for the page_view it fires itself.
+    const scrubbed = {
         page_location: scrubUrl(window.location && window.location.href),
         page_referrer: scrubUrl(typeof document !== 'undefined' ? document.referrer : ''),
-    });
+    };
+    window.gtag('set', scrubbed);
+    window.gtag('config', id, scrubbed);
 }
 
 function loadMetaPixel(id) {
@@ -155,6 +159,10 @@ function loadMetaPixel(id) {
     'https://connect.facebook.net/en_US/fbevents.js');
     /* eslint-enable */
 
+    // LF-100874 — the pixel fires its own PageView on every pushState (an
+    // Inertia visit), with the NEW url, before our reload net can run. Off:
+    // only the full-load PageView below is sent.
+    window.fbq.disablePushState = true;
     window.fbq('init', id);
     window.fbq('track', 'PageView');
 }
