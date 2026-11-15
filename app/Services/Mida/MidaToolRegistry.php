@@ -2909,12 +2909,38 @@ class MidaToolRegistry
         return $result;
     }
 
-    /** The turn talks about notifications/alerts or about marking things read. */
+    /**
+     * The person is talking about notifications: in this message, in one of
+     * their own last two messages before it («tenho notificações por ler?» →
+     * «sim, marca todas»), or from the notifications page. Only the person's
+     * own words count, never the model's or a tool's.
+     */
+    private function turnIsAboutNotifications(User $user): bool
+    {
+        if (self::asksAboutNotifications($this->turnText)) {
+            return true;
+        }
+        $path = $this->turnClient['page']['path'] ?? null;
+        if (is_string($path) && preg_match('#^/notificacoes(/|\?|$)#', $path)) {
+            return true;
+        }
+        if ($this->conversationId === null) {
+            return false;
+        }
+
+        return \App\Models\MidaMessage::where('conversation_id', $this->conversationId)
+            ->whereHas('conversation', fn ($q) => $q->where('user_id', $user->id))
+            ->where('role', 'user')
+            ->orderByDesc('id')->limit(3)->pluck('content')
+            ->contains(fn ($content) => self::asksAboutNotifications(is_string($content) ? $content : null));
+    }
+
+    /** Words about notifications/alerts or marking them read (pt-PT, accents folded). */
     private static function asksAboutNotifications(#[\SensitiveParameter] ?string $text): bool
     {
         $text = mb_strtolower(\Illuminate\Support\Str::ascii((string) $text));
 
-        return (bool) preg_match('/\b(notifica\w*|avisos?|alertas?|lid[oa]s?|vist[oa]s?|por ler)\b/u', $text);
+        return (bool) preg_match('/\b(notifica\w*|avisos?|alertas?|sino|lid[oa]s?|por ler)\b/u', $text);
     }
 
     private function markNotificationRead(array $args, User $user): array
@@ -2927,7 +2953,7 @@ class MidaToolRegistry
         }
 
         if ($all) {
-            if ($this->isDryRun($args) && ! self::asksAboutNotifications($this->turnText)) {
+            if ($this->isDryRun($args) && ! $this->turnIsAboutNotifications($user)) {
                 // LF-100887 — DEV 15/11: «Marca as comissões do mês passado como
                 // pagas» came back as «marcar TODAS as notificações como lidas»:
                 // with no tool for the real ask, the model offered the nearest
