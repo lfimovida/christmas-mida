@@ -6,6 +6,8 @@
  *
  * Repõe, de OUTRO formador (uma ficha de formador sintética, conta
  * e2e+formador-ambito@invalid.example SEM papéis, que nunca inicia sessão):
+ *   - um teste do diretor (formador_id null), que o formador ABRE: o controlo
+ *     positivo da spec (o 403 dos outros só pode vir do âmbito);
  *   - uma turma dele (formador_id = essa ficha; não é global e o formador do
  *     lado só-leitura não está nela como formador adicional);
  *   - um teste (academy_quizzes), um rascunho (academy_quiz_drafts) e uma
@@ -42,6 +44,7 @@ const CLASS_NAME = 'E2E Âmbito — turma de outro formador';
 const QUIZ_TITLE = 'E2E Âmbito — teste de outro formador';
 const DRAFT_TITLE = 'E2E Âmbito — rascunho de outro formador';
 const SCHEDULE_TITLE = 'E2E Âmbito — sessão de outro formador';
+const DIRECTOR_QUIZ_TITLE = 'E2E Âmbito — teste do diretor (controlo)';
 
 function refuse(string $why): never
 {
@@ -113,6 +116,7 @@ if ($dry) {
     foreach ([
         'turma' => AcademyClass::where('nome', CLASS_NAME),
         'teste' => AcademyQuiz::where('titulo', QUIZ_TITLE),
+        'teste do diretor' => AcademyQuiz::where('titulo', DIRECTOR_QUIZ_TITLE),
         'rascunho' => AcademyQuizDraft::where('titulo', DRAFT_TITLE),
         'sessão' => AcademySchedule::where('title', SCHEDULE_TITLE),
     ] as $what => $q) {
@@ -162,6 +166,13 @@ $ids = DB::transaction(function () use ($readerTrainer) {
         'formador_id' => $other->id, 'module_id' => null, 'pontuacao_maxima' => 20, 'is_active' => true,
     ])->save();
 
+    $directorQuiz = oneOrNone(AcademyQuiz::where('titulo', DIRECTOR_QUIZ_TITLE), 'teste do diretor');
+    $directorQuiz ??= new AcademyQuiz();
+    $directorQuiz->forceFill([
+        'titulo' => DIRECTOR_QUIZ_TITLE, 'descricao' => 'Sintético (LF-100913): o formador abre-o (teste do diretor).',
+        'formador_id' => null, 'module_id' => null, 'pontuacao_maxima' => 20, 'is_active' => true,
+    ])->save();
+
     $draft = oneOrNone(AcademyQuizDraft::where('titulo', DRAFT_TITLE), 'rascunho');
     $draft ??= new AcademyQuizDraft();
     $draft->forceFill([
@@ -181,7 +192,7 @@ $ids = DB::transaction(function () use ($readerTrainer) {
 
     return [
         'otherTrainerId' => $other->id, 'readerTrainerId' => $readerTrainer->id, 'classId' => $class->id,
-        'quizId' => $quiz->id, 'draftId' => $draft->id, 'scheduleId' => $schedule->id,
+        'quizId' => $quiz->id, 'directorQuizId' => $directorQuiz->id, 'draftId' => $draft->id, 'scheduleId' => $schedule->id,
     ];
 });
 

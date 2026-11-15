@@ -13,7 +13,7 @@ import { expectPageLoads, expectRefused } from '../../helpers/smoke.helper';
 // formando (#12), esquemas dos links (#39), as atribuições POST (422).
 // Sem o ficheiro a spec FALHA (nunca salta). Só GETs.
 
-const KEYS = ['quizId', 'draftId', 'scheduleId'] as const;
+const KEYS = ['quizId', 'directorQuizId', 'draftId', 'scheduleId'] as const;
 type ScopeIds = Record<(typeof KEYS)[number], number>;
 
 function loadIds(): ScopeIds {
@@ -39,8 +39,12 @@ const ROUTES: [string, (ids: ScopeIds) => string][] = [
 test.describe('Formador — registos de outro formador', () => {
   test.use({ role: 'trainer' });
 
-  test('não abre o teste, o rascunho nem a sessão de outro formador (403)', async ({ page }) => {
+  test('não abre o teste, o rascunho nem a sessão de outro formador (403)', async ({ page, pageErrors }) => {
     const ids = loadIds();
+    // Controlo positivo: o formador entra na rota do formador e abre um teste
+    // do diretor (formador_id null) — o 403 abaixo só pode vir do âmbito.
+    await expectPageLoads(page, pageErrors, '/academia/formador/quizzes');
+    await expectPageLoads(page, pageErrors, `/academia/formador/quizzes/${ids.directorQuizId}`);
     for (const [, path] of ROUTES) {
       await expectRefused(page, path(ids), '403');
     }
