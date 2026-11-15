@@ -353,12 +353,18 @@ class ReviewPagesUserShapeTest extends TestCase
         [$consultant, $director] = $this->supervisedConsultant();
         $proposal = $this->insuranceProposalWithDetails($consultant);
         \App\Models\ProposalStatusHistory::create(['proposal_id' => $proposal->id, 'proposal_status_id' => $proposal->proposal_status_id, 'user_id' => $director->id]);
+        // The person the proposal is assigned to (t3z, #1259 review).
+        Role::findOrCreate('AdministrativeCoordinator', 'web');
+        $assignee = $this->withPii($this->user('Atribuída Sonda', 'AdministrativeCoordinator'));
+        $proposal->forceFill(['assigned_id' => $assignee->id])->save();
 
         $props = $this->open($this->ceo, 'proposal.review-insurance-specific', ['id' => $proposal->id])->assertOk()->viewData('page')['props'];
 
         $this->assertOnly(['id', 'name'], $props['proposal']['creator'] ?? null, 'creator');
         $this->assertOnly(['id', 'name', 'role'], $props['proposal']['supervisor'] ?? null, 'supervisor');
         $this->assertSame('Diretora Sonda', $props['proposal']['supervisor']['name']);
+        $this->assertOnly(['id', 'name'], $props['proposal']['assignee'] ?? null, 'assignee');
+        $this->assertSame('Atribuída Sonda', $props['proposal']['assignee']['name']);
         $author = collect($props['statusHistory'])->firstWhere('user_id', $director->id)['user'] ?? null;
         $this->assertOnly(['id', 'name', 'roles'], $author, 'statusHistory.user');
         $this->assertSame('TeamDirector', $author['roles'][0]['name'] ?? null, 'o papel continua lá (StatusHistoryModal)');

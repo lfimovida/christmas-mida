@@ -1367,6 +1367,7 @@ class ProposalsController extends Controller
         // label the page prints where the name was is put back afterwards.
         $proposalPayload = $proposal->toArray();
         $proposalPayload['creator'] = self::userForProps($proposal->creator);
+        $proposalPayload['assignee'] = self::userForProps($proposal->assignee); // t3z review of #1259
         $policyPayload = $policy?->toArray();
 
         if ($isCoordinator) {
