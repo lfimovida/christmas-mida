@@ -118,4 +118,24 @@ class RgpdFullyAcceptedWithdrawnHolderTest extends TestCase
 
         $this->assertFalse($proposal->fresh()->rgpdFullyAccepted());
     }
+
+    /**
+     * Mutant O1 (t3z, adversarial-2): without the `$consents->isEmpty()` →
+     * false check the loop is skipped and the answer falls through to
+     * pendingRgpdHolderNames(), which is [] for a legacy (pre-cutoff) process.
+     * A legacy process with NO consent at all would then read «fully accepted»
+     * and open the AI triage and the documents request.
+     */
+    public function test_a_legacy_process_with_no_consent_rows_is_not_accepted(): void
+    {
+        $proposal = $this->process(['João Silva']);
+        $proposal->forceFill(['rgpd_consent_flow_exempt' => true])->save();
+
+        $fresh = $proposal->fresh();
+        // Precondition that makes the isEmpty check the only guard.
+        $this->assertTrue($fresh->predatesRgpdConsentFlow());
+        $this->assertSame([], $fresh->pendingRgpdHolderNames());
+        $this->assertFalse($fresh->rgpdFullyAccepted(),
+            'no consent rows must never mean «accepted», legacy or not (LF-100849 O1)');
+    }
 }
