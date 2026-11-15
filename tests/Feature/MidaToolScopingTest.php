@@ -303,6 +303,8 @@ class MidaToolScopingTest extends TestCase
         $this->leadFor($this->agent, 'Minha por dono');
         $this->leadFor(null, 'Minha atribuída', ['assigned_consultant_id' => $this->agent->id]);
         $this->leadFor($this->otherAgent, 'Resgatada no centro', ['pool_state' => 'resgatada']);
+        // Rescued from the caller: back in the centre, no longer his (pool checked first).
+        $this->leadFor($this->agent, 'Minha resgatada', ['pool_state' => 'resgatada']);
         $this->leadFor(null, 'Do centro', ['source' => 'centro_lf', 'pool_state' => 'pool']);
         $this->leadFor(null, 'Sem dono');
 
@@ -313,6 +315,7 @@ class MidaToolScopingTest extends TestCase
             'Do centro' => 'centro_de_leads',
             'Minha atribuída' => 'sua',
             'Minha por dono' => 'sua',
+            'Minha resgatada' => 'centro_de_leads',
             'Resgatada no centro' => 'centro_de_leads',
             'Sem dono' => 'por_atribuir',
         ], $whose);
