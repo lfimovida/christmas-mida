@@ -738,6 +738,105 @@ class AcademyUnconvertedContractRetentionTest extends TestCase
         ])->values()->all();
     }
 
+    /**
+     * LF-100872 (A17) — a linha com o contrato assinado mas já sem minuta (a
+     * minuta saiu do disco por outro caminho) continua a ter o NIF, o CC e o
+     * IBAN no PDF assinado: a varredura tem de a apanhar pela coluna do assinado.
+     */
+    public function test_a_signed_contract_without_its_minuta_is_still_swept(): void
+    {
+        $trainee = $this->makeTrainee();
+        $contract = $this->makeContract($trainee, submittedAt: now()->subDays(120));
+        $signed = $contract->signed_contract_path;
+        AcademyConsultantContract::whereKey($contract->id)->update(['contract_path' => null]);
+
+        $this->artisan('academy:purge-contract-id-documents')->assertExitCode(0);
+
+        Storage::disk('private')->assertMissing($signed);
+        $fresh = $contract->fresh();
+        $this->assertNull($fresh->signed_contract_path);
+        $this->assertNotNull($fresh->contract_purged_at);
+    }
+
+    /**
+     * LF-100872 (A23) — a minuta gerada ONTEM, depois de uma entrega e de uma
+     * rejeição antigas, é o processo vivo: a geração conta para «a última coisa
+     * que aconteceu» como a entrega e a rejeição.
+     */
+    public function test_a_minuta_generated_recently_after_an_old_rejection_is_not_purged(): void
+    {
+        $trainee = $this->makeTrainee();
+        $contract = $this->makeContract(
+            $trainee,
+            submittedAt: now()->subDays(300),
+            status: AcademyConsultantContract::STATUS_REJECTED,
+            rejectedAt: now()->subDays(120),
+            generatedAt: now()->subDay(),
+        );
+
+        $this->artisan('academy:purge-contract-id-documents')->assertExitCode(0);
+
+        Storage::disk('private')->assertExists($contract->contract_path);
+        $this->assertNull($contract->fresh()->contract_purged_at);
+    }
+
+    /**
+     * LF-100872 (A25) — o espelho do teste do assinado: uma minuta NOVA gerada
+     * depois de a varredura ter carregado a linha não pode ser apagada nem
+     * ficar órfã.
+     */
+    public function test_a_purge_over_a_stale_copy_never_touches_a_newer_minuta(): void
+    {
+        $trainee = $this->makeTrainee();
+        $stale = $this->makeContract($trainee, submittedAt: now()->subDays(400));
+
+        $newPath = "academy/contracts/{$trainee->id}/minuta-nova.pdf";
+        Storage::disk('private')->put($newPath, '%PDF-1.4 minuta nova');
+        AcademyConsultantContract::whereKey($stale->id)->update(['contract_path' => $newPath]);
+
+        $purged = app(\App\Services\Academy\AcademyConsultantContractService::class)
+            ->purgeContractFiles($stale, AcademyConsultantContract::PURGE_UNCONVERTED);
+
+        $this->assertFalse($purged);
+        $fresh = $stale->fresh();
+        $this->assertSame($newPath, $fresh->contract_path, 'a minuta nova não pode ficar órfã');
+        $this->assertNull($fresh->contract_purged_at);
+        Storage::disk('private')->assertExists($newPath);
+        Storage::disk('private')->assertExists($fresh->signed_contract_path);
+    }
+
+    /**
+     * LF-100872 (A27) — sem ficheiro não há tipo de ficheiro: o mime do
+     * assinado sai com ele, senão a linha diz que há um PDF que já não existe.
+     */
+    public function test_the_purge_clears_the_signed_contract_mime(): void
+    {
+        $trainee = $this->makeTrainee();
+        $contract = $this->makeContract($trainee, submittedAt: now()->subDays(120));
+        $this->assertSame('application/pdf', $contract->signed_contract_mime);
+
+        $this->artisan('academy:purge-contract-id-documents')->assertExitCode(0);
+
+        $this->assertNull($contract->fresh()->signed_contract_mime);
+    }
+
+    /**
+     * LF-100872 (A15) — a fronteira da janela do BI/CC: uma entrega feita há
+     * EXATAMENTE a janela já está fora dela; um segundo depois do limite, ainda
+     * não.
+     */
+    public function test_the_id_window_includes_its_exact_boundary(): void
+    {
+        $this->freezeTime();
+        $edge = $this->makeContract($this->makeTrainee(), submittedAt: now()->subDays(30));
+        $inside = $this->makeContract($this->makeTrainee(), submittedAt: now()->subDays(30)->addSecond());
+
+        $this->artisan('academy:purge-contract-id-documents')->assertExitCode(0);
+
+        $this->assertNull($edge->fresh()->id_document_path, 'exatamente 30 dias: já fora da janela');
+        $this->assertNotNull($inside->fresh()->id_document_path, '30 dias menos um segundo: ainda dentro');
+    }
+
     private function makeTrainee(string $status = 'in_training'): AcademyTrainee
     {
         $user = User::factory()->create();
