@@ -12,6 +12,10 @@
 // cima, com filtro por canal; a janela de 24 h (aberta: texto livre; fechada:
 // só modelo) e os modelos escritos a partir dos nossos emails. O servidor
 // manda e confirma a regra da janela; aqui só se desenha.
+//
+// LF-1772 (fatia 2): separador «Reunião» ao lado do WhatsApp — plataforma,
+// ligação, data e hora, «A Mida entra e faz a ata». O convite segue por email
+// e WhatsApp (simulação); as reuniões aparecem na linha do tempo.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { router } from "@inertiajs/react";
 import { FaWhatsapp } from "react-icons/fa";
@@ -30,6 +34,7 @@ export default function TeamWhatsAppPanel({ panel, userId, className = "mb-6" })
     const [inbound, setInbound] = useState("");
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState(null);
+    const [composer, setComposer] = useState("whatsapp");
     const seen = useRef(new Set(messages.map((m) => m.id)));
     const unseen = useMemo(() => (collapsed ? unseenInbound(messages, seen.current) : 0), [collapsed, messages]);
 
@@ -127,9 +132,29 @@ export default function TeamWhatsAppPanel({ panel, userId, className = "mb-6" })
                 </div>
             )}
 
-            {panel.can_write && panel.window && <WindowBanner window={panel.window} />}
+            {panel.can_write && panel.meeting && (
+                <div className="mb-3 flex gap-2" role="tablist" aria-label="Nova comunicação">
+                    {[{ key: "whatsapp", label: "WhatsApp" }, { key: "meeting", label: "Reunião" }].map((t) => (
+                        <button
+                            key={t.key}
+                            type="button"
+                            role="tab"
+                            aria-selected={composer === t.key}
+                            onClick={() => setComposer(t.key)}
+                            className={`min-h-[44px] rounded-full border px-4 text-sm font-bold ${composer === t.key ? "border-neutral-900 bg-neutral-900 text-white" : "border-neutral-300 bg-white text-neutral-700"}`}
+                            data-testid={`team-composer-tab-${t.key}`}
+                        >
+                            {t.label}
+                        </button>
+                    ))}
+                </div>
+            )}
 
-            {panel.can_write ? (
+            {panel.can_write && panel.window && composer !== "meeting" && <WindowBanner window={panel.window} />}
+
+            {panel.can_write && panel.meeting && composer === "meeting" ? (
+                <MeetingForm meeting={panel.meeting} team={panel.team} />
+            ) : panel.can_write ? (
                 <form onSubmit={(e) => { e.preventDefault(); post(panel.routes.send, body, setBody, template); }} className="flex flex-col gap-2">
                     {templates.length > 0 && (
                         <div>
@@ -205,7 +230,14 @@ const CHANNELS = [
     { key: "all", label: "Tudo" },
     { key: "whatsapp", label: "WhatsApp" },
     { key: "email", label: "Email" },
+    { key: "meeting", label: "Reuniões" },
 ];
+
+const CHIP = {
+    email: { label: "Email", cls: "bg-sky-100 text-sky-900" },
+    meeting: { label: "Reunião", cls: "bg-violet-100 text-violet-900" },
+    whatsapp: { label: "WhatsApp", cls: "bg-emerald-100 text-emerald-900" },
+};
 
 // LF-1772 — linha do tempo única, mais recente em cima.
 function Timeline({ items, channel, setChannel }) {
@@ -233,8 +265,8 @@ function Timeline({ items, channel, setChannel }) {
                     const out = i.direction === "outbound";
                     return (
                         <li key={i.key} className="flex items-start gap-2" data-channel={i.channel} data-direction={i.direction}>
-                            <span className={`mt-1 shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold ${i.channel === "email" ? "bg-sky-100 text-sky-900" : "bg-emerald-100 text-emerald-900"}`}>
-                                {i.channel === "email" ? "Email" : "WhatsApp"}
+                            <span className={`mt-1 shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold ${(CHIP[i.channel] ?? CHIP.whatsapp).cls}`}>
+                                {(CHIP[i.channel] ?? CHIP.whatsapp).label}
                             </span>
                             <div className={`min-w-0 flex-1 rounded-2xl border px-3 py-2 ${out ? "border-amber-100 bg-amber-50/60" : "border-neutral-200 bg-white"}`}>
                                 <p className="flex flex-wrap justify-between gap-2 text-[11px] font-bold text-neutral-600">
@@ -242,8 +274,11 @@ function Timeline({ items, channel, setChannel }) {
                                     <span className="font-normal text-neutral-500">{i.at_formatted}</span>
                                 </p>
                                 <p className="whitespace-pre-wrap break-words text-sm text-neutral-900">{i.body}</p>
-                                <p className="mt-1 text-[11px]">
+                                <p className="mt-1 flex flex-wrap items-center gap-2 text-[11px]">
                                     <span className="rounded-full bg-amber-100 px-2 py-0.5 font-bold text-amber-900" data-testid="team-whatsapp-status">{i.status_label}</span>
+                                    {i.join_url && (
+                                        <a href={i.join_url} target="_blank" rel="noopener noreferrer" className="font-bold text-neutral-700 underline">Abrir ligação</a>
+                                    )}
                                 </p>
                             </div>
                         </li>
@@ -264,5 +299,87 @@ function WindowBanner({ window: w }) {
         <p className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900" data-testid="team-whatsapp-window" data-open="false">
             Janela de 24 h fechada: o cliente não escreveu nas últimas 24 h, por isso só pode enviar um modelo.
         </p>
+    );
+}
+
+// LF-1772 (fatia 2) — marcar uma reunião. O servidor valida tudo (ligação da
+// plataforma, data no futuro, declaração do organizador com a Mida).
+const CONSENT_TONE = { given: "text-emerald-700", withdrawn: "text-danger", pending: "text-amber-800", none: "text-neutral-600" };
+
+function MeetingForm({ meeting, team }) {
+    const [platform, setPlatform] = useState(meeting.platforms[0]?.key ?? "zoom");
+    const [joinUrl, setJoinUrl] = useState("");
+    const [startsAt, setStartsAt] = useState("");
+    const [withMida, setWithMida] = useState(false);
+    const [authority, setAuthority] = useState(false);
+    const [busy, setBusy] = useState(false);
+    const [errors, setErrors] = useState({});
+    const consentWithdrawn = meeting.consent?.state === "withdrawn";
+
+    const submit = (e) => {
+        e.preventDefault();
+        if (busy) return;
+        setBusy(true);
+        setErrors({});
+        router.post(meeting.route, { platform, join_url: joinUrl, starts_at: startsAt, with_mida: withMida, authority_confirmed: withMida && authority }, {
+            preserveScroll: true,
+            only: ["teamWhatsApp", "flash", "errors"],
+            onSuccess: () => { setJoinUrl(""); setStartsAt(""); setWithMida(false); setAuthority(false); },
+            onError: (errs) => setErrors(errs),
+            onFinish: () => setBusy(false),
+        });
+    };
+
+    const id = (k) => `team-meet-${k}-${team}`;
+    return (
+        <form onSubmit={submit} className="flex flex-col gap-3" data-testid="team-meeting-form">
+            <div>
+                <span className="text-xs font-bold text-neutral-700">Plataforma</span>
+                <div className="mt-1 flex flex-wrap gap-2" role="group" aria-label="Plataforma">
+                    {meeting.platforms.map((p) => (
+                        <button key={p.key} type="button" aria-pressed={platform === p.key} onClick={() => setPlatform(p.key)}
+                            className={`min-h-[44px] rounded-full border px-4 text-sm font-bold ${platform === p.key ? "border-neutral-900 bg-neutral-900 text-white" : "border-neutral-300 bg-white text-neutral-700"}`}>
+                            {p.label}
+                        </button>
+                    ))}
+                </div>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                    <label htmlFor={id("url")} className="text-xs font-bold text-neutral-700">Ligação da reunião</label>
+                    <input id={id("url")} type="url" inputMode="url" value={joinUrl} onChange={(e) => setJoinUrl(e.target.value)} placeholder="https://…" required
+                        className="mt-1 min-h-[44px] w-full rounded-lg border border-neutral-300 px-3 text-sm" />
+                    {errors.join_url && <p role="alert" className="mt-1 text-xs text-danger">{errors.join_url}</p>}
+                </div>
+                <div>
+                    <label htmlFor={id("when")} className="text-xs font-bold text-neutral-700">Quando <span className="font-normal text-neutral-500">(hora de Lisboa)</span></label>
+                    <input id={id("when")} type="datetime-local" value={startsAt} onChange={(e) => setStartsAt(e.target.value)} required
+                        className="mt-1 min-h-[44px] w-full rounded-lg border border-neutral-300 px-3 text-sm" />
+                    {errors.starts_at && <p role="alert" className="mt-1 text-xs text-danger">{errors.starts_at}</p>}
+                </div>
+            </div>
+            <label htmlFor={id("mida")} className="flex min-h-[44px] cursor-pointer items-center gap-3 rounded-lg bg-neutral-50 px-3">
+                <input id={id("mida")} type="checkbox" checked={withMida} disabled={consentWithdrawn} onChange={(e) => setWithMida(e.target.checked)} className="h-5 w-5" />
+                <span className="text-sm font-bold text-neutral-900">A Mida entra e faz a ata</span>
+            </label>
+            <p className={`-mt-1 text-xs ${CONSENT_TONE[meeting.consent?.state] ?? "text-neutral-600"}`} data-testid="team-meeting-consent" data-state={meeting.consent?.state}>
+                {meeting.consent?.label}{meeting.consent?.at_formatted ? ` (${meeting.consent.at_formatted})` : ""}
+            </p>
+            {withMida && (
+                <label htmlFor={id("authority")} className="flex cursor-pointer items-start gap-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2">
+                    <input id={id("authority")} type="checkbox" checked={authority} onChange={(e) => setAuthority(e.target.checked)} className="mt-0.5 h-5 w-5" />
+                    <span className="text-xs text-amber-900">{meeting.authority_text}</span>
+                </label>
+            )}
+            {errors.authority_confirmed && <p role="alert" className="text-xs text-danger">{errors.authority_confirmed}</p>}
+            <p className="text-xs text-neutral-600">
+                O convite segue {meeting.has_email ? "por email e por WhatsApp" : "por WhatsApp (sem email do cliente)"}, com a ligação. O WhatsApp fica registado como simulação.
+            </p>
+            <button type="submit" disabled={busy || !joinUrl.trim() || !startsAt || (withMida && !authority)}
+                className="min-h-[44px] self-start rounded-full bg-neutral-900 px-5 text-sm font-bold text-white disabled:cursor-not-allowed disabled:bg-neutral-300 disabled:text-neutral-600">
+                {busy ? "A marcar…" : "Marcar reunião"}
+            </button>
+            {errors.platform && <p role="alert" className="text-xs text-danger">{errors.platform}</p>}
+        </form>
     );
 }

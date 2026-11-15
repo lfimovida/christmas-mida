@@ -160,6 +160,8 @@ final class TeamWhatsApp
             emails: [],
             sendRoute: route('team-whatsapp.send', ['subject' => 'apolice', 'id' => $policy->id]),
             injectRoute: route('team-whatsapp.simulate-inbound', ['subject' => 'apolice', 'id' => $policy->id]),
+            // LF-1772 fatia 2: as apólices não têm email do cliente.
+            meeting: TeamMeetings::panel(self::SUBJECT_POLICY, (int) $policy->id, false, route('team-whatsapp.meeting', ['subject' => 'apolice', 'id' => $policy->id])),
         );
     }
 
@@ -189,6 +191,9 @@ final class TeamWhatsApp
             emails: self::realEstateEmails($process),
             sendRoute: route('team-whatsapp.send', ['subject' => 'imobiliario', 'id' => $process->id]),
             injectRoute: route('team-whatsapp.simulate-inbound', ['subject' => 'imobiliario', 'id' => $process->id]),
+            meeting: TeamMeetings::panel(self::SUBJECT_REAL_ESTATE, (int) $process->id,
+                filter_var((string) $process->owner_email, FILTER_VALIDATE_EMAIL) !== false,
+                route('team-whatsapp.meeting', ['subject' => 'imobiliario', 'id' => $process->id])),
         );
     }
 
@@ -196,6 +201,7 @@ final class TeamWhatsApp
         string $team, string $subjectType, int $subjectId, string $clientName, string $clientRole,
         ?string $clientPhoneLabel, bool $phoneUsable, array $consent, bool $canWrite,
         ?string $senderName, array $emails, string $sendRoute, string $injectRoute,
+        ?array $meeting = null,
     ): array {
         $number = self::teamNumber($team);
         $messages = TeamWhatsAppMessage::query()
@@ -237,10 +243,12 @@ final class TeamWhatsApp
             'max_body' => self::MAX_BODY,
             'messages' => $messages,
             // LF-1772: Comunicações = WhatsApp + emails ao cliente, mais recente em cima.
-            'timeline' => self::timeline($messages, $emails),
+            // LF-1772 fatia 2: + as reuniões marcadas.
+            'timeline' => self::timeline($messages, array_merge($emails, TeamMeetings::timelineItems($subjectType, $subjectId))),
             'window' => self::window($subjectType, $subjectId),
             'templates' => TeamWhatsAppTemplates::forTeam($team, $clientName, $senderName),
             'routes' => ['send' => $sendRoute, 'simulate_inbound' => $injectRoute],
+            'meeting' => $meeting,
         ];
     }
 
@@ -377,6 +385,8 @@ final class TeamWhatsApp
     /** Apaga a conversa de uma apólice/processo que deixou de existir. */
     public static function forgetSubject(string $subjectType, int $subjectId): int
     {
+        TeamMeetings::forgetSubject($subjectType, $subjectId);
+
         return TeamWhatsAppMessage::where('subject_type', $subjectType)->where('subject_id', $subjectId)->delete();
     }
 

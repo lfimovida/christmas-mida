@@ -1,0 +1,201 @@
+<?php
+
+namespace App\Services\TeamWhatsApp;
+
+use App\Models\MidaMeeting;
+use App\Models\TeamMeeting;
+use App\Models\TeamRecordingConsent;
+use App\Models\User;
+use App\Services\EmailNotificationService;
+use Carbon\CarbonInterface;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
+
+/**
+ * LF-1772 (fatia 2) — o separador «Reunião» das Comunicações.
+ *
+ * Marcar: a reunião fica no registo; o convite segue por email (tipo
+ * `team_meeting_invite`, Admin → Definições de Email) e por WhatsApp (fase 1
+ * do LF-100389: grava-se como simulação, nada sai). Os dois levam a ligação.
+ *
+ * «A Mida entra e faz a ata»: a Mida só entra com o consentimento do cliente
+ * para gravar, pedido UMA vez por registo (André, 15/11): se ainda não existe,
+ * o convite leva a ligação para a página pública onde o cliente o dá ou recusa;
+ * depois disso nenhum convite o volta a pedir. Retirar é na mesma página.
+ * Quem marca confirma também a declaração do organizador da Mida Meet
+ * (MeetingAuthority, André 29/10).
+ *
+ * Fatia 3 (com o Francisco): a Mida entra sozinha à hora marcada e a ata
+ * aparece aqui. Nesta fatia a intenção e o consentimento ficam registados.
+ */
+final class TeamMeetings
+{
+    public const TYPE_KEY = 'team_meeting_invite';
+
+    public const MAX_AHEAD_DAYS = 365;
+
+    public static function consentFor(string $subjectType, int $subjectId): ?TeamRecordingConsent
+    {
+        return TeamRecordingConsent::where('subject_type', $subjectType)->where('subject_id', $subjectId)->first();
+    }
+
+    /** @return array{state: string, label: string, at_formatted: ?string} */
+    public static function consentState(?TeamRecordingConsent $c): array
+    {
+        $fmt = fn (?CarbonInterface $t) => $t?->copy()->timezone('Europe/Lisbon')->format('d/m/Y H:i');
+
+        return match (true) {
+            $c === null || $c->requested_at === null && $c->accepted_at === null => ['state' => 'none', 'label' => 'Consentimento para gravar ainda não pedido: pede-se com o primeiro convite em que a Mida faz a ata.', 'at_formatted' => null],
+            $c->withdrawn_at !== null => ['state' => 'withdrawn', 'label' => 'O cliente retirou o consentimento para gravar: a Mida não entra.', 'at_formatted' => $fmt($c->withdrawn_at)],
+            $c->accepted_at !== null => ['state' => 'given', 'label' => 'O cliente autorizou a Mida a gravar e fazer a ata.', 'at_formatted' => $fmt($c->accepted_at)],
+            default => ['state' => 'pending', 'label' => 'Consentimento para gravar pedido, à espera do cliente: sem ele a Mida não entra.', 'at_formatted' => $fmt($c->requested_at)],
+        };
+    }
+
+    /**
+     * Marca a reunião e envia o convite.
+     *
+     * @param  array{team:string,subject_type:string,subject_id:int,client_name:?string,phone:?string,email:?string,related:?Model}  $subject
+     */
+    public static function schedule(User $user, array $subject, string $platform, string $joinUrl, CarbonInterface $startsAt, bool $withMida): TeamMeeting
+    {
+        [$meeting, $consentUrl] = DB::transaction(function () use ($user, $subject, $platform, $joinUrl, $startsAt, $withMida) {
+            $consentUrl = null;
+            if ($withMida) {
+                $consent = self::consentFor($subject['subject_type'], $subject['subject_id']);
+                // Pedido uma vez: só um registo sem pedido nenhum leva a ligação.
+                // Um pedido ainda por responder também a leva (é o mesmo token);
+                // dado ou retirado, não se volta a pedir.
+                if ($consent === null) {
+                    $consent = TeamRecordingConsent::create([
+                        'subject_type' => $subject['subject_type'],
+                        'subject_id' => $subject['subject_id'],
+                        'token' => Str::random(64),
+                        'requested_at' => now(),
+                    ]);
+                }
+                if ($consent->accepted_at === null && $consent->withdrawn_at === null) {
+                    $consentUrl = route('public.team-recording-consent.show', ['token' => $consent->token]);
+                }
+            }
+
+            $meeting = TeamMeeting::create([
+                'team' => $subject['team'],
+                'subject_type' => $subject['subject_type'],
+                'subject_id' => $subject['subject_id'],
+                'platform' => $platform,
+                'join_url' => $joinUrl,
+                'starts_at' => $startsAt,
+                'with_mida' => $withMida,
+                'authority_version' => $withMida ? \App\Services\MidaMeet\MeetingAuthority::VERSION : null,
+                'created_by' => $user->id,
+            ]);
+
+            $when = $startsAt->copy()->timezone('Europe/Lisbon')->format('d/m/Y \à\s H:i');
+            $text = TeamWhatsAppTemplates::meetingInvite($subject['client_name'], $user->name, MidaMeeting::PLATFORMS[$platform], $when, $joinUrl, $consentUrl);
+            $wa = TeamWhatsApp::recordOutbound($user, $subject['team'], $subject['subject_type'], $subject['subject_id'], $subject['phone'], $text);
+            $meeting->forceFill(['invite_whatsapp_message_id' => $wa->id])->save();
+
+            return [$meeting, $consentUrl];
+        });
+
+        self::sendEmail($meeting, $user, $subject, $consentUrl);
+
+        return $meeting;
+    }
+
+    private static function sendEmail(TeamMeeting $meeting, User $user, array $subject, ?string $consentUrl): void
+    {
+        $email = trim((string) ($subject['email'] ?? ''));
+        if ($email === '' || filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
+            $meeting->forceFill(['invite_email_status' => TeamMeeting::EMAIL_NO_ADDRESS])->save();
+
+            return;
+        }
+        if (! EmailNotificationService::isEnabled(self::TYPE_KEY)) {
+            $meeting->forceFill(['invite_email' => $email, 'invite_email_status' => TeamMeeting::EMAIL_DISABLED])->save();
+
+            return;
+        }
+
+        $first = trim((string) strtok(trim((string) $subject['client_name']), ' '));
+        try {
+            $ok = EmailNotificationService::send(self::TYPE_KEY, [
+                'team' => $meeting->team,
+                'client_name' => $first,
+                'consultant_name' => $user->name,
+                'platform_label' => MidaMeeting::PLATFORMS[$meeting->platform],
+                'when' => $meeting->starts_at->copy()->timezone('Europe/Lisbon')->format('d/m/Y \à\s H:i'),
+                'join_url' => $meeting->join_url,
+                'consent_url' => $consentUrl,
+            ], $subject['related'] ?? null, $email);
+        } catch (\Throwable $e) {
+            Log::warning("Convite da reunião #{$meeting->id}: email falhou — {$e->getMessage()}");
+            $ok = false;
+        }
+
+        $meeting->forceFill(['invite_email' => $email, 'invite_email_status' => $ok ? TeamMeeting::EMAIL_SENT : TeamMeeting::EMAIL_FAILED])->save();
+    }
+
+    /** O separador «Reunião»: plataformas, consentimento e as reuniões do registo. */
+    public static function panel(string $subjectType, int $subjectId, bool $hasEmail, string $scheduleRoute): array
+    {
+        return [
+            'platforms' => collect(MidaMeeting::PLATFORMS)->map(fn ($label, $key) => ['key' => $key, 'label' => $label])->values()->all(),
+            'consent' => self::consentState(self::consentFor($subjectType, $subjectId)),
+            'has_email' => $hasEmail,
+            'authority_text' => \App\Services\MidaMeet\MeetingAuthority::TEXT,
+            'route' => $scheduleRoute,
+        ];
+    }
+
+    /** As reuniões do registo, como itens da linha do tempo. */
+    public static function timelineItems(string $subjectType, int $subjectId): array
+    {
+        $consent = self::consentState(self::consentFor($subjectType, $subjectId))['state'];
+
+        return TeamMeeting::query()
+            ->where('subject_type', $subjectType)
+            ->where('subject_id', $subjectId)
+            ->with('creator:id,name')
+            ->orderByDesc('id')
+            ->limit(TeamWhatsApp::PANEL_LIMIT)
+            ->get()
+            ->map(function (TeamMeeting $m) use ($consent) {
+                $via = match ($m->invite_email_status) {
+                    TeamMeeting::EMAIL_SENT => 'convite por email e WhatsApp (simulação)',
+                    TeamMeeting::EMAIL_FAILED => 'o email do convite falhou · WhatsApp (simulação)',
+                    TeamMeeting::EMAIL_DISABLED => 'email de convite desligado nas Definições · WhatsApp (simulação)',
+                    default => 'sem email do cliente · convite só por WhatsApp (simulação)',
+                };
+
+                return [
+                    'key' => 'meet-' . $m->id,
+                    'channel' => 'meeting',
+                    'direction' => 'outbound',
+                    'author' => $m->creator?->name ?? 'Equipa',
+                    'body' => 'Reunião ' . (MidaMeeting::PLATFORMS[$m->platform] ?? $m->platform) . ' marcada para '
+                        . $m->starts_at->copy()->timezone('Europe/Lisbon')->format('d/m/Y H:i') . ' · ' . $via,
+                    'status_label' => ! $m->with_mida ? 'Sem a Mida' : match ($consent) {
+                        'given' => 'A Mida faz a ata',
+                        'withdrawn' => 'Mida: consentimento retirado',
+                        default => 'Mida: à espera do consentimento',
+                    },
+                    'join_url' => $m->join_url,
+                    'at' => $m->created_at?->toIso8601String(),
+                    'at_formatted' => $m->created_at?->timezone('Europe/Lisbon')->format('d/m/Y H:i'),
+                ];
+            })
+            ->all();
+    }
+
+    /** Apaga reuniões e consentimento de um registo que deixou de existir. */
+    public static function forgetSubject(string $subjectType, int $subjectId): int
+    {
+        TeamRecordingConsent::where('subject_type', $subjectType)->where('subject_id', $subjectId)->delete();
+
+        return TeamMeeting::where('subject_type', $subjectType)->where('subject_id', $subjectId)->delete();
+    }
+}
