@@ -106,3 +106,42 @@ export function globalFlashToasts(page) {
 export function toastId({ type, message }) {
     return `${type}:${message}`;
 }
+
+/**
+ * LF-100848 — quanto tempo um toast fica no ecrã. Pura; o `renderToast` do
+ * Components/toast.jsx aplica-a a TODOS os toasts (globais e das páginas).
+ *
+ * Porquê: o <Toaster /> não define `duration`, e o sonner fecha tudo aos 4 s.
+ * Os avisos do servidor chegam a ~250 caracteres e acabam com o que fazer
+ * («Verifique as Definições de Email e avise o cliente»); no telemóvel não há
+ * rato a pausar o toast, e o aviso sumia antes de ser lido.
+ *
+ * Regras:
+ *  - quem passa `duration` decide (incluindo `Infinity`);
+ *  - com um botão de ação (`action`) o toast fica até ser fechado;
+ *  - `warning` e `error`: ~70 ms por caractere (título + descrição), entre
+ *    6 s e 20 s, sempre com botão de fechar;
+ *  - `success` e `info` ficam como estavam (4 s do sonner).
+ *
+ * @returns {{duration?: number, closeButton?: boolean}}
+ */
+export const TOAST_MIN_MS = 6000;
+export const TOAST_MAX_MS = 20000;
+export const TOAST_MS_PER_CHAR = 70;
+
+export function toastTiming({ type, message, description, action, duration, closeButton } = {}) {
+    if (duration !== undefined && duration !== null) {
+        return { duration, closeButton };
+    }
+    if (action) {
+        return { duration: Infinity, closeButton: closeButton ?? true };
+    }
+    if (type !== 'warning' && type !== 'error') {
+        return { duration: undefined, closeButton };
+    }
+    const chars = [message, description]
+        .filter((t) => typeof t === 'string')
+        .reduce((n, t) => n + t.trim().length, 0);
+    const ms = Math.min(TOAST_MAX_MS, Math.max(TOAST_MIN_MS, chars * TOAST_MS_PER_CHAR));
+    return { duration: ms, closeButton: closeButton ?? true };
+}
