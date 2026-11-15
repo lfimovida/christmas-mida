@@ -11,9 +11,17 @@ use Illuminate\Database\Eloquent\Model;
  */
 class TeamRecordingConsent extends Model
 {
+    /**
+     * The version of the consent text on /publico/gravacao/{token}
+     * (resources/js/Pages/Public/TeamRecordingConsent.jsx), stored with each
+     * acceptance so we can show what the client agreed to. Bump it whenever
+     * that text changes.
+     */
+    public const TEXT_VERSION = 'gravacao-2026-11-16';
+
     protected $fillable = [
         'subject_type', 'subject_id', 'token', 'requested_at', 'accepted_at',
-        'accepted_ip', 'accepted_user_agent', 'withdrawn_at',
+        'accepted_ip', 'accepted_user_agent', 'accepted_text_version', 'withdrawn_at',
     ];
 
     protected $hidden = ['token', 'accepted_ip', 'accepted_user_agent'];

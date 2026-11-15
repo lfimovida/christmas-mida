@@ -64,6 +64,8 @@ return new class extends Migration
             $table->timestamp('accepted_at')->nullable();
             $table->string('accepted_ip', 45)->nullable();
             $table->string('accepted_user_agent', 255)->nullable();
+            // A versão do texto que o cliente aceitou (TeamRecordingConsent::TEXT_VERSION).
+            $table->string('accepted_text_version', 40)->nullable();
             $table->timestamp('withdrawn_at')->nullable();
             $table->timestamps();
 

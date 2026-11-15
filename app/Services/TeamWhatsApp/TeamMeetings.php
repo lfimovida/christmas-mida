@@ -132,7 +132,8 @@ final class TeamMeetings
                 'consent_url' => $consentUrl,
             ], $subject['related'] ?? null, $email);
         } catch (\Throwable $e) {
-            Log::warning("Convite da reunião #{$meeting->id}: email falhou — {$e->getMessage()}");
+            // Sem a mensagem: pode trazer o endereço do cliente (#1247 LOW-1).
+            Log::warning("Convite da reunião #{$meeting->id}: email falhou — " . $e::class);
             $ok = false;
         }
 

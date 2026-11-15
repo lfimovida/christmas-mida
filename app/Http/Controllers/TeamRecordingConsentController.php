@@ -46,6 +46,7 @@ class TeamRecordingConsentController extends Controller
                 'accepted_at' => now(),
                 'accepted_ip' => $request->ip(),
                 'accepted_user_agent' => substr((string) $request->userAgent(), 0, 255),
+                'accepted_text_version' => TeamRecordingConsent::TEXT_VERSION,
                 'withdrawn_at' => null,
             ])->save();
         }

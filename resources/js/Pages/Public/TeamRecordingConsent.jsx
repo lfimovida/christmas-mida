@@ -8,6 +8,7 @@ const fmt = (iso) => (iso ? new Date(iso).toLocaleString("pt-PT", { timeZone: "E
  * LF-1772 (fatia 2) — o cliente autoriza (ou recusa / retira) que a Mida grave
  * as reuniões com a L&F e faça a ata. Pedido uma vez por registo; nada da
  * reunião nem do registo aparece aqui, só a decisão.
+ * Mudou o texto? Sobe TeamRecordingConsent::TEXT_VERSION (fica com cada aceitação).
  */
 export default function TeamRecordingConsent({ token, state, acceptedAt = null, withdrawnAt = null }) {
     const { data, setData, post, processing, errors } = useForm({ confirmed: false });

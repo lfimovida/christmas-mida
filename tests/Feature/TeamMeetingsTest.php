@@ -245,6 +245,7 @@ class TeamMeetingsTest extends TestCase
         $c = TeamRecordingConsent::sole();
         $this->assertNotNull($c->accepted_at);
         $this->assertSame('127.0.0.1', $c->accepted_ip);
+        $this->assertSame(TeamRecordingConsent::TEXT_VERSION, $c->accepted_text_version);
         $this->assertSame('given', $show()['props']['state']);
 
         // Withdraw, then give again: a new decision counts.
@@ -285,6 +286,52 @@ class TeamMeetingsTest extends TestCase
         Notification::assertNothingSent();
         $this->assertFalse($this->panel($consultant, $noMail->id)['meeting']['has_email']);
         $this->assertTrue($this->panel($consultant, $process->id)['meeting']['has_email']);
+    }
+
+    /**
+     * #1247 review MED-1: the consent link is the client's alone. A copy
+     * recipient added in Email Settings (an address or a staff user) gets the
+     * invite with the meeting link, never the /publico/gravacao/ token, or a
+     * copy recipient could consent on the client's behalf.
+     */
+    public function test_copy_recipients_never_get_the_client_consent_link(): void
+    {
+        $consultant = $this->userWithRole('Consultant');
+        $ceo = $this->userWithRole('CEO');
+        $process = $this->makeProcess($consultant);
+        $typeId = EmailNotificationType::where('key', 'team_meeting_invite')->value('id');
+        EmailNotificationSetting::where('email_notification_type_id', $typeId)->update([
+            'recipient_type' => 'mixed',
+            'recipient_roles' => json_encode(['CEO']),
+            'recipient_emails' => json_encode(['copia@example.test']),
+            'user_related_field' => 'form_email',
+        ]);
+
+        $this->schedule($consultant, $process->id, ['with_mida' => true, 'authority_confirmed' => true])->assertSessionHasNoErrors();
+        $url = route('public.team-recording-consent.show', ['token' => TeamRecordingConsent::sole()->token]);
+
+        $byAddress = collect($this->inviteEmails())->keyBy('to');
+        $this->assertSame(['copia@example.test', 'maria.proprietaria@example.test'], $byAddress->keys()->sort()->values()->all());
+        $this->assertSame($url, $byAddress['maria.proprietaria@example.test']['data']['consent_url']);
+        $this->assertArrayNotHasKey('consent_url', $byAddress['copia@example.test']['data']);
+        $this->assertSame(self::ZOOM, $byAddress['copia@example.test']['data']['join_url']);
+
+        $render = fn ($n, $to) => (string) $n->toMail($to)->render();
+        Notification::assertSentOnDemand(TeamMeetingInviteNotification::class, function ($n, $channels, $notifiable) use ($render, $url) {
+            $html = $render($n, $notifiable);
+            $isClient = ($notifiable->routes['mail'] ?? null) === 'maria.proprietaria@example.test';
+            $this->assertSame($isClient, str_contains($html, '/publico/gravacao/'), 'consent link only in the client copy');
+            $this->assertSame($isClient, str_contains($html, e($url)));
+
+            return true;
+        });
+        Notification::assertSentTo($ceo, TeamMeetingInviteNotification::class, function ($n) use ($ceo, $render) {
+            $data = (fn () => $this->data)->call($n);
+            $this->assertArrayNotHasKey('consent_url', $data);
+            $this->assertStringNotContainsString('/publico/gravacao/', $render($n, $ceo));
+
+            return true;
+        });
     }
 
     public function test_on_a_policy_the_invite_goes_only_by_whatsapp(): void
