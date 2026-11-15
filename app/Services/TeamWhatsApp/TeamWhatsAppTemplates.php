@@ -74,6 +74,11 @@ final class TeamWhatsAppTemplates
     private static function fill(string $text, ?string $clientName, ?string $consultantName): string
     {
         $first = trim((string) strtok(trim((string) $clientName), ' '));
+        // The RVS holder name comes in capitals («MARIA»): greet «Maria». A name
+        // already in mixed or lower case is the client's own spelling: keep it.
+        if ($first !== '' && mb_strtoupper($first, 'UTF-8') === $first && mb_strtolower($first, 'UTF-8') !== $first) {
+            $first = mb_convert_case(mb_strtolower($first, 'UTF-8'), MB_CASE_TITLE, 'UTF-8');
+        }
         $text = str_replace('{nome}', $first !== '' ? $first : 'cliente', $text);
         $consultant = trim((string) $consultantName);
 

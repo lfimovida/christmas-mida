@@ -205,4 +205,18 @@ class TeamCommunicationsTest extends TestCase
         $this->assertStringStartsWith('Olá Joana! A sua apólice foi emitida.', TeamWhatsAppMessage::where('direction', 'outbound')->sole()->body);
         $this->assertSame(0, DB::table('whatsapp_messages')->count());
     }
+
+    public function test_an_all_caps_holder_name_is_greeted_in_normal_case(): void
+    {
+        // t41 LOW-3 on #1240: when the RVS holder name wins it comes in capitals.
+        $text = fn (?string $name) => TeamWhatsAppTemplates::render('seguros', 'apolice_emitida', $name, 'Rui');
+
+        $this->assertStringStartsWith('Olá Maria! ', $text('MARIA DO CARMO SILVA'));
+        $this->assertStringStartsWith('Olá Ângela! ', $text('ÂNGELA COSTA'));
+        $this->assertStringStartsWith('Olá Ana-Rita! ', $text('ANA-RITA SOUSA'));
+        // a name already in mixed case is left exactly as written
+        $this->assertStringStartsWith('Olá McKenzie! ', $text('McKenzie Dias'));
+        $this->assertStringStartsWith('Olá joão! ', $text('joão pires'));
+        $this->assertStringStartsWith('Olá cliente! ', $text('   '));
+    }
 }
