@@ -262,3 +262,15 @@ de ser recusadas. Só se abrem — nada é gravado.
 As leads são apagadas pela própria suite (Gestora de Crédito). Processos de
 crédito e simulações não têm apagamento na UI: ficam na staging com o nome
 «E2E …». Para os ver: Centro de Leads / Processos de Crédito → pesquisar «E2E».
+
+### Registos sintéticos das páginas de detalhe (LF-100898, parte B)
+
+`e2e/seed/seed-staging.sh` corre também `seed-staging-detail-pages.php`, que
+repõe (idempotente, achados por marcador, recusa se houver duplicados) um
+registo de cada página de detalhe com id ou token — imobiliário, ticket,
+notícia, manual, reunião e fonte da Mida, agendamento e tentativa da academia,
+RGPD de crédito e de imobiliário — e escreve ids e tokens em
+`e2e/.auth/detail-pages.json`. A spec `write/detalhes/detalhes-corrigidos.spec.ts`
+lê-o por `E2E_DETAIL_PAGES_FILE` (sem ele, falha). Os dois tokens públicos de
+RGPD são novos a cada corrida do seed. Tudo `@invalid.example`, sem email, sem
+chamadas ao Recall/Azure.
