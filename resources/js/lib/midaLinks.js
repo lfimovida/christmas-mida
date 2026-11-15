@@ -64,3 +64,62 @@ export function midaImageSrc(src, origin) {
 
     return seeded ? `/img/manual/${seeded[1]}.png` : null;
 }
+
+/**
+ * LF-100882 — the hosts a link in a Mida answer may point to outside the platform: our own
+ * public sites and the official sources Mida cites (DRE, IMPIC, ASF, Banco de Portugal).
+ * Keep in step with App\Support\MidaLinkPolicy::HOSTS (tests/js/midaAnswerLinks.test.mjs
+ * compares the two).
+ */
+export const MIDA_LINK_HOSTS = [
+    "lfimovida.pt", "www.lfimovida.pt",
+    "diariodarepublica.pt", "www.diariodarepublica.pt", "files.diariodarepublica.pt", "dre.pt", "www.dre.pt",
+    "impic.pt", "www.impic.pt",
+    "asf.com.pt", "www.asf.com.pt",
+    "bportugal.pt", "www.bportugal.pt",
+];
+
+/**
+ * LF-100882 — the href a link in a Mida answer may keep, or null (the link is shown as text).
+ *
+ * A Mida answer carries third-party text (client documents, process notes and emails, lead
+ * names from the public form, web pages). A planted «[Ver documento](https://fora/?d=<NIF>)»
+ * or «mailto:fora@…?body=…» was one click away from sending the data out. Only these pass:
+ *  - a path on the platform («/processos/detalhe/1», «#x», «?a=1»), never «//host» or «/\host»;
+ *  - an absolute URL on the page's own origin;
+ *  - http(s) to a host in MIDA_LINK_HOSTS, with no user, password or port;
+ *  - «tel:» with only digits, spaces and «+» (it dials, it carries nothing out).
+ * Everything else, including mailto:, javascript:, data: and lookalike hosts, is null.
+ */
+export function midaLinkHref(href, origin) {
+    if (typeof href !== "string") {
+        return null;
+    }
+    const value = href;
+    if (/^tel:/i.test(value)) {
+        return /^tel:\+?[0-9][0-9 ]{2,19}$/i.test(value) ? value : null;
+    }
+    if (value === "" || /[\s\u0000-\u001f\u007f\\]/.test(value)) {
+        return null;
+    }
+    if (/^[#?]/.test(value) || (value.startsWith("/") && !value.startsWith("//"))) {
+        return value;
+    }
+    if (!/^https?:\/\//i.test(value)) {
+        return null;
+    }
+    let url;
+    try {
+        url = new URL(value);
+    } catch {
+        return null;
+    }
+    if (url.username !== "" || url.password !== "") {
+        return null;
+    }
+    if (typeof origin === "string" && origin !== "" && url.origin === origin) {
+        return url.href;
+    }
+
+    return url.port === "" && MIDA_LINK_HOSTS.includes(url.hostname) ? url.href : null;
+}
