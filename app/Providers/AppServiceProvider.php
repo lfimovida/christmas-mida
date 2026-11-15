@@ -540,6 +540,8 @@ class AppServiceProvider extends ServiceProvider
             // LF-324 — gravar e importar os rascunhos da emissão na conta.
             'proposal-drafts-store' => 30,
             'proposal-drafts-import' => 60,
+            // LF-100389 — escrever na conversa WhatsApp das equipas (os 60/minuto do throttle:60,1).
+            'team-whatsapp' => 60,
         ] as $name => $perMinute) {
             RateLimiter::for($name, fn (Request $request) => Limit::perMinute($perMinute)
                 ->by($request->user()?->id ?: $request->ip()));
