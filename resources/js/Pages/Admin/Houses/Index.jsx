@@ -1,5 +1,5 @@
-import { Head, Link, router, useForm, usePage } from "@inertiajs/react";
-import { useEffect, useState } from "react";
+import { Head, Link, router, useForm } from "@inertiajs/react";
+import { useState } from "react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";
@@ -10,25 +10,8 @@ import SelectInput from "@/Components/SelectInput";
 import { roomCountLabel } from "@/lib/propertyDisplay";
 import { Button } from "@/Components/ui/button";
 import { useSessionFilter } from "@/Utils/useSessionFilter";
-import { handleToast } from "@/Components/toast";
 
 export default function HousesIndex({ auth, houses: initialHouses, agents, canManageHouses }) {
-    const { flash } = usePage().props;
-    useEffect(() => {
-        if (flash?.error) {
-            handleToast({ message: flash.error, type: "error" });
-        }
-
-        if (flash?.warning) {
-            handleToast({
-                message: flash.warning,
-                description: flash.success || undefined,
-                type: "warning",
-            });
-        } else if (flash?.success) {
-            handleToast({ message: flash.success, type: "success" });
-        }
-    }, [flash]);
     // LF-279 — o separador e os filtros mantêm-se até o browser fechar.
     const [activeTab, setActiveTab] = useSessionFilter("tab", "ativas"); // "ativas", "inativas", or "pendentes"
     const [showRejectModal, setShowRejectModal] = useState(false);

@@ -16,6 +16,11 @@ class NewCreditSimulationLeadNotification extends BaseNotification
     {
         $name = $this->data['lead_name'] ?? null;
 
+        // LF-100637 — não é uma lead nova nem é certo que seja esta pessoa.
+        if (! empty($this->data['contacts_unconfirmed'])) {
+            return 'Submissão por confirmar no Simulador de Crédito';
+        }
+
         return $name
             ? "Nova Lead do Simulador de Crédito — {$name}"
             : 'Nova Lead do Simulador de Crédito';

@@ -37,6 +37,20 @@ class BancoMutuanteController extends Controller
      */
     public const COMPANY_EDITOR_ROLES = ['CEO', 'AdministrativeCoordinator', 'CreditManager'];
 
+    /**
+     * LF-1755 — it goes into the subject of every email to the bank: letters,
+     * digits, space and . / _ - only. No brackets (a «[LF-…]» would read as a
+     * process token on a reply) and no line breaks.
+     */
+    private const INTERNAL_NUMBER_RULES = ['nullable', 'string', 'max:64', 'regex:/^[A-Za-z0-9 .\/_-]+$/'];
+
+    /** #1075 validation: say which characters are allowed, with the field's own name. */
+    private const INTERNAL_NUMBER_MESSAGES = [
+        'lf_internal_number.regex' => 'O número interno só pode ter letras, números, espaços e os sinais . / _ -',
+    ];
+
+    private const INTERNAL_NUMBER_ATTRIBUTES = ['lf_internal_number' => 'número interno L&F'];
+
     /** Quem tem contacto próprio por banco: as gestoras, que são atribuídas a processos. */
     public const PERSONAL_LAYER_ROLES = ['CreditTeamManager', 'CreditManager'];
 
@@ -62,6 +76,7 @@ class BancoMutuanteController extends Controller
                     ] : null,
                     'id' => $b->id,
                     'bank_name' => $b->bank_name,
+                    'lf_internal_number' => $b->lf_internal_number,
                     'gestor_nome' => $b->gestor_nome,
                     'gestor_contacto' => $b->gestor_contacto,
                     'email' => $b->email,
@@ -84,8 +99,10 @@ class BancoMutuanteController extends Controller
     {
         $data = $request->validate([
             'bank_name' => ['required', 'string', 'max:255'],
+            // LF-1755: L&F's own number at this bank (quoted in every email to it).
+            'lf_internal_number' => self::INTERNAL_NUMBER_RULES,
             'logo' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:16384'],
-        ]);
+        ], self::INTERNAL_NUMBER_MESSAGES, self::INTERNAL_NUMBER_ATTRIBUTES);
 
         $logoUrl = null;
         if ($request->hasFile('logo')) {
@@ -94,6 +111,7 @@ class BancoMutuanteController extends Controller
 
         $bank = BankContact::create([
             'bank_name' => $data['bank_name'],
+            'lf_internal_number' => self::cleanInternalNumber($data['lf_internal_number'] ?? null),
             'logo' => $logoUrl,
         ]);
 
@@ -113,6 +131,7 @@ class BancoMutuanteController extends Controller
     {
         $data = $request->validate([
             'bank_name' => ['required', 'string', 'max:255'],
+            'lf_internal_number' => self::INTERNAL_NUMBER_RULES,
             'gestor_nome' => ['nullable', 'string', 'max:255'],
             'gestor_contacto' => ['nullable', 'string', 'max:255'],
             'email' => ['nullable', 'email', 'max:255'],
@@ -124,7 +143,7 @@ class BancoMutuanteController extends Controller
             'rates.*.valor' => ['nullable', 'string', 'max:255'],
             'rates.*.observacoes' => ['nullable', 'string', 'max:1000'],
             'logo' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:16384'],
-        ]);
+        ], self::INTERNAL_NUMBER_MESSAGES, self::INTERNAL_NUMBER_ATTRIBUTES);
 
         // Replace the logo when a new file is uploaded; keep the existing one
         // otherwise. Only delete previously uploaded files (under /storage/),
@@ -139,9 +158,16 @@ class BancoMutuanteController extends Controller
 
         $previousName = (string) $banco->bank_name;
 
-        DB::transaction(function () use ($banco, $data, $logoUrl, $previousName) {
+        // LF-1755: a form that does not send the field keeps the number; sent
+        // empty clears it (ConvertEmptyStringsToNull makes '' null).
+        $internalNumber = $request->exists('lf_internal_number')
+            ? self::cleanInternalNumber($data['lf_internal_number'] ?? null)
+            : $banco->lf_internal_number;
+
+        DB::transaction(function () use ($banco, $data, $logoUrl, $previousName, $internalNumber) {
             $banco->update([
                 'bank_name' => $data['bank_name'],
+                'lf_internal_number' => $internalNumber,
                 'gestor_nome' => $data['gestor_nome'] ?? null,
                 'gestor_contacto' => $data['gestor_contacto'] ?? null,
                 'email' => $data['email'] ?? null,
@@ -182,6 +208,13 @@ class BancoMutuanteController extends Controller
      * (proposal_id, bank_name) pair is unique, and BankIdentity still reads the
      * old row through the process's history.
      */
+    private static function cleanInternalNumber(?string $value): ?string
+    {
+        $value = trim((string) $value);
+
+        return $value !== '' ? $value : null;
+    }
+
     private static function carryProcessRowsToNewName(string $from, string $to): void
     {
         // Same name up to case/spaces: the collation already matches it, and

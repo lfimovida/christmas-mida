@@ -289,6 +289,15 @@ Route::group(['prefix' => 'publico'], function () {
     Route::post('/simulacoes', [SimulateController::class, 'publicSimulations'])
         ->middleware('throttle:public-simulation-lookup')
         ->name('simulations.public.search');
+    // LF-100637 — the one-time link the lookup emails. The GET only remembers it
+    // in the session and redirects to the clean search page (mail scanners fetch
+    // links; page scripts must not see the token); the POST uses it and grants
+    // this session.
+    Route::get('/simulacoes/acesso/{token}', [SimulateController::class, 'showPublicSimulationAccess'])
+        ->name('simulations.public.access');
+    Route::post('/simulacoes/acesso', [SimulateController::class, 'usePublicSimulationAccess'])
+        ->middleware('throttle:public-simulation-lookup')
+        ->name('simulations.public.access.use');
     // Opened from the lookup above: by id, gated on that session's grant, so
     // the lookup never has to hand out the permanent token.
     Route::get('/simulacoes/consulta/{id}', [SimulateController::class, 'viewPublicSimulationFromLookup'])
@@ -508,6 +517,9 @@ Route::middleware('auth')->group(function () {
             Route::post('/conversations/{id}/messages/stream', [\App\Http\Controllers\MidaController::class, 'streamMessage'])->middleware('authz:ownedConversation')->name('conversations.messages.stream');
             Route::put('/conversations/{id}/title', [\App\Http\Controllers\MidaController::class, 'updateTitle'])->middleware('authz:ownedConversation')->name('conversations.title');
             Route::delete('/conversations/{id}', [\App\Http\Controllers\MidaController::class, 'destroy'])->middleware('authz:ownedConversation')->name('conversations.destroy');
+            // LF-1676 fase 1 — a corrida no browser da pessoa (a flag desligada dá 404).
+            Route::post('/browser-runs/{run}/step', [\App\Http\Controllers\MidaBrowserController::class, 'step'])->middleware(['authz:ownedRun', 'throttle:mida-browser-step'])->name('browser.step');
+            Route::post('/browser-runs/{run}/stop', [\App\Http\Controllers\MidaBrowserController::class, 'stop'])->middleware('authz:ownedRun')->name('browser.stop');
         });
     });
 
@@ -1338,6 +1350,16 @@ Route::middleware('auth')->group(function () {
         Route::delete('/{id}', [\App\Http\Controllers\WhatsAppUnmatchedController::class, 'destroy'])->whereNumber('id')->name('whatsapp-unmatched.destroy');
     });
 
+    // LF-100389 (fase 1) — conversa WhatsApp das equipas de Seguros e
+    // Imobiliário. NÃO ENVIA NADA (grava «Simulação — não enviado»). Flag
+    // WHATSAPP_TEAMS_ENABLED desligada = 404. O acesso é o da página do assunto
+    // (apólice / processo de imobiliário), verificado no controlador.
+    Route::group(['prefix' => 'whatsapp-equipas/{subject}/{id}', 'middleware' => ['throttle:team-whatsapp', 'authz:resolveWritable']], function () {
+        Route::post('/mensagens', [\App\Http\Controllers\TeamWhatsAppController::class, 'send'])->whereIn('subject', ['apolice', 'imobiliario'])->whereNumber('id')->name('team-whatsapp.send');
+        // Só fora de produção: uma mensagem «do cliente» para a demonstração.
+        Route::post('/simular-recebida', [\App\Http\Controllers\TeamWhatsAppController::class, 'simulateInbound'])->whereIn('subject', ['apolice', 'imobiliario'])->whereNumber('id')->name('team-whatsapp.simulate-inbound');
+    });
+
     Route::group(['prefix' => 'analise-performance'], function () {
         // Main unified route for all performance analysis - redirects based on user role
         Route::get('/', [PerformanceAnalysisController::class, 'index'])->name('performance.analysis');
@@ -1411,6 +1433,9 @@ Route::middleware('auth')->group(function () {
         Route::post('/documentos/{document}/excluir', [\App\Http\Controllers\AccountingController::class, 'exclude'])->whereNumber('document')->name('exclude');
         Route::post('/documentos/{document}/incluir', [\App\Http\Controllers\AccountingController::class, 'include'])->whereNumber('document')->name('include');
         Route::post('/documentos/{document}/ler', [\App\Http\Controllers\AccountingController::class, 'retry'])->whereNumber('document')->name('retry');
+        // LF-1657 — documentos captados das caixas de email.
+        Route::post('/documentos/{document}/confirmar', [\App\Http\Controllers\AccountingController::class, 'confirm'])->whereNumber('document')->name('confirm');
+        Route::post('/documentos/{document}/rejeitar', [\App\Http\Controllers\AccountingController::class, 'reject'])->whereNumber('document')->name('reject');
         Route::get('/documentos/{document}/ficheiro', [\App\Http\Controllers\AccountingController::class, 'file'])->whereNumber('document')->name('file');
         Route::get('/{year}/{month}', [\App\Http\Controllers\AccountingController::class, 'show'])->whereNumber(['year', 'month'])->name('month');
         Route::post('/{year}/{month}/ler-por-ler', [\App\Http\Controllers\AccountingController::class, 'retryFailed'])->whereNumber(['year', 'month'])->name('retry-failed');
@@ -1609,6 +1634,8 @@ Route::middleware('auth')->group(function () {
         Route::get('/', [\App\Http\Controllers\Admin\EmailSettingsController::class, 'index'])->name('admin.email-settings.index');
         // Before PUT /{id}, or that route would take "whatsapp" as an id.
         Route::put('/whatsapp', [\App\Http\Controllers\Admin\EmailSettingsController::class, 'updateWhatsApp'])->name('admin.email-settings.whatsapp');
+        // LF-100389 — números de WhatsApp das equipas (flag WHATSAPP_TEAMS_ENABLED).
+        Route::put('/whatsapp-equipas', [\App\Http\Controllers\Admin\EmailSettingsController::class, 'updateWhatsAppTeams'])->name('admin.email-settings.whatsapp-teams');
         Route::put('/{id}', [\App\Http\Controllers\Admin\EmailSettingsController::class, 'update'])->name('admin.email-settings.update');
         Route::post('/bulk-update', [\App\Http\Controllers\Admin\EmailSettingsController::class, 'bulkUpdate'])->name('admin.email-settings.bulk-update');
         Route::post('/{id}/testar', [\App\Http\Controllers\Admin\EmailSettingsController::class, 'sendTest'])->name('admin.email-settings.test');

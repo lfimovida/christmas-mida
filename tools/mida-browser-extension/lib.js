@@ -1,0 +1,367 @@
+/*
+ * Mida browser extension: pure logic shared by the service worker, the
+ * injected driver, the options page and the Node unit tests.
+ *
+ * No chrome.* and no DOM globals in here: every function takes plain values
+ * or element-like objects ({tagName, getAttribute, parentElement}).
+ */
+(function (root) {
+  'use strict';
+
+  var VERSION = '0.1.0';
+
+  var PLATFORM_ORIGINS = [
+    'https://lf.outsmartis.dev',
+    'https://lfimovida.pt',
+    'https://www.lfimovida.pt',
+  ];
+
+  // LF-1676: the agent portal (policy runs) and the public site (product documents).
+  var DEFAULT_HOSTS = ['online.realvidaseguros.pt', 'www.realvidaseguros.pt'];
+
+  var LIMITS = {
+    textChars: 6000,
+    linkText: 120,
+    postbackTarget: 200,
+    links: 150,
+    downloadStartMs: 15000,
+    downloadDoneMs: 60000,
+    loadTimeoutMs: 20000,
+    quietMs: 4000,
+    cursorMs: 600,
+  };
+
+  var ERRORS = [
+    'stopped_by_user', 'host_not_allowed', 'no_run_tab', 'element_not_found',
+    'not_a_link', 'postback_not_allowed', 'load_timeout', 'fetch_failed',
+    'download_not_started', 'download_interrupted', 'bad_request',
+  ];
+
+  var COMMAND_TYPES = ['hello', 'start', 'snapshot', 'click', 'open', 'fetch', 'stop'];
+
+  // ---------------------------------------------------------------- hosts
+
+  var HOSTNAME_RE = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/;
+
+  function normalizeHost(h) {
+    if (typeof h !== 'string') return null;
+    var v = h.trim().toLowerCase().replace(/\.$/, '');
+    return HOSTNAME_RE.test(v) ? v : null;
+  }
+
+  /** Clean a user/platform supplied host list: valid hostnames only, no wildcards, deduped. */
+  function normalizeHostList(list) {
+    if (!Array.isArray(list)) return [];
+    var out = [];
+    for (var i = 0; i < list.length; i++) {
+      var h = normalizeHost(list[i]);
+      if (h && out.indexOf(h) === -1) out.push(h);
+    }
+    return out;
+  }
+
+  /** Hosts allowed for this command: in BOTH the built-in list and the platform's list. */
+  function effectiveHosts(builtIn, platformHosts) {
+    var a = normalizeHostList(builtIn);
+    var b = normalizeHostList(platformHosts);
+    return a.filter(function (h) { return b.indexOf(h) !== -1; });
+  }
+
+  function parseUrl(url, base) {
+    try {
+      return base === undefined ? new URL(url) : new URL(url, base);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  /** https only, exact hostname match against the intersection, no credentials in the URL. */
+  function hostAllowed(url, builtIn, platformHosts) {
+    var u = parseUrl(url);
+    if (!u || u.protocol !== 'https:') return false;
+    if (u.username || u.password) return false;
+    var host = u.hostname.toLowerCase().replace(/\.$/, '');
+    return effectiveHosts(builtIn, platformHosts).indexOf(host) !== -1;
+  }
+
+  /** Download (fetch) targets: allowlisted AND on the same host as the page the run tab shows. */
+  function fetchAllowed(url, pageUrl, builtIn, platformHosts) {
+    var u = parseUrl(url);
+    var p = parseUrl(pageUrl);
+    if (!u || !p) return false;
+    if (u.hostname.toLowerCase() !== p.hostname.toLowerCase()) return false;
+    return hostAllowed(url, builtIn, platformHosts) && hostAllowed(pageUrl, builtIn, platformHosts);
+  }
+
+  function isPlatformOrigin(origin) {
+    return PLATFORM_ORIGINS.indexOf(origin) !== -1;
+  }
+
+  // ---------------------------------------------------------------- links
+
+  // WebForms: javascript:__doPostBack('ctl00$Main$lnkDocs','') (optional trailing ;)
+  var POSTBACK_RE = /^javascript:\s*__doPostBack\(\s*'([^'\\]*)'\s*,\s*'([^'\\]*)'\s*\)\s*;?\s*$/i;
+
+  /**
+   * Classify an <a>'s raw href attribute.
+   * -> {kind:'href', href:<absolute>} | {kind:'postback', target, argument} | {kind:null, reason}
+   */
+  function classifyHref(rawHref, baseUrl) {
+    if (typeof rawHref !== 'string') return { kind: null, reason: 'no_href' };
+    var raw = rawHref.trim();
+    if (raw === '' || raw.charAt(0) === '#') return { kind: null, reason: 'no_href' };
+    // Strip whitespace/control chars browsers ignore inside a scheme ("java\tscript:").
+    var squashed = raw.replace(/[\u0000-\u0020]/g, '');
+    if (/^javascript:/i.test(squashed)) {
+      var m = POSTBACK_RE.exec(raw);
+      if (m) return { kind: 'postback', target: m[1], argument: m[2] };
+      return { kind: null, reason: 'javascript' };
+    }
+    var u = parseUrl(raw, baseUrl);
+    if (!u) return { kind: null, reason: 'bad_url' };
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return { kind: null, reason: 'scheme' };
+    u.hash = '';
+    return { kind: 'href', href: u.href };
+  }
+
+  var FORBIDDEN_CLICK_TAGS = ['BUTTON', 'INPUT', 'SELECT', 'TEXTAREA', 'OPTION', 'LABEL'];
+
+  function tagOf(el) {
+    return el && typeof el.tagName === 'string' ? el.tagName.toUpperCase() : '';
+  }
+
+  /**
+   * The click guard. el is element-like; cmd is the platform command;
+   * ctx = {pageUrl, builtIn, hosts}.
+   * Only <a href> is clickable; an <a> inside a <form> is fine (WebForms wraps
+   * the whole page in one), an <a> nested in a control is not.
+   * -> {ok:true, kind, href?|target,argument} | {ok:false, error}
+   */
+  function clickGuard(el, cmd, ctx) {
+    if (!el) return { ok: false, error: 'element_not_found' };
+    if (tagOf(el) !== 'A') return { ok: false, error: 'not_a_link' };
+    for (var p = el.parentElement; p; p = p.parentElement) {
+      if (FORBIDDEN_CLICK_TAGS.indexOf(tagOf(p)) !== -1) return { ok: false, error: 'not_a_link' };
+    }
+    var raw = typeof el.getAttribute === 'function' ? el.getAttribute('href') : null;
+    var c = classifyHref(raw, ctx && ctx.pageUrl);
+    if (c.kind === 'postback') {
+      if (!cmd || cmd.allowPostback !== true) return { ok: false, error: 'postback_not_allowed' };
+      return { ok: true, kind: 'postback', target: c.target, argument: c.argument };
+    }
+    if (c.kind === 'href') {
+      if (!hostAllowed(c.href, ctx && ctx.builtIn, ctx && ctx.hosts)) return { ok: false, error: 'host_not_allowed' };
+      return { ok: true, kind: 'href', href: c.href };
+    }
+    return { ok: false, error: 'not_a_link' };
+  }
+
+  // ---------------------------------------------------------------- text
+
+  // Text inside these is never put in a snapshot (form values, scripts, our own overlay).
+  var TEXT_SKIP_TAGS = ['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'INPUT', 'TEXTAREA', 'SELECT', 'OPTION', 'BUTTON'];
+
+  function isExcludedTextContainer(el) {
+    for (var p = el; p; p = p.parentElement) {
+      if (TEXT_SKIP_TAGS.indexOf(tagOf(p)) !== -1) return true;
+      if (typeof p.getAttribute === 'function' && p.getAttribute('data-mida-overlay') !== null) return true;
+    }
+    return false;
+  }
+
+  function collapseText(s, cap) {
+    if (typeof s !== 'string') return '';
+    var t = s.replace(/\s+/g, ' ').trim();
+    var max = typeof cap === 'number' ? cap : LIMITS.textChars;
+    return t.length > max ? t.slice(0, max) : t;
+  }
+
+  /**
+   * Assemble a snapshot from collected parts. candidates = [{text, rawHref}] in
+   * document order; refused links (plain javascript:, mailto:, #) are dropped.
+   * Returns {snapshot, tagged:[{index, n}]} so the caller can tag elements.
+   */
+  function assembleSnapshot(input) {
+    var links = [];
+    var tagged = [];
+    var cands = input.candidates || [];
+    for (var i = 0; i < cands.length && links.length < LIMITS.links; i++) {
+      var c = classifyHref(cands[i].rawHref, input.url);
+      if (!c.kind) continue;
+      var n = links.length + 1;
+      var link = {
+        n: n,
+        text: collapseText(cands[i].text || '', LIMITS.linkText),
+        href: c.kind === 'href' ? c.href : 'postback',
+        kind: c.kind,
+      };
+      // The control id lets the server refuse action-looking postbacks (delete, submit...).
+      if (c.kind === 'postback') link.target = c.target.slice(0, LIMITS.postbackTarget);
+      links.push(link);
+      tagged.push({ index: i, n: n });
+    }
+    return {
+      snapshot: {
+        url: input.url,
+        title: collapseText(input.title || '', 300),
+        text: collapseText((input.textParts || []).join(' '), LIMITS.textChars),
+        links: links,
+      },
+      tagged: tagged,
+    };
+  }
+
+  // ---------------------------------------------------------------- downloads
+
+  /** Basename only: the platform never learns the person's download folder. */
+  function downloadBasename(path) {
+    if (typeof path !== 'string') return '';
+    return path.split(/[\\/]/).pop();
+  }
+
+  /**
+   * Does a chrome.downloads item belong to the action Mida just performed?
+   * opts = {builtIn, hosts, since (ms epoch when the action started), href?}.
+   * Must have started at/after `since`, its referrer or final URL must be on an
+   * allowed host, and for an 'href' download its URL must be exactly that href.
+   * No fallback: anything else is not ours.
+   */
+  function downloadMatches(item, opts) {
+    if (!item || !opts) return false;
+    var started = Date.parse(item.startTime);
+    // 2 s slack: Chrome may round startTime down; host + URL checks still apply.
+    if (!(started >= opts.since - 2000)) return false;
+    var finalUrl = item.finalUrl || item.url;
+    if (!hostAllowed(item.referrer, opts.builtIn, opts.hosts) && !hostAllowed(finalUrl, opts.builtIn, opts.hosts)) return false;
+    if (typeof opts.href === 'string' && item.url !== opts.href && item.finalUrl !== opts.href) return false;
+    return true;
+  }
+
+  /** What the platform receives about a download: no bytes, no path. */
+  function downloadResult(item) {
+    var size = typeof item.fileSize === 'number' && item.fileSize >= 0 ? item.fileSize
+      : (typeof item.bytesReceived === 'number' ? item.bytesReceived : 0);
+    return { filename: downloadBasename(item.filename), size: size, state: item.state };
+  }
+
+  // ---------------------------------------------------------------- protocol
+
+  function isStringArray(a) {
+    return Array.isArray(a) && a.every(function (x) { return typeof x === 'string'; });
+  }
+
+  function isPositiveInt(n) {
+    return typeof n === 'number' && Number.isInteger(n) && n > 0;
+  }
+
+  /** Shape check of a platform command; -> null when fine, else 'bad_request'. */
+  function validateCommand(msg) {
+    if (!msg || typeof msg !== 'object') return 'bad_request';
+    if (typeof msg.id !== 'string' && typeof msg.id !== 'number') return 'bad_request';
+    if (COMMAND_TYPES.indexOf(msg.type) === -1) return 'bad_request';
+    var p = msg.payload || {};
+    if (typeof p !== 'object') return 'bad_request';
+    switch (msg.type) {
+      case 'start':
+      case 'open':
+        if (typeof p.url !== 'string' || !isStringArray(p.hosts)) return 'bad_request';
+        break;
+      case 'click':
+        if (!isPositiveInt(p.n) || !isStringArray(p.hosts)) return 'bad_request';
+        break;
+      case 'fetch':
+        // Only a link from the last snapshot; no free-form URL downloads.
+        if (!isPositiveInt(p.n) || !isStringArray(p.hosts) || p.url !== undefined) return 'bad_request';
+        break;
+    }
+    return null;
+  }
+
+  /**
+   * Bridge-side filter of a window 'message' event. Returns the request
+   * {id, type, payload} or null. Only same-window posts from a platform origin
+   * whose data says source:'mida-platform'.
+   */
+  function bridgeAccept(event, win) {
+    if (!event || event.source !== win) return null;
+    if (!isPlatformOrigin(event.origin)) return null;
+    var d = event.data;
+    if (!d || typeof d !== 'object' || d.source !== 'mida-platform') return null;
+    if (typeof d.id !== 'string' && typeof d.id !== 'number') return null;
+    return { id: d.id, type: d.type, payload: d.payload };
+  }
+
+  /** The reply the bridge posts back: always carries the id of the request it answers. */
+  function bridgeReply(id, response) {
+    var r = response && typeof response === 'object' ? response : { ok: false, error: 'fetch_failed' };
+    var out = { source: 'mida-extension', id: id, ok: r.ok === true };
+    if (out.ok) out.result = r.result;
+    else out.error = ERRORS.indexOf(r.error) !== -1 ? r.error : 'bad_request';
+    return out;
+  }
+
+  /**
+   * Page-side helper (for the platform): resolves only replies to ids it sent.
+   * pending = Map id -> resolver. Returns true if the reply was consumed.
+   */
+  function acceptReply(pending, data) {
+    if (!data || data.source !== 'mida-extension') return false;
+    if (!pending.has(data.id)) return false;
+    var resolve = pending.get(data.id);
+    pending.delete(data.id);
+    resolve(data);
+    return true;
+  }
+
+  // ---------------------------------------------------------------- logging
+
+  var LOG_WORDS = COMMAND_TYPES.concat(ERRORS, [
+    'ok', 'injected', 'loaded', 'navigating', 'quiet', 'stopped', 'run_ended', 'overlay',
+    'download_started', 'download_complete',
+  ]);
+
+  /** Console logging restricted to fixed status words: page text can never reach the console. */
+  function statusWord(w) {
+    return LOG_WORDS.indexOf(w) !== -1 ? w : 'other';
+  }
+
+  function makeLogger(sink) {
+    return function () {
+      var words = [];
+      for (var i = 0; i < arguments.length; i++) words.push(statusWord(arguments[i]));
+      sink('[mida] ' + words.join(' '));
+    };
+  }
+
+  var api = {
+    VERSION: VERSION,
+    PLATFORM_ORIGINS: PLATFORM_ORIGINS,
+    DEFAULT_HOSTS: DEFAULT_HOSTS,
+    LIMITS: LIMITS,
+    ERRORS: ERRORS,
+    COMMAND_TYPES: COMMAND_TYPES,
+    normalizeHost: normalizeHost,
+    normalizeHostList: normalizeHostList,
+    effectiveHosts: effectiveHosts,
+    hostAllowed: hostAllowed,
+    fetchAllowed: fetchAllowed,
+    isPlatformOrigin: isPlatformOrigin,
+    classifyHref: classifyHref,
+    clickGuard: clickGuard,
+    isExcludedTextContainer: isExcludedTextContainer,
+    collapseText: collapseText,
+    assembleSnapshot: assembleSnapshot,
+    downloadBasename: downloadBasename,
+    downloadMatches: downloadMatches,
+    downloadResult: downloadResult,
+    validateCommand: validateCommand,
+    bridgeAccept: bridgeAccept,
+    bridgeReply: bridgeReply,
+    acceptReply: acceptReply,
+    statusWord: statusWord,
+    makeLogger: makeLogger,
+  };
+
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  root.MidaLib = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this);

@@ -13,6 +13,7 @@ use App\Models\GeneralSetting;
 use App\Models\ImportConflict;
 use App\Models\User;
 use App\Services\Commissions\CommissionGenerator;
+use App\Support\ExecutionTime;
 use App\Support\CommissionMonthLock;
 use App\Support\PayFlags;
 use Illuminate\Console\Command;
@@ -34,7 +35,7 @@ class GenerateCommissionsFromFiles extends Command
 
     public function handle(CommissionGenerator $commissionGenerator): int
     {
-        set_time_limit(600);
+        ExecutionTime::extend(600);
 
         $month = (int) $this->argument('month');
         $year  = (int) $this->argument('year');

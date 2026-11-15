@@ -1,6 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
+import { Head, Link, router, useForm } from '@inertiajs/react';
 import SecondaryButton from '@/Components/SecondaryButton';
 import PrimaryButton from '@/Components/PrimaryButton';
 import DangerButton from '@/Components/DangerButton';
@@ -34,15 +34,6 @@ export default function Show({ auth, class: classItem, availableTrainees = [], i
     };
     const clearSelection = () => setData('trainee_ids', []);
 
-    const { flash } = usePage().props;
-    useEffect(() => {
-        if (flash?.success) {
-            handleToast({ type: 'success', message: flash.success });
-        }
-        if (flash?.error) {
-            handleToast({ type: 'error', message: flash.error });
-        }
-    }, [flash]);
 
     // Helper function to get creator display text
     const getCreatorDisplay = () => {

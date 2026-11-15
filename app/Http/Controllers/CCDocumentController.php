@@ -627,7 +627,14 @@ class CCDocumentController extends Controller
                 ], 400);
             }
 
-            DocumentStorageService::deleteDocument($document);
+            // LF-100724 — o disco recusou: o documento continua lá, não se diz «eliminado».
+            if (! DocumentStorageService::deleteDocument($document)) {
+                if ($request->header('X-Inertia')) {
+                    return redirect()->back()->withErrors(['file' => 'Não foi possível apagar o ficheiro. Tente novamente; se voltar a acontecer, contacte o suporte.']);
+                }
+
+                return response()->json(['success' => false, 'message' => 'Não foi possível apagar o ficheiro. Tente novamente; se voltar a acontecer, contacte o suporte.'], 500);
+            }
 
             // If this is an Inertia request, redirect back to reload the page
             if ($request->header('X-Inertia')) {

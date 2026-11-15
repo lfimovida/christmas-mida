@@ -82,7 +82,8 @@ def run(cmd, fake, **env):
     return subprocess.run(["bash", SCRIPT, cmd], capture_output=True, text=True, timeout=120, env=e, cwd=ROOT)
 
 
-UP = '{"ok":true,"sessions":0,"launcher":"up","version":"prod-abc"}'
+# LF-100726: the robot reports buildFingerprint("prod-abc"), never the tag
+UP = '{"ok":true,"sessions":0,"launcher":"up","version":"b-5b63b4260349e916"}'
 
 
 class DeployPortalRobot(unittest.TestCase):
@@ -127,7 +128,7 @@ class DeployPortalRobot(unittest.TestCase):
             self.assertEqual(f.calls, [], env)
 
     def test_a_robot_that_does_not_come_up_healthy_fails_the_step(self):
-        f = Fake(['{"ok":true,"sessions":0,"launcher":"down","version":"prod-abc"}'])
+        f = Fake(['{"ok":true,"sessions":0,"launcher":"down","version":"b-5b63b4260349e916"}'])
         out = run("deploy", f)
         f.close()
         self.assertEqual(out.returncode, 1)

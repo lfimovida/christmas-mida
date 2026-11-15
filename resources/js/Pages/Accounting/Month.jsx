@@ -11,6 +11,7 @@ import {
     retryable,
     changedFields,
     dateLabel,
+    emailOrigin,
     formValue,
     monthInputValue,
     parseMonthInput,
@@ -20,6 +21,8 @@ import {
 
 // LF-1656 — o pacote de um mês para a contabilidade: carregar, rever a
 // leitura da IA, verificações, mudar de mês, excluir e exportar (ZIP + Excel).
+// LF-1657 — os anexos de faturação captados da caixa de email aparecem «por
+// confirmar», com o remetente e o assunto; ela confirma ou rejeita.
 
 const TONES = {
     neutral: "bg-neutral-100 text-neutral-700",
@@ -36,6 +39,8 @@ const CHECK_TONES = {
     unread: "neutral",
     low_confidence: "warning",
     missing_recurring: "neutral",
+    to_confirm: "warning",
+    email_unreadable: "neutral",
 };
 
 const FIELD_LABELS = {
@@ -187,6 +192,12 @@ export default function AccountingMonth({
         const dest = parseMonthInput(target);
         if (!dest || selected.length === 0) return;
         router.post(route("accounting.move"), { ids: selected, ...dest }, { preserveScroll: true, onSuccess: () => setSelected([]) });
+    };
+
+    const reject = (doc) => {
+        if (window.confirm(`Rejeitar «${doc.original_name}»? Sai do pacote e o ficheiro é apagado do servidor.`)) {
+            action("accounting.reject", doc);
+        }
     };
 
     const remove = (doc) => {
@@ -348,7 +359,7 @@ export default function AccountingMonth({
                                             {documents.map((doc) => {
                                                 const status = readStatus(doc);
                                                 return (
-                                                    <tr key={doc.id} className={doc.excluded ? "opacity-50" : "hover:bg-neutral-50"}>
+                                                    <tr key={doc.id} className={doc.excluded ? "opacity-50" : doc.email?.status === "pending" ? "bg-amber-50/40" : "hover:bg-neutral-50"}>
                                                         <td className="px-3 py-3 align-top">
                                                             <input
                                                                 type="checkbox"
@@ -371,9 +382,17 @@ export default function AccountingMonth({
                                                             {doc.source === "commission_receipt" && (
                                                                 <div className="text-xs text-neutral-500">Recibo do agente{doc.agent ? ` ${doc.agent}` : ""} (na plataforma)</div>
                                                             )}
+                                                            {doc.email && (
+                                                                <div className="text-xs text-neutral-500">
+                                                                    {emailOrigin(doc.email)}
+                                                                    {doc.email.status === "pending" && (
+                                                                        <> · <Badge tone="warning">Por confirmar</Badge></>
+                                                                    )}
+                                                                </div>
+                                                            )}
                                                             {doc.excluded && <div className="text-xs text-neutral-500">{doc.withdrawn ? "Recibo retirado pelo agente — fora do pacote" : "Excluído do pacote"}</div>}
                                                         </td>
-                                                        <td className="px-3 py-3 align-top">{types[doc.doc_type] ?? "—"}</td>
+                                                        <td className="px-3 py-3 align-top">{types[doc.doc_type] ?? (doc.email?.status === "pending" ? "Possível fatura" : "—")}</td>
                                                         <td className="px-3 py-3 align-top text-right whitespace-nowrap">
                                                             {doc.direction === "despesa" ? formatMoneyPt(doc.total) : ""}
                                                         </td>
@@ -387,6 +406,14 @@ export default function AccountingMonth({
                                                         </td>
                                                         <td className="px-3 py-3 align-top">
                                                             <div className="flex flex-wrap gap-x-3 gap-y-1 text-sm">
+                                                                {doc.email?.status === "pending" && (
+                                                                    <button type="button" onClick={() => action("accounting.confirm", doc)} className="text-primary font-medium hover:underline">
+                                                                        Confirmar
+                                                                    </button>
+                                                                )}
+                                                                {doc.email && (
+                                                                    <button type="button" onClick={() => reject(doc)} className="text-danger hover:underline">Rejeitar</button>
+                                                                )}
                                                                 <button type="button" onClick={() => setEditing(doc)} className="text-primary hover:underline">Corrigir</button>
                                                                 {!status.busy && !doc.withdrawn && (
                                                                     <button type="button" onClick={() => action("accounting.retry", doc)} className="text-primary hover:underline">

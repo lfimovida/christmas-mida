@@ -113,10 +113,19 @@ export function meetingSpeakers(participants = [], events = []) {
     };
 }
 
+// O worker escreve o título genérico «Ata — Reunião — ata para revisão» (o aviso
+// de revisão já vem na linha «Revisão necessária»). No ecrã e no PDF a ata leva
+// o título da reunião; atas antigas guardadas com o genérico também.
+export const GENERIC_MINUTES_TITLE = /^#\s+Ata\s+—\s+Reunião\s+—\s+ata para revisão[ \t]*$/m;
+export function minutesWithMeetingTitle(text = "", title = "") {
+    const clean = String(title || "").replace(/[\r\n]+/g, " ").trim();
+    return clean && typeof text === "string" ? text.replace(GENERIC_MINUTES_TITLE, () => `# Ata — ${clean}`) : text;
+}
+
 export function minutesWarnings(text = "", participants = []) {
     const section = (title) => text.match(new RegExp(`(?:^|\\n)#{1,6}\\s+${title}[^\\n]*\\n([\\s\\S]*?)(?=\\n#{1,6}\\s|$)`, "i"))?.[1] || "";
     const warnings = [];
-    if ((section("Resumo").match(/\[\d+:\d{2}\]/g) || []).length >= 2) warnings.push("O resumo recebido reproduz intervenções da transcrição. O conteúdo foi preservado para revisão.");
+    if ((section("Resumo").match(/\[\d+:\d{2}\]/g) || []).length >= 2) warnings.push("O resumo cita falas da transcrição em vez de as resumir. Reveja-o antes de partilhar a ata.");
     if (/\[\d+:\d{2}\].*Mida:/.test(section("Decisões"))) warnings.push("As decisões recebidas incluem falas transcritas da Mida. Confirme possíveis repetições no conteúdo gerado.");
     if (participants.length && /\(nenhuma\)/i.test(section("Participantes"))) warnings.push("A ata recebida não incluiu os participantes identificados pela fonte da reunião.");
     return warnings;

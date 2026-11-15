@@ -139,7 +139,7 @@ class MidaMeetingPdfTest extends TestCase
         $source = "## Participantes\n- (nenhuma)\n\n## Resumo\n[00:00] Ana: ação. [00:01] Mida: resposta.\n\n## Decisões\n- [00:01] Mida: resposta.";
         $warnings = $method->invoke(new \App\Services\MidaMeet\MeetingPdf, $source, ['Ana']);
         self::assertCount(3, $warnings);
-        self::assertStringContainsString('conteúdo foi preservado', $warnings[0]);
+        self::assertStringContainsString('cita falas da transcrição em vez de as resumir', $warnings[0]);
         self::assertSame([], $method->invoke(new \App\Services\MidaMeet\MeetingPdf, "## Resumo\nTemas organizados.", []));
     }
 }
