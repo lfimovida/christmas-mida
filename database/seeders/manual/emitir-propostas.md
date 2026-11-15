@@ -18,5 +18,5 @@ Na **Página Inicial**, dentro da área de **Gestão de Crédito / Seguros**, ab
 
 ## Dicas
 
-- Use o botão **Ver Rascunhos** para retomar uma proposta começada e ainda não submetida.
+- Use o botão **Ver Rascunhos** para retomar uma proposta começada e ainda não submetida. Os rascunhos ficam guardados na sua conta (só você os vê) e pode retomá-los em qualquer dispositivo; são apagados 30 dias depois da última gravação. O Cartão de Cidadão e o documento importante não ficam no rascunho: volta a carregá-los ao retomar.
 - O sector de negócio escolhido determina os passos e os campos apresentados a seguir.

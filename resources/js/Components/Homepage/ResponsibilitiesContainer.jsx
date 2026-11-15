@@ -60,7 +60,7 @@ export default function ResponsibilitiesContainer({ disableFinancial, user, user
     };
 
     return (
-        <div className="flex flex-col items-center gap-4 sm:gap-6 w-full px-4 sm:px-0">
+        <div data-tour="homepage-areas" className="flex flex-col items-center gap-4 sm:gap-6 w-full px-4 sm:px-0">
             {shouldShowSection('Área Administrativa') && (
                 <ResponsibilityButton
                     title="Área Administrativa"

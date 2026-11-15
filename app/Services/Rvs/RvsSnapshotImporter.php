@@ -4,10 +4,12 @@ namespace App\Services\Rvs;
 
 use App\Models\Policy;
 use App\Models\RvsSnapshotReceipt;
+use App\Support\SpreadsheetSavedValues;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 use PhpOffice\PhpSpreadsheet\Shared\Date as XlsDate;
+use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 
 /**
  * Parses a Real Vida receipts export into the dashboard snapshot table.
@@ -31,13 +33,18 @@ class RvsSnapshotImporter
     /** Rows per INSERT — the "em cobrança" export alone is ~1900 rows. */
     private const CHUNK = 500;
 
+    /** Receipts whose Multibanco columns were filled but malformed (LF-1140). */
+    private array $mbInvalid = [];
+
     /**
      * Replace the stored snapshot of one report with the contents of $path.
      *
-     * @return array{report: string, receipts: int, policies: int, unmatched: string[], policy_numbers: string[]}
+     * @return array{report: string, receipts: int, policies: int, unmatched: string[], policy_numbers: string[], mb_invalid: string[]}
      */
     public function import(string $path, string $detectorKey, ?int $syncId = null): array
     {
+        $this->mbInvalid = [];
+
         $report = self::REPORTS[$detectorKey] ?? throw new \InvalidArgumentException("Unknown report: {$detectorKey}");
 
         $rows = $this->parse($path);
@@ -93,6 +100,10 @@ class RvsSnapshotImporter
             // Returned so the caller can count policies distinctly across reports,
             // instead of summing each report's own count.
             'policy_numbers' => $policyNumbers,
+            // LF-1140 — receipts whose Multibanco columns came in a shape that
+            // is not a reference: nothing was stored for them (the screens say
+            // «sem referência MB»), and the sync names them so they can be checked.
+            'mb_invalid'     => array_values(array_unique($this->mbInvalid)),
         ];
     }
 
@@ -110,7 +121,7 @@ class RvsSnapshotImporter
             $reader = IOFactory::createReaderForFile($path);
             $reader->setReadDataOnly(true);
             $spreadsheet = $reader->load($path);
-            $raw = $spreadsheet->getActiveSheet()->toArray(null, true, false, false);
+            $raw = $this->cellValues($spreadsheet->getActiveSheet());
             // The Spreadsheet holds one object per cell (~38k for the biggest
             // export). Release it before building the row array, so the two
             // full copies never coexist.
@@ -160,11 +171,10 @@ class RvsSnapshotImporter
                 'situacao'           => $this->text($get($row, 'Situacao')),
                 'cobranca_type'      => $this->text($get($row, 'Cobranca')),
                 'posicao_sdd'        => $this->text($get($row, 'Posicao SDD')),
+            ]
                 // A referência Multibanco que o cliente usa para regularizar.
                 // Vem em todos os cinco relatórios; era descartada (LF-100229).
-                'entity_mb'          => $this->mbEntity($get($row, 'Entidade MB')),
-                'reference_mb'       => $this->text($get($row, 'Referencia MB')),
-            ];
+                + $this->mbPair($receipt, $get($row, 'Entidade MB'), $get($row, 'Referencia MB'));
         }
 
         return $rows;
@@ -241,18 +251,76 @@ class RvsSnapshotImporter
     }
 
     /**
-     * A entidade Multibanco, ou null quando não há nenhuma.
+     * Every cell of the sheet as the file stored it — formulas NEVER evaluated
+     * (LF-1140 hardening; see SpreadsheetSavedValues). A formula cell reads as
+     * the result Excel saved with it; one with no saved result (every CSV
+     * "=..." cell) reads as null.
      *
-     * A Real Vida escreve "0" nos recibos que não se pagam por Multibanco (os
-     * de débito direto — 2046 dos 2048 recibos em cobrança da semana 39). "0"
-     * não é uma entidade: guardá-lo punha um zero no lugar dos cinco dígitos
-     * que o cliente teria de marcar.
+     * @return array<int,array<int,mixed>>
      */
-    private function mbEntity($value): ?string
+    private function cellValues(Worksheet $sheet): array
     {
+        return SpreadsheetSavedValues::toArray($sheet);
+    }
+
+    /**
+     * Entidade + referência Multibanco: both, or neither.
+     *
+     * A Real Vida escreve "0" / "000000000" nos recibos de débito direto (2046
+     * dos 2048 recibos em cobrança da semana 39) e deixa as duas vazias noutros
+     * relatórios: nada disso se marca num multibanco (LF-100229, LF-1140). Um
+     * pagamento precisa dos DOIS números — entidade de 5 dígitos, referência de
+     * 9 — por isso metade de um par, ou um valor fora do formato, guarda-se
+     * como nada e o ecrã diz «sem referência MB» em vez de mostrar dígitos que
+     * não pagam. Os mal formados (não os vazios nem os zeros) ficam registados
+     * para a sincronização dizer quais foram.
+     *
+     * @return array{entity_mb: ?string, reference_mb: ?string}
+     */
+    private function mbPair(string $receipt, $entity, $reference): array
+    {
+        $none = ['entity_mb' => null, 'reference_mb' => null];
+
+        $entity = $this->mbDigits($entity);
+        $reference = $this->mbDigits($reference);
+
+        // Empty, or all zeros, on either side: no Multibanco reference issued.
+        if ($entity === null || $reference === null || trim($entity, '0') === '' || trim($reference, '0') === '') {
+            return $none;
+        }
+
+        // A numeric cell drops leading zeros: pad back to the fixed width, but
+        // only when shorter — a longer value is not a reference at all.
+        if (ctype_digit($entity) && strlen($entity) < 5) {
+            $entity = str_pad($entity, 5, '0', STR_PAD_LEFT);
+        }
+        if (ctype_digit($reference) && strlen($reference) < 9) {
+            $reference = str_pad($reference, 9, '0', STR_PAD_LEFT);
+        }
+
+        if (! preg_match('/^\d{5}$/', $entity) || ! preg_match('/^\d{9}$/', $reference)) {
+            $this->mbInvalid[] = $receipt;
+
+            return $none;
+        }
+
+        return ['entity_mb' => $entity, 'reference_mb' => $reference];
+    }
+
+    /**
+     * The cell as a run of digits when it can be one: spaces dropped
+     * ("739 990 779"), a whole number stored as a float read as its integer.
+     * Anything else comes back as text for mbPair() to reject.
+     */
+    private function mbDigits($value): ?string
+    {
+        if (is_float($value) && floor($value) === $value && abs($value) < 1e15) {
+            $value = sprintf('%.0f', $value);
+        }
+
         $text = $this->text($value);
 
-        return ($text === null || $text === '0') ? null : $text;
+        return $text === null ? null : preg_replace('/\s+/u', '', $text);
     }
 
     private function text($value): ?string

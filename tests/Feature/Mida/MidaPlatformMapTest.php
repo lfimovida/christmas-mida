@@ -173,6 +173,26 @@ class MidaPlatformMapTest extends TestCase
         $this->assertDoesNotMatchRegularExpression($alias, $prompt('Consultant', false));
     }
 
+    /**
+     * LF-1403 — quem entra nas duas listas tem um só cartão «Rever» (separadores
+     * Seguros e Crédito); a Mida descreve-o assim só a esses perfis, pela mesma
+     * condição que o cartão (ReviewProposalsAccess + ProcessManagementAccess).
+     */
+    public function test_the_unified_review_card_is_described_only_to_who_has_both_lists(): void
+    {
+        $unified = 'cartão «Rever» na página inicial';
+
+        $this->assertStringContainsString($unified, $this->mapFor('Consultant'));
+        $this->assertStringContainsString($unified, $this->mapFor('TeamDirector'));
+        $this->assertStringContainsString($unified, $this->mapFor('NationalCoordinator'));
+        // Só /processos, sem a revisão de seguros: continua «Processos de Crédito».
+        $this->assertStringNotContainsString($unified, $this->mapFor('OperationsDirector'));
+        $this->assertStringNotContainsString($unified, $this->mapFor('CreditManager'));
+        // Conta só-crédito: não entra em /proposta/revisao.
+        $this->assertStringNotContainsString($unified, $this->mapFor('Consultant', false));
+        $this->assertStringNotContainsString('/proposta/revisao', $this->mapFor('Consultant', false));
+    }
+
     public function test_the_credit_simulator_is_a_destination_of_its_own(): void
     {
         $navigation = app(MidaNavigation::class);
@@ -187,22 +207,21 @@ class MidaPlatformMapTest extends TestCase
         $result = $navigation->resolve(['destination' => 'credit_simulator'], $user);
         $this->assertSame('/simulador-credito', $result['navigation']['url'] ?? null);
 
-        // Revisão C do #474: 402 de 407 contas em dev não têm email confirmado e
-        // a rota abre-lhes na mesma (User não implementa MustVerifyEmail). A
-        // Mida não pode recusar o que a plataforma deixa abrir.
+        // LF-100154 — a rota passou a mandar para /verificar-email quem não tem
+        // o email confirmado (antes: 402 de 407 contas em dev, todas marcadas
+        // como verificadas pela migração). A Mida acompanha a plataforma.
         $unverified = MidaEvalGrader::fakeUser('Consultant');
         $unverified->forceFill(['email_verified_at' => null]);
-        $this->assertSame('/simulador-credito',
-            $navigation->resolve(['destination' => 'credit_simulator'], $unverified)['navigation']['url'] ?? null);
+        $this->assertFalse($navigation->resolve(['destination' => 'credit_simulator'], $unverified)['ok']);
     }
 
     /**
-     * A premissa das duas decisões acima, medida na rota e não lida no código:
-     * uma conta sem email confirmado abre /leads e /simulador-credito. Se um
-     * dia o User passar a implementar MustVerifyEmail, este teste fica vermelho
-     * e a Mida tem de voltar a exigir o email nesses dois destinos.
+     * A premissa da decisão acima, medida na rota e não lida no código: desde a
+     * LF-100154 uma conta sem email confirmado é mandada para /verificar-email
+     * em /leads e /simulador-credito, e a Mida recusa os dois destinos; com o
+     * email confirmado, rota e Mida abrem.
      */
-    public function test_the_verified_middleware_does_not_stop_an_unconfirmed_account(): void
+    public function test_the_verified_middleware_stops_an_unconfirmed_account_and_mida_follows(): void
     {
         // O LeadController consulta outros papéis pelo nome: têm de existir.
         foreach ([...MidaEvalGrader::ALL_ROLES, 'CreditTeamManager'] as $role) {
@@ -212,8 +231,16 @@ class MidaPlatformMapTest extends TestCase
         $user->assignRole('Consultant');
         $this->assertFalse($user->hasVerifiedEmail());
 
+        $navigation = app(MidaNavigation::class);
+        foreach (['credit-simulator.internal' => 'credit_simulator', 'leads.index' => 'leads'] as $route => $destination) {
+            $this->actingAs($user)->get(route($route))->assertRedirect(route('verification.notice'));
+            $this->assertFalse($navigation->resolve(['destination' => $destination], $user)['ok'], $destination);
+        }
+
+        $user->forceFill(['email_verified_at' => now()])->save();
         $this->actingAs($user)->get(route('credit-simulator.internal'))->assertOk();
         $this->actingAs($user)->get(route('leads.index'))->assertOk();
+        $this->assertTrue($navigation->resolve(['destination' => 'leads'], $user)['ok']);
     }
 
     /**
@@ -255,5 +282,41 @@ class MidaPlatformMapTest extends TestCase
         $this->assertContains('at-risk', app(\App\Services\FeatureUsage\ShortcutService::class)->topKeys($admin));
         $this->assertFalse($navigation->resolve(['destination' => 'at_risk_policies'], $admin)['ok']);
         $this->assertFalse($navigation->resolve(['destination' => 'commissions'], $admin)['ok']);
+    }
+
+    /**
+     * LF-1488 — «onde está o meu contrato?»: o cartão «O Meu Contrato» (LF-1161)
+     * segue ConsultantContractAccess, por pessoa. A Mida só encaminha a quem o tem.
+     */
+    public function test_my_contract_is_in_the_map_only_for_who_the_card_is_offered_to(): void
+    {
+        $mapFor = function (string $role, ?int $contractId): string {
+            $user = MidaEvalGrader::fakeUser($role);
+            $user->forceFill(['can_access_insurance' => true, 'academy_contract_id' => $contractId]);
+
+            return MidaSystemPrompt::platformMap($user);
+        };
+        $has = fn (string $map) => in_array('/academia/contrato', $this->mapPaths($map), true);
+
+        // Consultor convertido com o contrato assinado devolvido; e o promovido
+        // depois (o cartão segue a flag, não o cargo).
+        $this->assertTrue($has($mapFor('Consultant', 7)));
+        $this->assertTrue($has($mapFor('Coordinator', 7)));
+        $this->assertStringContainsString('O Meu Contrato', $mapFor('Consultant', 7));
+        // Sem contrato (consultor que nunca foi formando) e o CEO: sem a linha.
+        $this->assertFalse($has($mapFor('Consultant', null)));
+        $this->assertFalse($has($mapFor('CEO', null)));
+        $this->assertStringNotContainsString('O Meu Contrato', $mapFor('CEO', null));
+        // LF-1592 — o formando abre a página (ConsultantContractAccess::allows) e
+        // a página inicial dele desenha o cartão (TraineeResponsibilities.jsx):
+        // a linha tem de estar no mapa.
+        \Spatie\Permission\Models\Role::findOrCreate('Trainee', 'web');
+        $trainee = \App\Models\User::factory()->create();
+        $trainee->assignRole('Trainee');
+        $this->assertTrue(\App\Support\ConsultantContractAccess::allows($trainee));
+        $this->assertTrue($has(MidaSystemPrompt::platformMap($trainee)));
+        $this->assertStringContainsString('O Meu Contrato', MidaSystemPrompt::platformMap($trainee));
+
+        $this->assertContains('/academia/contrato', $this->getRoutes());
     }
 }

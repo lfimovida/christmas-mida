@@ -1,0 +1,238 @@
+<?php
+
+namespace App\Support;
+
+use App\Http\Controllers\CCDocumentController;
+use App\Models\Gender;
+use App\Services\CitizenCard\CitizenCardExtractionService;
+use App\Services\MockModeService;
+
+/**
+ * LF-1556 — o Cartão de Cidadão como primeiro passo de cada pessoa na emissão
+ * de propostas (tomador e pessoas seguras nos seguros, titulares no
+ * financiamento).
+ *
+ * O consultor carrega a frente e o verso no topo do formulário da pessoa; o
+ * leitor partilhado (CitizenCardReader) lê-os e a página preenche os campos
+ * como sugestões marcadas «lido do CC». Os ficheiros ficam em
+ * `proposal.cc_first.<passo>` (a mesma pasta temporária da sessão que o passo
+ * «Carregar CC» usa) até o formulário da pessoa ser submetido: aí passam a
+ * ser o CC dessa pessoa (`cc_documents`), com a impressão digital do
+ * LF-100554, e o último passo já os mostra carregados.
+ *
+ * Nada do que o modelo leu fica na sessão nem no disco: só a resposta ao
+ * browser. O que fica é o que o consultor submete no formulário.
+ */
+final class EmissionCitizenCard
+{
+    public const REVIEW_MESSAGE = 'Confirme que verificou os dados lidos do Cartão de Cidadão antes de continuar.';
+
+    /** Os passos de pessoa de cada assistente: passo => sector. */
+    public const STEPS = [
+        'proposal.policyholder' => 1,
+        'proposal.first-insured-person' => 1,
+        'proposal.second-insured-person' => 1,
+        'proposal.third-insured-person' => 1,
+        'proposal.fourth-insured-person' => 1,
+        'proposal.first-holder' => 2,
+        'proposal.second-holder' => 2,
+    ];
+
+    /** Os campos do formulário que cada assistente pode receber da leitura. */
+    private const FORM_FIELDS = [
+        1 => ['name', 'taxpayer_number', 'citizen_card', 'citizen_card_expiration', 'birth_date', 'citizenship', 'gender', 'place_of_birth'],
+        2 => ['name', 'birth_date'],
+    ];
+
+    /** Os campos do leitor partilhado que cada assistente pede ao modelo (nada além do que o formulário usa). */
+    public const READ_FIELDS = [
+        1 => ['name', 'nif', 'citizen_card', 'citizen_card_expiration', 'birth_date', 'nationality', 'gender', 'birth_place'],
+        2 => ['name', 'birth_date'],
+    ];
+
+    /**
+     * Leitura ativa na emissão: as três aprovações da #691 (e o Azure
+     * configurado), o interruptor próprio da emissão e fora do modo de treino
+     * (um formando não envia CCs a lado nenhum).
+     */
+    public static function enabled(): bool
+    {
+        return CitizenCardExtractionService::enabled()
+            && filter_var(config('services.citizen_card.emission_enabled', false), FILTER_VALIDATE_BOOLEAN)
+            && ! MockModeService::isMockModeEnabled();
+    }
+
+    /** O sector (1 seguros, 2 financiamento) da sessão do assistente. */
+    public static function sector(?array $proposal): ?int
+    {
+        $sector = $proposal['steps']['proposal.business-sector']['business_sector'] ?? null;
+
+        return $sector === null ? null : (int) $sector;
+    }
+
+    /** O passo pertence ao assistente desta sessão? */
+    public static function stepBelongs(string $step, ?array $proposal): bool
+    {
+        return isset(self::STEPS[$step]) && self::sector($proposal) === self::STEPS[$step];
+    }
+
+    /**
+     * O que a página da pessoa precisa: se o passo do CC aparece, e os
+     * ficheiros já carregados nesse passo (nome e tamanho, nunca o caminho).
+     *
+     * @return array{enabled: bool, step: string, files: array{front: ?array, back: ?array}, suggested: bool, stored: bool}
+     */
+    public static function props(string $step, ?array $proposal): array
+    {
+        $enabled = self::enabled() && self::stepBelongs($step, $proposal);
+        $pending = $enabled ? ($proposal['cc_first'][$step] ?? []) : [];
+
+        $files = [];
+        foreach (['front', 'back'] as $side) {
+            $entry = $pending[$side] ?? null;
+            $files[$side] = is_array($entry) && WizardTempUpload::usable($entry, WizardTempUpload::CC_DIRECTORY)
+                ? ['name' => $entry['original_name'] ?? null, 'size' => $entry['size'] ?? null]
+                : null;
+        }
+
+        return ['enabled' => $enabled, 'step' => $step, 'files' => $files, 'suggested' => $enabled && ! empty($pending['suggested']), 'stored' => isset($proposal['steps'][$step])];
+    }
+
+    /**
+     * Os valores lidos, com os nomes e o formato do formulário do assistente:
+     * no financiamento só nome e data de nascimento (o titular não pede mais).
+     *
+     * @param  array<string, string>  $read  campos do CitizenCardReader
+     * @return array<string, string|int>
+     */
+    public static function suggestions(array $read, int $sector): array
+    {
+        $mapped = [
+            'name' => $read['name'] ?? null,
+            'taxpayer_number' => $read['nif'] ?? null,
+            'citizen_card' => $read['citizen_card'] ?? null,
+            'citizen_card_expiration' => $read['citizen_card_expiration'] ?? null,
+            'birth_date' => $read['birth_date'] ?? null,
+            'citizenship' => ($read['nationality'] ?? null) === 'PRT' ? 'Portuguesa' : null,
+            'gender' => isset($read['gender'])
+                ? Gender::where('name', $read['gender'] === 'M' ? 'Masculino' : 'Feminino')->value('id')
+                : null,
+            'place_of_birth' => $read['birth_place'] ?? null,
+        ];
+
+        return array_filter(
+            array_intersect_key($mapped, array_flip(self::FORM_FIELDS[$sector] ?? [])),
+            fn ($value) => $value !== null && $value !== '',
+        );
+    }
+
+    /**
+     * O formulário desta pessoa recebeu sugestões do CC nesta sessão: o
+     * submit tem de trazer a confirmação do consultor (cc_read_reviewed).
+     */
+    public static function needsReview(?string $step): bool
+    {
+        if ($step === null || ! self::enabled()) {
+            return false;
+        }
+
+        return ! empty(session()->get('proposal')['cc_first'][$step]['suggested'] ?? false);
+    }
+
+    /**
+     * Depois de o formulário da pessoa ser guardado em `steps[$step]`: os
+     * ficheiros carregados no passo do CC passam a ser o CC dessa pessoa.
+     * Se a pessoa afinal entregou outro documento (passaporte, …) ou é uma
+     * empresa, os ficheiros saem (e o temporário é apagado).
+     */
+    public static function bindToStep(array $proposal, string $step): array
+    {
+        $pending = $proposal['cc_first'][$step] ?? null;
+        unset($proposal['cc_first'][$step]);
+        if (! is_array($pending)) {
+            return $proposal;
+        }
+
+        $files = [];
+        foreach (['front', 'back'] as $side) {
+            $entry = $pending[$side] ?? null;
+            if (is_array($entry) && CCDocumentController::ownedTempPath($entry['temp_path'] ?? null, CCDocumentController::CC_TEMP_DIR, 'cc-first-bind') !== null) {
+                $files[$side] = $entry;
+            }
+        }
+
+        $steps = $proposal['steps'] ?? [];
+        $data = $steps[$step] ?? [];
+        $sector = self::STEPS[$step] ?? null;
+
+        $slot = null;
+        if ($sector === 1 && ($data['identity_document_type'] ?? 'cc') === 'cc') {
+            $slot = CCDocumentController::insuranceSlotByStep($steps)[$step] ?? null;
+        } elseif ($sector === 2) {
+            $slot = ['account_holder', $step === 'proposal.first-holder' ? 0 : 1];
+        }
+
+        if ($slot === null) {
+            foreach ($files as $entry) {
+                CCDocumentController::deleteOwnedTemp($entry['temp_path'], 'cc-first-unbound');
+            }
+
+            return $proposal;
+        }
+
+        [$titularType, $titularIndex] = $slot;
+        foreach ($files as $side => $entry) {
+            $key = "{$titularType}_{$titularIndex}_cc_{$side}";
+            $previous = $proposal['cc_documents'][$key]['temp_path'] ?? null;
+            if ($previous && $previous !== $entry['temp_path']) {
+                CCDocumentController::deleteOwnedTemp($previous, 'cc-first-replace');
+            }
+            $document = [
+                'temp_path' => $entry['temp_path'],
+                'original_name' => $entry['original_name'] ?? null,
+                'size' => $entry['size'] ?? null,
+                'mime_type' => $entry['mime_type'] ?? null,
+                'titular_type' => $titularType,
+                'titular_index' => $titularIndex,
+                'document_type' => 'cc',
+                'side' => $side,
+                'is_mock' => false,
+            ];
+            if ($sector === 1) {
+                // LF-100554 — o ficheiro segue esta pessoa (ver reconcileInsuranceSessionDocuments).
+                $document += [
+                    'titular_step' => $step,
+                    'titular_fingerprint' => CCDocumentController::insuranceTitularToken($step, $data),
+                    'titular_name' => $data['name'] ?? null,
+                ];
+            } else {
+                // LF-1591 — o titular a quem o ficheiro pertence (ver
+                // reconcileFundingSessionDocuments); sem isto a página dos
+                // documentos descartava-o como de ninguém.
+                $document += [
+                    'titular_step' => $step,
+                    'titular_fingerprint' => CCDocumentController::fundingTitularToken($step, $data),
+                    'titular_name' => $data['name'] ?? null,
+                    'titular_holder' => CCDocumentController::fundingHolderFields($data),
+                ];
+            }
+            $proposal['cc_documents'][$key] = $document;
+        }
+
+        return $proposal;
+    }
+
+    /** Apaga os ficheiros do passo do CC de uma pessoa (o consultor recomeçou ou removeu). */
+    public static function discard(array $proposal, string $step): array
+    {
+        foreach (['front', 'back'] as $side) {
+            $path = $proposal['cc_first'][$step][$side]['temp_path'] ?? null;
+            if ($path) {
+                CCDocumentController::deleteOwnedTemp($path, 'cc-first-discard');
+            }
+        }
+        unset($proposal['cc_first'][$step]);
+
+        return $proposal;
+    }
+}

@@ -10,8 +10,9 @@ import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";
 import { useState, useEffect } from "react";
 import { maybeCompressImage, maybeCompressImages } from "@/lib/compressImage";
+import { shiftCertificateIndex, ENERGY_CERTIFICATE_RULE, OVERRIDE_LABEL } from "@/lib/energyCertificate";
 
-export default function HousesCreate({ auth, agents }) {
+export default function HousesCreate({ auth, agents, canManageHouses = false }) {
     const { errors: pageErrors } = usePage().props;
     const { data, setData, post, processing, errors: formErrors } = useForm({
         title: "",
@@ -51,6 +52,10 @@ export default function HousesCreate({ auth, agents }) {
     const [documentPreviews, setDocumentPreviews] = useState([]);
     // Store document files separately since Inertia useForm might not handle File arrays well
     const [documentFiles, setDocumentFiles] = useState([]);
+    // LF-1502 — qual dos documentos novos é o Certificado Energético, e a
+    // exceção da gestão (o servidor só a aceita a quem gere imóveis).
+    const [energyCertificateIndex, setEnergyCertificateIndex] = useState(null);
+    const [energyCertificateOverride, setEnergyCertificateOverride] = useState(false);
 
     // Merge errors from page props and form errors (pageErrors take precedence)
     const rawErrors = { ...formErrors, ...(pageErrors || {}) };
@@ -126,11 +131,20 @@ export default function HousesCreate({ auth, agents }) {
             });
         }
 
+        if (energyCertificateIndex !== null && energyCertificateIndex < documentFiles.length) {
+            formData.append('energy_certificate_index', String(energyCertificateIndex));
+        }
+        if (canManageHouses && energyCertificateOverride) {
+            formData.append('energy_certificate_override', '1');
+        }
+
         // Use router.post instead of useForm's post method to avoid circular reference issues
         router.post(route("admin.houses.store"), formData, {
             forceFormData: true,
             preserveScroll: false,
-            onSuccess: () => {
+            onSuccess: (page) => {
+                // LF-1502 — «criada, mas fora do ar» chega como aviso do servidor.
+                if (page?.props?.flash?.warning) return;
                 handleToast({
                     message: 'Casa criada com sucesso!',
                     type: 'success',
@@ -315,6 +329,7 @@ export default function HousesCreate({ auth, agents }) {
         setData("document_names", newNames);
         setData("document_public", newPublic);
         setDocumentPreviews(newPreviews);
+        setEnergyCertificateIndex(shiftCertificateIndex(energyCertificateIndex, index));
     };
 
     const handleDocumentNameChange = (index, value) => {
@@ -537,6 +552,14 @@ export default function HousesCreate({ auth, agents }) {
                                     <p className="text-sm text-neutral-700">
                                         Propriedades inativas não serão exibidas no site público.
                                     </p>
+                                    <p className="text-sm text-neutral-700">{ENERGY_CERTIFICATE_RULE}</p>
+                                    {canManageHouses && (
+                                        <CheckboxInput
+                                            name={OVERRIDE_LABEL}
+                                            checked={energyCertificateOverride}
+                                            onChange={(e) => setEnergyCertificateOverride(e.target.checked)}
+                                        />
+                                    )}
                                 </div>
                             </div>
 
@@ -803,6 +826,11 @@ export default function HousesCreate({ auth, agents }) {
                                                                 name="Público"
                                                                 checked={data.document_public && data.document_public[index] ? true : false}
                                                                 onChange={(e) => handleDocumentPublicChange(index, e.target.checked)}
+                                                            />
+                                                            <CheckboxInput
+                                                                name="Certificado Energético"
+                                                                checked={energyCertificateIndex === index}
+                                                                onChange={(e) => setEnergyCertificateIndex(e.target.checked ? index : null)}
                                                             />
                                                             <button
                                                                 type="button"

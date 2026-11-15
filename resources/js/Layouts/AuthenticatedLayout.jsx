@@ -8,12 +8,25 @@ import { BookOpen, LifeBuoy, Mail } from "lucide-react";
 import NewsContainer from "@/Components/NewsContainer";
 import SeoHead from "@/Components/SeoHead";
 import NewTicketModal from "@/Components/Tickets/NewTicketModal";
+import GuidedTourMount from "@/Components/GuidedTour/GuidedTourMount";
+import { pageMatches } from "@/lib/guidedTour";
+import Breadcrumbs from "@/Components/Breadcrumbs";
 import { useEffect, useState } from "react";
+import ShellBand from "@/Components/Shell/ShellBand";
 
 export default function AuthenticatedLayout({ user, children, news = true, bgColor = "bg-secondary" }) {
     // LF-1437 — o 3D Designer é recusado nas notícias e nas notificações
     // (VisualDesignerAccess): o cabeçalho não lhe oferece essas entradas.
-    const { props: { unreadNotificationsCount = 0, restrictedToVisualAssets = false, routeAccess = {}, processEmailUnread = 0 }, component } = usePage();
+    const { props: { unreadNotificationsCount = 0, restrictedToVisualAssets = false, routeAccess = {}, processEmailUnread = 0, whatsappUnmatchedCount = null, guidedTours = null, features = null, canRegisterStaff = false }, component } = usePage();
+    // LF-1683 — Plataforma 2.0, B1: com PLATFORM_V2_SHELL_ENABLED, a banda
+    // escura substitui o herói e as migalhas. Desligada (por omissão), tudo
+    // como antes.
+    const shell2 = features?.platformV2Shell === true;
+    // LF-1553 — «Ver visita guiada» abre a visita desta página, ou a da página
+    // inicial quando esta não tem nenhuma. Sem visitas (flag desligada,
+    // formando), a entrada não aparece.
+    const pageTours = Object.values(guidedTours?.tours ?? {});
+    const menuTour = pageTours.find((t) => pageMatches(t, component)) ?? guidedTours?.tours?.["pagina-inicial"] ?? null;
     // LF-100372 — o envelope só aparece a quem a rota da caixa deixa entrar.
     const showProcessEmail = !!routeAccess?.processEmail;
     const [unreadCount, setUnreadCount] = useState(unreadNotificationsCount || 0);
@@ -45,6 +58,14 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
     const emailLabel = emailUnread > 0
         ? `Email dos processos (${emailUnread} por ler)`
         : "Email dos processos";
+    // LF-1132 — «WhatsApp por associar»: null = sem acesso (não se desenha);
+    // um número = mensagens à espera. Com mensagens, o menu da conta leva o
+    // ponto e diz quantas são, para a página não depender de alguém se lembrar.
+    const showWhatsAppUnmatched = whatsappUnmatchedCount !== null && whatsappUnmatchedCount !== undefined;
+    const whatsappPending = showWhatsAppUnmatched ? Number(whatsappUnmatchedCount) || 0 : 0;
+    const accountMenuLabel = whatsappPending > 0
+        ? `Menu da conta (${whatsappPending} ${whatsappPending === 1 ? "mensagem WhatsApp por associar" : "mensagens WhatsApp por associar"})`
+        : "Menu da conta";
     const bellLabel = unreadCount > 0
         ? `Notificações (${unreadCount} por ler)`
         : "Notificações";
@@ -67,9 +88,67 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
     };
 
 
+    // LF-1683 — as entradas do menu da conta na banda 2.0: as mesmas, com as
+    // mesmas condições, do menu de hoje (que fica intacto com a flag desligada).
+    const accountEntries = (
+        <>
+            {!restrictedToVisualAssets && (
+                <>
+                    <Dropdown.Link href={route("notifications.index")}>
+                        Notificações {unreadCount > 0 && `(${unreadCount})`}
+                    </Dropdown.Link>
+                    <Dropdown.Link href={route("tickets.index")}>
+                        Os meus tickets
+                    </Dropdown.Link>
+                </>
+            )}
+            {showWhatsAppUnmatched && (
+                <Dropdown.Link href={route("whatsapp-unmatched.index")}>
+                    WhatsApp por associar {whatsappPending > 0 && `(${whatsappPending})`}
+                </Dropdown.Link>
+            )}
+            <Dropdown.Link href={route("profile.edit")}>
+                Perfil
+            </Dropdown.Link>
+            {menuTour && (
+                <Dropdown.Link href={menuTour.url}>
+                    Ver visita guiada
+                </Dropdown.Link>
+            )}
+            {(user?.is_interno || user?.receives_salary) && !restrictedToVisualAssets && (
+                <Dropdown.Link href={route("payments.my-receipts")}>
+                    Os meus recibos
+                </Dropdown.Link>
+            )}
+            <Dropdown.Link href={route("logout")} method="post" as="button" onClick={logOut}>
+                Terminar Sessão
+            </Dropdown.Link>
+        </>
+    );
+    // Fundo de página 2.0 só quando a página não escolheu outro.
+    const pageBg = shell2 && bgColor === "bg-secondary" ? "bg-surface-page" : bgColor;
+
     return (
-        <div className={`w-full min-h-screen ${bgColor}`}>
+        <div className={`w-full min-h-screen ${pageBg}`}>
             <SeoHead noindex={true} />
+            {shell2 ? (
+                <ShellBand
+                    user={user}
+                    isHomepage={isHomepage}
+                    showNews={showNews}
+                    unreadCount={unreadCount}
+                    bellLabel={bellLabel}
+                    showNotifications={!restrictedToVisualAssets}
+                    showProcessEmail={showProcessEmail}
+                    emailUnread={emailUnread}
+                    emailLabel={emailLabel}
+                    accountMenuLabel={accountMenuLabel}
+                    accountBadge={whatsappPending}
+                    accountEntries={accountEntries}
+                    canRegisterStaff={canRegisterStaff === true && !restrictedToVisualAssets}
+                    onNewTicket={() => setShowTicketModal(true)}
+                />
+            ) : (<>
             {/* LF-100327 — os 450 px do herói só em janelas largas E altas
                 (≥ 1024 × ≥ 801). Num portátil baixo (1366×681) o herói de 450
                 mais o aviso de cookies enchiam o primeiro ecrã, e a 1.ª
@@ -99,6 +178,7 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                         <div className="inline-flex items-center gap-3 sm:hidden">
                             <Link
                                 href={route("manual.index")}
+                                data-tour="header-manual"
                                 className="text-white hover:text-accent transition-colors p-2.5 -m-2.5 rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                                 title="Manual"
                                 aria-label="Manual"
@@ -108,6 +188,7 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                             <button
                                 type="button"
                                 onClick={() => setShowTicketModal(true)}
+                                data-tour="header-ticket"
                                 className="text-white"
                                 title="Novo ticket"
                                 aria-label="Novo ticket"
@@ -143,9 +224,15 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                                 )}
                             </Link>
                             )}
+                            <div data-tour="user-menu" className="inline-flex">
                             <Dropdown>
-                                <Dropdown.Trigger label="Menu da conta">
+                                <Dropdown.Trigger label={accountMenuLabel} className="relative">
                                     <AiOutlineMenu className="w-6 h-6 text-white cursor-pointer" />
+                                    {whatsappPending > 0 && (
+                                        <span aria-hidden="true" data-testid="whatsapp-unmatched-badge" className="absolute top-1 right-1 bg-accent text-accent-foreground text-xs font-bold rounded-full min-w-5 h-5 px-1 flex items-center justify-center">
+                                            {whatsappPending}
+                                        </span>
+                                    )}
                                 </Dropdown.Trigger>
 
                                 <Dropdown.Content>
@@ -159,10 +246,20 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                                             </Dropdown.Link>
                                         </>
                                     )}
+                                    {showWhatsAppUnmatched && (
+                                        <Dropdown.Link href={route("whatsapp-unmatched.index")}>
+                                            WhatsApp por associar {whatsappPending > 0 && `(${whatsappPending})`}
+                                        </Dropdown.Link>
+                                    )}
                                     <Dropdown.Link href={route("profile.edit")}>
                                         Perfil
                                     </Dropdown.Link>
-                                    {user?.is_interno && !restrictedToVisualAssets && (
+                                    {menuTour && (
+                                        <Dropdown.Link href={menuTour.url}>
+                                            Ver visita guiada
+                                        </Dropdown.Link>
+                                    )}
+                                    {(user?.is_interno || user?.receives_salary) && !restrictedToVisualAssets && (
                                         <Dropdown.Link href={route("payments.my-receipts")}>
                                             Os meus recibos
                                         </Dropdown.Link>
@@ -177,6 +274,7 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                                     </Dropdown.Link>
                                 </Dropdown.Content>
                             </Dropdown>
+                            </div>
                         </div>
                     </div>
 
@@ -190,6 +288,7 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                     <div className="hidden sm:inline-flex items-center space-x-4 sm:space-x-6">
                         <Link
                             href={route("manual.index")}
+                            data-tour="header-manual"
                             className="text-white hover:text-accent transition-colors p-2.5 -m-2.5 rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                             title="Manual"
                             aria-label="Manual"
@@ -199,6 +298,7 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                         <button
                             type="button"
                             onClick={() => setShowTicketModal(true)}
+                            data-tour="header-ticket"
                             className="text-white hover:text-primary transition-colors"
                             title="Novo ticket"
                             aria-label="Novo ticket"
@@ -234,9 +334,15 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                             )}
                         </Link>
                         )}
+                        <div data-tour="user-menu" className="inline-flex">
                         <Dropdown>
-                            <Dropdown.Trigger label="Menu da conta">
+                            <Dropdown.Trigger label={accountMenuLabel} className="relative">
                                 <AiOutlineMenu className="w-6 h-6 sm:w-[30px] sm:h-[30px] text-white cursor-pointer" />
+                                {whatsappPending > 0 && (
+                                    <span aria-hidden="true" data-testid="whatsapp-unmatched-badge" className="absolute top-0 right-0 bg-accent text-accent-foreground text-xs font-bold rounded-full min-w-5 h-5 px-1 flex items-center justify-center">
+                                        {whatsappPending}
+                                    </span>
+                                )}
                             </Dropdown.Trigger>
 
                             <Dropdown.Content>
@@ -250,10 +356,20 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                                         </Dropdown.Link>
                                     </>
                                 )}
+                                {showWhatsAppUnmatched && (
+                                    <Dropdown.Link href={route("whatsapp-unmatched.index")}>
+                                        WhatsApp por associar {whatsappPending > 0 && `(${whatsappPending})`}
+                                    </Dropdown.Link>
+                                )}
                                 <Dropdown.Link href={route("profile.edit")}>
                                     Perfil
                                 </Dropdown.Link>
-                                {user?.is_interno && !restrictedToVisualAssets && (
+                                {menuTour && (
+                                    <Dropdown.Link href={menuTour.url}>
+                                        Ver visita guiada
+                                    </Dropdown.Link>
+                                )}
+                                {(user?.is_interno || user?.receives_salary) && !restrictedToVisualAssets && (
                                     <Dropdown.Link href={route("payments.my-receipts")}>
                                         Os meus recibos
                                     </Dropdown.Link>
@@ -268,6 +384,7 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                                 </Dropdown.Link>
                             </Dropdown.Content>
                         </Dropdown>
+                        </div>
                     </div>
                 </div>
 
@@ -278,9 +395,26 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                 )}
             </header>
 
+            {/* LF-1413 — breadcrumbs com «Voltar» em todas as páginas exceto a inicial. */}
+            {!isHomepage && <Breadcrumbs />}
+            </>)}
+
             <main className="overflow-x-clip">{children}</main>
 
-            <NewTicketModal show={showTicketModal} onClose={() => setShowTicketModal(false)} />
+            <NewTicketModal
+                show={showTicketModal}
+                onClose={() => {
+                    setShowTicketModal(false);
+                    // LF-1683 — na banda o «Novo ticket» vive num menu que já
+                    // fechou: o foco volta ao «+ Novo», não ao <body>.
+                    if (shell2) {
+                        setTimeout(() => document.querySelector('[data-tour="header-ticket"] button')?.focus(), 0);
+                    }
+                }}
+            />
+
+            {/* LF-1553 — a visita guiada desta página (primeiro acesso ou pedida). */}
+            <GuidedTourMount />
 
             <br /><br />
         </div>

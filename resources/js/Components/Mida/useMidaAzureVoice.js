@@ -3,7 +3,8 @@ import * as Sentry from "@sentry/react";
 import { apiUrl } from "@/Utils/apiUrl";
 import { stripMarkdownForSpeech } from "./speechText";
 import { createSpeechQueue } from "./speechQueue";
-import { resolveTokenExpiry } from "./speechToken";
+import { guardSpeaker, retireSpeaker } from "./speakerGuard";
+import { onSpeechSettingsChanged, resolveTokenExpiry } from "./speechToken";
 import {
     decideSpeechFailure,
     MAX_SPEECH_ATTEMPTS,
@@ -36,7 +37,7 @@ const escapeXml = (s) =>
  *   multilingual voices speak European Portuguese as a secondary locale and need to be told,
  *   while the native pt-PT voices reject the tag.
  * - `<mstts:express-as>` carries an emotion style when the chosen voice supports one (the
- *   MAI-Voice-2 family does; the plain pt-PT voices do not), which is what stops her sounding flat.
+ *   some newer voice families do; the plain pt-PT voices do not), which is what stops her sounding flat.
  */
 export function buildSsml(text, voice, style = null, rate = "0%", pitch = "0%") {
     // Rate and pitch are the only expressive controls the pt-PT voices accept; the catalogue in
@@ -79,10 +80,22 @@ const loadSdk = () => {
  * coisas coincidirem: vai a FORMA da avaria (fase, razão, estado do elemento) e
  * mais nada. É a mesma regra do MidaErrorReporter no servidor.
  *
+ * ── Uma avaria prolongada tem de parecer uma avaria — LF-100283 ──────────────
+ * A mensagem é a FORMA da falha, por isso duas locuções perdidas pelo mesmo
+ * motivo são o mesmo evento para o `Dedupe` do Sentry (mesma mensagem, mesma
+ * impressão digital, sem stack) e o segundo era DESCARTADO: dez locuções
+ * engolidas por um token morto chegavam ao GlitchTip como um soluço. Cada
+ * locução perdida leva agora o seu número na sessão — na mensagem (o que o
+ * Dedupe compara) e nos extras — e uma impressão digital fixa por fase, para o
+ * GlitchTip as juntar num só problema cuja contagem diz quantas foram. O número
+ * é um inteiro: nada da conversa entra.
+ *
  * @param {"breadcrumb"|"event"} kind  uma locução perdida dá UM evento; a falha
  *   que ainda vai ser repetida fica em migalha, para não encher o GlitchTip com
  *   duas entradas por cada frase de uma resposta em streaming.
  */
+let speechFailureEvents = 0;
+
 export const reportSpeechFailure = (stage, detail = null, kind = "event") => {
     const extras = detail && typeof detail === "object" ? detail : { detail: String(detail ?? "") };
     // eslint-disable-next-line no-console
@@ -97,12 +110,15 @@ export const reportSpeechFailure = (stage, detail = null, kind = "event") => {
             });
             return;
         }
+        speechFailureEvents += 1;
+        const nth = speechFailureEvents;
         Sentry.withScope((scope) => {
             scope.clearBreadcrumbs();
             scope.setLevel("warning");
             scope.setTags({ "mida.kind": "speech", "mida.speech_stage": stage });
-            scope.setExtras(extras);
-            Sentry.captureMessage(`Mida speech failed: ${stage}`);
+            scope.setFingerprint(["mida-speech-failed", stage]);
+            scope.setExtras({ ...extras, speech_failures_in_session: nth });
+            Sentry.captureMessage(`Mida speech failed: ${stage} (#${nth} nesta sessão)`);
         });
     } catch {
         /* um GlitchTip em baixo nunca pode ser mais uma razão para a Mida falhar */
@@ -181,6 +197,12 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continu
         return fresh;
     }, []);
 
+    // LF-100579: a voz vem com o token; mudá-la em Definições Gerais deita fora o
+    // token em cache, para a locução seguinte já sair com a voz nova.
+    useEffect(() => onSpeechSettingsChanged(() => {
+        tokenRef.current = null;
+    }), []);
+
     const makeConfig = useCallback(async (freshToken = false) => {
         const [sdk, t] = await Promise.all([loadSdk(), getToken(freshToken)]);
         const cfg = sdk.SpeechConfig.fromAuthorizationToken(t.token, t.region);
@@ -200,6 +222,8 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continu
         queueRef.current.reset();
         speakGenRef.current += 1;      // anything in flight is now stale
         stopVisemeClock();
+        // LF-1660: um `sourceopen` ainda na fila deste leitor passa a não fazer nada.
+        retireSpeaker(playerRef.current);
         try {
             playerRef.current?.pause();
             playerRef.current?.close?.();
@@ -467,6 +491,7 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continu
                         // quem fala durante o intervalo da repetição.
                         player.onAudioStart = null;
                         player.onAudioEnd = null;
+                        retireSpeaker(player);   // LF-1660
                         try {
                             player.pause();
                             player.close?.();
@@ -529,6 +554,13 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continu
                     }
                     if (watchdog === null) return;   // o vigia já desistiu desta tentativa
                     player = new sdk.SpeakerAudioDestination();
+                    // LF-1660: o `onsourceopen` do SDK faz `mediaSource.duration = …`, que o
+                    // Safari recusa (InvalidStateError por tratar) se o MediaSource já não
+                    // estiver aberto. Num leitor ainda em uso só se deixa rasto: o áudio
+                    // não vai começar e é o vigia que repete ou desiste. Ver speakerGuard.js.
+                    guardSpeaker(player, (kind, detail) =>
+                        reportSpeechFailure("leitor de áudio", { kind, attempt: number, ...detail }, "breadcrumb")
+                    );
                     playerRef.current = player;
                     // Agora que as locuções se encadeiam, o sintetizador anterior pode ainda estar
                     // pendurado num callback que nunca chegou (websocket meio aberto): fecha-se antes
@@ -628,6 +660,7 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continu
                     // Falha sem áudio: o onAudioEnd nunca vai chegar, por isso a fila
                     // tem de ser libertada aqui — era este o caminho que a deixava presa.
                     const failed = () => {
+                        retireSpeaker(player);   // LF-1660
                         try {
                             player.pause();
                         } catch {

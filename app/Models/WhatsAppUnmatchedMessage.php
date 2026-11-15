@@ -14,16 +14,17 @@ use Illuminate\Database\Eloquent\Model;
  * RETENTION. This is the one table in the app that stores a message from
  * someone we have no relationship with: a phone number and, for text, whatever
  * he wrote — with no consent behind either. It is written by an endpoint
- * anybody on the internet can reach (through Meta) and nothing in the product
- * reads it back yet, so left alone it grows forever, silently, holding other
- * people's words. It is therefore time-bounded by `whatsapp:purge-unmatched`,
+ * anybody on the internet can reach (through Meta), and before LF-1132
+ * nothing in the product read it back, so left alone it grew forever,
+ * silently, holding other people's words. It is therefore time-bounded by `whatsapp:purge-unmatched`,
  * scheduled daily, which keeps `services.whatsapp.unmatched_retention_days`
  * (90 by default).
  *
- * The admin view that would let someone actually triage these rows — notice a
- * client writing in from a new number and fix the contact on his process — is
- * tracked separately as LF-1132. Until it exists, the retention window is what
- * keeps a write-only table honest.
+ * LF-1132: the credit-management view «WhatsApp por associar»
+ * (WhatsAppUnmatchedController) reads these rows, with a counter in the account
+ * menu. Associating moves the row to whatsapp_messages (the wamid goes with
+ * it, so dedupe holds); discarding deletes it. The retention window still runs
+ * underneath for whatever nobody triages.
  */
 class WhatsAppUnmatchedMessage extends Model
 {

@@ -127,7 +127,7 @@ class FundingDocumentRequestService
                 'holder_noun_plural' => $isCompany ? 'sócios-gerentes' : 'titulares',
                 'financing_type'     => $details->financing_type,
                 'proposal_id'        => $proposal->id,
-                'upload_url'         => route('public.docs.show', ['token' => $proposal->docs_request_token]),
+                'upload_url'         => \App\Support\AppUrl::route('public.docs.show', ['token' => $proposal->docs_request_token]),
                 'documents'          => $documents->map(fn ($d) => [
                     'title'    => $d->title,
                     'subtitle' => $d->subtitle,
@@ -150,7 +150,7 @@ class FundingDocumentRequestService
         // Also send the docs request via WhatsApp when the channel is enabled +
         // the 1st holder opted in (LF-152). Best-effort, fully gated inside the
         // service — never affects the email flow or the stage transition.
-        $uploadUrl = route('public.docs.show', ['token' => $proposal->docs_request_token]);
+        $uploadUrl = \App\Support\AppUrl::route('public.docs.show', ['token' => $proposal->docs_request_token]);
 
         // The financing type goes through the label rule, like every other
         // surface that shows it to a client — the email's Blade and both public
@@ -270,7 +270,11 @@ class FundingDocumentRequestService
         Proposal $proposal,
         FundingRequiredDocument $requiredDoc,
         ?int $accountHolderId,
-        ?string $ccSide = null
+        ?string $ccSide = null,
+        // LF-1104: the holder's identity document when it is not a CC
+        // (passport, título de residência, other) — recorded on the upload so
+        // it is labelled and counted as that type, and never read as a CC.
+        ?string $identityType = null
     ): Document {
         // Unique suffix so several files in the same slot (uploaded within the
         // same second) don't collide on the storage path.
@@ -321,6 +325,7 @@ class FundingDocumentRequestService
             'funding_required_document_id'  => $requiredDoc->id,
             'document_type'                 => 'funding_required',
             'document_side'                 => $ccSide, // 'front'/'back' for the CC slot
+            'identity_document_type'        => $identityType,
             'is_sensitive'                  => true,
             'encrypted'                     => true,
         ]);
@@ -673,7 +678,7 @@ class FundingDocumentRequestService
         }
 
         if (!$proposal->ccRequirementMet()) {
-            return 'Falta a frente ou o verso do Cartão de Cidadão de um titular.';
+            return 'Falta o documento de identificação de um titular (do Cartão de Cidadão, a frente e o verso).';
         }
 
         if (self::clientDocumentsStillOpen($proposal)->isNotEmpty()) {
@@ -739,16 +744,16 @@ class FundingDocumentRequestService
         return $slotFiles->merge($rejectedCc);
     }
 
-    /** The holders' Cartão de Cidadão on file (identity documents, both sides). */
+    /**
+     * The holders' identity documents on file (both sides of a CC). LF-1104:
+     * the document of each holder's own type (a passport for a passport holder).
+     */
     private static function identityCcQuery(Proposal $proposal)
     {
         $proposal->loadProposalDetails();
-        $holderIds = $proposal->proposalDetails?->accountHolders()->pluck('id') ?? collect();
+        $holders = $proposal->proposalDetails?->accountHolders()->get(['id', 'identity_document_type']) ?? collect();
 
-        return Document::whereIn('account_holder_id', $holderIds)
-            ->where('document_type', 'cc')
-            ->where('is_sensitive', true)
-            ->where(fn ($q) => $q->where('identity_document_type', 'cc')->orWhereNull('identity_document_type'))
+        return \App\Support\HolderIdentity::onFileQuery($holders)
             ->whereNull('purged_at');
     }
 
@@ -985,7 +990,7 @@ class FundingDocumentRequestService
                 $sentToClient = EmailNotificationService::send(
                     'funding_documents_rejected',
                     $sharedPayload + [
-                        'upload_url'        => route('public.docs.show', ['token' => $proposal->docs_request_token]),
+                        'upload_url'        => \App\Support\AppUrl::route('public.docs.show', ['token' => $proposal->docs_request_token]),
                         'rgpd_withdraw_url' => ProposalRgpdConsent::withdrawUrlForProposal($proposal),
                     ],
                     $proposal,
@@ -1004,7 +1009,7 @@ class FundingDocumentRequestService
         // and Meta rejects parameters containing newlines. The link carries it —
         // the public upload page renders the note at the top.
         $financingLabel = FinancingType::labelOrGeneric($details?->financing_type);
-        $uploadUrl = route('public.docs.show', ['token' => $proposal->docs_request_token]);
+        $uploadUrl = \App\Support\AppUrl::route('public.docs.show', ['token' => $proposal->docs_request_token]);
 
         WhatsAppService::sendToHolder(
             $firstHolder,
@@ -1092,7 +1097,7 @@ class FundingDocumentRequestService
                     // The client re-submits through the same upload page the docs
                     // request used, when it is still open.
                     'upload_url'      => $proposal->docs_request_token
-                        ? route('public.docs.show', ['token' => $proposal->docs_request_token])
+                        ? \App\Support\AppUrl::route('public.docs.show', ['token' => $proposal->docs_request_token])
                         : null,
                     'rgpd_withdraw_url' => ProposalRgpdConsent::withdrawUrlForProposal($proposal),
                 ],
@@ -1210,6 +1215,7 @@ class FundingDocumentRequestService
         $foreignSlotIds = Document::where('proposal_id', $proposal->id)
             ->whereNotNull('funding_required_document_id')
             ->outsidePropertySlots()
+            ->outsideExtraSlots() // LF-1101: os pedidos do processo não são de tipo nenhum
             ->whereNotIn('funding_required_document_id', $currentIds)
             ->pluck('funding_required_document_id')
             ->unique()
@@ -1230,7 +1236,8 @@ class FundingDocumentRequestService
      * exclusive to the other type is deleted ($deleteExclusive, the type-change
      * flow) or kept as an ad-hoc attachment with no slot (the LF-100475 repair:
      * nobody chose to discard those files there). Property documents (LF-1460)
-     * never depend on the type and are never touched. Ad-hoc attachments
+     * and the process's «Outros documentos» requests (LF-1101) never depend on
+     * the type and are never touched. Ad-hoc attachments
      * (no slot) are always kept.
      *
      * Only database writes happen here, so the caller can run it inside its
@@ -1248,6 +1255,7 @@ class FundingDocumentRequestService
         $slotDocs = Document::where('proposal_id', $proposal->id)
             ->whereNotNull('funding_required_document_id')
             ->outsidePropertySlots()
+            ->outsideExtraSlots() // LF-1101: nem se re-ligam nem se apagam
             ->whereNotIn('funding_required_document_id', $newRows->pluck('id')->all())
             ->get();
 

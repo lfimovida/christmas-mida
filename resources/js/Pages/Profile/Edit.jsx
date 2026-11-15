@@ -6,7 +6,7 @@ import UpdatePasswordForm from './Partials/UpdatePasswordForm';
 import UpdateProfileInformationForm from './Partials/UpdateProfileInformationForm';
 import { Head } from '@inertiajs/react';
 
-export default function Edit({ auth, mustVerifyEmail, status, micrositeUrl = null, businessCard = null }) {
+export default function Edit({ auth, mustVerifyEmail, status, pendingEmail = null, micrositeUrl = null, businessCard = null }) {
     const { errors = {} } = usePage().props;
     return (
         <AuthenticatedLayout
@@ -21,6 +21,7 @@ export default function Edit({ auth, mustVerifyEmail, status, micrositeUrl = nul
                         <UpdateProfileInformationForm
                             mustVerifyEmail={mustVerifyEmail}
                             status={status}
+                            pendingEmail={pendingEmail}
                             className="max-w-xl"
                         />
                     </div>

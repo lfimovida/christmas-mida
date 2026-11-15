@@ -318,9 +318,6 @@ class MidaSpeechTokenTest extends TestCase
         $this->assertSame('0%', $r['pitch']);
         $this->assertNull($r['style']);
 
-        GeneralSetting::setValue('mida_speech_voice', 'harper_flash');
-        $this->assertSame('pt-PT-Harper:MAI-Voice-2.1-Flash', $this->pedir()['voice']);
-
         GeneralSetting::setValue('mida_speech_voice', 'fernanda_warm');
         $r = $this->pedir();
         $this->assertSame('pt-PT-FernandaNeural', $r['voice']);
@@ -343,6 +340,19 @@ class MidaSpeechTokenTest extends TestCase
         // Um nome de voz cru (o que a definição guardava antes de haver opções) continua a ser tolerado.
         GeneralSetting::setValue('mida_speech_voice', 'pt-PT-RaquelNeural');
         $this->assertSame('pt-PT-RaquelNeural', $this->pedir()['voice']);
+    }
+
+    /** LF-100580 — a Harper (MAI-Voice) foi retirada: uma definição guardada com «harper_flash» cai na Ava. */
+    public function test_definicao_harper_flash_guardada_cai_na_primeira_opcao(): void
+    {
+        $this->fakeAzure();
+
+        $this->assertArrayNotHasKey('harper_flash', config('services.mida.speech.voices'));
+
+        GeneralSetting::setValue('mida_speech_voice', 'harper_flash');
+        $r = $this->pedir();
+        $this->assertSame('en-US-Ava:DragonHDLatestNeural', $r['voice']);
+        $this->assertSame('0%', $r['rate']);
     }
 
     /** Cada opção do catálogo tem tudo o que o speechToken e a página de definições leem. */

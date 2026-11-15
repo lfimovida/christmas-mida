@@ -2,7 +2,9 @@
 
 namespace App\Services\Mida;
 
+use App\Logging\RedactClientData;
 use App\Models\User;
+use App\Support\PublicTokenScrubber;
 use Illuminate\Support\Facades\Log;
 use Sentry\ExceptionDataBag;
 use Sentry\Frame;
@@ -30,8 +32,97 @@ use Throwable;
  */
 class MidaErrorReporter
 {
+    /**
+     * Request headers never sent to Sentry/GlitchTip, for ANY event (not only
+     * Mida's). LF-1560 (review of #805, R2-2): X-Portal-Tab is the per-tab
+     * secret of a streamed portal session; the signature header is a live HMAC.
+     */
+    public const SCRUBBED_HEADERS = ['x-portal-tab', 'x-portal-robot-signature'];
+
+    /**
+     * LF-100645 (auditoria #33) — a exceção não tratada chega ao SDK do
+     * Sentry/GlitchTip pela integração do handler, fora do Monolog, e por isso
+     * ao lado da RedactClientData (LF-100153): o `getMessage()` de uma
+     * QueryException traz o SQL com os bindings (NIF, email). Aqui o texto de
+     * cada exceção e a mensagem do evento passam pelo mesmo redactor.
+     */
+    private static function redactClientData(\Sentry\Event $event): void
+    {
+        $redactor = new RedactClientData();
+        $clean = static fn (string $text): string => PublicTokenScrubber::scrub($redactor->redactString($text));
+        $cleanArray = static fn (array $values): array => $redactor->redactContext(PublicTokenScrubber::scrubArray($values));
+
+        foreach ($event->getExceptions() as $exception) {
+            $exception->setValue($clean($exception->getValue()));
+        }
+        $message = $event->getMessage();
+        if ($message !== null && $message !== '') {
+            $formatted = $event->getMessageFormatted();
+            $event->setMessage($clean($message), $event->getMessageParams(), $formatted === null ? null : $clean($formatted));
+        }
+
+        // Pedido: URL, query string, Referer/Origin e o resto com o código do link.
+        if ($event->getRequest() !== []) {
+            $event->setRequest($cleanArray($event->getRequest()));
+        }
+        if ($event->getTransaction() !== null) {
+            $event->setTransaction(PublicTokenScrubber::scrub($event->getTransaction()));
+        }
+        $event->setTags(PublicTokenScrubber::scrubArray($event->getTags()));
+
+        // Spans das transações (pedidos http.client, SQL, vistas): descrição e URLs.
+        foreach ($event->getSpans() as $span) {
+            if ($span->getDescription() !== null) {
+                $span->setDescription($clean($span->getDescription()));
+            }
+            $span->setData($cleanArray($span->getData()));
+            $span->setTags(PublicTokenScrubber::scrubArray($span->getTags()));
+        }
+
+        // Breadcrumbs, extra e contexts também não passam pelo Monolog.
+        $crumbs = [];
+        foreach ($event->getBreadcrumbs() as $crumb) {
+            if ($crumb->getMessage() !== null) {
+                $crumb = $crumb->withMessage($clean($crumb->getMessage()));
+            }
+            foreach ($cleanArray($crumb->getMetadata()) as $name => $value) {
+                $crumb = $crumb->withMetadata((string) $name, $value);
+            }
+            $crumbs[] = $crumb;
+        }
+        $event->setBreadcrumb($crumbs);
+        $event->setExtra($cleanArray($event->getExtra()));
+        foreach ($event->getContexts() as $name => $data) {
+            $event->setContext((string) $name, $cleanArray($data));
+        }
+    }
+
+    /**
+     * LF-100645 — before_send_transaction: as transações (SENTRY_TRACES_SAMPLE_RATE)
+     * não passam pelo before_send e levam o mesmo pedido, Referer e spans. Só
+     * limpa; não reconstrói o evento como a via Mida de boundedEvent.
+     */
+    public static function boundedTransaction(#[\SensitiveParameter] \Sentry\Event $event): \Sentry\Event
+    {
+        self::redactClientData($event);
+
+        return $event;
+    }
+
     public static function boundedEvent(#[\SensitiveParameter] \Sentry\Event $event): \Sentry\Event
     {
+        $request = $event->getRequest();
+        if (isset($request['headers']) && is_array($request['headers'])) {
+            foreach (array_keys($request['headers']) as $name) {
+                if (in_array(strtolower((string) $name), self::SCRUBBED_HEADERS, true)) {
+                    $request['headers'][$name] = '[Filtered]';
+                }
+            }
+            $event->setRequest($request);
+        }
+
+        self::redactClientData($event);
+
         $message = $event->getMessage() ?? '';
         $isMida = str_starts_with($message, 'Mida') || str_starts_with($message, 'Azure OpenAI')
             || isset($event->getTags()['mida.kind']);

@@ -16,9 +16,12 @@ import MidaAvatar from "./Avatar/MidaAvatar";
  * (formação + vídeo atual) é prefixado apenas à PRIMEIRA mensagem enviada para
  * a Mida saber onde o formando está — no ecrã só aparece o texto do formando.
  */
-export default function MidaInlinePanel({ context = null }) {
+export default function MidaInlinePanel({ context = null, academyOpen = false }) {
     // Mesma porta que o widget flutuante (midaEnabled) e a mesma capacidade de
-    // avatar (midaAvatar): quem não tem o 3D vê o retrato estático.
+    // avatar (midaAvatar): quem não tem o 3D vê o retrato estático. Na Área do
+    // Formando, `academyOpen` (LF-1511, MidaAccess::academyForUser) abre o
+    // painel ao formando mesmo sem o Trainee em «Quem vê a Mida»; a API da
+    // conversa aceita-o pela mesma regra (MidaAccess::chatForUser).
     const { midaEnabled, midaAvatar, midaVisualAssets } = usePage().props;
     const [conversationId, setConversationId] = useState(null);
     const [messages, setMessages] = useState([]);
@@ -75,7 +78,7 @@ export default function MidaInlinePanel({ context = null }) {
         }
     }, [input, loading, context, ensureConversation, messages]);
 
-    if (!midaEnabled) {
+    if (!midaEnabled && !academyOpen) {
         return (
             <div className="flex flex-col items-center justify-center text-center text-sm text-neutral-500 py-12 px-6">
                 <FaRobot className="h-10 w-10 mb-3 text-neutral-300" />

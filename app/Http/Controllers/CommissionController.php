@@ -14,7 +14,9 @@ use App\Models\CommissionPolicy;
 use App\Models\CommissionStatus;
 use App\Models\ImportConflict;
 use App\Services\Commissions\CommissionGenerator;
+use App\Support\ExecutionTime;
 use App\Support\CommissionMonthLock;
+use App\Support\PayFlags;
 use App\Exceptions\CommissionMonthPaidException;
 use App\Services\WalletUnlock\WalletUnlockVerifier;
 use App\Services\MockModeService;
@@ -71,7 +73,7 @@ class CommissionController extends Controller
 
     public function generateCommissionsPost(Request $request) {
         $this->assertCanGenerateCommissions();
-        set_time_limit(300); // 5 minutes for large XLS files + commission generation
+        ExecutionTime::extend(300); // 5 minutes for large XLS files + commission generation
         Log::info("Commission generation request received", ['month' => $request->input('month'), 'year' => $request->input('year')]);
 
         $request->validate([
@@ -327,6 +329,11 @@ class CommissionController extends Controller
             Log::info("Using CURRENT commission rates (ignoring historical audit trail)");
         }
 
+        // LF-1393 — quem tem «recebe comissões» desligado no mês continua a
+        // passar pelo gerador (a dívida de cancelados é registada), mas sem
+        // pagamento. Diz-se quem, para a Financeira ver.
+        $flagOff = $users->reject(fn ($u) => PayFlags::receivesCommissions($u, (int) $year, (int) $month))->values();
+
         $generatedCount = 0;
         $errors = [];
 
@@ -354,6 +361,10 @@ class CommissionController extends Controller
         \App\Models\CommissionSetting::$useCurrentRates = false;
 
         $message = "Comissões geradas com sucesso para {$generatedCount} utilizadores.";
+        if ($flagOff->isNotEmpty()) {
+            $message .= ' Sem pagamento («recebe comissões» desligado; só a dívida de cancelados): '
+                . $flagOff->pluck('name')->implode(', ') . '.';
+        }
         if ($useCurrentRates) {
             $message .= " (Taxas atuais aplicadas, ignorando histórico.)";
         }
@@ -517,11 +528,18 @@ class CommissionController extends Controller
                 'error' => 'Invalid user provided',
             ], 500);
         }
+        // LF-1393 — com «recebe comissões» desligado nesse mês gera-se sem
+        // pagamento (só a dívida de cancelados), e diz-se.
+        $payoutOff = ! PayFlags::receivesCommissions($user, (int) $request->input('year'), (int) $request->input('month'));
+
         try {
             $this->commission_generator->generateCommission($user, $request->month, $request->year);
             return response()->json([
                 'success' => true,
-                'message' => "Comissão gerada com sucesso para {$user->name}",
+                'payout_off' => $payoutOff,
+                'message' => $payoutOff
+                    ? "{$user->name} não recebe comissões em {$request->input('month')}/{$request->input('year')} («recebe comissões» desligado na ficha): sem pagamento, só a dívida de cancelados."
+                    : "Comissão gerada com sucesso para {$user->name}",
             ]);
         } catch (CommissionMonthPaidException $e) {
             // O mês fechou entre a guarda de cima e a gravação.
@@ -867,19 +885,10 @@ class CommissionController extends Controller
                     }
                 }
 
-                // Calculate active-only gross (matching PDF logic)
-                $personalFunding = $commissionSummary->getPersonalFunding();
-                $teamFunding = $commissionSummary->getTeamFunding();
-                $activeOnlyGross = round(
-                    $policies->where('status', 'A')->sum('total_commission')
-                    + $personalFunding->commission_receivable
-                    + $teamFunding->commission_receivable
-                    + $personalFunding->royal_receivable
-                    + $teamFunding->royal_receivable
-                    + ($personalTotals->bonus_receivable ?? 0)
-                    + ($teamTotals->bonus_receivable ?? 0),
-                    2
-                );
+                // LF-1599: the gross the calculator computed the net from,
+                // as the stored commission shows it once generated (the line
+                // sum re-added rounded lines and left refunds out).
+                $activeOnlyGross = round((float) $commissionSummary->gross_commission, 2);
 
                 return response()->json([
                     'id' => $commissionId,
@@ -1059,7 +1068,12 @@ class CommissionController extends Controller
             ->where('status', 'C')->sum('total_commission');
         $exclusionsAdjustment = -$excludedActiveCommission + $excludedCancelledCommission;
 
-        $adjustedGross = $commission->getActiveOnlyGrossCommission();
+        // LF-1599: the stored gross, the one the net is computed from (the
+        // line sum re-added rounded lines and dropped cancelled ones, so it
+        // could show a gross below the net). An exclusion made after the
+        // generation moves gross and net together at the next generation;
+        // until then `exclusions_pending` says so.
+        $adjustedGross = $commission->displayedGross();
         $adjustedRefundTotal = (float) $commission->commission_refund_total;
         $adjustedRetention = (float) $commission->retention_fund;
         // Trust the stored net_amount (the calculator already netted gross of
@@ -1338,7 +1352,7 @@ class CommissionController extends Controller
                     // Trust stored net_amount + add adjustments. See note in
                     // getCommissionSummary().
                     'net_amount' => (float) $c->net_amount + (float) $c->adjustments->sum('amount'),
-                    'gross_commission' => $c->getActiveOnlyGrossCommission(),
+                    'gross_commission' => $c->displayedGross(),
                     'retention_fund' => (float) $c->retention_fund,
                     'commission_refund_total' => (float) $c->commission_refund_total,
                     'total_api' => (float) $c->total_api,

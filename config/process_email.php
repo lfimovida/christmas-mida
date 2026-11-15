@@ -69,6 +69,10 @@ return [
     // processo seguem o processo (expurgo RGPD).
     'mailbox_retention_days' => (int) EnvDefault::get('PROCESS_EMAIL_MAILBOX_RETENTION_DAYS', 90),
 
+    // LF-1550 — pausa (milissegundos) entre dois pedidos ao modelo de um resumo
+    // por lotes: um resumo de 1000 emails não esgota sozinho o TPM partilhado.
+    'summary_batch_pause_ms' => max(0, (int) EnvDefault::get('PROCESS_EMAIL_SUMMARY_BATCH_PAUSE_MS', 1500)),
+
     // LF-100454 — teto de anexos de email GUARDADOS por processo (bytes). Acima
     // dele o anexo fica só no servidor de email (a linha diz porquê). 0 = sem teto.
     'max_attachment_bytes_per_process' => (int) EnvDefault::get('PROCESS_EMAIL_MAX_ATTACHMENT_BYTES_PER_PROCESS', 200 * 1024 * 1024),
@@ -91,6 +95,24 @@ return [
     // NENHUM dado de cliente sai para o serviço de IA. Usam o Azure OpenAI da
     // Mida (services.mida.azure) e exigem que ele esteja configurado.
     'ai_summaries' => filter_var(EnvDefault::get('PROCESS_EMAIL_AI_SUMMARIES', false), FILTER_VALIDATE_BOOLEAN),
+
+    // LF-100456 — emails perdidos: um email da caixa sem processo (sem token
+    // no assunto, sem resposta a um email nosso) passa por uma 1.ª fase local
+    // (sem IA) que diz se parece de um processo da dona e de quais; acima de
+    // min_likelihood, o modelo da Mida (Azure, o mesmo deployment) escolhe um
+    // dos candidatos ou nenhum. É só uma SUGESTÃO: a dona confirma ou rejeita.
+    // Desligado por omissão: sem PROCESS_EMAIL_TRIAGE=true nada sai para a IA.
+    // Ao modelo vai só o assunto, o nome e o DOMÍNIO do remetente, e dos
+    // candidatos o nome dos titulares, os bancos contactados e a etapa.
+    'triage' => [
+        'enabled' => filter_var(EnvDefault::get('PROCESS_EMAIL_TRIAGE', false), FILTER_VALIDATE_BOOLEAN),
+        // 1.ª fase: abaixo disto o email fica «não parece de um processo».
+        'min_likelihood' => (int) EnvDefault::get('PROCESS_EMAIL_TRIAGE_MIN_LIKELIHOOD', 50),
+        // Emails tratados por corrida (a cada 15 min): trava o custo.
+        'max_per_run' => (int) EnvDefault::get('PROCESS_EMAIL_TRIAGE_MAX_PER_RUN', 40),
+        // Só os emails recebidos nestes últimos dias.
+        'lookback_days' => (int) EnvDefault::get('PROCESS_EMAIL_TRIAGE_LOOKBACK_DAYS', 14),
+    ],
 
     // LF-1469 — SÓ DEV: liga a caixa de testes (MAIL_USERNAME/MAIL_PASSWORD)
     // a todas as pessoas que podem ter caixa (process-email:dev-autolink).

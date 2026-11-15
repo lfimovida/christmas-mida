@@ -102,12 +102,18 @@ class CapabilitiesSeeder extends Seeder
 
         // role:CEO|FinancialDirector (comissões, salários, RVS, financeira)
         'comissoes.gerar' => self::FINANCE,
+        // LF-1492 — o `role:` da rota commissions.dashboard
+        'comissoes.painel' => ['CEO', 'FinancialDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator'],
         'comissoes.rever_publicar' => self::FINANCE,
         'comissoes.pagar' => self::FINANCE,
         'comissoes.em_atraso' => self::FINANCE,
+        // LF-1651 — CommissionSavingsController::ROLES
+        'comissoes.a_guardar' => self::FINANCE,
         'comissoes.diagnostico' => self::FINANCE,
         // ComissoesController::FINANCIAL_ROLES
         'comissoes.ver_financeiro' => self::FINANCE,
+        // HierarchyFinanceScope::ROLES (LF-1399)
+        'comissoes.ver_equipa' => ['TeamDirector', 'JuniorDistrictDirector', 'NationalCoordinator'],
         // HomepageNavigationAccess::PERSONAL_COMMISSIONS_ROLES (LF-1472: as chefias comerciais também)
         'comissoes.ver_proprias' => ['Consultant', 'Coordinator', 'CreditTeamManager', 'JuniorDistrictDirector', 'NationalCoordinator', 'OperationsDirector', 'TeamDirector', 'Trainee'],
         'salarios.gerir' => self::FINANCE,
@@ -117,7 +123,10 @@ class CapabilitiesSeeder extends Seeder
         'rvs.sincronizar' => self::FINANCE,
         'pagamentos.internos' => ['CEO', 'SuperAdmin', 'FinancialDirector', 'AdministrativeCoordinator'],
         'pagamentos.consultores' => ['CEO', 'SuperAdmin', 'FinancialDirector', 'AdministrativeCoordinator'],
-        'contratos_consultores.gerir' => ['CEO', 'AdministrativeCoordinator'],
+        // role: de painel/consulta-contratos (LF-1653: a Diretora Financeira também)
+        'contratos_consultores.gerir' => ['CEO', 'AdministrativeCoordinator', 'FinancialDirector'],
+        // App\Support\AccountingAccess::ROLES (LF-1656)
+        'contabilidade.pacote' => self::FINANCE,
 
         // ProcessManagementAccess::ROLES / SEES_EVERY_PROCESS_ROLES; role: de routes/web.php e proposals.php
         'processos.ver' => ['CreditManager', 'CreditTeamManager', 'CEO', 'Consultant', 'TeamDirector', 'JuniorDistrictDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator', 'AdministrativeCoordinator', 'OperationsDirector', 'FinancialDirector', 'Trainee'],
@@ -126,13 +135,21 @@ class CapabilitiesSeeder extends Seeder
         'processos.atribuir' => ['CreditManager', 'CEO', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator', 'JuniorDistrictDirector', 'TeamDirector'],
         'processos.apagar' => ['CEO', 'CreditManager'],
         'processos.mudar_gestora' => ['CreditManager', 'CEO', 'JuniorDistrictDirector'],
-        'processos.mudar_parceiro' => ['CreditManager', 'CEO', 'CreditTeamManager', 'Consultant'],
+        // LF-1124: a rota admite todos os papéis dos processos (ProcessManagementAccess::ROLES);
+        // é canAssignBusinessPartner (dono/consultor/equipa de crédito) que decide no controlador.
+        'processos.mudar_parceiro' => ['CreditManager', 'CreditTeamManager', 'CEO', 'Consultant', 'TeamDirector', 'JuniorDistrictDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator', 'AdministrativeCoordinator', 'OperationsDirector', 'FinancialDirector', 'Trainee'],
         // = DevReminderDebugController::ALLOWED_ROLES
         'processos.debug_lembretes' => ['CreditManager', 'CreditTeamManager', 'CEO'],
         // ReviewProposalsAccess::ROLES (mais a flag can_access_insurance do utilizador)
         'propostas.rever' => ['CEO', 'Coordinator', 'NationalCoordinator', 'FinancialDirector', 'AdministrativeCoordinator', 'TeamDirector', 'JuniorDistrictDirector', 'CreditTeamManager', 'Consultant', 'Trainee'],
         'propostas.atribuir' => ['CreditManager', 'CEO', 'JuniorDistrictDirector', 'TeamDirector'],
-        'bancos.gerir' => ['CreditManager', 'CreditTeamManager', 'CEO'],
+        // LF-1102: o Administrativo entra para manter as predefinições da empresa;
+        // a Gestora de Crédito fica (o seu contacto por banco), mas sem as editar.
+        'bancos.gerir' => ['CreditManager', 'CreditTeamManager', 'CEO', 'AdministrativeCoordinator'],
+        // = BancoMutuanteController::COMPANY_EDITOR_ROLES
+        'bancos.gerir_empresa' => ['CEO', 'AdministrativeCoordinator', 'CreditManager'],
+        // LF-1132 — o `role:` das rotas whatsapp-unmatched.*
+        'whatsapp.por_associar' => ['CreditManager', 'CEO'],
         // = ProcessEmailAccess::DEFAULT_ROLES (o teste confirma), dentro de
         // ProcessEmailAccess::ROLES, mais a flag process_email.enabled. LF-100454:
         // quem vê a caixa é a definição `process_email_access_roles`; run() grava-a

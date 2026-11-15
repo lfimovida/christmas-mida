@@ -33,6 +33,7 @@ class House extends Model
         'bedrooms' => 'integer',
         'bathrooms' => 'integer',
         'pending_changes' => 'array',
+        'energy_certificate_override_at' => 'datetime',
     ];
     
     // Relationships
@@ -46,6 +47,12 @@ class House extends Model
         return $this->hasMany(HouseImage::class)->orderBy('order');
     }
     
+    /** LF-1554 — visitas virtuais, pela ordem que o consultor escolheu. */
+    public function virtualTours()
+    {
+        return $this->hasMany(HouseVirtualTour::class)->orderBy('order')->orderBy('id');
+    }
+
     public function leads()
     {
         return $this->hasMany(RealEstateLead::class);
@@ -65,7 +72,266 @@ class House extends Model
     {
         return $this->hasMany(Document::class)->where('is_public', true)->orderBy('created_at', 'desc');
     }
-    
+
+    // ------------------------------------------------ Certificado Energético
+    //
+    // LF-1502 (André, 21/10): uma casa só passa a publicada (is_active) com o
+    // Certificado Energético, ou com uma exceção explícita da gestão, que fica
+    // registada (quem, quando). As colunas NÃO estão em $fillable de propósito:
+    // nem o pedido nem as alterações pendentes do agente as escrevem; só os
+    // métodos abaixo.
+    //
+    // A regra guarda as PASSAGENS a publicada (criar ativa, ativar, aprovar).
+    // Uma casa que já estava no ar sem certificado fica como está (decisão do
+    // card) e aparece listada à gestão (lacksEnergyCertificateWhilePublished).
+
+    public const ENERGY_CERTIFICATE_TITLE = 'Certificado Energético';
+
+    public const ENERGY_CERTIFICATE_REFUSAL = 'Esta casa não pode ser publicada sem o Certificado Energético. '
+        . 'Carregue-o na ficha da casa ou, se a gestão autorizar, marque a exceção «Publicar sem Certificado Energético».';
+
+    public function energyCertificateDocument()
+    {
+        return $this->belongsTo(Document::class, 'energy_certificate_document_id');
+    }
+
+    public function energyCertificateOverrideBy()
+    {
+        return $this->belongsTo(User::class, 'energy_certificate_override_by');
+    }
+
+    /**
+     * Tem certificado: o documento marcado na Gestão de Imóveis (e ainda desta
+     * casa), ou o «Certificado Energético» entregue num processo de
+     * Imobiliário desta casa (os documentos do processo ficam no processo,
+     * nunca com house_id — ver RealEstateProcessController).
+     */
+    public function hasEnergyCertificate(): bool
+    {
+        return in_array((int) $this->id, self::idsWithEnergyCertificate([(int) $this->id]), true);
+    }
+
+    /**
+     * hasEnergyCertificate() para um conjunto de casas, em 3 consultas no total
+     * (a listagem da Gestão de Imóveis não é paginada: por casa eram 2-3).
+     *
+     * @param  list<int>  $houseIds
+     * @return list<int> as que têm certificado
+     */
+    public static function idsWithEnergyCertificate(array $houseIds): array
+    {
+        if ($houseIds === []) {
+            return [];
+        }
+
+        // O documento marcado na ficha, e ainda desta casa.
+        $marked = Document::query()
+            ->join('houses', 'houses.energy_certificate_document_id', '=', 'documents.id')
+            ->whereColumn('documents.house_id', 'houses.id')
+            ->whereIn('houses.id', $houseIds)
+            ->pluck('houses.id');
+
+        // O slot «Certificado Energético» entregue num processo desta casa.
+        $slotIds = PropertyRequiredDocument::query()->get(['id', 'title'])
+            ->filter(fn ($d) => PropertyRequiredDocument::titleKey($d->title) === PropertyRequiredDocument::titleKey(self::ENERGY_CERTIFICATE_TITLE))
+            ->pluck('id');
+        $delivered = $slotIds->isEmpty() ? collect() : Document::query()
+            ->join('real_estate_processes', 'real_estate_processes.id', '=', 'documents.real_estate_process_id')
+            ->whereIn('documents.property_required_document_id', $slotIds)
+            ->whereIn('real_estate_processes.house_id', $houseIds)
+            ->pluck('real_estate_processes.house_id');
+
+        return $marked->merge($delivered)->map(fn ($id) => (int) $id)->unique()->values()->all();
+    }
+
+    public function energyCertificateOverridden(): bool
+    {
+        return $this->energy_certificate_override_at !== null;
+    }
+
+    /** Pode passar a publicada? */
+    public function mayBePublished(): bool
+    {
+        return $this->energyCertificateOverridden() || $this->hasEnergyCertificate();
+    }
+
+    /**
+     * Entrar no «Anúncio do Imóvel» publicaria esta casa (nunca revista) sem o
+     * certificado: o processo recusa a etapa com esta frase.
+     */
+    public function advertisingNeedsEnergyCertificate(): bool
+    {
+        return $this->status === 'pending' && ! $this->hasPendingChanges() && ! $this->mayBePublished();
+    }
+
+    public const ENERGY_CERTIFICATE_STAGE_REFUSAL = 'O imóvel não pode ir para o site sem o Certificado Energético. '
+        . 'Entregue-o na checklist de documentos do processo (ou carregue-o na ficha da casa) ou peça à gestão a exceção «Publicar sem Certificado Energético», e volte a mudar a etapa.';
+
+    /**
+     * Rede de segurança (revisão do #830): nenhuma escrita passa uma casa que
+     * já existe de fora do site para dentro dele sem o certificado ou a
+     * exceção, venha de onde vier. Os caminhos conhecidos (Gestão de Imóveis,
+     * etapa do processo, «Voltar a publicar») recusam antes, com a sua frase;
+     * isto só apanha o caminho que alguém se esqueça de guardar.
+     */
+    protected static function booted(): void
+    {
+        static::updating(function (House $house) {
+            if ($house->isDirty('is_active') && $house->is_active && ! $house->getOriginal('is_active')
+                && ! $house->mayBePublished()) {
+                throw new \DomainException(self::ENERGY_CERTIFICATE_REFUSAL);
+            }
+
+            // LF-100650 — quem desligou a casa. Ligar limpa sempre; desligar
+            // sem dizer quem (o interruptor da Gestão de Imóveis, uma
+            // desativação aprovada lá, o formulário da gestão) é a gestão.
+            // O processo e a rejeição dizem-no explicitamente (deactivate()).
+            if ($house->isDirty('is_active')) {
+                if ($house->is_active) {
+                    $house->deactivated_by = null;
+                    $house->deactivated_by_process_id = null;
+                } elseif (! $house->isDirty('deactivated_by')) {
+                    $house->deactivated_by = self::DEACTIVATED_BY_MANAGEMENT;
+                    $house->deactivated_by_process_id = null;
+                }
+            }
+        });
+    }
+
+    // ------------------------------------------- quem desligou (LF-100650)
+    //
+    // `is_active` é um interruptor só, e três pessoas diferentes o desligam:
+    // o processo («Suspender anúncio»), a gestão (Gestão de Imóveis) e a
+    // rejeição. O «Voltar a publicar» do processo só pode desfazer o primeiro
+    // — e só o processo que suspendeu. As colunas não estão em $fillable: só
+    // deactivate() e o hook acima as escrevem.
+
+    /** O «Suspender anúncio» de um processo (deactivated_by_process_id diz qual). */
+    public const DEACTIVATED_BY_PROCESS = 'process';
+
+    /** O interruptor da Gestão de Imóveis (gestão ou o agente dono a tirar do ar). */
+    public const DEACTIVATED_BY_MANAGEMENT = 'management';
+
+    /** A gestão rejeitou a casa (Admin\HouseController::reject). */
+    public const DEACTIVATED_BY_REJECTION = 'rejected';
+
+    /** Desliga a casa dizendo quem o fez; os outros campos vão no mesmo save. */
+    public function deactivate(string $by, ?int $processId = null, array $attributes = []): void
+    {
+        $this->fill($attributes);
+        $this->forceFill([
+            'is_active' => false,
+            'deactivated_by' => $by,
+            'deactivated_by_process_id' => $by === self::DEACTIVATED_BY_PROCESS ? $processId : null,
+        ])->save();
+    }
+
+    /**
+     * Este processo pode pôr a casa de volta no site com «Voltar a publicar»?
+     * Só se foi ELE que a suspendeu. Uma casa desligada pela gestão, rejeitada
+     * ou desligada antes de esta coluna existir (NULL: origem desconhecida)
+     * fica como está — volta a ligá-la a gestão, em Gestão de Imóveis.
+     */
+    public function resumableByProcess(RealEstateProcess $process): bool
+    {
+        return ! $this->is_active
+            && $this->status !== 'rejected'
+            && $this->deactivated_by === self::DEACTIVATED_BY_PROCESS
+            && (int) $this->deactivated_by_process_id === (int) $process->id;
+    }
+
+    /**
+     * Uma casa que nunca foi revista: `pending` SEM `pending_changes`, e que a
+     * gestão não desligou nem rejeitou. É a que entrar na etapa de anúncio
+     * aprova (approveForAdvertising).
+     */
+    public function awaitsFirstApproval(): bool
+    {
+        return $this->status === 'pending'
+            && ! $this->hasPendingChanges()
+            && ! in_array($this->deactivated_by, [self::DEACTIVATED_BY_MANAGEMENT, self::DEACTIVATED_BY_REJECTION], true);
+    }
+
+    /**
+     * As alterações pedidas, juntas às pendentes que já existam — o circuito
+     * de aprovação de Gestão de Imóveis (LF-100348) e do processo (LF-100650).
+     *
+     * O formulário mostra os valores publicados, por isso um campo igual ao
+     * publicado não desfaz uma alteração pendente anterior. O «old» é sempre
+     * o valor que está no site: as pendentes não lhe tocam, por isso uma
+     * segunda edição mantém o «old» original (nunca o «new» anterior); só uma
+     * edição directa da gestão pelo meio o muda, e aí o «old» passa a ser o
+     * que o site mostra agora (como antes, em Admin\HouseController::update).
+     * LF-100576: a diferença só em quebras de linha ("\r\n" do browser) ou em
+     * espaços nas pontas não é alteração.
+     *
+     * @return array<string, array{old: mixed, new: mixed}>
+     */
+    public function mergePendingChanges(array $data): array
+    {
+        $pendingChanges = $this->pending_changes ?: [];
+        foreach ($data as $key => $value) {
+            $stored = $this->$key;
+            if (is_string($stored) && is_string($value)) {
+                $normalise = fn (string $text) => trim(str_replace(["\r\n", "\r"], "\n", $text));
+                if ($normalise($stored) === $normalise($value)) {
+                    continue;
+                }
+            }
+            if ($stored != $value) {
+                $pendingChanges[$key] = [
+                    'old' => $stored,
+                    'new' => $value,
+                ];
+            }
+        }
+
+        return $pendingChanges;
+    }
+
+    /**
+     * Uma edição a esta casa precisa de aprovação? Sim se já foi revista, se
+     * está no ar ou se já tem alterações à espera. O site público só olha
+     * para `is_active`, não para `status`: depois da primeira edição a casa
+     * fica `pending` e continua no ar. Direto só numa casa nunca revista e
+     * fora do site (rascunho ou rejeitada).
+     */
+    public function editsNeedApproval(): bool
+    {
+        return $this->status === 'approved' || (bool) $this->is_active || $this->hasPendingChanges();
+    }
+
+    /** As casas no ar de antes da regra: a gestão vê-as listadas. */
+    public function lacksEnergyCertificateWhilePublished(): bool
+    {
+        return (bool) $this->is_active && ! $this->mayBePublished();
+    }
+
+    /** Regista a exceção da gestão (uma vez: a primeira autorização fica). */
+    public function recordEnergyCertificateOverride(User $by): void
+    {
+        if ($this->energyCertificateOverridden()) {
+            return;
+        }
+
+        $this->forceFill([
+            'energy_certificate_override_by' => $by->id,
+            'energy_certificate_override_at' => now(),
+        ])->save();
+    }
+
+    /** Marca um documento DESTA casa como o certificado; false se não for dela. */
+    public function markEnergyCertificate(int $documentId): bool
+    {
+        if (! Document::whereKey($documentId)->where('house_id', $this->id)->exists()) {
+            return false;
+        }
+
+        $this->forceFill(['energy_certificate_document_id' => $documentId])->save();
+
+        return true;
+    }
+
     // Accessors
     //
     // Os três seguem a MESMA regra, e seguem-na porque a tabela não lhes deixa
@@ -272,12 +538,18 @@ class House extends Model
      * Only a never-reviewed house: `pending` WITHOUT `pending_changes`. A house
      * that was approved and then deactivated keeps the veto (that is what the
      * switch is for), and a pending edit by an agent still needs a manager.
+     * LF-100650: so does a pending house that management switched off.
      *
      * @return bool whether it changed anything
      */
     public function approveForAdvertising(): bool
     {
-        if ($this->status !== 'pending' || $this->hasPendingChanges()) {
+        if (! $this->awaitsFirstApproval()) {
+            return false;
+        }
+        // LF-1502 (revisão do #830): sem certificado nem exceção não se publica.
+        // Quem chama decide o que diz (o processo recusa a etapa antes).
+        if (! $this->mayBePublished()) {
             return false;
         }
 
@@ -293,5 +565,34 @@ class House extends Model
     public function notAdvertisedReason(): ?string
     {
         return $this->publicationState()['reason'];
+    }
+
+    /**
+     * A localização que pode sair para fora (site público, flyer, redes): só a
+     * localidade (`city`). Nunca `location`, que no processo imobiliário é a
+     * «Morada» (RealEstateProcesses/Create.jsx, Detail.jsx): rua e número de
+     * porta do proprietário. Nem `district`: no mesmo formulário é a
+     * «Freguesia / Zona», texto livre que pode nomear um bairro ou uma
+     * urbanização (decisão do André, 01/11: só a localidade).
+     */
+    public function publicLocality(): string
+    {
+        return trim((string) $this->city);
+    }
+
+    /**
+     * O texto da localização que o site mostra, com o código postal só nos 4
+     * primeiros algarismos: o processo grava «Código-postal: NNNN-NNN» aqui
+     * (escrito à mão: com hífen, travessão, espaço ou nada entre os dois blocos)
+     * (RealEstateProcessController), e o CP7 completo aponta para uma rua.
+     */
+    public function publicLocationDescription(): ?string
+    {
+        $text = $this->location_description;
+        if ($text === null || trim((string) $text) === '') {
+            return $text;
+        }
+
+        return preg_replace('/(?<!\d)(\d{4})\s*[-\x{2010}-\x{2015}\x{2212}]?\s*\d{3}(?!\d)/u', '$1', (string) $text);
     }
 }

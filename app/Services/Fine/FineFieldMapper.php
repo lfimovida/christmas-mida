@@ -2,6 +2,7 @@
 
 namespace App\Services\Fine;
 
+use App\Services\CreditSimulatorService;
 use App\Support\SimulationScenarioType;
 
 /**
@@ -212,6 +213,21 @@ class FineFieldMapper
         }
 
         $mapped = $this->mapColumns($extracted, $confidence, self::SCENARIO_MAP_COLUMNS, $review, $notes);
+
+        // LF-100131 — a TAN do mapa é a do período INICIAL, o mesmo da
+        // mensalidade. Numa taxa mista o modelo devolveu por vezes a TAN do
+        // período variável (Santander: 738,33€ a 2,8% fixa, TAN 3,336%).
+        $initialTan = $this->initialPeriodTan($extracted, $confidence);
+        if ($initialTan !== null) {
+            // Só o valor muda: os motivos do «Rever» e as notas da TAN lida
+            // (LF-100212) ficam na célula, e uma confiança já baixada por eles
+            // não volta a subir com a da taxa fixa.
+            $previous = $mapped['euribor'] ?? [];
+            if (! empty($previous['review'])) {
+                $initialTan['confidence'] = min($initialTan['confidence'] ?? 0.5, $previous['confidence'] ?? 0.5);
+            }
+            $mapped['euribor'] = $initialTan + array_intersect_key($previous, ['review' => true, 'notes' => true]);
+        }
 
         // D2: the structure of the rate replaces any projected instalment.
         $estrutura = $this->buildRateStructure($type, $extracted);
@@ -459,6 +475,74 @@ class FineFieldMapper
         return (float) $fixedMonths < (float) $termMonths
             ? SimulationScenarioType::MISTA
             : SimulationScenarioType::FIXA;
+    }
+
+    /**
+     * LF-100131 — the TAN cell when the extracted TAN is NOT the initial period's.
+     *
+     * An offer with a fixed leg starts at the fixed rate, so its initial TAN is
+     * `taxa_fixa_taxa`. The model sometimes returns the VARIABLE period's TAN in
+     * `tan` instead (Santander: instalment 738,33€ = 204.000€ at 2,8% over 444
+     * months, TAN 3,336%), which pairs an instalment and a TAN from different
+     * periods in the same map column.
+     *
+     * Only overridden when the instalment proves it: the fixed rate reproduces
+     * the extracted instalment and the extracted TAN does not. Without an
+     * instalment, amount and term to check against, or when the two disagree in
+     * any other way (a real BPI map: TAN 2,65% matches 372,13€, «fixa 36 meses
+     * a 3,6%» does not), the extracted TAN stays as it is. A missing TAN stays
+     * missing: the GC fills it in.
+     *
+     * @return array{value: string, source: string, confidence: ?float}|null
+     */
+    private function initialPeriodTan(array $extracted, array $confidence): ?array
+    {
+        $val = fn (string $f) => $extracted[$f]['value'] ?? null;
+
+        $fixedMonths = $val('taxa_fixa_meses');
+        $fixedRate = $val('taxa_fixa_taxa');
+        $tan = $val('tan');
+        if (! $fixedMonths || (float) $fixedMonths <= 0 || $fixedRate === null || $tan === null) {
+            return null;
+        }
+        if (abs((float) $fixedRate - (float) $tan) < 0.0005) {
+            return null;
+        }
+
+        $principal = $val('montante_credito');
+        $months = $val('prazo_meses');
+        $instalment = $val('prestacao');
+        if (! $principal || ! $months || ! $instalment || (float) $principal <= 0 || (int) $months <= 0 || (float) $instalment <= 0) {
+            return null;
+        }
+
+        // Rounding of the rate and of the instalment in the document: half a
+        // percent of the instalment, never less than 1€.
+        $tolerance = max(1.0, (float) $instalment * 0.005);
+        // The instalment is read WITH the stamp duty on the interest (4%, LF-100612),
+        // so it may sit above the pure annuity by 4% of the first month's interest:
+        // either one counts as reproducing the document.
+        $offBy = function ($rate) use ($principal, $months, $instalment) {
+            $annuity = CreditSimulatorService::annuityPayment((float) $principal, (float) $rate, (int) $months);
+            $stamp = 0.04 * (float) $principal * (float) $rate / 100 / 12;
+
+            return min(abs($annuity - (float) $instalment), abs($annuity + $stamp - (float) $instalment));
+        };
+
+        if ($offBy($fixedRate) > $tolerance || $offBy($tan) <= $tolerance) {
+            return null;
+        }
+
+        $formatted = $this->formatForMap($fixedRate, 'percent');
+        if ($formatted === null || $formatted === '') {
+            return null;
+        }
+
+        return [
+            'value' => $formatted,
+            'source' => 'taxa_fixa_taxa',
+            'confidence' => $confidence['taxa_fixa_taxa'] ?? null,
+        ];
     }
 
     /**

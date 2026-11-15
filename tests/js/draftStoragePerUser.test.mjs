@@ -88,11 +88,17 @@ function startAs(authUserId) {
     m.initLivePageProps(page({ authUserId }));
 }
 
-test('cada rascunho fica com o id de quem o guardou', () => {
-    startAs(7);
-    m.saveDraft(data('111111111'));
-    assert.equal(stored().length, 1);
-    assert.equal(stored()[0].userId, 7);
+// LF-324 — os rascunhos novos vão para a conta (servidor); o browser só guarda
+// os antigos até serem enviados. Os testes abaixo semeiam esses rascunhos.
+let seq = 0;
+function seed(userId, nif = '1') {
+    const drafts = stored();
+    drafts.unshift({ id: `draft_${++seq}`, userId, timestamp: new Date().toISOString(), data: data(nif) });
+    localStorage.setItem(KEY, JSON.stringify(drafts));
+}
+
+test('LF-324: o browser já não grava rascunhos novos (vão para a conta)', () => {
+    assert.equal(m.saveDraft, undefined);
 });
 
 test('a lista mostra só os rascunhos do utilizador na sessão', () => {
@@ -109,15 +115,10 @@ test('a lista mostra só os rascunhos do utilizador na sessão', () => {
     assert.equal(m.deleteDraft('b'), false, 'nem se apaga');
 });
 
-test('sem ninguém na sessão não se guarda rascunho sem dono', () => {
-    startAs(null);
-    assert.throws(() => m.saveDraft(data('1')));
-    assert.equal(localStorage.getItem(KEY), null);
-});
 
 test('sair da sessão (página com authUserId null) apaga os rascunhos', () => {
     startAs(7);
-    m.saveDraft(data('1'));
+    seed(7);
     m.installDraftSessionSync({ getProps: m.getLivePageProps, subscribe: m.subscribeLivePageProps });
     assert.equal(stored().length, 1, 'na sessão do próprio ficam');
     m.emit('navigate', page({ authUserId: null }));
@@ -126,7 +127,7 @@ test('sair da sessão (página com authUserId null) apaga os rascunhos', () => {
 
 test('entrar com outra conta apaga os rascunhos da pessoa anterior', () => {
     startAs(7);
-    m.saveDraft(data('1'));
+    seed(7);
     m.installDraftSessionSync({ getProps: m.getLivePageProps, subscribe: m.subscribeLivePageProps });
     m.emit('success', page({ authUserId: 9 }));
     assert.deepEqual(stored(), []);
@@ -145,7 +146,7 @@ test('rascunhos antigos sem dono são apagados no primeiro carregamento', () => 
 
 test('uma página sem os props partilhados (Private404) não apaga nada', () => {
     startAs(7);
-    m.saveDraft(data('1'));
+    seed(7);
     m.resetLivePageProps();
     m.initLivePageProps(page({ auth: {} }));
     m.installDraftSessionSync({ getProps: m.getLivePageProps, subscribe: m.subscribeLivePageProps });
@@ -188,7 +189,7 @@ const flush = () => new Promise((r) => setTimeout(r, 0));
 
 test('B a voltar (Voltar) à página de entrada guardada no histórico não perde os rascunhos', async () => {
     startAs(9);
-    m.saveDraft(data('1'));
+    seed(9);
     const win = historyWindow();
     const off = m.installHistoryGuard({ win, router: { on: () => () => {} }, getSessionUserId: async () => 9, reload: () => {} });
     win.addEventListener('popstate', (event) => m.emit('navigate', event.state)); // o Inertia, depois da guarda
@@ -201,7 +202,7 @@ test('B a voltar (Voltar) à página de entrada guardada no histórico não perd
 
 test('uma página de A restaurada do histórico não apaga os rascunhos de B', () => {
     startAs(9);
-    m.saveDraft(data('1'));
+    seed(9);
     m.installDraftSessionSync({ getProps: m.getLivePageProps, subscribe: m.subscribeLivePageProps, isRestored: () => true });
     m.emit('navigate', page({ authUserId: 7 }));
     assert.equal(stored().length, 1);
@@ -216,7 +217,7 @@ test('a primeira sincronização (página do servidor) corre mesmo depois de um 
 
 test('sair: apaga os rascunhos, termina a sessão e SUBSTITUI a entrada pelo login', async () => {
     startAs(7);
-    m.saveDraft(data('1'));
+    seed(7);
     const calls = [];
     let prevented = 0;
     const logOut = m.makeLogoutHandler({
@@ -267,4 +268,38 @@ test('todos os botões de terminar sessão limpam os rascunhos', () => {
         }
     }
     assert.ok(links >= 4, `esperava >= 4 links de logout, encontrei ${links}`);
+});
+
+// LF-324 — gravar na conta e enviar os rascunhos antigos deste browser.
+globalThis.route = (name, params) => (params === undefined ? `/${name}` : `/${name}/${params}`);
+
+test('LF-324: gravar manda só o passo atual; o resto é a sessão do servidor', async () => {
+    const calls = [];
+    globalThis.window = { axios: { post: async (url, body) => { calls.push({ url, body }); return { data: { id: 42 } }; } } };
+    assert.equal(await m.saveDraftFromSession({ name: 'Ana' }, 'proposal.first-holder'), 42);
+    assert.deepEqual(calls, [{ url: '/proposal.drafts.store', body: { step_key: 'proposal.first-holder', form_data: { name: 'Ana' } } }]);
+
+    calls.length = 0;
+    await m.saveDraftFromSession();
+    assert.deepEqual(calls[0].body, {}, 'sem passo, sem formulário');
+});
+
+test('LF-324: a recusa do servidor chega ao utilizador com a mensagem dele', async () => {
+    globalThis.window = { axios: { post: async () => { const e = new Error('Request failed'); e.response = { status: 422, data: { message: 'O rascunho é demasiado grande para ser guardado.' } }; throw e; } } };
+    await assert.rejects(m.saveDraftFromSession(), /demasiado grande/);
+});
+
+test('LF-324: enviar para a conta apaga daqui só os aceites, e só os do próprio', async () => {
+    startAs(7);
+    seed(7, 'aceite');
+    seed(7, 'recusado');
+    seed(8, 'de-outra-pessoa');
+    const sent = [];
+    const result = await m.importLocalDrafts(7, async (draft) => {
+        sent.push(draft.data.steps['proposal.policyholder'].nif);
+        if (draft.data.steps['proposal.policyholder'].nif === 'recusado') throw new Error('403');
+    });
+    assert.deepEqual(result, { imported: 1, failed: 1 });
+    assert.deepEqual(sent.sort(), ['aceite', 'recusado'], 'o rascunho de outra pessoa nunca é enviado');
+    assert.deepEqual(m.getAllDrafts(7).map((d) => d.data.steps['proposal.policyholder'].nif), ['recusado']);
 });

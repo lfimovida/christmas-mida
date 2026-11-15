@@ -25,8 +25,9 @@ use Tests\TestCase;
  * Quando o relay recusa o endereço da GC como remetente («550 Verification
  * failed for <gc@…> … Sender verify failed», LF-1118), os emails de crédito
  * que saem em nome dela — ao cliente (decisão de 30/09) e aos bancos — são
- * reenviados UMA vez do endereço dos financiamentos, com um WARNING no log que
- * nomeia a GC. Aqui: os caminhos de CLIENTE e o critério de recusa; os dos
+ * reenviados UMA vez do endereço dos financiamentos, com um ERROR no log que
+ * nomeia a GC (warning numa caixa de testes com o desvio de destinatário,
+ * LF-1548). Aqui: os caminhos de CLIENTE e o critério de recusa; os dos
  * bancos estão em BankCommunicationTest.
  *
  * O transporte é real (SenderRejectingTransport), não Mail::fake(): o que se
@@ -189,6 +190,47 @@ class GcSenderFallbackTest extends TestCase
         }
 
         $this->assertSame([self::GC_EMAIL], $calls, 'Uma falha que não é do remetente não se repete.');
+    }
+
+    // ——— O nível do registo: error em produção, warning numa caixa de testes (LF-1548) ———
+
+    /** @return array<int, string> os remetentes tentados */
+    private function sendRejectedOnce(): array
+    {
+        $calls = [];
+        GcSenderFallback::send(['address' => self::GC_EMAIL, 'name' => self::GC_NAME], function ($sender) use (&$calls) {
+            $calls[] = $sender['address'];
+            if (count($calls) === 1) {
+                throw new TransportException('550 Verification failed for <' . self::GC_EMAIL . '> 550 Sender verify failed');
+            }
+        }, ['proposal_id' => 123]);
+
+        return $calls;
+    }
+
+    public function test_without_the_recipient_override_the_fallback_is_an_error_for_glitchtip(): void
+    {
+        config(['mail.override.recipient' => '']);
+        Log::spy();
+
+        $this->assertSame([self::GC_EMAIL, self::FINANCING], $this->sendRejectedOnce());
+        $this->assertReportedTheGc();
+        Log::shouldNotHaveReceived('warning');
+    }
+
+    public function test_on_a_test_box_with_the_recipient_override_the_fallback_is_a_warning(): void
+    {
+        // DEV: todo o email sai por uma só conta SMTP, que recusa qualquer GC
+        // como remetente — o recurso é o previsto e não pode abrir cartões.
+        config(['mail.override.recipient' => 'caixa-de-testes@lfimovida.example']);
+        Log::spy();
+
+        $this->assertSame([self::GC_EMAIL, self::FINANCING], $this->sendRejectedOnce(), 'O reenvio continua igual.');
+        Log::shouldHaveReceived('warning')
+            ->withArgs(fn ($message, $context = []) => str_contains($message, 'Gestora de Crédito')
+                && ($context['gc_email'] ?? null) === self::GC_EMAIL)
+            ->once();
+        Log::shouldNotHaveReceived('error');
     }
 
     // ——— Notificações de cliente (canal mail) ———

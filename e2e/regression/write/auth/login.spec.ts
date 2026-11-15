@@ -25,7 +25,7 @@ test.describe('Autenticação', () => {
   const consultant = credentials('consultant', 'write');
   test.skip(!consultant, 'Sem credenciais do Consultor');
 
-  test('login com credenciais válidas leva à página inicial', async ({ page, pageErrors }) => {
+  test('login com credenciais válidas leva à página inicial', { tag: '@predeploy' }, async ({ page, pageErrors }) => {
     const login = new LoginPage(page);
     await login.open();
     await login.login(consultant!.email, consultant!.password);
@@ -63,7 +63,7 @@ test.describe('Autenticação', () => {
     await login.expectLoggedIn();
   });
 
-  test('logout pelo menu da conta termina a sessão', async ({ page }) => {
+  test('logout pelo menu da conta termina a sessão', { tag: '@predeploy' }, async ({ page }) => {
     const login = new LoginPage(page);
     await login.open();
     await login.login(consultant!.email, consultant!.password);
@@ -81,7 +81,7 @@ test.describe('Autenticação', () => {
     await expect(login.email()).toBeVisible();
   });
 
-  test('recuperar password: pedido para uma conta existente confirma o envio', async ({ page }) => {
+  test('recuperar password: pedido para uma conta existente confirma o envio', { tag: '@predeploy' }, async ({ page }) => {
     // A staging envia email para o log (MAIL_MAILER=log). Desde o LF-100369 G9
     // a resposta é a mesma frase neutra para uma conta que existe, para uma
     // que não existe e para o pedido repetido dentro do minuto (travado):

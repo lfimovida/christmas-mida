@@ -26,6 +26,9 @@ class MidaProviderConsumerGuardTest extends TestCase
         'Services/Mida/MidaProviderException.php',
         'Services/Mida/Contracts/',
         'Providers/AppServiceProvider.php',
+        // LF-1550 — the batch helper only receives the provider its caller
+        // (EmailAiSummarizer, ProcessEmailSummarizer) resolved; it builds none.
+        'Services/ProcessEmail/EmailSummaryBatcher.php',
     ];
 
     /** Anything that reaches a model: the contract, a provider, or a raw endpoint. */

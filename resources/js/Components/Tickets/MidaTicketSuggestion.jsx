@@ -1,13 +1,14 @@
 import InputError from "@/Components/InputError";
 import PrimaryButton from "@/Components/PrimaryButton";
 import { toastFlash } from "@/Components/toast";
-import { useForm } from "@inertiajs/react";
-import { useRef } from "react";
+import { router } from "@inertiajs/react";
+import { useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
 export default function MidaTicketSuggestion({ ticket, suggestion }) {
-    const analysis = useForm({ expected_generation: null });
+    const [processing, setProcessing] = useState(false);
+    const [errors, setErrors] = useState({});
     const submitting = useRef(false);
     const sources = suggestion?.sources || [];
     const allowedUrls = new Set(
@@ -54,19 +55,30 @@ export default function MidaTicketSuggestion({ ticket, suggestion }) {
     };
     const analyse = (event) => {
         event.preventDefault();
-        if (submitting.current || analysis.processing) return;
+        if (submitting.current || processing) return;
         submitting.current = true;
-        analysis.transform(() => ({
-            expected_generation: suggestion?.generation_id ?? null,
-        }));
-        analysis.post(route("admin.tickets.suggest", ticket.id), {
-            preserveScroll: true,
-            onSuccess: (page) =>
-                toastFlash(page, "Análise preparada para revisão."),
-            onFinish: () => {
-                submitting.current = false;
+        // LF-100581 — explicit payload, as #789 did for the ticket feedback.
+        // With @inertiajs/react 1.2.0, useForm's submit is a useCallback that
+        // keeps the transform of an earlier render, so `transform(...)` then
+        // `post(...)` sent the generation of an earlier click (null on the
+        // first one), and the server answered «Pedir nova análise» with the
+        // draft it already had.
+        setErrors({});
+        setProcessing(true);
+        router.post(
+            route("admin.tickets.suggest", ticket.id),
+            { expected_generation: suggestion?.generation_id ?? null },
+            {
+                preserveScroll: true,
+                onSuccess: (page) =>
+                    toastFlash(page, "Análise preparada para revisão."),
+                onError: (errors) => setErrors(errors),
+                onFinish: () => {
+                    submitting.current = false;
+                    setProcessing(false);
+                },
             },
-        });
+        );
     };
     return (
         <section
@@ -83,9 +95,13 @@ export default function MidaTicketSuggestion({ ticket, suggestion }) {
             {suggestion && (
                 <div className="space-y-3" role="status">
                     <p className="font-semibold text-sm">
-                        {suggestion.status === "suggested"
-                            ? "Orientação encontrada no manual"
-                            : "Intervenção humana necessária"}
+                        {suggestion.status !== "suggested"
+                            ? "Intervenção humana necessária"
+                            : suggestion.manual_coverage === "none" || sources.length === 0
+                                ? "Orientação de conhecimento geral (não vem do manual)"
+                                : suggestion.manual_coverage === "partial"
+                                    ? "Orientação em parte encontrada no manual"
+                                    : "Orientação encontrada no manual"}
                     </p>
                     {suggestion.explanation && (
                         <p className="text-sm text-neutral-800">
@@ -158,9 +174,9 @@ export default function MidaTicketSuggestion({ ticket, suggestion }) {
                     <form onSubmit={analyse}>
                         <PrimaryButton
                             type="submit"
-                            disabled={analysis.processing || submitting.current}
+                            disabled={processing || submitting.current}
                         >
-                            {analysis.processing
+                            {processing
                                 ? "A preparar sugestão…"
                                 : suggestion
                                   ? suggestion.reason === "service_failure"
@@ -168,7 +184,7 @@ export default function MidaTicketSuggestion({ ticket, suggestion }) {
                                       : "Pedir nova análise"
                                   : "Preparar sugestão para revisão humana"}
                         </PrimaryButton>
-                        <InputError message={analysis.errors.suggestion} />
+                        <InputError message={errors.suggestion} />
                     </form>
                 )}
         </section>

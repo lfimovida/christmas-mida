@@ -107,6 +107,7 @@ class RealEstateAdvertisingTest extends TestCase
         $process = $this->makeProcess($consultant);
         $this->signRgpd($process);
         $this->registerContract($process);
+        $this->deliverEnergyCertificate($process);
         $process->house->update(['is_active' => true]);
 
         return $this->moveStage($process, 'Anúncio do Imóvel');
@@ -156,6 +157,7 @@ class RealEstateAdvertisingTest extends TestCase
     {
         $consultant = $this->userWithRole('RealEstateAgent');
         $process = $this->makeProcess($consultant);
+        $this->deliverEnergyCertificate($process);
         $process->house->update(['is_active' => true]);
 
         $this->assertFalse($process->house->fresh()->isPubliclyAdvertised());
@@ -224,6 +226,7 @@ class RealEstateAdvertisingTest extends TestCase
         $consultant = $this->userWithRole('RealEstateAgent');
         // Imóvel ACTIVO: a única causa é a etapa, e é essa que tem de ser dita.
         $process = $this->makeProcess($consultant, ['stage' => 'Marketing do Imóvel']);
+        $this->deliverEnergyCertificate($process);
         $process->house->update(['is_active' => true]);
 
         $reason = $process->house->fresh()->notAdvertisedReason();
@@ -253,6 +256,7 @@ class RealEstateAdvertisingTest extends TestCase
 
         $consultant = $this->userWithRole('RealEstateAgent');
         $hidden = $this->makeProcess($consultant, ['stage' => 'Marketing do Imóvel']);
+        $this->deliverEnergyCertificate($hidden);
         $hidden->house->update(['is_active' => true]);
 
         $this->asAnonymous();
@@ -589,6 +593,7 @@ class RealEstateAdvertisingTest extends TestCase
         $process = $this->makeProcess($consultant);
         $this->signRgpd($process);
         $this->registerContract($process);
+        $this->deliverEnergyCertificate($process);
         $house = $process->house;
         $house->update(['status' => 'pending', 'is_active' => false]);
         $photo = $this->photoFor($house);
@@ -606,6 +611,74 @@ class RealEstateAdvertisingTest extends TestCase
         $this->asAnonymous();
         $this->get(route('property-details', ['id' => $house->id]))->assertOk();
         $this->get(route('house-images.show', ['id' => $photo->id]))->assertOk();
+    }
+
+    /**
+     * LF-1502 (revisão do #830): sem o Certificado Energético, entrar no
+     * «Anúncio do Imóvel» pela etapa real recusa-se com a frase, e a casa fica
+     * fora do site — nunca publicada às escondidas da regra.
+     */
+    public function test_entering_the_advertising_stage_without_the_energy_certificate_is_refused_and_publishes_nothing(): void
+    {
+        $consultant = $this->userWithRole('RealEstateAgent');
+        $process = $this->makeProcess($consultant, ['stage' => 'Marketing do Imóvel']);
+        $this->signRgpd($process);
+        $this->registerContract($process);
+        $house = $process->house;
+        $house->update(['status' => 'pending', 'is_active' => false]);
+
+        $manager = $this->manager ??= $this->userWithRole('RealEstateManager');
+        $this->actingAs($manager)
+            ->patch(route('real-estate.process.update-stage', ['id' => $process->id]), ['stage' => 'Anúncio do Imóvel'], ['X-Inertia' => 'true'])
+            ->assertSessionHasErrors(['stage' => House::ENERGY_CERTIFICATE_STAGE_REFUSAL]);
+
+        $house->refresh();
+        $this->assertSame('pending', $house->status);
+        $this->assertFalse((bool) $house->is_active);
+        $this->assertFalse($house->isPubliclyAdvertised());
+        $this->assertSame('Marketing do Imóvel', $process->fresh()->stage);
+
+        // A exceção da gestão abre a etapa.
+        $house->recordEnergyCertificateOverride($manager);
+        $this->actingAs($manager)
+            ->patch(route('real-estate.process.update-stage', ['id' => $process->id]), ['stage' => 'Anúncio do Imóvel'], ['X-Inertia' => 'true'])
+            ->assertSessionHasNoErrors();
+        $this->assertTrue((bool) $house->fresh()->is_active);
+    }
+
+    /** «Voltar a publicar» é passar a publicada: sem certificado recusa-se e a casa fica fora. */
+    public function test_resuming_an_advertisement_without_the_energy_certificate_is_refused(): void
+    {
+        $consultant = $this->userWithRole('RealEstateAgent');
+        $process = $this->makeProcess($consultant, ['stage' => 'Anúncio do Imóvel']);
+        $this->signRgpd($process);
+        $this->registerContract($process);
+        // Uma casa de antes da regra, aprovada e suspensa por este processo
+        // (LF-100650: só essa o processo pode retomar).
+        $process->house->forceFill([
+            'status' => 'approved', 'is_active' => false,
+            'deactivated_by' => House::DEACTIVATED_BY_PROCESS, 'deactivated_by_process_id' => $process->id,
+        ])->saveQuietly();
+
+        $this->actingAs($consultant)
+            ->patch(route('real-estate.process.resume-advertising', ['id' => $process->id]))
+            ->assertSessionHasErrors(['reason' => House::ENERGY_CERTIFICATE_STAGE_REFUSAL]);
+        $this->assertFalse((bool) $process->house->fresh()->is_active);
+    }
+
+    /** A rede de segurança no modelo: um caminho novo que se esqueça da regra rebenta em vez de publicar. */
+    public function test_no_write_puts_an_existing_house_on_the_site_without_the_certificate(): void
+    {
+        $house = $this->makeHouse(['status' => 'approved', 'is_active' => false]);
+
+        try {
+            $house->update(['is_active' => true]);
+            $this->fail('A casa passou a publicada sem certificado.');
+        } catch (\DomainException $e) {
+            $this->assertSame(House::ENERGY_CERTIFICATE_REFUSAL, $e->getMessage());
+        }
+        $this->assertFalse((bool) $house->fresh()->is_active);
+        $this->assertFalse($house->fresh()->approveForAdvertising());
     }
 
     /** A manager's deliberate «off» survives the stage: the switch is a veto. */
@@ -770,6 +843,7 @@ class RealEstateAdvertisingTest extends TestCase
         $process = $this->makeProcess($consultant);
         $this->signRgpd($process);
         $this->registerContract($process);
+        $this->deliverEnergyCertificate($process);
         $process->house->update(['status' => 'approved', 'is_active' => true]);
 
         $this->actingAs($consultant)
@@ -858,6 +932,7 @@ class RealEstateAdvertisingTest extends TestCase
     {
         $consultant = $this->userWithRole('RealEstateAgent');
         $process = $this->makeProcess($consultant);
+        $this->deliverEnergyCertificate($process);
         $process->house->update(['is_active' => true]);
 
         $response = $this->actingAs($consultant)

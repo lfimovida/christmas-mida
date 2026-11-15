@@ -1206,11 +1206,39 @@ class MidaChatLoopTest extends TestCase
         }
     }
 
-    /** O `verified` da rota é inerte (User não implementa MustVerifyEmail): a Mida não recusa. */
-    public function test_leads_navigation_does_not_ask_for_a_confirmed_email(): void
+    /**
+     * LF-100154 — o `verified` da rota passou a valer (User implementa
+     * MustVerifyEmail): sem email confirmado a rota manda para /verificar-email
+     * e a Mida recusa, dizendo porquê; confirmado, abre.
+     */
+    public function test_leads_navigation_follows_the_verified_middleware(): void
     {
+        // A verificação só é exigida com o tipo `email_verification` ligado
+        // nas Definições de Email (User::hasVerifiedEmail); esta base sqlite
+        // mínima não tem essas tabelas, por isso cria-se só o necessário.
+        Schema::create('email_notification_types', function (Blueprint $table) {
+            $table->id();
+            $table->string('key');
+            $table->boolean('is_active')->default(true);
+        });
+        Schema::create('email_notification_settings', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('email_notification_type_id');
+            $table->boolean('is_enabled')->default(true);
+            $table->boolean('mail_enabled')->nullable();
+        });
+        $typeId = DB::table('email_notification_types')->insertGetId(['key' => 'email_verification', 'is_active' => true]);
+        DB::table('email_notification_settings')->insert(['email_notification_type_id' => $typeId, 'is_enabled' => true, 'mail_enabled' => true]);
+
         $user = $this->user('Consultant');
         $user->email_verified_at = null;
+        $result = app(MidaToolRegistry::class)->execute('navigate_platform', ['destination' => 'leads'], $user);
+
+        $this->assertFalse($result['ok']);
+        $this->assertArrayNotHasKey('navigation', $result);
+        $this->assertStringContainsString('Confirme primeiro o seu endereço de email', json_decode($result['content'], true)['error']);
+
+        $user->email_verified_at = now();
         $result = app(MidaToolRegistry::class)->execute('navigate_platform', ['destination' => 'leads'], $user);
 
         $this->assertTrue($result['ok']);

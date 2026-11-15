@@ -168,6 +168,35 @@ class MidaExternalSyncTest extends TestCase
         $this->assertSame('Norma Regulamentar n.º 5/2025-R', MidaExternalDocument::sole()->title);
     }
 
+    /** #844 — a partial OCR is stored but never taken as read: the next sync tries again. */
+    public function test_a_partially_read_document_is_not_skipped_by_the_next_sync(): void
+    {
+        $source = Mockery::mock(MidaExternalSource::class);
+        $source->shouldReceive('discover')->twice()->with(1)->andReturn([$this->item()]);
+        $source->shouldReceive('downloadPdf')->twice()->andReturnUsing(fn () => $this->temporaryPdf('scanned'));
+        $registry = Mockery::mock(MidaExternalSourceRegistry::class);
+        $registry->shouldReceive('get')->twice()->with('asf')->andReturn($source);
+        $text = "Artigo 1.º\nA presente norma contém informação oficial suficientemente longa para indexação sem perder a proveniência.";
+        $extractor = Mockery::mock(MidaExternalPdfExtractor::class);
+        $extractor->shouldReceive('extract')->twice()->andReturn(
+            ['text' => $text, 'page_count' => 30, 'complete' => false],
+            ['text' => $text, 'page_count' => 35, 'complete' => true],
+        );
+        $embedder = Mockery::mock(MidaEmbedder::class);
+        $embedder->shouldReceive('embed')->twice()->andReturn([[1.0, 0.0]]);
+        $checksum = hash('sha256', "%PDF-1.7\nscanned");
+
+        $service = new MidaExternalDocumentSyncService($registry, $extractor, new MidaDocumentChunker, $embedder);
+        $this->assertSame(1, $service->sync('asf', 1)['ingested']);
+        $this->assertNotSame($checksum, MidaExternalDocument::sole()->checksum, 'a partial read is not stored as the file checksum');
+
+        $second = $service->sync('asf', 1);
+        $this->assertSame(1, $second['ingested'], 'the next sync reads it again');
+        $this->assertSame(0, $second['skipped']);
+        $this->assertSame($checksum, MidaExternalDocument::sole()->checksum);
+        $this->assertSame(35, MidaExternalDocument::sole()->page_count);
+    }
+
     private function item(): array
     {
         $url = 'https://www.asf.com.pt/documents/norma.pdf';

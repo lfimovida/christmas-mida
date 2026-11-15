@@ -12,6 +12,7 @@ import { financingTypesFor, isCompanyFinancingType } from "@/lib/financingTypes"
 import { creditRoute } from "@/lib/creditListScope";
 import { fieldClass } from "@/lib/fieldStyles";
 import { cn } from "@/lib/utils";
+import { enterDoesNotSubmit } from "@/lib/enterDoesNotSubmit";
 
 export default function Create({ auth, users = [], canCreateProcesso = false, pausedFinancingTypes = [] }) {
     const [searchQuery, setSearchQuery] = useState("");
@@ -259,7 +260,8 @@ export default function Create({ auth, users = [], canCreateProcesso = false, pa
 
                 {/* Form Section */}
                 <section className="bg-white rounded-2xl p-6 sm:p-8 shadow-sm max-w-4xl mx-auto">
-                    <form onSubmit={submit} className="space-y-6">
+                    {/* LF-1723 — só o botão «Criar Processo» cria o processo; Enter num campo não. */}
+                    <form onSubmit={submit} onKeyDown={enterDoesNotSubmit} className="space-y-6">
                         {(errors.error || errors.general) && (
                             <div className="rounded-lg bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-800" role="alert">
                                 <p className="font-medium">Não foi possível criar o processo</p>

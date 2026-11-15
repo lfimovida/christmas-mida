@@ -136,7 +136,30 @@ class DocumentsController extends Controller
                 && IdentityDocumentAccess::allows($user, $this->documentProposal($document));
         }
 
+        // LF-1482 (revisão do #816): o CC e a Ficha BCFT dos intervenientes de
+        // um processo de imobiliário seguem a regra do PROCESSO, e só ela, como
+        // o CC do crédito acima. Os atalhos de baixo ($isAdmin, assignedUsers,
+        // is_public) davam-nos ao Coordenador Administrativo que não vê o
+        // processo (OWN_ONLY_ROLES no imobiliário).
+        if ($this->isRealEstateClientDocument($document)) {
+            return $user !== null && $this->userSeesRealEstateProcess($user, (int) $document->real_estate_process_id);
+        }
+
         return $this->canAccessDocumentByItsOwnRules($document, $user);
+    }
+
+    /** Um documento de um interveniente de um processo de imobiliário (LF-1482). */
+    private function isRealEstateClientDocument(Document $document): bool
+    {
+        return $document->real_estate_process_id !== null
+            && \App\Models\RealEstateProcess::clientDocumentKind($document->document_type) !== null;
+    }
+
+    /** O mesmo âmbito das listas e do detalhe dos processos de imobiliário. */
+    private function userSeesRealEstateProcess(\App\Models\User $user, int $processId): bool
+    {
+        return $user->hasAnyRole(\App\Models\RealEstateProcess::allowedRoles())
+            && \App\Models\RealEstateProcess::query()->visibleTo($user)->whereKey($processId)->exists();
     }
 
     /**
@@ -144,6 +167,18 @@ class DocumentsController extends Controller
      * CCDocumentController também serve. O CC de um candidato da Academia
      * (candidate_id) não é: esse segue as regras próprias desta porta.
      */
+    /** LF-100733: recibos de comissões e de vencimentos (vivem nos seus pagamentos). */
+    private const PAY_RECEIPT_TYPES = ['commission_receipt', 'salary_receipt'];
+
+    private function isPayReceiptDocument(Document $document): bool
+    {
+        // O tipo e a ligação nascem juntos (DocumentStorageService); a ligação
+        // cobre uma linha que tenha perdido o tipo.
+        return in_array($document->document_type, self::PAY_RECEIPT_TYPES, true)
+            || $document->commission_id !== null
+            || $document->salary_payment_id !== null;
+    }
+
     private function isClientIdentityDocument(Document $document): bool
     {
         return IdentityDocumentAccess::isIdentityDocument($document)
@@ -432,6 +467,19 @@ class DocumentsController extends Controller
                     ->orWhereNotNull('account_holder_id')
                     ->orWhereNotNull('policyholder_id')
                     ->orWhereNotNull('insured_person_id')));
+
+        // LF-1482: os documentos dos intervenientes do imobiliário (CC, Ficha
+        // BCFT) também não — vivem no processo, com a regra dele. O whereNull
+        // pela mesma razão de cima: document_type NULL não pode esconder a linha.
+        $query->where(fn ($q) => $q->whereNull('real_estate_process_id')
+            ->orWhereNull('document_type')
+            ->orWhereNotIn('document_type', array_values(\App\Models\RealEstateProcess::CLIENT_DOCUMENT_TYPES)));
+
+        // LF-100733: nem os recibos de comissões e de vencimentos.
+        $query->where(fn ($q) => $q->whereNull('document_type')
+            ->orWhereNotIn('document_type', self::PAY_RECEIPT_TYPES))
+            ->whereNull('commission_id')
+            ->whereNull('salary_payment_id');
 
         // Filter by user if requested
         if ($request->has('user_id') && $request->user_id) {
@@ -752,6 +800,23 @@ class DocumentsController extends Controller
         }
 
         if ($this->isClientIdentityDocument($document)) {
+            abort(404);
+        }
+
+        // LF-1482: nem o CC / a Ficha BCFT de um interveniente do imobiliário.
+        // Atribuí-lo abria-o pela rota genérica (assignedUsers), e trocar-lhe o
+        // ficheiro escrevia bytes em claro numa linha encrypted=1. Remove-se no
+        // processo, que deixa a nota.
+        if ($this->isRealEstateClientDocument($document)) {
+            abort(404);
+        }
+
+        // LF-100733: o recibo de uma comissão ou de um vencimento também não é
+        // peça da biblioteca. Apagá-lo aqui deixava commission_receipts a
+        // apontar para nada, sem repor o estado, e passava por cima da regra
+        // do próprio recibo (o dono, DF ou CEO; nunca numa comissão paga,
+        // LF-100679 / LF-100421). Gere-se na página das comissões/vencimentos.
+        if ($this->isPayReceiptDocument($document)) {
             abort(404);
         }
 

@@ -123,6 +123,8 @@ class BusinessPartnerTest extends TestCase
         $consultant = $this->makeUser('Consultant');
         $proposal = $this->makeCreditProposal($consultant);
         $partner = BusinessPartner::create(['name' => 'Parceiro Existente', 'email' => 'x@parceiro.pt']);
+        // LF-1106: a GC picks only her own contacts.
+        $partner->grantTo($gc->id);
 
         $this->actingAs($gc)->post($this->partnerUrl($proposal), [
             'business_partner_id' => $partner->id,

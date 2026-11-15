@@ -44,6 +44,10 @@ export default function BirthdayPopup() {
     };
 
     const multiple = birthdaysToday.length > 1;
+    // LF-1410: à sexta-feira (ou antes de um feriado) vêm também os que fazem
+    // anos no dia não útil seguinte; `occasion` diz em que dia (null = hoje).
+    const hasAhead = birthdaysToday.some((c) => c.occasion);
+    const single = birthdaysToday[0];
 
     return (
         <Modal
@@ -61,7 +65,7 @@ export default function BirthdayPopup() {
                 {multiple ? (
                     <>
                         <p className="text-base sm:text-lg font-semibold">{birthdaysToday.length} clientes</p>
-                        <h2 id="birthday-popup-title" ref={titleRef} tabIndex={-1} className="mt-1 text-4xl sm:text-5xl font-black leading-tight outline-none">Fazem anos hoje</h2>
+                        <h2 id="birthday-popup-title" ref={titleRef} tabIndex={-1} className="mt-1 text-4xl sm:text-5xl font-black leading-tight outline-none">{hasAhead ? 'Aniversários de hoje e dos dias não úteis seguintes' : 'Fazem anos hoje'}</h2>
                         <p className="mt-3 text-sm sm:text-base opacity-95 max-w-md mx-auto">
                             Uma boa oportunidade para reforçar a relação e proximidade.
                         </p>
@@ -74,6 +78,7 @@ export default function BirthdayPopup() {
                                         <p className="text-xs font-semibold opacity-90">Apólice n.º {c.number || '—'}</p>
                                         {/* Wraps instead of truncating: a cut name read as "first name only". */}
                                         <p className="font-bold break-words">{c.name}</p>
+                                        {c.occasion && <p className="text-xs font-semibold opacity-90">Faz anos {c.occasion}</p>}
                                         <PhoneLine phone={c.phone} className="text-xs" />
                                     </div>
                                     <div className="shrink-0 flex flex-col gap-1.5">
@@ -101,14 +106,14 @@ export default function BirthdayPopup() {
                     </>
                 ) : (
                     <>
-                        <h2 id="birthday-popup-title" ref={titleRef} tabIndex={-1} className="text-4xl sm:text-5xl font-black leading-tight outline-none">Faz anos hoje</h2>
+                        <h2 id="birthday-popup-title" ref={titleRef} tabIndex={-1} className="text-4xl sm:text-5xl font-black leading-tight outline-none">Faz anos {single.occasion || 'hoje'}</h2>
                         <PopupClientDetails
                             number={birthdaysToday[0].number}
                             name={birthdaysToday[0].name}
                             phone={birthdaysToday[0].phone}
                         />
                         <p className="mt-4 text-sm sm:text-base max-w-md mx-auto opacity-95">
-                            Este cliente celebra hoje o seu aniversário. Uma boa oportunidade para reforçar a relação e
+                            Este cliente celebra {single.occasion || 'hoje'} o seu aniversário. Uma boa oportunidade para reforçar a relação e
                             proximidade.
                         </p>
                         <div className="mt-8 flex flex-wrap justify-center gap-3">

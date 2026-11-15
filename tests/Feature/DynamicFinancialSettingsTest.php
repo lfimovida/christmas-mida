@@ -20,6 +20,7 @@ class DynamicFinancialSettingsTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        config(['features.dynamic_financial_settings' => true]); // LF-100597
         $this->withoutVite();
         app(PermissionRegistrar::class)->forgetCachedPermissions();
         Role::findOrCreate('CEO', 'web');

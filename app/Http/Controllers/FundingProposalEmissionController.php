@@ -24,6 +24,8 @@ use App\Enums\IdentityDocumentTypeEnum;
 use App\Services\DocumentStorageService;
 use App\Services\EmailNotificationService;
 use App\Services\MockModeService;
+use App\Support\EmissionCitizenCard;
+
 
 
 
@@ -87,6 +89,11 @@ class FundingProposalEmissionController extends Controller
     {
         $proposal = session()->get('proposal');
 
+        // LF-1556 — o CC carregado no passo do 2.º titular que deixou de existir.
+        if (isset($proposal['cc_first']['proposal.second-holder'])) {
+            session()->put('proposal', $proposal = EmissionCitizenCard::discard($proposal, 'proposal.second-holder'));
+        }
+
         if (isset($proposal['steps']['proposal.second-holder'])) {
             // Remove the specific step
             unset($proposal['steps']['proposal.second-holder']);
@@ -96,6 +103,15 @@ class FundingProposalEmissionController extends Controller
         }
     }
 
+
+    /** LF-1556 — ver PersonRequest::after(): uma leitura do CC não segue sem o consultor a ver. */
+    private function requireCitizenCardReview(Request $request): void
+    {
+        $step = session()->get('proposal')['current_route'] ?? null;
+        if (EmissionCitizenCard::needsReview(is_string($step) ? $step : null) && ! $request->boolean('cc_read_reviewed')) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['cc_read_reviewed' => EmissionCitizenCard::REVIEW_MESSAGE]);
+        }
+    }
 
     public function firstHolder(): Response
     {
@@ -109,7 +125,7 @@ class FundingProposalEmissionController extends Controller
         $proposal['current_route'] = Route::currentRouteName();
         session()->put('proposal', $proposal);
 
-        return Inertia::render('Proposal/Funding/FirstHolder', ['stepData' => $this->getStepStoredData(), 'previousRoute' => $proposal['previous_route']]);
+        return Inertia::render('Proposal/Funding/FirstHolder', ['stepData' => $this->getStepStoredData(), 'previousRoute' => $proposal['previous_route'], 'ccFirst' => EmissionCitizenCard::props(Route::currentRouteName(), $proposal)]);
     }
 
     public function firstHolderPost(Request $request)
@@ -136,8 +152,11 @@ class FundingProposalEmissionController extends Controller
             'add_next_holder.boolean' => 'O valor para adicionar outro titular é inválido.',
         ]);
 
+        $this->requireCitizenCardReview($request);
+
         $proposal = session()->get('proposal');
         $proposal['steps'][$proposal['current_route']] = $validated;
+        $proposal = EmissionCitizenCard::bindToStep($proposal, $proposal['current_route']);
         session()->put('proposal', $proposal);
 
         if ($request->input('add_next_holder')) {
@@ -154,7 +173,7 @@ class FundingProposalEmissionController extends Controller
         $proposal['previous_route'] = 'proposal.first-holder';
         $proposal['current_route'] = Route::currentRouteName();
         session()->put('proposal', $proposal);
-        return Inertia::render('Proposal/Funding/SecondHolder', ['stepData' => $this->getStepStoredData(), 'previousRoute' => $proposal['previous_route']]);
+        return Inertia::render('Proposal/Funding/SecondHolder', ['stepData' => $this->getStepStoredData(), 'previousRoute' => $proposal['previous_route'], 'ccFirst' => EmissionCitizenCard::props(Route::currentRouteName(), $proposal)]);
     }
 
     public function secondHolderPost(Request $request)
@@ -189,8 +208,11 @@ class FundingProposalEmissionController extends Controller
             'phone_number.regex' => 'O número de telefone deve ter entre 7 e 20 caracteres e conter apenas números, espaços, hífens e o símbolo +.',
         ]);
 
+        $this->requireCitizenCardReview($request);
+
         $proposal = session()->get('proposal');
         $proposal['steps'][$proposal['current_route']] = $validated;
+        $proposal = EmissionCitizenCard::bindToStep($proposal, $proposal['current_route']);
 
         // Convert POST route to GET route for back button (if applicable)
         $currentRoute = $proposal['current_route'];
@@ -299,10 +321,28 @@ class FundingProposalEmissionController extends Controller
 
         // LF-100554 — the mandatory check below counts session entries: drop
         // the ones whose file this session did not upload, and say so.
-        [$proposal, $discarded] = CCDocumentController::reconcileFundingSessionDocuments($proposal);
+        [$proposal, $discarded, $unconfirmed, $duplicated] = CCDocumentController::reconcileFundingSessionDocuments($proposal);
         session()->put('proposal', $proposal);
         if (!empty($discarded)) {
             $message = CCDocumentController::discardedIdentityDocumentsMessage($discarded);
+            if ($request->header('X-Inertia')) {
+                return redirect()->back()->withErrors(['general' => $message, 'cc_documents' => $message]);
+            }
+            return response()->json(['error' => $message], 422);
+        }
+        // LF-1591 — both holders the same person (halfway through a swap):
+        // nothing is filed until they differ again.
+        if ($duplicated) {
+            $message = CCDocumentController::DUPLICATED_HOLDERS_MESSAGE;
+            if ($request->header('X-Inertia')) {
+                return redirect()->back()->withErrors(['general' => $message, 'cc_documents' => $message]);
+            }
+            return response()->json(['error' => $message], 422);
+        }
+        // LF-1591 — a file whose holder changed too much to tell is neither
+        // filed nor deleted until the consultant answers on the CC page.
+        if (!empty($unconfirmed)) {
+            $message = CCDocumentController::unconfirmedIdentityDocumentsMessage(array_column($unconfirmed, 'uploaded_for'));
             if ($request->header('X-Inertia')) {
                 return redirect()->back()->withErrors(['general' => $message, 'cc_documents' => $message]);
             }
@@ -429,7 +469,8 @@ class FundingProposalEmissionController extends Controller
             $fundingProposal->acquisition_value = $acquisitionValue;
             $fundingProposal->acquisition_value_submitted = $acquisitionValue;
             $fundingProposal->notes = $fundingDetails['notes'] ?? null;
-            $fundingProposal->loan_capital = max(0, $requestedCapital - $downPayment);
+            // LF-1588: o «Capital requisitado» é o empréstimo; a entrada não se subtrai.
+            $fundingProposal->loan_capital = $requestedCapital;
             $proposalDB->proposalDetails()->save($fundingProposal);
 
 
@@ -515,20 +556,23 @@ class FundingProposalEmissionController extends Controller
                 ]);
             }
 
+            // LF-324 — the draft this session continued is now a proposal.
+            \App\Models\ProposalDraft::forgetSessionDraft(Auth::id(), session()->get('proposal', []));
+
             // Clear session after successful submission
             session()->forget('proposal');
 
-            // For Inertia requests, return back() with flash data
-            // Frontend uses only: [] to prevent navigation, so popup stays visible
+            // LF-1756 — straight to the stage the new process sits in («RGPD
+            // enviado», or «Novo» when the consent email could not go). Not
+            // back(): that is the CC-upload page, whose wizard session was just
+            // cleared, so it answered «A sessão da proposta expirou» and the
+            // global flash toast (LF-1622) showed that instead of the success.
             if ($request->header('X-Inertia')) {
-                // Store flash data in session
                 session()->flash('proposal_submitted', true);
                 session()->flash('proposal_id', $proposalDB->id);
                 session()->flash('success', 'Proposta de financiamento emitida com sucesso!');
 
-                // Return back() - frontend uses only: [] to prevent navigation
-                // This keeps all existing props intact
-                return back();
+                return redirect()->route('process.stage', ['stage' => $proposalDB->fresh()->stage ?: 'Novo']);
             }
 
             // For non-Inertia requests, redirect normally
@@ -584,7 +628,7 @@ class FundingProposalEmissionController extends Controller
         $acquisitionValue = isset($fundingDetails['acquisition_value']) && $fundingDetails['acquisition_value'] !== '' && $fundingDetails['acquisition_value'] !== null
             ? (float) $fundingDetails['acquisition_value']
             : null;
-        $loanCapital = max(0, $requestedCapital - $downPayment);
+        $loanCapital = $requestedCapital; // LF-1588: sem subtrair a entrada
 
         // Build mock proposal structure
         $mockProposal = [
@@ -619,10 +663,13 @@ class FundingProposalEmissionController extends Controller
         $mockId = MockModeService::storeMockProposal($mockProposal);
 
         // Also create a mock process so it appears in credit processes page
+        // LF-1756 — the stage a real process reaches once the consent email
+        // goes («RGPD enviado»), where the trainee is taken next; at «Novo»
+        // the list they land on was empty.
         $mockProcess = [
             'business_sector_id' => 2, // Funding
             'creator_id' => Auth::id(),
-            'stage' => 'Novo',
+            'stage' => 'RGPD enviado',
             'priority' => 'media',
             'pending_side' => 'Cliente',
             'proposal_status_id' => $mockProposal['proposal_status_id'],
@@ -633,14 +680,14 @@ class FundingProposalEmissionController extends Controller
         // Clear session proposal data
         session()->forget('proposal');
 
-        // For Inertia requests, return back() with flash data
+        // LF-1756 — see the real path: never back() to the cleared wizard.
         if ($request->header('X-Inertia')) {
             session()->flash('proposal_submitted', true);
             session()->flash('proposal_id', $mockId);
             session()->flash('success', 'Proposta de financiamento (Modo de Treino) emitida com sucesso!');
             session()->flash('is_mock', true);
 
-            return back();
+            return redirect()->route('process.stage', ['stage' => $mockProcess['stage']]);
         }
 
         // For non-Inertia requests, redirect normally
@@ -687,15 +734,25 @@ class FundingProposalEmissionController extends Controller
             ];
         }
 
+        // LF-100556 — the upload posts this back; a page left open while the
+        // holder was replaced in another tab is refused instead of misfiling.
+        foreach ($titulars as &$titular) {
+            $titularStep = CCDocumentController::fundingTitularStep($titular['index']);
+            $titular['token'] = CCDocumentController::fundingTitularToken($titularStep, $steps[$titularStep]);
+        }
+        unset($titular);
+
         // LF-100554 — never show as uploaded a file this session did not upload.
-        [$proposal, $discardedIdentityDocuments] = CCDocumentController::reconcileFundingSessionDocuments($proposal);
+        // LF-100556 — nor one uploaded for a holder the step no longer names.
+        // LF-1591 — nor one whose holder changed too much to tell: asked instead.
+        [$proposal, $discardedIdentityDocuments, $unconfirmedIdentityDocuments, $duplicatedHolders] = CCDocumentController::reconcileFundingSessionDocuments($proposal);
         session()->put('proposal', $proposal);
         // LF-100376 (depois da reconciliação acima): só o que a emissão vai
         // contar (o ficheiro ainda existe) — a página não pode mostrar como
         // carregado um CC que a limpeza já apagou.
         $proposal = \App\Support\WizardTempUpload::withoutMissingFiles($proposal);
 
-        $existingDocuments = collect($proposal['cc_documents'] ?? [])->map(fn($doc) => [
+        $existingDocuments = collect($proposal['cc_documents'] ?? [])->reject(fn ($doc) => !empty($doc['unconfirmed']) || !empty($doc['held']))->map(fn($doc) => [
             'titular_type' => $doc['titular_type'],
             'titular_index' => $doc['titular_index'],
             'document_type' => $doc['document_type'],
@@ -719,6 +776,8 @@ class FundingProposalEmissionController extends Controller
             'existingDocuments' => $existingDocuments,
             'importantDocument' => $importantDocument,
             'discardedIdentityDocuments' => $discardedIdentityDocuments,
+            'unconfirmedIdentityDocuments' => $unconfirmedIdentityDocuments,
+            'duplicatedHolders' => $duplicatedHolders,
             'discardedImportantDocument' => $discardedImportantDocument,
         ]);
     }
@@ -743,6 +802,11 @@ class FundingProposalEmissionController extends Controller
             try {
                 // Use data from ccData array instead of parsing key (key parsing fails when titular_type contains underscore)
                 // The ccData array contains: titular_type, titular_index, document_type, side
+                // LF-1591 — never file a document still waiting for an answer.
+                if (!empty($ccData['unconfirmed']) || !empty($ccData['held'])) {
+                    continue;
+                }
+
                 $titularType = $ccData['titular_type'] ?? 'account_holder';
                 $titularIndex = (int)($ccData['titular_index'] ?? 0);
                 $documentType = $ccData['document_type'] ?? 'cc';

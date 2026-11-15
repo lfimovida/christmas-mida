@@ -140,25 +140,128 @@ export function BankLogoBox({ src, name }) {
     );
 }
 
-function BankDetail({ bank, onBack }) {
+// LF-1102 — o horário por omissão de um formulário (o da empresa, ou o fixo).
+const horarioFrom = (h) => ({
+    diaDe: h?.diaDe || "segunda-feira",
+    horaDe1: h?.horaDe1 || "09:00:00",
+    horaDe2: h?.horaDe2 || "18:00:00",
+    diaAte: h?.diaAte || "sexta-feira",
+    horaAte1: h?.horaAte1 || "09:00:00",
+    horaAte2: h?.horaAte2 || "18:00:00",
+});
+
+function HorarioFields({ horario, onChange, disabled = false }) {
+    const set = (key, value) => onChange({ ...horario, [key]: value });
+    return (
+        <div className="flex flex-wrap items-center gap-2 text-sm text-neutral-700">
+            <span>De</span>
+            <select disabled={disabled} value={horario.diaDe} onChange={(e) => set("diaDe", e.target.value)} className={DAY_SELECT}>
+                {DIAS.map((d) => <option key={d} value={d}>{d}</option>)}
+            </select>
+            <span>das</span>
+            <input disabled={disabled} type="time" step="1" value={horario.horaDe1} onChange={(e) => set("horaDe1", e.target.value)} className={TIME_PILL} />
+            <span>às</span>
+            <input disabled={disabled} type="time" step="1" value={horario.horaDe2} onChange={(e) => set("horaDe2", e.target.value)} className={TIME_PILL} />
+            <span>até</span>
+            <select disabled={disabled} value={horario.diaAte} onChange={(e) => set("diaAte", e.target.value)} className={DAY_SELECT}>
+                {DIAS.map((d) => <option key={d} value={d}>{d}</option>)}
+            </select>
+            <span>das</span>
+            <input disabled={disabled} type="time" step="1" value={horario.horaAte1} onChange={(e) => set("horaAte1", e.target.value)} className={TIME_PILL} />
+            <span>às</span>
+            <input disabled={disabled} type="time" step="1" value={horario.horaAte2} onChange={(e) => set("horaAte2", e.target.value)} className={TIME_PILL} />
+        </div>
+    );
+}
+
+// LF-1102 — a camada do meio: o contacto habitual DESTA gestora para o banco.
+// Vale por inteiro (nome + email + telefone) nos processos atribuídos a ela, por
+// cima das predefinições da empresa; o que se escreve num processo continua a
+// ganhar a ambos. Começa com os valores da empresa para a gestora só mudar o
+// que difere; guardar igual à empresa (ou tudo vazio) repõe a empresa.
+function MyBankContact({ bank }) {
+    const mine = bank.mine;
+    const { data, setData, patch, processing, errors, transform } = useForm({
+        gestor_nome: (mine ? mine.gestor_nome : bank.gestor_nome) || "",
+        gestor_contacto: (mine ? mine.gestor_contacto : bank.gestor_contacto) || "",
+        email: (mine ? mine.email : bank.email) || "",
+        ownHorario: !!mine?.horario,
+        horario: horarioFrom(mine?.horario || bank.horario),
+    });
+    transform((d) => ({
+        gestor_nome: d.gestor_nome,
+        gestor_contacto: d.gestor_contacto,
+        email: d.email,
+        horario: d.ownHorario ? d.horario : null,
+    }));
+
+    const submit = (e) => {
+        e.preventDefault();
+        patch(route("bancos-mutuantes.update-mine", bank.id), { preserveScroll: true });
+    };
+
+    const resetToCompany = () => {
+        router.patch(route("bancos-mutuantes.update-mine", bank.id), { gestor_nome: "", gestor_contacto: "", email: "", horario: null }, { preserveScroll: true });
+    };
+
+    return (
+        <form onSubmit={submit} className="bg-white rounded-2xl shadow-sm p-6 sm:p-10 mb-8" aria-labelledby={`my-contact-${bank.id}`}>
+            <h3 id={`my-contact-${bank.id}`} className="text-lg font-black text-primary uppercase mb-1">O meu contacto neste banco</h3>
+            <p className="text-sm text-neutral-600 mb-6">
+                {mine
+                    ? "Estás a usar o teu contacto: vale nos processos atribuídos a ti, por cima das predefinições da empresa."
+                    : "Estás a usar as predefinições da empresa. Se o teu gestor neste banco é outro, escreve-o aqui: vale só nos processos atribuídos a ti."}
+                {" "}O que mudares dentro de um processo fica só nesse processo.
+            </p>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-6 mb-6">
+                <div>
+                    <SectionTitle>Nome do gestor</SectionTitle>
+                    <input aria-label="O meu gestor: nome" type="text" value={data.gestor_nome} onChange={(e) => setData("gestor_nome", e.target.value)} placeholder="Nome completo" className={PILL} />
+                </div>
+                <div>
+                    <SectionTitle>Contacto do gestor</SectionTitle>
+                    <input aria-label="O meu gestor: contacto" type="text" value={data.gestor_contacto} onChange={(e) => setData("gestor_contacto", e.target.value)} placeholder="Número telefónico" className={PILL} />
+                </div>
+                <div>
+                    <SectionTitle>Email do gestor</SectionTitle>
+                    <input aria-label="O meu gestor: email" type="email" value={data.email} onChange={(e) => setData("email", e.target.value)} placeholder="Email" className={PILL} />
+                    {errors.email && <p className="mt-1 text-sm text-red-600">{errors.email}</p>}
+                </div>
+            </div>
+            <label className="flex items-center gap-2 text-sm font-bold text-neutral-900 mb-3">
+                <input type="checkbox" checked={data.ownHorario} onChange={(e) => setData("ownHorario", e.target.checked)} className="h-4 w-4 rounded-none border-neutral-400 text-accent-ink focus:ring-accent" />
+                Horário de atendimento próprio
+            </label>
+            <div className="mb-6">
+                <HorarioFields horario={data.horario} onChange={(h) => setData("horario", h)} disabled={!data.ownHorario} />
+            </div>
+            <div className="flex flex-wrap justify-end gap-3 border-t border-neutral-50 pt-6">
+                {mine && (
+                    <Button variant="secondary" type="button" onClick={resetToCompany} disabled={processing}>
+                        Usar as predefinições da empresa
+                    </Button>
+                )}
+                <Button variant="primary" type="submit" disabled={processing}>
+                    {processing ? "A guardar…" : "Guardar o meu contacto"}
+                </Button>
+            </div>
+        </form>
+    );
+}
+
+function BankDetail({ bank, onBack, canEditCompany = false, hasPersonalLayer = false }) {
     const { data, setData, post, processing, errors } = useForm({
         // Sent as POST + _method: PHP does not parse multipart bodies on a real
         // PATCH, so a picked logo would arrive as an empty request (LF-1103).
         _method: "patch",
         bank_name: bank.bank_name || "",
+        lf_internal_number: bank.lf_internal_number || "",
         gestor_nome: bank.gestor_nome || "",
         gestor_contacto: bank.gestor_contacto || "",
         email: bank.email || "",
         canal_preferencial: bank.canal_preferencial || "",
         logo: null,
-        horario: {
-            diaDe: bank.horario?.diaDe || "segunda-feira",
-            horaDe1: bank.horario?.horaDe1 || "09:00:00",
-            horaDe2: bank.horario?.horaDe2 || "18:00:00",
-            diaAte: bank.horario?.diaAte || "sexta-feira",
-            horaAte1: bank.horario?.horaAte1 || "09:00:00",
-            horaAte2: bank.horario?.horaAte2 || "18:00:00",
-        },
+        horario: horarioFrom(bank.horario),
         rates: (bank.rates || []).map((r) => ({
             tipo: r.tipo || "",
             anos: r.anos || "",
@@ -173,7 +276,6 @@ function BankDetail({ bank, onBack }) {
         setLogoPreview(file ? URL.createObjectURL(file) : null);
     };
 
-    const setHorario = (key, value) => setData("horario", { ...data.horario, [key]: value });
     const setRate = (i, key, value) =>
         setData("rates", data.rates.map((r, idx) => (idx === i ? { ...r, [key]: value } : r)));
     const addRate = () =>
@@ -192,15 +294,29 @@ function BankDetail({ bank, onBack }) {
     };
 
     return (
-        <form onSubmit={submit} className="bg-white rounded-2xl shadow-sm p-6 sm:p-10">
-            <div className="flex items-center justify-between mb-6">
-                <button type="button" onClick={onBack} className="flex items-center gap-2 text-primary hover:text-accent-ink font-bold">
-                    <FaArrowLeft /> Voltar
-                </button>
+        <>
+        <div className="flex items-center justify-between mb-6">
+            <button type="button" onClick={onBack} className="flex items-center gap-2 text-primary hover:text-accent-ink font-bold">
+                <FaArrowLeft /> Voltar
+            </button>
+            {canEditCompany && (
                 <button type="button" onClick={remove} className="flex items-center gap-2 text-red-600 hover:text-red-800 text-sm font-bold">
                     <FaTrash /> Remover banco
                 </button>
+            )}
+        </div>
+        {hasPersonalLayer && <MyBankContact key={`mine-${bank.id}-${JSON.stringify(bank.mine)}`} bank={bank} />}
+        <form onSubmit={submit} className="bg-white rounded-2xl shadow-sm p-6 sm:p-10">
+            {/* LF-1102 — a camada da empresa, rotulada. Só o CEO, o Administrativo
+                e a Super Gestora a editam; para as gestoras é só leitura. */}
+            <div className="mb-6">
+                <h3 className="text-lg font-black text-primary uppercase">Predefinições da empresa</h3>
+                <p className="text-sm text-neutral-600">
+                    Valem em todos os processos cuja gestora não tem contacto próprio neste banco.
+                    {!canEditCompany && " Só o CEO, o Administrativo e a Super Gestora as alteram."}
+                </p>
             </div>
+            <fieldset disabled={!canEditCompany} className="min-w-0">
 
             <div className="flex items-center gap-5 mb-10">
                 <BankLogoBox key={logoPreview || bank.logo || "none"} src={logoPreview || bank.logo} name={data.bank_name} />
@@ -211,13 +327,31 @@ function BankDetail({ bank, onBack }) {
                         onChange={(e) => setData("bank_name", e.target.value)}
                         className="w-full text-2xl sm:text-3xl font-black text-primary uppercase border-0 border-b-2 border-secondary focus:border-accent focus:ring-0 px-0"
                     />
-                    <label className="inline-block mt-2 cursor-pointer text-sm text-accent-ink font-bold hover:underline">
-                        {data.logo ? "Trocar foto" : "Alterar foto"}
-                        <input type="file" accept="image/*" className="hidden" onChange={(e) => pickLogo(e.target.files?.[0])} />
-                    </label>
+                    {canEditCompany && (
+                        <label className="inline-block mt-2 cursor-pointer text-sm text-accent-ink font-bold hover:underline">
+                            {data.logo ? "Trocar foto" : "Alterar foto"}
+                            <input type="file" accept="image/*" className="hidden" onChange={(e) => pickLogo(e.target.files?.[0])} />
+                        </label>
+                    )}
                     {errors.bank_name && <p className="mt-1 text-sm text-red-600">{errors.bank_name}</p>}
                     {errors.logo && <p className="mt-1 text-sm text-red-600">{errors.logo}</p>}
                 </div>
+            </div>
+
+            {/* LF-1755: o número da L&F neste banco — vai em todos os emails da plataforma a este banco. */}
+            <div className="w-full md:w-1/2 mb-8">
+                <SectionTitle>Número interno L&amp;F</SectionTitle>
+                <input
+                    type="text"
+                    aria-label="Número interno L&F"
+                    value={data.lf_internal_number}
+                    onChange={(e) => setData("lf_internal_number", e.target.value)}
+                    placeholder="O número da L&F neste banco"
+                    maxLength={64}
+                    className={PILL}
+                />
+                <p className="mt-1 text-xs text-neutral-600">Vai em todos os emails da plataforma a este banco, no assunto logo a seguir ao número do processo.</p>
+                {errors.lf_internal_number && <p className="mt-1 text-sm text-red-600">{errors.lf_internal_number}</p>}
             </div>
 
             {/* Gestor Comercial Responsável */}
@@ -238,23 +372,8 @@ function BankDetail({ bank, onBack }) {
 
             {/* Horário de atendimento */}
             <SectionTitle>Horário de atendimento</SectionTitle>
-            <div className="flex flex-wrap items-center gap-2 mb-8 text-sm text-neutral-700">
-                <span>De</span>
-                <select value={data.horario.diaDe} onChange={(e) => setHorario("diaDe", e.target.value)} className={DAY_SELECT}>
-                    {DIAS.map((d) => <option key={d} value={d}>{d}</option>)}
-                </select>
-                <span>das</span>
-                <input type="time" step="1" value={data.horario.horaDe1} onChange={(e) => setHorario("horaDe1", e.target.value)} className={TIME_PILL} />
-                <span>às</span>
-                <input type="time" step="1" value={data.horario.horaDe2} onChange={(e) => setHorario("horaDe2", e.target.value)} className={TIME_PILL} />
-                <span>até</span>
-                <select value={data.horario.diaAte} onChange={(e) => setHorario("diaAte", e.target.value)} className={DAY_SELECT}>
-                    {DIAS.map((d) => <option key={d} value={d}>{d}</option>)}
-                </select>
-                <span>das</span>
-                <input type="time" step="1" value={data.horario.horaAte1} onChange={(e) => setHorario("horaAte1", e.target.value)} className={TIME_PILL} />
-                <span>às</span>
-                <input type="time" step="1" value={data.horario.horaAte2} onChange={(e) => setHorario("horaAte2", e.target.value)} className={TIME_PILL} />
+            <div className="mb-8">
+                <HorarioFields horario={data.horario} onChange={(h) => setData("horario", h)} />
             </div>
 
             {/* Canal de Comunicação Preferencial */}
@@ -310,29 +429,36 @@ function BankDetail({ bank, onBack }) {
                     </tbody>
                 </table>
             </div>
-            <button type="button" onClick={addRate} className="flex items-center gap-1 text-primary hover:text-accent-ink text-sm font-bold mb-8">
-                <FaPlus size={12} /> Adiciona taxa
-            </button>
-
-            <div className="flex justify-end gap-3 border-t border-neutral-50 pt-6">
-                <button type="button" onClick={onBack} className="px-6 py-2.5 rounded-full border border-neutral-200 text-neutral-700 font-bold hover:bg-neutral-50">
-                    Cancelar
+            {canEditCompany && (
+                <button type="button" onClick={addRate} className="flex items-center gap-1 text-primary hover:text-accent-ink text-sm font-bold mb-8">
+                    <FaPlus size={12} /> Adiciona taxa
                 </button>
-                <Button variant="primary" type="submit" disabled={processing}>
-                    {processing ? "A guardar…" : "Guardar"}
-                </Button>
-            </div>
+            )}
+            </fieldset>
+
+            {canEditCompany && (
+                <div className="flex justify-end gap-3 border-t border-neutral-50 pt-6">
+                    <button type="button" onClick={onBack} className="px-6 py-2.5 rounded-full border border-neutral-200 text-neutral-700 font-bold hover:bg-neutral-50">
+                        Cancelar
+                    </button>
+                    <Button variant="primary" type="submit" disabled={processing}>
+                        {processing ? "A guardar…" : "Guardar predefinições da empresa"}
+                    </Button>
+                </div>
+            )}
         </form>
+        </>
     );
 }
 
-export default function BancosMutuantesIndex({ auth, banks = [] }) {
+export default function BancosMutuantesIndex({ auth, banks = [], canEditCompany = false, hasPersonalLayer = false }) {
     const [selectedId, setSelectedId] = useState(null);
     const [adding, setAdding] = useState(false);
     const newNameRef = useRef(null);
     const [newName, setNewName] = useState("");
     const [newLogo, setNewLogo] = useState(null);
     const [newLogoPreview, setNewLogoPreview] = useState(null);
+    const [newLogoError, setNewLogoError] = useState(null);
 
     const selected = banks.find((b) => b.id === selectedId) || null;
 
@@ -341,11 +467,13 @@ export default function BancosMutuantesIndex({ auth, banks = [] }) {
         setNewName("");
         setNewLogo(null);
         setNewLogoPreview(null);
+        setNewLogoError(null);
     };
 
     const pickLogo = (file) => {
         setNewLogo(file || null);
         setNewLogoPreview(file ? URL.createObjectURL(file) : null);
+        setNewLogoError(null);
     };
 
     const addBank = (e) => {
@@ -355,6 +483,7 @@ export default function BancosMutuantesIndex({ auth, banks = [] }) {
             preserveScroll: true,
             forceFormData: true,
             onSuccess: () => closeAdd(),
+            onError: (errors) => setNewLogoError(errors.logo),
         });
     };
 
@@ -373,7 +502,7 @@ export default function BancosMutuantesIndex({ auth, banks = [] }) {
                                 Gestão dos Bancos Mutuantes
                             </span>
                         </section>
-                        <BankDetail bank={selected} onBack={() => setSelectedId(null)} />
+                        <BankDetail bank={selected} onBack={() => setSelectedId(null)} canEditCompany={canEditCompany} hasPersonalLayer={hasPersonalLayer} />
                     </>
                 ) : (
                     <div className="flex flex-col items-center pt-6 sm:pt-10 md:pt-16">
@@ -386,7 +515,8 @@ export default function BancosMutuantesIndex({ auth, banks = [] }) {
                                 <BankCard key={bank.id} bank={bank} onClick={() => setSelectedId(bank.id)} />
                             ))}
 
-                            {/* Adiciona um banco */}
+                            {/* Adiciona um banco — só quem edita as predefinições da empresa (LF-1102) */}
+                            {canEditCompany && (
                             <button
                                 type="button"
                                 onClick={() => setAdding(true)}
@@ -397,6 +527,7 @@ export default function BancosMutuantesIndex({ auth, banks = [] }) {
                                     Adiciona<br />um banco
                                 </span>
                             </button>
+                            )}
                         </div>
                     </div>
                 )}
@@ -431,6 +562,7 @@ export default function BancosMutuantesIndex({ auth, banks = [] }) {
                                 <input type="file" accept="image/*" className="sr-only" onChange={(e) => pickLogo(e.target.files?.[0])} />
                             </label>
                         </div>
+                        {newLogoError && <p className="mb-4 text-sm text-red-600">{newLogoError}</p>}
 
                         <div className="flex justify-end gap-3">
                             <Button variant="secondary" type="button" onClick={closeAdd}>

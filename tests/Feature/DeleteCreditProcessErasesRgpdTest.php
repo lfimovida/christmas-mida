@@ -44,6 +44,8 @@ class DeleteCreditProcessErasesRgpdTest extends TestCase
         'proposal_bank_responses',
         'bank_send_drafts',
         'scheduled_bank_sends',
+        'portal_robot_runs',
+        'portal_robot_sessions',
     ];
 
     /**
@@ -90,6 +92,32 @@ class DeleteCreditProcessErasesRgpdTest extends TestCase
 
         $this->assertGone($gone);
         $this->assertKept($kept);
+    }
+
+    /** LF-1648 — o pedido que ficou sem email porque o processo já tinha confirmado recebe-o depois do commit. */
+    public function test_deleting_the_process_sends_the_held_confirmation_after_commit(): void
+    {
+        \Illuminate\Support\Facades\Notification::fake();
+        $this->seed(\Database\Seeders\EmailNotificationTypesSeeder::class);
+        $ceo = $this->makeUser('CEO');
+
+        foreach (['process.delete', 'proposal.delete-funding'] as $i => $routeName) {
+            $p = $this->makeProcess("held{$i}@x.pt");
+            $email = "{$p->id}@marketing.pt";
+            MarketingConsent::where('email', $email)->firstOrFail()
+                ->forceFill(['confirmed_at' => now()->subDays(3)])->saveQuietly();
+            // Pedido posterior, de um formulário público: não recebeu email (já havia confirmado).
+            $held = MarketingConsent::record(MarketingConsent::SOURCE_CONTACT, $email, true);
+            $this->assertNull($held->fresh()->confirmation_sent_at);
+
+            $this->actingAs($ceo)->delete(route($routeName, $p->id))->assertSuccessful();
+
+            $this->assertNotNull($held->fresh()->confirmation_sent_at, $routeName);
+            \Illuminate\Support\Facades\Notification::assertSentOnDemandTimes(
+                \App\Notifications\MarketingConsentConfirmationNotification::class,
+                $i + 1
+            );
+        }
     }
 
     public function test_a_withdrawn_process_keeps_its_anonymised_consent_proof(): void
@@ -162,7 +190,8 @@ class DeleteCreditProcessErasesRgpdTest extends TestCase
                 str_contains($type, 'int') || str_starts_with($type, 'decimal') || str_starts_with($type, 'double') || str_starts_with($type, 'float') => 1,
                 str_contains($type, 'date') || str_contains($type, 'time') => now(),
                 str_contains($type, 'json') || str_contains($type, 'text') => '[]',
-                default => Str::random(12),
+                // short columns (e.g. portal_robot_sessions.portal varchar(4)) get a value that fits
+                default => Str::random(preg_match('/\((\d+)\)/', $type, $len) ? min(12, (int) $len[1]) : 12),
             };
         }
         $row['proposal_id'] = $proposalId;

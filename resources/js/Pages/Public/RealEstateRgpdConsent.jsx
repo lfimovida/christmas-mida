@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useForm } from "@inertiajs/react";
 import SeoHead from "@/Components/SeoHead";
 import { useAskDialog } from "@/Components/AskDialog";
@@ -18,7 +19,7 @@ const DATA_FIELDS = [
  * imobiliária: quem pede, para quê, o que se trata, e as duas autorizações
  * (obrigatória + marketing opcional).
  */
-export default function RealEstateRgpdConsent({ state, token, clientName, clientData, signedAt, rejectedAt, rejectedExplicit, marketingConsent = null }) {
+export default function RealEstateRgpdConsent({ state, token, clientName, clientData, signedAt, rejectedAt, withdrawnAt = null, rejectedExplicit, marketingConsent = null }) {
     const [ask, askDialog] = useAskDialog();
     const { data, setData, post, processing, errors, setError, clearErrors } = useForm({
         name: clientData?.name || "",
@@ -59,6 +60,14 @@ export default function RealEstateRgpdConsent({ state, token, clientName, client
             tone: "danger",
         }))) return;
         post(route("public.real-estate-rgpd.reject", { token }));
+    };
+
+    // LF-252: retirada depois de assinar, confirmada com o NIF.
+    const withdrawForm = useForm({ nif: "" });
+    const [withdrawOpen, setWithdrawOpen] = useState(false);
+    const submitWithdrawal = (e) => {
+        e.preventDefault();
+        withdrawForm.post(route("public.real-estate-rgpd.withdraw", { token }), { preserveScroll: true });
     };
 
     const formatDate = (iso) => { try { return iso ? new Date(iso).toLocaleString("pt-PT") : ""; } catch { return iso; } };
@@ -147,8 +156,53 @@ export default function RealEstateRgpdConsent({ state, token, clientName, client
                                 <p className="mt-3 border-t border-neutral-300 pt-3 text-sm text-black"><span className="font-bold">Comunicações de marketing: </span>{marketingConsent ? "autorizadas" : "não autorizadas"}.</p>
                             )}
                         </div>
-                        <p className="mx-auto mt-7 max-w-xl text-xs leading-relaxed text-neutral-600">Já não pretendes que tratemos os teus dados? Podes retirar o teu consentimento a qualquer momento junto do consultor responsável pelo teu processo.</p>
+                        <div className="mx-auto mt-7 max-w-xl">
+                            <p className="text-xs leading-relaxed text-neutral-600">Já não pretendes que tratemos os teus dados? Podes retirar o teu consentimento a qualquer momento: deixamos de te enviar marketing e a equipa apaga os teus dados que o contrato ou a lei não nos obriguem a guardar.</p>
+                            {!withdrawOpen ? (
+                                <button
+                                    type="button"
+                                    onClick={() => setWithdrawOpen(true)}
+                                    className="mt-4 inline-block rounded-full border border-accent px-6 py-2 text-sm font-bold text-accent-ink hover:bg-accent hover:text-black transition-colors"
+                                >
+                                    Retirar consentimento
+                                </button>
+                            ) : (
+                                <form onSubmit={submitWithdrawal} className="mx-auto mt-4 max-w-xs">
+                                    <p id="re-rgpd-withdraw-nif-hint" className="mb-2 text-xs text-neutral-600">Para confirmares que és tu, indica o teu NIF.</p>
+                                    <input
+                                        type="text"
+                                        inputMode="numeric"
+                                        maxLength={9}
+                                        placeholder="NIF (9 dígitos)"
+                                        aria-label="NIF"
+                                        aria-describedby="re-rgpd-withdraw-nif-hint"
+                                        aria-invalid={withdrawForm.errors.nif ? true : undefined}
+                                        value={withdrawForm.data.nif}
+                                        onChange={(e) => withdrawForm.setData("nif", e.target.value.replace(/\D/g, ""))}
+                                        className="w-full rounded-full border border-neutral-300 bg-white px-4 py-2 text-center"
+                                        required
+                                        autoFocus
+                                    />
+                                    {withdrawForm.errors.nif && <p className="mt-2 text-xs text-danger">{withdrawForm.errors.nif}</p>}
+                                    <div className="mt-3 flex justify-center gap-2">
+                                        <Button variant="secondary" type="button" onClick={() => setWithdrawOpen(false)} disabled={withdrawForm.processing}>Cancelar</Button>
+                                        <Button variant="danger" type="submit" disabled={withdrawForm.processing || withdrawForm.data.nif.length !== 9}>
+                                            {withdrawForm.processing ? "A retirar…" : "Confirmar retirada"}
+                                        </Button>
+                                    </div>
+                                </form>
+                            )}
+                        </div>
                         {signedAt && <p className="mt-10 text-sm text-neutral-600">Registado em {formatDate(signedAt)}</p>}
+                    </div>
+                )}
+
+                {state === "withdrawn" && (
+                    <div className="text-center" role="status">
+                        <h1 className="mb-6 text-2xl font-black text-black sm:text-4xl">Consentimento retirado</h1>
+                        <p className="mx-auto mb-2 max-w-lg leading-relaxed text-neutral-700">A tua retirada ficou registada e deixámos de te enviar comunicações de marketing.</p>
+                        <p className="mx-auto max-w-lg leading-relaxed text-neutral-700">O consultor responsável vai apagar os teus dados que o contrato ou a lei não nos obriguem a guardar e responde-te no prazo de um mês. Não precisas de repetir o pedido.</p>
+                        {withdrawnAt && <p className="mt-6 text-sm text-neutral-600">Retirado em {formatDate(withdrawnAt)}</p>}
                     </div>
                 )}
 

@@ -103,6 +103,14 @@ class AccountHolder extends Model
             return;
         }
 
+        // LF-252: the titular withdrew his consent on a funded process. The
+        // team cannot record a WhatsApp consent on his behalf afterwards; only
+        // he can give a new one.
+        if ($optIn && $source === self::WHATSAPP_SOURCE_STAFF && $this->exists
+            && \App\Services\RgpdConsentWithdrawalService::holderPartiallyWithdrew((int) $this->id)) {
+            return;
+        }
+
         $clientConfirmsStaffRecord = $optIn
             && $this->whatsapp_opt_in
             && $this->whatsapp_opt_in_source === self::WHATSAPP_SOURCE_STAFF

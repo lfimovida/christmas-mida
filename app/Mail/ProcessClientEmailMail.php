@@ -48,6 +48,8 @@ class ProcessClientEmailMail extends Mailable
         public ?string $outgoingMessageId = null,
         // Cópia ao consultor: os nomes a quem o original foi; null = é o original.
         public ?string $copyFor = null,
+        // LF-252: the titular's own withdrawal link; null for banks and copies.
+        public ?string $rgpdWithdrawUrl = null,
     ) {}
 
     public function envelope(): Envelope
@@ -78,6 +80,8 @@ class ProcessClientEmailMail extends Mailable
                 'replyDeadline' => $this->replyDeadline,
                 'fileNames' => array_map(fn ($f) => $f['name'], $this->files),
                 'footerContact' => $this->footerContact,
+                // Not the property name: public properties override with() in the view.
+                'clientRgpdWithdrawUrl' => $this->copyFor ? null : $this->rgpdWithdrawUrl,
             ],
         );
     }

@@ -44,6 +44,8 @@ class ClientReportMail extends Mailable
         // financiamentos). null cai em mail.credit_from — um chamador que se
         // esqueça dele manda o email dos financiamentos e não da GC.
         public ?array $clientSender = null,
+        // LF-252: o link de retirada do RGPD — só na cópia do CLIENTE.
+        public ?string $rgpdWithdrawUrl = null,
     ) {}
 
     public function envelope(): Envelope
@@ -130,6 +132,8 @@ class ClientReportMail extends Mailable
                 'choiceUrl' => $this->choiceUrl,
                 'footerContact' => $this->footerContact,
                 'withInsurancePdf' => $this->withInsurancePdf,
+                // Not the property name: public properties override with() in the view.
+                'clientRgpdWithdrawUrl' => $this->audience === 'client' ? $this->rgpdWithdrawUrl : null,
             ],
         );
     }

@@ -96,6 +96,8 @@ class RealEstateManagerHousingTest extends TestCase
         $toApprove = $this->pendingHouseOf($agent, 'Para aprovar');
         $toReject = $this->pendingHouseOf($agent, 'Para rejeitar');
         $manager = $this->userWithRole('RealEstateManager');
+        // LF-1502 — aprovar publica: pede o Certificado Energético (aqui a exceção da gestão).
+        $toApprove->recordEnergyCertificateOverride($manager);
 
         // Âncora: o gestor aprova — a casa fica aprovada e ativa.
         $this->actingAs($manager)->post(route('admin.houses.approve', $toApprove->id))->assertRedirect();

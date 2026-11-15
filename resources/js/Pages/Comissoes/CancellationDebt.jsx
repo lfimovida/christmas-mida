@@ -7,6 +7,7 @@ import { formatarCurrency } from '@/lib/format-currency';
 import { ArrowLeft, TrendingDown, AlertCircle, Pencil, Wallet } from 'lucide-react';
 import { fieldClass } from "@/lib/fieldStyles";
 import { cn } from "@/lib/utils";
+import MbReceiptsTable from "@/Components/MbReceiptsTable";
 
 const MONTH_NAMES = [
     'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
@@ -32,7 +33,12 @@ const translateEntryType = (type) => {
     }
 };
 
-const isDebitType = (type) => type === 'debt_created' || type === 'imported';
+// LF-100722 — um imported negativo é crédito do consultor (LF-1651), não dívida.
+const isDebitEntry = (entry) => entry.entry_type === 'debt_created'
+    || (entry.entry_type === 'imported' && Number(entry.amount) > 0);
+const entryLabel = (entry) => (entry.entry_type === 'imported' && Number(entry.amount) < 0)
+    ? 'Crédito importado'
+    : translateEntryType(entry.entry_type);
 
 export default function CancellationDebt({
     auth,
@@ -40,10 +46,12 @@ export default function CancellationDebt({
     debt_balance,
     retention_fund,
     opening_debt = 0,
+    opening_credit = 0,
     opening_retention_fund = 0,
     total_receivable = 0,
     commission_history = [],
     ledger,
+    mb_receipts = [],
 }) {
     const [amount, setAmount] = useState('');
     const [description, setDescription] = useState('');
@@ -65,15 +73,24 @@ export default function CancellationDebt({
         setSuccessMsg('');
 
         try {
-            const res = await window.axios.post(route('cancellation-debt.opening-balances', agent.id), {
-                opening_debt: parseFloat(editDebt) || 0,
-                opening_retention: parseFloat(editRetention) || 0,
-            });
+            // LF-100722 — só o que mudou: guardar o fundo de retenção não pode
+            // reescrever a dívida (nem, antes, o crédito do consultor).
+            const payload = {};
+            const debt = parseFloat(editDebt) || 0;
+            const retention = parseFloat(editRetention) || 0;
+            if (debt !== Number(opening_debt ?? 0)) payload.opening_debt = debt;
+            if (retention !== Number(opening_retention_fund ?? 0)) payload.opening_retention = retention;
+            if (Object.keys(payload).length === 0) {
+                setEditOpening(false);
+                setEditSubmitting(false);
+                return;
+            }
+            const res = await window.axios.post(route('cancellation-debt.opening-balances', agent.id), payload);
             const data = res.data;
             if (data.success) {
                 setSuccessMsg('Saldos iniciais atualizados.');
                 setEditOpening(false);
-                router.reload({ only: ['debt_balance', 'retention_fund', 'opening_debt', 'opening_retention_fund', 'ledger'] });
+                router.reload({ only: ['debt_balance', 'retention_fund', 'opening_debt', 'opening_credit', 'opening_retention_fund', 'ledger'] });
             } else {
                 setEditError(data.message || 'Erro ao atualizar saldos iniciais.');
             }
@@ -145,6 +162,11 @@ export default function CancellationDebt({
                             <p className="text-xs text-amber-600 mt-1">
                                 Saldo inicial importado: <span className="font-semibold">{formatarCurrency(opening_debt)}</span>
                             </p>
+                            {opening_credit > 0 && (
+                                <p className="text-xs text-amber-700 mt-1">
+                                    Crédito inicial a favor do consultor: <span className="font-semibold">{formatarCurrency(opening_credit)}</span> (em «Comissões a guardar»; não se edita aqui)
+                                </p>
+                            )}
                         </CardContent>
                     </Card>
                     <Card className="border-0 shadow-sm rounded-2xl bg-gradient-to-br from-green-50 to-green-100">
@@ -371,6 +393,21 @@ export default function CancellationDebt({
                     </CardContent>
                 </Card>
 
+                {/* LF-1140 — the agent's receipts in cancellation, with the
+                    Multibanco reference Real Vida issued for each. */}
+                <Card className="border-0 shadow-sm rounded-2xl">
+                    <CardHeader>
+                        <CardTitle>Recibos em anulação e anulados — referências Multibanco</CardTitle>
+                    </CardHeader>
+                    <CardContent>
+                        <MbReceiptsTable
+                            rows={mb_receipts}
+                            showPolicy
+                            emptyText="Sem recibos em processo de anulação nem anulados na última sincronização da Real Vida."
+                        />
+                    </CardContent>
+                </Card>
+
                 {/* Ledger */}
                 <Card className="border-0 shadow-sm rounded-2xl">
                     <CardHeader>
@@ -400,11 +437,11 @@ export default function CancellationDebt({
                                                 </td>
                                                 <td className="py-2 px-3">
                                                     <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${
-                                                        isDebitType(entry.entry_type)
+                                                        isDebitEntry(entry)
                                                             ? 'bg-red-100 text-red-700'
                                                             : 'bg-green-100 text-green-700'
                                                     }`}>
-                                                        {translateEntryType(entry.entry_type)}
+                                                        {entryLabel(entry)}
                                                     </span>
                                                 </td>
                                                 <td className={`py-2 px-3 text-right font-bold whitespace-nowrap ${entry.amount >= 0 ? 'text-red-600' : 'text-green-600'}`}>

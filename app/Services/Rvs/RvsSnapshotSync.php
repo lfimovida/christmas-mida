@@ -4,6 +4,7 @@ namespace App\Services\Rvs;
 
 use App\Models\RvsSync;
 use App\Services\Reminders\AtRiskAlertService;
+use App\Support\ExecutionTime;
 use App\Support\ReleaseClientEarly;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
@@ -111,6 +112,9 @@ class RvsSnapshotSync
                         'label'    => $info['label'],
                         'receipts' => $result['receipts'],
                         'policies' => $result['policies'],
+                        // LF-1140 — receipt numbers whose MB reference was
+                        // malformed and therefore not stored.
+                        'mb_invalid' => $result['mb_invalid'] ?? [],
                     ];
                     // Distinct across reports: a policy present in several reports
                     // was counted once per report, inflating the totals.
@@ -177,9 +181,7 @@ class RvsSnapshotSync
         ReleaseClientEarly::afterResponse(function () use ($syncId) {
             // Um relógio novo para os avisos: o set_time_limit reinicia a
             // contagem, e o pedido que os agendou já gastou o seu.
-            if (function_exists('set_time_limit')) {
-                @set_time_limit(900);
-            }
+            ExecutionTime::extend(900);
 
             try {
                 $this->alerts->notifyNewlyAtRisk($syncId);

@@ -436,9 +436,9 @@ class MidaDocumentReviewTest extends TestCase
         $this->assertTrue($registry->execute('get_process', ['process_number' => 'LFS.09.012'], $consultant)['ok']);
     }
 
-    public function test_document_review_does_not_expand_existing_lookup_pipeline_or_note_scope(): void
+    public function test_a_secondary_regional_role_reads_and_annotates_what_the_platform_offers(): void
     {
-        // A secondary regional role must not widen the existing TeamDirector tools.
+        // A secondary regional role: the Mida gives what the platform gives him.
         $director = $this->user('TeamDirector', ['is_interno' => true]);
         $director->assignRole('NorthCoordinator');
         $child = $this->user('TeamDirector', ['supervisor_id' => $director->id]);
@@ -467,9 +467,16 @@ class MidaDocumentReviewTest extends TestCase
         $this->assertFalse($registry->execute('get_process', ['id' => $outsideStructure->id], $director)['ok']);
         $pipeline = json_decode($registry->execute('get_process_pipeline_counts', [], $director)['content'], true);
         $this->assertSame(2, $pipeline['total']);
-        // Writing stays on the directs (LF-100264: EDIT is not widened).
+        // Writing follows canEditProposal (LF-100350; this test pinned the old
+        // Mida scope on purpose in LF-100316): the platform lets a director who
+        // is also a regional coordinator edit his whole structure
+        // (RegionalCoordinators::teamMembers), so the Mida previews the note
+        // on the second level — and still nothing outside the structure.
+        $this->assertTrue($registry->execute('add_process_note', [
+            'process_id' => $secondLevel->id, 'note' => 'Pré-visualização', 'dry_run' => true,
+        ], $director)['ok']);
         $this->assertFalse($registry->execute('add_process_note', [
-            'process_id' => $secondLevel->id, 'note' => 'Não deve gravar', 'dry_run' => false,
+            'process_id' => $outsideStructure->id, 'note' => 'Não deve gravar', 'dry_run' => true,
         ], $director)['ok']);
         $this->assertSame(0, DB::table('process_notes')->where('proposal_id', $secondLevel->id)->count());
     }

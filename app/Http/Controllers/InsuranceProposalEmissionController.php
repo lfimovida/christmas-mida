@@ -15,7 +15,10 @@ use App\Models\InsuranceCoverage;
 use App\Models\InsurancePlan;
 use App\Models\InsuranceRisk;
 use App\Models\Proposal;
+use App\Support\EmissionCitizenCard;
 use Illuminate\Http\Request;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Inertia\Inertia;
 use Inertia\Response;
 use Illuminate\Support\Facades\Route;
@@ -197,7 +200,23 @@ class InsuranceProposalEmissionController extends Controller
     private function getInsuranceIDFromProposal()
     {
         $proposal = session()->get('proposal');
-        return $proposal['steps']['proposal.insurance-type']['insurance'];
+        $insuranceId = $proposal['steps']['proposal.insurance-type']['insurance'] ?? null;
+
+        // LF-1670: every later page reads the chosen insurance type, but the
+        // session can lose it (switching the sector to Financiamentos clears
+        // all steps; a bookmark or browser history then reopens a later
+        // insurance page). Send the user back to choose it instead of failing;
+        // when the session is no longer an insurance proposal, back to the
+        // sector chooser, or the type would be picked under the wrong sector
+        // and the submission would fail at the end.
+        if ($insuranceId === null) {
+            $sector = $proposal['steps']['proposal.business-sector']['business_sector'] ?? null;
+            $route = (int) $sector === 1 ? 'proposal.insurance-type' : 'proposal.business-sector';
+
+            throw new HttpResponseException(redirect()->route($route));
+        }
+
+        return $insuranceId;
     }
 
     private function fillFieldsForPerson($person, $data)
@@ -418,6 +437,7 @@ class InsuranceProposalEmissionController extends Controller
         session()->put('proposal', $proposal);
 
         return Inertia::render('Proposal/Insurances/PersonForm', [
+            'ccFirst' => EmissionCitizenCard::props(Route::currentRouteName(), $proposal),
             'genders' => Gender::all(),
             'isPolicyHolder' => true,
             'stepData' => $this->getStepStoredData() ?? $this->leadPrefill($proposal),
@@ -432,15 +452,24 @@ class InsuranceProposalEmissionController extends Controller
 
         $proposal = session()->get('proposal');
         $proposal['steps'][$proposal['current_route']] = $validated;
+        $proposal = EmissionCitizenCard::bindToStep($proposal, $proposal['current_route']);
         session()->put('proposal', $proposal);
 
         # Perform validations here
         return redirect()->intended(route('proposal.first-insured-person'));
     }
 
-    public function firstInsuredPerson(): Response
+    public function firstInsuredPerson(): Response|RedirectResponse
     {
         $proposal = session()->get('proposal');
+
+        // LF-1668: this page reads the answer to "o tomador é a 1.ª pessoa
+        // segura?". Re-submitting the insurance type clears every later step,
+        // so a browser back/forward (or a bookmark) can land here without it:
+        // send the user back to the question instead of failing.
+        if (! isset($proposal['steps']['proposal.policyholder-question']['is_first_insured'])) {
+            return redirect()->route('proposal.policyholder-question');
+        }
 
         $proposal['previous_route'] = $proposal['steps']['proposal.policyholder-question']['is_first_insured'] ? 'proposal.policyholder-question' : 'proposal.policyholder';
         $proposal['current_route'] = Route::currentRouteName();
@@ -449,6 +478,7 @@ class InsuranceProposalEmissionController extends Controller
         $policyHolderIsAnInsuredPerson = $proposal['steps']['proposal.policyholder-question']['is_first_insured'];
 
         return Inertia::render('Proposal/Insurances/PersonForm', [
+            'ccFirst' => EmissionCitizenCard::props(Route::currentRouteName(), $proposal),
             'genders' => Gender::all(),
             // A lead convertida é o tomador: só preenche a 1.ª pessoa segura
             // quando o tomador é essa pessoa.
@@ -470,6 +500,7 @@ class InsuranceProposalEmissionController extends Controller
         $proposal = session()->get('proposal');
 
         $proposal['steps'][$proposal['current_route']] = $validated;
+        $proposal = EmissionCitizenCard::bindToStep($proposal, $proposal['current_route']);
         session()->put('proposal', $proposal);
 
 
@@ -493,6 +524,7 @@ class InsuranceProposalEmissionController extends Controller
         $can_add_more_people = $number_of_insured_people_allowed > 2;
 
         return Inertia::render('Proposal/Insurances/PersonForm', [
+            'ccFirst' => EmissionCitizenCard::props(Route::currentRouteName(), $proposal),
             'genders' => Gender::all(),
             'stepData' => $this->getStepStoredData(),
             'previousRoute' => $proposal['previous_route'],
@@ -512,6 +544,7 @@ class InsuranceProposalEmissionController extends Controller
         $proposal = session()->get('proposal');
 
         $proposal['steps'][$proposal['current_route']] = $validated;
+        $proposal = EmissionCitizenCard::bindToStep($proposal, $proposal['current_route']);
         session()->put('proposal', $proposal);
 
         if ($request->input('add_new_insured_person')) {
@@ -529,6 +562,7 @@ class InsuranceProposalEmissionController extends Controller
         session()->put('proposal', $proposal);
 
         return Inertia::render('Proposal/Insurances/PersonForm', [
+            'ccFirst' => EmissionCitizenCard::props(Route::currentRouteName(), $proposal),
             'genders' => Gender::all(),
             'stepData' => $this->getStepStoredData(),
             'previousRoute' => $proposal['previous_route'],
@@ -547,6 +581,7 @@ class InsuranceProposalEmissionController extends Controller
 
         $proposal = session()->get('proposal');
         $proposal['steps'][$proposal['current_route']] = $validated;
+        $proposal = EmissionCitizenCard::bindToStep($proposal, $proposal['current_route']);
         session()->put('proposal', $proposal);
 
         if ($request->input('add_new_insured_person')) {
@@ -564,6 +599,7 @@ class InsuranceProposalEmissionController extends Controller
         session()->put('proposal', $proposal);
 
         return Inertia::render('Proposal/Insurances/PersonForm', [
+            'ccFirst' => EmissionCitizenCard::props(Route::currentRouteName(), $proposal),
             'genders' => Gender::all(),
             'stepData' => $this->getStepStoredData(),
             'previousRoute' => $proposal['previous_route'],
@@ -581,6 +617,7 @@ class InsuranceProposalEmissionController extends Controller
 
         $proposal = session()->get('proposal');
         $proposal['steps'][$proposal['current_route']] = $validated;
+        $proposal = EmissionCitizenCard::bindToStep($proposal, $proposal['current_route']);
         session()->put('proposal', $proposal);
         return $this->choosePageToGoAfterAddingInsuredPeople();
     }
@@ -1141,20 +1178,19 @@ class InsuranceProposalEmissionController extends Controller
 
             $this->linkLeadToEmittedProposal($proposal, $proposalDB);
 
+            // LF-324 — the draft this session continued is now a proposal.
+            \App\Models\ProposalDraft::forgetSessionDraft(Auth::id(), session()->get('proposal', []));
+
             // Clear session after successful submission
             session()->forget('proposal');
 
-            // For Inertia requests, return back() with flash data
-            // Frontend uses only: [] to prevent navigation, so popup stays visible
             if ($request->header('X-Inertia')) {
                 // Store flash data in session
                 session()->flash('proposal_submitted', true);
                 session()->flash('proposal_id', $proposalDB->id);
                 session()->flash('success', 'Proposta de seguro emitida com sucesso!');
 
-                // Return back() - frontend uses only: [] to prevent navigation
-                // This keeps all existing props intact
-                return back();
+                return $this->afterIssueRedirect();
             }
 
             // For non-Inertia requests, redirect normally
@@ -1170,6 +1206,19 @@ class InsuranceProposalEmissionController extends Controller
 
             throw $e;
         }
+    }
+
+    /**
+     * LF-1756 — where a sent insurance proposal lands. Not back(): that is
+     * «carregar-cc», whose wizard session was just cleared, so the `proposal`
+     * middleware answered «A sessão da proposta expirou» and LF-1622's global
+     * toast showed it instead of the success. Same rule the page used to
+     * apply on its own (LF-1503): «Rever Propostas» when the role may open
+     * it, else the home page — never a 404 after issuing.
+     */
+    private function afterIssueRedirect(): \Illuminate\Http\RedirectResponse
+    {
+        return redirect()->route(\App\Support\ReviewProposalsAccess::allows(Auth::user()) ? 'proposal.review' : 'homepage');
     }
 
     /**
@@ -1198,14 +1247,13 @@ class InsuranceProposalEmissionController extends Controller
         // Clear session proposal data
         session()->forget('proposal');
 
-        // For Inertia requests, return back() with flash data
         if ($request->header('X-Inertia')) {
             session()->flash('proposal_submitted', true);
             session()->flash('proposal_id', $mockId);
             session()->flash('success', 'Proposta de seguro (Modo de Treino) emitida com sucesso!');
             session()->flash('is_mock', true);
 
-            return back();
+            return $this->afterIssueRedirect();
         }
 
         // For non-Inertia requests, redirect normally

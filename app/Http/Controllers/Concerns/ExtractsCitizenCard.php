@@ -44,7 +44,20 @@ trait ExtractsCitizenCard
                 abort_unless(CitizenCardExtractionService::enabled(), 503);
                 abort_unless(hash_equals($before['revision'], $after['revision']), 409);
 
-                return $this->citizenCardPayload($after) + ['suggestions' => $suggestions];
+                // LF-1556 — everything read coincides with the titular: nothing to
+                // confirm. Mark the titular as checked against this CC (a timestamp,
+                // nothing read is stored) so the button stops being offered.
+                // Only with the emission flag (CitizenCardHolderReview::enabled());
+                // off, the response and the titular stay as #691 left them.
+                if (! \App\Support\CitizenCardHolderReview::enabled()) {
+                    return $this->citizenCardPayload($after) + ['suggestions' => $suggestions];
+                }
+                $matches = $this->citizenCardMatchesHolder($after['holder'], $suggestions);
+                if ($matches) {
+                    \App\Support\CitizenCardHolderReview::markChecked($after['proposal'], $after['holder']);
+                }
+
+                return $this->citizenCardPayload($after) + ['suggestions' => $suggestions, 'matches' => $matches];
             });
         });
     }
@@ -147,6 +160,19 @@ trait ExtractsCitizenCard
         if ($reason !== null) {
             throw new CitizenCardConsentRefused($reason);
         }
+    }
+
+    private function citizenCardMatchesHolder(AccountHolder $holder, array $suggestions): bool
+    {
+        foreach (\App\Support\CitizenCardHolderReview::FIELDS as $field) {
+            $suggestion = $suggestions[$field] ?? null;
+            if (! is_array($suggestion) || ! in_array($suggestion['status'] ?? null, ['readable', 'low_confidence'], true)
+                || ! \App\Support\CitizenCardHolderReview::sameValue($field, $holder->getRawOriginal($field), $suggestion['value'] ?? null)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private function citizenCardPayload(array $context): array

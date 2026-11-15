@@ -13,7 +13,7 @@ import * as recall from './recall.js';
 import { chat, tts, createRecognizer } from './azure.js';
 import { searchKb } from './kb.js';
 import { detect, isCommandText, isYesNo, stripWake } from './wake.js';
-import { generateReport, reportMarkdown, bestTranscript, transcriptText } from './report.js';
+import { generateReport, reportMarkdown, bestTranscript, transcriptText, recallFinalLines } from './report.js';
 import { Outbox } from './outbox.js';
 import { request, consumeResponse, mediaUrlResolvedAllowed } from './http.js';
 import { UsageLedger } from './usage.js';
@@ -25,6 +25,10 @@ import { splitSentences, bridged, isContinueText, isNegatedGoOn, bareYesNo, cont
 const HELD_CUE = 'Tenho uma resposta, digam «Mida» quando quiserem.';
 const TERMINAL = new Set(['done', 'fatal', 'cancelled', 'error']);
 const IN_CALL = new Set(['in_call_recording', 'in_call_not_recording']);
+// ponytail: fixed one-day ceiling for Recall relative times (seconds since recording start); raise if meetings run longer.
+const MAX_REL_SECONDS = 24 * 60 * 60;
+/** A Recall relative timestamp, or null when it is not a finite time within the accepted range (1e400 parses as Infinity). */
+const relTime = (v) => (typeof v === 'number' && v >= 0 && v <= MAX_REL_SECONDS ? v : null);
 
 export const defaultDeps = () => ({ recall, chat, tts, createRecognizer, searchKb, generateReport, fetchMedia: fetch, fetchCallback: fetch });
 
@@ -512,6 +516,24 @@ export class Meeting {
         this.outbox.event({ generation: this.meta.generation || null, ...clean });
     }
 
+    /**
+     * The page reads `transcript` events and the participants list. When live STT produced none (it did not run
+     * in the 05/11 meeting), fill both from Recall's final transcript, grouped by speaker.
+     * ponytail: `at` = liveAt + relative seconds, off by the join-to-record gap; fine for ordering.
+     */
+    ingestFinalTranscript() {
+        const lines = recallFinalLines(this.sid);
+        if (store.readJsonl(this.sid, 'live.jsonl').some((l) => !l.mida)) return;
+        const t0 = Date.parse(this.meta.liveAt || this.meta.joinAt || this.meta.createdAt) || Date.now();
+        // Recall's times are provider data: an `at` outside JS Date (RangeError) or the platform's DATETIME years
+        // 1000-9999 is left out (the outbox stamps arrival time); the line itself is kept.
+        const at = (ms) => { const d = new Date(ms); return Number.isNaN(d.getTime()) || !/^[1-9]\d{3}-/.test(d.toISOString()) ? undefined : d.toISOString(); };
+        for (const l of lines) this.emit({ kind: 'transcript', speaker: l.speaker, text: l.text, rel: l.rel ?? undefined, at: at(t0 + (l.rel || 0) * 1000) });
+        const known = new Set(this.participants.values());
+        for (const name of new Set(lines.map((l) => l.speaker))) if (!known.has(name)) this.participants.set(`recall:${name}`, name);
+        this.sendState();
+    }
+
     error(msg) {
         log(this.sid, 'service error recorded');
         this.emit({ kind: 'error', text: String(msg).slice(0, 500) });
@@ -692,21 +714,23 @@ export class Meeting {
         const d = msg.data?.data || {};
         const p = d.participant;
         const participantId = p?.id != null ? String(p.id) : null;
-        if (this.captureControl && (participantId || ev?.startsWith('participant_events.')) && !this.captureControl.participant(participantId, p)) return;
+        const name = typeof p?.name === 'string' ? p.name : null;
+        if (this.captureControl && (participantId || (typeof ev === 'string' && ev.startsWith('participant_events.'))) && !this.captureControl.participant(participantId, p)) return;
         if (participantId && this.meta.authorization?.participantIds && !this.meta.authorization.participantIds.map(String).includes(participantId) && invalidateForParticipant(this.meta, participantId)) {
             this.stopUnauthorizedProcessing(); this.save();
             this.emit({ kind: 'state', text: 'processing authorization: pending; reason: uncovered_participant' });
             return;
         }
+        if (typeof ev !== 'string') return; // after the participant fail-safes, before any other state change
         const previousName = participantId ? this.participants.get(participantId) : null;
-        const participantChanged = !!(participantId && p.name && previousName !== p.name);
+        const participantChanged = !!(participantId && name && previousName !== name);
         if (participantChanged) {
-            this.participants.set(participantId, p.name);
+            this.participants.set(participantId, name);
             this.save();
             this.sendState();
         }
-        const rel = d.timestamp?.relative;
-        if (typeof rel === 'number') {
+        const rel = relTime(d.timestamp?.relative);
+        if (rel != null) {
             this.lastRel = Math.max(this.lastRel, rel);
             if (!this.relAnchor || rel >= this.relAnchor.rel) this.relAnchor = { rel, at: Date.now() };
         }
@@ -718,14 +742,14 @@ export class Meeting {
         switch (ev) {
             case 'audio_mixed_raw.data': return this.onAudio(d);
             case 'participant_events.speech_on':
-                this.open.set(String(p.id), rel);
+                if (rel != null) this.open.set(String(p.id), rel);
                 this.onSpeechOn(String(p.id), p.name || this.participants.get(String(p.id)) || null);
                 return;
             case 'participant_events.speech_off': {
                 this.onSpeechOff(String(p.id));
                 const s = this.open.get(String(p.id));
                 this.open.delete(String(p.id));
-                if (s != null) this.intervals.push({ id: String(p.id), s, e: rel });
+                if (s != null && rel != null) this.intervals.push({ id: String(p.id), s, e: rel });
                 const cutoff = rel - 600;
                 if (this.intervals.length > 500) this.intervals = this.intervals.filter((i) => i.e > cutoff);
                 return;
@@ -734,19 +758,21 @@ export class Meeting {
             case 'participant_events.leave':
                 if (p && !participantChanged) { this.save(); this.sendState(); }
                 return;
-            case 'participant_events.chat_message':
-                store.append(this.sid, 'chat.jsonl', { rel, speaker: p?.name, text: d.data?.text });
-                if (d.data?.text) this.emit({ kind: 'chat', speaker: p?.name, text: String(d.data.text).slice(0, 2000), rel });
+            case 'participant_events.chat_message': {
+                const text = typeof d.data?.text === 'string' ? d.data.text : null;
+                store.append(this.sid, 'chat.jsonl', { rel, speaker: name, text });
+                if (text) this.emit({ kind: 'chat', speaker: name, text: text.slice(0, 2000), rel });
                 return;
+            }
             case 'transcript.data': {
-                if (this.isBot(p?.name)) return;
-                const words = d.words || [];
+                if (this.isBot(name)) return;
+                const words = Array.isArray(d.words) ? d.words.filter((w) => typeof w?.text === 'string') : [];
                 const text = words.map((w) => w.text).join(' ').replace(/\s+([,.!?;:])/g, '$1').trim();
                 if (!text) return;
                 store.append(this.sid, 'recall.jsonl', {
-                    rel: words[0]?.start_timestamp?.relative ?? null,
-                    end: words[words.length - 1]?.end_timestamp?.relative ?? null,
-                    speaker: p?.name || `Participante ${p?.id ?? '?'}`,
+                    rel: relTime(words[0]?.start_timestamp?.relative),
+                    end: relTime(words[words.length - 1]?.end_timestamp?.relative),
+                    speaker: name || `Participante ${p?.id ?? '?'}`,
                     text,
                 });
                 return;
@@ -764,7 +790,7 @@ export class Meeting {
     }
 
     onAudio(d) {
-        if (!d.buffer || this.closed || !this.avatarAllowed() || !mediaAuthorized(this.meta, this.deps)) return;
+        if (typeof d.buffer !== 'string' || !d.buffer || this.closed || !this.avatarAllowed() || !mediaAuthorized(this.meta, this.deps)) return;
         if (!this.recognizer) {
             const session = ++this.sttSession;
             const checkpoints = this.checkpoints;
@@ -787,8 +813,8 @@ export class Meeting {
             log(this.sid, 'STT session started');
         }
         const buf = Buffer.from(d.buffer, 'base64');
-        const rel = d.timestamp?.relative;
-        if (typeof rel === 'number') {
+        const rel = relTime(d.timestamp?.relative);
+        if (rel != null) {
             this.checkpoints.push([this.samples, rel]);
             if (this.checkpoints.length > 20000) this.checkpoints.splice(0, 10000);
         }
@@ -1343,6 +1369,7 @@ export class Meeting {
                     if (!authorizationValid(this.meta, this.deps)) return;
                     store.writeJson(this.sid, 'recall-final.json', JSON.parse(text));
                     this.meta.recallTranscript = true;
+                    this.ingestFinalTranscript();
                     this.save();
                 }
             } catch { this.error('transcript download failed'); }

@@ -7,10 +7,10 @@ import BackButton from "@/Components/BackButton";
 import { useEffect, useMemo, useState } from "react";
 import { router } from "@inertiajs/react";
 import { handleToast } from "@/Components/toast";
-import { saveDraftFromSession, isLocalStorageAvailable } from "@/Utils/draftStorage";
+import { saveDraftFromSession } from "@/Utils/draftStorage";
 import { queueVisit, isSkippedVisit, notifyDroppedAction, dismissDroppedAction } from "@/lib/emissionVisitQueue";
 
-export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadMandatory = true, existingDocuments = [], importantDocument = null, discardedIdentityDocuments = [], discardedImportantDocument = false }) {
+export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadMandatory = true, existingDocuments = [], importantDocument = null, discardedIdentityDocuments = [], unconfirmedIdentityDocuments = [], duplicatedHolders = false, discardedImportantDocument = false }) {
     const [uploadedFiles, setUploadedFiles] = useState(() => {
         const initial = {};
         existingDocuments.forEach(doc => {
@@ -37,6 +37,35 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
         return m;
     });
     const [isSubmitting, setIsSubmitting] = useState(false);
+    // LF-1591 — a holder whose data changed too much after the upload: the
+    // consultant says whether the file is still hers (kept) or not (removed).
+    const answerUnconfirmed = (item, keep) => {
+        setIsSubmitting(true);
+        queueVisit(() => new Promise((settled) => router.post(route('proposal.funding-cc-confirm'), {
+            titular_index: item.titular_index,
+            titular_token: item.token,
+            keep,
+        }, {
+            // The kept files become this page's uploaded files: start from the new props.
+            preserveState: false,
+            preserveScroll: true,
+            onError: (errors) => {
+                handleToast({
+                    message: 'Não foi possível guardar a resposta',
+                    type: 'error',
+                    description: errors.file || 'Por favor, tente novamente.',
+                });
+            },
+            onFinish: () => {
+                setIsSubmitting(false);
+                settled();
+            },
+        }))).catch((error) => {
+            setIsSubmitting(false);
+            if (!isSkippedVisit(error)) throw error;
+            notifyDroppedAction();
+        });
+    };
     // LF-100561 — the «Ação interrompida» notice belongs to this page.
     useEffect(() => dismissDroppedAction, []);
 
@@ -73,22 +102,13 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
 
     const handleSaveDraft = async (e) => {
         e.preventDefault();
-        if (!isLocalStorageAvailable()) {
-            handleToast({
-                message: 'O armazenamento local não está disponível. Não é possível guardar rascunhos.',
-                type: 'error',
-            });
-            return;
-        }
-        
         try {
             setIsSubmitting(true);
-            const proposalData = {
-                uploadedFiles: uploadedFiles
-            };
-            await saveDraftFromSession(proposalData, 'proposal.cc-upload');
+            // LF-324 — o rascunho vai para a conta sem os documentos: o CC
+            // volta a ser carregado quando o rascunho for retomado.
+            await saveDraftFromSession();
             handleToast({
-                message: 'Rascunho guardado localmente com sucesso!',
+                message: 'Rascunho guardado na sua conta.',
                 type: 'success',
             });
         } catch (error) {
@@ -128,13 +148,9 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
                     message: 'Proposta de financiamento emitida com sucesso!',
                     type: 'success',
                 });
-                // Redirect to the RGPD enviado tile — that's where the proposal
-                // sits once the RGPD consent email is dispatched. "Novo" is now
-                // reserved for failure cases (e.g. email send failed).
-                router.visit(route('process.stage', { stage: 'RGPD enviado' }), {
-                    preserveState: false,
-                    preserveScroll: false,
-                });
+                // LF-1756 — the server's redirect already lands on the process's stage
+                // («RGPD enviado», or «Novo» if the consent email failed); a second
+                // visit here would always force «RGPD enviado».
             },
             onError: (errors) => {
                 setIsSubmitting(false);
@@ -184,6 +200,30 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
                         </div>
                     )}
 
+                    {duplicatedHolders && (
+                        <div role="alert" className="rounded-lg border border-warning/40 bg-warning-light p-4 text-sm text-warning">
+                            O 1.º e o 2.º titular têm os mesmos dados (nome, data de nascimento e email). Corrija um deles antes de enviar:
+                            os documentos de identificação carregados ficam guardados até lá.
+                        </div>
+                    )}
+
+                    {unconfirmedIdentityDocuments.map((item) => (
+                        <div key={`unconfirmed_${item.titular_index}`} role="alert" className="rounded-lg border border-warning/40 bg-warning-light p-4 text-sm text-warning flex flex-col gap-3">
+                            <p>
+                                O documento de identificação do {item.titular_index + 1}.º titular foi carregado para {item.uploaded_for},
+                                mas os dados do titular mudaram para {item.now}. É o documento da mesma pessoa?
+                            </p>
+                            <div className="flex flex-wrap gap-2">
+                                <SecondaryButton type="button" disabled={isSubmitting} onClick={() => answerUnconfirmed(item, true)}>
+                                    Sim, manter o documento
+                                </SecondaryButton>
+                                <SecondaryButton type="button" disabled={isSubmitting} onClick={() => answerUnconfirmed(item, false)}>
+                                    Não, remover o documento
+                                </SecondaryButton>
+                            </div>
+                        </div>
+                    ))}
+
                     {discardedImportantDocument && (
                         <div role="alert" className="rounded-lg border border-warning/40 bg-warning-light p-4 text-sm text-warning">
                             O documento importante carregado foi removido porque já não pertence a esta proposta. Carregue-o de novo.
@@ -205,6 +245,7 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
                                     titularName={titular.name}
                                     titularType={titular.type}
                                     titularIndex={titular.index}
+                                    titularToken={titular.token || null}
                                     defaultDocumentType={dtype}
                                     existingFront={existing ? (existing.front || existing.single || null) : null}
                                     existingBack={existing?.back || null}

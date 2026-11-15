@@ -97,6 +97,16 @@ test('uncovered participant closes local media before speech, even outside a joi
     assert.equal(h.lib.store.readJson(m.sid, 'meta.json').authorization.reason, 'uncovered_participant');
 });
 
+test('an uncovered participant still closes processing when the event name is missing or not a string', () => {
+    for (const [n, event] of [[9830, undefined], [9831, 7]]) {
+        const m = create(n);
+        m.setAuthorization({ status: 'valid', generation: m.meta.generation, evidenceRef: 'synthetic check', participantIds: ['human-1'] });
+        m.onRecallEvent({ event, data: { data: { participant: { id: 'late-3', name: 'Participante sintético' } } } });
+        assert.equal(m.meta.authorization.status, 'pending', `event=${event}`);
+        assert.equal(h.lib.store.readJson(m.sid, 'meta.json').authorization.reason, 'uncovered_participant');
+    }
+});
+
 test('restart rechecks managed valid evidence and never resumes default real processing', async () => {
     const m = create(9821);
     m.setAuthorization({ status: 'valid', generation: m.meta.generation, evidenceRef: 'synthetic check', participantIds: ['human-1'] });

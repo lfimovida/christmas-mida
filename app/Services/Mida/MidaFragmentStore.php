@@ -87,7 +87,11 @@ final class MidaFragmentStore
             $primary = $primary->intersect(array_map('intval', $ids));
         }
 
-        return $withdrawn->merge($primary)->unique()->values()->all();
+        // LF-252: a titular of a FUNDED process withdrew — the data stays by
+        // law, but the Mida stops using it, exactly like a full withdrawal.
+        $partial = RgpdConsentWithdrawalService::partiallyWithdrawnProposalIds($ids);
+
+        return $withdrawn->merge($primary)->merge($partial)->unique()->values()->all();
     }
 
     public function processVersionsCurrent(array $versions): bool

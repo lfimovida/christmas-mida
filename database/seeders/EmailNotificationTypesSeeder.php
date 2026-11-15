@@ -125,6 +125,38 @@ class EmailNotificationTypesSeeder extends Seeder
                 ],
             ],
             [
+                // LF-100054 — uma lead de um anúncio da Meta (lead ads) entrou no
+                // Centro de Leads (webhook + meta-leads:process).
+                'key' => 'new_meta_lead',
+                'name' => 'Nova Lead da Meta (Facebook/Instagram)',
+                'description' => 'Quando chega uma lead de um anúncio da Meta (lead ads). Entra como lead no Centro de Leads.',
+                'category' => 'leads',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'roles',
+                    'recipient_roles' => ['CEO', 'MarketingDirector'],
+                    'recipient_emails' => [],
+                    'user_related_field' => null,
+                ],
+            ],
+            [
+                // LF-100054 (revisão #842) — uma lead da Meta falhou todas as
+                // tentativas; o aviso leva só ids (meta-leads:retry para repetir).
+                'key' => 'meta_lead_failed',
+                'name' => 'Lead da Meta por Tratar (falhou)',
+                'description' => 'Quando uma lead de um anúncio da Meta falha todas as tentativas de entrar no Centro de Leads. Leva só ids; tentar de novo com php artisan meta-leads:retry.',
+                'category' => 'leads',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'roles',
+                    'recipient_roles' => ['CEO', 'MarketingDirector'],
+                    'recipient_emails' => [],
+                    'user_related_field' => null,
+                ],
+            ],
+            [
                 // LF-1131 / LF-1137 — uma lead do simulador de crédito foi
                 // atribuída a alguém no Centro de Leads. O destinatário muda a
                 // cada atribuição, por isso é user_related sobre
@@ -230,8 +262,8 @@ class EmailNotificationTypesSeeder extends Seeder
             ],
             [
                 'key' => 'rgpd_consent_rejected',
-                'name' => 'Proposta Recusada (RGPD não aceite)',
-                'description' => 'Email enviado ao cliente quando 7 dias passam sem aceitação do RGPD.',
+                'name' => 'Consentimento RGPD Recusado ou Retirado (cliente)',
+                'description' => 'Email enviado ao cliente quando o consentimento RGPD é recusado, não é aceite em 7 dias ou é retirado depois de assinado.',
                 'category' => 'financing',
                 'is_active' => true,
                 'default_setting' => [
@@ -244,8 +276,8 @@ class EmailNotificationTypesSeeder extends Seeder
             ],
             [
                 'key' => 'rgpd_consent_expired',
-                'name' => 'Consentimento RGPD Expirado',
-                'description' => 'Dispara quando o consentimento RGPD expira sem aceitação (após 7 dias sem resposta do cliente).',
+                'name' => 'Consentimento RGPD Recusado, Expirado ou Retirado (equipa)',
+                'description' => 'Dispara quando o consentimento RGPD é recusado, expira sem aceitação (após 7 dias sem resposta do cliente) ou é retirado pelo cliente.',
                 'category' => 'financing',
                 'is_active' => true,
                 'default_setting' => [
@@ -384,10 +416,57 @@ class EmailNotificationTypesSeeder extends Seeder
                     'user_related_field' => 'form_email',
                 ],
             ],
+            // LF-1101 — «Outros documentos»: a gestora pede documentos
+            // opcionais (a migração 2026_10_31_100100 tem a mesma linha).
+            [
+                'key' => 'funding_additional_docs_request',
+                'name' => 'Pedido de Documentos Adicionais ao Cliente (Outros documentos)',
+                'description' => 'Email ao 1.º titular quando a gestora acrescenta ao processo pedidos de documentos opcionais («Outros documentos»), com a lista e o link da página de documentos. Um email por gravação.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email',
+                ],
+            ],
             [
                 'key' => 'funding_property_documents_reminder',
                 'name' => 'Lembrete de Documentos do Imóvel em Falta',
                 'description' => 'Lembrete ao 1.º titular, 30 dias depois do pedido dos documentos do imóvel ou quando a gestora carrega em «Lembrar cliente», só com os documentos que faltam.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email',
+                ],
+            ],
+            [
+                // LF-1560 — a mesma linha vive na migração 2026_10_30_150000.
+                'key' => 'funding_portal_documents_obtained',
+                'name' => 'Documentos Obtidos Automaticamente do Portal (Notificação ao Staff)',
+                'description' => 'Dispara quando o robô dos portais (AT / Segurança Social) arquiva documentos nos documentos de um titular, com a lista do que foi obtido e do que ainda falta.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'mixed',
+                    'recipient_roles' => ['CreditManager', 'CEO'],
+                    'recipient_emails' => [],
+                    'user_related_field' => 'creator_id',
+                ],
+            ],
+            [
+                // LF-1560 (fatia 2) — a mesma linha vive na migração 2026_10_30_210000;
+                // a descrição, na 2026_11_06_140000 (LF-1628).
+                'key' => 'funding_portal_documents_client',
+                'name' => 'Documentos Obtidos Automaticamente do Portal (Notificação ao Cliente)',
+                'description' => 'Email ao titular quando termina uma sessão do robô dos portais (AT / Segurança Social) aberta na página do pedido de documentos: o que foi obtido, o que tem de carregar à mão, as horas de entrada e saída e a confirmação de que o acesso ao portal foi encerrado. Também quando a sessão é cancelada, expira ou é recusada.',
                 'category' => 'financing',
                 'is_active' => true,
                 'default_setting' => [
@@ -421,15 +500,16 @@ class EmailNotificationTypesSeeder extends Seeder
                 // este tipo estiver desligado.
                 'key' => 'client_report_sent',
                 'name' => 'Relatório enviado ao cliente',
-                'description' => 'Relatório do processo de crédito enviado ao cliente (com o mapa de simulações e as FINEs em anexo). Esta configuração define quem recebe CÓPIA além do cliente (ex.: CEO e responsável hierárquico) e desligá-la impede o envio ao cliente.',
+                'description' => 'Relatório do processo de crédito enviado ao cliente (com o mapa de simulações e as FINEs em anexo). Esta configuração define quem recebe CÓPIA além do cliente (ex.: CEO e responsável hierárquico; o consultor responsável só com a opção própria, desligada por omissão) e desligá-la impede o envio ao cliente.',
                 'category' => 'financing',
                 'is_active' => true,
+                // LF-1526: sem consultor por omissão (a opção é include_assigned).
                 'default_setting' => [
                     'is_enabled' => true,
                     'recipient_type' => 'mixed',
                     'recipient_roles' => ['CEO'],
                     'recipient_emails' => [],
-                    'user_related_field' => 'creator_id',
+                    'user_related_field' => null,
                 ],
             ],
             [
@@ -460,6 +540,24 @@ class EmailNotificationTypesSeeder extends Seeder
                 'default_setting' => [
                     // LF-100188: o banco é o destinatário principal (fixo); isto
                     // define as cópias internas — por omissão, nenhuma.
+                    'is_enabled' => true,
+                    'recipient_type' => 'emails',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => null,
+                ],
+            ],
+            // LF-252 — aviso aos bancos quando o cliente retira o RGPD. LF-1598
+            // (André, 04/11): LIGADO por omissão nas instalações novas; nas
+            // existentes liga-o a migração 2026_11_05_110000, só se a linha
+            // ainda estiver como foi semeada. A L&F revê o texto.
+            [
+                'key' => 'rgpd_withdrawal_bank_notice',
+                'name' => 'RGPD — Aviso aos Bancos de Retirada de Consentimento',
+                'description' => 'Quando um cliente retira o consentimento RGPD e os dados são apagados, avisa os bancos que receberam o dossier desse processo (RGPD art. 17.º, n.º 2, e art. 19.º) para pararem o tratamento e apagarem os dados, salvo obrigação legal. Os destinatários são os bancos a quem o processo foi enviado; aqui desliga-se o envio, se for preciso, e escolhe-se quem recebe cópia interna. Ligado por omissão.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
                     'is_enabled' => true,
                     'recipient_type' => 'emails',
                     'recipient_roles' => null,
@@ -607,6 +705,36 @@ class EmailNotificationTypesSeeder extends Seeder
                     'recipient_roles' => null,
                     'recipient_emails' => [],
                     'user_related_field' => 'form_email',
+                ],
+            ],
+            // LF-1112 — escritura agendada: contactos do gestor do banco ao
+            // cliente e ao consultor (também por migração, 2026_11_01_120000).
+            [
+                'key' => 'funding_deed_scheduled_client',
+                'name' => 'Escritura Agendada — contactos do gestor do banco (Cliente)',
+                'description' => 'Quando o processo passa a «Escrituras Agendada»: email ao cliente com o nome, telefone e email do gestor do banco escolhido. Sem gestor registado no processo, nada sai e a Gestora de Crédito é avisada.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => false, // LF-1112: liga-se depois de a L&F aprovar o texto
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email',
+                ],
+            ],
+            [
+                'key' => 'funding_deed_scheduled_consultant',
+                'name' => 'Escritura Agendada — contactos do gestor do banco (Consultor)',
+                'description' => 'Quando o processo passa a «Escrituras Agendada»: o mesmo email com os contactos do gestor do banco, ao consultor do processo.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => false, // LF-1112: liga-se depois de a L&F aprovar o texto
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'creator_id',
                 ],
             ],
             [
@@ -968,6 +1096,24 @@ class EmailNotificationTypesSeeder extends Seeder
 
             // System
             [
+                // LF-100154 — o destinatário é resolvido em código (sempre o
+                // próprio endereço a verificar, User::sendEmailVerificationNotification);
+                // a linha existe pelo interruptor. "roles" sem funções para não
+                // mandar uma cópia do link a mais ninguém.
+                'key' => 'email_verification',
+                'name' => 'Verificação do Endereço de Email',
+                'description' => 'Quando um utilizador altera o próprio email no perfil: envia-lhe o link para confirmar o endereço novo. Desligado, a alteração de email deixa de exigir verificação (para ninguém ficar sem acesso por um email que não chega).',
+                'category' => 'system',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'roles',
+                    'recipient_roles' => [],
+                    'recipient_emails' => [],
+                    'user_related_field' => null,
+                ],
+            ],
+            [
                 'key' => 'new_user_registered',
                 'name' => 'Novo Utilizador Registado',
                 'description' => 'Quando um novo membro da equipa é registado',
@@ -1041,7 +1187,7 @@ class EmailNotificationTypesSeeder extends Seeder
                 'category' => 'system',
                 'is_active' => true,
                 'default_setting' => [
-                    'is_enabled' => true,
+                    'is_enabled' => false, // LF-100597 — nasce desligado (flag do vídeo)
                     'recipient_type' => 'user_related',
                     'recipient_roles' => null,
                     'recipient_emails' => [],
@@ -1079,6 +1225,22 @@ class EmailNotificationTypesSeeder extends Seeder
                 ],
             ],
             [
+                // LF-1138 — a mesma entrada vive na migração
+                // 2026_11_01_120000_seed_microsite_recruitment_email; muda as duas.
+                'key' => 'microsite_recruitment_submitted',
+                'name' => 'Candidatura pelo Microsite do Diretor',
+                'description' => 'Aviso ao diretor quando alguém se candidata à sua equipa através do seu microsite («Junta-te à minha equipa»).',
+                'category' => 'system',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'owner_id',
+                ],
+            ],
+            [
                 'key' => 'recruitment_candidate_confirmation',
                 'name' => 'Confirmação de Candidatura ao Candidato',
                 'description' => 'Email enviado ao candidato confirmando que a candidatura foi recebida.',
@@ -1104,6 +1266,21 @@ class EmailNotificationTypesSeeder extends Seeder
                     'recipient_roles' => null,
                     'recipient_emails' => [],
                     'user_related_field' => 'form_email', // Dynamic email passed by MarketingConsent
+                ],
+            ],
+            [
+                // LF-100637 — also registered by migration 2026_11_05_130000.
+                'key' => 'public_simulation_access_link',
+                'name' => 'Acesso às Simulações (link de uso único)',
+                'description' => 'Link de uso único enviado a quem pede, em «Consultar Simulações», para ver as simulações feitas no site com o seu email.',
+                'category' => 'system',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email', // The address typed in the lookup
                 ],
             ],
 
@@ -1235,6 +1412,23 @@ class EmailNotificationTypesSeeder extends Seeder
                     'recipient_roles' => null,
                     'recipient_emails' => [],
                     'user_related_field' => 'form_email', // dynamic email (trainee)
+                ],
+            ],
+            // LF-100445 — the module video Mida generated from a script is ready
+            // (or failed). Goes to whoever asked for it. The same entry lives in
+            // migration 2026_10_27_200100 — change both.
+            [
+                'key' => 'academy_video_ready',
+                'name' => 'Vídeo da Formação Gerado pela Mida',
+                'description' => 'Quando o vídeo que a Mida gerou a partir de um guião fica pronto (ou a geração falha). Avisa quem pediu o vídeo no módulo da Academia.',
+                'category' => 'academy',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'requested_by',
                 ],
             ],
             // LF-261 — trainee moved to the next training after a justified absence.
@@ -1499,6 +1693,7 @@ class EmailNotificationTypesSeeder extends Seeder
             'funding_created',
             'funding_documents_submitted',
             'funding_property_documents_submitted',
+            'funding_portal_documents_obtained',
             'funding_bank_selected',
             'client_report_sent',
             'funding_documents_rejected_consultant',
@@ -1525,6 +1720,7 @@ class EmailNotificationTypesSeeder extends Seeder
         $creditManagerKeys = [
             'funding_documents_submitted',
             'funding_property_documents_submitted',
+            'funding_portal_documents_obtained',
             'funding_rgpd_signed',
             'funding_bank_selected',
             'funding_stage_changed',

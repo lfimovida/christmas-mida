@@ -14,6 +14,12 @@ class DynamicHousingRevisionTest extends TestCase
 {
     use RefreshDatabase;
 
+    protected function setUp(): void
+    {
+        parent::setUp();
+        config(['features.dynamic_financial_settings' => true]); // LF-100597
+    }
+
     private function actor(): User
     {
         Role::findOrCreate('CEO', 'web');

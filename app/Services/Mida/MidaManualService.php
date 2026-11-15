@@ -135,7 +135,7 @@ class MidaManualService
      * Tickets opt into exceptions to distinguish an outage from missing documentation.
      *
      * @param  list<string>  $userRoleNames  Spatie role names of the asking user.
-     * @return list<array{title: string, slug: string, content: string, score: float, citation: string}>
+     * @return list<array{title: string, slug: string, seed_slug: ?string, content: string, score: float, citation: string}>
      */
     public function search(string $query, array $userRoleNames = [], ?int $topK = null, ?float $minScore = null, bool $throwOnFailure = false): array
     {
@@ -196,6 +196,8 @@ class MidaManualService
                 return [
                     'title' => $article->title,
                     'slug' => $article->slug,
+                    // LF-1553 — a chave estável do artigo (o admin pode mudar o slug).
+                    'seed_slug' => $article->seed_slug,
                     'content' => $chunk->content,
                     'score' => $score,
                     'citation' => 'Manual: '.$article->title,
@@ -239,7 +241,13 @@ class MidaManualService
             ]];
         }
 
-        $raw = $this->chunker->chunk($body);
+        // LF-100457: the PDF chunker does not know markdown headings, so the manual
+        // went in as blind 1400-char windows. Behind MIDA_MANUAL_MARKDOWN_SECTIONS
+        // (off by default; re-index with `php artisan mida:ingest-manual` after
+        // switching it either way) each heading section is its own passage.
+        $raw = config('services.mida.manual.markdown_sections')
+            ? (new MidaManualMarkdownSplitter)->split($body)
+            : $this->chunker->chunk($body);
 
         // The chunker drops passages under its 40-char floor; a short manual
         // body would otherwise vanish. Fall back to a single raw chunk.

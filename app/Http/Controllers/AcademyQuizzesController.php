@@ -11,6 +11,7 @@ use App\Models\AcademyTrainee;
 use App\Models\AcademyClass;
 use App\Models\AcademyClassEnrollment;
 use App\Services\EmailNotificationService;
+use App\Support\AcademyRecordScope;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
@@ -39,6 +40,10 @@ class AcademyQuizzesController extends Controller
                         || ($trainer && $quiz->formador_id == $trainer->id);
                     return $quiz;
                 });
+        } elseif (request()->routeIs('academy.trainer.quizzes.*') && !AcademyRecordScope::manages($user)) {
+            // LF-100495 (auditoria #41): um Trainer sem ficha de formador não tem
+            // testes seus; antes caía no ramo de baixo e via todos (como nos rascunhos).
+            $quizzes = collect();
         } else {
             // AcademyDirector sees all
             $quizzes = AcademyQuiz::with(['module', 'trainer.user:id,name', 'questions'])
@@ -211,11 +216,21 @@ class AcademyQuizzesController extends Controller
         return redirect()->route($routePrefix . '.show', $quiz->id)->with('success', 'Teste de avaliação criado com sucesso.');
     }
 
-    public function show($id)
+    public function show(Request $request, $id)
     {
         $user = Auth::user();
         $quiz = AcademyQuiz::with(['module', 'trainer.user:id,name', 'sections.questions.options', 'questions.options'])
             ->findOrFail($id);
+
+        // LF-100495 (auditoria #41; decisão do André 07/11): o formador vê os
+        // testes dele e os do diretor da academia (formador_id null), com a chave:
+        // estes são atribuídos às turmas dele e é ele quem os corrige. Os de
+        // outros formadores não.
+        if ($this->trainerScoped($request)
+            && $quiz->formador_id !== null
+            && !AcademyRecordScope::ownsByFormador($user, $quiz->formador_id)) {
+            abort(403, 'Não tem acesso a este teste de avaliação.');
+        }
 
         $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin']);
         $trainer = AcademyTrainer::where('user_id', $user->id)->first();
@@ -235,10 +250,14 @@ class AcademyQuizzesController extends Controller
         ]);
     }
 
-    public function edit($id)
+    public function edit(Request $request, $id)
     {
         $user = Auth::user();
         $quiz = AcademyQuiz::with(['module', 'sections.questions.options', 'questions.options'])->findOrFail($id);
+
+        // LF-100495 (auditoria #41): a página de edição traz a chave de respostas;
+        // na rota do formador abre só para o dono, como o update().
+        $this->authorizeTrainerOwnsQuiz($request, $quiz);
         
         $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin']);
         
@@ -477,6 +496,9 @@ class AcademyQuizzesController extends Controller
         $quiz = AcademyQuiz::findOrFail($id);
         $user = Auth::user();
 
+        // LF-100495 (auditoria #41): na rota do formador, só os testes dele.
+        $this->authorizeTrainerOwnsQuiz($request, $quiz);
+
         $validated = $request->validate([
             'class_id' => 'nullable|exists:academy_classes,id',
             'trainee_ids' => 'nullable|array',
@@ -484,6 +506,30 @@ class AcademyQuizzesController extends Controller
             'available_from' => 'nullable|date',
             'available_until' => 'nullable|date|after_or_equal:available_from',
         ]);
+
+        // LF-100495: e só para as turmas dele e os formandos dessas turmas — o
+        // que o formulário (showAssignForm) lhe oferece.
+        if ($this->trainerScoped($request)) {
+            $trainerClassIds = AcademyClass::forTrainer(AcademyRecordScope::trainerId($user))->pluck('id')->all();
+
+            if (!empty($validated['class_id']) && !in_array((int) $validated['class_id'], array_map('intval', $trainerClassIds), true)) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'class_id' => 'Só pode atribuir testes às suas turmas.',
+                ]);
+            }
+
+            if (!empty($validated['trainee_ids'])) {
+                $ownTraineeIds = AcademyClassEnrollment::active()
+                    ->whereIn('class_id', $trainerClassIds)
+                    ->pluck('trainee_id')->map(fn ($id) => (int) $id)->all();
+                $foreign = array_diff(array_map('intval', $validated['trainee_ids']), $ownTraineeIds);
+                if (!empty($foreign)) {
+                    throw \Illuminate\Validation\ValidationException::withMessages([
+                        'trainee_ids' => 'Só pode atribuir testes aos formandos das suas turmas.',
+                    ]);
+                }
+            }
+        }
 
         $assignmentsCreated = [];
 
@@ -566,7 +612,7 @@ class AcademyQuizzesController extends Controller
                     'module_name' => $quiz->module?->nome ?? 'N/A',
                     'available_from' => $assignment->available_from?->format('d/m/Y') ?? 'Agora',
                     'available_until' => $assignment->available_until?->format('d/m/Y') ?? 'Sem prazo',
-                    'quiz_url' => route('academy.trainee.quizzes'),
+                    'quiz_url' => \App\Support\AppUrl::route('academy.trainee.quizzes'),
                 ];
 
                 EmailNotificationService::send('quiz_available', $data, null, $trainee->user->email);
@@ -643,7 +689,7 @@ class AcademyQuizzesController extends Controller
     /**
      * Show quiz assignment form
      */
-    public function showAssignForm($id)
+    public function showAssignForm(Request $request, $id)
     {
         $user = Auth::user();
         $quiz = AcademyQuiz::with([
@@ -655,6 +701,10 @@ class AcademyQuizzesController extends Controller
             'questions.options',
         ])
             ->findOrFail($id);
+
+        // LF-100495 (auditoria #41): o formulário traz a chave e as atribuições
+        // com nomes de formandos; na rota do formador, só para o dono.
+        $this->authorizeTrainerOwnsQuiz($request, $quiz);
 
         $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin']);
         $trainer = AcademyTrainer::where('user_id', $user->id)->first();
@@ -758,5 +808,22 @@ class AcademyQuizzesController extends Controller
         $routePrefix = $isTrainerContext ? 'academy.trainer.quizzes' : 'academy.quizzes';
 
         return redirect()->route($routePrefix . '.index')->with('success', 'Teste de avaliação eliminado com sucesso.');
+    }
+
+    /**
+     * LF-100495 (auditoria #41): pedido na rota do formador por quem não gere a
+     * Academia — o âmbito é o dos registos dele.
+     */
+    private function trainerScoped(Request $request): bool
+    {
+        return $request->routeIs('academy.trainer.quizzes.*') && !AcademyRecordScope::manages($request->user());
+    }
+
+    /** LF-100495: na rota do formador, o teste tem de ser dele (formador_id). */
+    private function authorizeTrainerOwnsQuiz(Request $request, AcademyQuiz $quiz): void
+    {
+        if ($this->trainerScoped($request) && !AcademyRecordScope::ownsByFormador($request->user(), $quiz->formador_id)) {
+            abort(403, 'Não tem acesso a este teste de avaliação.');
+        }
     }
 }

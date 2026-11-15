@@ -12,14 +12,18 @@ import SingleSelectionInput from "@/Components/SingleSelectionInput";
 import SelectInput from "@/Components/SelectInput";
 import BackButton from "@/Components/BackButton";
 import { handleToast } from "@/Components/toast";
-import { saveDraft, isLocalStorageAvailable } from "@/Utils/draftStorage";
+import { saveDraftFromSession } from "@/Utils/draftStorage";
 import TestFillButton from "@/Components/TestFillButton";
 import { fillFormWithTestData } from "@/Utils/testDataFiller";
 import { COUNTRIES } from "@/data/countries";
 import { detectEntityTypeFromNIF } from "@/Utils/entityType";
+import CitizenCardFirstStep, { CcReadMark, CitizenCardReviewCheckbox, useCitizenCardFirst } from "@/Components/Proposals/CitizenCardFirstStep";
 
 // The wizard's step for each insured person (proposal.<ordinal>-insured-person).
 const INSURED_STEP_ORDINALS = { 1: "first", 2: "second", 3: "third", 4: "fourth" };
+
+// LF-1556 — os campos que a leitura do CC pode preencher neste formulário.
+const CC_FIRST_FIELDS = ["name", "taxpayer_number", "citizen_card", "citizen_card_expiration", "birth_date", "citizenship", "gender", "place_of_birth"];
 
 const FIELDS_HIDDEN_FOR_COMPANY = [
     "identity_document_type",
@@ -47,6 +51,7 @@ const Person = forwardRef(function Person({
     familyRelationships = [],
     insuranceTypeId = null,
     policyHolderIsCompany = false,
+    ccFirst = null,
 }, ref) {
     // Initialize useForm for the current insured person
     const { data, setData, post, processing, errors, reset } = useForm({
@@ -81,7 +86,11 @@ const Person = forwardRef(function Person({
         add_new_insured_person: allowMoreInsuredPersons && typeof stepData?.add_new_insured_person === "boolean"
             ? stepData.add_new_insured_person
             : null,
+        // LF-1556 — «verifiquei os dados lidos do CC» (o servidor exige-o depois de uma leitura).
+        cc_read_reviewed: false,
     });
+
+    const cc = useCitizenCardFirst({ ccFirst, data, setData, fields: CC_FIRST_FIELDS, startWithForm: !!ccFirst?.stored });
 
     // Whether the user has manually picked the entity type. Once true, the NIF
     // auto-detection stops overriding the toggle — user choice wins.
@@ -332,9 +341,16 @@ const Person = forwardRef(function Person({
         ? "Ex: 1000-100"
         : "Se for igual: Mesmo do tomador";
 
+    const ccPersonLabel = isPolicyHolder
+        ? "o tomador"
+        : `a ${currentInsuredPerson}.ª pessoa segura`;
+
     return (
         <form onSubmit={submit}>
-            <div className="flex flex-col gap-5">
+            {cc.enabled && !isCompany && (
+                <CitizenCardFirstStep cc={cc} ccFirst={ccFirst} personLabel={ccPersonLabel} genders={genders} />
+            )}
+            <div className={cc.showForm ? "flex flex-col gap-5" : "hidden"}>
                 {isPolicyHolder && (
                     <SingleSelectionInput
                         options={["Pessoa Singular", "Empresa"]}
@@ -355,6 +371,7 @@ const Person = forwardRef(function Person({
                     onChange={(e) => setData("name", e.target.value)}
                     errorMessage={errors.name && "Insira o nome completo"}
                 />
+                {cc.marked("name") && <CcReadMark />}
 
                 <NifInput
                     id="taxpayer_number"
@@ -375,6 +392,7 @@ const Person = forwardRef(function Person({
                     }
                     errorMessage={errors.taxpayer_number || ""}
                 />
+                {cc.marked("taxpayer_number") && <CcReadMark />}
 
                 {!isHidden("identity_document_type") && (
                     <SelectInput
@@ -408,6 +426,7 @@ const Person = forwardRef(function Person({
                         }
                     />
                 )}
+                {!isHidden("citizen_card") && cc.marked("citizen_card") && <CcReadMark />}
 
                 {!isHidden("citizen_card_expiration") && isCC && (
                     <DateInput
@@ -423,6 +442,7 @@ const Person = forwardRef(function Person({
                         }
                     />
                 )}
+                {!isHidden("citizen_card_expiration") && cc.marked("citizen_card_expiration") && <CcReadMark />}
 
                 {!isHidden("birth_date") && (
                     <DateInput
@@ -435,6 +455,7 @@ const Person = forwardRef(function Person({
                         }
                     />
                 )}
+                {!isHidden("birth_date") && cc.marked("birth_date") && <CcReadMark />}
 
                 {!isHidden("citizenship") && (
                     <TextInput
@@ -450,6 +471,7 @@ const Person = forwardRef(function Person({
                         }
                     />
                 )}
+                {!isHidden("citizenship") && cc.marked("citizenship") && <CcReadMark />}
 
                 {!isHidden("gender") && (
                     <SingleSelectionInput
@@ -461,6 +483,7 @@ const Person = forwardRef(function Person({
                         eloquent
                     />
                 )}
+                {!isHidden("gender") && cc.marked("gender") && <CcReadMark />}
 
                 <TextInput
                     id="email"
@@ -510,6 +533,7 @@ const Person = forwardRef(function Person({
                         }
                     />
                 )}
+                {!isHidden("place_of_birth") && cc.marked("place_of_birth") && <CcReadMark />}
 
                 <TextInput
                     id="zip_code"
@@ -670,44 +694,34 @@ const Person = forwardRef(function Person({
                 )}
             </div>
 
+            {cc.showForm && !isCompany && (
+                <CitizenCardReviewCheckbox
+                    cc={cc}
+                    checked={data.cc_read_reviewed}
+                    onChange={(v) => setData("cc_read_reviewed", v)}
+                    error={errors.cc_read_reviewed}
+                />
+            )}
+
             <div className="flex gap-2 mt-5">
                 <BackButton previousRoute={previousRoute} />
                 <SecondaryButton 
                     type="button" 
+                    className={cc.showForm ? "" : "hidden"}
                     onClick={async (e) => {
                         e.preventDefault();
-                        if (!isLocalStorageAvailable()) {
-                            handleToast({
-                                message: 'O armazenamento local não está disponível. Não é possível guardar rascunhos.',
-                                type: 'error',
-                            });
-                            return;
-                        }
-                        
                         try {
-                            // Get current session data from server
-                            const response = await fetch(route('proposal.session-data'));
-                            const sessionData = await response.json();
-                            
-                            // Merge current form data with session data.
                             // LF-100561 — every insured person keeps its own
                             // step: a draft saved on the 3rd/4th was stored as
                             // the 2nd, overwriting it.
                             const stepKey = isPolicyHolder
                                 ? 'proposal.policyholder'
                                 : `proposal.${INSURED_STEP_ORDINALS[currentInsuredPerson]}-insured-person`;
-                            
-                            const proposalData = {
-                                steps: {
-                                    ...(sessionData.steps || {}),
-                                    [stepKey]: data
-                                },
-                                creator_id: sessionData.creator_id || null
-                            };
-                            
-                            saveDraft(proposalData);
+
+                            // LF-324 — o servidor junta este passo à sessão e grava-o na conta.
+                            await saveDraftFromSession(data, stepKey);
                             handleToast({
-                                message: 'Rascunho guardado localmente com sucesso!',
+                                message: 'Rascunho guardado na sua conta.',
                                 type: 'success',
                             });
                         } catch (error) {
@@ -721,7 +735,7 @@ const Person = forwardRef(function Person({
                 >
                     Guardar Rascunho
                 </SecondaryButton>
-                <PrimaryButton disabled={processing} className="ml-2">
+                <PrimaryButton disabled={processing} className={cc.showForm ? "ml-2" : "hidden"}>
                     Seguinte
                 </PrimaryButton>
             </div>

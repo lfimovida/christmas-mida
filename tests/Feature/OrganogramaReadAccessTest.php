@@ -35,6 +35,9 @@ class OrganogramaReadAccessTest extends TestCase
 
     private const NOT_FOUND = 404;
 
+    /** LF-100694 — sem equipa 404; com alguém ativo abaixo abre. */
+    private const WITH_TEAM = 'abre só com equipa';
+
     /**
      * Cada papel do RolesSeeder → o que /organograma lhe responde. Lista
      * fechada: um papel novo no seeder faz o teste parar até ser decidido aqui.
@@ -53,9 +56,10 @@ class OrganogramaReadAccessTest extends TestCase
         'MarketingDirector' => self::ALLOWED,
         'TeamDirector' => self::ALLOWED,
         'JuniorDistrictDirector' => self::ALLOWED,
-        // Governados pela definição de âmbito: «segue-se a definição».
-        'Consultant' => self::ALLOWED,
-        'Trainee' => self::ALLOWED,
+        // Governados pela definição de âmbito, mas sem equipa a página só
+        // mostrava o superior e o próprio (LF-100694, André 09/11).
+        'Consultant' => self::WITH_TEAM,
+        'Trainee' => self::WITH_TEAM,
         // Nem gerem a equipa nem estão na definição.
         'AcademyDirector' => self::NOT_FOUND,
         'Trainer' => self::NOT_FOUND,
@@ -119,6 +123,14 @@ class OrganogramaReadAccessTest extends TestCase
         return $user;
     }
 
+    private function subordinateOf(User $supervisor, string $role = 'Trainee'): User
+    {
+        $child = $this->userWithRole($role);
+        $child->forceFill(['supervisor_id' => $supervisor->id])->save();
+
+        return $child;
+    }
+
     private function visit(User $user): TestResponse
     {
         return $this->actingAs($user)->get(route('organograma.index'));
@@ -146,7 +158,20 @@ class OrganogramaReadAccessTest extends TestCase
     /** @dataProvider seededRoles */
     public function test_each_seeded_role_reads_the_organogram_or_is_refused(string $role, string|int $expected): void
     {
-        $response = $this->visit($this->userWithRole($role));
+        $user = $this->userWithRole($role);
+        $response = $this->visit($user);
+
+        if ($expected === self::WITH_TEAM) {
+            $response->assertNotFound();
+            $this->assertStringNotContainsString($this->unlinked->name, (string) $response->getContent());
+
+            $this->subordinateOf($user);
+            $this->visit($user)->assertOk()->assertInertia(fn (Assert $page) => $page
+                ->component('Organograma/Index')
+                ->has('tree'));
+
+            return;
+        }
 
         if ($expected === self::ALLOWED) {
             $response->assertOk()->assertInertia(fn (Assert $page) => $page
@@ -168,7 +193,7 @@ class OrganogramaReadAccessTest extends TestCase
 
     public function test_access_class_roles_are_exactly_the_allowed_rows(): void
     {
-        $allowed = array_keys(array_filter(self::EXPECTED, fn ($e) => $e === self::ALLOWED));
+        $allowed = array_keys(array_filter(self::EXPECTED, fn ($e) => $e === self::ALLOWED || $e === self::WITH_TEAM));
 
         $this->assertEqualsCanonicalizing($allowed, OrganogramaAccess::roles());
         // A lista é a soma das duas partes, e a definição entra inteira: um
@@ -178,8 +203,17 @@ class OrganogramaReadAccessTest extends TestCase
             OrganogramaAccess::roles(),
         );
         foreach (array_keys(VisibilityScope::ROLES) as $governed) {
-            $this->assertTrue(OrganogramaAccess::allows($this->userWithRole($governed)), "{$governed} está na definição de âmbito e não lê");
+            $user = $this->userWithRole($governed);
+            if (in_array($governed, OrganogramaAccess::TEAM_ONLY_ROLES, true)) {
+                $this->assertFalse(OrganogramaAccess::allows($user), "{$governed} sem equipa lê");
+                $this->subordinateOf($user);
+            }
+            $this->assertTrue(OrganogramaAccess::allows($user), "{$governed} está na definição de âmbito e não lê");
         }
+        $this->assertSame(
+            array_keys(array_filter(self::EXPECTED, fn ($e) => $e === self::WITH_TEAM)),
+            OrganogramaAccess::TEAM_ONLY_ROLES,
+        );
     }
 
     /**
@@ -266,8 +300,9 @@ class OrganogramaReadAccessTest extends TestCase
     }
 
     /**
-     * Consultor e Formando com `propria_estrutura` (o valor por omissão): o
-     * superior direto e eles próprios, sem a lista «sem supervisor».
+     * Consultor e Formando com equipa e `propria_estrutura` (o valor por
+     * omissão): o superior direto, eles próprios e a equipa, sem a lista «sem
+     * supervisor».
      */
     public function test_consultant_and_trainee_read_their_own_structure_by_default(): void
     {
@@ -278,6 +313,7 @@ class OrganogramaReadAccessTest extends TestCase
         foreach (['Consultant', 'Trainee'] as $role) {
             $viewer = $this->userWithRole($role);
             $viewer->forceFill(['supervisor_id' => $de->id])->save();
+            $this->subordinateOf($viewer);
 
             $this->visit($viewer)->assertOk()->assertInertia(fn (Assert $page) => $page
                 ->where('scope', VisibilityScope::OWN_STRUCTURE)
@@ -312,6 +348,8 @@ class OrganogramaReadAccessTest extends TestCase
         $viewer = $this->userWithRole($first);
         $viewer->assignRole($second);
         $viewer->forceFill(['supervisor_id' => $de->id])->save();
+        // LF-100694 — o Consultor/Formando só lê com equipa.
+        $this->subordinateOf($viewer);
         $other = $this->userWithRole('TeamDirector');
 
         $this->visit(User::find($viewer->id))->assertOk()->assertInertia(function (Assert $page) use ($scope, $other) {
@@ -339,12 +377,24 @@ class OrganogramaReadAccessTest extends TestCase
         ];
     }
 
+    /** Na escrita o Nacional reestrutura só a sua rede (LF-1506), por isso a âncora é outra. */
+    public static function operationsDirectorSecondRolesForMove(): array
+    {
+        return [
+            'DO + Super Gestor de Crédito' => ['CreditManager', false],
+            // Âncora: lê com a rede inteira e não tem limite de rede, alarga.
+            'DO + Coordenador Administrativo' => ['AdministrativeCoordinator', true],
+            // LF-1506: o limite de rede do Nacional vale também com um segundo papel.
+            'DO + Coordenador Nacional' => ['NationalCoordinator', false],
+        ];
+    }
+
     /**
      * LF-100195 (revisão) — a mesma regra na escrita: o controlo de âmbito do
      * updateSupervisor só deixa um segundo papel alargar se ele ler o
      * organograma.
      *
-     * @dataProvider operationsDirectorSecondRoles
+     * @dataProvider operationsDirectorSecondRolesForMove
      */
     public function test_update_supervisor_scope_is_widened_only_by_a_role_that_reads(string $second, bool $moves): void
     {
@@ -382,10 +432,8 @@ class OrganogramaReadAccessTest extends TestCase
         $otherChild = $this->userWithRole('Consultant');
         $otherChild->forceFill(['supervisor_id' => $other->id])->save();
 
-        // Âncora: por omissão o outro ramo e a lista não vêm.
-        $this->visit($viewer)->assertOk()->assertInertia(fn (Assert $page) => $page
-            ->where('scope', VisibilityScope::OWN_STRUCTURE)
-            ->where('unlinked', []));
+        // Âncora: por omissão um Consultor sem equipa nem entra (LF-100694).
+        $this->visit($viewer)->assertNotFound();
 
         $settings = VisibilityScope::settings();
         $settings['Consultant'] = VisibilityScope::WHOLE_NETWORK;
@@ -409,5 +457,62 @@ class OrganogramaReadAccessTest extends TestCase
             ->assertInertia(fn (Assert $page) => $page
                 ->where('scope', 'rede_inteira')
                 ->where('unlinked', fn ($unlinked) => collect($unlinked)->pluck('id')->contains($this->unlinked->id)));
+    }
+
+    /**
+     * LF-100694 — o pedido do cliente (05/11, ponto 7): quem não tem equipa
+     * não vê o organograma. As quatro pontas (rota, cartão, mapa da Mida) e a
+     * regra por pessoa: com alguém ativo abaixo abre, só com inativos não.
+     */
+    public function test_trainee_and_consultant_without_a_team_get_no_card_no_mida_link_and_no_page(): void
+    {
+        $de = $this->userWithRole('TeamDirector');
+
+        foreach (OrganogramaAccess::TEAM_ONLY_ROLES as $role) {
+            $viewer = $this->userWithRole($role);
+            $viewer->forceFill(['supervisor_id' => $de->id])->save();
+
+            $this->visit($viewer)->assertNotFound();
+            $this->actingAs($viewer)->get(route('homepage'))->assertOk()
+                ->assertInertia(fn (Assert $page) => $page->where('routeAccess.organograma', false));
+            $this->assertStringNotContainsString('/organograma', MidaSystemPrompt::platformMap($viewer));
+
+            // Só um subordinado inativo: continua sem equipa.
+            $inactive = $this->subordinateOf($viewer, 'Inactive');
+            $this->visit($viewer)->assertNotFound();
+
+            // A pessoa ativa por baixo do inativo conta (o organograma desenha-a).
+            $this->subordinateOf($inactive, 'Trainee');
+            $this->visit($viewer)->assertOk();
+            $this->actingAs($viewer)->get(route('homepage'))->assertOk()
+                ->assertInertia(fn (Assert $page) => $page->where('routeAccess.organograma', true));
+            $this->assertStringContainsString('/organograma', MidaSystemPrompt::platformMap($viewer));
+        }
+    }
+
+    /** A definição continua a mandar: o Formando em `rede_inteira` lê sem equipa. */
+    public function test_whole_network_setting_opens_it_without_a_team(): void
+    {
+        $viewer = $this->userWithRole('Trainee');
+        $this->visit($viewer)->assertNotFound();
+
+        $settings = VisibilityScope::settings();
+        $settings['Trainee'] = VisibilityScope::WHOLE_NETWORK;
+        GeneralSetting::updateOrCreate(
+            ['key' => VisibilityScope::SETTING_KEY],
+            ['value' => json_encode($settings), 'type' => 'json']
+        );
+
+        $this->visit($viewer)->assertOk();
+    }
+
+    /** Um segundo papel que lê sem condição abre, mesmo sem equipa. */
+    public function test_a_teamless_consultant_who_is_also_a_team_director_opens_it(): void
+    {
+        $viewer = $this->userWithRole('Consultant');
+        $this->visit($viewer)->assertNotFound();
+
+        $viewer->assignRole('TeamDirector');
+        $this->visit(User::find($viewer->id))->assertOk();
     }
 }

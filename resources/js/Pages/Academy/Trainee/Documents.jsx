@@ -16,6 +16,7 @@ import {
 } from 'react-icons/fa';
 import { fieldClass } from "@/lib/fieldStyles";
 import { cn } from "@/lib/utils";
+import { isWebUrl } from "@/Utils/webUrl";
 
 /**
  * Área do Formando — "Documentos" (XD "Formando - Documentos"): sidebar de
@@ -168,7 +169,9 @@ export default function Documents({ auth, documents = [], categories = [] }) {
                                     <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-4">
                                         {filtered.map((doc) => {
                                             const isExternal = !doc.path && doc.url;
-                                            const viewHref = isExternal ? doc.url : route('academy.trainee.documents.view', doc.id);
+                                            // LF-100495 (auditoria #39): só http(s) vai direto para o href;
+                                            // outro esquema passa pela rota do servidor, que o recusa.
+                                            const viewHref = isExternal && isWebUrl(doc.url) ? doc.url : route('academy.trainee.documents.view', doc.id);
                                             return (
                                                 <div
                                                     key={doc.id}

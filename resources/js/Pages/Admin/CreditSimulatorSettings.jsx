@@ -132,6 +132,7 @@ export default function CreditSimulatorSettings({
     meta = {},
     version = "",
     previewValues = [],
+    dynamicSettingsEnabled = false,
 }) {
     const { flash } = usePage().props;
 
@@ -162,11 +163,6 @@ export default function CreditSimulatorSettings({
         // LF-100232 — edited as "part + part" text per bank; split on submit.
         dpa_composicao: dpaRowsToForm(settings.dpa_composicao),
     });
-
-    useEffect(() => {
-        if (flash?.success) handleToast({ message: flash.success, type: "success" });
-        if (flash?.error) handleToast({ message: flash.error, type: "error" });
-    }, [flash]);
 
     // ------------------------------------------------------------------- H-A
     // A confirmação da L&F está presa aos valores confirmados. Enquanto o
@@ -339,7 +335,7 @@ export default function CreditSimulatorSettings({
                             <div className="flex flex-wrap items-start justify-between gap-3 mb-2">
                                 <h2 className="text-2xl font-bold text-primary">Simulador de Crédito — Valores</h2>
                                 <div className="flex gap-4 shrink-0 text-sm text-primary font-semibold underline underline-offset-2">
-                                    <Link href={route("admin.dynamic-settings.index")}>Propostas</Link>
+                                    {dynamicSettingsEnabled && <Link href={route("admin.dynamic-settings.index")}>Propostas</Link>}
                                     <Link href={route("admin.credit-simulator-settings.history")}>Ver Histórico</Link>
                                 </div>
                             </div>

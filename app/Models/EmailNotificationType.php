@@ -47,18 +47,23 @@ class EmailNotificationType extends Model
         'funding_documents_reminder',
         'funding_property_documents_request',
         'funding_property_documents_reminder',
+        // LF-1101 — documentos adicionais (opcionais) pedidos pela gestora
+        'funding_additional_docs_request',
         'funding_documents_expired',
         'funding_documents_rejected',
         'funding_document_removed_client',
         'funding_documents_approved',
+        'funding_portal_documents_client', // LF-1560 (fatia 2)
         'funding_cancelled_client',
         'funding_approved_client',
         'funding_deeded_client',
+        'funding_deed_scheduled_client', // LF-1112
         // Apólices — o cliente da apólice
         'policy_created_client',
         // Público — quem preencheu o formulário
         'recruitment_candidate_confirmation',
         'marketing_consent_confirmation',
+        'public_simulation_access_link', // LF-100637
         // Academia — o formando
         'trainee_registered',
         'quiz_available',
@@ -102,6 +107,8 @@ class EmailNotificationType extends Model
         'trainee_set_password'   => 'O próprio formando criado',
         'documents_sent_to_bank' => 'Os bancos escolhidos em cada processo',
         'bank_daily_reminder'    => 'Os bancos que ainda não responderam',
+        // LF-252: os bancos a quem o dossier do processo retirado foi enviado.
+        'rgpd_withdrawal_bank_notice' => 'Os bancos que receberam o dossier do processo',
         'client_report_sent'     => 'O cliente (1.º titular do processo)',
     ];
 

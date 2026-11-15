@@ -154,7 +154,8 @@ class DocumentUploadController extends Controller
         // partially-filled proposal with no financing_type gets the «Crédito
         // Pessoal» list, so the page is never empty; staff can correct the
         // type on the detail page.
-        $requiredDocs = \App\Support\FundingDocumentsMode::rows($financingType);
+        // LF-1101: e os pedidos «Outros documentos» da gestora, opcionais.
+        $requiredDocs = \App\Support\FundingDocumentsMode::rowsForProposal($financingType, $proposal->id);
         if (empty($financingType)) {
             $financingType = 'Análise de Crédito';
         }
@@ -170,10 +171,11 @@ class DocumentUploadController extends Controller
         // Identity documents collected at proposal creation, stored as sensitive
         // identity docs not linked to a required-doc slot. The type the consultant
         // chose (cc / passport / titulo_residencia / other) is recorded in
-        // identity_document_type. ONLY a Cartão de Cidadão pre-fills the CC slot.
-        // If the client used another identity document, the CC requirement is NOT
-        // satisfied — the slot stays open so the client uploads the actual CC.
-        // (Legacy docs predate identity_document_type and were always CC → null = cc.)
+        // identity_document_type. LF-1104: the document of the holder's own type
+        // (account_holders.identity_document_type) pre-fills the identity slot —
+        // a CC for a CC holder, a passport for a passport holder. One of another
+        // type leaves the slot open. (Legacy docs predate identity_document_type
+        // and were always CC → null = cc.)
         $identityDocs = Document::whereIn('account_holder_id', $holderIds)
             ->where('document_type', 'cc')
             ->where('is_sensitive', true)
@@ -216,12 +218,13 @@ class DocumentUploadController extends Controller
         $canSubmit = !$isApproved && !$analysisClosed && $ccMet && !$awaitingRgpd
             && ($hasPending || (!$isSubmitted && $proposal->fundingClientFilledSlotCount() >= 1));
 
-        // Per-holder Cartão de Cidadão identity docs (given at creation). These
-        // surface in the CC slot so the client can view/remove them. Only actual
-        // CC counts (not passport/título de residência → those leave the slot open).
-        $ccIdentityByHolder = $holderIds->mapWithKeys(function ($hid) use ($identityDocs) {
+        // Per-holder identity docs (given at creation). These surface in the
+        // identity slot so the client can view them. Only the holder's own type
+        // counts (LF-1104, see HolderIdentity).
+        $holderTypes = $holders->mapWithKeys(fn ($h) => [$h->id => \App\Support\HolderIdentity::type($h->identity_document_type)]);
+        $ccIdentityByHolder = $holderIds->mapWithKeys(function ($hid) use ($identityDocs, $holderTypes) {
             $docs = ($identityDocs->get($hid) ?? collect())
-                ->filter(fn ($d) => in_array($d->identity_document_type, ['cc', null], true));
+                ->filter(fn ($d) => \App\Support\HolderIdentity::documentType($d) === $holderTypes[$hid]);
             return [$hid => $docs];
         })->all();
 
@@ -246,9 +249,14 @@ class DocumentUploadController extends Controller
             // Filed by the team through "Outros Documentos" — the page hides the
             // remove button for these (deleteUpload refuses them server-side).
             'staff_upload'  => $d->created_by !== null,
+            // LF-1560 — «obtido automaticamente do portal» (o robô dos
+            // portais); null para o que o cliente ou a equipa carregaram.
+            'origin_label'  => $d->origin === \App\Services\PortalRobot\PortalRobotImportService::ORIGIN
+                ? \App\Services\PortalRobot\PortalRobotImportService::ORIGIN_LABEL
+                : null,
         ])->values()->all();
 
-        $requiredDocsPayload = $requiredDocs->map(function ($req) use ($holders, $holderLabels, $uploads, $ccIdentityByHolder, $mapUploads, $viewUrl) {
+        $requiredDocsPayload = $requiredDocs->map(function ($req) use ($holders, $holderLabels, $holderTypes, $uploads, $ccIdentityByHolder, $mapUploads, $viewUrl) {
             $isIdentityReq = $req->isCcSlot();
             $slots = [];
             if ($req->is_per_holder) {
@@ -276,13 +284,20 @@ class DocumentUploadController extends Controller
                         ])->values()->all();
                         $uploaded = array_merge($ccItems, $uploaded);
                     }
-                    $slots[] = [
+                    $slot = [
                         'holder_id'   => $holder->id,
                         'holder_name' => $holder->name,
                         'holder_label' => $holderLabels[$holder->id] ?? ($holder->first_holder ? '1º Titular' : '2º Titular'),
                         'uploaded'    => $uploaded,
                         'on_file'     => null,
                     ];
+                    // LF-1104: which identity document this holder sends — the
+                    // page draws frente/verso for a CC, one target otherwise.
+                    if ($isIdentityReq) {
+                        $slot['identity_type'] = $holderTypes[$holder->id];
+                        $slot['identity_label'] = \App\Support\HolderIdentity::label($holderTypes[$holder->id]);
+                    }
+                    $slots[] = $slot;
                 }
             } else {
                 $key = $req->id . ':null';
@@ -295,10 +310,18 @@ class DocumentUploadController extends Controller
                 ];
             }
 
+            // LF-1104: with a holder who has no CC, the section is the identity
+            // document, not «Cartão de Cidadão». A title renamed in admin stays.
+            $title = $req->title;
+            if ($isIdentityReq && $title === FundingRequiredDocument::CC_TITLE
+                && $holders->contains(fn ($h) => !\App\Support\HolderIdentity::isCc($holderTypes[$h->id]))) {
+                $title = 'Documento de identificação';
+            }
+
             return [
                 'id'            => $req->id,
                 'order'         => $req->order,
-                'title'         => $req->title,
+                'title'         => $title,
                 'subtitle'      => $req->subtitle,
                 'is_required'   => $req->is_required,
                 'is_per_holder' => $req->is_per_holder,
@@ -342,7 +365,52 @@ class DocumentUploadController extends Controller
             'requiredDocuments' => $requiredDocsPayload,
             // LF-1460 — secção «Imóvel»: só existe depois de o pedido sair.
             'propertyRequest' => self::propertyRequestPayload($proposal, $viewUrl),
+            // LF-1560 (fatia 2) — «Obter automaticamente» das Finanças / SS.
+            // null com a flag desligada ou o serviço por configurar.
+            'portalRobot' => self::portalRobotPayload($proposal, $holders, $holderLabels),
         ]);
+    }
+
+    /**
+     * LF-1560 (fatia 2) — o que a página oferece obter automaticamente (por
+     * titular e portal, só o que está pedido, aberto e vazio) e as sessões
+     * das últimas 24 h (para retomar uma aberta e mostrar o que falhou).
+     */
+    private static function portalRobotPayload(Proposal $proposal, $holders, $holderLabels): ?array
+    {
+        if (! \App\Services\PortalRobot\PortalRobotSessionService::available()) {
+            return null;
+        }
+        $service = \App\Services\PortalRobot\PortalRobotSessionService::class;
+        $offer = $service::offer($proposal);
+        $offers = [];
+        foreach ($holders as $holder) {
+            foreach ($service::PORTALS as $portal) {
+                $docs = $offer[$holder->id][$portal] ?? [];
+                if ($docs === []) {
+                    continue;
+                }
+                $offers[] = [
+                    'holder_id'    => $holder->id,
+                    'holder_label' => $holderLabels[$holder->id] ?? null,
+                    'holder_name'  => $holder->name,
+                    'portal'       => $portal,
+                    'portal_label' => $service::PORTAL_LABELS[$portal],
+                    'docs'         => array_map(fn ($d) => [
+                        'doc'   => $d,
+                        'label' => \App\Services\PortalRobot\PortalRobotImportService::DOC_LABELS[$d] ?? $d,
+                    ], $docs),
+                ];
+            }
+        }
+        $sessions = $service::pageSessions($proposal);
+
+        return ($offers === [] && $sessions === []) ? null : [
+            'offers'   => $offers,
+            // sem uuid (MED-1): a página só conhece a sessão que ela própria abriu
+            'sessions' => $sessions,
+            'consent'  => ['version' => $service::CONSENT_VERSION, 'text' => $service::CONSENT_TEXT],
+        ];
     }
 
     /**
@@ -520,7 +588,7 @@ class DocumentUploadController extends Controller
         // exige o titular. Antes aceitava-se um slot de outro tipo (o ficheiro
         // ficava arquivado fora do ciclo de validação) ou um CC sem titular.
         $financingType = (string) ($proposal->proposalDetails?->financing_type ?? '');
-        $slotIds = \App\Support\FundingDocumentsMode::rowsQuery($financingType)->pluck('id');
+        $slotIds = \App\Support\FundingDocumentsMode::rowsForProposal($financingType, $proposal->id)->pluck('id');
         if (! $slotIds->contains($requiredDoc->id)) {
             throw \Illuminate\Validation\ValidationException::withMessages([
                 'required_document_id' => 'Este documento não faz parte do pedido deste processo.',
@@ -532,7 +600,20 @@ class DocumentUploadController extends Controller
             ]);
         }
 
-        return self::underRgpdLock($proposal, function (Proposal $locked) use ($request, $proposal, $requiredDoc, $validated) {
+        // LF-1104: o pedido do CC é o do documento de identificação do titular.
+        // Um titular com passaporte / título de residência / outro carrega um
+        // documento único desse tipo (sem lado), gravado com o tipo: nunca é
+        // lido como CC (nem pela leitura do CC, que só aceita CCs).
+        $identityType = $requiredDoc->isCcSlot()
+            ? \App\Support\HolderIdentity::type(\App\Models\AccountHolder::whereKey($validated['account_holder_id'])->value('identity_document_type'))
+            : null;
+        if ($identityType !== null && !\App\Support\HolderIdentity::isCc($identityType)) {
+            $validated['cc_side'] = null;
+        } else {
+            $identityType = null;
+        }
+
+        return self::underRgpdLock($proposal, function (Proposal $locked) use ($request, $proposal, $requiredDoc, $validated, $identityType) {
             // Relido debaixo do bloqueio, como no deleteUpload: o processo pode
             // ter sido encerrado entre a verificação acima e este ponto.
             if ($closed = self::closedRequestRefusal($locked, 'file')) {
@@ -561,7 +642,8 @@ class DocumentUploadController extends Controller
                     $proposal,
                     $requiredDoc,
                     $validated['account_holder_id'] ?? null,
-                    $validated['cc_side'] ?? null
+                    $validated['cc_side'] ?? null,
+                    $identityType
                 );
             } catch (\Throwable $e) {
                 Log::error('Failed to store funding document upload', [
@@ -682,7 +764,10 @@ class DocumentUploadController extends Controller
                 if (! $current || ($refusal = PropertyDocumentRequestService::clientDeleteRefusal($current)) !== null) {
                     return back()->withErrors(['file' => $refusal ?? 'Documento não encontrado.']);
                 }
-                DocumentStorageService::deleteDocument($current);
+                // LF-100724 — o disco recusou: o ficheiro continua lá, não se diz que saiu.
+                if (! DocumentStorageService::deleteDocument($current)) {
+                    return back()->withErrors(['file' => 'Não foi possível apagar o ficheiro. Tente novamente; se voltar a acontecer, contacte o suporte.']);
+                }
 
                 return back();
             });
@@ -750,7 +835,10 @@ class DocumentUploadController extends Controller
                 return back()->withErrors(['file' => $refusal]);
             }
 
-            DocumentStorageService::deleteDocument($current);
+            // LF-100724 — o disco recusou: o ficheiro continua lá, não se diz que saiu.
+            if (! DocumentStorageService::deleteDocument($current)) {
+                return back()->withErrors(['file' => 'Não foi possível apagar o ficheiro. Tente novamente; se voltar a acontecer, contacte o suporte.']);
+            }
 
             return back();
         });
@@ -812,7 +900,7 @@ class DocumentUploadController extends Controller
         }
         // The Cartão de Cidadão is mandatory for every holder.
         if (!$proposal->ccRequirementMet()) {
-            return back()->withErrors(['submit' => 'É obrigatório o Cartão de Cidadão de cada titular para submeter.']);
+            return back()->withErrors(['submit' => 'É obrigatório o documento de identificação de cada titular para submeter (do Cartão de Cidadão, a frente e o verso).']);
         }
         // Partial submission with staging: needs at least one document, and
         // there must be something new to publish (a pending upload, or a first

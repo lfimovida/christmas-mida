@@ -14,6 +14,14 @@ const HistoryEntry = ({ title, text }) => {
     );
 };
 
+// LF-1628: a row the platform wrote (the portal robot, scheduled sends) has no
+// user; it used to break the whole modal.
+export function submittedBy(user) {
+    if (!user) return "Plataforma (automático)";
+    const role = user.roles?.[0]?.display_name;
+    return role ? `${user.name} (${role})` : user.name;
+}
+
 const HistoryInfo = ({ history }) => {
     return (
         <div className="p-3 rounded-2xl bg-white flex flex-col space-y-2">
@@ -22,11 +30,12 @@ const HistoryInfo = ({ history }) => {
                 text={history.status?.name ?? "—"}
             />
 
+            {/* LF-1628: 24-hour clock (`hh` read 14:03 as 02:03). */}
             <HistoryEntry
                 title="Data"
                 text={format(
                     new Date(history.created_at),
-                    "dd/MM/yyyy hh:mm:ss"
+                    "dd/MM/yyyy HH:mm:ss"
                 )}
             />
 
@@ -34,7 +43,7 @@ const HistoryInfo = ({ history }) => {
                 title="Notas"
                 text={history.description ?? "Sem comentários"}
             />
-            <HistoryEntry title="Submetida por" text={`${history.user.name} (${history.user.roles.length > 0 && history.user.roles[0].display_name})`} />
+            <HistoryEntry title="Submetida por" text={submittedBy(history.user)} />
         </div>
     );
 };
