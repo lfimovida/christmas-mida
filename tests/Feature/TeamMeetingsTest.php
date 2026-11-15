@@ -48,9 +48,10 @@ class TeamMeetingsTest extends TestCase
         config(['features.whatsapp_teams' => true]);
         Http::fake();
         Notification::fake();
-        // 09:00 em Lisboa (verão) = 08:00 UTC. Em Lisboa: o relógio de teste dá o fuso
-        // às datas lidas da base, e a app corre em Lisboa.
-        Carbon::setTestNow(Carbon::parse('2026-07-01 09:00:00', 'Europe/Lisbon'));
+        // 09:00 em Lisboa (verão) = 08:00 UTC. O relógio de teste dá o seu fuso às
+        // datas lidas da base: fica no fuso da APP (o mesmo instante), senão com
+        // APP_TIMEZONE=UTC uma reunião gravada às 14:30 UTC lia-se 13:30 (#1247, t3z).
+        Carbon::setTestNow(Carbon::parse('2026-07-01 09:00:00', 'Europe/Lisbon')->setTimezone(config('app.timezone') ?: 'Europe/Lisbon'));
     }
 
     protected function tearDown(): void
@@ -316,7 +317,8 @@ class TeamMeetingsTest extends TestCase
         $byAddress = collect($this->inviteEmails())->keyBy('to');
         $this->assertSame(['copia@example.test', 'maria.proprietaria@example.test'], $byAddress->keys()->sort()->values()->all());
         $this->assertSame($url, $byAddress['maria.proprietaria@example.test']['data']['consent_url']);
-        $this->assertArrayNotHasKey('consent_url', $byAddress['copia@example.test']['data']);
+        // Removed or nulled (#1251 nulls the client-only keys): either way, no link.
+        $this->assertEmpty($byAddress['copia@example.test']['data']['consent_url'] ?? null);
         $this->assertSame(self::ZOOM, $byAddress['copia@example.test']['data']['join_url']);
 
         $render = fn ($n, $to) => (string) $n->toMail($to)->render();
@@ -330,7 +332,7 @@ class TeamMeetingsTest extends TestCase
         });
         Notification::assertSentTo($ceo, TeamMeetingInviteNotification::class, function ($n) use ($ceo, $render) {
             $data = (fn () => $this->data)->call($n);
-            $this->assertArrayNotHasKey('consent_url', $data);
+            $this->assertEmpty($data['consent_url'] ?? null);
             $this->assertStringNotContainsString('/publico/gravacao/', $render($n, $ceo));
 
             return true;
