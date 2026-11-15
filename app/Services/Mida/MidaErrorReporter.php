@@ -154,7 +154,7 @@ class MidaErrorReporter
         if ($exceptions !== []) {
             $safe->setExceptions($exceptions);
         }
-        foreach (['mida.kind', 'mida.tool', 'mida.provider', 'mida.stage', 'mida.exception', 'mida.azure_status', 'mida.streaming'] as $key) {
+        foreach (['mida.kind', 'mida.tool', 'mida.provider', 'mida.stage', 'mida.exception', 'mida.azure_status', 'mida.azure_code', 'mida.streaming'] as $key) {
             $value = $event->getTags()[$key] ?? null;
             if (! is_string($value)) {
                 continue;
@@ -166,6 +166,7 @@ class MidaErrorReporter
                 'mida.stage' => in_array($value, ['turn', 'send', 'persist', 'stream', 'memory_recall', 'runtime', 'validation', 'unhandled'], true),
                 'mida.exception' => class_exists($value, false) && is_a($value, Throwable::class, true),
                 'mida.azure_status' => preg_match('/^[1-5][0-9]{2}$/', $value) === 1,
+                'mida.azure_code' => preg_match('/^[A-Za-z0-9_.-]{1,64}$/', $value) === 1,
                 'mida.streaming' => in_array($value, ['true', 'false'], true),
                 default => false,
             };
@@ -229,12 +230,14 @@ class MidaErrorReporter
      * The Azure call failed. $status is the HTTP status when we have one (the
      * useful signal: 429 = throttled, 401 = key rotated, 404 = deployment gone).
      */
-    public function captureProviderFailure(#[\SensitiveParameter] Throwable $e, #[\SensitiveParameter] string $provider, ?int $status, #[\SensitiveParameter] ?User $user, ?int $conversationId, bool $streaming = false): void
+    public function captureProviderFailure(#[\SensitiveParameter] Throwable $e, #[\SensitiveParameter] string $provider, ?int $status, #[\SensitiveParameter] ?User $user, ?int $conversationId, bool $streaming = false, ?string $errorCode = null): void
     {
         $this->capture($e, array_filter([
             'mida.kind' => 'provider',
             'mida.provider' => $this->safeIdentifier($provider),
             'mida.azure_status' => $status !== null ? (string) $status : null,
+            // LF-100895: «content_filter» vs «invalid_request» etc.; identifier-shaped only.
+            'mida.azure_code' => $errorCode !== null && preg_match('/^[A-Za-z0-9_.-]{1,64}$/', $errorCode) === 1 ? $errorCode : null,
             'mida.streaming' => $streaming ? 'true' : 'false',
         ], fn ($v) => $v !== null), $user, $conversationId, 'Mida provider failed');
     }

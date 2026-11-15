@@ -15,7 +15,8 @@ use RuntimeException;
  */
 class MidaProviderException extends RuntimeException
 {
-    public function __construct(#[\SensitiveParameter] string $message, public readonly ?int $status = null)
+    /** @param ?string $errorCode the provider's machine code (LF-100895), never its message */
+    public function __construct(#[\SensitiveParameter] string $message, public readonly ?int $status = null, public readonly ?string $errorCode = null)
     {
         parent::__construct($message);
     }

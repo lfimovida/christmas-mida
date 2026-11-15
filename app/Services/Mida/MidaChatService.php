@@ -1201,6 +1201,7 @@ class MidaChatService
                 $user,
                 $conversation->id,
                 $emit !== null,
+                $e instanceof MidaProviderException ? $e->errorCode : null,
             );
 
             if ($e instanceof MidaProviderException) {
