@@ -1365,7 +1365,7 @@ Route::middleware('auth')->group(function () {
     // Imobiliário. NÃO ENVIA NADA (grava «Simulação — não enviado»). Flag
     // WHATSAPP_TEAMS_ENABLED desligada = 404. O acesso é o da página do assunto
     // (apólice / processo de imobiliário), verificado no controlador.
-    Route::group(['prefix' => 'whatsapp-equipas/{subject}/{id}', 'middleware' => ['throttle:60,1', 'authz:resolveWritable']], function () {
+    Route::group(['prefix' => 'whatsapp-equipas/{subject}/{id}', 'middleware' => ['throttle:team-whatsapp', 'authz:resolveWritable']], function () {
         Route::post('/mensagens', [\App\Http\Controllers\TeamWhatsAppController::class, 'send'])->whereIn('subject', ['apolice', 'imobiliario'])->whereNumber('id')->name('team-whatsapp.send');
         // Só fora de produção: uma mensagem «do cliente» para a demonstração.
         Route::post('/simular-recebida', [\App\Http\Controllers\TeamWhatsAppController::class, 'simulateInbound'])->whereIn('subject', ['apolice', 'imobiliario'])->whereNumber('id')->name('team-whatsapp.simulate-inbound');
