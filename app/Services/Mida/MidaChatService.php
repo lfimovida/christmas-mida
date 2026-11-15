@@ -645,7 +645,11 @@ class MidaChatService
             }
             // Counts and list rows already have server-owned presentation.
             // They require no per-process model generation or discarded final.
-            if ($sources !== [] && $historyCarried === [] && collect($sources)->every(fn ($source) => $source['deterministic'] ?? false)) {
+            // LF-100884 — only when a row came back: an empty list has nothing
+            // server-owned to show (the person read «Não consegui gerar uma
+            // resposta»), and no process data for the model to keep out of.
+            if ($sources !== [] && $historyCarried === [] && collect($sources)->every(fn ($source) => $source['deterministic'] ?? false)
+                && collect($sources)->contains(fn ($source) => ($source['proposal_id'] ?? null) !== null)) {
                 $final = ['content' => ''];
                 break;
             }
