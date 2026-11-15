@@ -4557,7 +4557,7 @@ class ProcessManagementController extends Controller
                             'funding_documents_request', $holder, $proposal
                         ),
                         'nif' => $isCoordinator ? 'N/A' : $holder->nif,
-                        'birth_date' => $holder->birth_date,
+                        'birth_date' => $isCoordinator ? null : $holder->birth_date, // LF-100916: masked like nif/phone
                         'first_holder' => $holder->first_holder,
                         // Set only for a titular added to a process already
                         // running (LF-100084) — his RGPD and documents are dated
