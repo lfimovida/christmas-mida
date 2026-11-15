@@ -38,7 +38,7 @@ const GOOGLE_ADS_ID = 'AW-TESTE';
 let loads = 0;
 
 /** Um browser mínimo: cookies, <head>, eventos e o que as tags tocam. */
-function fakeBrowser({ cookies = {}, tracking = {} } = {}) {
+function fakeBrowser({ cookies = {}, tracking = {}, pathname = '/', referrer = '' } = {}) {
     const jar = new Map(Object.entries(cookies));
     const injected = [];
     const events = new EventTarget();
@@ -57,6 +57,7 @@ function fakeBrowser({ cookies = {}, tracking = {} } = {}) {
                 jar.set(name, pair.slice(pair.indexOf('=') + 1));
             }
         },
+        referrer,
         head: { appendChild: (el) => injected.push(el) },
         createElement: (tag) => ({ tagName: tag }),
         getElementsByTagName: () => [{ parentNode: { insertBefore: (el) => injected.push(el) } }],
@@ -64,7 +65,13 @@ function fakeBrowser({ cookies = {}, tracking = {} } = {}) {
 
     const window = {
         __lfTracking: { googleAdsId: GOOGLE_ADS_ID, googleAdsConversionLabel: 'rotulo', metaPixelId: '123', ...tracking },
-        location: { hostname: 'lf-staging-consent.outsmartis.dev', protocol: 'https:', reload: () => { reloads += 1; } },
+        location: {
+            hostname: 'lf-staging-consent.outsmartis.dev',
+            protocol: 'https:',
+            pathname,
+            href: `https://lf-staging-consent.outsmartis.dev${pathname}`,
+            reload: () => { reloads += 1; },
+        },
         addEventListener: events.addEventListener.bind(events),
         removeEventListener: events.removeEventListener.bind(events),
         dispatchEvent: events.dispatchEvent.bind(events),
@@ -261,4 +268,71 @@ test('quem entrou e saiu sem recarregar volta a ter tags sem recarregar', async 
 
     assert.equal(browser.reloads(), 0);
     assert.ok(browser.sources().some((src) => src.includes('googletagmanager.com')));
+});
+
+// LF-100874 — as páginas de token do cliente (/publico/docs/<token>, …) nunca
+// carregam as tags: o gtag e o pixel mandam o URL, e o token é a credencial.
+// O servidor já não publica os IDs nelas; isto é a segunda rede, no browser.
+
+const TOKEN = 'Ab3dEf6hIj9kLm2nOp5qRs8tUv1wXy4zAb3dEf6hIj9kLm2nOp5qRs8tUv1wXy4z';
+
+test('numa página de token nada carrega, mesmo com marketing aceite e IDs na página', async () => {
+    for (const pathname of [`/publico/docs/${TOKEN}`, `/publico/escolha/${TOKEN}`, '/publico/simulacoes', `/marketing/confirmar/${TOKEN}`]) {
+        const browser = fakeBrowser({ cookies: { lf_cookie_consent: MARKETING_ONLY }, pathname });
+        const { initTracking } = await freshTracking();
+
+        initTracking();
+
+        assert.deepEqual(browser.sources(), [], pathname);
+        assert.equal(browser.window.gtag, undefined, pathname);
+        assert.equal(browser.window.fbq, undefined, pathname);
+    }
+});
+
+test('nos simuladores as tags carregam e o gtag recebe o URL sem tokens', async () => {
+    const browser = fakeBrowser({
+        cookies: { lf_cookie_consent: MARKETING_ONLY },
+        pathname: '/publico/simular/vida-pleno',
+        referrer: `https://lf-staging-consent.outsmartis.dev/publico/docs/${TOKEN}?x=${TOKEN}#a`,
+    });
+    const { initTracking } = await freshTracking();
+
+    initTracking();
+
+    assert.ok(browser.sources().some((src) => src.includes('googletagmanager.com')));
+    const configCall = browser.window.dataLayer.map((args) => [...args]).find((args) => args[0] === 'config');
+    assert.deepEqual(configCall[2], {
+        page_location: 'https://lf-staging-consent.outsmartis.dev/publico/simular/vida-pleno',
+        page_referrer: 'https://lf-staging-consent.outsmartis.dev/publico/docs/:token',
+    });
+});
+
+test('uma visita Inertia de um simulador para uma página de token recarrega para tirar as tags', async () => {
+    const browser = fakeBrowser({ cookies: { lf_cookie_consent: MARKETING_ONLY }, pathname: '/publico/simular/saude' });
+    const { initTracking, setTrackingAuthenticated } = await freshTracking();
+
+    initTracking();
+    assert.ok(browser.sources().length > 0);
+
+    browser.window.location.pathname = `/publico/docs/${TOKEN}`;
+    setTrackingAuthenticated(false);
+
+    assert.equal(browser.reloads(), 1);
+});
+
+test('scrubUrl e isTagFreePath', async () => {
+    fakeBrowser();
+    const { scrubUrl, isTagFreePath } = await freshTracking();
+
+    assert.equal(scrubUrl(`https://lfimovida.pt/publico/rgpd/${TOKEN}/aceitar?t=1#x`), 'https://lfimovida.pt/publico/rgpd/:token/aceitar');
+    assert.equal(scrubUrl('https://lfimovida.pt/x/123e4567-e89b-12d3-a456-426614174000'), 'https://lfimovida.pt/x/:token');
+    assert.equal(scrubUrl('https://lfimovida.pt/imoveis/apartamento-t2-lisboa'), 'https://lfimovida.pt/imoveis/apartamento-t2-lisboa');
+    assert.equal(scrubUrl(''), '');
+    assert.equal(scrubUrl('not a url'), '');
+
+    assert.equal(isTagFreePath('/publico/simular/vida-pleno'), false);
+    assert.equal(isTagFreePath('/'), false);
+    assert.equal(isTagFreePath('/cookies'), false);
+    assert.equal(isTagFreePath('/publico'), true);
+    assert.equal(isTagFreePath(`/reset-password/${TOKEN}`), true);
 });
