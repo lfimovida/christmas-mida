@@ -19,16 +19,16 @@ export default function Public404({ linkUnavailable = false }) {
                                     404
                                 </p>
                             )}
-                            <h2 className="text-3xl sm:text-4xl md:text-5xl font-black text-white uppercase mb-6">
+                            <h2 className="text-3xl sm:text-4xl md:text-5xl font-black text-neutral-900 uppercase mb-6">
                                 {linkUnavailable ? "Este link não está disponível" : "Página não encontrada"}
                             </h2>
                             {linkUnavailable ? (
-                                <p className="text-lg sm:text-xl text-white/90 mb-8">
+                                <p className="text-lg sm:text-xl text-neutral-700 mb-8">
                                     Pode estar incompleto ou já não ser válido. Procure o email mais recente do
                                     Grupo L&amp;F ou contacte o seu consultor para receber um novo link.
                                 </p>
                             ) : (
-                                <p className="text-lg sm:text-xl text-white/90 mb-8">
+                                <p className="text-lg sm:text-xl text-neutral-700 mb-8">
                                     A página que procura não existe ou foi movida.
                                     <br />
                                     Verifique o URL ou volte à página inicial.
