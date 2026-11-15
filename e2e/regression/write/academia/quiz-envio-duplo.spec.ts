@@ -113,14 +113,17 @@ test.describe('Academia — entrega do teste de avaliação (LF-100399, LF-10056
     expect(dup.status(), 'question_id repetido').toBe(422);
     expect(Object.keys((await dup.json()).errors ?? {})).toContain('answers.1.question_id');
 
-    // 5. LF-100564: duas entregas válidas ao mesmo tempo → ambas levam ao resultado.
+    // 5. LF-100564: várias entregas válidas ao mesmo tempo (5, para a corrida
+    // acontecer mesmo com a latência da staging). Nível «smoke»: o bloqueio e o
+    // índice único (attempt_id, question_id) já impedem respostas a dobrar, por
+    // isso o que esta parte apanha é sobretudo um 500 na corrida.
     const answers = [q1, q2].map((q) => ({ question_id: q.id, selected_option_id: right(q).id }));
     const headers = await xsrf(page);
     const both = await Promise.all(
-      [0, 1].map(() => page.request.post(submitUrl, { headers, data: { answers }, maxRedirects: 0 })),
+      [0, 1, 2, 3, 4].map(() => page.request.post(submitUrl, { headers, data: { answers }, maxRedirects: 0 })),
     );
-    // A que chega depois da outra acabar volta para trás («já foi submetido»);
-    // a que espera pelo bloqueio vai para o resultado da primeira. Nunca um 500.
+    // As que chegam depois de uma acabar voltam para trás («já foi submetido»);
+    // as que esperam pelo bloqueio vão para o resultado da primeira. Nunca um 500.
     const showPath = `/academia/tentativas/${attemptId}`;
     for (const res of both) {
       expect(res.status(), 'entrega simultânea').toBe(302);

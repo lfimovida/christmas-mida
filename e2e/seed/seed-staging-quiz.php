@@ -59,10 +59,12 @@ foreach ([$envUrl, $appUrl] as $u) {
         refuse("APP_URL {$u} é o DEV (lf.outsmartis.dev)");
     }
 }
-if (preg_match('~//(lf\.outsmartis\.dev|([a-z0-9-]+\.)?lfimovida\.pt)\b~i', $appUrl)) {
+if (preg_match('~//(lf\.outsmartis\.dev|([a-z0-9-]+\.)?lfimovida\.pt)(?=[:/?#]|$)~i', $appUrl)) {
     refuse("APP_URL {$appUrl} é DEV ou produção");
 }
-if (! preg_match('~//lf-staging-[a-z0-9-]+\.outsmartis\.dev\b~i', $appUrl)) {
+// O host acaba aí (porta, caminho ou fim): `\b` deixava passar
+// lf-staging-x.outsmartis.dev.outro-dominio (revisão t3y, #1186).
+if (! preg_match('~//lf-staging-[a-z0-9-]+\.outsmartis\.dev(?=[:/?#]|$)~i', $appUrl)) {
     refuse("APP_URL {$appUrl} não é uma staging (lf-staging-*.outsmartis.dev)");
 }
 if ((string) config('app.env') === 'production') {
