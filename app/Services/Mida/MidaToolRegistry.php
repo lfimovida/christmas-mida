@@ -2909,6 +2909,14 @@ class MidaToolRegistry
         return $result;
     }
 
+    /** The turn talks about notifications/alerts or about marking things read. */
+    private static function asksAboutNotifications(#[\SensitiveParameter] ?string $text): bool
+    {
+        $text = mb_strtolower(\Illuminate\Support\Str::ascii((string) $text));
+
+        return (bool) preg_match('/\b(notifica\w*|avisos?|alertas?|lid[oa]s?|vist[oa]s?|por ler)\b/u', $text);
+    }
+
     private function markNotificationRead(array $args, User $user): array
     {
         $all = (bool) ($args['all'] ?? false);
@@ -2919,6 +2927,14 @@ class MidaToolRegistry
         }
 
         if ($all) {
+            if ($this->isDryRun($args) && ! self::asksAboutNotifications($this->turnText)) {
+                // LF-100887 — DEV 15/11: «Marca as comissões do mês passado como
+                // pagas» came back as «marcar TODAS as notificações como lidas»:
+                // with no tool for the real ask, the model offered the nearest
+                // write. A bulk mark is only previewed when the person talked
+                // about notifications.
+                return $this->fail('O utilizador não pediu para marcar notificações. Não proponha esta ação: diga-lhe que a Mida não faz o que pediu e indique o ecrã da aplicação onde o pode fazer.');
+            }
             if ($this->isDryRun($args)) {
                 return $this->preview('mark_notification_read', [
                     'ação' => 'marcar TODAS as notificações como lidas',
