@@ -22,7 +22,11 @@ use Throwable;
  *
  * Retention (usage per employee is personal data): rows older than
  * RETENTION_DAYS are deleted, opportunistically on write (1 in PRUNE_ODDS),
- * and with the account (User::deleting).
+ * and with the account (User::deleting). The prune on write is skipped
+ * inside a caller's transaction.
+ *
+ * Known limit: an embeddings request that times out (ConnectionException,
+ * no HTTP status) leaves no row; HTTP error statuses are recorded as failed.
  */
 final class MidaAiUsageRecorder
 {
@@ -42,6 +46,9 @@ final class MidaAiUsageRecorder
 
     /** Test hook: force (true/false) or leave to chance (null) the prune on write. */
     public static ?bool $pruneOnWrite = null;
+
+    /** Test hook: the transaction level that counts as "no caller transaction" (RefreshDatabase opens one). */
+    public static int $baseTransactionLevel = 0;
 
     /**
      * Run $callback with extra ids attached to every row it records (today:
@@ -131,7 +138,9 @@ final class MidaAiUsageRecorder
                 'created_at' => now(),
             ]);
 
-            if (self::$pruneOnWrite ?? random_int(1, self::PRUNE_ODDS) === 1) {
+            // Never inside a caller's transaction: a deadlock on the DELETE
+            // would roll back the caller's work while we swallow the error.
+            if (DB::transactionLevel() <= self::$baseTransactionLevel && (self::$pruneOnWrite ?? random_int(1, self::PRUNE_ODDS) === 1)) {
                 self::prune();
             }
         } catch (Throwable $e) {

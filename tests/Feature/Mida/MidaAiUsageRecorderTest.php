@@ -46,11 +46,13 @@ class MidaAiUsageRecorderTest extends TestCase
         ]);
         Http::preventStrayRequests();
         MidaAiUsageRecorder::$pruneOnWrite = false;
+        MidaAiUsageRecorder::$baseTransactionLevel = DB::transactionLevel();
     }
 
     protected function tearDown(): void
     {
         MidaAiUsageRecorder::$pruneOnWrite = null;
+        MidaAiUsageRecorder::$baseTransactionLevel = 0;
         parent::tearDown();
     }
 
@@ -212,6 +214,46 @@ class MidaAiUsageRecorderTest extends TestCase
         (new AzureOpenAIProvider)->chat($this->prompt());
 
         $this->assertSame(['gpt-test-1784'], DB::table('mida_ai_usage')->pluck('model')->all(), 'the old row went, the new one stayed');
+    }
+
+    public function test_the_prune_on_write_never_runs_inside_a_callers_transaction(): void
+    {
+        DB::table('mida_ai_usage')->insert(['provider' => 'azure', 'model' => 'old', 'kind' => 'chat', 'outcome' => 'ok',
+            'created_at' => now()->subDays(MidaAiUsageRecorder::RETENTION_DAYS + 5)]);
+        MidaAiUsageRecorder::$pruneOnWrite = true;
+        Http::fake(['lf1784-fake.openai.azure.com/*' => Http::response($this->completion())]);
+
+        DB::transaction(fn () => (new AzureOpenAIProvider)->chat($this->prompt()));
+
+        $this->assertEqualsCanonicalizing(['old', 'gpt-test-1784'], DB::table('mida_ai_usage')->pluck('model')->all());
+    }
+
+    public function test_a_call_that_waits_through_429s_records_one_ok_row_with_its_attempts(): void
+    {
+        Http::fake(['lf1784-fake.openai.azure.com/*' => Http::sequence()
+            ->push(['error' => ['code' => '429']], 429, ['Retry-After' => '0'])
+            ->push(['error' => ['code' => '429']], 429, ['Retry-After' => '0'])
+            ->push($this->completion())]);
+
+        (new AzureOpenAIProvider(sleeper: static function (float $s): void {}))->chat($this->prompt());
+
+        $row = DB::table('mida_ai_usage')->sole();
+        $this->assertSame('ok', $row->outcome);
+        $this->assertSame(3, (int) $row->attempts);
+        $this->assertSame(120, (int) $row->prompt_tokens);
+    }
+
+    public function test_a_response_format_retry_records_one_ok_row(): void
+    {
+        Http::fake(['lf1784-fake.openai.azure.com/*' => Http::sequence()
+            ->push(['error' => ['code' => 'BadRequest', 'message' => "Invalid parameter: 'response_format' of type 'json_schema' is not supported with this model.", 'param' => 'response_format']], 400)
+            ->push($this->completion())]);
+
+        (new AzureOpenAIProvider(responseFormat: ['type' => 'json_object']))->chat($this->prompt());
+
+        $row = DB::table('mida_ai_usage')->sole();
+        $this->assertSame('ok', $row->outcome);
+        $this->assertSame(2, (int) $row->attempts);
     }
 
     public function test_deleting_the_account_deletes_its_usage(): void
