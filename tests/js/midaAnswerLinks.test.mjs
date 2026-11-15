@@ -41,6 +41,9 @@ test('midaLinkHref keeps platform paths, own origin, official sources and plain 
         'HTTPS://WWW.ASF.COM.PT/x': 'https://www.asf.com.pt/x',
         'https://www.bportugal.pt/x?y=1': 'https://www.bportugal.pt/x?y=1',
         'https://www.lfimovida.pt/contactos': 'https://www.lfimovida.pt/contactos',
+        // A ligação ELI do DRE (MidaDreFeedClient, config/mida_dre_history.php) e a série da Euribor (BpstatProvider).
+        'https://data.dre.pt/eli/dec-lei/79/2026/03/17/p/dre/pt/pdf': 'https://data.dre.pt/eli/dec-lei/79/2026/03/17/p/dre/pt/pdf',
+        'https://bpstat.bportugal.pt/serie/12345': 'https://bpstat.bportugal.pt/serie/12345',
         'tel:+351 912 345 678': 'tel:+351 912 345 678',
     };
     for (const [href, expected] of Object.entries(allowed)) {

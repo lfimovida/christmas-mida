@@ -22,6 +22,7 @@ class MidaLinkPolicyTest extends TestCase
             'https://lf.example.pt/processos/detalhe/1',
             'https://files.diariodarepublica.pt/1s/2026/09/a.pdf', 'http://www.impic.pt/lista', 'HTTPS://WWW.ASF.COM.PT/x',
             'https://www.bportugal.pt/x?y=1', 'https://www.lfimovida.pt/contactos',
+            'https://data.dre.pt/eli/dec-lei/79/2026/03/17/p/dre/pt/pdf', 'https://bpstat.bportugal.pt/serie/12345',
         ]);
     }
 

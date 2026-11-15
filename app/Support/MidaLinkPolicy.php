@@ -22,10 +22,10 @@ final class MidaLinkPolicy
 {
     public const HOSTS = [
         'lfimovida.pt', 'www.lfimovida.pt',
-        'diariodarepublica.pt', 'www.diariodarepublica.pt', 'files.diariodarepublica.pt', 'dre.pt', 'www.dre.pt',
+        'diariodarepublica.pt', 'www.diariodarepublica.pt', 'files.diariodarepublica.pt', 'dre.pt', 'www.dre.pt', 'data.dre.pt',
         'impic.pt', 'www.impic.pt',
         'asf.com.pt', 'www.asf.com.pt',
-        'bportugal.pt', 'www.bportugal.pt',
+        'bportugal.pt', 'www.bportugal.pt', 'bpstat.bportugal.pt',
     ];
 
     public static function allows(mixed $url): bool
