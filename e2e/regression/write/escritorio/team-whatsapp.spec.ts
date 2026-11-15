@@ -45,8 +45,24 @@ test.describe('WhatsApp das equipas — CEO', () => {
       await gotoReady(page, s.path());
       const panel = page.getByTestId('team-whatsapp-panel');
       await expect(panel).toHaveCount(1);
-      await expect(panel).toHaveAttribute('aria-label', `WhatsApp ${s.team}`);
+      // LF-1772 (#1240): o painel passou a «Comunicações <equipa>».
+      await expect(panel).toHaveAttribute('aria-label', `Comunicações ${s.team}`);
       await expect(panel.getByTestId('team-whatsapp-simulation-note')).toContainText('Nada é enviado ao cliente');
+
+      // LF-1772 (#1240): texto livre só com a janela de 24 h aberta. Os
+      // registos da demo podem ter mais de 24 h: abre-a com uma mensagem do
+      // cliente simulada (só DEV/stagings). A janela em si: team-communications.spec.ts.
+      if ((await panel.getByTestId('team-whatsapp-window').getAttribute('data-open')) === 'false') {
+        const dev = panel.getByTestId('team-whatsapp-dev-inbound');
+        await dev.locator('summary').click();
+        await dev.getByLabel('Mensagem do cliente (simulada)').fill(e2eName(`WA ${s.team} cliente`));
+        await dev.getByRole('button', { name: 'Simular recebida' }).click();
+        await expect(panel.getByTestId('team-whatsapp-window')).toHaveAttribute('data-open', 'true');
+        await page.reload();
+      }
+      // Com a janela aberta à primeira, o ecrã começa em texto livre; depois de
+      // a abrir nesta página, recarregou-se: idem.
+      await expect(panel.getByTestId('team-whatsapp-template')).toHaveValue('');
 
       const text = e2eName(`WA ${s.team}`);
       await panel.getByLabel('Mensagem para o cliente').fill(text);
