@@ -99,6 +99,7 @@ class CommissionConverterDebtAndExclusionTest extends TestCase
             return $s;
         };
         CommissionToDBConverter::saveToDatabase($fresh(), $this->agent->id);
+        $this->assertEqualsWithDelta(50.00, (float) $this->commission()->cancellation_debt_created, 0.001, 'live control: the refund is owed before the exclusion');
         $this->excludeRow('C');
 
         CommissionToDBConverter::saveToDatabase($fresh(), $this->agent->id);
@@ -108,6 +109,8 @@ class CommissionConverterDebtAndExclusionTest extends TestCase
         $this->assertEqualsWithDelta(0.00, (float) $c->net_amount, 0.001, 'nothing to pay in a payout-off month');
         $this->assertEqualsWithDelta(0.00, (float) $c->retention_fund, 0.001);
         $this->assertEqualsWithDelta(0.00, (float) $c->cancellation_debt_deducted, 0.001);
+        // Debt = the refunds that remain, without the one the DF excluded (CommissionToDBConverter, LF-1393).
+        $this->assertEqualsWithDelta(0.00, (float) $c->cancellation_debt_created, 0.001);
     }
 
     public function test_an_excluded_reversal_comes_out_of_the_gross(): void
