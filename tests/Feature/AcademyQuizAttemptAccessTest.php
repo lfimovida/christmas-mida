@@ -229,6 +229,9 @@ class AcademyQuizAttemptAccessTest extends TestCase
 
         // Quem avalia precisa da chave.
         $this->assertStringContainsString('"is_correct"', $this->attemptJson($response));
+        // LF-100495 (decisão do André 07/11): o teste aqui é do diretor da
+        // academia (formador_id null), não do formador, e a chave vem na mesma.
+        $this->assertNull($this->attempt->quiz->formador_id);
     }
 
     public function test_trainer_of_another_class_is_refused(): void

@@ -246,8 +246,10 @@ class MicrositeSimulatorLeadTest extends TestCase
         $page = $this->get(route('microsite.show', $agent->microsite_slug))->assertOk()->viewData('page');
 
         $this->assertSame('351912345678', $page['props']['agent']['whatsapp']);
+        // LF-1594: o papel sai como rótulo (nunca o nome interno do papel).
+        $this->assertSame('Consultor Exclusivo', $page['props']['agent']['roleLabel']);
         // Nenhum outro campo do utilizador sai para a página pública.
-        $this->assertSame(['name', 'photo', 'slug', 'whatsapp'], array_keys($page['props']['agent']));
+        $this->assertSame(['name', 'photo', 'slug', 'roleLabel', 'whatsapp'], array_keys($page['props']['agent']));
     }
 
     public function test_microsite_whatsapp_keeps_an_international_number_and_drops_the_00(): void

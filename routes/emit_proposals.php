@@ -47,7 +47,9 @@ Route::middleware(['auth', 'proposal'])->group(function () {
             Route::post('/emitir-post', [FundingProposalEmissionController::class, 'emitPost'])->name('proposal.funding-emit-post');
         });
 
-        Route::group(['prefix' => 'seguros'], function () {
+        // LF-100707 — a step whose earlier steps are not in the session goes
+        // back to the first missing one instead of a 500.
+        Route::group(['prefix' => 'seguros', 'middleware' => \App\Http\Middleware\EnsureInsuranceStepPrerequisites::class], function () {
             Route::get('/tipo-de-seguro', [InsuranceProposalEmissionController::class, 'insuranceType'])->name('proposal.insurance-type');
 
             Route::post('/tipo-de-seguro-post', [InsuranceProposalEmissionController::class, 'insuranceTypePost'])->name('proposal.insurance-type-post');

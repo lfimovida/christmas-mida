@@ -208,8 +208,9 @@ class CommissionsDashboardController extends Controller
 
     /**
      * O «Total Líquido» de um extrato: líquido + acertos (como a página Financeira e o recibo).
-     * Precisa do `adjustments_sum_amount` (withSum). Também o lê a página
-     * «Comissões a guardar» (LF-1651), para os dois ecrãs darem o mesmo valor.
+     * Precisa do `adjustments_sum_amount` (withSum). Também o leem a página
+     * «Comissões a guardar» (LF-1651) e o pacote da Contabilidade (LF-1656, total
+     * do recibo do agente), para os ecrãs darem o mesmo valor.
      */
     public static function statementValue(Commission $c): float
     {

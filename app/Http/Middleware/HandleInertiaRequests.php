@@ -107,6 +107,8 @@ class HandleInertiaRequests extends Middleware
                 // painel/consulta-contratos): o cartão da página inicial e o
                 // atalho no separador Contratos da Diretora Financeira.
                 'consultantContracts' => RouteRoleGate::allows($user, 'consultant-contracts.index'),
+                // LF-1656 — «Contabilidade» (flag + CEO/DF, a guarda das rotas).
+                'accounting' => \App\Support\AccountingAccess::allows($user),
                 // LF-100372 — o envelope do topo (caixa inteligente): a mesma
                 // guarda da rota process-email.inbox.
                 'processEmail' => \App\Support\ProcessEmailAccess::canUseMailbox($user),
@@ -260,6 +262,8 @@ class HandleInertiaRequests extends Middleware
             // resposta nos dois lados, por construção.
             'features' => [
                 'experimental' => Features::experimental(),
+                // LF-1683 — banda escura da Plataforma 2.0 (desligada por omissão).
+                'platformV2Shell' => Features::platformV2Shell(),
             ],
         ];
     }

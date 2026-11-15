@@ -24,6 +24,12 @@ também «passa» — por isso as falhas de ambiente aparecem noutros testes.
 | A1/A2 | `regression/public/a11y.spec.ts` — contraste suficiente | 27/10 (main `4d9f14374`): em /inicio já só falha `link-in-text-block` (A2: o link para www.asf.com.pt distingue-se só pela cor); o teste pára na 1.ª página, /simular-credito e /financiamento por re-medir |
 | E7 | `regression/mobile/public-mobile.spec.ts` — aviso de cookies ≤ 30 % do ecrã | 27/10: 338 px de 844 (40 %); era ~45–51 % |
 
+## Backoffice
+
+| Id | Teste | O que falha hoje |
+|---|---|---|
+| — | (nenhum: o LF-100694 saiu a 11/11/2026, corrigido no #965; ver LF-100727) | |
+
 ## Corrigidos (saíram desta lista a 27/10/2026, LF-100566)
 
 Todos corrigidos no LF-100369 (auditoria de UI v2) e medidos verdes na staging

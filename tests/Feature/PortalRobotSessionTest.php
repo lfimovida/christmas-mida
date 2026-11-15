@@ -971,6 +971,32 @@ class PortalRobotSessionTest extends TestCase
                 ->where('portalRobot.sessions.0.status', 'done'));
     }
 
+    public function test_lf100660_a_hand_upload_in_a_shared_slot_stops_offering_both_of_its_documents(): void
+    {
+        $proposal = $this->process();
+        $token = $proposal->docs_request_token;
+        $irsSlot = (int) \App\Models\FundingRequiredDocument::forType('Financiamento a 100%')->where('title', 'Declaração de IRS + Nota de Liquidação')->value('id');
+        // the client uploads one IRS file by hand: it does not say which of the two it is
+        $this->post(route('public.docs.upload', $token), [
+            'required_document_id' => $irsSlot,
+            'account_holder_id'    => $this->holder($proposal)->id,
+            'file'                 => \Illuminate\Http\UploadedFile::fake()->create('irs.pdf', 40, 'application/pdf'),
+        ])->assertSessionHasNoErrors();
+
+        $offered = [];
+        $this->get(route('public.docs.show', ['token' => $token]))
+            ->assertInertia(function (AssertableInertia $page) use (&$offered) {
+                $offered = collect($page->toArray()['props']['portalRobot']['offers'] ?? [])->where('portal', 'at')->flatMap(fn ($o) => array_column($o['docs'], 'doc'))->all();
+            });
+        $this->assertNotContains('at_irs', $offered);
+        $this->assertNotContains('at_liquidacao', $offered, 'the slot was submitted by hand: the other half is not offered either');
+        // the other portal documents are still on offer
+        $this->assertContains('at_domicilio', $offered);
+
+        $this->start($proposal, 'at', ['at_liquidacao'])->assertStatus(422);
+        $this->start($proposal, 'at', ['at_domicilio'])->assertCreated();
+    }
+
     /** The same vector is checked on the Node side (tools/portal-robot/test/stream-unit.test.mjs). */
     public function test_the_signature_matches_the_stream_service_byte_for_byte(): void
     {

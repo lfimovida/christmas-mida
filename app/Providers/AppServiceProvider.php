@@ -244,6 +244,13 @@ class AppServiceProvider extends ServiceProvider
             $request->user() ? 'session-user:'.$request->user()->id : 'session-user-ip:'.$request->ip()
         ));
 
+        // LF-1676 — os passos de uma corrida da Mida no browser (um por clique ou
+        // download). Balde próprio por utilizador, 60/min como antes (o throttle
+        // sem nome que o #1026 trouxe partilhava a chave com os outros sem nome).
+        RateLimiter::for('mida-browser-step', fn (Request $request) => Limit::perMinute(60)->by(
+            $request->user() ? 'mida-browser-step:'.$request->user()->id : 'mida-browser-step-ip:'.$request->ip()
+        ));
+
         // LF-100649 — consultas de profissões/perguntas do simulador de
         // Acidentes Pessoais (falam com a Real Vida, também usadas pelo staff).
         // Balde próprio, por utilizador ou IP; 60/min cobre muito bem uma

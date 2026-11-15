@@ -187,8 +187,9 @@ class ProcessEmailAccessRolesTest extends TestCase
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
                 ->where('processEmailAccess.current', ['CEO'])
+                // LF-1657: a Diretora Financeira passou a ser candidata (só a caixa).
                 ->where('processEmailAccess.roles', fn ($roles) => collect($roles)->pluck('name')->sort()->values()->all()
-                    === ['CEO', 'CreditManager', 'CreditTeamManager', 'SuperAdmin']));
+                    === ['CEO', 'CreditManager', 'CreditTeamManager', 'FinancialDirector', 'SuperAdmin']));
 
         $this->actingAs($this->ceo)
             ->put(route('admin.general-settings.update'), $this->settingsPayload([

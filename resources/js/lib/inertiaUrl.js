@@ -21,3 +21,29 @@ export function replaceUrlKeepingInertia(nextHref, router) {
         : window.history.state;
     window.history.replaceState(state, '', url.toString());
 }
+
+export function syncUrlAfterInertiaNavigation(pageUrl, router, nextUrl) {
+    if (typeof window === 'undefined') return;
+
+    const initial = new URL(pageUrl ?? window.location.href, window.location.href);
+    const sync = () => {
+        const current = window.location.href;
+        if (new URL(current).pathname !== initial.pathname) return;
+
+        const next = nextUrl(current);
+        if (next !== current) replaceUrlKeepingInertia(next, router);
+    };
+
+    // On a direct load, Inertia can finish restoring the URL after React mounts.
+    const offNavigate = router.on?.('navigate', (event) => {
+        const visitedUrl = event.detail?.page?.url;
+        if (visitedUrl && new URL(visitedUrl, initial).href === initial.href) sync();
+    });
+    const frame = window.requestAnimationFrame?.(sync);
+    if (frame === undefined) sync();
+
+    return () => {
+        if (frame !== undefined) window.cancelAnimationFrame(frame);
+        offNavigate?.();
+    };
+}
