@@ -32,12 +32,15 @@ class MidaClientPayslipRuleTest extends TestCase
 
     public static function roles(): array
     {
-        return [['CEO'], ['FinancialDirector'], ['Consultant'], ['CreditManager']];
+        return [['CEO', 1], ['FinancialDirector', 1], ['Consultant', 1], ['CreditManager', 1],
+            // Sem processos de crédito: a regra mandaria para um ecrã que o papel não tem.
+            ['MarketingDirector', 0], ['Trainer', 0]];
     }
 
     #[DataProvider('roles')]
-    public function test_the_payslip_question_reaches_the_model_with_the_rule(string $role): void
+    public function test_the_payslip_question_reaches_the_model_with_the_rule(string $role, int $expected): void
     {
+        $this->assertSame((bool) $expected, \App\Support\ProcessManagementAccess::allows($this->staff($role, 'premise-'.strtolower($role).'@synthetic.test')), 'premissa: acesso aos processos');
         $user = $this->staff($role, 'payslip-'.strtolower($role).'@synthetic.test');
         $chat = MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
         $provider = new class implements MidaProvider
@@ -62,7 +65,7 @@ class MidaClientPayslipRuleTest extends TestCase
 
         $system = $provider->inputs[0][0];
         $this->assertSame('system', $system['role']);
-        $this->assertSame(1, substr_count($system['content'], MidaSystemPrompt::CLIENT_PAYSLIP_RULE), 'a regra RECIBOS, uma vez');
+        $this->assertSame($expected, substr_count($system['content'], MidaSystemPrompt::CLIENT_PAYSLIP_RULE), 'a regra RECIBOS: uma vez com processos, nunca sem');
         $this->assertStringContainsString('documento do processo de crédito', MidaSystemPrompt::CLIENT_PAYSLIP_RULE);
         $this->assertStringContainsString('Comissões', MidaSystemPrompt::CLIENT_PAYSLIP_RULE);
     }
