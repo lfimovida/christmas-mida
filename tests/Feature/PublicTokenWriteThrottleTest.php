@@ -100,6 +100,15 @@ class PublicTokenWriteThrottleTest extends TestCase
         $this->get('/publico/rgpd/'.Str::random(64))->assertStatus(429);
     }
 
+    /** HEAD conta para o mesmo tecto: não é um atalho à volta do limite de leituras. */
+    public function test_head_requests_share_the_read_ceiling(): void
+    {
+        for ($i = 0; $i < 120; $i++) {
+            $this->call('HEAD', '/publico/rgpd/'.Str::random(64))->assertNotFound();
+        }
+        $this->get('/publico/rgpd/'.Str::random(64))->assertStatus(429);
+    }
+
     /** O limitador de leituras não toca nos simuladores públicos do mesmo grupo. */
     public function test_the_read_ceiling_ignores_routes_without_a_token(): void
     {

@@ -462,12 +462,12 @@ class AppServiceProvider extends ServiceProvider
             Limit::perMinute(10)->by('token-action:'.$tokenKey($request)),
             Limit::perMinute(60)->by('token-action-ip:'.$request->ip()),
         ]);
-        // Leituras: tecto por IP em qualquer GET de /publico/ com {token}
+        // Leituras: tecto por IP em qualquer GET/HEAD de /publico/ com {token}
         // (tentar adivinhar links). Posto no grupo /publico inteiro; tudo o
         // resto do grupo (simuladores, escritas, que têm o seu limitador) fica
         // sem limite AQUI. 120/min chega para a página de documentos com o
         // robô a consultar o estado de poucos em poucos segundos.
-        RateLimiter::for('public-token-view', fn (Request $request) => $request->isMethod('GET') && $request->route('token') !== null
+        RateLimiter::for('public-token-view', fn (Request $request) => in_array($request->method(), ['GET', 'HEAD'], true) && $request->route('token') !== null
             ? Limit::perMinute(120)->by('token-view-ip:'.$request->ip())
             : Limit::none());
 
