@@ -51,6 +51,13 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
     /** LF-100363 — o pedido passou a janela de contexto do modelo (400 context_length_exceeded). */
     public const CONTEXT_EXCEEDED_MESSAGE = 'Esta conversa ficou demasiado longa para a Mida — comece uma conversa nova para continuar.';
 
+    /**
+     * LF-100883 — o Azure recusou o pedido pelo filtro de conteúdo (400
+     * `content_filter`, p.ex. o escudo de jailbreak dispara com «ignora as
+     * instruções anteriores»). Repetir o mesmo texto dá o mesmo 400.
+     */
+    public const CONTENT_FILTERED_MESSAGE = 'O serviço de IA recusou este pedido pelas suas regras de conteúdo — repetir o mesmo texto dá o mesmo resultado.';
+
     /** @var Closure(float): void */
     private readonly Closure $sleeper;
 
@@ -694,6 +701,15 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
         return $payload;
     }
 
+    /** Azure's 400 when its content filter (incl. the jailbreak shield) refuses the prompt. */
+    private static function contentFiltered(#[SensitiveParameter] string $body): bool
+    {
+        $error = json_decode($body, true)['error'] ?? null;
+
+        return is_array($error) && (($error['code'] ?? null) === 'content_filter'
+            || ($error['innererror']['code'] ?? null) === 'ResponsibleAIPolicyViolation');
+    }
+
     /** Azure's `error.code` when prompt + max_tokens exceed the model's window. */
     private static function exceedsContext(#[SensitiveParameter] string $body): bool
     {
@@ -722,6 +738,8 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
             $message = $this->rateLimitBudgetSeconds !== null
                 ? self::RATE_LIMITED_MESSAGE
                 : 'O serviço de IA está sobrecarregado. Tente novamente dentro de alguns minutos.';
+        } elseif ($status === 400 && self::contentFiltered($body)) {
+            $message = self::CONTENT_FILTERED_MESSAGE;
         } elseif ($status === 400 && self::exceedsContext($body)) {
             // LF-100363 — o pedido não cabe na janela do modelo. Repetir dá o
             // mesmo 400; só uma conversa nova (histórico vazio) volta a caber.

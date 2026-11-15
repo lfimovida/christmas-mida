@@ -20,6 +20,8 @@ class MidaProviderException extends RuntimeException
         parent::__construct($message);
     }
 
+    public const CONTENT_FILTERED_PUBLIC = 'Não posso responder a esse pedido tal como está escrito. Reformule a pergunta e tente de novo.';
+
     public static function publicMessage(?int $status): string
     {
         return match (true) {
@@ -39,6 +41,10 @@ class MidaProviderException extends RuntimeException
             'A conversa já não está disponível.' => 'A conversa já não está disponível.',
             'O contexto da Mida deixou de estar disponível.' => 'O contexto da Mida deixou de estar disponível.',
             MidaWriteGate::STALE_PUBLIC => MidaWriteGate::STALE_PUBLIC,
+            // LF-100883 — both mean «repeating the same thing fails again»; the
+            // generic «Tente novamente» sent people into a loop.
+            AzureOpenAIProvider::CONTEXT_EXCEEDED_MESSAGE => AzureOpenAIProvider::CONTEXT_EXCEEDED_MESSAGE,
+            AzureOpenAIProvider::CONTENT_FILTERED_MESSAGE => self::CONTENT_FILTERED_PUBLIC,
             default => self::publicMessage($exception instanceof self ? $exception->status : null),
         };
     }
