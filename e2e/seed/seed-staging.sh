@@ -46,3 +46,23 @@ export E2E_SEED_DRY_RUN="$DRY"
 docker exec -i \
   -e E2E_SEED_PASSWORD -e E2E_SEED_ROLES -e E2E_SEED_DRY_RUN \
   -w /var/www/html "$APP" php < "$HERE/seed-staging-users.php"
+
+# LF-100913: depois dos utilizadores, a turma, o teste, o rascunho e a sessão de
+# OUTRO formador (sintético) que a spec regression/academia/academy-scope.spec.ts
+# abre com o Formador do lado só-leitura (403) e com o Diretor da Academia (200).
+# O formador do lado só-leitura é o E2E_TRAINER_EMAIL do .env.e2e (o seed recusa
+# sem ele). Ids em e2e/.auth/academy-scope.json — E2E_ACADEMY_SCOPE_FILE aponta para lá.
+SCOPE_FILE="$HERE/../.auth/academy-scope.json"
+mkdir -p "$(dirname "$SCOPE_FILE")"
+scope_env() { [[ -f "$HERE/../../.env.e2e" ]] && sed -n "s/^$1=//p" "$HERE/../../.env.e2e" | head -1 | sed 's/^"\(.*\)"$/\1/' || true; }
+E2E_SCOPE_TRAINER_EMAIL="${E2E_SCOPE_TRAINER_EMAIL:-$(scope_env E2E_TRAINER_EMAIL)}"
+export E2E_SCOPE_TRAINER_EMAIL
+SCOPE_OUT="$(docker exec -i \
+  -e E2E_SEED_DRY_RUN -e E2E_SCOPE_TRAINER_EMAIL \
+  -w /var/www/html "$APP" php < "$HERE/seed-staging-academy-scope.php")"
+printf '%s\n' "$SCOPE_OUT" | /usr/bin/grep -v '^E2E_ACADEMY_SCOPE_JSON=' || true
+if [[ "$DRY" != 1 ]]; then
+  printf '%s\n' "$SCOPE_OUT" | sed -n 's/^E2E_ACADEMY_SCOPE_JSON=//p' > "$SCOPE_FILE"
+  [[ -s "$SCOPE_FILE" ]] || { echo "RECUSADO: o seed do âmbito da Academia não devolveu ids" >&2; exit 2; }
+  echo "[seed-e2e-academia-ambito] ids em $SCOPE_FILE — E2E_ACADEMY_SCOPE_FILE=$SCOPE_FILE"
+fi
