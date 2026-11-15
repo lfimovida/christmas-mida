@@ -5,8 +5,9 @@
  * e2e/regression/write/publico/links-cliente.spec.ts.
  *
  * Cria (ou repõe no estado inicial) 4 processos de crédito e 1 de imobiliário,
- * todos sintéticos (@invalid.example, NIF/telefone de teste), identificados
- * por tokens FIXOS (prefixo e2e-links-):
+ * todos sintéticos (@invalid.example, NIF/telefone de teste),
+ * achados por um marcador estável (number E2E-LINKS-*, ou recipient_email), com
+ * tokens NOVOS (aleatórios) a cada corrida — os da anterior deixam de abrir:
  *
  *   docsOpen        /publico/docs/{token}      «Documentos requisitados», RGPD assinado
  *   docsClosed      /publico/docs/{token}      «Escriturado» (link fechado)
@@ -80,8 +81,10 @@ foreach ([$envUrl, $appUrl] as $u) {
         refuse("APP_URL {$u} é o DEV (lf.outsmartis.dev)");
     }
 }
-if (preg_match('~//(lf\.outsmartis\.dev|([a-z0-9-]+\.)?lfimovida\.pt)(?=[:/?#]|$)~i', $appUrl)) {
-    refuse("APP_URL {$appUrl} é DEV ou produção");
+foreach ([$envUrl, $appUrl] as $u) {
+    if ($u !== '' && preg_match('~//(lf\.outsmartis\.dev|([a-z0-9-]+\.)?lfimovida\.pt)(?=[:/?#]|$)~i', $u)) {
+        refuse("APP_URL {$u} é DEV ou produção");
+    }
 }
 if ((string) config('app.env') === 'production') {
     refuse('APP_ENV=production');
@@ -106,26 +109,44 @@ config(['mail.default' => 'array']);
 
 $dry = getenv('E2E_SEED_DRY_RUN') === '1';
 
-// Tokens fixos (64 caracteres, como os reais). Sintéticos de propósito: só
-// valem na staging/local, onde os dados são de teste.
-function tok(string $name): string
-{
-    return str_pad('e2e-links-' . $name . '-', 64, 'x');
+// Tokens NOVOS (64 caracteres aleatórios, como os reais) a cada corrida: um
+// token fixo era um URL público de envio de ficheiros permanente em cada
+// staging semeada. As linhas acham-se por um marcador estável (`number` nos
+// processos de crédito, `recipient_email` nos pedidos de CPCV), nunca pelo
+// token, e cada reposição SOBRESCREVE o token — os da corrida anterior morrem.
+$KEYS = ['docsOpen', 'docsClosed', 'choiceOpen', 'choiceClosed', 'cpcvPending', 'cpcvExpired'];
+$T = [];
+foreach ($KEYS as $k) {
+    $T[$k] = bin2hex(random_bytes(32));
 }
-$T = [
-    'docsOpen'     => tok('docs-aberto'),
-    'docsClosed'   => tok('docs-fechado'),
-    'choiceOpen'   => tok('escolha-aberta'),
-    'choiceClosed' => tok('escolha-fechada'),
-    'cpcvPending'  => tok('cpcv-pendente'),
-    'cpcvExpired'  => tok('cpcv-expirado'),
-];
+function creditNumber(string $key): string
+{
+    return 'E2E-LINKS-' . strtoupper($key);
+}
+function cpcvEmail(string $key): string
+{
+    return 'e2e+' . $key . '@invalid.example';
+}
+
+/** Uma só linha com o marcador, ou nenhuma; mais de uma é recusa (nunca duplicar nem adivinhar qual). */
+function oneOrNone($query, string $what)
+{
+    $rows = $query->get();
+    if ($rows->count() > 1) {
+        refuse("{$what}: {$rows->count()} linhas com o mesmo marcador (esperava 0 ou 1) — limpa à mão antes de repetir");
+    }
+
+    return $rows->first();
+}
 
 if ($dry) {
-    foreach ($T as $k => $t) {
-        $exists = Proposal::where('docs_request_token', $t)->orWhere('bank_choice_token', $t)->exists()
-            || RealEstateCpcvSignatureRequest::where('token', $t)->exists();
-        say("dry-run: {$k} " . ($exists ? 'existe (seria reposto)' : 'seria criado'));
+    foreach (['docsOpen', 'docsClosed', 'choiceOpen', 'choiceClosed'] as $k) {
+        $n = Proposal::where('number', creditNumber($k))->count();
+        say("dry-run: {$k} " . ($n === 1 ? 'existe (seria reposto, token novo)' : ($n === 0 ? 'seria criado' : "RECUSARIA ({$n} linhas)")));
+    }
+    foreach (['cpcvPending', 'cpcvExpired'] as $k) {
+        $n = RealEstateCpcvSignatureRequest::where('recipient_email', cpcvEmail($k))->count();
+        say("dry-run: {$k} " . ($n === 1 ? 'existe (seria reposto, token novo)' : ($n === 0 ? 'seria criado' : "RECUSARIA ({$n} linhas)")));
     }
     exit(0);
 }
@@ -147,7 +168,8 @@ if (! $status) {
     $status->forceFill(['slug' => 'funding-pending-validation', 'name' => 'Pendente de Validação', 'business_sector_id' => 2])->save();
 }
 
-DB::transaction(function () use ($T, $status) {
+$toDelete = [];
+DB::transaction(function () use ($T, $status, &$toDelete) {
     // Quem «cria» os processos: uma conta sintética, sem password utilizável.
     $creator = User::where('email', SEED_USER_EMAIL)->first();
     if (! $creator) {
@@ -170,10 +192,11 @@ DB::transaction(function () use ($T, $status) {
 
     /** Um processo de crédito com um titular e o RGPD assinado, no estado inicial. */
     $credit = function (string $key, string $tokenColumn, string $stage, string $holderName) use ($T, $status, $creator): Proposal {
-        $proposal = Proposal::where($tokenColumn, $T[$key])->first();
+        $proposal = oneOrNone(Proposal::where('number', creditNumber($key)), "processo {$key}");
         if ($proposal) {
             // Repor: etapa e escolha como no início.
             $proposal->forceFill([
+                $tokenColumn => $T[$key],
                 'stage' => $stage, 'selected_bank_name' => null, 'bank_selected_at' => null,
                 'docs_submitted_at' => null, 'docs_approved_at' => null,
             ])->save();
@@ -183,7 +206,7 @@ DB::transaction(function () use ($T, $status) {
                 'business_sector_id' => 2, 'proposal_status_id' => $status->id,
                 'creator_id' => $creator->id, 'credit_manager_id' => $creator->id,
                 'stage' => $stage, 'priority' => 'media',
-                'number' => 'E2E-' . substr(md5($key), 0, 6),
+                'number' => creditNumber($key),
                 $tokenColumn => $T[$key],
             ]);
             $details = FundingProposal::create([
@@ -192,7 +215,7 @@ DB::transaction(function () use ($T, $status) {
             $holder = new AccountHolder();
             $holder->forceFill([
                 'funding_proposal_id' => $details->id, 'name' => $holderName,
-                'email' => 'e2e+' . $key . '@invalid.example', 'phone_number' => '910000000', 'first_holder' => true,
+                'email' => cpcvEmail($key), 'phone_number' => '910000000', 'first_holder' => true,
             ])->save();
             (new ProposalRgpdConsent())->forceFill([
                 'proposal_id' => $proposal->id, 'account_holder_id' => $holder->id,
@@ -249,12 +272,14 @@ DB::transaction(function () use ($T, $status) {
     }
 
     foreach (['cpcvPending' => null, 'cpcvExpired' => now()->subHour()] as $key => $supersededAt) {
-        $req = RealEstateCpcvSignatureRequest::where('token', $T[$key])->first();
+        $req = oneOrNone(RealEstateCpcvSignatureRequest::where('recipient_email', cpcvEmail($key)), "pedido CPCV {$key}");
         $old = $req?->document;
         $fields = [
             'real_estate_process_id' => $process->id, 'consultant_id' => $creator->id,
             'recipient_name' => $key === 'cpcvPending' ? 'Comprador E2E' : 'Antigo Comprador E2E',
-            'recipient_email' => 'e2e+' . $key . '@invalid.example', 'sent_at' => now()->subDay(),
+            'recipient_email' => cpcvEmail($key), 'sent_at' => now()->subDay(),
+            // Sobrescreve o token: o da corrida anterior deixa de abrir.
+            'token' => $T[$key],
             // Repor: sem ficheiro, sem validação.
             'document_id' => null, 'uploaded_at' => null, 'uploaded_ip' => null, 'uploaded_user_agent' => null,
             'validated_at' => null, 'validated_by' => null, 'superseded_at' => $supersededAt,
@@ -264,15 +289,22 @@ DB::transaction(function () use ($T, $status) {
             say("{$key}: reposto");
         } else {
             $req = new RealEstateCpcvSignatureRequest();
-            $req->forceFill($fields + ['token' => $T[$key]])->save();
+            $req->forceFill($fields)->save();
             say("{$key}: criado");
         }
-        // O ficheiro que a spec enviou na corrida anterior (só os desta fixture).
+        // O ficheiro que a spec enviou na corrida anterior (só os desta fixture):
+        // apaga-se DEPOIS do commit (o disco não faz rollback).
         if ($old && $old->document_type === 'cpcv_received' && (int) $old->real_estate_process_id === (int) $process->id) {
-            \App\Services\DocumentStorageService::deleteDocument($old);
+            $toDelete[] = [$key, $old];
         }
     }
 });
+
+foreach ($toDelete as [$key, $old]) {
+    if (\App\Services\DocumentStorageService::deleteDocument($old) === false) {
+        say("{$key}: AVISO — não consegui apagar o ficheiro do envio anterior (documento #{$old->id})");
+    }
+}
 
 $json = json_encode($T, JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT);
 $out = trim((string) getenv('E2E_LINKS_OUT'));
