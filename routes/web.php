@@ -339,10 +339,10 @@ Route::group(['prefix' => 'publico'], function () {
     // sem autenticação; pedido uma vez por registo.
     Route::get('/gravacao/{token}', [\App\Http\Controllers\TeamRecordingConsentController::class, 'show'])->name('public.team-recording-consent.show');
     Route::post('/gravacao/{token}/aceitar', [\App\Http\Controllers\TeamRecordingConsentController::class, 'accept'])
-        ->middleware('throttle:20,1')
+        ->middleware('throttle:team-recording-consent')
         ->name('public.team-recording-consent.accept');
     Route::post('/gravacao/{token}/retirar', [\App\Http\Controllers\TeamRecordingConsentController::class, 'withdraw'])
-        ->middleware('throttle:20,1')
+        ->middleware('throttle:team-recording-consent')
         ->name('public.team-recording-consent.withdraw');
 
     // O proprietário revê as condições e envia-nos o contrato de angariação
