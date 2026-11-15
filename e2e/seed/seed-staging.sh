@@ -7,6 +7,11 @@
 # Sem E2E_SEED_PASSWORD no ambiente, usa E2E_WRITE_CONSULTANT_PASSWORD do .env.e2e
 # (a mesma password das contas dev+N da staging). Recusa o DEV (por uuid, antigo
 # e novo, e pelo APP_URL do contentor; se o APP_URL não se lê, recusa). Idempotente.
+#
+# LF-100841: depois dos utilizadores, garante o teste de avaliação da spec
+# write/academia/quiz-envio-duplo (seed-staging-quiz.php) para o formando
+# E2E_SEED_QUIZ_TRAINEE_EMAIL; sem ela, usa E2E_WRITE_TRAINEE_EMAIL do .env.e2e;
+# sem nenhuma das duas, salta esse passo.
 set -euo pipefail
 
 UUID="${1:-}"
@@ -46,3 +51,15 @@ export E2E_SEED_DRY_RUN="$DRY"
 docker exec -i \
   -e E2E_SEED_PASSWORD -e E2E_SEED_ROLES -e E2E_SEED_DRY_RUN \
   -w /var/www/html "$APP" php < "$HERE/seed-staging-users.php"
+
+if [[ -z "${E2E_SEED_QUIZ_TRAINEE_EMAIL:-}" && -f "$HERE/../../.env.e2e" ]]; then
+  E2E_SEED_QUIZ_TRAINEE_EMAIL="$(sed -n 's/^E2E_WRITE_TRAINEE_EMAIL=//p' "$HERE/../../.env.e2e" | sed 's/^"\(.*\)"$/\1/')"
+fi
+if [[ -n "${E2E_SEED_QUIZ_TRAINEE_EMAIL:-}" ]]; then
+  export E2E_SEED_QUIZ_TRAINEE_EMAIL
+  docker exec -i \
+    -e E2E_SEED_QUIZ_TRAINEE_EMAIL -e E2E_SEED_DRY_RUN \
+    -w /var/www/html "$APP" php < "$HERE/seed-staging-quiz.php"
+else
+  echo "[seed-e2e-quiz] sem E2E_SEED_QUIZ_TRAINEE_EMAIL nem E2E_WRITE_TRAINEE_EMAIL: teste de avaliação não semeado"
+fi
