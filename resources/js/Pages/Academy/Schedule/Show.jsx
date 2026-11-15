@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
+import { Head, Link, router, useForm } from '@inertiajs/react';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 import DangerButton from '@/Components/DangerButton';
@@ -10,7 +10,6 @@ import InputError from '@/Components/InputError';
 import SessionEditor from '@/Components/Academy/SessionEditor';
 import DeleteConfirmationDialog from '@/Components/DeleteConfirmationDialog';
 import Modal from '@/Components/Modal';
-import { handleToast } from '@/Components/toast';
 import { Button } from "@/Components/ui/button";
 import { fieldClass } from "@/lib/fieldStyles";
 import { cn } from "@/lib/utils";
@@ -22,16 +21,6 @@ export default function Show({ auth, schedule, classes, modules, trainers, train
     const [isDeleting, setIsDeleting] = useState(false);
     // Confirmation modal state (replaces native confirm()): { title, message, confirmText, danger, onConfirm }
     const [confirmState, setConfirmState] = useState(null);
-    const { flash } = usePage().props;
-
-    useEffect(() => {
-        if (flash?.success) {
-            handleToast({ type: 'success', message: flash.success });
-        }
-        if (flash?.error) {
-            handleToast({ type: 'error', message: flash.error });
-        }
-    }, [flash]);
 
     // Sessions of this agendamento — each day has its own responsible + attendance.
     const sessions = (schedule.sessions && schedule.sessions.length > 0) ? schedule.sessions : [];

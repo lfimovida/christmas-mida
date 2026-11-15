@@ -4,6 +4,7 @@ import { Info } from "lucide-react";
 import { PiSealCheck, PiWarningDiamond, PiWarningOctagon } from "react-icons/pi";
 import { toast } from "sonner"
 import { flashToastPayload, toastId } from "@/lib/flashToast"
+import { serverFlash } from "@/lib/serverFlash"
 
 
 // `id` substitui um toast já aberto com o mesmo id em vez de empilhar outro;
@@ -14,10 +15,21 @@ export function dismissToast(id) {
   return toast.dismiss(id);
 }
 
+// LF-1622 — a toast raised while an Inertia response is being handled (between
+// the router `success` and `finish` events) is held by lib/serverFlash, which
+// shows either the server's flash or this toast, never both. Pass
+// `overridesFlash: true` when the client text says more than the server's.
+export function handleToast(options) {
+  if (serverFlash.hold(options)) {
+    return options?.id ?? (typeof options?.message === 'string' ? toastId(options) : undefined);
+  }
+  return renderToast(options);
+}
+
 // LF-100369 D1 — sem `id` explícito, o id é estável (tipo + texto): o toast
 // global do flash e o `handleToast` de uma página com o mesmo texto são UM
 // toast, não dois.
-export function handleToast({ message, type, description, position, iconNew, id, action, duration, closeButton }) {
+function renderToast({ message, type, description, position, iconNew, id, action, duration, closeButton }) {
   const toastKey = id ?? (typeof message === 'string' ? toastId({ type, message }) : undefined);
   if (type === 'success') {
     return toast.success(message, {
@@ -148,3 +160,7 @@ export function handleToast({ message, type, description, position, iconNew, id,
 export function toastFlash(page, fallback) {
   return handleToast(flashToastPayload(page, fallback));
 }
+
+// LF-1622 — the server-flash owner renders its winners straight through
+// sonner, without passing through its own window again.
+serverFlash.setRenderer(renderToast);

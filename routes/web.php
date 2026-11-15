@@ -289,6 +289,15 @@ Route::group(['prefix' => 'publico'], function () {
     Route::post('/simulacoes', [SimulateController::class, 'publicSimulations'])
         ->middleware('throttle:public-simulation-lookup')
         ->name('simulations.public.search');
+    // LF-100637 — the one-time link the lookup emails. The GET only remembers it
+    // in the session and redirects to the clean search page (mail scanners fetch
+    // links; page scripts must not see the token); the POST uses it and grants
+    // this session.
+    Route::get('/simulacoes/acesso/{token}', [SimulateController::class, 'showPublicSimulationAccess'])
+        ->name('simulations.public.access');
+    Route::post('/simulacoes/acesso', [SimulateController::class, 'usePublicSimulationAccess'])
+        ->middleware('throttle:public-simulation-lookup')
+        ->name('simulations.public.access.use');
     // Opened from the lookup above: by id, gated on that session's grant, so
     // the lookup never has to hand out the permanent token.
     Route::get('/simulacoes/consulta/{id}', [SimulateController::class, 'viewPublicSimulationFromLookup'])
@@ -508,6 +517,9 @@ Route::middleware('auth')->group(function () {
             Route::post('/conversations/{id}/messages/stream', [\App\Http\Controllers\MidaController::class, 'streamMessage'])->middleware('authz:ownedConversation')->name('conversations.messages.stream');
             Route::put('/conversations/{id}/title', [\App\Http\Controllers\MidaController::class, 'updateTitle'])->middleware('authz:ownedConversation')->name('conversations.title');
             Route::delete('/conversations/{id}', [\App\Http\Controllers\MidaController::class, 'destroy'])->middleware('authz:ownedConversation')->name('conversations.destroy');
+            // LF-1676 fase 1 — a corrida no browser da pessoa (a flag desligada dá 404).
+            Route::post('/browser-runs/{run}/step', [\App\Http\Controllers\MidaBrowserController::class, 'step'])->middleware(['authz:ownedRun', 'throttle:mida-browser-step'])->name('browser.step');
+            Route::post('/browser-runs/{run}/stop', [\App\Http\Controllers\MidaBrowserController::class, 'stop'])->middleware('authz:ownedRun')->name('browser.stop');
         });
     });
 

@@ -1,4 +1,5 @@
 import { Head } from "@inertiajs/react";
+import { formatDocumentTitle } from '@/lib/pageTitle';
 
 /**
  * Reusable SEO component that handles meta tags, Open Graph, and Twitter Card tags
@@ -54,7 +55,8 @@ export default function SeoHead({
     const appName = import.meta.env.VITE_APP_NAME || 'Grupo L&F';
     
     // Full title for meta tags (og:title, twitter:title)
-    const fullTitle = title ? `${appName} - ${title}` : appName;
+    // LF-1728 — mesmo formato do separador: nome primeiro, marca no fim.
+    const fullTitle = formatDocumentTitle(title, appName);
 
     return (
         <Head>

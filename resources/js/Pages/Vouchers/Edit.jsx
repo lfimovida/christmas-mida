@@ -28,10 +28,6 @@ export default function VouchersEdit({ auth, voucher, users }) {
         router.post(route("vouchers.update", voucher.id), formData, {
             forceFormData: true,
             onSuccess: () => {
-                handleToast({
-                    type: 'success',
-                    message: 'Voucher atualizado com sucesso!',
-                });
                 setTimeout(() => {
                     router.visit(route("vouchers.manage"));
                 }, 1500);

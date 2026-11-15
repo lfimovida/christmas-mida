@@ -163,7 +163,8 @@ class DashboardPanelScopeTest extends TestCase
         $this->makeLead($this->outrem, 'Lead da Outra Pessoa');
         $this->makeLead($this->outrem, 'Segunda Lead Alheia');
 
-        foreach (self::SELF_ONLY_ROLES as $role) {
+        // LF-100640: o Formando não conta nenhuma lead real (TraineeRealDataIsolationTest).
+        foreach (array_diff(self::SELF_ONLY_ROLES, ['Trainee']) as $role) {
             $user = $this->makeUser($role, "Proprio {$role}");
             $this->makeLead($user, "Lead do {$role}");
 

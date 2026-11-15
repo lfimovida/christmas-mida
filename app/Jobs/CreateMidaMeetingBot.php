@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Support\ExecutionTime;
 use App\Models\MidaMeeting;
 use App\Models\MidaMeetingEvent;
 use App\Services\MidaMeet\MeetingLock;
@@ -45,9 +46,7 @@ class CreateMidaMeetingBot implements ShouldQueue
             return;
         }
 
-        if (function_exists('set_time_limit')) {
-            @set_time_limit($this->timeout);
-        }
+        ExecutionTime::extend($this->timeout);
 
         $generation = $meeting->generation;
         try {

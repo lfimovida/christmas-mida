@@ -1,17 +1,16 @@
-import { Head, useForm, usePage } from "@inertiajs/react";
+import { Head, useForm } from "@inertiajs/react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import PrimaryButton from "@/Components/PrimaryButton";
 import CheckboxInput from "@/Components/CheckboxInput";
 import NumberInput from "@/Components/NumberInput";
 import TextInput from "@/Components/TextInput";
 import { handleToast } from "@/Components/toast";
-import { useEffect } from "react";
+
 import { fieldClass } from "@/lib/fieldStyles";
 import { cn } from "@/lib/utils";
 import { announceSpeechSettingsChanged } from "@/Components/Mida/speechToken";
 
-export default function GeneralSettings({ auth, settings, vhEuriborVersion = null, midaVoices = {}, roles = [], visibilityScope = null, processEmailAccess = null, midaMeetingsAccess = null, midaDailyLimit = null }) {
-    const { flash } = usePage().props;
+export default function GeneralSettings({ auth, settings, vhEuriborVersion = null, midaVoices = {}, roles = [], visibilityScope = null, processEmailAccess = null, midaMeetingsAccess = null, midaDailyLimit = null, midaBrowserSites = null }) {
 
     const { data, setData, post, processing, errors } = useForm({
         cc_upload_mandatory: settings?.cc_upload_mandatory?.value ?? true,
@@ -57,6 +56,9 @@ export default function GeneralSettings({ auth, settings, vhEuriborVersion = nul
         // LF-100651 — mensagens à Mida por pessoa e por dia (0 = sem limite).
         // Só vai no pedido quando o servidor mandou o valor em vigor.
         ...(midaDailyLimit ? { mida_daily_message_limit: String(midaDailyLimit.current ?? midaDailyLimit.default ?? '') } : {}),
+        // LF-1676 — sites públicos de seguradoras para a Mida (um por linha). Só vai
+        // no pedido quando o servidor mandou a lista em vigor.
+        ...(midaBrowserSites ? { mida_browser_sites: (midaBrowserSites.current ?? []).join("\n") } : {}),
     });
 
     // Emotions are per-voice: most voices accept none, so the picker only appears when the
@@ -90,15 +92,6 @@ export default function GeneralSettings({ auth, settings, vhEuriborVersion = nul
         }));
     };
 
-    useEffect(() => {
-        if (flash?.success) {
-            handleToast({ message: flash.success, type: 'success' });
-        }
-        if (flash?.error) {
-            handleToast({ message: flash.error, type: 'error' });
-        }
-    }, [flash]);
-
     const submit = (e) => {
         e.preventDefault();
         post(route("admin.general-settings.update"), {
@@ -114,7 +107,6 @@ export default function GeneralSettings({ auth, settings, vhEuriborVersion = nul
                 }));
                 // LF-100579: a Mida não é remontada ao navegar e guarda a voz com o token.
                 announceSpeechSettingsChanged();
-                handleToast({ message: 'Configurações atualizadas com sucesso!', type: 'success' });
             },
             onError: (formErrors) => {
                 handleToast({ message: formErrors?.vh_default_euribor || 'Erro ao atualizar configurações', type: 'error' });
@@ -610,6 +602,32 @@ export default function GeneralSettings({ auth, settings, vhEuriborVersion = nul
                                         )}
                                         {errors?.mida_daily_message_limit && (
                                             <p className="text-xs text-red-600 mt-1">{errors.mida_daily_message_limit}</p>
+                                        )}
+                                    </div>
+                                )}
+
+                                {/* LF-1676 — Sites públicos onde a Mida pode ir buscar documentos */}
+                                {midaBrowserSites && (
+                                    <div className="border border-neutral-100 rounded-lg p-4">
+                                        <h3 className="text-lg font-semibold text-primary mb-1">Sites de seguradoras para a Mida</h3>
+                                        <p className="text-xs text-neutral-600 mb-4">
+                                            Sites públicos onde a Mida pode ir buscar os documentos de um produto (Condições
+                                            Gerais, Informações Pré-contratuais, Brochura), com a extensão da Mida no Chrome
+                                            de quem pede. Um site por linha, só o nome (ex.: www.realvidaseguros.pt), sem
+                                            https://, caminho nem *. Máximo {midaBrowserSites.max}. Vazio = nenhum site.
+                                            A extensão também tem de conhecer o site: hoje só tem permissão para os sites da Real Vida (*.realvidaseguros.pt). Outro site aparece à Mida, mas a extensão recusa-o até ser acrescentado na própria extensão.
+                                        </p>
+                                        <textarea
+                                            id="mida_browser_sites"
+                                            name="mida_browser_sites"
+                                            rows={4}
+                                            value={data.mida_browser_sites}
+                                            onChange={(e) => setData('mida_browser_sites', e.target.value)}
+                                            className="w-full max-w-md bg-white text-primary p-3 border border-neutral-200 rounded-lg font-mono text-sm"
+                                            spellCheck={false}
+                                        />
+                                        {errors?.mida_browser_sites && (
+                                            <p className="text-xs text-red-600 mt-1">{errors.mida_browser_sites}</p>
                                         )}
                                     </div>
                                 )}
