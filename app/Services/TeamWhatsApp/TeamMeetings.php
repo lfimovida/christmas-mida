@@ -94,7 +94,10 @@ final class TeamMeetings
             ]);
 
             $when = $startsAt->copy()->timezone('Europe/Lisbon')->format('d/m/Y \à\s H:i');
-            $text = TeamWhatsAppTemplates::meetingInvite($subject['client_name'], $user->name, MidaMeeting::PLATFORMS[$platform], $when, $joinUrl, $consentUrl);
+            // Guardado com um marcador no lugar da ligação do consentimento: o
+            // texto aparece a quem abre o registo (#1247 review, t3y MED-1).
+            $text = TeamWhatsAppTemplates::meetingInvite($subject['client_name'], $user->name, MidaMeeting::PLATFORMS[$platform], $when, $joinUrl,
+                $consentUrl !== null ? TeamWhatsAppTemplates::CONSENT_LINK_PLACEHOLDER : null);
             $wa = TeamWhatsApp::recordOutbound($user, $subject['team'], $subject['subject_type'], $subject['subject_id'], $subject['phone'], $text);
             $meeting->forceFill(['invite_whatsapp_message_id' => $wa->id])->save();
 

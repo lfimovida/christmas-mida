@@ -182,7 +182,10 @@ class TeamMeetingsTest extends TestCase
         $url = route('public.team-recording-consent.show', ['token' => $consent->token]);
 
         $wa = TeamWhatsAppMessage::sole();
-        $this->assertStringContainsString('só o fará com a sua autorização, que pode dar ou recusar aqui: ' . $url . ' ' . $consultant->name . ', Grupo L&F', $wa->body);
+        // #1247 review (t3y MED-1): the stored text, which the panel shows to
+        // every colleague on the record, has a placeholder, never the token.
+        $this->assertStringContainsString('só o fará com a sua autorização, que pode dar ou recusar aqui: [ligação pessoal do cliente] ' . $consultant->name . ', Grupo L&F', $wa->body);
+        $this->assertStringNotContainsString('/publico/gravacao/', $wa->body);
         $this->assertSame($url, $this->inviteEmails()[0]['data']['consent_url']);
 
         $panel = $this->panel($consultant, $process->id);
@@ -332,6 +335,29 @@ class TeamMeetingsTest extends TestCase
 
             return true;
         });
+    }
+
+    /**
+     * #1247 review (t3y MED-1): a colleague who opens the record must never read
+     * the client's consent token, or they could press «Autorizo» in the
+     * client's name. Not the scheduler, not the CEO, nowhere in the page props.
+     */
+    public function test_the_consent_link_never_reaches_staff_through_the_record_page(): void
+    {
+        $consultant = $this->userWithRole('Consultant');
+        $ceo = $this->userWithRole('CEO');
+        $process = $this->makeProcess($consultant);
+        $this->schedule($consultant, $process->id, ['with_mida' => true, 'authority_confirmed' => true])->assertSessionHasNoErrors();
+        $token = TeamRecordingConsent::sole()->token;
+
+        foreach ([$consultant, $ceo] as $viewer) {
+            $props = $this->actingAs($viewer)->get(route('real-estate.process.detail', ['id' => $process->id]))
+                ->assertOk()->viewData('page')['props'];
+            $json = json_encode($props, JSON_UNESCAPED_SLASHES);
+            $this->assertNotEmpty(collect($props['teamWhatsApp']['timeline'])->where('channel', 'whatsapp')->all(), 'the invite is on the timeline');
+            $this->assertStringNotContainsString('/publico/gravacao/', $json);
+            $this->assertStringNotContainsString($token, $json);
+        }
     }
 
     public function test_on_a_policy_the_invite_goes_only_by_whatsapp(): void

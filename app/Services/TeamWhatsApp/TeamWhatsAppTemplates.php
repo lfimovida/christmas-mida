@@ -80,6 +80,15 @@ final class TeamWhatsAppTemplates
 
     public const MEETING_CONSENT = ' A Mida, a assistente da L&F, gostaria de gravar a reunião e fazer a ata: só o fará com a sua autorização, que pode dar ou recusar aqui: {consentimento}';
 
+    /**
+     * #1247 review (t3y MED-1): what the STORED invite shows where the client's
+     * consent link goes. The stored body is shown to every colleague on the
+     * record, and the link lets whoever holds it decide for the client. A real
+     * send (phase 2) builds the link from the consent token at send time and
+     * puts it in place of this text, in the message that leaves only.
+     */
+    public const CONSENT_LINK_PLACEHOLDER = '[ligação pessoal do cliente]';
+
     public static function meetingInvite(?string $clientName, ?string $consultantName, string $platformLabel, string $when, string $joinUrl, ?string $consentUrl): string
     {
         $text = strtr(self::MEETING_INVITE, [
