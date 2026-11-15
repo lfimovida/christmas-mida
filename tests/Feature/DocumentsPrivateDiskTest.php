@@ -1081,6 +1081,10 @@ class DocumentsPrivateDiskTest extends TestCase
         $this->actingAs($this->makeUser('CreditManager'))
             ->get(route('process.docs.download-selected', $proposal->id) . '?ids=' . $document->id)
             ->assertNotFound();
+
+        // LF-100685: the controller's set_time_limit(300) must not start a CPU
+        // clock in the test process (it killed the full suite ~300 s later).
+        $this->assertSame('0', ini_get('max_execution_time'));
     }
 
     // ---- LF-253: external consultant (MEDIUM-5) --------------------------

@@ -144,9 +144,13 @@ class EmissionDraftRestoreFilePathTest extends TestCase
     private function restore(array $draft): void
     {
         // The wizard is open (EnsureProposalSessionExists), the draft comes in.
-        $this->actingAs($this->consultant)
+        // LF-324: a local draft is imported into the account, then restored by id.
+        $id = $this->actingAs($this->consultant)
             ->withSession(['proposal' => ['steps' => []]])
-            ->post(route('proposal.restore-draft'), ['draft_data' => $draft])
+            ->postJson(route('proposal.drafts.import'), ['draft_data' => $draft])
+            ->assertOk()
+            ->json('id');
+        $this->post(route('proposal.restore-draft', $id))
             ->assertRedirect();
         $this->assertArrayHasKey('steps', session('proposal'), 'the draft was not restored');
     }

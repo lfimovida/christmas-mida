@@ -8,7 +8,7 @@
  * um Voltar e o Inertia desenhava-a de novo, já sem sessão. E o que ficava em
  * memória (cache do react-query, a Mida) sobrevivia à saída.
  *
- * Agora: apaga os rascunhos (LF-100557), termina a sessão com um POST JSON e
+ * Agora: apaga os rascunhos (LF-100557) e os filtros guardados (LF-279), termina a sessão com um POST JSON e
  * faz `location.replace` para o login. O documento novo começa do zero e a
  * entrada de onde se saiu deixa de existir. As entradas mais antigas continuam
  * no histórico; essas são da guarda (lib/historyGuard.js).
@@ -18,6 +18,7 @@
  */
 import { router } from '@inertiajs/react';
 import { clearAllDrafts } from '@/Utils/draftStorage';
+import { clearFilterMemory } from '@/lib/filterMemory';
 
 /**
  * @param {object} deps
@@ -59,7 +60,11 @@ export function logOut(event) {
         replace: (url) => window.location.replace(url),
         logoutUrl: route('logout'),
         loginUrl: route('login'),
-        clearDrafts: clearAllDrafts,
+        // LF-279 — os filtros guardados (sessionStorage) também saem com a pessoa.
+        clearDrafts: () => {
+            clearAllDrafts();
+            clearFilterMemory();
+        },
         fallback: () => router.post(route('logout')),
     });
     return defaultHandler(event);

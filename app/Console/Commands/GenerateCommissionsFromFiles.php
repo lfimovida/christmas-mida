@@ -13,7 +13,9 @@ use App\Models\GeneralSetting;
 use App\Models\ImportConflict;
 use App\Models\User;
 use App\Services\Commissions\CommissionGenerator;
+use App\Support\ExecutionTime;
 use App\Support\CommissionMonthLock;
+use App\Support\PayFlags;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Maatwebsite\Excel\Facades\Excel;
@@ -33,7 +35,7 @@ class GenerateCommissionsFromFiles extends Command
 
     public function handle(CommissionGenerator $commissionGenerator): int
     {
-        set_time_limit(600);
+        ExecutionTime::extend(600);
 
         $month = (int) $this->argument('month');
         $year  = (int) $this->argument('year');
@@ -212,6 +214,13 @@ class GenerateCommissionsFromFiles extends Command
             })->get();
 
             $this->info("No RVS files → generating for all {$users->count()} eligible users");
+        }
+
+        // LF-1393 — «recebe comissões» desligado no mês: sem pagamento, só a
+        // dívida de cancelados (o gerador trata disso).
+        $flagOff = $users->reject(fn ($u) => PayFlags::receivesCommissions($u, (int) $year, (int) $month))->values();
+        if ($flagOff->isNotEmpty()) {
+            $this->warn('Sem pagamento («recebe comissões» desligado; só a dívida de cancelados): ' . $flagOff->pluck('name')->implode(', '));
         }
 
         $generatedCount = 0;

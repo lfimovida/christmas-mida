@@ -30,7 +30,7 @@ import { fieldClass } from '@/lib/fieldStyles';
 import { cn } from '@/lib/utils';
 import { useHolderNouns } from "@/lib/holderNouns";
 import CitizenCardSuggestions, { CitizenCardExtractionAction, CitizenCardExtractionCheckbox, CitizenCardOcrUnavailable, useCitizenCardOcr } from './CitizenCardSuggestions';
-import { citizenCardOcrAccess } from '@/lib/citizenCardOcr';
+import { citizenCardOcrAccess, citizenCardOcrNeedsReview } from '@/lib/citizenCardOcr';
 
 // On a type whose documents are paused (Documentos Exigidos) no documents
 // request goes out, so the client has no documents page: nothing the team
@@ -174,7 +174,7 @@ function deleteDocumentDescription(name, { clientVisible = true, canReject = tru
 // A titular's identification before the client submits: Cartão de Cidadão has two
 // sides (front and back), every other type is a single document. Each slot shows
 // the file or, when missing, the control to upload it.
-export function IdentitySlots({ files = [], proposalId, holderId, identityType, canUpload, canDelete, onDelete, canExtractCitizenCard = false, citizenCardOcrReason = null }) {
+export function IdentitySlots({ files = [], proposalId, holderId, identityType, canUpload, canDelete, onDelete, canExtractCitizenCard = false, citizenCardOcrReason = null, offerCitizenCardExtraction = true }) {
     const [uploading, setUploading] = useState(null);
     const [extractData, setExtractData] = useState(true);
     const ocr = useCitizenCardOcr(proposalId, holderId, `${identityType}:${canExtractCitizenCard}`);
@@ -242,7 +242,7 @@ export function IdentitySlots({ files = [], proposalId, holderId, identityType, 
                         >
                             <FaEye className="text-accent-ink" /> Visualizar
                         </a>
-                        {isTwoSided && canExtractCitizenCard && <CitizenCardExtractionAction proposalId={proposalId} holderId={holderId} documentId={file.id} />}
+                        {isTwoSided && canExtractCitizenCard && offerCitizenCardExtraction && <CitizenCardExtractionAction proposalId={proposalId} holderId={holderId} documentId={file.id} />}
                         {canDelete && (
                             <Button variant="dark" size="sm" className="gap-1.5 shrink-0"
                                 type="button"
@@ -1418,6 +1418,7 @@ export default function ClientSubmittedDocsCard({
                                 canUpload={canManageIdentity}
                                 canExtractCitizenCard={citizenCardOcrAccess(citizenCardOcr, group.holderId, canExtractCitizenCard).allowed}
                                 citizenCardOcrReason={citizenCardOcrAccess(citizenCardOcr, group.holderId, canExtractCitizenCard).reason}
+                                offerCitizenCardExtraction={citizenCardOcrNeedsReview(citizenCardOcr, group.holderId)}
                                 canDelete={canDelete}
                                 onDelete={(f) => setDeleteTarget({
                                     id: f.id,
@@ -1503,7 +1504,7 @@ export default function ClientSubmittedDocsCard({
                                             <div className="w-[216px] shrink-0 flex flex-wrap items-center gap-2 justify-center">
                                                 {cat.is_cc_slot && (!f.identity_document_type || f.identity_document_type === 'cc') && (() => {
                                                     const access = citizenCardOcrAccess(citizenCardOcr, group.holderId, canExtractCitizenCard);
-                                                    if (access.allowed) return <CitizenCardExtractionAction key={`${proposalId}:${group.holderId}:${f.id}`} proposalId={proposalId} holderId={group.holderId} documentId={f.id} />;
+                                                    if (access.allowed) return !citizenCardOcrNeedsReview(citizenCardOcr, group.holderId) ? null : <CitizenCardExtractionAction key={`${proposalId}:${group.holderId}:${f.id}`} proposalId={proposalId} holderId={group.holderId} documentId={f.id} />;
                                                     return access.visible ? <span className="text-xs text-neutral-600" title={access.reason}>Extração do CC indisponível</span> : null;
                                                 })()}
                                                 <a

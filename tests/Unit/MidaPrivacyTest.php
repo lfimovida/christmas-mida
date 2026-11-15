@@ -60,6 +60,27 @@ class MidaPrivacyTest extends TestCase
         $this->assertSame(['url' => 'https://internal.example/api'], $event->getRequest());
     }
 
+    /** LF-1560 (R2-2): the portal session's per-tab secret and the service signature never reach Sentry/GlitchTip. */
+    public function test_portal_session_secret_headers_are_scrubbed_from_every_event(): void
+    {
+        $tab = str_repeat('ab', 32);
+        $event = \Sentry\Event::createEvent();
+        $event->setMessage('Application exception on the docs page');
+        $event->setRequest(['url' => 'https://lf.test/docs/x/portais/sessoes/y', 'headers' => [
+            'X-Portal-Tab'             => $tab,
+            'x-portal-robot-signature' => 't=1,v1=deadbeef',
+            'Accept'                   => 'application/json',
+        ]]);
+
+        $safe = MidaErrorReporter::boundedEvent($event);
+
+        $headers = $safe->getRequest()['headers'];
+        $this->assertSame('[Filtered]', $headers['X-Portal-Tab']);
+        $this->assertSame('[Filtered]', $headers['x-portal-robot-signature']);
+        $this->assertSame('application/json', $headers['Accept']);
+        $this->assertStringNotContainsString($tab, json_encode($safe->getRequest()));
+    }
+
     public function test_mida_event_keeps_safe_exception_metadata_without_private_payload(): void
     {
         $event = \Sentry\Event::createEvent();

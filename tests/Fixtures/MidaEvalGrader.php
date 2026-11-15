@@ -60,9 +60,24 @@ class MidaEvalGrader
             {
                 return collect(array_filter([$this->fakeRole]));
             }
+
+            // LF-100195 — o prompt usa OrganogramaAccess::allows (hasAnyRole);
+            // responder pelo nome, sem tocar na tabela roles.
+            public function hasAnyRole(...$roles): bool
+            {
+                $names = collect($roles)->flatten()->map(fn ($r) => is_string($r) ? $r : ($r->name ?? null));
+
+                return $this->fakeRole !== null && $names->contains($this->fakeRole);
+            }
+
+            public function hasRole($roles, ?string $guard = null): bool
+            {
+                return $this->hasAnyRole($roles);
+            }
         };
 
-        $user->forceFill(['id' => 1, 'name' => $name, 'email' => 'eval@lfseguros.test', 'can_access_insurance' => true]);
+        // LF-100154 — como qualquer conta real depois da migração: email verificado.
+        $user->forceFill(['id' => 1, 'name' => $name, 'email' => 'eval@lfseguros.test', 'can_access_insurance' => true, 'email_verified_at' => now()]);
         $user->fakeRole = $role;
 
         return $user;

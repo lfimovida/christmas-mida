@@ -10,9 +10,8 @@ class MidaGlbTest extends TestCase
 {
     public function test_current_models_pass_the_contract(): void
     {
-        MidaGlb::validate(__DIR__.'/../../../public/mida/avatar/mida.glb', 'bust');
-        MidaGlb::validate(__DIR__.'/../../../public/mida/avatar/mida-full.glb', 'full');
-        $this->addToAssertionCount(2);
+        $this->assertSame([], MidaGlb::validate(__DIR__.'/../../../public/mida/avatar/mida.glb', 'bust'), 'the current bust has everything: no warnings');
+        $this->assertSame([], MidaGlb::validate(__DIR__.'/../../../public/mida/avatar/mida-full.glb', 'full'));
     }
 
     public function test_external_resources_are_rejected(): void
@@ -27,13 +26,12 @@ class MidaGlbTest extends TestCase
         }
     }
 
-    public function test_missing_required_animation_is_rejected(): void
+    /** 02/11: a missing clip is a warning, not a refusal. */
+    public function test_missing_required_animation_is_a_warning(): void
     {
         $path = $this->mutate(fn (&$json) => $json['animations'][0]['name'] = 'other');
         try {
-            $this->expectException(InvalidArgumentException::class);
-            $this->expectExceptionMessage('animações essenciais');
-            MidaGlb::validate($path, 'bust');
+            $this->assertSame(['Faltam as animações idle: nesses estados a Mida usa outra animação.'], MidaGlb::validate($path, 'bust'));
         } finally {
             unlink($path);
         }
@@ -72,8 +70,8 @@ class MidaGlbTest extends TestCase
         try {
             MidaGlb::validateEnvironment($path);
             $this->addToAssertionCount(1);
-            $this->expectException(InvalidArgumentException::class);
-            MidaGlb::validate($path, 'full');
+            // 02/11: a static avatar is accepted, with what it lacks as warnings.
+            $this->assertSame([MidaGlb::WARNING_NO_ANIMATIONS, MidaGlb::WARNING_NO_MOUTH], MidaGlb::validate($path, 'full'));
         } finally {
             unlink($path);
         }
@@ -247,8 +245,15 @@ class MidaGlbTest extends TestCase
                 unlink($path);
             }
 
+            // 02/11: a mistyped clip name is a missing clip, a warning (not a 500, not a refusal).
+            $path = $this->mutate(fn (&$json) => $json['animations'][0]['name'] = ['idle']);
+            try {
+                $this->assertSame(['Faltam as animações idle: nesses estados a Mida usa outra animação.'], MidaGlb::validate($path, 'bust'));
+            } finally {
+                unlink($path);
+            }
+
             foreach ([
-                ['animações essenciais', 'bust', fn (&$json) => $json['animations'][0]['name'] = ['idle']],
                 ['cena utilizável', 'environment', fn (&$json) => $json['scene'] = []],
                 ['cena utilizável', 'environment', fn (&$json) => $json['scene'] = 1.5],
             ] as [$message, $kind, $mutation]) {

@@ -71,6 +71,8 @@ class HouseApproveKeepsRequestedDeactivationTest extends TestCase
     {
         $manager = $this->manager();
         $house = $this->house(['is_active' => false]);
+        // LF-1502 — aprovar uma casa nova publica-a: pede o certificado (aqui a exceção).
+        $house->recordEnergyCertificateOverride($manager);
 
         $this->actingAs($manager)->post(route('admin.houses.approve', $house->id))->assertRedirect();
 

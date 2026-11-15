@@ -2,12 +2,14 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Middleware\EnsureInsuranceStepPrerequisites;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Auth;
 use App\Models\BusinessSector;
+use App\Models\ProposalDraft;
 use App\Models\User;
 use Illuminate\Validation\Rule;
 
@@ -46,18 +48,28 @@ class ProposalEmissionController extends Controller
         // de seguro. Qualquer outra entrada (o cartão «Emitir Propostas» da
         // homepage, um link) é uma proposta nova: os contactos da lead X não
         // podem preencher a proposta do cliente Y, nem X ficar ligada a ela.
-        $cameBackFromInsuranceType = parse_url((string) $request->headers->get('referer'), PHP_URL_PATH)
-            === parse_url(route('proposal.insurance-type'), PHP_URL_PATH);
+        $refererPath = parse_url((string) $request->headers->get('referer'), PHP_URL_PATH);
+        $cameBackFromInsuranceType = $refererPath === parse_url(route('proposal.insurance-type'), PHP_URL_PATH);
+        $cameBackFromFirstHolder = $refererPath === parse_url(route('proposal.first-holder'), PHP_URL_PATH);
 
-        $proposal = [
-            'steps' => $proposal['steps'] ?? [],
-            'current_route' => Route::currentRouteName(),
-            'previous_route' => $proposal['previous_route'] ?? null,
-            'creator_id' => $finalCreatorId,
-        ] + ($cameBackFromInsuranceType ? array_filter([
-            'lead_id' => $proposal['lead_id'] ?? null,
-            'lead_prefill' => $proposal['lead_prefill'] ?? null,
-        ]) : []);
+        $resumeKey = EnsureInsuranceStepPrerequisites::RESUME_FUNDING_AT_SECTOR_CHOOSER;
+        if (($cameBackFromFirstHolder || $request->session()->get($resumeKey))
+            && (int) ($proposal['steps']['proposal.business-sector']['business_sector'] ?? 0) === 2) {
+            // A reload of the chooser still belongs to the same funding proposal.
+            $request->session()->flash($resumeKey, true);
+            $proposal['current_route'] = Route::currentRouteName();
+            unset($proposal['lead_id'], $proposal['lead_prefill']);
+        } else {
+            $proposal = [
+                'steps' => $proposal['steps'] ?? [],
+                'current_route' => Route::currentRouteName(),
+                'previous_route' => $proposal['previous_route'] ?? null,
+                'creator_id' => $finalCreatorId,
+            ] + ($cameBackFromInsuranceType ? array_filter([
+                'lead_id' => $proposal['lead_id'] ?? null,
+                'lead_prefill' => $proposal['lead_prefill'] ?? null,
+            ]) : []);
+        }
         session()->put('proposal', $proposal);
         
         // Ensure creator_id is also stored in nested session key for consistency
@@ -187,7 +199,13 @@ class ProposalEmissionController extends Controller
             // Identity documents are keyed by titular type/index, which mean
             // different people in each wizard — they belong to the abandoned
             // proposal, not to this one.
-            unset($proposal['cc_documents']);
+            unset(
+                $proposal['cc_documents'],
+                $proposal['cc_first'],
+                $proposal['important_document'],
+                $proposal['skipped_sector'],
+                $proposal[ProposalDraft::SESSION_KEY],
+            );
         }
 
         $proposal['steps'][$proposal['current_route']] = $validated;
@@ -198,46 +216,191 @@ class ProposalEmissionController extends Controller
 
     public function resetProposalAndRedirect()
     {
-        // Clear the proposal session and creator_id
-        session()->forget('proposal');
-        session()->forget('proposal.creator_id');
+        session()->forget([
+            'proposal',
+            EnsureInsuranceStepPrerequisites::RESUME_FUNDING_AT_SECTOR_CHOOSER,
+        ]);
 
         // Redirect to business sector selection page to start a new proposal
         return redirect()->route('proposal.business-sector');
     }
 
+    /**
+     * LF-324 — os rascunhos vivem na conta de quem os gravou (proposal_drafts),
+     * não no browser: a lista mostra só os do próprio e só os que não
+     * expiraram. Nunca manda o payload para a página, só o que a tabela mostra.
+     */
     public function drafts(): Response
     {
-        // Drafts are now stored in localStorage, this page just renders the component
-        return Inertia::render('Proposal/Drafts');
+        $drafts = ProposalDraft::query()
+            ->ownedBy((int) Auth::id())
+            ->live()
+            ->orderByDesc('updated_at')
+            ->orderByDesc('id')
+            ->get()
+            ->map(fn (ProposalDraft $draft) => [
+                'id' => $draft->id,
+                'name' => $draft->name,
+                'client' => $draft->clientLabel(),
+                'business_sector_id' => $draft->business_sector_id,
+                'updated_at' => $draft->updated_at?->toIso8601String(),
+                'expires_at' => $draft->expires_at?->toIso8601String(),
+            ])
+            ->values();
+
+        return Inertia::render('Proposal/Drafts', [
+            'drafts' => $drafts,
+            'retentionDays' => ProposalDraft::RETENTION_DAYS,
+        ]);
     }
 
-    public function getSessionData(Request $request)
+    /** Os passos em que o assistente oferece «Guardar Rascunho». */
+    private const DRAFT_STEP_KEYS = [
+        'proposal.business-sector',
+        'proposal.insurance-type',
+        'proposal.policyholder-question',
+        'proposal.policyholder',
+        'proposal.first-insured-person',
+        'proposal.second-insured-person',
+        'proposal.third-insured-person',
+        'proposal.fourth-insured-person',
+        'proposal.health-hospitalization-insurance-step-1',
+        'proposal.health-hospitalization-insurance-step-2',
+        'proposal.home-life-insurance-step-1',
+        'proposal.personal-accidents-insurance-step-1',
+        'proposal.full-life-insurance-step-1',
+        'proposal.insurance-cc-upload',
+        'proposal.first-holder',
+        'proposal.second-holder',
+        'proposal.funding-details',
+        'proposal.funding-cc-upload',
+        'proposal.funding-emit',
+    ];
+
+    /**
+     * LF-324 — grava a sessão do assistente na conta do utilizador.
+     *
+     * O rascunho é a sessão do SERVIDOR (não o corpo do pedido), mais, se vier,
+     * o formulário do passo em que a pessoa está e que ainda não submeteu
+     * (`step_key` + `form_data`, como fazia o saveDraftFromSession). Sem
+     * ficheiros: ProposalDraft::sanitize tira o CC, o documento importante e
+     * todos os temp_path. Continuar o mesmo rascunho atualiza-o.
+     */
+    public function storeDraft(Request $request)
     {
-        // Return current proposal session data for client-side draft saving
+        $validated = $request->validate([
+            'step_key' => ['nullable', 'string', Rule::in(self::DRAFT_STEP_KEYS)],
+            'form_data' => ['nullable', 'array'],
+        ]);
+
         $proposal = session()->get('proposal', []);
-        return response()->json($proposal);
-    }
-
-    private static function withoutTempPaths(array $data): array
-    {
-        unset($data['temp_path']);
-        foreach ($data as $key => $value) {
-            if (is_array($value)) {
-                $data[$key] = self::withoutTempPaths($value);
-            }
+        if (! empty($validated['step_key']) && isset($validated['form_data'])) {
+            $proposal['steps'] = ($proposal['steps'] ?? []);
+            $proposal['steps'][$validated['step_key']] = $validated['form_data'];
         }
 
-        return $data;
+        $draft = $this->persistDraft($proposal, $proposal[ProposalDraft::SESSION_KEY] ?? null);
+
+        // Gravar outra vez continua a atualizar este rascunho.
+        session()->put('proposal.'.ProposalDraft::SESSION_KEY, $draft->id);
+
+        return response()->json(['id' => $draft->id, 'name' => $draft->name]);
     }
 
-    public function restoreDraft(Request $request)
+    /**
+     * LF-324 — passagem única de um rascunho que ainda está no localStorage
+     * deste browser (anterior ao LF-324) para a conta. O rascunho vem do
+     * cliente: passa pela mesma regra de autoria do restoreDraft e pelo mesmo
+     * filtro de ficheiros antes de ser gravado.
+     */
+    public function importDraft(Request $request)
     {
         $draftData = $request->input('draft_data');
-        
-        if (!$draftData || !isset($draftData['steps'])) {
-            return redirect()->back()->withErrors(['error' => 'Dados do rascunho inválidos.']);
+        if (! is_array($draftData) || ! isset($draftData['steps']) || ! is_array($draftData['steps'])) {
+            abort(422, 'Dados do rascunho inválidos.');
         }
+
+        $draftData = $this->normalisedCreator($draftData);
+        $draft = $this->persistDraft($draftData, null);
+
+        return response()->json(['id' => $draft->id, 'name' => $draft->name]);
+    }
+
+    /** LF-324 — o próprio apaga um rascunho seu; o de outra pessoa é um 404. */
+    public function destroyDraft(int $draft)
+    {
+        $this->findOwnDraft($draft)->delete();
+
+        return redirect()->route('proposal.drafts')->with('success', 'Rascunho eliminado.');
+    }
+
+    /**
+     * Um rascunho do utilizador autenticado, ainda válido. O de outra pessoa,
+     * ou um id que não existe, dá o mesmo 404: não se fica a saber se existe.
+     */
+    private function findOwnDraft(int $draftId): ProposalDraft
+    {
+        return ProposalDraft::query()
+            ->ownedBy((int) Auth::id())
+            ->live()
+            ->whereKey($draftId)
+            ->firstOrFail();
+    }
+
+    private function persistDraft(array $payload, mixed $draftId): ProposalDraft
+    {
+        $payload = ProposalDraft::sanitize($payload);
+        if (strlen(json_encode($payload) ?: '') > ProposalDraft::MAX_PAYLOAD_BYTES) {
+            abort(422, 'O rascunho é demasiado grande para ser guardado.');
+        }
+
+        $draftId = filter_var($draftId, FILTER_VALIDATE_INT) ?: null;
+
+        return ProposalDraft::saveFor((int) Auth::id(), $payload, $draftId);
+    }
+
+    /**
+     * LF-100159 (revisão dupla do merge-train) — o `creator_id` do rascunho
+     * decide a autoria (e a comissão) tal como no antigo selectCreatorPost(),
+     * por isso passa pela mesma regra. Um rascunho do próprio passa sempre.
+     * Normaliza ANTES de verificar e grava o valor normalizado: um "5.9"
+     * passava o (int) como 5 e o MySQL gravava-o como 6 (revisão 3).
+     * LF-324: corre ao importar (o rascunho vem do browser) e outra vez ao
+     * retomar (o cargo de quem retoma pode ter mudado entretanto).
+     */
+    private function normalisedCreator(array $draftData): array
+    {
+        if (isset($draftData['creator_id']) && $draftData['creator_id'] !== '') {
+            $creatorId = filter_var($draftData['creator_id'], FILTER_VALIDATE_INT);
+            if ($creatorId === false) {
+                abort(422, 'Rascunho com autor inválido.');
+            }
+            $this->assertCanIssueAs($creatorId);
+            $draftData['creator_id'] = $creatorId;
+        }
+
+        return $draftData;
+    }
+
+    /**
+     * LF-324 — retoma um rascunho da própria conta, pelo id. O servidor lê o
+     * seu próprio payload; o pedido não traz dados nenhuns.
+     */
+    public function restoreDraft(int $draft)
+    {
+        $saved = $this->findOwnDraft($draft);
+        try {
+            $draftData = $saved->payload;
+        } catch (\Illuminate\Contracts\Encryption\DecryptException) {
+            // APP_KEY rodada sem APP_PREVIOUS_KEYS: o rascunho já não se lê.
+            $draftData = null;
+        }
+
+        if (! is_array($draftData) || ! isset($draftData['steps']) || ! is_array($draftData['steps'])) {
+            return redirect()->route('proposal.drafts')->withErrors(['error' => 'Dados do rascunho inválidos.']);
+        }
+
+        $draftData = $this->normalisedCreator($draftData);
 
         // Restore proposal session from draft data
         // Ensure current_route and previous_route are set properly
@@ -247,7 +410,7 @@ class ProposalEmissionController extends Controller
         // Determine the last completed step to set as current_route
         $lastStep = null;
         $stepOrder = [];
-        
+
         if ($businessSectorId == 1) {
             // Insurance proposal step order
             $stepOrder = [
@@ -288,7 +451,7 @@ class ProposalEmissionController extends Controller
 
         // Set current_route to the last completed step
         $draftData['current_route'] = $lastStep ?? 'proposal.business-sector';
-        
+
         // Set previous_route if not set
         if (!isset($draftData['previous_route']) && $lastStep) {
             $lastStepIndex = array_search($lastStep, $stepOrder);
@@ -297,31 +460,19 @@ class ProposalEmissionController extends Controller
             }
         }
 
-        // LF-100159 (revisão dupla do merge-train) — o rascunho vem do
-        // localStorage do browser, logo do cliente: o `creator_id` que traz
-        // decide a autoria (e a comissão) tal como no antigo selectCreatorPost(), por
-        // isso passa pela mesma regra. Um rascunho do próprio passa sempre.
-        // Normaliza ANTES de verificar e grava o valor normalizado: um "5.9"
-        // passava o (int) como 5 e o MySQL gravava-o como 6 (revisão 3).
-        if (isset($draftData['creator_id']) && $draftData['creator_id'] !== '') {
-            $creatorId = filter_var($draftData['creator_id'], FILTER_VALIDATE_INT);
-            if ($creatorId === false) {
-                abort(422, 'Rascunho com autor inválido.');
-            }
-            $this->assertCanIssueAs($creatorId);
-            $draftData['creator_id'] = $creatorId;
-        }
-
-        // LF-100554 hotfix — the draft comes from the browser, so it never
-        // brings file paths into the session: the delete and submit endpoints
-        // act on the temp_path they find there. Files are uploaded again.
-        unset($draftData['cc_documents'], $draftData['important_document']);
-        $draftData = self::withoutTempPaths($draftData);
-        // LF-100376: o rascunho guarda o caminho dos ficheiros temporários (CC,
-        // documento importante), mas o proposals:purge-abandoned-uploads apaga-os
-        // ao fim de 24 h. Uma entrada sem ficheiro sai da sessão, para o passo de
+        // LF-100554 hotfix — a draft never brings file paths into the session:
+        // the delete and submit endpoints act on the temp_path they find there.
+        // Files are uploaded again (LF-324: also on the device where it was saved).
+        $draftData = ProposalDraft::sanitize($draftData);
+        // LF-1556 — the CC read in the first step (cc_first) lives only in the
+        // session it was read in: a restored draft asks for the card again.
+        unset($draftData['cc_first']);
+        // LF-100376: uma entrada sem ficheiro sai da sessão, para o passo de
         // upload voltar a pedi-la em vez de a emissão seguir sem ela.
         $draftData = \App\Support\WizardTempUpload::withoutMissingFiles($draftData);
+
+        // Gravar outra vez atualiza este rascunho; emitir apaga-o.
+        $draftData[ProposalDraft::SESSION_KEY] = $saved->id;
 
         // Restore proposal session
         session()->put('proposal', $draftData);

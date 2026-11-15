@@ -12,6 +12,12 @@ use Tests\TestCase;
 
 class DynamicHousingRevisionMigrationTest extends TestCase
 {
+    protected function setUp(): void
+    {
+        parent::setUp();
+        config(['features.dynamic_financial_settings' => true]); // LF-100597
+    }
+
     use DatabaseTruncation;
 
     protected function tearDown(): void

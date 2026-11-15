@@ -4,9 +4,13 @@ namespace App\Http\Controllers;
 
 use App\Models\User;
 use App\Support\OrganogramaAccess;
+use App\Support\SupervisionHistory;
 use App\Support\VisibilityScope;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 
 class OrganogramaController extends Controller
@@ -61,16 +65,157 @@ class OrganogramaController extends Controller
      */
     public function updateSupervisor(Request $request, User $user)
     {
-        $role = Auth::user()->getRoleNames()->first();
-        if (!in_array($role, self::EDIT_ROLES)) {
-            abort(403, 'Apenas o CEO ou Super Admin podem reestruturar a hierarquia.');
-        }
+        $this->assertCanRestructure();
 
         $validated = $request->validate([
             'supervisor_id' => ['required', 'integer', 'exists:users,id'],
         ]);
         $newSupervisorId = (int) $validated['supervisor_id'];
 
+        $refusal = $this->moveRefusal(Auth::user(), $user, $newSupervisorId);
+        if ($refusal !== null) {
+            [$status, $message] = $refusal;
+            if ($status === 403) {
+                abort(403, $message);
+            }
+
+            return back()->withErrors(['supervisor_id' => $message]);
+        }
+
+        // LF-1394 — com a linha em `supervisions`, como a ficha: sem ela a
+        // ProductionStructure continuava a pôr a pessoa no superior antigo.
+        SupervisionHistory::assign($user, $newSupervisorId);
+
+        return back()->with('success', 'Supervisor atualizado com sucesso.');
+    }
+
+    /**
+     * LF-1394 — mover várias pessoas (uma equipa inteira, por exemplo) para o
+     * mesmo superior. Cada pessoa passa pelas MESMAS regras do arrastar de uma
+     * só (moveRefusal) e cada uma leva o seu ramo, como no arrastar.
+     *
+     * Tudo ou nada: valida o lote inteiro antes de escrever (o DEV tem tabelas
+     * MyISAM, onde a transação não desfaz) e só depois grava, numa transação.
+     * `dry_run` devolve o relatório sem gravar (o ecrã mostra-o para
+     * confirmar). JSON { message, rows: [{id, name, ok, error, changes}] };
+     * 422 quando alguma linha falha, sem nada gravado.
+     */
+    public function bulkUpdateSupervisor(Request $request)
+    {
+        $this->assertCanRestructure();
+
+        $validated = $request->validate([
+            'user_ids' => ['required', 'array', 'min:1', 'max:' . StaffController::BULK_MAX],
+            'user_ids.*' => ['required', 'integer', 'distinct'],
+            'supervisor_id' => ['required', 'integer', 'exists:users,id'],
+            'dry_run' => ['sometimes', 'boolean'],
+        ]);
+        $newSupervisorId = (int) $validated['supervisor_id'];
+        $ids = array_map('intval', $validated['user_ids']);
+        $viewer = Auth::user();
+
+        if (in_array($newSupervisorId, $ids, true)) {
+            throw ValidationException::withMessages([
+                'supervisor_id' => 'O supervisor novo não pode estar entre as pessoas selecionadas.',
+            ]);
+        }
+
+        $newSupervisor = User::find($newSupervisorId);
+        $users = User::with('supervisor')->whereIn('id', $ids)->get()->keyBy('id');
+        $ownStructure = VisibilityScope::restrictsToOwnStructure($viewer, OrganogramaAccess::roles());
+        $visible = $ownStructure ? array_merge($this->collectDescendantIds($viewer->id), [$viewer->id]) : null;
+
+        $rows = [];
+        foreach ($ids as $id) {
+            $user = $users->get($id);
+            $row = ['id' => $id, 'name' => null, 'ok' => true, 'error' => null, 'changes' => [], 'warnings' => []];
+
+            // Sem IDOR: quem não existe e quem está fora da estrutura que este
+            // papel vê recebem a mesma frase, sem o nome.
+            if (!$user || ($visible !== null && !in_array($id, $visible, true))) {
+                $rows[] = ['ok' => false, 'error' => self::OUT_OF_REACH] + $row;
+                continue;
+            }
+            $row['name'] = $user->name;
+
+            $refusal = $this->moveRefusal($viewer, $user, $newSupervisorId);
+            if ($refusal !== null) {
+                $rows[] = ['ok' => false, 'error' => $refusal[1]] + $row;
+                continue;
+            }
+
+            if ((int) $user->supervisor_id === $newSupervisorId) {
+                $row['warnings'][] = 'Sem alterações: já está com este supervisor.';
+            } else {
+                $row['changes'][] = sprintf(
+                    'Supervisor: %s → %s',
+                    $user->supervisor?->name ?? 'Sem supervisor',
+                    $newSupervisor->name
+                );
+            }
+
+            $rows[] = $row;
+        }
+
+        $failed = collect($rows)->where('ok', false)->count();
+        if ($failed > 0) {
+            return response()->json([
+                'message' => $failed === 1
+                    ? '1 pessoa não pode ser movida. Nada foi gravado.'
+                    : sprintf('%d pessoas não podem ser movidas. Nada foi gravado.', $failed),
+                'rows' => $rows,
+            ], 422);
+        }
+
+        $toMove = collect($rows)->filter(fn ($r) => $r['changes'] !== [])->pluck('id')->all();
+
+        if ($request->boolean('dry_run')) {
+            return response()->json([
+                'message' => sprintf('%d de %d pessoas vão mudar de supervisor.', count($toMove), count($rows)),
+                'rows' => $rows,
+            ]);
+        }
+
+        DB::transaction(function () use ($toMove, $newSupervisorId) {
+            foreach ($toMove as $id) {
+                SupervisionHistory::assign(User::findOrFail($id), $newSupervisorId);
+            }
+        });
+
+        Log::info('LF-1394: organograma, mudança de supervisor em massa', [
+            'by' => $viewer->id,
+            'user_ids' => $toMove,
+            'supervisor_id' => $newSupervisorId,
+        ]);
+
+        return response()->json([
+            'message' => count($toMove) === 1
+                ? '1 pessoa mudou de supervisor.'
+                : sprintf('%d pessoas mudaram de supervisor.', count($toMove)),
+            'rows' => $rows,
+        ]);
+    }
+
+    private const OUT_OF_REACH = 'Pessoa não encontrada ou fora do seu alcance.';
+
+    private function assertCanRestructure(): void
+    {
+        $role = Auth::user()->getRoleNames()->first();
+        if (!in_array($role, self::EDIT_ROLES)) {
+            abort(403, 'Apenas o CEO ou Super Admin podem reestruturar a hierarquia.');
+        }
+    }
+
+    /**
+     * Porque é que $viewer NÃO pode pôr $user debaixo de $newSupervisorId:
+     * [403, frase] para o que é de permissão, [422, frase] para o que é de
+     * dados (ele próprio, ciclo). null quando pode. É a regra do arrastar de
+     * uma pessoa; o lote chama-a pessoa a pessoa.
+     *
+     * @return array{0:int,1:string}|null
+     */
+    private function moveRefusal(User $viewer, User $user, int $newSupervisorId): ?array
+    {
         // LF-1380 (revisão) — quem a definição «âmbito de visibilidade por
         // cargo» restringe à própria estrutura (hoje, entre os EDIT_ROLES, só o
         // Diretor de Operações pode estar nesse caso) só reestrutura DENTRO da
@@ -78,13 +223,12 @@ class OrganogramaController extends Controller
         // superior têm de ser ele próprio ou alguém abaixo dele. Sem isto podia
         // puxar para baixo de si um DE de outra estrutura por um PATCH à mão e
         // desfazer a restrição que o limita — esconder o nó não é recusar.
-        $viewer = Auth::user();
         if (VisibilityScope::restrictsToOwnStructure($viewer, OrganogramaAccess::roles())) {
             $allowed = $this->collectDescendantIds($viewer->id);
             $allowed[] = $viewer->id;
 
             if (!in_array($user->id, $allowed, true) || !in_array($newSupervisorId, $allowed, true)) {
-                abort(403, 'Só pode reestruturar a sua própria estrutura.');
+                return [403, 'Só pode reestruturar a sua própria estrutura.'];
             }
         }
 
@@ -105,23 +249,20 @@ class OrganogramaController extends Controller
             $targetInReach = $newSupervisorId === $viewer->id || in_array($newSupervisorId, $network, true);
 
             if (!$movedInReach || !$targetInReach) {
-                abort(403, 'Só pode reestruturar a sua própria rede.');
+                return [403, 'Só pode reestruturar a sua própria rede.'];
             }
         }
 
         if ($newSupervisorId === $user->id) {
-            return back()->withErrors(['supervisor_id' => 'Um utilizador não pode ser supervisor de si próprio.']);
+            return [422, 'Um utilizador não pode ser supervisor de si próprio.'];
         }
 
         // Prevent cycles: the new supervisor cannot sit inside the user's own subtree.
         if (in_array($newSupervisorId, $this->collectDescendantIds($user->id), true)) {
-            return back()->withErrors(['supervisor_id' => 'Não é possível: criaria um ciclo na hierarquia.']);
+            return [422, 'Não é possível: criaria um ciclo na hierarquia.'];
         }
 
-        $user->supervisor_id = $newSupervisorId;
-        $user->save();
-
-        return back()->with('success', 'Supervisor atualizado com sucesso.');
+        return null;
     }
 
     /**
@@ -129,24 +270,7 @@ class OrganogramaController extends Controller
      */
     private function collectDescendantIds(int $rootId): array
     {
-        $childrenByParent = [];
-        foreach (User::select('id', 'supervisor_id')->get() as $u) {
-            $childrenByParent[$u->supervisor_id][] = $u->id;
-        }
-
-        $descendants = [];
-        $stack = [$rootId];
-        while ($stack) {
-            $current = array_pop($stack);
-            foreach ($childrenByParent[$current] ?? [] as $childId) {
-                if (!in_array($childId, $descendants, true)) {
-                    $descendants[] = $childId;
-                    $stack[] = $childId;
-                }
-            }
-        }
-
-        return $descendants;
+        return SupervisionHistory::descendantIds($rootId);
     }
 
     /** Os utilizadores que o organograma desenha: todos menos os inativos. */

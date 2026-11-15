@@ -227,6 +227,38 @@ final class MidaMeetAssistantTest extends TestCase
         $this->assertSame(1, $this->notes($proposal->id));
     }
 
+    // LF-100651 — o limite diário de mensagens da Mida vale para o organizador também aqui.
+    public function test_an_organizer_over_the_daily_limit_gets_the_limit_message_and_no_provider_call(): void
+    {
+        $provider = (new MidaFakeProvider)->alwaysAnswers('NUNCA');
+        $this->app->instance(MidaProvider::class, $provider);
+        \App\Models\GeneralSetting::updateOrCreate(['key' => \App\Support\MidaDailyLimit::SETTING_KEY], ['value' => '1', 'type' => 'integer']);
+        $this->assertTrue(\App\Support\MidaDailyLimit::consume($this->ceo), 'a mensagem do dia gasta no chat');
+        $meeting = $this->meeting();
+
+        [$response] = $this->say($meeting, 'como estás?');
+        $response->assertOk()->assertJson(['handled' => true, 'reply' => \App\Support\MidaDailyLimit::MESSAGE]);
+        $this->assertSame(0, $provider->turns(), 'nothing reached the model');
+    }
+
+    public function test_a_spoken_yes_over_the_daily_limit_executes_nothing(): void
+    {
+        [$proposal] = $this->creditProcess($this->ceo, 'LF-MEET-LIMIT', 'Synthetic Meeting Holder');
+        $provider = $this->noteProvider($proposal->id);
+        $meeting = $this->meeting();
+        [$asked] = $this->say($meeting, 'adiciona uma nota ao processo.');
+        $asked->assertOk()->assertJson(['awaiting_confirmation' => true]);
+        $turns = $provider->turns();
+
+        \App\Models\GeneralSetting::updateOrCreate(['key' => \App\Support\MidaDailyLimit::SETTING_KEY], ['value' => '1', 'type' => 'integer']);
+        [$done] = $this->say($meeting, 'Sim.', ['follow_up' => true]);
+        $done->assertOk()->assertJson(['handled' => true, 'executed' => []]);
+        $this->assertStringStartsWith(\App\Support\MidaDailyLimit::MESSAGE, $done->json('reply'));
+        $this->assertSame($turns, $provider->turns(), 'the yes never reached the model');
+        $this->assertSame(0, $this->notes($proposal->id));
+        $this->assertNotNull(DB::table('mida_write_actions')->value('superseded_at'), 'the action is cancelled, not left open');
+    }
+
     public function test_a_no_or_another_request_cancels_and_nothing_is_written(): void
     {
         [$proposal] = $this->creditProcess($this->ceo, 'LF-MEET-NO', 'Synthetic Meeting Holder');
@@ -380,5 +412,73 @@ final class MidaMeetAssistantTest extends TestCase
         $this->assertCount(1, $seen);
         $this->assertTrue($seen[0]['voice'], 'a spoken turn must reach the write gate as voice');
         $this->assertTrue($seen[0]['meeting']);
+    }
+
+    // ── retenção (B1, revisão do Francisco ao #800) ────────────────────────
+
+    /** What an external speaker said to Mida, and her reply, are left nowhere in the Mida tables. */
+    private function assertNothingLeftOf(int $conversationId, string $needle): void
+    {
+        $this->assertFalse(DB::table('mida_conversations')->where('id', $conversationId)->exists(), 'the meeting conversation is gone');
+        $this->assertSame(0, DB::table('mida_messages')->where('conversation_id', $conversationId)->count(), 'its messages are gone (MyISAM: no cascade)');
+        $this->assertSame(0, DB::table('mida_messages')->where('content', 'like', "%{$needle}%")->count(), 'no message keeps what the room said');
+        $this->assertSame(0, DB::table('mida_message_fragments')->where('content', 'like', "%{$needle}%")->count(), 'no fragment keeps it');
+        $this->assertSame(0, DB::table('mida_write_actions')->where('conversation_id', $conversationId)->count(), 'no write action of that conversation');
+        $this->assertSame(0, DB::table('mida_conversations')->where('title', 'like', 'Reunião:%')->count(), 'no meeting conversation left in the history');
+    }
+
+    private function heardFromAnExternalSpeaker(MidaMeeting $meeting): int
+    {
+        $this->app->instance(MidaProvider::class, (new MidaFakeProvider)->alwaysAnswers('Anotei: Rui Sintético, 910000001.'));
+        $this->say($meeting, 'Mida, o meu nome é Rui Sintético e o telefone é 910000001', ['speaker' => 'Visitante externo'])[0]->assertOk();
+        $conversationId = (int) $meeting->fresh()->assistant_conversation_id;
+        $this->assertGreaterThan(0, DB::table('mida_messages')->where('conversation_id', $conversationId)->where('content', 'like', '%910000001%')->count(), 'precondition: the phone was stored');
+
+        return $conversationId;
+    }
+
+    public function test_the_90_day_purge_erases_the_assistant_conversation(): void
+    {
+        $meeting = $this->meeting();
+        $conversationId = $this->heardFromAnExternalSpeaker($meeting);
+        $other = MidaConversation::create(['user_id' => $this->ceo->id, 'title' => 'Conversa do chat']);
+        $other->messages()->create(['role' => 'user', 'content' => 'fora da reunião']);
+        $meeting->forceFill(['status' => MidaMeeting::STATUS_ENDED, 'ended_at' => now()->subDays(91)])->save();
+
+        $this->artisan('mida-meetings:purge', ['--dry-run' => true])->assertSuccessful();
+        $this->assertTrue(DB::table('mida_conversations')->where('id', $conversationId)->exists(), 'a dry run deletes nothing');
+
+        $this->artisan('mida-meetings:purge')->assertSuccessful();
+
+        $fresh = $meeting->fresh();
+        $this->assertNotNull($fresh->data_purged_at);
+        $this->assertNull($fresh->assistant_conversation_id);
+        $this->assertNothingLeftOf($conversationId, '910000001');
+        $this->assertSame(0, DB::table('mida_messages')->where('content', 'like', '%Rui Sintético%')->count());
+        $this->assertTrue(DB::table('mida_messages')->where('conversation_id', $other->id)->exists(), "the organiser's other chats stay");
+    }
+
+    public function test_a_meeting_inside_retention_keeps_its_assistant_conversation(): void
+    {
+        $meeting = $this->meeting();
+        $conversationId = $this->heardFromAnExternalSpeaker($meeting);
+        $meeting->forceFill(['status' => MidaMeeting::STATUS_ENDED, 'ended_at' => now()->subDays(89)])->save();
+
+        $this->artisan('mida-meetings:purge')->assertSuccessful();
+
+        $this->assertSame($conversationId, (int) $meeting->fresh()->assistant_conversation_id);
+        $this->assertTrue(DB::table('mida_conversations')->where('id', $conversationId)->exists());
+    }
+
+    public function test_deleting_a_meeting_by_hand_erases_the_assistant_conversation(): void
+    {
+        $meeting = $this->meeting();
+        $conversationId = $this->heardFromAnExternalSpeaker($meeting);
+        $meeting->forceFill(['status' => MidaMeeting::STATUS_ENDED, 'ended_at' => now()->subDay()])->save();
+
+        $meeting->fresh()->delete();
+
+        $this->assertFalse(DB::table('mida_meetings')->where('id', $meeting->id)->exists());
+        $this->assertNothingLeftOf($conversationId, '910000001');
     }
 }

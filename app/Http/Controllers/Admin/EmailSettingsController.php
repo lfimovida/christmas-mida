@@ -114,9 +114,17 @@ class EmailSettingsController extends Controller
             // LF-100383: accessor on RealEstateProcess — the consultant the card
             // shows (assigned, else creator), else the CEO.
             'responsible_consultant_id' => 'Consultor Responsável (atribuído → criador → CEO)',
-            // LF-100512: a ata da reunião vai a quem enviou a Mida (MidaMeeting).
-            // Sem a entrada, editar o tipo no backoffice deixava cair o destinatário.
-            'requested_by' => 'Quem enviou a Mida à reunião',
+            // LF-100445 + LF-100512: both AcademyVideoGeneration (video asked of Mida)
+            // and MidaMeeting (Mida sent to a meeting) keep the requester in
+            // `requested_by`; the key is the model column the recipient is read
+            // from, so it cannot be renamed. One key, one label naming both —
+            // a duplicate array key silently kept only the last one. Without the
+            // entry the page shows the stored field as "no field chosen" and an
+            // edit silently drops the recipient (same trap as LF-148).
+            'requested_by' => 'Quem pediu (vídeo da Mida / Mida à reunião)',
+            // LF-1138: o diretor dono do candidato (AcademyCandidate) — a
+            // candidatura feita no microsite dele.
+            'owner_id' => 'Diretor Dono do Candidato',
             'form_email' => 'Email do Formulário (dinâmico)', // Only shown for recruitment_candidate_confirmation in frontend
         ];
 
@@ -624,6 +632,16 @@ class EmailSettingsController extends Controller
         // push switch saved here would never fire.
         if ($type->fixedPrimaryRecipient()) {
             $data['push_enabled'] = false;
+        }
+
+        // LF-1526: no relatório ao cliente o consultor é a opção
+        // include_assigned; o campo do utilizador relacionado não é lido nem
+        // mostrado, por isso não se grava.
+        if ($type->key === 'client_report_sent') {
+            $data['user_related_field'] = null;
+            if (($data['recipient_type'] ?? null) === 'user_related') {
+                $data['recipient_type'] = 'emails';
+            }
         }
 
         if ($type->allowsCopies()) {

@@ -8,6 +8,7 @@ import { IoChevronDown, IoChevronUp } from "react-icons/io5";
 import { ROLE_LABELS } from "@/Utils/roleLabels";
 import { fieldClass } from "@/lib/fieldStyles";
 import { cn } from "@/lib/utils";
+import { normalizeMoneyString } from "@/lib/moneyString";
 
 // -------------------------------------------------------
 // Helpers
@@ -69,7 +70,10 @@ const normalizeRate = (raw) => {
 // not nullable and the save endpoint requires a value). Showing a literal 0 would
 // read as a real target, so the field stays empty with a placeholder, and an empty
 // field saves back as "0" — still "por definir".
-const RateInput = ({ label, value, onChange, suffix = "%", placeholder = "", blankWhenZero = false }) => {
+// money: euro amounts are read as pt-PT ("250.000" = 250000, LF-1614); rates keep
+// normalizeRate, where a dot is a decimal point ("3.25" = "3,25").
+const RateInput = ({ label, value, onChange, suffix = "%", placeholder = "", blankWhenZero = false, money = false }) => {
+    const parse = money ? normalizeMoneyString : normalizeRate;
     const toDraft = (v) => {
         const text = (v ?? "").toString();
         if (blankWhenZero && (text === "" || parseFloat(text.replace(",", ".")) === 0)) return "";
@@ -102,7 +106,7 @@ const RateInput = ({ label, value, onChange, suffix = "%", placeholder = "", bla
                     onFocus={() => { focusedRef.current = true; }}
                     onBlur={() => {
                         focusedRef.current = false;
-                        let canonical = normalizeRate(draft);
+                        let canonical = parse(draft);
                         if (blankWhenZero && canonical === "") {
                             canonical = "0";
                         }
@@ -287,14 +291,12 @@ export default function CommissionSettings({ auth, settings, insuranceTypes, com
     const [saving, setSaving] = useState(false);
     const [newGcException, setNewGcException] = useState({ user_id: "", percentage: "" });
 
+    // The toast itself comes from the global server-flash owner (LF-1622);
+    // a successful save only resets the pending edits here.
     useEffect(() => {
         if (flash?.success) {
-            handleToast({ message: flash.success, type: "success" });
             setChanges({});
             setChangeReason("");
-        }
-        if (flash?.error) {
-            handleToast({ message: flash.error, type: "error" });
         }
     }, [flash]);
 
@@ -490,6 +492,7 @@ export default function CommissionSettings({ auth, settings, insuranceTypes, com
                                                 {threshold && (
                                                     <RateInput
                                                         label="Limiar de qualificação"
+                                                        money
                                                         value={threshold.value}
                                                         onChange={(v) => onChangeRate(threshold.id, v)}
                                                         suffix="€"
@@ -539,6 +542,7 @@ export default function CommissionSettings({ auth, settings, insuranceTypes, com
                                                 <span className="font-medium text-sm w-48">{ROLE_LABELS[role] || role}</span>
                                                 <RateInput
                                                     label="API necessário"
+                                                    money
                                                     value={setting.value}
                                                     onChange={(v) => onChangeRate(setting.id, v)}
                                                     suffix="€ API"
@@ -567,6 +571,7 @@ export default function CommissionSettings({ auth, settings, insuranceTypes, com
                                                 <span className="font-medium text-sm w-48">{ROLE_LABELS[role] || role}</span>
                                                 <RateInput
                                                     label="Meta anual"
+                                                    money
                                                     value={setting.value}
                                                     onChange={(v) => onChangeRate(setting.id, v)}
                                                     suffix="€"

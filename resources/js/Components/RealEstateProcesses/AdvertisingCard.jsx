@@ -197,6 +197,11 @@ export default function AdvertisingCard({ process, constants, canManage = false 
                                 {busy ? "A publicar…" : "Voltar a publicar"}
                             </Button>
                         )}
+                        {/* LF-100650: o que a gestão desligou ou rejeitou não se
+                            retoma daqui; diz-se de quem é, em vez de esconder. */}
+                        {canManage && !ad.can_resume && ad.resume_refusal && (
+                            <p className="text-sm text-neutral-700 mt-1.5 ml-6">{ad.resume_refusal}</p>
+                        )}
                     </div>
 
                     {/* Publicado sem fotografias é um anúncio vazio a sério —

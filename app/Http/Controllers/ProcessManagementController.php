@@ -21,6 +21,7 @@ use App\Services\FundingDocumentRequestService;
 use App\Services\MockModeService;
 use App\Services\PdfCompressionService;
 use App\Services\ProcessAssignmentService;
+use App\Support\ExecutionTime;
 use App\Support\BankEligibility;
 use App\Support\BankNameMatcher;
 use App\Support\ProcessManagementAccess;
@@ -295,6 +296,9 @@ class ProcessManagementController extends Controller
         $identity = \App\Support\BankIdentity::forProposal($proposal->id);
         $names = \App\Models\ProposalEmailLog::where('proposal_id', $proposal->id)
             ->where('email_type_key', 'documents_sent_to_bank')->get()
+            // LF-1570: base collection — an empty Eloquent one would merge() the
+            // plain bank names below through getKey() and throw.
+            ->toBase()
             ->map(fn ($l) => $identity->currentName($l->recipient_name, $l->bank_contact_id))
             ->merge(\App\Models\ProposalBankManager::where('proposal_id', $proposal->id)->pluck('bank_name'))
             ->merge(\App\Models\ProposalBankResponse::where('proposal_id', $proposal->id)->pluck('bank_name')
@@ -619,7 +623,7 @@ class ProcessManagementController extends Controller
         // looks at the address, so refusing up here threw away the one channel
         // still open — and the titular whose email is wrong is exactly the one
         // for whom WhatsApp is worth having.
-        $rgpdDelivery = \App\Services\WhatsAppService::deliveryPreviewFor('rgpd_consent_request', $holder);
+        $rgpdDelivery = \App\Services\WhatsAppService::deliveryPreviewFor('rgpd_consent_request', $holder, $proposal);
         $emailUsable = (bool) filter_var($holder->email, FILTER_VALIDATE_EMAIL);
         if (! $emailUsable && ! $rgpdDelivery['whatsapp']) {
             return back()->withErrors(['rgpd_resend' => 'O titular não tem um email válido e o WhatsApp não está disponível para ele. Edita os dados e tenta novamente.']);
@@ -1091,7 +1095,7 @@ class ProcessManagementController extends Controller
             // aprova nem se avisa o cliente de que a documentação está validada.
             if (! $proposal->ccRequirementMet()) {
                 return back()->withErrors([
-                    'docs_validate' => 'Falta o Cartão de Cidadão (frente e verso) de pelo menos um titular — a documentação só pode ser aprovada quando estiver completo.',
+                    'docs_validate' => 'Falta o documento de identificação (Cartão de Cidadão: frente e verso) de pelo menos um titular — a documentação só pode ser aprovada quando estiver completo.',
                 ]);
             }
 
@@ -1683,7 +1687,7 @@ class ProcessManagementController extends Controller
             // reescreveria o review_note e mandaria a nota ao titular de um
             // processo já expurgado.
             if (Proposal::whereKey($proposal->id)->lockForUpdate()->value('stage') === 'Recusado RGPD') {
-                abort(403, self::RGPD_WITHDRAWN_REFUSAL, self::REFUSAL_REASON_HEADER);
+                abort(403, Proposal::rgpdClosedRefusalFor((int) $proposal->id), self::REFUSAL_REASON_HEADER);
             }
 
             $locked = Proposal::where('business_sector_id', 2)
@@ -1914,7 +1918,7 @@ class ProcessManagementController extends Controller
     {
         $this->checkAccess();
         MockModeService::ensureNotMockMode();
-        set_time_limit(300);
+        ExecutionTime::extend(300);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
 
@@ -3368,7 +3372,8 @@ class ProcessManagementController extends Controller
 
         // Same rule as the single chip: the label names people, so only the
         // ones this viewer's scope reaches (LF-100290).
-        $teamIds = ProcessManagementAccess::peopleInScope(Auth::user(), $idList($request->input('consultant_ids')));
+        $requestedTeamIds = $idList($request->input('consultant_ids'));
+        $teamIds = ProcessManagementAccess::peopleInScope(Auth::user(), $requestedTeamIds);
 
         // LF-1374 — o caminho do marcador de rede.
         //
@@ -3436,17 +3441,18 @@ class ProcessManagementController extends Controller
         $outOfScopeTeam = null;
         if ($scopeIds !== null && !empty($teamIds)) {
             $teamIds = array_values(array_intersect($teamIds, $scopeIds));
+        }
 
-            // Nenhum dos pedidos está no âmbito (link velho ou escrito à mão):
-            // a lista vem vazia, mas o estreitamento continua aplicado — o chip
-            // tem de aparecer, ou não há ✕ para o limpar.
-            if (empty($teamIds)) {
-                $outOfScopeTeam = [
-                    'label' => '0 consultores',
-                    'names' => [],
-                    'note' => 'Nenhum dos consultores pedidos está na tua estrutura.',
-                ];
-            }
+        // Nenhum dos pedidos está no âmbito (link velho ou escrito à mão):
+        // a lista vem vazia, mas o estreitamento continua aplicado — o chip
+        // tem de aparecer, ou não há ✕ para o limpar. O peopleInScope() do
+        // LF-100290 já pode ter cortado todos antes da interseção acima.
+        if ($scopeIds !== null && $requestedTeamIds !== [] && empty($teamIds)) {
+            $outOfScopeTeam = [
+                'label' => '0 consultores',
+                'names' => [],
+                'note' => 'Nenhum dos consultores pedidos está na tua estrutura.',
+            ];
         }
 
         return [
@@ -3548,6 +3554,7 @@ class ProcessManagementController extends Controller
             (string) $proposal->banks_auto_reminders_enabled,
             (string) $proposal->banks_first_sent_at,
             (string) $proposal->banks_daily_reminder_time,
+            (string) $proposal->banks_reminder_interval_business_days,
             (string) $proposal->pending_side,
             $agg(Document::where('proposal_id', $proposal->id)),
             $agg($holders),
@@ -3561,6 +3568,8 @@ class ProcessManagementController extends Controller
             // (entregue/lido) mexem a assinatura e trazem-na sem F5.
             $agg(\App\Models\ProcessNote::where('proposal_id', $proposal->id)),
             $agg(\App\Models\WhatsAppMessage::where('proposal_id', $proposal->id)),
+            // LF-1628: the portal robot's entry/exit rows reach the timeline without an F5
+            $agg(ProposalStatusHistory::where('proposal_id', $proposal->id)),
             // LF-100372: an email read from a mailbox (or saved as a document)
             // reaches an open «Email do processo» card without an F5.
             $agg(\App\Models\ProcessEmail::where('proposal_id', $proposal->id)),
@@ -3577,6 +3586,9 @@ class ProcessManagementController extends Controller
             // de propósito, e barato (a tabela tem meia dúzia de linhas).
             $agg(\App\Models\ProposalBankManager::where('proposal_id', $proposal->id)),
             $agg(\App\Models\BankContact::query()),
+            // LF-1102: o padrão da gestora atribuída também entra no contacto
+            // resolvido; editá-lo na página Bancos Mutuantes muda este processo.
+            $agg(\App\Models\UserBankContact::where('user_id', (int) $proposal->credit_manager_id)),
             $sideMenuCounts,
         ]));
     }
@@ -3599,6 +3611,15 @@ class ProcessManagementController extends Controller
         // Processos mock vivem em sessão e não mudam por baixo de ninguém.
         if (str_starts_with((string) $processId, 'mock_process_')) {
             return response()->json(['revision' => 'mock', 'stage' => null]);
+        }
+
+        // Em modo formação só existem processos de exercício: um id real é 404,
+        // como no detalhe (e não o 500 do fail-safe). LF-1583: acontece a um
+        // separador antigo que continua a sondar depois de o browser entrar como
+        // Formando ou de o cargo passar a Formando; a página aberta cala o erro
+        // e tenta à próxima.
+        if (MockModeService::isMockModeEnabled()) {
+            abort(404);
         }
 
         MockModeService::ensureNotMockMode();
@@ -3641,7 +3662,7 @@ class ProcessManagementController extends Controller
 
         $data = $request->validate([
             'sources'   => 'nullable|array|max:6',
-            'sources.*' => 'string|in:note,whatsapp,email,client_email,client_reply,platform',
+            'sources.*' => 'string|in:note,whatsapp,email,client_email,client_reply,platform,portal_robot,whatsapp_consent',
             'direction' => 'nullable|string|in:' . implode(',', \App\Services\ProcessTimeline\TimelineQuery::DIRECTIONS),
             'person'    => 'nullable|integer|min:1',
             'from'      => 'nullable|date_format:Y-m-d',
@@ -3699,10 +3720,15 @@ class ProcessManagementController extends Controller
             $response['email'] = \App\Support\ProcessEmailAccess::allows($user, $proposal)
                 ? ProcessEmailController::composerContext($user, $proposal)
                 : null;
-            // Ponto de extensão da LF-100456: emails que a triagem sugere para
-            // este processo, à espera de confirmação. Vazio até lá.
-            $response['candidates'] = [];
+            // LF-100456: os emails DA CAIXA DELA que a triagem sugere para
+            // este processo, à espera de confirmação (só ela os vê; vazio com
+            // a triagem desligada ou sem acesso ao email do processo).
+            $response['candidates'] = \App\Support\ProcessEmailAccess::allows($user, $proposal) && $proposal->stage !== 'Recusado RGPD'
+                ? \App\Services\ProcessEmail\EmailTriage::timelineCandidates($user, $proposal)
+                : [];
             $response['withdrawn'] = $proposal->stage === 'Recusado RGPD';
+            // LF-100600: «retirou» só se assinou e depois saiu; senão expirou/não foi dado.
+            $response['withdrawn_signed'] = $response['withdrawn'] && Proposal::rgpdClosedRefusalFor((int) $proposal->id) === Proposal::RGPD_CLOSED_REFUSAL_WITHDRAWN;
         }
 
         return response()->json($response);
@@ -3892,7 +3918,8 @@ class ProcessManagementController extends Controller
             // expected documents; we group the actual uploads by slot + holder so
             // each checklist row can show its files / "em falta" status.
             $financingType = $proposal->proposalDetails?->financing_type ?? '';
-            $requiredDocs = \App\Support\FundingDocumentsMode::rows($financingType);
+            // LF-1101: e os pedidos «Outros documentos» deste processo.
+            $requiredDocs = \App\Support\FundingDocumentsMode::rowsForProposal($financingType, $proposal->id);
             $slotHolderIds = $proposal->proposalDetails?->accountHolders?->pluck('id') ?? collect();
             // Staging: the credit team only sees uploads the client has actually
             // submitted. Pending uploads (added after the last submission) stay
@@ -3924,6 +3951,9 @@ class ProcessManagementController extends Controller
                 ->where('is_sensitive', true)
                 ->get()
                 ->groupBy('account_holder_id');
+            // LF-1104: the identity document each holder was registered with.
+            $slotHolderTypes = ($proposal->proposalDetails?->accountHolders ?? collect())
+                ->mapWithKeys(fn ($h) => [$h->id => \App\Support\HolderIdentity::type($h->identity_document_type)]);
 
             // One lookup for every uploader the checklist may need (staff slot
             // uploads + identity documents) — feeds the "Carregado por X (cargo)"
@@ -3945,7 +3975,7 @@ class ProcessManagementController extends Controller
                 ->pluck('media_document_id')
                 ->flip();
 
-            $buildChecklistRow = function ($req, $holderId) use ($slotUploads, $identityDocsByHolder, $proposal, $uploaderInfo, $whatsappDocIds) {
+            $buildChecklistRow = function ($req, $holderId) use ($slotUploads, $identityDocsByHolder, $slotHolderTypes, $proposal, $uploaderInfo, $whatsappDocIds) {
                 $key = $req->id . ':' . ($holderId ?? 'null');
                 $files = [];
 
@@ -3965,13 +3995,16 @@ class ProcessManagementController extends Controller
                             // upload in the right place. Legacy: no type = CC.
                             'document_side' => $idDoc->document_side ?: $idDoc->cc_side,
                             'identity_document_type' => $idType,
-                            // A passport or título de residência is shown here so it
-                            // is not lost, but it does NOT satisfy the Cartão de
-                            // Cidadão the client is still asked for, and so it is not
-                            // part of the validation cycle either — the category
-                            // status below ignores it, and fundingValidationSummary
-                            // never picked it up.
-                            'identity_only' => $idType !== 'cc',
+                            // A document of another type than the holder's (a
+                            // passport of a holder registered with a CC) is shown
+                            // here so it is not lost, but it does NOT satisfy the
+                            // identity document the client is still asked for, and
+                            // so it is not part of the validation cycle either —
+                            // the category status below ignores it, and
+                            // fundingValidationSummary never picks it up. LF-1104:
+                            // the holder's own type (passport for a passport
+                            // holder) is the requirement and is validated.
+                            'identity_only' => $idType !== ($slotHolderTypes[$holderId] ?? 'cc'),
                             'uploaded_by'      => $uploaderInfo[$idDoc->created_by]['name'] ?? null,
                             'uploaded_by_role' => $uploaderInfo[$idDoc->created_by]['role'] ?? null,
                         ];
@@ -4029,7 +4062,13 @@ class ProcessManagementController extends Controller
 
                 return [
                     'required_document_id' => $req->id,
-                    'title'        => $req->title,
+                    // LF-1650: o pedido do CC (kind 'cc') é o do documento de
+                    // identificação do titular; na lista de validação da equipa a
+                    // categoria diz o tipo dele (um passaporte não está sob
+                    // «Cartão de Cidadão»). Titular CC (ou sem tipo) mantém o título.
+                    'title'        => ($req->isCcSlot() && $holderId && ! \App\Support\HolderIdentity::isCc($slotHolderTypes[$holderId] ?? null))
+                        ? \App\Support\HolderIdentity::label($slotHolderTypes[$holderId])
+                        : $req->title,
                     // O slot do CC reconhece-se pela chave, não pelo título
                     // (editável em admin): a UI desenha-o por lados.
                     'is_cc_slot'   => $req->isCcSlot(),
@@ -4095,11 +4134,18 @@ class ProcessManagementController extends Controller
                     $ccReqId = optional($requiredDocs->first(fn ($r) => $r->isCcSlot()))->id;
                     $holderCCs = Document::where('account_holder_id', $holder->id)
                         ->where(function($q) use ($ccReqId) {
+                            // LF-1104: um upload no pedido do CC (com tipo, se for
+                            // um passaporte) só entra pelo ramo de baixo, já
+                            // submetido — a equipa nunca vê o que o cliente ainda
+                            // não submeteu.
                             $q->where(function($id) {
-                                $id->where('document_type', 'cc')
-                                   ->orWhere(function($subQ) {
-                                       $subQ->whereNotNull('identity_document_type')
-                                            ->whereIn('identity_document_type', ['cc', 'passport', 'titulo_residencia', 'other']);
+                                $id->whereNull('funding_required_document_id')
+                                   ->where(function ($t) {
+                                       $t->where('document_type', 'cc')
+                                         ->orWhere(function($subQ) {
+                                             $subQ->whereNotNull('identity_document_type')
+                                                  ->whereIn('identity_document_type', ['cc', 'passport', 'titulo_residencia', 'other']);
+                                         });
                                    });
                             });
                             if ($ccReqId) {
@@ -4121,7 +4167,10 @@ class ProcessManagementController extends Controller
                                 'document_side' => $doc->document_side,
                                 'identity_document_type' => $doc->identity_document_type,
                                 'is_slot_upload' => $isSlotUpload,
-                                'label' => $isSlotUpload ? 'Cartão de Cidadão (enviado pelo cliente)' : $doc->identityLabel(),
+                                // LF-1104: o rótulo diz o tipo (um passaporte não é «Cartão de Cidadão»).
+                                'label' => $isSlotUpload
+                                    ? \App\Support\HolderIdentity::label($doc->identity_document_type) . ' (enviado pelo cliente)'
+                                    : $doc->identityLabel(),
                                 'purged' => $doc->purged_at !== null,
                             ];
                         });
@@ -4156,7 +4205,7 @@ class ProcessManagementController extends Controller
             // "Documentos carregados" continuam vedados (canViewDocuments=false).
             $proposal->loadProposalDetails();
             $financingType = $proposal->proposalDetails?->financing_type ?? '';
-            $requiredDocs = \App\Support\FundingDocumentsMode::rows($financingType);
+            $requiredDocs = \App\Support\FundingDocumentsMode::rowsForProposal($financingType, $proposal->id);
             $scaffoldRow = fn ($req) => [
                 'required_document_id' => $req->id,
                 'title'         => $req->title,
@@ -4238,6 +4287,10 @@ class ProcessManagementController extends Controller
                 'phone' => $supervisor->phone_number,
                 'role' => $supervisorRole ? $supervisorRole->display_name : null,
             ];
+
+            // LF-289: DE e DDJ da cadeia do responsável, para a Liliana nos
+            // pagamentos. Só viajam com o cartão (mesmo público).
+            $supervisorData += $this->resolveStructureHeads($creatorUser);
         }
 
         // Dedicated Gestor(a) de Crédito card (see chain walk above).
@@ -4458,7 +4511,7 @@ class ProcessManagementController extends Controller
                 // process numbers its managing partners by this order (LF-1494).
                 'accountHolders' => ($fundingDetails?->accountHolders ?? collect())
                     ->sortBy([['first_holder', 'desc'], ['id', 'asc']])->values()
-                    ->map(function ($holder) use ($holderDocuments, $requiredChecklist, $isCoordinator) {
+                    ->map(function ($holder) use ($holderDocuments, $requiredChecklist, $isCoordinator, $proposal) {
                     // Anonymize holder name for Coordinator
                     $holderName = $holder->name;
                     if ($isCoordinator) {
@@ -4498,10 +4551,10 @@ class ProcessManagementController extends Controller
                         // two. Computed by WhatsAppService from the same gates
                         // the send uses — see deliveryPreviewFor().
                         'rgpd_resend_delivery' => \App\Services\WhatsAppService::deliveryPreviewFor(
-                            'rgpd_consent_request', $holder
+                            'rgpd_consent_request', $holder, $proposal
                         ),
                         'docs_resend_delivery' => \App\Services\WhatsAppService::deliveryPreviewFor(
-                            'funding_documents_request', $holder
+                            'funding_documents_request', $holder, $proposal
                         ),
                         'nif' => $isCoordinator ? 'N/A' : $holder->nif,
                         'birth_date' => $holder->birth_date,
@@ -4568,14 +4621,23 @@ class ProcessManagementController extends Controller
             'citizenCardOcr' => (function () use ($proposal) {
                 $enabled = \App\Services\CitizenCard\CitizenCardExtractionService::enabled();
                 $holders = [];
+                // LF-1556 — per titular, whether «Extrair dados do CC» still has
+                // something to do (a field to fill, or a CC not yet checked).
+                $review = [];
                 $details = $proposal->proposalDetails;
                 if ($enabled && $details instanceof \App\Models\FundingProposal) {
                     foreach ($details->accountHolders ?? collect() as $holder) {
                         $holders[$holder->id] = $proposal->citizenCardOcrConsentRefusal((int) $holder->id);
+                        if (\App\Support\CitizenCardHolderReview::enabled()) {
+                            $review[$holder->id] = \App\Support\CitizenCardHolderReview::needed($proposal, $holder);
+                        }
                     }
                 }
 
-                return ['enabled' => $enabled, 'holders' => (object) $holders];
+                // Without the emission flag the prop is exactly what #691 sends
+                // (no map: the page offers the button as before).
+                return ['enabled' => $enabled, 'holders' => (object) $holders]
+                    + (\App\Support\CitizenCardHolderReview::enabled() ? ['review' => (object) $review] : []);
             })(),
             // One entry per account holder. Frontend uses this to render the
             // per-holder status pill + resend button.
@@ -4951,6 +5013,11 @@ class ProcessManagementController extends Controller
                     'last_rejection_note'         => $proposal->docs_last_rejection_note,
                     'last_rejection_by_name'      => $rejectedByUser?->name,
                     'can_validate'                => $this->canManageDocsValidation($proposal),
+                    // LF-1101 — os pedidos «Outros documentos» e se a gestora os pode gerir.
+                    'extra_requests'              => \App\Services\FundingExtraDocumentRequestService::panelPayload(
+                        $proposal,
+                        $this->canManageDocsValidation($proposal) && $this->canEditProposal($proposal, 'upload_document')
+                    ),
                     // The stage the approval will leave the process in, so the
                     // confirmation dialog names it (LF-1097: a post-approval
                     // invalidation restores the stage it took the process from).
@@ -5374,6 +5441,8 @@ class ProcessManagementController extends Controller
             'canAddAccountHolder' => $this->canAddAccountHolder($proposal)
                 && !in_array($proposal->stage, \App\Services\SecondHolderService::BLOCKED_STAGES, true),
             'canAddProcessNote' => $this->canEditProposal($proposal, 'add_note'),
+            // LF-1164 — o canal das notificações automáticas ao cliente.
+            'canChooseNotificationChannel' => $this->canChooseNotificationChannel($proposal),
             // LF-1459 — «Enviar email ao cliente» no cartão das notas.
             'canSendClientEmail' => $this->canWriteToClient($proposal),
             'canUploadDocuments' => $this->canEditProposal($proposal, 'upload_document'),
@@ -5423,10 +5492,16 @@ class ProcessManagementController extends Controller
 
         // Options for the "Associar Parceiro(a) de Negócio" select — the
         // reusable contacts memory (business_partners, como os bank_contacts).
-        // Only loaded for users who can associate one.
+        // Only loaded for users who can associate one. LF-1106: only the
+        // contacts this user has (all of them for the SGC and the CEO), plus
+        // the one already on this process, so the select always holds it.
         $partnerOptions = [];
         if ($permissions['canAssignPartner']) {
-            $partnerOptions = \App\Models\BusinessPartner::orderBy('name')
+            $partnerOptions = \App\Models\BusinessPartner::query()
+                ->when(!\App\Models\BusinessPartner::seesAll(Auth::user()), fn ($query) => $query->where(fn ($q) => $q
+                    ->visibleTo(Auth::user())
+                    ->when($proposal->business_partner_id, fn ($q, $currentId) => $q->orWhere('id', $currentId))))
+                ->orderBy('name')
                 ->get(['id', 'name', 'email', 'phone'])
                 ->map(fn (\App\Models\BusinessPartner $p) => [
                     'id'    => $p->id,
@@ -5506,6 +5581,12 @@ class ProcessManagementController extends Controller
             'showCreditManagers' => $sideMenuData['showCreditManagers'] ?? false,
             'unassignedCount' => $sideMenuData['unassignedCount'] ?? 0,
             'permissions' => $permissions,
+            // LF-1164 — «canais do processo»: o que a GC escolheu para as
+            // notificações automáticas e se o WhatsApp está disponível (e porquê não).
+            'notificationChannel' => \App\Support\ProcessNotificationChannels::stateFor(
+                $proposal,
+                $permissions['canChooseNotificationChannel']
+            ),
             // Global bank registry. The columns cover both consumers: the
             // "Comunicação com os Bancos" box (horário/canal preferencial) and the
             // "Bancos Mutuantes" card (id/logo).
@@ -5586,6 +5667,8 @@ class ProcessManagementController extends Controller
                         // Attempt that never left + why (LF-1118).
                         'failed' => $l->email_type_key === self::BANK_EMAIL_FAILED_TYPE,
                         'failure_reason' => $context['failure_reason'] ?? null,
+                        // LF-1100: the CC that went with it (absent on older rows).
+                        'cc' => array_values(array_filter((array) ($context['cc'] ?? []), 'is_string')),
                         'sent_at_formatted' => $l->sent_at?->format('d-m-Y H:i'),
                     ];
                 })->values(),
@@ -5608,6 +5691,8 @@ class ProcessManagementController extends Controller
                     'reminders_muted_at' => $r->reminders_muted_at?->format('d-m-Y H:i'),
                 ]]),
             'banksDailyReminderTime' => $proposal->banks_daily_reminder_time,
+            // LF-1098: de quantos em quantos dias úteis (1/2/3/5).
+            'banksReminderInterval' => \App\Console\Commands\SendDailyBankReminders::intervalFor($proposal),
             // Per-process opt-in for automatic mail towards the banks — OFF
             // unless the GC armed it (André, 23/08 — LF-355/LF-357).
             'banksAutoRemindersEnabled' => (bool) $proposal->banks_auto_reminders_enabled,
@@ -5640,15 +5725,25 @@ class ProcessManagementController extends Controller
             // que este processo nunca pode alcançar (LF-267). Ler outra vez de
             // BankContact aqui era o que fazia esta matriz mostrar todos os
             // bancos enquanto a caixa de envio já só mostrava um.
+            // LF-1102: três camadas (processo > padrão da gestora atribuída >
+            // empresa), contacto inteiro — BankContactLayers/BankManagerPrecedence.
             'processBankManagers' => (function () use ($proposal) {
-                $pm = \App\Models\ProposalBankManager::where('proposal_id', $proposal->id)
-                    ->get()->keyBy('bank_name');
-                return $this->bankContactsFor($proposal, ['id', 'bank_name', 'gestor_nome', 'email', 'gestor_contacto'])
-                    ->map(fn ($bc) => \App\Support\BankManagerPrecedence::merge($bc, $pm[$bc->bank_name] ?? null))
+                $layers = \App\Support\BankContactLayers::forProposal($proposal);
+                // LF-1755: resolve() returns only the contact fields, so L&F's own
+                // number at the bank is carried over from the registry row.
+                return $this->bankContactsFor($proposal, ['id', 'bank_name', 'gestor_nome', 'email', 'gestor_contacto', 'horario', 'lf_internal_number'])
+                    ->map(fn ($bc) => $layers->resolve($bc) + ['lf_internal_number' => $bc->lf_internal_number])
                     ->values();
             })(),
             // LF-100232 — each bank's DPA parts, shown under its DPA cell.
             'dpaCompositions' => (object) \App\Services\CreditSimulatorSettings::dpaCompositionsByBank(),
+            // LF-1100: emails em CC por banco, deste processo ({bank_name: [..]}).
+            'processBankCc' => (object) \App\Models\ProposalBankManager::where('proposal_id', $proposal->id)
+                ->whereNotNull('cc_emails')
+                ->get(['bank_name', 'cc_emails'])
+                ->filter(fn ($row) => is_array($row->cc_emails) && $row->cc_emails !== [])
+                ->mapWithKeys(fn ($row) => [$row->bank_name => array_values($row->cc_emails)])
+                ->all(),
             'bankFines' => (function () use ($proposal) {
                 // LF-1467: nome de cada cenário extra do mapa, pela chave.
                 $extraScenarioNames = \App\Models\FundingSimulationMap::where('proposal_id', $proposal->id)
@@ -5814,9 +5909,12 @@ class ProcessManagementController extends Controller
             'partnerOptions' => $partnerOptions,
             // DEV-only reminder-day simulator card. The backend route is
             // independently gated (404 in production) — this flag only
-            // controls frontend visibility.
+            // controls frontend visibility, and follows the route's own rule
+            // (roles + her-own-process for the GC) so the button is not drawn
+            // for someone the route refuses (LF-100382).
             'devDebug' => [
-                'remindersEnabled' => !app()->environment('production'),
+                'remindersEnabled' => !app()->environment('production')
+                    && \App\Http\Controllers\DevReminderDebugController::canSimulateFor(Auth::user(), $proposal),
             ],
             // FINE auto-analysis (Phase 1) — the "Analisar FINE" control on the
             // Mapa de Simulações is inert unless the flag is on. The backend
@@ -5943,6 +6041,145 @@ class ProcessManagementController extends Controller
         }
     }
 
+    /**
+     * LF-1112 (André, 21/10) — o processo entrou em «Escrituras Agendada»: o
+     * cliente e o consultor recebem os contactos do gestor do banco escolhido
+     * (nome, telefone, email), porque no dia da escritura tudo o que é do banco
+     * passa por ele e a GC deixa de ser a telefonista do meio.
+     *
+     *  - dois tipos, cada um com o seu interruptor em Definições de Email
+     *    (funding_deed_scheduled_client / _consultant); com os dois desligados
+     *    não acontece nada, nem o aviso;
+     *  - o gestor é o contacto que o PROCESSO resolve para o banco escolhido
+     *    (bankContactsResolvedFor: o do processo por cima do cadastro), o mesmo
+     *    que a caixa de envio aos bancos mostra;
+     *  - sem banco escolhido, ou sem nome do gestor, ou sem telefone nem email,
+     *    nada sai: fica uma linha no histórico e o aviso volta a quem mudou a
+     *    etapa (só a gestão de crédito chega a esta etapa — LF-100462);
+     *  - o email ao cliente segue as regras dos outros emails de etapa
+     *    (sendClientStageEmail): não se repete ao recuar e voltar a avançar, e
+     *    a retirada RGPD trava-o (BaseNotification). WhatsApp fica de fora
+     *    (LF-100045).
+     *
+     * @return string|null o aviso para quem mudou a etapa
+     */
+    private function sendDeedScheduledContacts(Proposal $proposal, ?string $oldStage, string $newStage, $firstHolder, array &$clientEmailTypes, array &$skippedClientTypes, bool $resend = false): ?string
+    {
+        if ($newStage !== 'Escrituras Agendada' || $oldStage === 'Escrituras Agendada') {
+            return null;
+        }
+
+        $clientOn = \App\Services\EmailNotificationService::isEnabled('funding_deed_scheduled_client');
+        $consultantOn = \App\Services\EmailNotificationService::isEnabled('funding_deed_scheduled_consultant');
+        if (!$clientOn && !$consultantOn) {
+            return null;
+        }
+
+        try {
+            $manager = $this->deedBankManager($proposal);
+            $missing = [];
+            if ($manager === null) {
+                $missing[] = $proposal->selected_bank_name
+                    ? 'o banco escolhido («' . $proposal->selected_bank_name . '») não está nos Bancos Mutuantes deste processo'
+                    : 'o processo não tem banco escolhido';
+            } else {
+                if (trim((string) $manager['gestor_nome']) === '') {
+                    $missing[] = 'o nome do gestor';
+                }
+                if (trim((string) $manager['gestor_contacto']) === '' && !filter_var($manager['email'], FILTER_VALIDATE_EMAIL)) {
+                    $missing[] = 'o telefone ou o email do gestor';
+                }
+            }
+
+            if ($missing !== []) {
+                $what = implode(' e ', $missing);
+                $this->writeStageHistory(
+                    $proposal,
+                    'Escritura agendada: os contactos do gestor do banco NÃO foram enviados ao cliente nem ao consultor — falta ' . $what . '.'
+                );
+
+                return 'Os contactos do gestor do banco NÃO foram enviados ao cliente nem ao consultor: falta '
+                    . $what . '. Preenche os Dados do Gestor Responsável (Bancos Mutuantes) e envia-os ao cliente à mão.';
+            }
+
+            $data = [
+                'proposal_id'        => $proposal->id,
+                'proposal_number'    => $proposal->number,
+                'old_stage'          => $oldStage,
+                'new_stage'          => $newStage,
+                'client_name'        => $firstHolder?->name,
+                'bank_name'          => $manager['bank_name'],
+                'bank_manager_name'  => trim((string) $manager['gestor_nome']),
+                'bank_manager_phone' => trim((string) $manager['gestor_contacto']),
+                'bank_manager_email' => filter_var($manager['email'], FILTER_VALIDATE_EMAIL) ? trim((string) $manager['email']) : null,
+            ];
+
+            if ($clientOn && $firstHolder) {
+                // O link de retirada RGPD é do CLIENTE (leva o token dele): só
+                // entra nos dados deste envio, nunca nos do consultor, cuja
+                // notificação fica guardada na base de dados (sininho).
+                $this->sendClientStageEmail($proposal, 'funding_deed_scheduled_client', $data + [
+                    'rgpd_withdraw_url' => \App\Models\ProposalRgpdConsent::withdrawUrlForProposal($proposal),
+                ], $firstHolder, $clientEmailTypes, $skippedClientTypes, $resend);
+            }
+            // Uma vez por entrada na etapa, como o email ao cliente: recuar e
+            // voltar a «Escrituras Agendada» não repete o aviso ao consultor
+            // (o registo de emails do processo é a memória).
+            $consultantSentAt = $consultantOn ? $this->stageEmailSentAt($proposal, 'funding_deed_scheduled_consultant', $newStage) : null;
+            if ($consultantSentAt) {
+                $this->writeStageHistory(
+                    $proposal,
+                    'Email ao consultor não reenviado (já enviado em ' . $consultantSentAt->format('d/m/Y H:i') . '): '
+                    . \App\Models\ProposalEmailLog::attemptedTypeName('funding_deed_scheduled_consultant') . '.'
+                );
+            }
+            if ($consultantOn && !$consultantSentAt) {
+                $this->sendInternalAfterResponse('funding_deed_scheduled_consultant', $proposal, fn () => \App\Services\EmailNotificationService::send(
+                    'funding_deed_scheduled_consultant',
+                    $data + ['proposal_detail_url' => url("/processos/detalhe/{$proposal->detailKey()}")],
+                    $proposal
+                ));
+            }
+        } catch (\Throwable $e) {
+            Log::warning('LF-1112: contactos do gestor do banco não enviados', [
+                'proposal_id' => $proposal->id,
+                'error'       => $e->getMessage(),
+            ]);
+        }
+
+        return null;
+    }
+
+    /**
+     * LF-1112 — o contacto do gestor do banco escolhido, como este processo o
+     * resolve. Lido de bankContactsResolvedFor() (o mesmo que a caixa de envio
+     * aos bancos usa), de modo que quem mudar a precedência dos contactos
+     * (LF-1102) muda também isto. O nome do banco escolhido vem do Mapa de
+     * Simulações (texto da coluna), por isso compara-se com BankNameMatcher.
+     *
+     * @return array{bank_name: string, gestor_nome: ?string, email: ?string, gestor_contacto: ?string}|null
+     */
+    private function deedBankManager(Proposal $proposal): ?array
+    {
+        $chosen = trim((string) $proposal->selected_bank_name);
+        if ($chosen === '') {
+            return null;
+        }
+
+        $bank = $this->bankContactsResolvedFor($proposal)
+            ->first(fn ($bc) => \App\Support\BankNameMatcher::matches($bc->bank_name, $chosen));
+        if (!$bank) {
+            return null;
+        }
+
+        return [
+            'bank_name'       => (string) $bank->bank_name,
+            'gestor_nome'     => $bank->gestor_nome,
+            'email'           => $bank->email,
+            'gestor_contacto' => $bank->gestor_contacto,
+        ];
+    }
+
     public function updateStage(Request $request, $id)
     {
         $this->checkAccess();
@@ -6051,6 +6288,7 @@ class ProcessManagementController extends Controller
         // Send email notification
         $clientEmailTypes = [];
         $skippedClientTypes = [];
+        $deedWarning = null; // LF-1112
         try {
             $proposal->loadProposalDetails();
             $holders = $proposal->proposalDetails?->accountHolders;
@@ -6138,6 +6376,10 @@ class ProcessManagementController extends Controller
             // call, because this whole block is duplicated verbatim between
             // updateStage and updateStageFromDetail — adding six lines twice per
             // type would have doubled a duplication that already exists.
+            // LF-1112: «Escrituras Agendada» → contactos do gestor do banco ao
+            // cliente e ao consultor (ou o aviso à GC, sem gestor registado).
+            $deedWarning = $this->sendDeedScheduledContacts($proposal, $oldStage, $newStage, $firstHolder, $clientEmailTypes, $skippedClientTypes, $request->boolean('resend_client_email'));
+
             $this->sendClientStageWhatsApp($proposal, $firstHolder, $oldStage, $newStage, $skippedClientTypes);
         } catch (\Exception $e) {
             Log::warning('Failed to send funding stage changed notification: ' . $e->getMessage());
@@ -6147,6 +6389,7 @@ class ProcessManagementController extends Controller
         // dispara (aprovado / escriturado / cancelado) não saiu, quem gravou
         // tem de o saber agora — não só no histórico.
         $clientEmailWarning = $this->stageClientEmailWarning($proposal, $clientEmailTypes);
+        $clientEmailWarning = implode(' ', array_filter([$clientEmailWarning, $deedWarning])) ?: null;
 
         // If this is an Inertia request, redirect back to reload the page
         if ($request->header('X-Inertia')) {
@@ -6276,6 +6519,7 @@ class ProcessManagementController extends Controller
         // Send email notification
         $clientEmailTypes = [];
         $skippedClientTypes = [];
+        $deedWarning = null; // LF-1112
         try {
             $proposal->loadProposalDetails();
             $holders = $proposal->proposalDetails?->accountHolders;
@@ -6363,6 +6607,10 @@ class ProcessManagementController extends Controller
             // call, because this whole block is duplicated verbatim between
             // updateStage and updateStageFromDetail — adding six lines twice per
             // type would have doubled a duplication that already exists.
+            // LF-1112: «Escrituras Agendada» → contactos do gestor do banco ao
+            // cliente e ao consultor (ou o aviso à GC, sem gestor registado).
+            $deedWarning = $this->sendDeedScheduledContacts($proposal, $oldStage, $newStage, $firstHolder, $clientEmailTypes, $skippedClientTypes, $request->boolean('resend_client_email'));
+
             $this->sendClientStageWhatsApp($proposal, $firstHolder, $oldStage, $newStage, $skippedClientTypes);
         } catch (\Exception $e) {
             Log::warning('Failed to send funding stage changed notification: ' . $e->getMessage());
@@ -6373,11 +6621,12 @@ class ProcessManagementController extends Controller
         // tem de o saber agora — não só no histórico. 'warning' e não 'error':
         // a gravação aconteceu; foi a notificação que falhou.
         $clientEmailWarning = $this->stageClientEmailWarning($proposal, $clientEmailTypes);
+        $clientEmailWarning = implode(' ', array_filter([$clientEmailWarning, $deedWarning])) ?: null;
         if ($clientEmailWarning) {
             return redirect()->back()->with('warning', $clientEmailWarning);
         }
 
-        return redirect()->back()->with('success', 'Stage updated successfully');
+        return redirect()->back()->with('success', 'Processo guardado com sucesso.');
     }
 
     /**
@@ -6492,6 +6741,7 @@ class ProcessManagementController extends Controller
             'funding_cancelled_client' => \App\Services\EmailNotificationService::send('funding_cancelled_client', $data, $proposal, $holder->email),
             'funding_approved_client'  => \App\Services\EmailNotificationService::send('funding_approved_client', $data, $proposal, $holder->email),
             'funding_deeded_client'    => \App\Services\EmailNotificationService::send('funding_deeded_client', $data, $proposal, $holder->email),
+            'funding_deed_scheduled_client' => \App\Services\EmailNotificationService::send('funding_deed_scheduled_client', $data, $proposal, $holder->email),
             default => throw new \InvalidArgumentException("Tipo de email ao cliente desconhecido: {$typeKey}"),
         };
         $clientEmailTypes[] = $typeKey;
@@ -6526,6 +6776,28 @@ class ProcessManagementController extends Controller
         return null;
     }
 
+    /**
+     * LF-1112: quando saiu um email deste tipo para esta etapa, a qualquer
+     * destinatário (o do consultor resolve-se nas Definições de Email, por isso
+     * não se compara o endereço).
+     */
+    private function stageEmailSentAt(Proposal $proposal, string $typeKey, string $stage): ?\Illuminate\Support\Carbon
+    {
+        $rows = \App\Models\ProposalEmailLog::where('proposal_id', $proposal->id)
+            ->where('email_type_key', $typeKey)
+            ->whereNotNull('sent_at')
+            ->orderBy('sent_at')
+            ->get(['sent_at', 'context', 'subject']);
+
+        foreach ($rows as $row) {
+            if ($this->clientStageEmailStage($typeKey, $row) === $stage) {
+                return \Illuminate\Support\Carbon::parse($row->sent_at);
+            }
+        }
+
+        return null;
+    }
+
     private function clientStageEmailStage(string $typeKey, \App\Models\ProposalEmailLog $row): ?string
     {
         $fromContext = is_array($row->context) ? ($row->context['new_stage'] ?? null) : null;
@@ -6536,6 +6808,8 @@ class ProcessManagementController extends Controller
         return match ($typeKey) {
             'funding_approved_client' => 'Crédito Aprovado',
             'funding_deeded_client'   => 'Escriturado',
+            'funding_deed_scheduled_client' => 'Escrituras Agendada',
+            'funding_deed_scheduled_consultant' => 'Escrituras Agendada',
             'funding_cancelled_client' => match (true) {
                 str_contains(mb_strtolower((string) $row->subject), 'descontinuado') => 'Descontinuado',
                 str_contains(mb_strtolower((string) $row->subject), 'recusado')      => 'Recusado RGPD',
@@ -6633,6 +6907,13 @@ class ProcessManagementController extends Controller
             // WITHDRAWING a consent. Absent still means "leave alone"; present
             // now has to say true or false.
             'whatsapp_opt_in' => 'sometimes|boolean',
+            // LF-1646 (race): the value the card was showing when it was opened.
+            // Without it the server cannot tell "staff ticked the box" from "the
+            // form still shows a consent the client withdrew a minute ago on the
+            // public page" — and the second re-enabled the withdrawn permission.
+            // Required whenever the opt-in is sent, so no caller can bring the
+            // stale-form overwrite back by leaving it out.
+            'whatsapp_opt_in_seen' => 'required_with:whatsapp_opt_in|boolean',
             // Nullable, NOT required, and deliberately so: the column was made
             // nullable by 2025_12_03_221256 and holders created before the field
             // was collected still have it empty. Requiring it here would block
@@ -6703,7 +6984,7 @@ class ProcessManagementController extends Controller
                 $mockProcess['proposal_details']['account_holders'] = $accountHolders;
                 MockModeService::updateMockProcess($proposalId, $mockProcess);
 
-                return redirect()->back()->with('success', 'Account holder updated successfully');
+                return redirect()->back()->with('success', 'Titular guardado.');
             }
 
             abort(404, 'Account holder not found');
@@ -6733,28 +7014,67 @@ class ProcessManagementController extends Controller
         $holder->name = $validated['name'];
         $holder->email = $validated['email'];
         $holder->phone_number = $validated['phone'];
-        if (array_key_exists('whatsapp_opt_in', $validated)) {
-            // The transition rule (stamp only on false→true, leave a standing
-            // consent alone, clear the whole evidence set on withdrawal) lives on
-            // the model, because this is one of THREE places that record this
-            // consent — the public financing form and the RGPD signing page are
-            // the others, and writing the rule out three times is how the "an
-            // unrelated re-save moved the Art. 7 date" bug gets back in.
-            //
-            // The staff label, not the client's first-person sentence: storing
-            // the latter here would claim the client read something he was never
-            // shown. whatsapp_opt_in_source is what tells the two apart later.
-            $holder->recordWhatsAppOptIn(
-                (bool) $validated['whatsapp_opt_in'],
-                \App\Models\AccountHolder::WHATSAPP_SOURCE_STAFF,
-                \App\Models\AccountHolder::WHATSAPP_CONSENT_TEXT_STAFF,
-                Auth::id(),
-                $request->ip(),
-            );
-        }
         $holder->birth_date = $birthDate;
-        $this->writeUnlessRgpdWithdrawn($proposal, function () use ($holder) {
+        $this->writeUnlessRgpdWithdrawn($proposal, function () use ($holder, $proposal, $validated, $request) {
+            // LF-1646 (race): the consent columns are re-read HERE, under the
+            // row lock, not taken from the copy loaded at the top of the
+            // request. The public RGPD toggle locks the same row, so the two
+            // writes are serialised, and whatever the client did before this
+            // point is what we compare against — never a stale in-memory value
+            // (which also wrote a «registou» line for a consent that the save
+            // did not, in fact, put back).
+            $consentColumns = [
+                'whatsapp_opt_in', 'whatsapp_opt_in_at', 'whatsapp_opt_in_by',
+                'whatsapp_opt_in_source', 'whatsapp_opt_in_text', 'whatsapp_opt_in_ip',
+            ];
+            $locked = \App\Models\AccountHolder::whereKey($holder->id)->lockForUpdate()->first($consentColumns);
+            if ($locked) {
+                foreach ($consentColumns as $column) {
+                    $holder->setAttribute($column, $locked->getAttributes()[$column] ?? null);
+                }
+                $holder->syncOriginalAttributes($consentColumns);
+            }
+            $stored = (bool) $holder->whatsapp_opt_in;
+
+            // Only a change the person made on the card counts: the box differs
+            // from what the card showed when it was opened. A name save that
+            // leaves the box as it was must not touch the consent, whatever the
+            // client did on the public page meanwhile — a withdrawal always wins
+            // over a form that was simply re-sent.
+            if (array_key_exists('whatsapp_opt_in', $validated)
+                && (bool) $validated['whatsapp_opt_in'] !== (bool) $validated['whatsapp_opt_in_seen']) {
+                // The transition rule (stamp only on false→true, leave a standing
+                // consent alone, clear the whole evidence set on withdrawal) lives on
+                // the model, because this is one of THREE places that record this
+                // consent — the public financing form and the RGPD signing page are
+                // the others, and writing the rule out three times is how the "an
+                // unrelated re-save moved the Art. 7 date" bug gets back in.
+                //
+                // The staff label, not the client's first-person sentence: storing
+                // the latter here would claim the client read something he was never
+                // shown. whatsapp_opt_in_source is what tells the two apart later.
+                $holder->recordWhatsAppOptIn(
+                    (bool) $validated['whatsapp_opt_in'],
+                    \App\Models\AccountHolder::WHATSAPP_SOURCE_STAFF,
+                    \App\Models\AccountHolder::WHATSAPP_CONSENT_TEXT_STAFF,
+                    Auth::id(),
+                    $request->ip(),
+                );
+            }
             $holder->save();
+
+            // LF-1646: the permission moving is evidence (Art. 7) — one line in
+            // the process history when the value really changed, same rule as
+            // the public RGPD toggle. A refused grant (2nd titular) is no event.
+            if ((bool) $holder->whatsapp_opt_in !== $stored) {
+                \App\Services\WhatsAppConsentHistory::byStaff(
+                    (int) $proposal->id,
+                    $proposal->proposal_status_id,
+                    Auth::id(),
+                    (bool) $holder->first_holder,
+                    (bool) $holder->whatsapp_opt_in,
+                );
+            }
         });
 
         // If the email changed AND there's a pending consent for this holder,
@@ -6770,7 +7090,7 @@ class ProcessManagementController extends Controller
                 ->update(['superseded_at' => now()]);
         }
 
-        return redirect()->back()->with('success', 'Account holder updated successfully');
+        return redirect()->back()->with('success', 'Titular guardado.');
     }
 
     /**
@@ -7029,6 +7349,12 @@ class ProcessManagementController extends Controller
         // client upload.
         if (!empty($validated['funding_required_document_id'])) {
             $requiredDoc = FundingRequiredDocument::findOrFail($validated['funding_required_document_id']);
+            // LF-1101: um pedido «Outros documentos» só existe no processo que o fez.
+            if ($requiredDoc->isExtraSlot() && (int) $requiredDoc->proposal_id !== (int) $proposal->id) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'funding_required_document_id' => 'Esse pedido não pertence a este processo.',
+                ]);
+            }
             $holderId = $requiredDoc->is_per_holder ? ($validated['holder_id'] ?? null) : null;
 
             $this->writeUnlessRgpdWithdrawn($proposal, function () use ($request, $proposal, $requiredDoc, $holderId) {
@@ -8134,8 +8460,10 @@ class ProcessManagementController extends Controller
     /**
      * Guardar os "Dados do Gestor Responsável" de um banco NESTE processo
      * (secção por baixo do mapa de simulações). É por processo — não toca no
-     * cadastro global do banco (bank_contacts). Um campo por chamada (onBlur).
-     * Gravar vazio limpa o override e devolve a célula ao cadastro global.
+     * cadastro global do banco (bank_contacts) nem no padrão da gestora
+     * (user_bank_contacts). Um campo por chamada (onBlur); `reset` repõe o
+     * contacto inteiro da camada de baixo. Gravar vazio devolve a esse campo o
+     * valor da camada de baixo.
      */
     public function updateBankManager(Request $request, $id)
     {
@@ -8150,6 +8478,7 @@ class ProcessManagementController extends Controller
             'gestor_nome' => ['sometimes', 'nullable', 'string', 'max:255'],
             'email' => ['sometimes', 'nullable', 'email', 'max:255'],
             'gestor_contacto' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'reset' => ['sometimes', 'boolean'],
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
@@ -8160,14 +8489,81 @@ class ProcessManagementController extends Controller
             abort(403, $refusal, self::REFUSAL_REASON_HEADER);
         }
 
-        $fields = array_intersect_key($data, array_flip(\App\Support\BankManagerPrecedence::FIELDS));
+        // LF-1102: a camada do processo guarda o contacto INTEIRO. A primeira
+        // edição parte do que o processo mostrava (padrão da gestora ou empresa);
+        // limpar um campo devolve-lhe o valor da camada de baixo; `reset` repõe o
+        // contacto todo. Nunca toca no padrão da gestora nem na empresa.
+        $layers = \App\Support\BankContactLayers::forProposal($proposal);
+        $bank = \App\Models\BankContact::where('bank_name', $data['bank_name'])->first();
+        $own = $layers->processRow($data['bank_name']);
+        $base = $layers->base($bank);
+
+        if ($request->boolean('reset')) {
+            $next = $base;
+        } else {
+            $next = \App\Support\BankManagerPrecedence::hasContact($own)
+                ? \App\Support\BankManagerPrecedence::contactOf($own)
+                : $base;
+            foreach (\App\Support\BankManagerPrecedence::FIELDS as $field) {
+                if (!array_key_exists($field, $data)) {
+                    continue;
+                }
+                $value = trim((string) ($data[$field] ?? ''));
+                $next[$field] = $value !== '' ? $value : $base[$field];
+            }
+        }
+
+        $this->writeProcessContact($proposal, $data['bank_name'], $next, $base);
+
+        return redirect()->back()->with('success', 'Gestor do processo atualizado.');
+    }
+
+    /**
+     * LF-1100 — os emails em CC de um banco NESTE processo (um ou mais). Rota
+     * própria e fora de BankManagerPrecedence::FIELDS: o CC não existe no
+     * cadastro do banco, por isso não tem camada de baixo nem entra no «repor».
+     * Vazio limpa. Um endereço inválido recusa o pedido inteiro, a dizer qual.
+     */
+    public function updateBankManagerCc(Request $request, $id)
+    {
+        $this->checkAccess();
+        $userRole = Auth::user()?->getRoleNames()->first();
+        if (!in_array($userRole, ['CreditTeamManager', 'CreditManager', 'CEO'], true)) {
+            abort(403, 'Sem permissão.');
+        }
+
+        $data = $request->validate([
+            'bank_name' => ['required', 'string', 'max:255'],
+            'cc' => ['nullable', 'string', 'max:2000'],
+        ]);
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        $this->assertBankManagerProcessScope($proposal);
+
+        if ($refusal = $proposal->rgpdRefusedWriteRefusal()) {
+            abort(403, $refusal, self::REFUSAL_REASON_HEADER);
+        }
+
+        [$emails, $invalid] = \App\Support\BankProcessCc::parse($data['cc'] ?? null);
+        if ($invalid !== []) {
+            return redirect()->back()->withErrors(['cc' => 'Email inválido em CC: ' . implode(', ', $invalid) . '.']);
+        }
+        if (count($emails) > \App\Support\BankProcessCc::MAX) {
+            return redirect()->back()->withErrors(['cc' => 'No máximo ' . \App\Support\BankProcessCc::MAX . ' emails em CC por banco.']);
+        }
+
+        $row = \App\Models\ProposalBankManager::where('proposal_id', $proposal->id)
+            ->where('bank_name', $data['bank_name'])->first();
+        if ($row === null && $emails === []) {
+            return redirect()->back()->with('success', 'CC do banco limpo.');
+        }
 
         \App\Models\ProposalBankManager::updateOrCreate(
             ['proposal_id' => $proposal->id, 'bank_name' => $data['bank_name']],
-            $fields
+            ['cc_emails' => $emails === [] ? null : $emails]
         );
 
-        return redirect()->back()->with('success', 'Gestor do processo atualizado.');
+        return redirect()->back()->with('success', $emails === [] ? 'CC do banco limpo.' : 'CC do banco atualizado.');
     }
 
     /**
@@ -8592,10 +8988,13 @@ class ProcessManagementController extends Controller
         // and puts the token back in front of anything the GC typed that lost
         // it, because a reply with no token is a reply nothing can match to a
         // process later (LF-1094/LF-1095/LF-100095).
-        $subject = \App\Services\BankEmailCorrelation::subject(
+        // LF-1755: one subject per bank, because each carries L&F's own number
+        // at that bank (BankInternalNumber) right after the token.
+        $subjectFor = fn (?string $bankInternalNumber) => \App\Services\BankEmailCorrelation::subject(
             $proposal,
             $zip ? 'Documentação do processo' : 'Processo de crédito',
-            $subjectOverride
+            $subjectOverride,
+            $bankInternalNumber
         );
 
         // Sender: the process's credit manager (user decision 18/08), so the
@@ -8609,6 +9008,14 @@ class ProcessManagementController extends Controller
         $failed = [];
         $failureReasons = [];
         foreach ($recipients as $r) {
+            $bankInternalNumber = \App\Support\BankInternalNumber::for(
+                isset($r['bank_contact_id']) ? (int) $r['bank_contact_id'] : null,
+                $r['bank_name'] ?? null,
+                $proposal->id
+            );
+            $subject = $subjectFor($bankInternalNumber);
+            // LF-1100: the CC this process set for this bank (none = TO only).
+            $cc = \App\Support\BankProcessCc::for($proposal->id, [$r['bank_name'] ?? null], $r['email'] ?? null, isset($r['bank_contact_id']) ? (int) $r['bank_contact_id'] : null);
             try {
                 // Minted here, before the send, so it is known whatever the
                 // transport does with it — this is the id a bank's reply quotes
@@ -8621,7 +9028,7 @@ class ProcessManagementController extends Controller
                 // more from the financing mailbox (and logs whose mailbox to
                 // fix) — a sent Mailable keeps the first attempt's recipients
                 // and Message-ID callback, so it cannot be reused.
-                $buildMail = function (?array $from, ?string $messageId) use ($r, $note, $processNumber, $clientName, $zip, $alreadySentDocuments, $bankIdentity, $resolvedAttachments, $subject) {
+                $buildMail = function (?array $from, ?string $messageId) use ($r, $note, $processNumber, $clientName, $zip, $alreadySentDocuments, $bankIdentity, $resolvedAttachments, $subject, $bankInternalNumber) {
                     $mail = new \App\Mail\ProcessDocumentsToBanksMail(
                         bankName: $r['bank_name'],
                         noteText: $note,
@@ -8638,6 +9045,7 @@ class ProcessManagementController extends Controller
                         subjectOverride: $subject,
                         outgoingMessageId: $messageId,
                         keepSubjectNotice: true,
+                        bankInternalNumber: $bankInternalNumber,
                     );
                     if ($from) {
                         $mail->from($from['address'], $from['name'])->replyTo($from['address'], $from['name']);
@@ -8645,8 +9053,10 @@ class ProcessManagementController extends Controller
 
                     return $mail;
                 };
-                $sendToBank = function (?array $from) use ($r, $buildMail, $messageId) {
-                    \Illuminate\Support\Facades\Mail::to($r['email'])->send($buildMail($from, $messageId));
+                $sendToBank = function (?array $from) use ($r, $buildMail, $messageId, $cc) {
+                    $pending = \Illuminate\Support\Facades\Mail::to($r['email']);
+                    // Only when there is one: no CC = the exact call as before.
+                    ($cc !== [] ? $pending->cc($cc) : $pending)->send($buildMail($from, $messageId));
                 };
                 \App\Support\GcSenderFallback::send(
                     $senderEmail ? ['address' => $senderEmail, 'name' => $gc->name] : null,
@@ -8658,10 +9068,12 @@ class ProcessManagementController extends Controller
                 self::logBankEmail($proposal, [
                     'recipient_email' => $r['email'],
                     'recipient_name'  => $r['bank_name'],
-                    'bank_contact_id' => $bankIdentity->idFor($r['bank_name']),
+                    'bank_contact_id' => $r['bank_contact_id'] ?? $bankIdentity->idFor($r['bank_name']),
                     'subject'         => $subject,
                     'context'         => [
                         'bank_name' => $r['bank_name'],
+                        // LF-1100: who was copied, for the history line.
+                        'cc' => $cc,
                         // The history line has to say WHICH email went out,
                         // not just that one did (LF-1085) — with several
                         // reminders and custom emails per bank the rows were
@@ -8699,7 +9111,8 @@ class ProcessManagementController extends Controller
                     'documents_sent_to_bank',
                     $r['email'],
                     fn () => $buildMail(null, null),
-                    ['bank' => $r['bank_name']]
+                    ['bank' => $r['bank_name']],
+                    $cc
                 );
             } catch (\Throwable $e) {
                 $failed[] = $r['bank_name'];
@@ -8722,10 +9135,11 @@ class ProcessManagementController extends Controller
                 self::logBankEmail($proposal, [
                     'recipient_email' => $r['email'],
                     'recipient_name'  => $r['bank_name'],
-                    'bank_contact_id' => $bankIdentity->idFor($r['bank_name']),
+                    'bank_contact_id' => $r['bank_contact_id'] ?? $bankIdentity->idFor($r['bank_name']),
                     'subject'         => $subject,
                     'context'         => [
                         'bank_name'      => $r['bank_name'],
+                        'cc'             => $cc,
                         'failed'         => true,
                         'failure_reason' => $reason ?: \Illuminate\Support\Str::limit($e->getMessage(), 300),
                         'body_preview'   => self::emailBodyPreview($note),
@@ -8882,10 +9296,12 @@ class ProcessManagementController extends Controller
      * @param  callable(): \App\Mail\ProcessDocumentsToBanksMail  $build  um Mailable novo por cópia
      * @return int quantas cópias saíram
      */
-    public static function sendBankEmailCopies(Proposal $proposal, string $typeKey, string $bankEmail, callable $build, array $context = []): int
+    public static function sendBankEmailCopies(Proposal $proposal, string $typeKey, string $bankEmail, callable $build, array $context = [], array $bankCc = []): int
     {
         $sent = 0;
-        foreach (\App\Services\EmailNotificationService::copyRecipients($typeKey, $proposal, [$bankEmail]) as $copy) {
+        // LF-1100: whoever is already in the bank email's CC got it — no
+        // second, internal copy to the same address.
+        foreach (\App\Services\EmailNotificationService::copyRecipients($typeKey, $proposal, [$bankEmail, ...$bankCc]) as $copy) {
             try {
                 \Illuminate\Support\Facades\Mail::to($copy['email'])->send($build()->asInternalCopy());
                 $sent++;
@@ -9173,7 +9589,9 @@ class ProcessManagementController extends Controller
                 // by validate() and forgotten, so a scheduled custom email went out
                 // hours later under the generic subject she had replaced.
                 'subject' => $data['subject'] ?? null,
-                'recipients' => $data['recipients'],
+                // LF-1100: the bank's id travels with its name, so a rename
+                // between scheduling and sending does not lose its CC.
+                'recipients' => $this->withBankContactIds($proposal, $data['recipients']),
                 'document_ids' => $data['document_ids'] ?? [],
                 // Parked on the private disk now so they are still there when the
                 // scheduled hour arrives (LF-356).
@@ -9453,8 +9871,13 @@ class ProcessManagementController extends Controller
 
         $data = $request->validate([
             'time' => ['nullable', 'regex:/^([01]\d|2[0-3]):[0-5]\d$/'],
+            // LF-1098: optional, so a caller that only changes the hour keeps
+            // the frequency the process already has.
+            'interval' => ['nullable', 'integer', \Illuminate\Validation\Rule::in(array_keys(\App\Console\Commands\SendDailyBankReminders::REMINDER_INTERVALS))],
         ], [
             'time.regex' => 'A hora do lembrete diário é inválida.',
+            'interval.in' => 'A frequência do lembrete é inválida.',
+            'interval.integer' => 'A frequência do lembrete é inválida.',
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
@@ -9473,6 +9896,9 @@ class ProcessManagementController extends Controller
         // own (André, 23/08 — LF-355), so this endpoint is the only thing that
         // can turn the flag on.
         $proposal->banks_auto_reminders_enabled = $time !== null;
+        if ($time !== null && isset($data['interval'])) {
+            $proposal->banks_reminder_interval_business_days = (int) $data['interval'];
+        }
 
         // Arming the cadence must not fire it the same day — the toast promises
         // "a partir de amanhã" and that has to be true. Stamping only when the
@@ -9486,9 +9912,19 @@ class ProcessManagementController extends Controller
 
         $proposal->save();
 
-        return redirect()->back()->with('success', $time
-            ? 'Lembretes automáticos ligados — sai um por dia às ' . $time . ', a partir de amanhã.'
-            : 'Lembretes automáticos desligados.');
+        if ($time === null) {
+            return redirect()->back()->with('success', 'Lembretes automáticos desligados.');
+        }
+
+        // The toast names the frequency and the date the command will really
+        // use — "a partir de amanhã" is only true for every-working-day.
+        $frequency = \App\Console\Commands\SendDailyBankReminders::REMINDER_INTERVALS[
+            \App\Console\Commands\SendDailyBankReminders::intervalFor($proposal)
+        ];
+        $next = \App\Console\Commands\SendDailyBankReminders::nextReminderDateFor($proposal);
+
+        return redirect()->back()->with('success', 'Lembretes automáticos ligados — ' . mb_strtolower($frequency) . ' às ' . $time
+            . ($next ? ', o próximo a ' . $next->format('d-m-Y') : '') . '.');
     }
 
     /**
@@ -9780,7 +10216,7 @@ class ProcessManagementController extends Controller
         // detalhe mostra, pelo modo escolhido em Documentos Exigidos).
         $proposal->loadProposalDetails();
         $financingType = $proposal->proposalDetails?->financing_type ?? '';
-        $requiredDocs = \App\Support\FundingDocumentsMode::rows($financingType);
+        $requiredDocs = \App\Support\FundingDocumentsMode::rowsForProposal($financingType, $proposal->id);
         $requiredDoc = $requiredDocs->firstWhere('id', (int) $validated['funding_required_document_id']);
         if (! $requiredDoc) {
             throw \Illuminate\Validation\ValidationException::withMessages([
@@ -9863,14 +10299,14 @@ class ProcessManagementController extends Controller
      * Assim, uma mensagem só chega ao utilizador quando quem a escreveu o
      * decidiu.
      */
-    public const RGPD_WITHDRAWN_REFUSAL = 'O titular retirou o consentimento RGPD: este processo já não aceita dados novos do cliente.';
+    public const RGPD_WITHDRAWN_REFUSAL = Proposal::RGPD_CLOSED_REFUSAL_WITHDRAWN;
 
     private const REFUSAL_REASON_HEADER = ['X-Refusal-Reason' => '1'];
 
     private function assertNotRgpdWithdrawn(Proposal $proposal): void
     {
         if ($proposal->stage === 'Recusado RGPD') {
-            abort(403, self::RGPD_WITHDRAWN_REFUSAL, self::REFUSAL_REASON_HEADER);
+            abort(403, Proposal::rgpdClosedRefusalFor((int) $proposal->id), self::REFUSAL_REASON_HEADER);
         }
     }
 
@@ -9891,11 +10327,92 @@ class ProcessManagementController extends Controller
      * acaba antes e o expurgo apanha a linha, ou a retirada acaba antes e a
      * escrita é recusada.
      */
+    /**
+     * LF-1164 — quem escolhe o canal das notificações automáticas: a gestão de
+     * crédito (Gestora de Crédito, Diretora de Crédito, CEO), e só num processo
+     * que já pode editar (o âmbito de sempre, canEditProposal).
+     */
+    private function canChooseNotificationChannel(Proposal $proposal): bool
+    {
+        return $this->holdsNotificationChannelRole()
+            && $this->canEditProposal($proposal, 'account_holder');
+    }
+
+    /** O cargo que canChooseNotificationChannel exige, sem o âmbito do processo. */
+    private function holdsNotificationChannelRole(): bool
+    {
+        $user = Auth::user();
+
+        return $user
+            && $user->hasAnyRole(['CreditTeamManager', 'CreditManager', 'CEO', 'SuperAdmin']);
+    }
+
+    /**
+     * LF-1164 — PUT /processos/{proposalId}/canal-notificacoes: a GC escolhe
+     * «Email» ou «Email + WhatsApp» para as notificações automáticas ao cliente.
+     * «Email + WhatsApp» só com o canal ligado e o consentimento de um titular
+     * registado (ProcessNotificationChannels::whatsappBlockedReason); mesmo
+     * escolhido, cada envio continua a passar pelas guardas do WhatsAppService.
+     * Fica uma nota no processo com quem mudou e para quê.
+     */
+    public function updateNotificationChannel(Request $request, $proposalId)
+    {
+        $this->checkAccess();
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
+        // = canChooseNotificationChannel(), escrito por extenso para que a
+        // guarda declarada na rota (authz:canEditProposal) seja chamada aqui
+        // (WriteRouteAuthorizationTest).
+        if (! $this->holdsNotificationChannelRole()
+            || ! $this->canEditProposal($proposal, 'account_holder')) {
+            abort(403, 'Não tens permissão para mudar o canal das notificações deste processo.');
+        }
+
+        $validated = $request->validate([
+            'channel' => ['required', 'string', \Illuminate\Validation\Rule::in(\App\Support\ProcessNotificationChannels::CHOICES)],
+        ]);
+        $channel = $validated['channel'];
+
+        if ($channel === \App\Support\ProcessNotificationChannels::EMAIL_WHATSAPP) {
+            $blocked = \App\Support\ProcessNotificationChannels::whatsappBlockedReason($proposal);
+            if ($blocked !== null) {
+                return back()->withErrors(['channel' => $blocked === 'whatsapp_off'
+                    ? 'O WhatsApp está desligado na plataforma (Definições de Email).'
+                    : 'Nenhum titular autorizou o WhatsApp: as notificações só podem ir por email.']);
+            }
+        }
+
+        if (\App\Support\ProcessNotificationChannels::choice($proposal) === $channel
+            && $proposal->client_notification_channel !== null) {
+            return back()->with('success', 'O canal das notificações já era este.');
+        }
+
+        $label = \App\Support\ProcessNotificationChannels::LABELS[$channel];
+        $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal, $channel, $label) {
+            $proposal->forceFill([
+                'client_notification_channel' => $channel,
+                'client_notification_channel_set_by' => Auth::id(),
+                'client_notification_channel_set_at' => now(),
+            ])->save();
+
+            \App\Models\ProcessNote::create([
+                'proposal_id' => $proposal->id,
+                'user_id' => Auth::id(),
+                'note' => 'Canal das notificações automáticas ao cliente: ' . $label . ' (escolhido por ' . Auth::user()->name . ').',
+                'assigned_to' => null,
+                'delivery_channels' => null,
+                'recipient_holder_id' => null,
+            ]);
+        });
+
+        return back()->with('success', 'Canal das notificações automáticas: ' . $label . '.');
+    }
+
     private function writeUnlessRgpdWithdrawn(Proposal $proposal, callable $write): mixed
     {
         return DB::transaction(function () use ($proposal, $write) {
             if (Proposal::whereKey($proposal->id)->lockForUpdate()->value('stage') === 'Recusado RGPD') {
-                abort(403, self::RGPD_WITHDRAWN_REFUSAL, self::REFUSAL_REASON_HEADER);
+                abort(403, Proposal::rgpdClosedRefusalFor((int) $proposal->id), self::REFUSAL_REASON_HEADER);
             }
 
             return $write();
@@ -9919,61 +10436,108 @@ class ProcessManagementController extends Controller
      */
     private function bankContactsResolvedFor(Proposal $proposal)
     {
-        $pm = \App\Models\ProposalBankManager::where('proposal_id', $proposal->id)
-            ->get()->keyBy('bank_name');
+        $layers = \App\Support\BankContactLayers::forProposal($proposal);
 
-        return $this->bankContactsFor($proposal)->map(function ($bc) use ($pm) {
-            $merged = \App\Support\BankManagerPrecedence::merge($bc, $pm[$bc->bank_name] ?? null);
-            foreach (\App\Support\BankManagerPrecedence::FIELDS as $field) {
-                $bc->setAttribute($field, $merged[$field]);
+        return $this->bankContactsFor($proposal)->map(function ($bc) use ($layers) {
+            $resolved = $layers->resolve($bc);
+            foreach ([...\App\Support\BankManagerPrecedence::FIELDS, 'horario'] as $field) {
+                $bc->setAttribute($field, $resolved[$field]);
             }
-            $bc->setAttribute('overrides', $merged['overrides']);
+            $bc->setAttribute('overrides', $resolved['overrides']);
+            $bc->setAttribute('contact_source', $resolved['source']);
 
             return $bc;
         })->values();
     }
 
     /**
+     * LF-1100: each scheduled recipient carries its bank's registry id next to
+     * the name, so a rename before the scheduled hour still finds the bank.
+     *
+     * @param  array<int, array<string, mixed>>  $recipients
+     * @return array<int, array<string, mixed>>
+     */
+    private function withBankContactIds(Proposal $proposal, array $recipients): array
+    {
+        $identity = \App\Support\BankIdentity::forProposal($proposal->id);
+
+        return array_map(function ($r) use ($identity) {
+            $r['bank_contact_id'] = $identity->idFor($r['bank_name'] ?? null);
+
+            return $r;
+        }, $recipients);
+    }
+
+    /**
      * Guarda o que a GC pôs na grelha de envio na camada DESTE processo
-     * (proposal_bank_managers). Nunca escreve em bank_contacts (LF-100449): uma
-     * correção feita num processo mudava o contacto em todos os outros, e os
-     * lembretes diários usam esse registo. Só grava os campos que diferem do que
-     * o processo já resolve, para um envio sem alterações não congelar no
-     * processo valores que o cadastro partilhado ainda pode corrigir.
+     * (proposal_bank_managers). Nunca escreve em bank_contacts (LF-100449) nem
+     * no padrão da gestora (LF-1102): uma correção feita num processo fica nesse
+     * processo. Só grava quando algum campo difere do que o processo já resolve,
+     * para um envio sem alterações não congelar no processo valores que as
+     * camadas de baixo ainda podem corrigir. Grava o contacto INTEIRO (o que foi
+     * enviado, e o que já se resolvia nos campos que vieram vazios): a camada do
+     * processo ganha sempre por inteiro.
      *
      * @param  array<int, array<string, mixed>>  $recipients
      */
     private function rememberRecipientsForProcess(Proposal $proposal, array $recipients): void
     {
+        $layers = \App\Support\BankContactLayers::forProposal($proposal);
+
         foreach ($recipients as $r) {
             $bankName = $r['bank_name'] ?? null;
             if (!is_string($bankName) || $bankName === '') {
                 continue;
             }
 
-            $shared = \App\Models\BankContact::where('bank_name', $bankName)->first();
-            $own = \App\Models\ProposalBankManager::where('proposal_id', $proposal->id)
-                ->where('bank_name', $bankName)->first();
+            $bank = \App\Models\BankContact::where('bank_name', $bankName)->first();
+            $own = $layers->processRow($bankName);
+            $base = $layers->base($bank);
+            $current = \App\Support\BankManagerPrecedence::hasContact($own)
+                ? \App\Support\BankManagerPrecedence::contactOf($own)
+                : $base;
 
-            $changed = [];
+            $next = $current;
             foreach (\App\Support\BankManagerPrecedence::FIELDS as $field) {
                 $sent = $r[$field] ?? null;
-                if ($sent === null || $sent === '') {
-                    continue;
-                }
-                $current = ($own->{$field} ?? null) ?: ($shared->{$field} ?? null);
-                if ($sent !== $current) {
-                    $changed[$field] = $sent;
+                if (is_string($sent) && $sent !== '') {
+                    $next[$field] = $sent;
                 }
             }
 
-            if ($changed !== []) {
-                \App\Models\ProposalBankManager::updateOrCreate(
-                    ['proposal_id' => $proposal->id, 'bank_name' => $bankName],
-                    $changed
-                );
+            if ($next === $current) {
+                continue;
             }
+
+            $this->writeProcessContact($proposal, $bankName, $next, $base);
         }
+    }
+
+    /**
+     * Grava o contacto inteiro de um banco na camada do processo. Igual à camada
+     * de baixo = sem contacto próprio (campos a null): o processo volta a seguir
+     * o padrão da gestora / a empresa. A linha fica (como até aqui ao limpar),
+     * porque também diz que este processo lidou com o banco (processBankRecipients).
+     *
+     * @param  array<string, string>  $contact
+     * @param  array<string, string>  $base
+     */
+    private function writeProcessContact(Proposal $proposal, string $bankName, array $contact, array $base): void
+    {
+        $values = $contact === $base
+            ? array_fill_keys(\App\Support\BankManagerPrecedence::FIELDS, null)
+            : array_map(fn ($v) => $v === '' ? null : $v, $contact);
+
+        $existing = \App\Models\ProposalBankManager::where('proposal_id', $proposal->id)
+            ->where('bank_name', $bankName)->first();
+        if ($existing === null && $contact === $base) {
+            return;
+        }
+
+        \App\Models\ProposalBankManager::updateOrCreate(
+            ['proposal_id' => $proposal->id, 'bank_name' => $bankName],
+            $values
+        );
     }
 
     /**
@@ -9984,7 +10548,7 @@ class ProcessManagementController extends Controller
      * canonically, because the registry spells it "NOVOBANCO" while the rule is
      * written "Novo Banco".
      */
-    private function bankContactsFor(Proposal $proposal, array $columns = ['id', 'bank_name', 'email', 'gestor_nome', 'gestor_contacto', 'horario', 'canal_preferencial', 'logo'])
+    private function bankContactsFor(Proposal $proposal, array $columns = ['id', 'bank_name', 'email', 'gestor_nome', 'gestor_contacto', 'horario', 'canal_preferencial', 'logo', 'lf_internal_number'])
     {
         $contacts = \App\Models\BankContact::orderBy('bank_name')->get($columns);
 
@@ -10546,6 +11110,42 @@ class ProcessManagementController extends Controller
     }
 
     /**
+     * LF-289 — o DE (TeamDirector) e o DDJ (JuniorDistrictDirector) mais próximos
+     * na cadeia de supervisores do consultor responsável. Sobe de supervisor em
+     * supervisor com conjunto de visitados e limite de profundidade (uma cadeia
+     * com ciclo não pode prender o pedido). Cada chave só existe quando essa
+     * pessoa existe na cadeia.
+     *
+     * @return array{team_director?: array, district_director?: array}
+     */
+    private function resolveStructureHeads(?User $base): array
+    {
+        $heads = [];
+        $visited = [];
+        $current = $base?->supervisor_id ? User::find($base->supervisor_id) : null;
+        for ($depth = 0; $current && $depth < 25 && !in_array($current->id, $visited, true); $depth++) {
+            $visited[] = $current->id;
+            $role = $current->getRoleNames()->first();
+            $key = match ($role) {
+                'TeamDirector' => 'team_director',
+                'JuniorDistrictDirector' => 'district_director',
+                default => null,
+            };
+            if ($key && !isset($heads[$key])) {
+                $heads[$key] = [
+                    'id' => $current->id,
+                    'name' => $current->name,
+                    'email' => $current->email,
+                    'phone' => $current->phone_number,
+                ];
+            }
+            $current = $current->supervisor_id ? User::find($current->supervisor_id) : null;
+        }
+
+        return $heads;
+    }
+
+    /**
      * Superior hierárquico de um processo para o relatório ao cliente: parte do
      * consultor responsável (atribuído → criador) e sobe a cadeia, saltando a
      * Gestora de Crédito (CreditTeamManager), que tem o seu próprio papel. Igual
@@ -11058,7 +11658,8 @@ class ProcessManagementController extends Controller
         // Destinatários: o cliente (1º titular) recebe o relatório do "seu"
         // processo; e, em emails INDIVIDUAIS (cada um o seu, não em Bcc), as
         // cópias internas configuradas na página de Configurações de Emails
-        // (tipo "client_report_sent" — por defeito CEO, consultor e superior).
+        // (tipo "client_report_sent" — por defeito CEO e superior; o consultor
+        // só com a opção ligada, LF-1526).
         // Todos recebem o mesmo relatório + anexos, mas com a saudação adaptada
         // (cliente vs interno). Um admin altera os destinatários pela página.
         $recipients = [
@@ -11079,19 +11680,23 @@ class ProcessManagementController extends Controller
             // user_related = criador) APENAS nesta chamada (em memória; não é
             // gravado na config) e ficamos só com funções + emails específicos.
             $wantSuperior = (bool) $reportSetting->include_supervisor;
-            // LF-100188: só nos tipos de destinatário que lêem o campo — com
-            // «Por Funções» ou «Por Emails Específicos» a página esconde-o, e um
-            // valor antigo lá gravado não pode juntar uma cópia que não se vê.
-            $wantConsultant = in_array($reportSetting->recipient_type, ['user_related', 'mixed'], true)
-                && !empty($reportSetting->user_related_field)
-                && $reportSetting->user_related_field !== 'form_email';
+            // LF-1526 (André 05/11): o relatório leva os dados da FINE e o
+            // consultor só recebe cópia com a opção «Enviar cópia ao consultor
+            // responsável» da página (include_assigned neste tipo), desligada
+            // por omissão. O «Campo do Utilizador Relacionado» deixa de contar
+            // aqui: a página já não o mostra para este tipo, e um valor antigo
+            // lá gravado não pode voltar a juntar o consultor.
+            $wantConsultant = (bool) $reportSetting->include_assigned;
             $origSupervisor = $reportSetting->include_supervisor;
             $origField = $reportSetting->user_related_field;
+            $origAssigned = $reportSetting->include_assigned;
             $reportSetting->include_supervisor = false;
             $reportSetting->user_related_field = null;
+            $reportSetting->include_assigned = false;
             $configRecipients = \App\Services\EmailNotificationService::getRecipients($reportSetting, $proposal);
             $reportSetting->include_supervisor = $origSupervisor;
             $reportSetting->user_related_field = $origField;
+            $reportSetting->include_assigned = $origAssigned;
 
             foreach ($configRecipients as $rec) {
                 $email = $rec instanceof User ? $rec->email : (is_string($rec) ? $rec : null);
@@ -11103,9 +11708,9 @@ class ProcessManagementController extends Controller
                 }
             }
 
-            // Consultor responsável (se o "Utilizador Relacionado" estiver definido
-            // na config): o atribuído → senão o criador. Garante que em processos
-            // do site (sem criador) o responsável atribuído também recebe.
+            // Consultor responsável (só com a opção ligada, LF-1526): o
+            // atribuído → senão o criador. Garante que em processos do site
+            // (sem criador) o responsável atribuído também recebe.
             if ($wantConsultant) {
                 $consultant = $proposal->responsibleConsultant();
                 if ($consultant && filter_var($consultant->email, FILTER_VALIDATE_EMAIL)) {
@@ -11166,6 +11771,8 @@ class ProcessManagementController extends Controller
                         // Seguro de Vida quando ela segue mesmo anexada.
                         withInsurancePdf: $withInsurancePdf,
                         clientSender: $forClient ? ($sender ?? $clientSender) : null,
+                        // LF-252: só o cliente leva o link de retirada do RGPD.
+                        rgpdWithdrawUrl: $forClient ? \App\Models\ProposalRgpdConsent::withdrawUrlForHolder($proposal, $firstHolder->id) : null,
                     )),
                     ['proposal_id' => $proposal->id, 'email' => 'client_report_sent'],
                 );
@@ -11966,7 +12573,7 @@ class ProcessManagementController extends Controller
                 // mapa: o canEditProposal() acima é uma leitura feita no início do
                 // pedido e a retirada pode ter terminado entretanto (LF-100200).
                 if (Proposal::whereKey($proposal->id)->lockForUpdate()->value('stage') === 'Recusado RGPD') {
-                    abort(403, self::RGPD_WITHDRAWN_REFUSAL, self::REFUSAL_REASON_HEADER);
+                    abort(403, Proposal::rgpdClosedRefusalFor((int) $proposal->id), self::REFUSAL_REASON_HEADER);
                 }
 
                 if ($expectedVersion !== null) {
@@ -12445,6 +13052,8 @@ class ProcessManagementController extends Controller
                     // Um bloco por cenário descrito na FINE (LF-343).
                     'scenarios' => $result['scenarios'] ?? [],
                     'raw_response' => $result['raw_response'],
+                    // LF-100612 — quem leu: fireworks, azure ou azure_fallback.
+                    'ai_provider' => $result['ai_provider'] ?? null,
                 ]);
 
                 return true;
@@ -12510,6 +13119,9 @@ class ProcessManagementController extends Controller
                     'status' => 'failed',
                     'error_message' => $e->getMessage(),
                     'stored_path' => null,
+                    // LF-100612 — quem falhou por último (o recurso, se o houve).
+                    // (rescue: um duplo de teste do serviço não conhece o método.)
+                    'ai_provider' => isset($service) ? rescue(fn () => $service->providerUsed(), null, false) : null,
                 ]);
 
             return response()->json([
@@ -13701,7 +14313,8 @@ class ProcessManagementController extends Controller
 
             $fundingProposal = new FundingProposal();
             $fundingProposal->requested_capital = $requestedCapital;
-            $fundingProposal->loan_capital = max(0, $requestedCapital - $downPayment);
+            // LF-1588: o «Capital requisitado» é o empréstimo; a entrada não se subtrai.
+            $fundingProposal->loan_capital = $requestedCapital;
             $fundingProposal->financing_type = !empty($validated['financing_type']) ? $validated['financing_type'] : null;
             $fundingProposal->notes = $validated['notes'] ?? null;
             $fundingProposal->down_payment = $downPayment > 0 ? $downPayment : null;
@@ -13828,7 +14441,7 @@ class ProcessManagementController extends Controller
         // Build mock process structure
         $requestedCapital = (float) ($validated['requested_capital'] ?? 0);
         $downPayment = isset($validated['down_payment']) && $validated['down_payment'] !== '' ? (float) $validated['down_payment'] : 0;
-        $loanCapital = max(0, $requestedCapital - $downPayment);
+        $loanCapital = $requestedCapital; // LF-1588: sem subtrair a entrada
 
         $mockProcess = [
             'business_sector_id' => 2, // Funding
@@ -14055,6 +14668,11 @@ class ProcessManagementController extends Controller
             // Memória de contactos: o email é a chave natural — associar "o
             // mesmo" parceiro reutiliza o contacto (e atualiza os dados
             // preenchidos) em vez de o duplicar.
+            // LF-1106 — só entre os contactos que quem associa vê: o de outra
+            // GC com o mesmo email nunca é lido nem alterado; ela fica com um
+            // contacto seu, com o que escreveu, e a resposta é a mesma de um
+            // email novo (sem oráculo).
+            $email = mb_strtolower(trim($validated['new_partner']['email']));
             $values = ['name' => trim($validated['new_partner']['name'])];
             if (!empty($validated['new_partner']['phone'])) {
                 $values['phone'] = trim($validated['new_partner']['phone']);
@@ -14062,12 +14680,26 @@ class ProcessManagementController extends Controller
             if (!empty($validated['new_partner']['nif'])) {
                 $values['nif'] = trim($validated['new_partner']['nif']);
             }
-            $newPartner = \App\Models\BusinessPartner::updateOrCreate(
-                ['email' => mb_strtolower(trim($validated['new_partner']['email']))],
-                $values
-            );
+            $newPartner = \App\Models\BusinessPartner::query()
+                ->visibleTo(Auth::user())
+                ->where('email', $email)
+                ->orderBy('id')
+                ->first();
+            if ($newPartner) {
+                $newPartner->update($values);
+            } else {
+                $newPartner = \App\Models\BusinessPartner::create(['email' => $email] + $values);
+            }
         } elseif (!empty($validated['business_partner_id'])) {
             $newPartner = \App\Models\BusinessPartner::find($validated['business_partner_id']);
+            // LF-1106 — only a contact this user has (or the one already on
+            // this process). Same message as a contact that does not exist, so
+            // the id cannot be used to probe other GCs' contacts.
+            if ($newPartner
+                && (int) $newPartner->id !== (int) $proposal->business_partner_id
+                && !$newPartner->isVisibleTo(Auth::user())) {
+                return back()->withErrors(['business_partner_id' => 'O contacto selecionado não existe.']);
+            }
         }
 
         $oldPartner = $proposal->businessPartner;
@@ -14080,6 +14712,10 @@ class ProcessManagementController extends Controller
 
         $proposal->business_partner_id = $newPartner?->id;
         $proposal->save();
+
+        // LF-1106 — the contact becomes one of the actor's (she created or
+        // associated it) and of the process's Gestora de Crédito.
+        $newPartner?->grantTo($actor->id, $proposal->credit_manager_id);
 
         try {
             ProposalStatusHistory::create([
@@ -14161,6 +14797,9 @@ class ProcessManagementController extends Controller
 
         $proposal->credit_manager_id = $newGc?->id;
         $proposal->save();
+
+        // LF-1106 — the process's partner becomes one of the new GC's contacts.
+        $proposal->businessPartner?->grantTo($newGc?->id);
 
         // Audit trail — who assigned, old GC, new GC, when. Rendered in the
         // GC card's history on the detail page (parsed by gcAssignmentHistory).
@@ -14278,10 +14917,10 @@ class ProcessManagementController extends Controller
                 }
 
                 // Delete all documents related to the proposal
-                $documents = Document::where('proposal_id', $proposal->id)->get();
-                foreach ($documents as $document) {
-                    DocumentStorageService::deleteDocument($document);
-                }
+                // LF-100657 (#66): também os ligados só a um titular deste processo.
+                // LF-100657: um ficheiro que o disco recusa apagar desfaz tudo
+                // (o processo fica inteiro; tentar de novo continua daqui).
+                DocumentStorageService::deleteDocumentsOrFail(Document::ofProcess($proposal)->get());
 
                 // Delete funding proposal details and related data
                 if ($fundingProposal) {
@@ -14361,13 +15000,19 @@ class ProcessManagementController extends Controller
                     'user_id' => $user->id,
                 ]);
 
+                $message = $e instanceof \App\Exceptions\DocumentFileNotDeletedException
+                    ? $e->getMessage()
+                    : 'Ocorreu um erro ao eliminar o processo. Por favor, tente novamente.';
+
                 if (request()->header('X-Inertia')) {
-                    return redirect()->back()->withErrors(['error' => 'Ocorreu um erro ao eliminar o processo. Por favor, tente novamente.']);
+                    return redirect()->back()->withErrors(['error' => $message]);
                 }
 
                 return response()->json([
                     'success' => false,
-                    'message' => 'Failed to delete credit process. Please retry.',
+                    'message' => $e instanceof \App\Exceptions\DocumentFileNotDeletedException
+                        ? $message
+                        : 'Failed to delete credit process. Please retry.',
                 ], 500);
             }
         });
@@ -14418,5 +15063,137 @@ class ProcessManagementController extends Controller
         }
 
         return $ccDocuments;
+    }
+
+    /**
+     * LF-1101 — «Outros documentos»: a gestora acrescenta ao processo um ou
+     * mais pedidos de documentos opcionais com o título que escreve e, se
+     * pedir, o cliente recebe UM email com a lista (funding_additional_docs_request).
+     */
+    public function storeExtraDocRequests(Request $request, $proposalId)
+    {
+        $this->checkAccess();
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
+        if (! $this->canManageDocsValidation($proposal) || ! $this->canEditProposal($proposal, 'upload_document')) {
+            abort(403, 'Apenas a gestão de crédito pode pedir documentos ao cliente.');
+        }
+
+        $validated = $request->validate([
+            'titles'   => ['required', 'array', 'min:1', 'max:' . \App\Services\FundingExtraDocumentRequestService::MAX_PER_PROCESS],
+            // Linhas em branco do formulário caem abaixo, não são erro.
+            'titles.*' => ['nullable', 'string', 'max:' . \App\Services\FundingExtraDocumentRequestService::TITLE_MAX],
+            'notify'   => ['sometimes', 'boolean'],
+        ], [
+            'titles.required'   => 'Escreve o título do documento a pedir.',
+            'titles.*.max'      => 'O título tem no máximo ' . \App\Services\FundingExtraDocumentRequestService::TITLE_MAX . ' caracteres.',
+        ]);
+
+        $titles = collect($validated['titles'])
+            ->map(fn ($t) => \App\Services\FundingExtraDocumentRequestService::cleanTitle($t))
+            ->filter()
+            ->unique(fn ($t) => mb_strtolower($t))
+            ->values()
+            ->all();
+        if ($titles === []) {
+            return back()->withErrors(['extra_requests' => 'Escreve o título do documento a pedir.']);
+        }
+
+        // Debaixo do bloqueio do processo (a retirada do RGPD e a aprovação
+        // relidas aí); o email sai depois, fora da transação.
+        $result = $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal, $titles) {
+            $locked = Proposal::whereKey($proposal->id)->first();
+            if ($refusal = \App\Services\FundingExtraDocumentRequestService::manageRefusal($locked)) {
+                return ['error' => $refusal];
+            }
+            $existing = \App\Services\FundingExtraDocumentRequestService::requests($locked);
+            if ($existing->count() + count($titles) > \App\Services\FundingExtraDocumentRequestService::MAX_PER_PROCESS) {
+                return ['error' => 'Um processo tem no máximo ' . \App\Services\FundingExtraDocumentRequestService::MAX_PER_PROCESS . ' pedidos de outros documentos.'];
+            }
+
+            return ['proposal' => $locked] + \App\Services\FundingExtraDocumentRequestService::create($locked, $titles, Auth::user(), false);
+        });
+        if (isset($result['error'])) {
+            return back()->withErrors(['extra_requests' => $result['error']]);
+        }
+        $outcome = $result;
+        if ((bool) ($validated['notify'] ?? false)) {
+            $outcome['emailed'] = \App\Services\FundingExtraDocumentRequestService::notifyClient($result['proposal'], $result['created'], Auth::user());
+        }
+
+        $count = $outcome['created']->count();
+        $saved = $count === 1 ? 'Pedido guardado.' : "{$count} pedidos guardados.";
+
+        return match ($outcome['emailed']) {
+            true    => back()->with('success', $saved . ' O cliente foi avisado por email.'),
+            false   => back()->with('warning', $saved . ' O email ao cliente NÃO saiu (desligado em Definições de Email, ou o 1.º titular sem email válido).'),
+            default => back()->with('success', $saved),
+        };
+    }
+
+    /** LF-1101 — mudar o título de um pedido «Outros documentos». Não avisa o cliente. */
+    public function updateExtraDocRequest(Request $request, $proposalId, $requestId)
+    {
+        $this->checkAccess();
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
+        if (! $this->canManageDocsValidation($proposal) || ! $this->canEditProposal($proposal, 'upload_document')) {
+            abort(403, 'Apenas a gestão de crédito pode pedir documentos ao cliente.');
+        }
+        $extra = FundingRequiredDocument::query()->extrasFor($proposal->id)->findOrFail($requestId);
+
+        $validated = $request->validate([
+            'title' => ['required', 'string', 'max:' . \App\Services\FundingExtraDocumentRequestService::TITLE_MAX],
+        ], [
+            'title.required' => 'Escreve o título do documento a pedir.',
+            'title.max'      => 'O título tem no máximo ' . \App\Services\FundingExtraDocumentRequestService::TITLE_MAX . ' caracteres.',
+        ]);
+        $title = \App\Services\FundingExtraDocumentRequestService::cleanTitle($validated['title']);
+        if ($title === '') {
+            return back()->withErrors(['extra_requests' => 'Escreve o título do documento a pedir.']);
+        }
+        $refusal = $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal, $extra, $title) {
+            $locked = Proposal::whereKey($proposal->id)->first();
+            if ($refusal = \App\Services\FundingExtraDocumentRequestService::manageRefusal($locked)) {
+                return $refusal;
+            }
+            \App\Services\FundingExtraDocumentRequestService::rename($locked, $extra, $title, Auth::user());
+
+            return null;
+        });
+
+        return $refusal
+            ? back()->withErrors(['extra_requests' => $refusal])
+            : back()->with('success', 'Título alterado.');
+    }
+
+    /** LF-1101 — remover um pedido «Outros documentos» que ainda não tem ficheiros. */
+    public function destroyExtraDocRequest($proposalId, $requestId)
+    {
+        $this->checkAccess();
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
+        if (! $this->canManageDocsValidation($proposal) || ! $this->canEditProposal($proposal, 'upload_document')) {
+            abort(403, 'Apenas a gestão de crédito pode pedir documentos ao cliente.');
+        }
+
+        $error = $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal, $requestId) {
+            $locked = Proposal::whereKey($proposal->id)->first();
+            $extra = FundingRequiredDocument::query()->extrasFor($locked->id)->lockForUpdate()->find($requestId);
+            if (! $extra) {
+                return 'Pedido não encontrado.';
+            }
+            if ($refusal = \App\Services\FundingExtraDocumentRequestService::manageRefusal($locked)) {
+                return $refusal;
+            }
+            // Debaixo do bloqueio do processo, o mesmo que o upload do cliente toma.
+            if ($refusal = \App\Services\FundingExtraDocumentRequestService::removeRefusal($extra)) {
+                return $refusal;
+            }
+            \App\Services\FundingExtraDocumentRequestService::remove($locked, $extra, Auth::user());
+
+            return null;
+        });
+
+        return $error
+            ? back()->withErrors(['extra_requests' => $error])
+            : back()->with('success', 'Pedido removido.');
     }
 }

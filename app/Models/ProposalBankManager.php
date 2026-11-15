@@ -13,6 +13,11 @@ class ProposalBankManager extends Model
 {
     protected $guarded = [];
 
+    /** LF-1100: emails em CC deste processo para este banco (App\Support\BankProcessCc). */
+    protected $casts = [
+        'cc_emails' => 'array',
+    ];
+
     public function proposal()
     {
         return $this->belongsTo(Proposal::class);

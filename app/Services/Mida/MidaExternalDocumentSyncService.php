@@ -128,7 +128,10 @@ class MidaExternalDocumentSyncService
                     'published_at' => $item['published_at'] ?? null,
                     'document_type' => $item['document_type'] ?? null,
                     'official_identifier' => $item['official_identifier'] ?? null,
-                    'checksum' => $checksum,
+                    // #844 — um OCR parcial (limite de páginas ou de tempo) não é dado
+                    // como lido: guarda-se o texto que há, com um checksum que nunca
+                    // coincide com o do ficheiro, e o sync seguinte volta a tentar.
+                    'checksum' => ($extracted['complete'] ?? true) ? $checksum : self::incompleteChecksum($checksum),
                     'page_count' => $extracted['page_count'],
                     'chunk_count' => count($chunks),
                     'last_seen_at' => now(),
@@ -153,6 +156,12 @@ class MidaExternalDocumentSyncService
                 @unlink($path);
             }
         }
+    }
+
+    /** The stored checksum of a document whose text is incomplete: never equal to a file's sha256. */
+    public static function incompleteChecksum(string $checksum): string
+    {
+        return hash('sha256', 'incomplete:'.$checksum);
     }
 
     /** @return array<string, mixed> */

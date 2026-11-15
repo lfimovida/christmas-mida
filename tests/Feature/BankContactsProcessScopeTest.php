@@ -240,15 +240,19 @@ class BankContactsProcessScopeTest extends TestCase
     public function test_the_process_contact_card_and_send_modal_read_the_resolved_contact(): void
     {
         $proposal = $this->makeProcess($this->ana);
+        // LF-1102: a camada do processo guarda o contacto inteiro (os escritores
+        // completam-no com a camada de baixo); só o email difere do partilhado.
         ProposalBankManager::create([
             'proposal_id' => $proposal->id, 'bank_name' => 'BPI', 'email' => 'ana@bpi.pt',
+            'gestor_nome' => 'Partilhado BPI', 'gestor_contacto' => '210000001',
         ]);
 
         $rows = $this->bankContactsProp($this->ana, $proposal);
 
         $this->assertSame('ana@bpi.pt', $rows['BPI']['email']);
         $this->assertTrue($rows['BPI']['overrides']['email']);
-        // Campo sem override: preenche o padrão partilhado (precedência de hoje).
+        $this->assertSame('process', $rows['BPI']['contact_source']);
+        // Campo igual à camada de baixo: não marcado.
         $this->assertSame('Partilhado BPI', $rows['BPI']['gestor_nome']);
         $this->assertFalse($rows['BPI']['overrides']['gestor_nome']);
         // Outro banco do mesmo processo: tudo partilhado.
@@ -297,8 +301,13 @@ class BankContactsProcessScopeTest extends TestCase
         $proposal = $this->makeProcess($this->ana);
         $bpi = BankContact::where('bank_name', 'BPI')->first();
 
+        // A Ana é Super Gestora (CreditManager): edita as predefinições da
+        // empresa. (A antiga rota `update-gestor` saiu no LF-1102.)
         $this->actingAs($this->ana)
-            ->patch(route('bancos-mutuantes.update-gestor', ['banco' => $bpi->id]), ['email' => 'novo-padrao@bpi.pt'])
+            ->patch(route('bancos-mutuantes.update', ['banco' => $bpi->id]), [
+                'bank_name' => 'BPI', 'email' => 'novo-padrao@bpi.pt',
+                'gestor_nome' => 'Partilhado BPI', 'gestor_contacto' => '210000001',
+            ])
             ->assertRedirect();
 
         $this->assertSame('novo-padrao@bpi.pt', $bpi->fresh()->email);
@@ -307,12 +316,12 @@ class BankContactsProcessScopeTest extends TestCase
     }
 
     /**
-     * RISCO CONHECIDO, ainda não resolvido (passo 2): a mistura é campo a campo.
-     * Um override parcial dá «nome da camada do processo + email do padrão
-     * partilhado». Este teste fixa o comportamento actual para o passo 2 o
-     * trocar por «o contacto inteiro de uma camada».
+     * LF-1102 (passo 2 do LF-100449): o contacto de uma camada vale por inteiro.
+     * Uma linha de processo só com o nome já não sai com o email partilhado ao
+     * lado (o nome de uma agência com o email de outra). As linhas parciais
+     * antigas foram completadas pela migração com o que mostravam.
      */
-    public function test_a_partial_process_override_still_mixes_fields_with_the_shared_contact(): void
+    public function test_a_partial_process_override_no_longer_mixes_fields_with_the_shared_contact(): void
     {
         $proposal = $this->makeProcess($this->ana);
         ProposalBankManager::create(['proposal_id' => $proposal->id, 'bank_name' => 'BPI', 'gestor_nome' => 'Ana Agência']);
@@ -320,6 +329,6 @@ class BankContactsProcessScopeTest extends TestCase
         $row = $this->bankContactsProp($this->ana, $proposal)['BPI'];
 
         $this->assertSame('Ana Agência', $row['gestor_nome']);
-        $this->assertSame('partilhado@bpi.pt', $row['email']);
+        $this->assertSame('', $row['email']);
     }
 }

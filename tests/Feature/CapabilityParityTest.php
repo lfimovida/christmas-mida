@@ -36,6 +36,7 @@ use App\Policies\MidaMeetingPolicy;
 use App\Services\Commissions\GenericCommissionMethods;
 use App\Services\Reminders\AtRiskPolicyService;
 use App\Services\Reminders\ClientContactVisibility;
+use App\Support\AcademyRecordScope;
 use App\Support\Capabilities\CapabilityCatalogue;
 use App\Support\Capabilities\RouteCapabilities;
 use App\Support\HomepageNavigationAccess;
@@ -123,6 +124,7 @@ class CapabilityParityTest extends TestCase
         'rvsSync' => 'rvs.sincronizar',
         'paymentsInternal' => 'pagamentos.internos',
         'paymentsConsultant' => 'pagamentos.consultores',
+        'consultantContracts' => 'contratos_consultores.gerir',
         'processEmail' => 'email_processos.usar',
         'midaMeetings' => 'mida.reunioes',
         'midaMeetingFinance' => 'mida.reunioes_financeiro',
@@ -131,6 +133,8 @@ class CapabilityParityTest extends TestCase
         // formando = academia.formando; a do convertido não é de papel e os
         // utilizadores deste teste não têm contrato.
         'myContract' => 'academia.formando',
+        // LF-1656 — AccountingAccess (com a flag ligada no setUp).
+        'accounting' => 'contabilidade.pacote',
     ];
 
     /** permissions.js => capacidade (isCEO é identidade do papel, não capacidade). */
@@ -165,7 +169,7 @@ class CapabilityParityTest extends TestCase
 
         // As guardas que dependem de uma flag de instalação respondem pelo
         // papel quando a flag está ligada.
-        config(['process_email.enabled' => true, 'services.mida.enabled' => true]);
+        config(['process_email.enabled' => true, 'services.mida.enabled' => true, 'features.accounting' => true]);
 
         foreach ($this->roleNames() as $role) {
             $user = User::factory()->create();
@@ -257,10 +261,12 @@ class CapabilityParityTest extends TestCase
     }
 
     /**
-     * mida.usar e roles.visibility_scope são cópias de duas definições que
-     * continuam editáveis em Definições Gerais (mida_visible_roles,
-     * visibility_scope_by_role). Até a fase 2 substituir as definições, a
-     * fonte de verdade é a página e ninguém pode ler as cópias.
+     * mida.usar, email_processos.usar, mida.reunioes e roles.visibility_scope
+     * são cópias de definições que continuam editáveis em Definições Gerais
+     * (mida_visible_roles, process_email_access_roles,
+     * mida_meetings_access_roles, visibility_scope_by_role). Até a fase 2
+     * substituir as definições, a fonte de verdade é a página e ninguém pode
+     * ler as cópias.
      */
     public function test_nothing_reads_the_setting_backed_copies_before_phase_2(): void
     {
@@ -493,6 +499,11 @@ class CapabilityParityTest extends TestCase
 
             foreach (self::ROUTE_ACCESS as $key => $capability) {
                 $new = $this->capabilityAnswer($user, $capability) && ! VisualDesignerAccess::restricts($user);
+                // LF-100694: o cartão também pede a condição de equipa, que é por
+                // pessoa e não de papel (estes utilizadores não têm equipa).
+                if ($key === 'organograma') {
+                    $new = $new && OrganogramaAccess::passesTeamCondition($user);
+                }
                 if ((bool) $shared[$key] !== $new) {
                     $mismatches[] = "{$role} × routeAccess.{$key} ({$capability})";
                 }
@@ -778,13 +789,18 @@ class CapabilityParityTest extends TestCase
             'leads.ver_todas' => $any(Lead::COMPANY_WIDE_ROLES),
             'leads.distribuir' => $any(self::constant(LeadController::class, 'DISTRIBUTOR_ROLES')),
             'leads.administrar' => $any(self::constant(LeadController::class, 'LEAD_ADMIN_ROLES')),
-            'organograma.ver' => fn (User $u) => OrganogramaAccess::allows($u),
+            // LF-100694: a parte por papel; a condição de equipa é por pessoa
+            // (OrganogramaReadAccessTest).
+            'organograma.ver' => fn (User $u) => OrganogramaAccess::roleAllows($u),
+            'contabilidade.pacote' => fn (User $u) => \App\Support\AccountingAccess::allows($u),
             'organograma.mudar_supervisor' => $any(self::constant(OrganogramaController::class, 'EDIT_ROLES')),
             'staff.ver' => $any(StaffManagementAccess::ROLES),
             'staff.registar' => fn (User $u) => StaffManagementAccess::canRegister($u),
             'tickets.gerir' => $any(SupportTicket::MANAGER_ROLES),
             'pos_formacao.administrar' => $any(self::constant(PostTrainingFollowupController::class, 'ADMIN_ROLES')),
             'academia.formador' => $any(AcademyTraineeFormacaoController::REPLY_ROLES),
+            // LF-100495 (auditoria #13 #41 #42): quem passa por cima do âmbito do formador.
+            'academia.gerir' => $any(AcademyRecordScope::MANAGER_ROLES),
             'mida.usar' => fn (User $u) => MidaAccess::allowsUser($u),
             'mida.modo_deus' => $any(MidaAccess::GOD_MODE_ROLES),
             'mida.reunioes' => fn (User $u) => app(MidaMeetingPolicy::class)->viewAny($u)->allowed(),

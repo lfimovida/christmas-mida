@@ -246,6 +246,26 @@ class AcademyContractConfirmDataTest extends TestCase
         $this->assertSame(self::CC, $byKey['numero_cc']['value']);
     }
 
+    /** LF-1556 review LOW-1 — the shared reader asks the model only for the five fields of the application. */
+    public function test_the_academy_reading_asks_only_for_its_own_fields(): void
+    {
+        $this->fakeModel($this->goodAnswer() + ['nationality' => 'PRT', 'sex' => 'M', 'birth_place' => 'LISBOA']);
+        $t = $this->trainee(['numero_cc' => null]);
+        $this->ccPhoto($t);
+        $this->contract($t);
+
+        $this->props($t->user);
+
+        $this->assertCount(1, $this->calls);
+        $prompt = $this->calls[0][0]['content'];
+        foreach (['document_number', 'expiry_date', 'nif', 'full_name', 'birth_date'] as $key) {
+            $this->assertStringContainsString('"'.$key.'"', $prompt, $key);
+        }
+        foreach (['nationality', 'sex', 'birth_place'] as $key) {
+            $this->assertStringNotContainsString('"'.$key.'"', $prompt, $key);
+        }
+    }
+
     public function test_the_cc_is_read_once_even_when_the_reading_fails(): void
     {
         $this->fakeModel(['document_number' => 'ilegível']);

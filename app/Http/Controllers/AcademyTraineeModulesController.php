@@ -178,6 +178,9 @@ class AcademyTraineeModulesController extends Controller
             'qa' => $current ? AcademyTraineeFormacaoController::qaPayloadFor($current['id']) : [],
             'note' => $note?->body,
             'feedback' => $feedback ? ['rating' => $feedback->rating, 'comment' => $feedback->comment] : null,
+            // LF-1511 — o separador «Mida» abre ao formando aqui, mesmo sem
+            // o Trainee em «Quem vê a Mida» (MidaAccess::academyForUser).
+            'midaAcademy' => \App\Support\MidaAccess::academyForUser($user),
         ]);
     }
 

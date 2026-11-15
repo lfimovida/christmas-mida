@@ -4,6 +4,7 @@ import { Head, Link, router } from "@inertiajs/react";
 import InputReadOnly from "@/Components/Proposals/Review/InputReadOnly";
 import PolicyPriceHistory from "@/Components/PolicyPriceHistory";
 import PolicyNumberHistory from "@/Components/PolicyNumberHistory";
+import MbReceiptsTable from "@/Components/MbReceiptsTable";
 import { handleToast } from "@/Components/toast";
 import { Pencil } from "lucide-react";
 import Modal from "@/Components/Modal";
@@ -30,7 +31,7 @@ function formatCurrency(value) {
     }) + " €";
 }
 
-export default function ReviewPolicy({ auth, policy, userRole, numberHistory = [], clientContact = null }) {
+export default function ReviewPolicy({ auth, policy, userRole, numberHistory = [], clientContact = null, mbReceipts = [] }) {
     if (!policy) return null;
 
     // Only CEO and AdministrativeCoordinator can rename a policy. The rule is
@@ -172,6 +173,15 @@ export default function ReviewPolicy({ auth, policy, userRole, numberHistory = [
                     <div className="bg-white rounded-2xl shadow-sm p-6 mb-6">
                         <h2 className="text-lg font-semibold text-accent-ink mb-4">Evolução de Preço</h2>
                         <PolicyPriceHistory priceHistory={policy.price_history} />
+                    </div>
+                )}
+
+                {/* LF-1140 — receipts Real Vida still has open, with the Multibanco
+                    reference the consultant passes to the client. */}
+                {mbReceipts.length > 0 && (
+                    <div className="bg-white rounded-2xl shadow-sm p-6 mb-6">
+                        <h2 className="text-lg font-semibold text-accent-ink mb-4">Recibos por pagar e referências Multibanco</h2>
+                        <MbReceiptsTable rows={mbReceipts} />
                     </div>
                 )}
 

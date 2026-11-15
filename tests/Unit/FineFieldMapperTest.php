@@ -411,6 +411,171 @@ class FineFieldMapperTest extends TestCase
         );
     }
 
+    /**
+     * LF-100131 — a real Santander FINE (E2E 24/08): instalment 738,33€ from the
+     * 2,8% fixed period (204.000€ over 444 months), but the model returned the
+     * variable period's TAN (3,336%). The map's TAN is the initial period's,
+     * the same as the instalment.
+     */
+    public function test_a_mixed_rate_maps_the_initial_period_tan_not_the_variable_one(): void
+    {
+        $result = $this->mapper->normalize([
+            'mutuante_nome' => ['value' => 'Banco Santander Totta', 'confidence' => 0.99],
+            'cenarios' => [[
+                'tipo_taxa' => ['value' => 'mista', 'confidence' => 0.9],
+                'montante_credito' => ['value' => '204000', 'confidence' => 0.95],
+                'prazo_meses' => ['value' => '444', 'confidence' => 0.95],
+                'taxa_fixa_meses' => ['value' => '24', 'confidence' => 0.9],
+                'taxa_fixa_taxa' => ['value' => '2,8', 'confidence' => 0.9],
+                'spread' => ['value' => '0,8', 'confidence' => 0.9],
+                'indexante' => ['value' => 'Euribor a 6 meses', 'confidence' => 0.9],
+                'tan' => ['value' => '3,336', 'confidence' => 0.7],
+                'prestacao' => ['value' => '738,33', 'confidence' => 0.9],
+            ]],
+        ]);
+
+        $mapped = $result['scenarios'][0]['mapped'];
+        $this->assertSame('mista', $result['scenarios'][0]['type']);
+        $this->assertSame('2,8%', $mapped['euribor']['value']);
+        $this->assertSame('taxa_fixa_taxa', $mapped['euribor']['source']);
+        $this->assertSame(0.9, $mapped['euribor']['confidence']);
+        $this->assertSame('738,33€', $mapped['prestacao']['value']);
+        $this->assertSame('Fixa 24 meses a 2,8%, depois Euribor a 6 meses + spread 0,8%', $mapped['estruturaTaxa']['value']);
+        // The flat view (first scenario) carries the same TAN.
+        $this->assertSame('2,8%', $result['mapped']['euribor']['value']);
+        // What the document said stays on record as the model read it.
+        $this->assertSame(3.336, $result['scenarios'][0]['extracted']['tan']['value']);
+    }
+
+    /**
+     * LF-100131 — replacing the TAN value keeps what LF-100212 found about the
+     * TAN the model read: its «Rever» reasons, and a confidence already
+     * lowered by them.
+     */
+    public function test_the_initial_period_tan_keeps_the_review_of_the_tan_read(): void
+    {
+        $result = $this->mapper->normalize(['cenarios' => [[
+            'tipo_cenario' => ['value' => 'mista', 'confidence' => 1],
+            'montante_credito' => ['value' => 200000, 'confidence' => 1],
+            'prazo_meses' => ['value' => 360, 'confidence' => 1],
+            'taxa_fixa_meses' => ['value' => 24, 'confidence' => 1],
+            'taxa_fixa_taxa' => ['value' => 2.85, 'confidence' => 1],
+            'tan' => ['value' => 80, 'confidence' => 1],
+            'spread' => ['value' => 0.7, 'confidence' => 1],
+            'indexante' => ['value' => 'Euribor a 6 meses', 'confidence' => 1],
+            'prestacao' => ['value' => 827.11, 'confidence' => 1],
+        ]]]);
+
+        $cell = $result['scenarios'][0]['mapped']['euribor'];
+        $this->assertSame('2,85%', $cell['value']);
+        $this->assertSame('taxa_fixa_taxa', $cell['source']);
+        $this->assertSame(0.5, $cell['confidence']);
+        $this->assertContains('TAN fora do habitual (0,3% a 8,5%)', $cell['review']);
+    }
+
+    /**
+     * LF-100131 — the override needs the instalment as proof. Cases from the
+     * same E2E map, and the edges the card does not decide, keep the extracted
+     * TAN.
+     *
+     * @dataProvider initialTanKeptProvider
+     */
+    public function test_the_extracted_tan_stays_unless_the_instalment_proves_it_is_not_the_initial_one(array $scenario, ?string $expected): void
+    {
+        $result = $this->mapper->normalize(['cenarios' => [$scenario]]);
+        $mapped = $result['scenarios'][0]['mapped'];
+
+        if ($expected === null) {
+            $this->assertArrayNotHasKey('euribor', $mapped);
+
+            return;
+        }
+        $this->assertSame($expected, $mapped['euribor']['value']);
+        $this->assertSame('tan', $mapped['euribor']['source']);
+    }
+
+    public static function initialTanKeptProvider(): array
+    {
+        $mista = [
+            'tipo_taxa' => ['value' => 'mista'],
+            'taxa_fixa_meses' => ['value' => '24'],
+            'spread' => ['value' => '0,75'],
+            'indexante' => ['value' => 'Euribor a 6 meses'],
+        ];
+
+        return [
+            // CGD: TAN = fixed rate, 859,41€ = 200.000€ at 2,8% over 336 months.
+            'coherent mixed rate (CGD)' => [$mista + [
+                'montante_credito' => ['value' => '200000'], 'prazo_meses' => ['value' => '336'],
+                'taxa_fixa_taxa' => ['value' => '2,8'], 'tan' => ['value' => '2,8'], 'prestacao' => ['value' => '859,41'],
+            ], '2,8%'],
+            // BPI: 372,13€ = 100.000€ at the 2,65% TAN over 408 months; the 3,6%
+            // fixed rate does not produce it, so the TAN is not replaced.
+            'tan matches the instalment, fixed rate does not (BPI)' => [$mista + [
+                'montante_credito' => ['value' => '100000'], 'prazo_meses' => ['value' => '408'],
+                'taxa_fixa_taxa' => ['value' => '3,6'], 'tan' => ['value' => '2,65'], 'prestacao' => ['value' => '372,13'],
+            ], '2,65%'],
+            // A single (variable) period has no fixed leg: nothing to choose.
+            'variable rate, one period' => [[
+                'tipo_cenario' => ['value' => 'variavel_6m'], 'montante_credito' => ['value' => '204000'],
+                'prazo_meses' => ['value' => '444'], 'spread' => ['value' => '0,8'],
+                'tan' => ['value' => '3,336'], 'prestacao' => ['value' => '800,49'],
+            ], '3,336%'],
+            // No instalment to check against: the extracted TAN stays.
+            'mixed rate without instalment' => [$mista + [
+                'montante_credito' => ['value' => '204000'], 'prazo_meses' => ['value' => '444'],
+                'taxa_fixa_taxa' => ['value' => '2,8'], 'tan' => ['value' => '3,336'],
+            ], '3,336%'],
+            // Neither rate reproduces the instalment: no evidence, no change.
+            'neither rate matches the instalment' => [$mista + [
+                'montante_credito' => ['value' => '204000'], 'prazo_meses' => ['value' => '444'],
+                'taxa_fixa_taxa' => ['value' => '2,8'], 'tan' => ['value' => '3,336'], 'prestacao' => ['value' => '950,00'],
+            ], '3,336%'],
+            // The first period's TAN is missing: the TAN row stays empty for the GC.
+            'missing tan' => [$mista + [
+                'montante_credito' => ['value' => '204000'], 'prazo_meses' => ['value' => '444'],
+                'taxa_fixa_taxa' => ['value' => '2,8'], 'prestacao' => ['value' => '738,33'],
+            ], null],
+        ];
+    }
+
+    /**
+     * LF-100612 — the instalment now includes the stamp duty on the interest
+     * (4% of the first month's interest), so the fixed-rate correction must
+     * still recognise the annuity + stamp duty as proof.
+     */
+    public function test_the_fixed_rate_correction_accepts_an_instalment_with_stamp_duty(): void
+    {
+        // 204.000€ at 2,8% over 444 months: annuity 738,33 + 19,04 stamp = 757,37.
+        $result = $this->mapper->normalize(['cenarios' => [[
+            'tipo_taxa' => ['value' => 'mista'],
+            'taxa_fixa_meses' => ['value' => '24'], 'spread' => ['value' => '0,8'],
+            'indexante' => ['value' => 'Euribor a 6 meses'],
+            'montante_credito' => ['value' => '204000'], 'prazo_meses' => ['value' => '444'],
+            'taxa_fixa_taxa' => ['value' => '2,8'], 'tan' => ['value' => '3,336'], 'prestacao' => ['value' => '757,37'],
+        ]]]);
+
+        $cell = $result['scenarios'][0]['mapped']['euribor'];
+        $this->assertSame('2,8%', $cell['value']);
+        $this->assertSame('taxa_fixa_taxa', $cell['source']);
+    }
+
+    public function test_the_fixed_rate_correction_needs_annuity_or_annuity_plus_stamp_duty(): void
+    {
+        // 748,00 is neither 738,33 nor 757,37 within the tolerance (3,74€).
+        $result = $this->mapper->normalize(['cenarios' => [[
+            'tipo_taxa' => ['value' => 'mista'],
+            'taxa_fixa_meses' => ['value' => '24'], 'spread' => ['value' => '0,8'],
+            'indexante' => ['value' => 'Euribor a 6 meses'],
+            'montante_credito' => ['value' => '204000'], 'prazo_meses' => ['value' => '444'],
+            'taxa_fixa_taxa' => ['value' => '2,8'], 'tan' => ['value' => '3,336'], 'prestacao' => ['value' => '748,00'],
+        ]]]);
+
+        $cell = $result['scenarios'][0]['mapped']['euribor'];
+        $this->assertSame('3,336%', $cell['value']);
+        $this->assertSame('tan', $cell['source']);
+    }
+
     public function test_normalize_skips_missing_and_empty_fields(): void
     {
         $result = $this->mapper->normalize([

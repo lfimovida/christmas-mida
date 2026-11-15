@@ -33,6 +33,25 @@ Schedule::command('mida:prune-private-history')
     ->runInBackground()
     ->onFailure(fn () => Log::error('MIDA retention cleanup failed; retry required.'));
 
+// LF-1628: portal robot sessions the stream service never reported back on
+// (past the 20-minute ceiling, or no `closed` 5 minutes after the end) get
+// their history row and the client email.
+Schedule::command('portal-robot:sweep')
+    ->everyMinute()
+    ->onOneServer()
+    ->withoutOverlapping(5);
+
+// LF-100706: portal robot alerts (lf-alerts) every 5 min and the daily digest;
+// silent while PORTAL_ROBOT_ENABLED is off or DISCORD_ALERTS_WEBHOOK is empty.
+Schedule::command('portal-robot:monitor')
+    ->everyFiveMinutes()
+    ->onOneServer()
+    ->withoutOverlapping(10);
+Schedule::command('portal-robot:monitor --digest')
+    ->dailyAt('08:00')
+    ->timezone('Europe/Lisbon')
+    ->onOneServer();
+
 // #691 F5: crash leftovers of the OCR/FINE temp dirs (client document pages),
 // swept even when no later OCR run would do it. Per server: the dirs are local.
 Schedule::command('fine:sweep-ocr-temp')
@@ -43,7 +62,9 @@ Schedule::command('fine:sweep-ocr-temp')
 
 Schedule::command('settings:detect-external')
     ->dailyAt('18:30')->timezone('Europe/Lisbon')
-    ->onOneServer()->withoutOverlapping(180);
+    ->onOneServer()->withoutOverlapping(180)
+    // LF-100597 — atrás de DYNAMIC_FINANCIAL_SETTINGS_ENABLED (desligado por omissão).
+    ->when(fn () => \App\Support\Features::dynamicFinancialSettings());
 
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
@@ -98,8 +119,19 @@ Schedule::command('reminders:credit-process')
 // Client birthday reminders. Runs daily; the command itself applies the
 // weekend/holiday "previous business day" shift and the lead + day-of offsets,
 // and is idempotent via the reminder_logs ledger.
+// LF-1635: hourly through the day, so an email postponed because the mail server
+// was down at 07:15 goes out when it returns (the reminder is only due that day).
 Schedule::command('reminders:send-birthdays')
-    ->dailyAt('07:15')
+    ->cron('15 7-20 * * *') // 07:15 (as before), then hourly until 20:15
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping(55);
+
+// LF-1654 — curso PDEADS: aviso à Diretora Financeira de quem entrou na janela
+// de renovação e de quem expirou. Idempotente (uma vez por pessoa e por data de
+// curso, ver o comando); sem novidades não sai nada.
+Schedule::command('pdeads:renewal-alerts')
+    ->dailyAt('08:00')
     ->timezone('Europe/Lisbon')
     ->onOneServer()
     ->withoutOverlapping();
@@ -128,6 +160,18 @@ Schedule::command('process-email:sweep-mailboxes')
     ->timezone('Europe/Lisbon')
     ->onOneServer()
     ->withoutOverlapping();
+
+// LF-100456 — emails perdidos: os emails da caixa sem processo que parecem de
+// um processo da dona ficam como sugestão (ela confirma ou rejeita). Só com
+// PROCESS_EMAIL_TRIAGE=true (o comando também recusa sem ele); no máximo
+// process_email.triage.max_per_run emails por corrida.
+Schedule::command('process-email:triage')
+    ->everyFifteenMinutes()
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping(30)
+    ->runInBackground()
+    ->when(fn () => \App\Services\ProcessEmail\EmailTriage::enabled());
 
 // LF-1469 — SÓ DEV (PROCESS_EMAIL_DEV_AUTOLINK=true): a caixa de testes ligada
 // a quem passar a ter cargo de gestão de crédito. O comando recusa em produção;
@@ -283,6 +327,22 @@ Schedule::command('tickets:sync-projectstasks')
     ->onOneServer()
     ->withoutOverlapping(10);
 
+// LF-100391 Slice 2 (PR-2) — um ticket que espera pela MIDA há 30 minutos passa a humano
+// (mida_stale). Corre sempre, também com a flag desligada (D8): só toca tickets já admitidos.
+Schedule::command('tickets:escalate-stale-mida')
+    ->everyFifteenMinutes()
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping(10);
+
+// LF-100391 Slice 2 (PR-4) — lembrete 120 h depois de uma resposta da MIDA sem reação e fecho
+// (closure_reason=no_reply) às 168 h. Corre sempre, também com a flag desligada (D8).
+Schedule::command('tickets:close-unanswered-mida')
+    ->everyFifteenMinutes()
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping(10);
+
 // Fontes oficiais da Mida (LF-100285 / LF-100417). Sem estas entradas nada
 // corria as sincronizações: em dev só houve uma corrida manual (23/09), e a
 // produção, que só tem o agendador, nunca teria legislação. Só com a Mida
@@ -347,6 +407,23 @@ Schedule::command('proposals:purge-abandoned-uploads')
     ->onOneServer()
     ->withoutOverlapping();
 
+// LF-100054 — lead ads da Meta: lê na Graph API as leads que o webhook registou
+// e põe-nas no Centro de Leads; apaga as linhas (só ids) tratadas há mais de
+// 90 dias. Com META_LEADS_ENABLED desligado nem chega a correr.
+Schedule::command('meta-leads:process --limit=25')
+    ->everyMinute()
+    ->when(fn () => (bool) config('services.meta_leads.enabled'))
+    ->onOneServer()
+    ->withoutOverlapping(10);
+
+// LF-324 — rascunhos da emissão guardados na conta (proposal_drafts): 30 dias
+// desde a última gravação, depois apagados (decisão do André, 26/10).
+Schedule::command('proposals:purge-expired-drafts')
+    ->dailyAt('06:50')
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping();
+
 // LF-1404 — retenção do histórico do simulador de crédito interno
 // (internal_credit_simulations). Desligado enquanto
 // CREDIT_SIM_INTERNAL_RETENTION_MONTHS não tiver prazo (LF-100135): corre e não
@@ -366,6 +443,18 @@ Schedule::command('mida-meetings:purge')
     ->timezone('Europe/Lisbon')
     ->onOneServer()
     ->withoutOverlapping();
+
+// LF-100445 — vídeos de formação gerados pela Mida: volta a entregar ao worker
+// os pedidos em espera e fecha os perdidos. Sem worker configurado só fecha.
+// NOTE (prod): como o academy:auto-send-tests, onde o schedule:run não dispara
+// esta entrada tem de ser espelhada num cron direto do artisan.
+Schedule::command('academy:video-generations-sync')
+    ->everyMinute()
+    ->onOneServer()
+    ->withoutOverlapping(10)
+    ->runInBackground()
+    // LF-100597 — atrás de ACADEMY_VIDEO_GENERATION_ENABLED (desligado por omissão).
+    ->when(fn () => \App\Support\Features::academyVideoGeneration());
 
 // Reuniões da Mida (LF-100512): o worker responde 202 enquanto a Recall cria o
 // bot (até ~5 min) — a plataforma volta a pedir com o mesmo uuid a cada minuto;
@@ -395,3 +484,37 @@ Schedule::command('mida:reconcile-erasures --limit=100')
     ->everyFiveMinutes()
     ->onOneServer()
     ->withoutOverlapping(10);
+
+// LF-100457 — automatic answers to «Dúvida» tickets run on the `mida_tickets`
+// database queue (AnalyzeSupportTicket), which had no worker: with the flag on,
+// every ticket stayed «A MIDA está a analisar o pedido…» with no answer and no
+// escalation. Each minute this drains the queue and exits (--stop-when-empty;
+// --max-time stops picking new jobs after 50 s). A job may run up to 240 s (its
+// own $timeout), hence the background run and the 10-min overlap lock. Off with
+// MIDA_TICKET_SCHEDULED_WORKER=false when a dedicated worker runs instead.
+Schedule::command('queue:work mida_tickets --queue=mida-tickets --stop-when-empty --max-time=50 --sleep=1 --tries=3')
+    ->everyMinute()
+    ->when(fn () => (bool) config('mida_ticket_support.enabled') && (bool) config('mida_ticket_support.scheduled_worker'))
+    ->onOneServer()
+    ->withoutOverlapping(10)
+    ->runInBackground()
+    ->onFailure(fn () => Log::error('MIDA ticket queue worker failed; queued tickets wait for the next run.'));
+
+// LF-1656 — a leitura por IA dos documentos da «Contabilidade» corre na fila
+// `accounting` (ReadAccountingDocument). O dispatch-reads põe-nos na fila com
+// ritmo (quota do Azure partilhada) e arruma os parados; o worker, como o dos
+// tickets, drena a cada minuto e sai — um documento pode levar até 280 s (OCR
+// + modelo), daí o background e o bloqueio de 10 min. Só com ACCOUNTING_PACK_ENABLED.
+// LF-1657: o dispatch-reads corre sempre — com a flag desligada só descarta os
+// anexos do email ainda escondidos (bytes que nenhuma leitura vai classificar).
+Schedule::command('accounting:dispatch-reads')
+    ->everyMinute()
+    ->onOneServer()
+    ->withoutOverlapping(5);
+Schedule::command('queue:work accounting --queue=accounting --stop-when-empty --max-time=50 --sleep=1 --tries=1 --timeout=290')
+    ->everyMinute()
+    ->when(fn () => \App\Support\Features::accounting())
+    ->onOneServer()
+    ->withoutOverlapping(10)
+    ->runInBackground()
+    ->onFailure(fn () => Log::error('Accounting queue worker failed; documents stay «por ler» until the next run.'));

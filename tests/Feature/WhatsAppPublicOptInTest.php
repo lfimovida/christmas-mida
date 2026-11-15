@@ -366,4 +366,34 @@ class WhatsAppPublicOptInTest extends TestCase
 
         $this->assertFalse((bool) $holder->fresh()->whatsapp_opt_in);
     }
+
+    /**
+     * LF-100724 — uma retirada que acaba entre a verificação de entrada e a
+     * escrita (corrida): o opt-in e o IP não voltam depois do expurgo. Simula-se
+     * a retirada no instante em que a transação do pedido abre.
+     */
+    public function test_a_grant_racing_an_rgpd_withdrawal_writes_nothing_back(): void
+    {
+        [$consent, $holder] = $this->makePendingConsent();
+        $this->post(route('public.rgpd.accept', ['token' => $consent->token]), $this->acceptPayload());
+        $this->post(route('public.rgpd.whatsapp', ['token' => $consent->token]), ['whatsapp_opt_in' => false]);
+        $this->assertFalse((bool) $holder->fresh()->whatsapp_opt_in);
+
+        $done = false;
+        \Illuminate\Support\Facades\Event::listen(\Illuminate\Database\Events\TransactionBeginning::class, function () use ($consent, &$done) {
+            if ($done) {
+                return;
+            }
+            $done = true;
+            \Illuminate\Support\Facades\DB::table('proposals')->where('id', $consent->proposal_id)->update(['stage' => 'Recusado RGPD']);
+        });
+
+        $this->post(route('public.rgpd.whatsapp', ['token' => $consent->token]), ['whatsapp_opt_in' => true])
+            ->assertNotFound();
+
+        $this->assertTrue($done, 'a retirada simulada correu dentro do pedido');
+        $holder->refresh();
+        $this->assertFalse((bool) $holder->whatsapp_opt_in);
+        $this->assertNull($holder->whatsapp_opt_in_ip);
+    }
 }

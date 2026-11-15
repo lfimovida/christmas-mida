@@ -419,7 +419,7 @@ class AcademyQuizAttemptsController extends Controller
                     'module_name' => $attempt->quiz->module?->nome ?? 'N/A',
                     // The management "show" URI is shadowed by the trainee route of the
                     // same path; the DA reaches the attempt through the formador route.
-                    'attempt_url' => route('academy.trainer.quiz-attempts.show', $attempt->id),
+                    'attempt_url' => \App\Support\AppUrl::route('academy.trainer.quiz-attempts.show', $attempt->id),
                     'date' => now()->format('d/m/Y'),
                 ], $attempt);
             } catch (\Throwable $e) {

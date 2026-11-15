@@ -40,6 +40,20 @@ final class ProcessManagementAccess
         'Trainee',
     ];
 
+    /**
+     * LF-100350 — os papéis a que a Mida mostra processos: os mesmos que
+     * entram em /processos (ROLES), menos o Formando. O Formando entra em
+     * /processos em modo de demonstração (dados fictícios); a Mida não tem
+     * dados de demonstração, por isso só lhe podia mostrar processos reais,
+     * que a plataforma não lhe oferece.
+     *
+     * @return list<string>
+     */
+    public static function midaRoles(): array
+    {
+        return array_values(array_diff(self::ROLES, ['Trainee']));
+    }
+
     public static function allows(?User $user): bool
     {
         return $user !== null && in_array($user->getRoleNames()->first(), self::ROLES, true);

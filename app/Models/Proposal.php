@@ -32,6 +32,7 @@ class Proposal extends Model
         'escriturado_at' => 'datetime',
         'banks_responded_at' => 'datetime',
         'banks_daily_reminder_last_sent_on' => 'date',
+        'banks_reminder_interval_business_days' => 'integer',
         'banks_auto_reminders_enabled' => 'boolean',
         'banks_first_sent_at' => 'datetime',
         'bank_choice_sent_at' => 'datetime',
@@ -980,6 +981,26 @@ class Proposal extends Model
      * `withdraw()` responde `already_withdrawn` a uma segunda passagem, por isso
      * um ficheiro que entrasse agora não teria expurgo nenhum à frente.
      */
+    public const RGPD_WRITE_REFUSAL_WITHDRAWN = 'O titular retirou o consentimento RGPD (Recusado RGPD): o processo está fechado e já não aceita alterações nem notas.';
+    public const RGPD_WRITE_REFUSAL_NOT_GIVEN = 'O consentimento RGPD deste processo expirou ou não foi dado (Recusado RGPD): o processo está fechado e já não aceita alterações nem notas.';
+    public const RGPD_CLOSED_REFUSAL_WITHDRAWN = 'O titular retirou o consentimento RGPD: este processo já não aceita dados novos do cliente.';
+    public const RGPD_CLOSED_REFUSAL_NOT_GIVEN = 'O consentimento RGPD deste processo expirou ou não foi dado: este processo já não aceita dados novos do cliente.';
+
+    /**
+     * LF-100600: o texto de um processo fechado pelo RGPD. «Retirou» só quando
+     * o titular assinou e depois saiu (assinada + rejeitada); uma recusa ou
+     * expiração nunca teve assinatura.
+     */
+    public static function rgpdClosedRefusalFor(int $proposalId): string
+    {
+        $withdrawn = ProposalRgpdConsent::where('proposal_id', $proposalId)
+            ->whereNotNull('signed_at')
+            ->whereNotNull('rejected_at')
+            ->exists();
+
+        return $withdrawn ? self::RGPD_CLOSED_REFUSAL_WITHDRAWN : self::RGPD_CLOSED_REFUSAL_NOT_GIVEN;
+    }
+
     public function rgpdWithdrawn(): bool
     {
         if ($this->stage === 'Recusado RGPD') {
@@ -1015,9 +1036,14 @@ class Proposal extends Model
      */
     public function rgpdRefusedWriteRefusal(): ?string
     {
-        return in_array($this->stage, self::WRITE_LOCKED_STAGES, true)
-            ? 'O titular recusou o consentimento RGPD (Recusado RGPD): o processo está fechado e já não aceita alterações nem notas.'
-            : null;
+        if (! in_array($this->stage, self::WRITE_LOCKED_STAGES, true)) {
+            return null;
+        }
+
+        // LF-100600: «retirou» só se assinou e saiu; senão expirou ou não foi dado.
+        return self::rgpdClosedRefusalFor((int) $this->id) === self::RGPD_CLOSED_REFUSAL_WITHDRAWN
+            ? self::RGPD_WRITE_REFUSAL_WITHDRAWN
+            : self::RGPD_WRITE_REFUSAL_NOT_GIVEN;
     }
 
     /**
@@ -1262,7 +1288,15 @@ class Proposal extends Model
      * The Cartão de Cidadão is the one mandatory identity document on the public
      * docs link: every holder must have a CC, either provided at creation or
      * uploaded into the CC slot (pending counts — the client is about to submit
-     * it). Passport / título de residência do NOT satisfy this. Blocks submission.
+     * it). Blocks submission.
+     *
+     * LF-1104: the document comes from the holder (identity_document_type,
+     * null = Cartão de Cidadão, see HolderIdentity). A holder registered with
+     * a passport / título de residência / other meets it with one file of
+     * that type; a CC holder still needs the frente and the verso. A complete
+     * CC meets it for every holder (it was the only way before LF-1104, and a
+     * process that passed then must not block now). A document of another
+     * type than the holder's does not count.
      */
     public function ccRequirementMet(): bool
     {
@@ -1277,27 +1311,32 @@ class Proposal extends Model
             return true; // financing type doesn't request a CC — nothing to enforce
         }
 
-        $holderIds = $details->accountHolders()->pluck('id');
+        $holders = $details->accountHolders()->get(['id', 'identity_document_type']);
+        $holderIds = $holders->pluck('id');
         if ($holderIds->isEmpty()) {
             return false;
         }
 
-        // Every Cartão de Cidadão document for these holders, with its side —
-        // both the identity CC given at creation (cc_side) and the CC uploaded
-        // into the slot, pending or submitted (document_side). Each holder must
-        // have BOTH the frente (front) and the verso (back).
+        // Every identity document for these holders, with its side and type —
+        // both the identity document given at creation (cc_side) and the one
+        // uploaded into the slot, pending or submitted (document_side). A slot
+        // upload without a type is a CC (every upload before LF-1104).
         $ccDocs = Document::whereIn('account_holder_id', $holderIds)
             ->where('is_sensitive', true)
             ->where(function ($q) use ($ccReq) {
-                $q->where(function ($i) {
-                    $i->where('document_type', 'cc')
-                      ->where(fn ($s) => $s->where('identity_document_type', 'cc')->orWhereNull('identity_document_type'));
-                })->orWhere('funding_required_document_id', $ccReq->id);
+                $q->where('document_type', 'cc')
+                  ->orWhere('funding_required_document_id', $ccReq->id);
             })
-            ->get(['account_holder_id', 'document_side', 'cc_side']);
+            ->get(['account_holder_id', 'document_side', 'cc_side', 'identity_document_type']);
 
-        foreach ($holderIds as $hid) {
-            $sides = $ccDocs->where('account_holder_id', $hid)
+        foreach ($holders as $holder) {
+            $docs = $ccDocs->where('account_holder_id', $holder->id);
+            $type = \App\Support\HolderIdentity::type($holder->identity_document_type);
+            if (!\App\Support\HolderIdentity::isCc($type)
+                && $docs->contains(fn ($d) => \App\Support\HolderIdentity::documentType($d) === $type)) {
+                continue;
+            }
+            $sides = $docs->filter(fn ($d) => \App\Support\HolderIdentity::isCc($d->identity_document_type))
                 ->map(fn ($d) => $d->document_side ?? $d->cc_side)
                 ->filter()
                 ->unique();
@@ -1342,7 +1381,7 @@ class Proposal extends Model
         if (!($details instanceof FundingProposal)) {
             return ['checklist' => [], 'other_documents_count' => 0];
         }
-        $requirements = \App\Support\FundingDocumentsMode::rows($details->financing_type);
+        $requirements = \App\Support\FundingDocumentsMode::rowsForProposal($details->financing_type, $this->id);
         $holders = $details->accountHolders()->orderByDesc('first_holder')->orderBy('id')->get();
         $holderIds = $holders->pluck('id');
         // One batch also covers legacy holder-bound attachments/identification.
@@ -1352,9 +1391,11 @@ class Proposal extends Model
         $slots = $documents->filter(fn ($doc) => (int) $doc->proposal_id === (int) $this->id
             && $doc->funding_required_document_id !== null && $doc->submitted_at !== null)
             ->groupBy(fn ($doc) => $doc->funding_required_document_id . ':' . ($doc->account_holder_id ?? 'null'));
+        // LF-1104: the identity document of each holder's own type.
+        $holderTypes = $holders->mapWithKeys(fn ($h) => [$h->id => \App\Support\HolderIdentity::type($h->identity_document_type)]);
         $identities = $documents->filter(fn ($doc) => $holderIds->contains($doc->account_holder_id)
             && $doc->document_type === 'cc' && $doc->is_sensitive
-            && (!$doc->identity_document_type || $doc->identity_document_type === 'cc'))->groupBy('account_holder_id');
+            && \App\Support\HolderIdentity::documentType($doc) === $holderTypes[$doc->account_holder_id])->groupBy('account_holder_id');
         $rows = [];
         $staffIds = [];
         foreach ($requirements as $req) {
@@ -1481,9 +1522,10 @@ class Proposal extends Model
         $holders = $details->accountHolders()
             ->orderByDesc('first_holder')
             ->orderBy('id')
-            ->get(['id', 'name', 'first_holder']);
+            ->get(['id', 'name', 'first_holder', 'identity_document_type']);
         $holderIds = $holders->pluck('id');
         $holderLabels = $this->fundingHolderLabels($holders);
+        $holderTypes = $holders->mapWithKeys(fn ($h) => [$h->id => \App\Support\HolderIdentity::type($h->identity_document_type)]);
 
         // All funding-required uploads for this proposal (a slot may now hold
         // several files), grouped by required-doc id. Includes shared docs,
@@ -1495,16 +1537,12 @@ class Proposal extends Model
             ->get()
             ->groupBy('funding_required_document_id');
 
-        // Holders that already provided a Cartão de Cidadão at creation satisfy
-        // the CC requirement without a second upload. Other identity documents
-        // (passport, título de residência, etc.) do NOT count — the CC is still
-        // required. (Legacy docs predate identity_document_type → null = cc.)
-        $identityHolderIds = Document::whereIn('account_holder_id', $holderIds)
-            ->where('document_type', 'cc')
-            ->where('is_sensitive', true)
-            ->where(function ($q) {
-                $q->where('identity_document_type', 'cc')->orWhereNull('identity_document_type');
-            })
+        // Holders that already provided their identity document at creation
+        // satisfy the identity requirement without a second upload. LF-1104:
+        // the document of the holder's own type (passport for a passport
+        // holder); one of another type does NOT count. (Legacy docs predate
+        // identity_document_type → null = cc.)
+        $identityHolderIds = \App\Support\HolderIdentity::onFileQuery($holders)
             ->pluck('account_holder_id')
             ->unique();
 
@@ -1528,7 +1566,10 @@ class Proposal extends Model
                 foreach ($holderIds as $hid) {
                     $slots[] = [
                         'required_document_id' => $req->id,
-                        'title'                => $req->title,
+                        // LF-1104: the reminder asks for the holder's own document.
+                        'title'                => $isCC && !\App\Support\HolderIdentity::isCc($holderTypes[$hid] ?? null)
+                            ? \App\Support\HolderIdentity::label($holderTypes[$hid])
+                            : $req->title,
                         'account_holder_id'    => $hid,
                         'holder_name'          => $holderLabels[$hid] ?? null,
                         'filled'               => $uploadedForReq->contains('account_holder_id', $hid)
@@ -1627,7 +1668,8 @@ class Proposal extends Model
             return $empty;
         }
 
-        $requiredDocs = \App\Support\FundingDocumentsMode::rows($details->financing_type);
+        // LF-1101: os pedidos «Outros documentos» entram no ciclo de validação.
+        $requiredDocs = \App\Support\FundingDocumentsMode::rowsForProposal($details->financing_type, $this->id);
         if ($requiredDocs->isEmpty()) {
             return $empty;
         }
@@ -1639,7 +1681,7 @@ class Proposal extends Model
         $holders = $details->accountHolders()
             ->orderByDesc('first_holder')
             ->orderBy('id')
-            ->get(['id', 'name', 'first_holder']);
+            ->get(['id', 'name', 'first_holder', 'identity_document_type']);
         $holderIds = $holders->pluck('id');
         $holderLabels = $this->fundingHolderLabels($holders);
         $holderOrder = $holderIds->values()->flip()->all();
@@ -1678,8 +1720,11 @@ class Proposal extends Model
                 continue;
             }
             $files[$doc->id] = [
+                // LF-1104: a passport in the identity slot is named «Passaporte».
                 'label'  => self::composeDocumentLabel(
-                    $titleById[$doc->funding_required_document_id] ?? 'Documento',
+                    $doc->identity_document_type && !\App\Support\HolderIdentity::isCc($doc->identity_document_type)
+                        ? \App\Support\HolderIdentity::label($doc->identity_document_type)
+                        : ($titleById[$doc->funding_required_document_id] ?? 'Documento'),
                     $doc->fieldLabel() ?: $doc->name
                 ),
                 'holder' => $multiHolder ? ($holderLabels[$doc->account_holder_id] ?? null) : null,
@@ -1689,20 +1734,21 @@ class Proposal extends Model
             ];
         }
 
-        // Identity CC given at creation shows in the CC slot, so it is validated
-        // there too. Same condition as the checklist: a per-holder CC slot.
+        // Identity document given at creation shows in the CC slot, so it is
+        // validated there too. Same condition as the checklist: a per-holder CC
+        // slot, and (LF-1104) the document of the holder's own type.
         $ccReq = $requiredDocs->first(fn ($r) => $r->isCcSlot());
         if ($ccReq && $ccReq->is_per_holder && $holderIds->isNotEmpty()) {
-            foreach (Document::whereIn('account_holder_id', $holderIds)
-                ->where('document_type', 'cc')
-                ->where('is_sensitive', true)
-                ->where(function ($q) {
-                    $q->where('identity_document_type', 'cc')->orWhereNull('identity_document_type');
-                })
+            foreach (\App\Support\HolderIdentity::onFileQuery($holders)
                 ->whereNull('purged_at')
                 ->get() as $doc) {
                 $files[$doc->id] = [
-                    'label'  => self::composeDocumentLabel($ccReq->title, $doc->identityLabel()),
+                    'label'  => self::composeDocumentLabel(
+                        \App\Support\HolderIdentity::isCc($doc->identity_document_type)
+                            ? $ccReq->title
+                            : \App\Support\HolderIdentity::label($doc->identity_document_type),
+                        $doc->identityLabel()
+                    ),
                     'holder' => $multiHolder ? ($holderLabels[$doc->account_holder_id] ?? null) : null,
                     'holder_order' => $holderOrder[$doc->account_holder_id] ?? PHP_INT_MAX,
                     'status' => $doc->review_status ?: 'pending',

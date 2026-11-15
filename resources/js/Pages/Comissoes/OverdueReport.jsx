@@ -39,37 +39,38 @@ export default function OverdueReport({ auth, report, totals, filters }) {
         <ComissoesLayout auth={auth} news={true}>
             <div className="mb-6 bg-blue-50 border-2 border-blue-300 rounded-lg p-4">
                 <h3 className="text-lg font-black text-blue-800 uppercase mb-1">
-                    Pagamentos em Atraso
+                    Pr&eacute;mios em atraso
                 </h3>
                 <p className="text-sm text-blue-700">
-                    Resumo dos pagamentos com estado em atraso, em cobran&ccedil;a, em anula&ccedil;&atilde;o ou anulados,
-                    agregados por utilizador a partir dos dados RVS importados.
+                    Valor dos pr&eacute;mios dos recibos em atraso, em cobran&ccedil;a, em anula&ccedil;&atilde;o ou anulados,
+                    agregado por agente da ap&oacute;lice, a partir dos dados RVS importados. S&atilde;o valores de pr&eacute;mio,
+                    n&atilde;o as comiss&otilde;es devidas aos agentes.
                 </p>
             </div>
 
             {/* Totals Cards */}
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
                 <div className="bg-yellow-50 rounded-lg p-4 border border-yellow-200">
-                    <p className="text-sm text-yellow-700">Em Atraso</p>
+                    <p className="text-sm text-yellow-700">Pr&eacute;mios em atraso</p>
                     <p className="text-xl font-bold text-yellow-900">{formatCurrency(totals?.overdue_amount)}</p>
                 </div>
                 <div className="bg-orange-50 rounded-lg p-4 border border-orange-200">
-                    <p className="text-sm text-orange-700">Em Cobran&ccedil;a</p>
+                    <p className="text-sm text-orange-700">Pr&eacute;mios em cobran&ccedil;a</p>
                     <p className="text-xl font-bold text-orange-900">{formatCurrency(totals?.in_collection_amount)}</p>
                 </div>
                 <div className="bg-red-50 rounded-lg p-4 border border-red-200">
-                    <p className="text-sm text-red-700">Em Anula&ccedil;&atilde;o</p>
+                    <p className="text-sm text-red-700">Pr&eacute;mios em anula&ccedil;&atilde;o</p>
                     <p className="text-xl font-bold text-red-900">{formatCurrency(totals?.pending_cancellation_amount)}</p>
                 </div>
                 <div className="bg-neutral-50 rounded-lg p-4 border border-neutral-100">
-                    <p className="text-sm text-neutral-800">Anulados</p>
+                    <p className="text-sm text-neutral-800">Pr&eacute;mios anulados</p>
                     <p className="text-xl font-bold text-neutral-900">{formatCurrency(totals?.cancelled_amount)}</p>
                 </div>
             </div>
 
             <div className="bg-white rounded-lg p-4 mb-6 shadow-sm">
-                <p className="text-sm text-neutral-700 mb-1">Total Geral: <span className="font-bold text-lg">{formatCurrency(totals?.total_amount)}</span></p>
-                <p className="text-sm text-neutral-600">{totals?.agents_affected || 0} agentes afetados</p>
+                <p className="text-sm text-neutral-700 mb-1">Total de pr&eacute;mios dos estados apresentados: <span className="font-bold text-lg">{formatCurrency(totals?.total_amount)}</span></p>
+                <p className="text-sm text-neutral-600">{totals?.agents_affected || 0} agentes nos estados apresentados</p>
             </div>
 
             {/* Filters */}
@@ -101,7 +102,7 @@ export default function OverdueReport({ auth, report, totals, filters }) {
                             <th className="px-4 py-3 text-right font-medium text-orange-700">Em Cobr.</th>
                             <th className="px-4 py-3 text-right font-medium text-red-700">Em Anul.</th>
                             <th className="px-4 py-3 text-right font-medium text-neutral-800">Anulados</th>
-                            <th className="px-4 py-3 text-right font-medium text-neutral-900">Total</th>
+                            <th className="px-4 py-3 text-right font-medium text-neutral-900">Total de pr&eacute;mios</th>
                         </tr>
                     </thead>
                     <tbody className="divide-y divide-neutral-50">
@@ -129,7 +130,7 @@ export default function OverdueReport({ auth, report, totals, filters }) {
                         {filtered.length === 0 && (
                             <tr>
                                 <td colSpan="6" className="px-4 py-8 text-center text-neutral-600">
-                                    Nenhum pagamento em atraso encontrado
+                                    Nenhum pr&eacute;mio em atraso encontrado
                                 </td>
                             </tr>
                         )}

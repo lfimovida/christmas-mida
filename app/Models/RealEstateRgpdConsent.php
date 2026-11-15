@@ -53,6 +53,28 @@ class RealEstateRgpdConsent extends Model
         return $token;
     }
 
+    /**
+     * LF-252 — the owner's link to withdraw, for the footer of every email to
+     * him: the public page of the process's active consent (64-character
+     * random token; the withdrawal itself still asks for the NIF). Only when
+     * the email goes to the owner himself (his address on the consent or on the
+     * process): the page shows his data. Null otherwise, or with no consent.
+     */
+    public static function withdrawUrlForProcess(?RealEstateProcess $process, string $recipient): ?string
+    {
+        $consent = $process?->activeRgpdConsent();
+        $recipient = mb_strtolower(trim($recipient));
+        if (! $consent || $recipient === '') {
+            return null;
+        }
+
+        $owner = array_filter(array_map(fn ($e) => mb_strtolower(trim((string) $e)), [$consent->client_email, $process->owner_email]));
+
+        return in_array($recipient, $owner, true)
+            ? route('public.real-estate-rgpd.show', ['token' => $consent->token])
+            : null;
+    }
+
     public function process(): BelongsTo
     {
         return $this->belongsTo(RealEstateProcess::class, 'real_estate_process_id');

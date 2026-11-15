@@ -126,7 +126,10 @@ class FilterChipNameScopeTest extends TestCase
         $this->assertStringStartsWith('2 ', $filters['team']['label']);
 
         $onlyOutside = $this->boardFilters($this->de, ['consultant_ids' => (string) $this->outsider->id]);
-        $this->assertNull($onlyOutside['team']);
+        // LF-100264 (#652): a lista vem vazia mas estreitada, por isso o chip
+        // fica (com o ✕), sem nomear ninguém de fora do âmbito.
+        $this->assertSame('0 consultores', $onlyOutside['team']['label']);
+        $this->assertSame([], $onlyOutside['team']['names']);
     }
 
     public function test_a_role_that_sees_every_process_still_resolves_anyone(): void

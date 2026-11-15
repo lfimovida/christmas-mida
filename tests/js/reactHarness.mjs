@@ -75,6 +75,11 @@ export function render(element) {
     act(() => {
         reconciler.updateContainer(element, root, null, null);
     });
+    // Runs the effects' cleanups, as leaving the page does: a test that mounts
+    // something with a timer has to unmount it or the process never exits.
+    container.unmount = () => act(() => {
+        reconciler.updateContainer(null, root, null, null);
+    });
 
     return container;
 }

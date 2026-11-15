@@ -12,7 +12,7 @@
     $fbConsultant = $fbProposal?->responsibleConsultant()?->name;
     $fbManager    = $fbProposal?->responsibleCreditManager()?->name;
     $fbNames      = array_values(array_unique(array_filter([$fbConsultant, $fbManager])));
-    $reviewUrl    = 'https://g.page/r/CQLkQnd1G_lBEBI/review';
+    $reviewUrl    = config('app.google_review_url');
 @endphp
 
 @section('title', 'Financiamento escriturado')
@@ -130,4 +130,6 @@
     </tr>
 
     @include('emails.partials.contact-pills')
+    {{-- LF-252: a retirada do consentimento em todos os emails ao cliente. --}}
+    @include('emails.partials.rgpd-withdraw-footer')
 @endsection

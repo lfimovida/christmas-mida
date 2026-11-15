@@ -3,19 +3,22 @@
 @section('title', match ($data['reason'] ?? null) {
     'client_explicit' => 'Cliente recusou o RGPD',
     'client_withdrew_post_acceptance' => 'Cliente retirou o RGPD',
+    'client_withdrew_partial' => 'Cliente retirou o RGPD',
     'late_addition_explicit' => ucfirst($data['holder_noun'] ?? 'titular') . ' acrescentado recusou o RGPD',
     default => 'Consentimento RGPD expirado',
 })
 @section('preheader', match ($data['reason'] ?? null) {
     'late_addition_explicit' => 'Um ' . ($data['holder_noun'] ?? 'titular') . ' acrescentado recusou o RGPD; o processo mantém-se.',
     'client_withdrew_post_acceptance' => 'O cliente retirou o consentimento RGPD; os dados foram removidos e a proposta recusada.',
+    'client_withdrew_partial' => 'O cliente retirou o consentimento RGPD num crédito escriturado; os dados ficam por obrigação legal.',
     default => 'O consentimento RGPD não foi obtido e a proposta foi recusada.',
 })
 
 @section('content')
     @php
         $reason = $data['reason'] ?? null;
-        $isWithdrawn = $reason === 'client_withdrew_post_acceptance';
+        $isPartial = $reason === 'client_withdrew_partial';
+        $isWithdrawn = $reason === 'client_withdrew_post_acceptance' || $isPartial;
         $isLate = $reason === 'late_addition_explicit';
         $isExplicit = $reason === 'client_explicit' || $isLate;
     @endphp
@@ -82,9 +85,14 @@
     <tr>
         <td align="center" style="padding: 18px 32px 0;">
             <p style="margin: 0; color: #888888; font-size: 13px; line-height: 1.6;">
-                @if($isWithdrawn)
+                @if($isPartial)
+                    {{-- LF-252: crédito escriturado — a retenção legal mantém os dados. --}}
+                    O crédito está escriturado, por isso os dados <strong>mantêm-se</strong> por obrigação legal (anti-branqueamento 7 anos, fiscal 10 anos) e a etapa não mudou. O que dependia só do consentimento parou: o <strong>marketing</strong>, o <strong>WhatsApp</strong> e a <strong>Mida</strong> deixam de usar os dados deste processo. Não voltes a ligar o WhatsApp nem o marketing deste titular.
+                @elseif($isWithdrawn)
                     A proposta foi marcada como <strong>Recusada (RGPD não aceite)</strong> e os dados pessoais e documentos do cliente foram removidos. Não há nada a recuperar neste processo.
-                    @if(!empty($data['had_bank_simulations']))
+                    @if(!empty($data['banks_notified']))
+                        Os bancos que receberam o processo foram avisados por email para pararem o tratamento e apagarem os dados.
+                    @elseif(!empty($data['had_bank_simulations']))
                         <strong>Atenção:</strong> já tinham sido contactados bancos sobre este cliente. Eles podem ter guardado uma cópia; se o cliente pedir o apagamento junto deles, tens de os contactar tu.
                     @endif
                 @elseif($isLate)

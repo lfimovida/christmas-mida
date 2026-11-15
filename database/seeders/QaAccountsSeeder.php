@@ -2,16 +2,25 @@
 
 namespace Database\Seeders;
 
+use App\Models\AcademyCandidate;
+use App\Models\AcademyClass;
+use App\Models\AcademyClassEnrollment;
+use App\Models\AcademyTrainee;
 use App\Models\AccountHolder;
+use App\Models\Document;
 use App\Models\BusinessSector;
 use App\Models\Funding;
 use App\Models\FundingProposal;
+use App\Models\FundingRequiredDocument;
 use App\Models\InsuranceProposal;
 use App\Models\InsuranceType;
+use App\Models\Lead;
 use App\Models\PaymentSplitting;
 use App\Models\Policy;
 use App\Models\PolicyStatus;
 use App\Models\Policyholder;
+use App\Models\ProposalBankManager;
+use App\Models\ScheduledBankSend;
 use App\Models\Proposal;
 use App\Models\ProposalRgpdConsent;
 use App\Models\ProposalStatus;
@@ -23,6 +32,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Storage;
 use RuntimeException;
 
 /**
@@ -67,6 +77,16 @@ use RuntimeException;
  *   `docs/qa-seeder.md` para a discussão de porque é isto e não um filtro por
  *   domínio de email.
  *
+ * ## Dados de validação (LF-100611)
+ *
+ * Além da produção do mês, a validação em dev precisava de quatro coisas que o
+ * dump não tem de forma fiável (ver {@see self::seedValidationFixtures()}):
+ * uma turma com um formando de teste, uma lead cujo processo está em
+ * «Recusado RGPD», um documento sem ficheiro e um processo de crédito com
+ * documentos pendentes (para «Aprovar Seleção» com seleção mista). Pertencem
+ * ao `Consultor 2`, que não leva processos de crédito da produção do mês, e
+ * nascem com datas fora do mês corrente: não mexem nos cartões das dashboards.
+ *
  * ## O que NÃO semeia, e porquê
  *
  * Comissões, salários e recibos (`commissions`, `commission_policies`,
@@ -86,6 +106,9 @@ class QaAccountsSeeder extends Seeder
 
     /** Domínio reservado por RFC 2606: não entrega, aconteça o que acontecer. */
     private const EMAIL_DOMAIN = '@invalid.example';
+
+    /** LF-100662: internal note on the bank-communication test processes. */
+    private const BANK_EMAIL_WARNING = 'Processo de teste: não limpar nem repor («definido neste processo ✕») o email do banco. O contacto e os CC deste processo são de teste; ao repor, o processo passa a usar o contacto real do banco.';
 
     /**
      * Password única de todas as contas de QA.
@@ -138,10 +161,25 @@ class QaAccountsSeeder extends Seeder
         ['key' => 'consultor2',                'name' => 'Consultor 2',               'role' => 'Consultant',                'supervisor' => 'teamdirector',     'produces' => true],
         ['key' => 'consultor3',                'name' => 'Consultor 3',               'role' => 'Consultant',                'supervisor' => 'consultor1',       'produces' => true],
         ['key' => 'consultor4',                'name' => 'Consultor 4',               'role' => 'Consultant',                'supervisor' => 'juniordistrictdirector', 'produces' => true],
+        // LF-100611: o formando da turma de teste. Não vende; o registo da Academia vem em seedTrainee().
+        ['key' => 'formando',                  'name' => 'Formando',                  'role' => 'Trainee',                   'supervisor' => null,               'produces' => false],
     ];
 
     /** Quem, além dos consultores, também leva processos de crédito. */
     private const CREDIT_PRODUCERS = ['consultant', 'consultor1', 'teamdirector'];
+
+    /**
+     * LF-100611 — the four documents of the QA-CD process: [n, review_status,
+     * has a file]. Shared by ensureDocuments() and resetDocsScenario().
+     */
+    private const DOCUMENT_SPECS = [
+        [1, 'pending', true],
+        [2, 'pending', true],
+        [3, 'approved', true],
+        [4, 'pending', false],
+    ];
+
+    private const DOCUMENT_CONTENTS = 'Ficheiro sintético criado por QaAccountsSeeder (LF-100611).';
 
     /** Resolvidos por slug/nome em {@see self::seedProduction()}, nunca por id à mão. */
     private int $insuranceTypeId;
@@ -163,7 +201,7 @@ class QaAccountsSeeder extends Seeder
         Notification::fake();
 
         $users = $this->seedUsers();
-        $counts = $this->seedProduction($users);
+        $counts = $this->seedProduction($users) + $this->seedValidationFixtures($users) + $this->detailCounts;
 
         $this->command?->info('Contas de QA: ' . count($users) . ' (password: ' . self::PASSWORD . ')');
         foreach ($counts as $label => $n) {
@@ -449,7 +487,605 @@ class QaAccountsSeeder extends Seeder
             }
         }
 
-        return $counts + $this->detailCounts;
+        // detailCounts is added in run(), after seedValidationFixtures(): the
+        // QA-CR/QA-CD processes create holders and consents too (LF-100611).
+        return $counts;
+    }
+
+    /**
+     * LF-100611 — o que a validação em dev precisa e o dump não garante.
+     *
+     * Tudo pertence ao `Consultor 2` (sem processos de crédito na produção do
+     * mês) e, nos processos, a datas de há dois meses: nenhum cartão de
+     * dashboard muda. Nada aqui envia email, WhatsApp nem aviso ao banco —
+     * ver os cuidados em cada passo.
+     *
+     * Dates: the two processes AND the lead carry the date of two months ago,
+     * so no "this month" card counts them. Only the Academy rows (trainee,
+     * class, enrolment) are dated today — the Academy dashboard showing one
+     * more class and trainee was accepted on the card.
+     *
+     * The documents process is reset on every run (resetDocsScenario): a
+     * validator who approves or returns its documents on dev uses the
+     * scenario up, and the next run puts it back.
+     *
+     * @param array<string, User> $users
+     * @return array<string, int>
+     */
+    private function seedValidationFixtures(array $users): array
+    {
+        $fundingSectorId = BusinessSector::where('slug', 'fundings')->value('id');
+        if (! $fundingSectorId) {
+            throw new RuntimeException('QaAccountsSeeder: falta o sector de financiamentos. Corre os seeders base primeiro.');
+        }
+
+        $owner = $users['consultor2'];
+        $old = CarbonImmutable::now()->startOfMonth()->subMonths(2)->addDays(5);
+
+        $counts = $this->seedTrainee($users['formando']);
+
+        // Lead cujo processo está em «Recusado RGPD». O estado vive no
+        // PROCESSO (proposals.stage), não na lead: a lead aponta para ele por
+        // leads.proposal_id (Lead::anyProcessRgpdLocked). Sem consentimento
+        // (ensureFundingDetails), para não entrar nos lembretes nem na recusa
+        // automática.
+        [$refused, $createdRefused] = $this->creditProposal($owner, 1, $fundingSectorId, [
+            'stage' => 'Recusado RGPD',
+            // O estado que uma recusa real escreve (CheckExpiredRgpdConsents).
+            'proposal_status_id' => ProposalStatus::where('slug', 'funding-rgpd-rejected')->value('id')
+                ?? ProposalStatus::where('slug', 'funding-pending-validation')->value('id'),
+            'created_at' => $old,
+        ], 'CR');
+        $counts['processos recusado rgpd'] = $createdRefused;
+        // Anchored on the process's own created_at, not on $old: $old moves
+        // every month, and the lead must not be rewritten on each run.
+        $counts['leads recusado rgpd'] = $this->ensureRefusedLead(
+            $owner,
+            $refused,
+            CarbonImmutable::parse($refused->created_at)
+        );
+
+        // Processo em validação documental, com documentos de todos os feitios.
+        [$docs, $createdDocs] = $this->creditProposal($owner, 1, $fundingSectorId, [
+            'stage' => 'Documentos em validação',
+            'created_at' => $old,
+            // Sem docs_request_sent_at / docs_request_token de propósito: são
+            // o que os crons de lembrete (SendCreditProcessReminders) e de
+            // expiração da janela (CheckExpiredDocsRequests) exigem.
+            'docs_submitted_at' => $old->addDays(1),
+        ], 'CD');
+        $counts['processos documentos'] = $createdDocs;
+        // Same anchor as the lead: the process's own date, stable across runs.
+        $submittedAt = CarbonImmutable::parse($docs->created_at)->addDays(1);
+        $counts['documentos'] = $this->ensureDocuments($docs, $submittedAt);
+        $counts['documentos repostos'] = $this->resetDocsScenario($docs, $submittedAt);
+
+        // LF-100662: processo com envio agendado aos bancos e emails em CC.
+        $counts += $this->seedScheduledBankSend($owner, $fundingSectorId);
+
+        return $counts;
+    }
+
+    /**
+     * LF-100662 — dois processos de teste para a comunicação com os bancos:
+     *
+     *  1. «TESTE – envio agendado e CC» (QA-CS-…): etapa «Documentos Aprovados»,
+     *     um envio aos bancos agendado (scheduled_bank_sends, pendente, daqui a
+     *     30 dias, num dia útil, às 10:00 de Lisboa — longe, para o testador o ver no
+     *     painel) e dois emails em CC (proposal_bank_managers.cc_emails, LF-1100).
+     *  2. «TESTE – lembretes aos bancos» (QA-CT-…): etapa «Simulação banco», já
+     *     com um primeiro envio COM documentos (linha documents_sent_to_bank com
+     *     has_documents, banks_first_sent_at) e os lembretes automáticos ligados
+     *     com frequência — o estado LF-1098 do cartão de comunicação com bancos.
+     *
+     * Banco: um banco REAL do cadastro (o primeiro, por nome; o segundo para o
+     * processo 2) — a grelha só lista bancos de bank_contacts. Mas o contacto
+     * que conta é o do PROCESSO (proposal_bank_managers, ganha ao cadastro em
+     * BankContactLayers), com email e CC @invalid.example. O cadastro nunca é
+     * escrito. Sem bancos no cadastro não se semeia nada (nunca se inventa um).
+     *
+     * Email: nunca para um endereço real. O envio agendado, o lembrete e os CC
+     * resolvem todos para @invalid.example. Em DEV, MAIL_OVERRIDE_RECIPIENT
+     * redirige o SMTP para testes.site, com o cabeçalho CC. Quando a hora chega,
+     * `banks:send-scheduled` envia uma mensagem de texto sem documentos e
+     * `banks:send-daily-reminders` o lembrete (cópias internas só se as Definições
+     * de Email as pedirem).
+     *
+     * Idempotente e respeitador de edições: os campos do gestor e do CC só se
+     * escrevem quando a linha é nova; um envio pendente não se toca, e só se
+     * repõe (daqui a 30 dias) se já saiu, falhou ou a hora passou. O
+     * processo 2 só ganha o histórico/lembretes quando é criado.
+     *
+     * @return array<string, int>
+     */
+    /**
+     * Só os testes querem a guarda do email mesmo no ambiente `testing`
+     * (noutros, a guarda aplica-se sempre).
+     */
+    public bool $enforceMailGuard = false;
+
+    /**
+     * LF-100662: podem os envios/lembretes destes processos ficar armados sem
+     * risco de chegar a um banco real? Um testador que limpe ou «reponha» o
+     * email do banco no processo puxa o endereço REAL do cadastro (dump de
+     * produção). Só é seguro se MAIL_OVERRIDE_RECIPIENT (config
+     * `mail.override.recipient`, o que AppServiceProvider lê) redirige tudo, ou
+     * se o mailer por omissão não entrega (log/array).
+     */
+    private function mailIsSafe(): bool
+    {
+        if (app()->environment('testing') && ! $this->enforceMailGuard) {
+            return true;
+        }
+
+        return ! empty(config('mail.override.recipient'))
+            || in_array(config('mail.default'), ['log', 'array'], true);
+    }
+
+    private function seedScheduledBankSend(User $owner, int $fundingSectorId): array
+    {
+        $banks = \App\Models\BankContact::orderBy('bank_name')->orderBy('id')->limit(2)->get();
+        if ($banks->isEmpty()) {
+            $this->command?->warn('Sem bancos no cadastro: processos de envio agendado/lembretes não semeados.');
+
+            return [];
+        }
+        $bank1 = $banks->first();
+        $bank2 = $banks->get(1) ?? $bank1;
+        $recipient = 'qa+banco-teste' . self::EMAIL_DOMAIN;
+        $cc = ['qa+cc1' . self::EMAIL_DOMAIN, 'qa+cc2' . self::EMAIL_DOMAIN];
+        $old = CarbonImmutable::now()->startOfMonth()->subMonths(2)->addDays(7);
+        $safe = $this->mailIsSafe();
+        if (! $safe) {
+            $this->command?->warn('Sem MAIL_OVERRIDE_RECIPIENT (nem mailer log/array): processos de envio agendado/lembretes semeados SEM envio pendente e SEM lembretes armados.');
+        }
+
+        // ── 1. Envio agendado + CC ─────────────────────────────────────────
+        [$process, $created] = $this->creditProposal($owner, 1, $fundingSectorId, [
+            'stage' => 'Documentos Aprovados',
+            'created_at' => $old,
+            'process_notes' => 'TESTE – envio agendado e CC. Processo sintético criado por QaAccountsSeeder (LF-100662). Não limpar nem repor o email do banco neste processo de teste.',
+        ], 'CS');
+
+        $ccCreated = $this->ensureProcessBankManager($process, $bank1, $recipient, $cc);
+        $this->ensureTestWarningNote($process, $owner);
+
+        $when =CarbonImmutable::now('Europe/Lisbon')->addDays(30)->setTime(10, 0);
+        while ($when->isWeekend()) {
+            $when = $when->addDay();
+        }
+
+        $send = ScheduledBankSend::where('proposal_id', $process->id)->orderBy('id')->first();
+        $sendCreated = $send === null;
+        $send ??= new ScheduledBankSend(['proposal_id' => $process->id]);
+        if ($safe && ($sendCreated || $send->status !== 'pending' || $send->scheduled_at->isPast())) {
+            $send->fill([
+                'note' => 'TESTE – envio agendado e CC (LF-100662). Mensagem sintética, sem documentos.',
+                'subject' => 'TESTE – envio agendado e CC',
+                'recipients' => [[
+                    'bank_name' => $bank1->bank_name,
+                    'email' => $recipient,
+                    'bank_contact_id' => $bank1->id,
+                ]],
+                'document_ids' => [],
+                'attachments' => null,
+                'scheduled_at' => $when,
+                'status' => 'pending',
+                'sent_at' => null,
+                'error' => null,
+                'created_by' => $owner->id,
+            ])->save();
+        }
+
+        // ── 2. Depois do primeiro envio: lembretes ligados (LF-1098) ───────
+        [$reminders, $remindersCreated] = $this->creditProposal($owner, 1, $fundingSectorId, [
+            'stage' => 'Simulação banco',
+            'created_at' => $old,
+            'process_notes' => 'TESTE – lembretes aos bancos. Processo sintético criado por QaAccountsSeeder (LF-100662). Não limpar nem repor o email do banco neste processo de teste.',
+        ], 'CT');
+
+        $this->ensureProcessBankManager($reminders, $bank2, $recipient, $cc);
+        $this->ensureTestWarningNote($reminders, $owner);
+
+        if ($remindersCreated) {
+            // O que um primeiro envio real escreve (dispatchBankDocuments):
+            // a linha do histórico com has_documents e a âncora do processo.
+            // Enviado há 3 dias: a regra «a partir do dia seguinte» já está cumprida.
+            $firstSent = CarbonImmutable::now('Europe/Lisbon')->subDays(3)->setTime(9, 0);
+            \App\Models\ProposalEmailLog::create([
+                'proposal_id' => $reminders->id,
+                'email_type_key' => 'documents_sent_to_bank',
+                'recipient_email' => $recipient,
+                'recipient_name' => $bank2->bank_name,
+                'bank_contact_id' => $bank2->id,
+                'subject' => \App\Services\BankEmailCorrelation::subject($reminders, 'Documentação do processo'),
+                'context' => [
+                    'bank_name' => $bank2->bank_name,
+                    'cc' => $cc,
+                    'body_preview' => 'Mensagem sintética do QaAccountsSeeder (LF-100662).',
+                    'has_documents' => true,
+                    'document_labels' => [[
+                        'category' => self::NAME_PREFIX . 'Documento de teste',
+                        'type' => self::NAME_PREFIX . 'Documento de teste',
+                        'holder' => null,
+                        'name' => 'qa-documento-de-teste.pdf',
+                    ]],
+                    'document_categories' => [self::NAME_PREFIX . 'Documento de teste'],
+                    'attachment_names' => [],
+                ],
+                'sent_at' => $firstSent,
+                'created_at' => $firstSent,
+                'updated_at' => $firstSent,
+            ]);
+            // Armar a cadência carimba o último dia com HOJE (setBanksReminder):
+            // o primeiro lembrete sai a partir de amanhã, de 2 em 2 dias úteis.
+            $reminders->forceFill([
+                'banks_first_sent_at' => $firstSent,
+                'banks_auto_reminders_enabled' => $safe,
+                'banks_daily_reminder_time' => $safe ? '09:00' : null,
+                'banks_reminder_interval_business_days' => 2,
+                'banks_daily_reminder_last_sent_on' => \App\Http\Controllers\ProcessManagementController::lisbonToday(),
+            ])->save();
+        }
+
+        return [
+            'processos envio agendado' => $created,
+            'envios agendados' => $sendCreated ? 1 : 0,
+            'cc por banco' => $ccCreated ? 1 : 0,
+            'processos lembretes' => $remindersCreated,
+        ];
+    }
+
+    /**
+     * A linha do processo para o banco (a camada que ganha ao cadastro). Só se
+     * escreve quando é nova: o que um testador editar na grelha sobrevive.
+     *
+     * @param list<string> $cc
+     */
+    private function ensureProcessBankManager(Proposal $process, \App\Models\BankContact $bank, string $email, array $cc): bool
+    {
+        $manager = ProposalBankManager::firstOrNew(['proposal_id' => $process->id, 'bank_name' => $bank->bank_name]);
+        // A blank email on an existing row is what «definido neste processo ✕»
+        // (reset) leaves behind: the process then resolves the bank's REAL
+        // registry contact (production dump). Restore the synthetic contact in
+        // that case; any address the tester typed is kept as before.
+        if ($manager->exists && trim((string) $manager->email) !== '') {
+            return false;
+        }
+        $manager->gestor_nome = self::NAME_PREFIX . 'Gestor Teste';
+        $manager->email = $email;
+        if (! $manager->exists || empty($manager->cc_emails)) {
+            $manager->cc_emails = $cc;
+        }
+        $manager->save();
+
+        return true;
+    }
+
+    /**
+     * The warning testers must see: an internal note in «Notas e histórico».
+     * `proposals.process_notes` (the legacy column) is shown on no screen.
+     * Idempotent by text, so a re-seed never duplicates it.
+     */
+    private function ensureTestWarningNote(Proposal $process, User $owner): void
+    {
+        \App\Models\ProcessNote::firstOrCreate(
+            ['proposal_id' => $process->id, 'note' => self::BANK_EMAIL_WARNING],
+            ['user_id' => $owner->id, 'assigned_to' => null]
+        );
+    }
+
+    /**
+     * Turma de teste + formando: utilizador (papel Trainee, vindo de
+     * seedUsers) + candidato + registo de formando + turma + inscrição — o
+     * mínimo para o formando abrir «A Minha Formação»
+     * (AcademyTraineeModulesController::show lê o AcademyTrainee do utilizador
+     * e o cargo do candidato para escolher o currículo).
+     *
+     * A turma já não tem módulo (academy_classes.module_id foi removido): o
+     * currículo do formando vem dos módulos activos do dump, pelo cargo do
+     * candidato («Consultor»). O seeder não cria módulos — um módulo QA activo
+     * apareceria no currículo de formandos reais.
+     *
+     * @return array<string, int>
+     */
+    private function seedTrainee(User $user): array
+    {
+        $created = ['candidatos' => 0, 'formandos' => 0, 'turmas' => 0, 'inscrições' => 0];
+
+        $candidate = AcademyCandidate::where('email', $user->email)->first();
+        if (! $candidate) {
+            $candidate = AcademyCandidate::create([
+                'nome_completo' => $user->name,
+                'email' => $user->email,
+                'contacto' => '900000000',
+                'cargo_pretendido' => 'Consultor',
+                'status' => 'in_training',
+            ]);
+            $created['candidatos']++;
+        }
+
+        $trainee = AcademyTrainee::where('user_id', $user->id)->first();
+        if (! $trainee) {
+            $trainee = AcademyTrainee::create([
+                'candidate_id' => $candidate->id,
+                'user_id' => $user->id,
+                'registration_date' => now()->toDateString(),
+                'training_start_date' => now()->toDateString(),
+                'status' => 'in_training',
+            ]);
+            $created['formandos']++;
+        }
+
+        $className = self::NAME_PREFIX . 'Turma de Formação';
+        $class = AcademyClass::where('nome', $className)->first();
+        if (! $class) {
+            $class = AcademyClass::create([
+                'nome' => $className,
+                'tipo' => 'consultor',
+                'formador_id' => null,
+                'start_date' => now()->toDateString(),
+                'end_date' => now()->addMonths(2)->toDateString(),
+                'status' => 'in_progress',
+            ]);
+            $created['turmas']++;
+        }
+
+        if (! AcademyClassEnrollment::where('class_id', $class->id)->where('trainee_id', $trainee->id)->exists()) {
+            AcademyClassEnrollment::create([
+                'class_id' => $class->id,
+                'trainee_id' => $trainee->id,
+                'enrollment_date' => now()->toDateString(),
+                'status' => 'enrolled',
+            ]);
+            $created['inscrições']++;
+        }
+
+        return $created;
+    }
+
+    /** @return int 1 se criou a lead, 0 se já lá estava */
+    private function ensureRefusedLead(User $owner, Proposal $process, CarbonImmutable $at): int
+    {
+        // Chave: o email. Sem telefone de propósito — o hook de criação da
+        // lead liga-a a uma pessoa (LeadPerson) por email OU telefone, e um
+        // telefone sintético podia casar com uma pessoa real do dump e
+        // escrever-lhe contactos.
+        $email = 'qa+lead-recusado-rgpd' . self::EMAIL_DOMAIN;
+
+        $existing = Lead::where('email', $email)->first();
+        if ($existing) {
+            // A lead created before this fix was dated the day the seeder ran
+            // and counted in the Leads report's "Este mês". Move it back once;
+            // a lead already outside the current month is left untouched.
+            if ($existing->created_at && $existing->created_at->gte(now()->startOfMonth())) {
+                DB::table('leads')->where('id', $existing->id)->update([
+                    'created_at' => $at,
+                    'updated_at' => $at,
+                ]);
+            }
+
+            return 0;
+        }
+
+        $lead = new Lead();
+        // forceFill: created_at is not in Lead::$fillable. The lead takes the
+        // process's date (two months ago) so no "this month" counter sees it.
+        $lead->forceFill([
+            'created_at' => $at,
+            'updated_at' => $at,
+        ])->fill([
+            'source' => 'pessoal',
+            'name' => self::NAME_PREFIX . 'Lead Recusado RGPD',
+            'email' => $email,
+            'interest' => 'financiamento',
+            'status' => 'novo',
+            'pool_state' => 'none',
+            'owner_id' => $owner->id,
+            'assigned_consultant_id' => $owner->id,
+            'created_by_id' => $owner->id,
+            'proposal_id' => $process->id,
+            'notes' => 'Lead sintética criada por QaAccountsSeeder (LF-100611).',
+        ]);
+        $lead->save();
+
+        return 1;
+    }
+
+    /**
+     * Documentos do processo «Documentos em validação»:
+     *  1. por validar, com ficheiro;
+     *  2. por validar, com ficheiro;
+     *  3. já aprovado, com ficheiro — a seleção mista de «Aprovar Seleção»
+     *     (o botão passa a «Aprovar N» e só apanha os por validar);
+     *  4. por validar SEM FICHEIRO: a linha existe e tem `path`, mas o ficheiro
+     *     não está em nenhum disco (DocumentStorageService::diskFor devolve
+     *     null), pelo que descarregá-lo dá 404 «não está disponível».
+     *
+     * Os ficheiros são pequenos .txt escritos no disco privado, só se ainda
+     * não existirem. Chave de idempotência: (processo, nome do documento).
+     * Cada documento ocupa um pedido (slot) da lista do tipo de financiamento
+     * da ficha; sem pedidos configurados (base vazia) não semeia documentos.
+     *
+     * Não enviam nada: o email ao cliente só sai em finalizeDocsValidation e
+     * nenhuma destas linhas passa por lá.
+     */
+    private function ensureDocuments(Proposal $process, CarbonImmutable $at): int
+    {
+        $slots = FundingRequiredDocument::forType('Nova Aquisição')
+            ->where(fn ($q) => $q->whereNull('kind')->orWhereNotIn('kind', [
+                FundingRequiredDocument::KIND_CC,
+                FundingRequiredDocument::KIND_PROPERTY,
+                FundingRequiredDocument::KIND_EXTRA,
+            ]))
+            ->get();
+
+        if ($slots->isEmpty()) {
+            $this->command?->warn('QaAccountsSeeder: sem pedidos de documentos para «Nova Aquisição»; documentos QA não criados.');
+
+            return 0;
+        }
+
+        $details = FundingProposal::where('proposal_id', $process->id)->first();
+        $holderId = $details
+            ? AccountHolder::where('funding_proposal_id', $details->id)->where('first_holder', true)->value('id')
+            : null;
+
+        $created = 0;
+        foreach (self::DOCUMENT_SPECS as [$n, $review, $hasFile]) {
+            $name = $this->documentName($n, $hasFile);
+
+            if (Document::where('proposal_id', $process->id)->where('name', $name)->exists()) {
+                continue;
+            }
+
+            $path = $this->documentPath($process, $n);
+            if ($hasFile) {
+                $this->ensureDocumentFile($path);
+            }
+
+            Document::create([
+                'name' => $name,
+                'path' => $path,
+                'size' => $hasFile ? strlen(self::DOCUMENT_CONTENTS) : 0,
+                'url' => null,
+                'proposal_id' => $process->id,
+                'account_holder_id' => $holderId,
+                'funding_required_document_id' => $slots[($n - 1) % $slots->count()]->id,
+                // Enviado pelo cliente (created_by nulo): entra no ciclo de
+                // validação; um ficheiro da staff conta como aprovado à partida.
+                'created_by' => null,
+                'submitted_at' => $at,
+                'review_status' => $review,
+                'reviewed_at' => $review === 'approved' ? $at : null,
+                'created_at' => $at,
+                'updated_at' => $at,
+            ]);
+            $created++;
+        }
+
+        return $created;
+    }
+
+    /**
+     * Puts the documents scenario back after a validator used it on dev.
+     *
+     * Approving the selection, finalising the validation or returning the
+     * documents to the client (FundingDocumentRequestService::applyApproval /
+     * reject) moves the QA-CD process forward and stamps its documents; an
+     * insert-only seeder would then leave the "Aprovar Seleção" mixed
+     * selection gone until the next dump refresh. This restores:
+     *  - the process: stage «Documentos em validação», docs_submitted_at, and
+     *    every other docs-cycle column empty — including
+     *    docs_request_sent_at, which «Devolver ao cliente» sets and which
+     *    would let docs:check-expired cancel the process after 30 days;
+     *  - each of the four [QA] documents: its review fields, and the file of
+     *    documents 1–3 if it went missing from the disk.
+     *
+     * Only the QA-CD process and its own [QA] documents are touched; extra
+     * files a validator uploaded stay. Nothing is written when the scenario
+     * is intact, so a second run leaves every row as it was.
+     *
+     * @return int how many rows (process + documents) were put back
+     */
+    private function resetDocsScenario(Proposal $process, CarbonImmutable $submittedAt): int
+    {
+        if (! str_starts_with((string) $process->number, self::NUMBER_PREFIX)) {
+            return 0; // never touch a process this seeder did not create
+        }
+
+        $restored = 0;
+
+        $initial = [
+            'stage' => 'Documentos em validação',
+            'docs_submitted_at' => $submittedAt,
+            'docs_approved_at' => null,
+            'docs_request_sent_at' => null,
+            'docs_request_token' => null,
+            'docs_last_rejection_at' => null,
+            'docs_last_rejection_note' => null,
+            'docs_last_rejection_by_user_id' => null,
+            'docs_stage_before_invalidation' => null,
+        ];
+        $process->refresh();
+        if ($this->differs($process, $initial)) {
+            // Saved through the model so the saving hook recomputes
+            // pending_side from the stage, as a real transition would.
+            $process->forceFill($initial)->save();
+            $restored++;
+        }
+
+        foreach (self::DOCUMENT_SPECS as [$n, $review, $hasFile]) {
+            $document = Document::where('proposal_id', $process->id)
+                ->where('name', $this->documentName($n, $hasFile))
+                ->first();
+            if (! $document) {
+                continue; // ensureDocuments() creates it (or there are no slots)
+            }
+
+            if ($hasFile) {
+                $this->ensureDocumentFile($document->path);
+            }
+
+            $initialReview = [
+                'review_status' => $review,
+                'reviewed_at' => $review === 'approved' ? $submittedAt : null,
+                'reviewed_by' => null,
+                'review_note' => null,
+            ];
+            if ($this->differs($document, $initialReview)) {
+                $document->forceFill($initialReview)->save();
+                $restored++;
+            }
+        }
+
+        return $restored;
+    }
+
+    /**
+     * True when any of $expected differs from the model's stored value.
+     * Dates are compared to the second, as the database stores them.
+     *
+     * @param array<string, mixed> $expected
+     */
+    private function differs(\Illuminate\Database\Eloquent\Model $model, array $expected): bool
+    {
+        foreach ($expected as $column => $value) {
+            $current = $model->getAttribute($column);
+
+            if ($value instanceof \DateTimeInterface || $current instanceof \DateTimeInterface) {
+                $a = $value ? CarbonImmutable::parse($value)->format('Y-m-d H:i:s') : null;
+                $b = $current ? CarbonImmutable::parse($current)->format('Y-m-d H:i:s') : null;
+                if ($a !== $b) {
+                    return true;
+                }
+                continue;
+            }
+
+            if ($current != $value) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function documentName(int $n, bool $hasFile): string
+    {
+        return self::NAME_PREFIX . 'Documento ' . $n . ($hasFile ? '' : ' (sem ficheiro)');
+    }
+
+    private function documentPath(Proposal $process, int $n): string
+    {
+        return 'qa/' . $process->number . '/documento-' . $n . '.txt';
+    }
+
+    private function ensureDocumentFile(string $path): void
+    {
+        $disk = Storage::disk(\App\Services\DocumentStorageService::DISK);
+        if (! $disk->exists($path) && ! $disk->put($path, self::DOCUMENT_CONTENTS)) {
+            throw new RuntimeException("QaAccountsSeeder: não foi possível escrever {$path} no disco privado.");
+        }
     }
 
     /**
@@ -539,9 +1175,9 @@ class QaAccountsSeeder extends Seeder
      * @param array<string, mixed> $attributes
      * @return array{0: Proposal, 1: int}
      */
-    private function creditProposal(User $user, int $n, int $sectorId, array $attributes): array
+    private function creditProposal(User $user, int $n, int $sectorId, array $attributes, string $series = 'C'): array
     {
-        $number = self::NUMBER_PREFIX . 'C-' . $user->id . '-' . $n;
+        $number = self::NUMBER_PREFIX . $series . '-' . $user->id . '-' . $n;
 
         $existing = Proposal::where('number', $number)->first();
         if ($existing) {
@@ -646,7 +1282,10 @@ class QaAccountsSeeder extends Seeder
             $this->detailCounts['titulares']++;
         }
 
-        if (in_array($proposal->stage, Proposal::RGPD_PENDING_STAGES, true)) {
+        // «Recusado RGPD» (LF-100611): o consentimento nunca foi dado, por isso
+        // um assinado seria falso — e um pendente entraria nos crons.
+        if (in_array($proposal->stage, Proposal::RGPD_PENDING_STAGES, true)
+            || in_array($proposal->stage, Proposal::WRITE_LOCKED_STAGES, true)) {
             return;
         }
 

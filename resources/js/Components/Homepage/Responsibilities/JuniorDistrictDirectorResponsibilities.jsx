@@ -10,7 +10,6 @@ import RecruitmentCard from "../ResponsibilityCards/Recruitment";
 import OrganizationalChartCard from "../ResponsibilityCards/OrganizationalChart";
 import NationalRankingCard from "../ResponsibilityCards/NationalRanking";
 import PerformanceEvaluationCard from "../ResponsibilityCards/PerformanceEvaluation";
-import ProcessManagementCard from "../ResponsibilityCards/ProcessManagement";
 import RealEstateProcessesCard from "../ResponsibilityCards/RealEstateProcesses";
 import CreditCard from "../ResponsibilityCards/Credit";
 import MyPostTrainingFollowupCard from "../ResponsibilityCards/MyPostTrainingFollowup";
@@ -32,8 +31,9 @@ export default function JuniorDistrictDirectorResponsibilities({ user }) {
             <SimulateCard invertColors />
             <LeadCenterCard invertColors />
             <SimulationHistoryCard invertColors />
-            <ReviewProposalsCard invertColors />
-            <ProcessManagementCard invertColors />
+            {/* LF-1403 — um só «Rever» (seguros + crédito); a quem só entra em
+                /processos continua a mostrar «Processos de Crédito». */}
+            <ReviewProposalsCard invertColors withCredit />
             <RealEstateProcessesCard invertColors />
             <DocumentsCard invertColors />
             {<CalendarCard invertColors />}

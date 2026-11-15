@@ -102,6 +102,15 @@ class HouseImage extends Model
 
         @chmod(Storage::disk(self::DISK)->path($path), 0600);
 
+        // A fotografia é servida a qualquer visitante do site: o EXIF de um
+        // telemóvel traz a posição GPS da casa, que é a morada.
+        if (! \App\Support\ImageMetadataStripper::strip(Storage::disk(self::DISK)->path($path))) {
+            \Illuminate\Support\Facades\Log::warning('Fotografia de imóvel guardada SEM limpar os metadados (EXIF/GPS): Imagick ausente, formato não suportado ou leitura falhada.', [
+                'house_id' => $house->id,
+                'extension' => $file->getClientOriginalExtension(),
+            ]);
+        }
+
         return self::create([
             'house_id' => $house->id,
             'image_path' => null,

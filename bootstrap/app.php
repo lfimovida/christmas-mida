@@ -15,6 +15,10 @@ return Application::configure(basePath: dirname(__DIR__))
         // (ver o ficheiro).
         then: function () {
             \Illuminate\Support\Facades\Route::group([], __DIR__.'/../routes/mida_meet_callbacks.php');
+            // LF-1560 — callbacks do serviço de sessões dos portais (idem).
+            \Illuminate\Support\Facades\Route::group([], __DIR__.'/../routes/portal_robot_callbacks.php');
+            // LF-100445 — o worker dos vídeos de formação, pelo mesmo motivo.
+            \Illuminate\Support\Facades\Route::group([], __DIR__.'/../routes/academy_video_callbacks.php');
         },
     )
     ->withMiddleware(function (Middleware $middleware) {
@@ -55,7 +59,7 @@ return Application::configure(basePath: dirname(__DIR__))
 
         // Exclude simulation routes from CSRF protection
         // Public simulators should work without authentication/CSRF tokens
-        // Authenticated simulators are also excepted for API/testing purposes
+        // Authenticated simulators are NOT excepted (LF-100657, audit #46)
         $middleware->validateCsrfTokens(except: [
             // Public simulator routes (no authentication required)
             'publico/simular/vida-pleno',
@@ -70,13 +74,15 @@ return Application::configure(basePath: dirname(__DIR__))
             'publico/simulacoes',
             'publico/simulacoes/*',
 
-            // Authenticated simulator routes (for API/testing)
-            'simular/vida-pleno',
-            'simular/vida-habitacao',
-            'simular/saude',
-            // LF-100175 — idem, o par autenticado.
+            // LF-100657 (auditoria #46): os simuladores AUTENTICADOS
+            // (simular/vida-pleno, vida-habitacao, saude, acidentes-pessoais)
+            // saíram desta lista — correm com a sessão do colaborador, por isso
+            // validam o CSRF como qualquer outra escrita (o frontend já manda o
+            // X-XSRF-TOKEN via fetchWithCsrfRetry). Nenhuma entrada desta lista
+            // pode cair numa rota com `auth` (SimulatorCsrfTest).
+            // LF-100175 — `simular/saude-rvs` fica: está FORA do grupo auth e
+            // só devolve o 308 para `simular/saude`.
             'simular/saude-rvs',
-            'simular/acidentes-pessoais',
 
             // RGPD consent token endpoint (public, no session)
             'publico/rgpd/*',
@@ -84,9 +90,14 @@ return Application::configure(basePath: dirname(__DIR__))
             // WhatsApp delivery-status webhook (Meta signs its POSTs; the
             // controller verifies X-Hub-Signature-256) — LF-152.
             'webhooks/whatsapp',
+            // LF-100054 — lead ads da Meta: assinado pela Meta (X-Hub-Signature-256).
+            'webhooks/meta-leads',
         ]);
 
         $middleware->web(append: [
+            // LF-100648 — uma sessão (ou um cookie «lembrar-me») aberta com a
+            // password anterior acaba no pedido seguinte à mudança/reposição.
+            \App\Http\Middleware\EndSessionOnPasswordChange::class,
             // LF-100349 — um Inactive (arquivado) com sessão aberta ou cookie
             // «lembrar-me» é desligado aqui, em QUALQUER rota web, antes de o
             // Inertia partilhar dados com ele.
@@ -106,9 +117,17 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
 
         $middleware->group('api', [
-            \App\Http\Middleware\EnsureApiSession::class, // Ensure session is available for API routes
+            // LF-100657 (auditoria #14): o EnsureApiSession saiu. Lia o cookie de
+            // sessão ANTES do EncryptCookies e usava-o como id: o cookie de um
+            // browser (encriptado) nunca passava, só um id em claro copiado da
+            // tabela `sessions` — sem APP_KEY e sem CSRF. A sessão do grupo api
+            // vem só do Sanctum stateful (Referer/Origin do APP_URL), que
+            // desencripta o cookie e valida o CSRF.
             \Illuminate\Routing\Middleware\ThrottleRequests::class.':api', // Rate limiting
             \Laravel\Sanctum\Http\Middleware\EnsureFrontendRequestsAreStateful::class, // For session-based API auth (Sanctum)
+            // LF-100648 — as rotas `auth:web` do grupo api também recusam uma
+            // sessão aberta com a password anterior.
+            \App\Http\Middleware\EndSessionOnPasswordChange::class,
             // LF-100349 — as rotas `auth:web` do grupo api (/api/news,
             // /api/commission-policies, /api/commission-summary, mock-mode)
             // também autenticam pela sessão: um Inactive não passa delas.
@@ -124,6 +143,15 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->prependToPriorityList(
             before: \Illuminate\Routing\Middleware\SubstituteBindings::class,
             prepend: \App\Http\Middleware\RestrictVisualDesigner::class,
+        );
+
+        // LF-100289 — o StartSessionIfCookie (fotografias de imóveis) corre onde
+        // correria o StartSession que substitui: antes de quem lê a sessão
+        // (recusa do «3D Designer», autenticação, model binding). Não o estende
+        // — ver a classe —, por isso a posição tem de ser dada aqui.
+        $middleware->appendToPriorityList(
+            after: \Illuminate\Session\Middleware\StartSession::class,
+            append: \App\Http\Middleware\StartSessionIfCookie::class,
         );
 
         $middleware->group('guest', [
@@ -305,6 +333,16 @@ return Application::configure(basePath: dirname(__DIR__))
         $exceptions->render(function (\Throwable $e, \Illuminate\Http\Request $request) {
             // Skip ValidationException - Laravel handles this properly (returns 422)
             if ($e instanceof \Illuminate\Validation\ValidationException) {
+                return null;
+            }
+
+            // LF-100683 — um HttpResponseException já traz a resposta pronta
+            // (é o que o ThrottleRequests lança quando o limite tem
+            // ->response(), p. ex. o erro no formulário do recruitment-form e
+            // do password-reset-request). Sem esta saída caía no ramo de baixo:
+            // página 500 e «Application Error» no GlitchTip, com o erro do
+            // formulário perdido. null deixa o Laravel devolver a resposta.
+            if ($e instanceof \Illuminate\Http\Exceptions\HttpResponseException) {
                 return null;
             }
 

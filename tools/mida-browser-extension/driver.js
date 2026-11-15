@@ -1,0 +1,187 @@
+/*
+ * Injected (isolated world) into the run tab, after lib.js. Exposes
+ * globalThis.__midaDriver, called by background.js through
+ * chrome.scripting.executeScript. Never types, focuses or submits anything,
+ * never reads form values.
+ */
+(function () {
+  'use strict';
+  if (globalThis.__midaDriver) return;
+
+  var L = globalThis.MidaLib;
+  var log = L.makeLogger(function (s) { console.log(s); });
+
+  // n -> element, from the LAST snapshot only (kept in the isolated world, so
+  // the page cannot swap the mapping; the attribute is re-checked too).
+  var lastLinks = new Map();
+  var ui = null;
+
+  // ---------------------------------------------------------------- overlay
+
+  function buildOverlay() {
+    if (ui && ui.host.isConnected) return ui;
+    var host = document.createElement('div');
+    host.setAttribute('data-mida-overlay', '');
+    host.style.cssText = 'all:initial;position:fixed;inset:0;z-index:2147483647;pointer-events:none;';
+    var shadow = host.attachShadow({ mode: 'closed' });
+    shadow.innerHTML =
+      '<style>' +
+      '.frame{position:fixed;inset:0;border:4px solid #7c3aed;box-sizing:border-box;pointer-events:none}' +
+      '.banner{position:fixed;top:8px;left:50%;transform:translateX(-50%);display:flex;gap:12px;align-items:center;' +
+      'background:#7c3aed;color:#fff;font:600 14px/1.2 system-ui,sans-serif;padding:8px 12px;border-radius:8px;' +
+      'box-shadow:0 2px 10px rgba(0,0,0,.3);pointer-events:auto}' +
+      '.banner button{all:unset;cursor:pointer;background:#fff;color:#7c3aed;padding:4px 10px;border-radius:6px;font-weight:700}' +
+      '.cursor{position:fixed;width:18px;height:18px;margin:-9px 0 0 -9px;border-radius:50%;background:#f59e0b;' +
+      'border:2px solid #fff;box-shadow:0 0 0 2px #7c3aed;left:50%;top:50%;transition:left .6s ease,top .6s ease;pointer-events:none}' +
+      '.hl{position:fixed;border:3px solid #f59e0b;border-radius:4px;background:rgba(245,158,11,.15);display:none;pointer-events:none}' +
+      '</style>' +
+      '<div class="frame"></div>' +
+      '<div class="banner"><span>A Mida está a controlar este separador</span><button type="button">Parar</button></div>' +
+      '<div class="hl"></div><div class="cursor"></div>';
+    shadow.querySelector('button').addEventListener('click', function (e) {
+      if (!e.isTrusted) return; // only a real click by the person
+      try { chrome.runtime.sendMessage({ kind: 'driver-stop' }); } catch (err) { /* worker gone */ }
+      removeOverlay();
+    });
+    (document.body || document.documentElement).appendChild(host);
+    ui = {
+      host: host,
+      cursor: shadow.querySelector('.cursor'),
+      hl: shadow.querySelector('.hl'),
+    };
+    log('overlay');
+    return ui;
+  }
+
+  function removeOverlay() {
+    if (ui && ui.host.isConnected) ui.host.remove();
+    ui = null;
+  }
+
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+
+  async function pointAt(el) {
+    var o = buildOverlay();
+    el.scrollIntoView({ block: 'center', inline: 'nearest' });
+    await sleep(50);
+    var r = el.getBoundingClientRect();
+    o.hl.style.cssText = 'display:block;left:' + (r.left - 3) + 'px;top:' + (r.top - 3) + 'px;width:' +
+      (r.width + 6) + 'px;height:' + (r.height + 6) + 'px';
+    o.cursor.style.left = (r.left + r.width / 2) + 'px';
+    o.cursor.style.top = (r.top + r.height / 2) + 'px';
+    await sleep(L.LIMITS.cursorMs);
+  }
+
+  // ---------------------------------------------------------------- snapshot
+
+  function visible(el) {
+    if (typeof el.checkVisibility === 'function') {
+      if (!el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false;
+    }
+    return el.getClientRects().length > 0;
+  }
+
+  function collectText() {
+    var parts = [];
+    var total = 0;
+    if (!document.body) return parts;
+    var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    var seen = new WeakMap();
+    for (var node = walker.nextNode(); node && total < L.LIMITS.textChars * 2; node = walker.nextNode()) {
+      var t = node.nodeValue;
+      if (!t || !t.trim()) continue;
+      var parent = node.parentElement;
+      if (!parent) continue;
+      var okParent = seen.get(parent);
+      if (okParent === undefined) {
+        okParent = !L.isExcludedTextContainer(parent) && visible(parent);
+        seen.set(parent, okParent);
+      }
+      if (!okParent) continue;
+      parts.push(t);
+      total += t.length;
+    }
+    return parts;
+  }
+
+  function snapshot() {
+    document.querySelectorAll('[data-mida-n]').forEach(function (el) { el.removeAttribute('data-mida-n'); });
+    lastLinks = new Map();
+    var anchors = Array.prototype.filter.call(document.querySelectorAll('a[href]'), function (a) {
+      return !L.isExcludedTextContainer(a.parentElement) && visible(a);
+    });
+    var candidates = anchors.map(function (a) {
+      return { text: a.innerText || a.getAttribute('title') || a.getAttribute('aria-label') || '', rawHref: a.getAttribute('href') };
+    });
+    var res = L.assembleSnapshot({
+      url: location.href,
+      title: document.title,
+      textParts: collectText(),
+      candidates: candidates,
+    });
+    res.tagged.forEach(function (t) {
+      var a = anchors[t.index];
+      a.setAttribute('data-mida-n', String(t.n));
+      lastLinks.set(t.n, a);
+    });
+    buildOverlay();
+    log('snapshot');
+    return res.snapshot;
+  }
+
+  function linkFor(n) {
+    var el = lastLinks.get(n);
+    if (!el || !el.isConnected || el.getAttribute('data-mida-n') !== String(n)) return null;
+    return el;
+  }
+
+  // ---------------------------------------------------------------- click
+
+  /**
+   * Validate and perform the click. href links navigate with location.assign
+   * (the <a>'s onclick handlers never run); postback links are returned to the
+   * worker, which calls __doPostBack in the page world.
+   */
+  async function click(n, cmd, ctx) {
+    var el = linkFor(n);
+    if (!el) return { ok: false, error: 'element_not_found' };
+    var g = L.clickGuard(el, cmd, { pageUrl: location.href, builtIn: ctx.builtIn, hosts: ctx.hosts });
+    if (!g.ok) { log(g.error); return g; }
+    await pointAt(el);
+    if (g.kind === 'href') {
+      log('navigating');
+      location.assign(g.href);
+      return { ok: true, kind: 'href' };
+    }
+    return { ok: true, kind: 'postback', target: g.target, argument: g.argument };
+  }
+
+  // ---------------------------------------------------------------- download
+
+  /**
+   * Resolve a download request on link n. Nothing is fetched here: an 'href'
+   * link returns its URL (the worker hands it to chrome.downloads, which uses
+   * the person's own cookies); a postback link goes through the same click
+   * guard as click() and is returned for the worker to fire.
+   */
+  async function resolveDownload(n, cmd, ctx) {
+    var el = linkFor(n);
+    if (!el) return { ok: false, error: 'element_not_found' };
+    var g = L.clickGuard(el, cmd, { pageUrl: location.href, builtIn: ctx.builtIn, hosts: ctx.hosts });
+    if (!g.ok) { log(g.error); return g; }
+    if (g.kind === 'href' && !L.fetchAllowed(g.href, location.href, ctx.builtIn, ctx.hosts)) {
+      return { ok: false, error: 'host_not_allowed' };
+    }
+    await pointAt(el);
+    return g;
+  }
+
+  globalThis.__midaDriver = {
+    snapshot: snapshot,
+    click: click,
+    resolveDownload: resolveDownload,
+    showOverlay: function () { buildOverlay(); return true; },
+    removeOverlay: function () { removeOverlay(); return true; },
+  };
+  log('injected');
+})();

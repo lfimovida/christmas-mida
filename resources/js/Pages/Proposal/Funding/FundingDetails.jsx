@@ -7,10 +7,11 @@ import BackButton from "@/Components/BackButton";
 import MonetaryInput from "@/Components/MonetaryInput";
 import CheckboxInput from "@/Components/CheckboxInput";
 import { handleToast } from "@/Components/toast";
-import { saveDraftFromSession, isLocalStorageAvailable } from "@/Utils/draftStorage";
+import { saveDraftFromSession } from "@/Utils/draftStorage";
 import { financingTypesFor } from "@/lib/financingTypes";
 import { fieldClass } from "@/lib/fieldStyles";
 import { cn } from "@/lib/utils";
+import { enterDoesNotSubmit } from "@/lib/enterDoesNotSubmit";
 
 export default function FundingDetails({ auth, stepData, previousRoute }) {
     const { data, setData, post, processing, errors } = useForm({
@@ -48,7 +49,7 @@ export default function FundingDetails({ auth, stepData, previousRoute }) {
 
     return (
         <FundingProposalsLayout auth={auth} formTitle="Dados do Financiamento">
-            <form onSubmit={submit}>
+            <form onSubmit={submit} onKeyDown={enterDoesNotSubmit}>
                 <div className="flex flex-col gap-5">
                     <div>
                         {!useMaxCapital && (
@@ -135,17 +136,10 @@ export default function FundingDetails({ auth, stepData, previousRoute }) {
                         type="button"
                         onClick={async (e) => {
                             e.preventDefault();
-                            if (!isLocalStorageAvailable()) {
-                                handleToast({
-                                    message: "O armazenamento local não está disponível. Não é possível guardar rascunhos.",
-                                    type: "error",
-                                });
-                                return;
-                            }
                             try {
                                 await saveDraftFromSession(data, "proposal.funding-details");
                                 handleToast({
-                                    message: "Rascunho guardado localmente com sucesso!",
+                                    message: "Rascunho guardado na sua conta.",
                                     type: "success",
                                 });
                             } catch (error) {

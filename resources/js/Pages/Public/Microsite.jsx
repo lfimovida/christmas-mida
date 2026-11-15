@@ -10,6 +10,7 @@ import SeoHead from "@/Components/SeoHead";
 import TextAreaInput from "@/Components/TextAreaInput";
 import TextInput from "@/Components/TextInput";
 import UserAvatar from "@/Components/UserAvatar";
+import MicrositeRecruitmentSection from "@/Components/Microsite/MicrositeRecruitmentSection";
 
 import { FaWhatsapp, FaCloudRain, FaEuroSign, FaCheckCircle } from "react-icons/fa";
 import { FaPersonFalling } from "react-icons/fa6";
@@ -47,9 +48,11 @@ const PRODUCTS = [
  * agent (LF-100313); the others pre-select the interest and scroll to the
  * contact form. Both paths become CRM leads owned by the agent.
  */
-export default function Microsite({ agent, simulatorUrls = {} }) {
+export default function Microsite({ agent, simulatorUrls = {}, recruitment = null }) {
     const { flash } = usePage().props;
     const formRef = useRef(null);
+    // LF-1138 — «Junta-te à minha equipa», só no microsite de um diretor.
+    const recruitmentRef = useRef(null);
 
     const form = useForm({
         name: "",
@@ -64,6 +67,9 @@ export default function Microsite({ agent, simulatorUrls = {} }) {
 
     const scrollToForm = () =>
         formRef.current?.scrollIntoView({ behavior: "smooth" });
+
+    const scrollToRecruitment = () =>
+        recruitmentRef.current?.scrollIntoView({ behavior: "smooth" });
 
     const pickProduct = (key) => {
         form.setData("product", key);
@@ -99,7 +105,7 @@ export default function Microsite({ agent, simulatorUrls = {} }) {
                                 {agent.name}
                             </p>
                             <p className="font-black text-neutral-900 uppercase text-sm sm:text-lg leading-tight">
-                                Consultor Exclusivo
+                                {agent.roleLabel || "Consultor Exclusivo"}
                             </p>
                         </div>
                     </div>
@@ -110,6 +116,15 @@ export default function Microsite({ agent, simulatorUrls = {} }) {
                         >
                             Grupo L&F
                         </a>
+                        {recruitment && (
+                            <button
+                                type="button"
+                                onClick={scrollToRecruitment}
+                                className="hover:text-accent-ink transition-colors uppercase font-semibold py-3"
+                            >
+                                Junta-te à equipa
+                            </button>
+                        )}
                         <button
                             type="button"
                             onClick={scrollToForm}
@@ -357,6 +372,14 @@ export default function Microsite({ agent, simulatorUrls = {} }) {
                         </form>
                     </div>
                 </section>
+
+                {recruitment && (
+                    <MicrositeRecruitmentSection
+                        ref={recruitmentRef}
+                        agent={agent}
+                        recruitment={recruitment}
+                    />
+                )}
 
                 <GuestFooter />
             </div>

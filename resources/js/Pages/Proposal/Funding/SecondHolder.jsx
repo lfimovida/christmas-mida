@@ -7,16 +7,24 @@ import BackButton from "@/Components/BackButton";
 import DateInput from "@/Components/DateInput";
 import PhoneNumberInput from "@/Components/PhoneNumberInput";
 import { handleToast } from "@/Components/toast";
-import { saveDraftFromSession, isLocalStorageAvailable } from "@/Utils/draftStorage";
+import { saveDraftFromSession } from "@/Utils/draftStorage";
 import { fillFormWithTestData } from "@/Utils/testDataFiller";
+import CitizenCardFirstStep, { CcReadMark, CitizenCardReviewCheckbox, useCitizenCardFirst } from "@/Components/Proposals/CitizenCardFirstStep";
+import { enterDoesNotSubmit } from "@/lib/enterDoesNotSubmit";
 
-export default function SecondHolder({ auth, stepData, previousRoute }) {
+// LF-1556 — o que a leitura do CC preenche no titular (o resto não está no CC).
+const CC_FIRST_FIELDS = ["name", "birth_date"];
+
+export default function SecondHolder({ auth, stepData, previousRoute, ccFirst = null }) {
     const { data, setData, post, processing, errors } = useForm({
         name: stepData?. name || "",
         birth_date: stepData?. birth_date || "",
         email: stepData?. email || "",
         phone_number: stepData?. phone_number || "",
+        cc_read_reviewed: false,
     });
+
+    const cc = useCitizenCardFirst({ ccFirst, data, setData, fields: CC_FIRST_FIELDS, startWithForm: !!ccFirst?.stored });
 
     const submit = (e) => {
         e.preventDefault();
@@ -33,8 +41,9 @@ export default function SecondHolder({ auth, stepData, previousRoute }) {
             formTitle="2º Titular"
             onFillTestData={handleFillTestData}
         >
-            <form onSubmit={submit}>
-                <div className="flex flex-col gap-5 ">
+            <form onSubmit={submit} onKeyDown={enterDoesNotSubmit}>
+                <CitizenCardFirstStep cc={cc} ccFirst={ccFirst} personLabel="o 2.º titular" />
+                <div className={cc.showForm ? "flex flex-col gap-5" : "hidden"}>
                     <TextInput
                         id="name"
                         type="text"
@@ -44,6 +53,7 @@ export default function SecondHolder({ auth, stepData, previousRoute }) {
                         onChange={(e) => setData("name", e.target.value)}
                         errorMessage={errors.name && "Insira o nome do cliente"}
                     />
+                    {cc.marked("name") && <CcReadMark />}
 
                    <DateInput
                         id="birth_date"
@@ -58,6 +68,7 @@ export default function SecondHolder({ auth, stepData, previousRoute }) {
                             "Insira uma data de nascimento válida"
                         }
                     />
+                    {cc.marked("birth_date") && <CcReadMark />}
 
                     <TextInput
                         id="email"
@@ -82,24 +93,25 @@ export default function SecondHolder({ auth, stepData, previousRoute }) {
                     />
                 </div>
 
+                {cc.showForm && (
+                    <CitizenCardReviewCheckbox
+                        cc={cc}
+                        checked={data.cc_read_reviewed}
+                        onChange={(v) => setData("cc_read_reviewed", v)}
+                        error={errors.cc_read_reviewed}
+                    />
+                )}
+
                 <div className="flex flex-wrap gap-2 mt-5">
                     <BackButton previousRoute={previousRoute} />
                     <SecondaryButton 
                         type="button" 
                         onClick={async (e) => {
                             e.preventDefault();
-                            if (!isLocalStorageAvailable()) {
-                                handleToast({
-                                    message: 'O armazenamento local não está disponível. Não é possível guardar rascunhos.',
-                                    type: 'error',
-                                });
-                                return;
-                            }
-                            
                             try {
                                 await saveDraftFromSession(data, 'proposal.second-holder');
                                 handleToast({
-                                    message: 'Rascunho guardado localmente com sucesso!',
+                                    message: 'Rascunho guardado na sua conta.',
                                     type: 'success',
                                 });
                             } catch (error) {
@@ -109,11 +121,12 @@ export default function SecondHolder({ auth, stepData, previousRoute }) {
                                 });
                             }
                         }}
+                        className={cc.showForm ? "" : "hidden"}
                         disabled={processing}
                     >
                         Guardar Rascunho
                     </SecondaryButton>
-                    <PrimaryButton disabled={processing} className="ml-2">
+                    <PrimaryButton disabled={processing} className={cc.showForm ? "ml-2" : "hidden"}>
                         Seguinte
                     </PrimaryButton>
                 </div>

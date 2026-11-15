@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import { useAnimations, useGLTF } from "@react-three/drei";
 import * as THREE from "three";
@@ -26,6 +26,20 @@ const MOUTH_OPEN_CANDIDATES = ["viseme_aa", "aa_02", "aa_ah_ax_01", "jawOpen"];
 
 const rand = (min, max) => min + Math.random() * (max - min);
 
+// A combined GLB (one file with the whole character, origin at her feet) in the bust view: the
+// bust camera looks at the model origin, so the model is moved down until the head centre sits
+// there. The head centre is taken this far below the top of the model (hair to chin ~0.24 m).
+export const COMBINED_HEAD_CENTRE_BELOW_TOP = 0.12;
+
+/** The offset that puts the head of a combined model at the bust camera's origin (bind pose). */
+export function combinedBustOffset(scene) {
+    scene.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(scene);
+    if (box.isEmpty()) return [0, 0, 0];
+    const centre = box.getCenter(new THREE.Vector3());
+    return [-centre.x, -(box.max.y - COMBINED_HEAD_CENTRE_BELOW_TOP), -centre.z];
+}
+
 /**
  * Loads the Mida bust (glTF, Y-up, metres, head centred at the origin, facing
  * +Z) and drives it for the given `state`. The GLB is a placeholder today —
@@ -44,6 +58,11 @@ const MidaModel = forwardRef(function MidaModel({ state = "idle", reducedMotion 
     const dynamicUrl = assetUrls?.[variant] || null;
     useVisualAssetLease(dynamicUrl, scene);
     const { actions, names } = useAnimations(animations, group);
+    // One combined GLB serves both views: it carries the body clips, so both views use the
+    // full-body clip map, and the bust view frames her head instead of loading a head-only file.
+    const combined = !!assetUrls?.combined;
+    const clipMap = CLIP_FOR_STATE[combined ? "full" : variant];
+    const bustOffset = useMemo(() => (combined && variant !== "full" ? combinedBustOffset(scene) : [0, 0, 0]), [scene, combined, variant]);
 
     // Every mesh in the scene that carries morph targets, so setMorph/setViseme
     // can address them without the caller having to know the mesh names.
@@ -131,13 +150,13 @@ const MidaModel = forwardRef(function MidaModel({ state = "idle", reducedMotion 
     useEffect(() => {
         if (!names.length) return undefined;
 
-        const mapped = CLIP_FOR_STATE[variant]?.[state] ?? state;
+        const mapped = clipMap?.[state] ?? state;
         const targetName = names.includes(mapped)
             ? mapped
             : names.includes(state)
                 ? state
-                : names.includes(CLIP_FOR_STATE[variant]?.idle ?? "idle")
-                    ? CLIP_FOR_STATE[variant]?.idle ?? "idle"
+                : names.includes(clipMap?.idle ?? "idle")
+                    ? clipMap?.idle ?? "idle"
                     : names[0];
         const nextAction = actions[targetName];
         if (!nextAction) return undefined;
@@ -158,7 +177,7 @@ const MidaModel = forwardRef(function MidaModel({ state = "idle", reducedMotion 
         return () => {
             nextAction.fadeOut(0.4);
         };
-    }, [state, actions, names, variant]);
+    }, [state, actions, names, clipMap]);
 
     // Clip time scale: idle/thinking run at authored speed, speaking a little faster.
     useEffect(() => {
@@ -266,8 +285,14 @@ const MidaModel = forwardRef(function MidaModel({ state = "idle", reducedMotion 
             rotation={[0, THREE.MathUtils.degToRad(sceneConfig?.avatar_rotation_y ?? 0), 0]}
             scale={sceneConfig?.model_scale ?? 1}
         >
+            {/* The animated group is the OUTER one, so its tilt/bob pivots at the bust camera
+                origin (the head of a combined model, as with the two-file bust). With the offset
+                outside it, the "thinking" tilt pivoted at her feet and swung the head ~17 cm
+                toward the camera (Francisco's review of #852, 02/11). */}
             <group ref={group} dispose={null}>
-                <primitive object={scene} />
+                <group position={bustOffset}>
+                    <primitive object={scene} />
+                </group>
             </group>
         </group>
     );

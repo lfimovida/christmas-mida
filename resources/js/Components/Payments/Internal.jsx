@@ -3,9 +3,11 @@ import SearchInput from "./SearchInput";
 import SalaryPaymentList from "./SalaryPaymentList";
 import { X } from "lucide-react";
 import UserAvatar from "../UserAvatar";
+import { useSessionFilter } from "@/Utils/useSessionFilter";
 
 export default function PaymentsInternal({ internos = [] }) {
-    const [searchQuery, setSearchQuery] = useState('');
+    // LF-279 — a pesquisa mantém-se até o browser fechar.
+    const [searchQuery, setSearchQuery] = useSessionFilter('search', '');
     const [selectedUser, setSelectedUser] = useState(null);
     
     // Filter users by search query

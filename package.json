@@ -13,6 +13,7 @@
         "test:e2e:mobile": "playwright test --project=mobile",
         "test:e2e:ui": "playwright test --ui",
         "e2e:audit": "node scripts/e2e-audit.mjs",
+        "e2e:predeploy": "playwright test --grep @predeploy",
         "test:e2e:unit": "node --test --experimental-strip-types --no-warnings e2e/unit/*.test.ts"
     },
     "devDependencies": {
@@ -71,6 +72,7 @@
         "microsoft-cognitiveservices-speech-sdk": "1.51.0",
         "multer": "^1.4.5-lts.2",
         "next-themes": "^0.4.6",
+        "pannellum": "2.5.7",
         "prop-types": "^15.8.1",
         "react-avatar": "^5.0.3",
         "react-chartjs-2": "^5.2.0",

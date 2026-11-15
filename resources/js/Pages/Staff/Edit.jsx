@@ -23,6 +23,7 @@ import Modal from '@/Components/Modal';
 import { fieldClass } from '@/lib/fieldStyles';
 import { cn } from '@/lib/utils';
 import { Button } from "@/Components/ui/button";
+import { PAY_FLAGS, payFlagLabel, payFlagStatus, payFlagHistoryLine } from "@/lib/payFlags";
 
 const ChooseRoleContainer = ({ data, roles, handleRoleChoice, errors, onPhotoChange, currentPhoto, roleHistory, userId, readOnly, allowedRoleNames, canEditRole = false, canManageRoleHistory = true, showInlineSubmit = false, processing = false }) => {
     const roleLocked = readOnly && !canEditRole;
@@ -133,6 +134,141 @@ const PdeadsCourseSection = ({ userId, course }) => {
                 </div>
             )}
         </form>
+    );
+};
+
+// LF-1393 — «recebe comissões» / «recebe salário», por pessoa e com histórico.
+// Rota própria (staff.pay-flags.update), fora do formulário da ficha: o CEO e a
+// Direção Financeira mudam-nos; os outros só veem o estado e o histórico.
+const PayFlagRow = ({ userId, flag, state, canEdit, minFrom }) => {
+    const [value, setValue] = useState(state.current ? '0' : '1');
+    const [from, setFrom] = useState(format(new Date(), 'yyyy-MM'));
+    const [saving, setSaving] = useState(false);
+    const [errors, setErrors] = useState({});
+
+    const save = (e) => {
+        e?.preventDefault();
+        setSaving(true);
+        router.put(route('staff.pay-flags.update', { id: userId }), { flag, value: value === '1', from }, {
+            preserveScroll: true,
+            onSuccess: () => { setErrors({}); handleToast({ message: 'Interruptor atualizado com sucesso!', type: 'success' }); },
+            onError: (errs) => setErrors(errs),
+            onFinish: () => setSaving(false),
+        });
+    };
+
+    return (
+        <form onSubmit={save} className="flex flex-col gap-y-3" data-pay-flag={flag}>
+            <p className="text-base">
+                <b>{payFlagLabel(flag)}</b>: {payFlagStatus(state)}
+            </p>
+            {canEdit && (
+                <div className="flex flex-wrap items-end gap-3">
+                    <label className="flex flex-col text-sm">
+                        Passa a
+                        <select
+                            name={`${flag}_value`}
+                            className={cn(fieldClass(), 'w-40')}
+                            value={value}
+                            onChange={(e) => setValue(e.target.value)}
+                        >
+                            <option value="1">Ligado</option>
+                            <option value="0">Desligado</option>
+                        </select>
+                    </label>
+                    <label className="flex flex-col text-sm">
+                        A partir de (mês)
+                        <input
+                            type="month"
+                            name={`${flag}_from`}
+                            className={cn(fieldClass(), 'w-48')}
+                            min={minFrom}
+                            value={from}
+                            onChange={(e) => setFrom(e.target.value)}
+                        />
+                    </label>
+                    <PrimaryButton type="submit" disabled={saving}>
+                        {saving ? 'A guardar...' : 'Guardar'}
+                    </PrimaryButton>
+                </div>
+            )}
+            {(errors.from || errors.value || errors.flag) && (
+                <p className="text-sm text-danger">{errors.from || errors.value || errors.flag}</p>
+            )}
+        </form>
+    );
+};
+
+const PayFlagsSection = ({ userId, payFlags }) => (
+    <div className="mt-10 bg-white rounded-2xl p-10 flex flex-col gap-y-6" id="pay-flags">
+        <span className="text-primary text-lg font-black">Comissões e salário</span>
+        <p className="text-sm text-neutral-700">
+            Vale ao mês: a geração de comissões só inclui quem tem «Recebe comissões» ligado no mês gerado,
+            e os Pagamentos internos só pedem salário a quem tem «Recebe salário» ligado. Desligar não apaga
+            comissões nem salários já lançados.
+        </p>
+        {PAY_FLAGS.map((flag) => (
+            <PayFlagRow
+                // Remonta depois de gravar: o «Passa a» volta a propor o contrário do novo estado.
+                key={`${flag}-${payFlags.history.length}`}
+                userId={userId}
+                flag={flag}
+                state={payFlags.flags[flag]}
+                canEdit={payFlags.can_edit}
+                minFrom={payFlags.min_from}
+            />
+        ))}
+        <div>
+            <span className="text-primary font-bold">Histórico</span>
+            {payFlags.history.length === 0 ? (
+                <p className="text-sm text-neutral-700 mt-2">Sem alterações registadas: valem os valores iniciais.</p>
+            ) : (
+                <ul className="mt-2 flex flex-col gap-y-1 text-sm">
+                    {payFlags.history.map((entry) => (
+                        <li key={entry.id}>{payFlagHistoryLine(entry)}</li>
+                    ))}
+                </ul>
+            )}
+        </div>
+    </div>
+);
+
+// LF-100154 — estado da verificação do email; o CEO/SuperAdmin marca-o à mão.
+const EmailVerificationSection = ({ userId, verification }) => {
+    const [saving, setSaving] = useState(false);
+
+    const markVerified = () => {
+        setSaving(true);
+        router.post(route('staff.email-verified', { id: userId }), {}, {
+            preserveScroll: true,
+            onSuccess: () => handleToast({ message: 'Email marcado como verificado.', type: 'success' }),
+            onFinish: () => setSaving(false),
+        });
+    };
+
+    const needsAction = !verification.verified_at || verification.pending_email;
+
+    return (
+        <div className="mt-10 bg-white rounded-2xl p-10 flex flex-col gap-y-5">
+            <span className="text-primary text-lg font-black">Verificação do email</span>
+            <p className="text-sm text-neutral-700">
+                {verification.verified_at
+                    ? `Email verificado em ${verification.verified_at}.`
+                    : 'Email por verificar: as páginas protegidas pedem a verificação a esta pessoa.'}
+            </p>
+            {verification.pending_email && (
+                <p className="text-sm text-neutral-700">
+                    Email novo à espera de confirmação: <strong>{verification.pending_email}</strong>. Marcar como verificado descarta-o e mantém o email atual.
+                </p>
+            )}
+            {needsAction && (
+                <div>
+                    <PrimaryButton type="button" onClick={markVerified} disabled={saving}>
+                        {saving ? 'A guardar...' : 'Marcar email como verificado'}
+                    </PrimaryButton>
+                </div>
+            )}
+        </div>
     );
 };
 
@@ -857,7 +993,7 @@ const RoleHistorySection = ({ roleHistory = [], userId, readOnly = false, allowe
     );
 };
 
-export default function Edit({ auth, user, roles, allowedRoleNames = null, possibleSupervisors, possibleResponsiblePersons, possibleCreditManagers = [], roleHistory = [], thresholdHistory = [], supervisionHistory = [], canOverrideWallet = false, canOverrideCreditGcFee = false, creditGcProcessFee = null, canEditAgentCode = false, canViewProfessional = true, canEditRole = false, canManageRoleHistory = true, readOnly = false, teamSize = 0, demotingRoleIds = [], pdeadsCourse = null }) {
+export default function Edit({ auth, user, roles, allowedRoleNames = null, possibleSupervisors, possibleResponsiblePersons, possibleCreditManagers = [], roleHistory = [], thresholdHistory = [], supervisionHistory = [], canOverrideWallet = false, canOverrideCreditGcFee = false, creditGcProcessFee = null, canEditAgentCode = false, canViewProfessional = true, canEditRole = false, canManageRoleHistory = true, readOnly = false, teamSize = 0, demotingRoleIds = [], pdeadsCourse = null, payFlags = null, emailVerification = null }) {
     const { data, setData, patch, post, errors, processing } = useForm({
         name: user.name || "",
         email: user.email || "",
@@ -1222,6 +1358,8 @@ export default function Edit({ auth, user, roles, allowedRoleNames = null, possi
 
             {/* LF-1411 — fora do <form> da ficha (um <form> dentro de outro não é HTML válido): o Enter na data grava o curso, não a ficha. */}
             {pdeadsCourse && <PdeadsCourseSection userId={user.id} course={pdeadsCourse} />}
+            {payFlags && <PayFlagsSection userId={user.id} payFlags={payFlags} />}
+            {emailVerification && <EmailVerificationSection userId={user.id} verification={emailVerification} />}
         </GenericResponsibilityLayout>
     );
 }

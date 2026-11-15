@@ -42,7 +42,7 @@ for (const [role, persists] of [
     const front = 'e2e-cc-frente.pdf';
     const back = 'e2e-cc-verso.pdf';
 
-    test('emite a proposta de financiamento e carrega o Cartão de Cidadão', async ({ page, pageErrors }) => {
+    test('emite a proposta de financiamento e carrega o Cartão de Cidadão', { tag: '@predeploy' }, async ({ page, pageErrors }) => {
       const toasts = page.getByRole('region', { name: /Notifications/ });
 
       // 1. Sector de negócio
@@ -112,7 +112,7 @@ for (const [role, persists] of [
       expectNoPageErrors(pageErrors);
     });
 
-    test('o processo persiste: aparece na etapa depois de recarregar e o detalhe mostra o cliente', async ({
+    test('o processo persiste: aparece na etapa depois de recarregar e o detalhe mostra o cliente', { tag: '@predeploy' }, async ({
       page,
       pageErrors,
     }) => {

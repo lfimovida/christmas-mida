@@ -3,7 +3,6 @@ import DashboardCard from "../ResponsibilityCards/Dashboard";
 import NationalRankingCard from "../ResponsibilityCards/NationalRanking";
 import SimulateCard from "../ResponsibilityCards/Simulate";
 import SimulationHistoryCard from "../ResponsibilityCards/SimulationHistory";
-import ProcessManagementCard from "../ResponsibilityCards/ProcessManagement";
 import ReviewProposalsCard from "../ResponsibilityCards/ReviewProposals";
 import DocumentsCard from "../ResponsibilityCards/Documents";
 import CalendarCard from "../ResponsibilityCards/Calendar";
@@ -29,8 +28,9 @@ export default function RegionalCoordinatorResponsibilities({ user }) {
             <NationalRankingCard invertColors />
             <SimulateCard invertColors />
             <SimulationHistoryCard invertColors />
-            <ProcessManagementCard invertColors />
-            <ReviewProposalsCard invertColors />
+            {/* LF-1403 — um só «Rever» (seguros + crédito); a quem só entra em
+                /processos continua a mostrar «Processos de Crédito». */}
+            <ReviewProposalsCard invertColors withCredit />
             <DocumentsCard invertColors />
             <CalendarCard invertColors />
             <RecruitmentCard user={user} invertColors />
