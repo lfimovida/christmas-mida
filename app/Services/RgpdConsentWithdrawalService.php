@@ -214,7 +214,10 @@ class RgpdConsentWithdrawalService
 
                 // Mail delivery can write the original recipient back after anonymisation.
                 self::purgeLateNotificationLogs($proposal, $context);
-                if ($proposal) {
+                // LF-100657 (validation): a document file a disk refused to
+                // delete keeps the erasure intent, so mida:reconcile-erasures
+                // retries it instead of leaving the file reachable for good.
+                if ($proposal && ! self::documentFilesRemain($proposal)) {
                     DB::table('rgpd_withdrawal_erasures')->where('proposal_id', $proposal->id)->delete();
                 }
             });
@@ -227,7 +230,22 @@ class RgpdConsentWithdrawalService
             throw $e;
         }
 
-        return self::RESULT_OK;
+        return $proposal && self::hasPendingErasure((int) $proposal->id)
+            ? self::RESULT_PENDING_ERASURE
+            : self::RESULT_OK;
+    }
+
+    /**
+     * LF-100657 (validation) — does this process still have a document whose
+     * file a disk refused to delete during the purge (row unpurged, path kept)?
+     * While it does, the erasure is not complete and its intent must stay.
+     */
+    private static function documentFilesRemain(Proposal $proposal): bool
+    {
+        return Document::ofProcess($proposal)
+            ->whereNull('purged_at')
+            ->whereNotNull('path')
+            ->exists();
     }
 
     public static function hasPendingErasure(int $proposalId): bool
@@ -292,7 +310,8 @@ class RgpdConsentWithdrawalService
                     $proposal->loadProposalDetails();
                     self::purgeMidaMessages($proposal, $consent);
                 }
-                if ($complete) {
+                // LF-100657 (validation): not while a refused document file is still on disk.
+                if ($complete && ! ($proposal && self::documentFilesRemain($proposal))) {
                     DB::table('rgpd_withdrawal_erasures')->where('proposal_id', $proposalId)->delete();
                 }
             }, 3);
@@ -541,21 +560,37 @@ class RgpdConsentWithdrawalService
         if (! $proposal) {
             return;
         }
-        Document::where('proposal_id', $proposal->id)
+        // LF-100657 (auditoria #66): também os documentos ligados só a um
+        // titular deste processo (proposal_id nulo). Os titulares já foram
+        // anonimizados mas mantêm o id, por isso a seleção ainda os encontra.
+        Document::ofProcess($proposal)
             ->whereNull('purged_at')
             ->each(function ($doc) {
+                $deleted = true;
                 if ($doc->path) {
                     try {
                         // Both disks: an erasure that left the pre-LF-100089
                         // public copy in place would keep serving the document
                         // at /storage/... after the client withdrew consent.
-                        DocumentStorageService::deleteFile($doc->path);
+                        // Disks do not throw: a refused delete is a false.
+                        $deleted = DocumentStorageService::deleteFile($doc->path);
                     } catch (Throwable $e) {
+                        $deleted = false;
                         Log::warning('RGPD withdraw: failed to delete document file', [
                             'document_id' => $doc->id,
                             'error_class' => $e::class,
                         ]);
                     }
+                }
+                if (! $deleted) {
+                    // LF-100657: the file is still on disk, so the row must not
+                    // say it was purged. The name and note go now; the path and
+                    // a null purged_at stay, so the next purge or process delete
+                    // still finds the file.
+                    Log::warning('RGPD withdraw: document file kept, row left unpurged', ['document_id' => $doc->id]);
+                    $doc->update(['name' => self::PURGED_PLACEHOLDER, 'review_note' => null]);
+
+                    return;
                 }
                 $doc->update([
                     'name' => self::PURGED_PLACEHOLDER,
@@ -932,7 +967,7 @@ class RgpdConsentWithdrawalService
         // telefone e o NIF (colunas, form_data e a resposta da seguradora), e os
         // alertas sobre elas apontam para a Simulation. Saem as duas, como no
         // LeadController::purgeLinkedSimulations().
-        $simulationIds = DB::table('simulations')->whereIn('lead_id', $leads->pluck('id'))->pluck('id');
+        $simulationIds = \App\Models\Simulation::idsForErasedLeads($leads->pluck('id'));
         if ($simulationIds->isNotEmpty()) {
             DB::table('notifications')
                 ->where('data->related_model_type', (new \App\Models\Simulation)->getMorphClass())
@@ -2117,6 +2152,8 @@ class RgpdConsentWithdrawalService
                 'proposal_id' => $proposal->id,
                 'proposal_number' => $proposal->number,
                 'bank_name' => $bank['bank_name'] ?? null,
+                // LF-1755: L&F's own number at this bank, quoted in the notice.
+                'bank_internal_number' => \App\Support\BankInternalNumber::for(null, $bank['bank_name'] ?? null, $proposal->id),
                 'withdrawn_at' => now()->format('d-m-Y'),
             ];
             try {

@@ -63,6 +63,35 @@ class AppOnly(unittest.TestCase):
         self.assertNotIn("networks", compose)
 
 
+    def test_the_scheduler_stops_on_sigterm(self):
+        # LF-100592: php:apache's STOPSIGNAL SIGWINCH is ignored by schedule:work, so each redeploy
+        # killed it after 10 s, while the DB (stopped at the same time) was already gone.
+        out = generate()
+        self.assertEqual(out.returncode, 0, out.stderr)
+        s = yaml.safe_load(out.stdout)["services"]
+        self.assertEqual(s["scheduler"].get("stop_signal"), "SIGTERM")
+        self.assertTrue(s["scheduler"].get("init"))
+        # apache's graceful stop is SIGWINCH on purpose: the app keeps the image default
+        self.assertNotIn("stop_signal", s["app"])
+
+    def test_the_scheduler_runs_under_the_graceful_stop_wrapper(self):
+        # LF-100592 (review t44): on SIGTERM the wrapper interrupts the schedule and waits for
+        # running tasks; Docker's grace must outlast the wrapper's own (50 s default).
+        out = generate()
+        self.assertEqual(out.returncode, 0, out.stderr)
+        sched = yaml.safe_load(out.stdout)["services"]["scheduler"]
+        self.assertEqual(sched["command"],
+                         ["/usr/local/bin/scheduler-graceful.sh", "php", "artisan", "schedule:work"])
+        self.assertEqual(sched.get("stop_grace_period"), "60s")
+        with open(os.path.join(ROOT, "docker", "scheduler-graceful.sh")) as f:
+            wrapper = f.read()
+        self.assertIn('GRACE="${SCHEDULER_STOP_GRACE_SECONDS:-50}"', wrapper)
+        with open(os.path.join(ROOT, "Dockerfile")) as f:
+            dockerfile = f.read()
+        self.assertIn("COPY docker/scheduler-graceful.sh /usr/local/bin/scheduler-graceful.sh", dockerfile)
+        self.assertRegex(dockerfile, r"RUN chmod \+x [^\n]*/usr/local/bin/scheduler-graceful\.sh")
+
+
 ROBOT_SERVICES = ("portal-stream", "portal-launcher", "portal-egress", "portal-session-image")
 
 
@@ -155,6 +184,8 @@ class WithRobot(unittest.TestCase):
         # the launcher enforces the same session cap as the stream, on its own
         self.assertEqual(self.s["portal-launcher"]["environment"]["PORTAL_STREAM_MAX_SESSIONS"],
                          self.s["portal-stream"]["environment"]["PORTAL_STREAM_MAX_SESSIONS"])
+        # DEV (app + robot in one stack) keeps the robot compose's default
+        self.assertEqual(self.s["portal-stream"]["environment"]["PORTAL_STREAM_MAX_SESSIONS"], "${PORTAL_STREAM_MAX_SESSIONS:-3}")
 
 
 class Refusals(unittest.TestCase):
@@ -200,6 +231,92 @@ class Refusals(unittest.TestCase):
             out = self._robot_compose(mutate)
             self.assertNotEqual(out.returncode, 0, value)
             self.assertIn("Docker", out.stderr, value)
+
+
+
+class ProdRobotOnly(unittest.TestCase):
+    """LF-100614: the prod robot is its own Coolify Service next to the app's stack."""
+
+    APP_NET = "tdnxaycgyiloquip1wzs2t2k"
+
+    @classmethod
+    def setUpClass(cls):
+        out = subprocess.run([sys.executable, SCRIPT, "--robot-only", "--portal-robot", "tools/portal-robot/docker-compose.yml",
+                              "--robot-image", ROBOT, "--session-image", SESSION, "--robot-host", HOST,
+                              "--stack-network", STACK, "--app-network", cls.APP_NET], cwd=ROOT, capture_output=True, text=True)
+        assert out.returncode == 0, out.stderr
+        cls.compose = yaml.safe_load(out.stdout)
+        cls.s = cls.compose["services"]
+
+    def test_only_the_robot_services(self):
+        self.assertEqual(sorted(self.s), sorted(ROBOT_SERVICES))
+
+    def test_only_portal_stream_is_meant_for_the_app_network(self):
+        self.assertEqual(self.s["portal-stream"]["networks"], ["default", self.APP_NET])
+        self.assertEqual(self.compose["networks"][self.APP_NET], {"name": self.APP_NET, "external": True})
+        self.assertEqual(self.s["portal-launcher"]["networks"], [STACK])
+
+    def test_after_coolify_the_session_network_stays_the_robots_and_the_launcher_stays_off_it(self):
+        nets = coolify_service_networks(self.compose, STACK)
+        on_sessions = sorted(n for n, v in nets.items() if "lf-portal-sessions" in v)
+        self.assertEqual(on_sessions, ["portal-egress", "portal-session-image", "portal-stream"])
+        self.assertNotIn("lf-portal-sessions", nets["portal-launcher"])
+        # Coolify adds every top-level network to every service: the app network reaches the
+        # robot's internal services too (the app is ours; the launcher answers signed calls only)
+        self.assertIn(self.APP_NET, nets["portal-stream"])
+
+    def test_the_session_cap_comes_from_the_environment_on_both_containers(self):
+        # #985: the prod token cannot read the value before the restart, so an empty cap
+        # must give prod's safe 1, never the robot compose's 3
+        for name in ("portal-stream", "portal-launcher"):
+            self.assertEqual(self.s[name]["environment"]["PORTAL_STREAM_MAX_SESSIONS"], "${PORTAL_STREAM_MAX_SESSIONS:-1}", name)
+
+    def test_robot_only_needs_the_robot_compose_and_the_app_mode_needs_the_image(self):
+        out = subprocess.run([sys.executable, SCRIPT, "--robot-only"], cwd=ROOT, capture_output=True, text=True)
+        self.assertNotEqual(out.returncode, 0)
+        self.assertIn("--portal-robot", out.stderr)
+        out = subprocess.run([sys.executable, SCRIPT], cwd=ROOT, capture_output=True, text=True)
+        self.assertNotEqual(out.returncode, 0)
+        self.assertIn("image", out.stderr)
+
+
+class PinnedByDigest(unittest.TestCase):
+    """Security follow-up of #976: prod pulls the robot images by the digest the build pushed."""
+
+    RD = "sha256:" + "a" * 64
+    SD = "sha256:" + "b" * 64
+
+    def render(self, *extra):
+        return subprocess.run([sys.executable, SCRIPT, "--robot-only"] + ROBOT_ARGS + ["--app-network", "tdnxaycgyiloquip1wzs2t2k", *extra],
+                              cwd=ROOT, capture_output=True, text=True)
+
+    def test_every_robot_and_session_image_is_pinned_to_its_digest(self):
+        out = self.render("--robot-digest", self.RD, "--session-digest", self.SD)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        s = yaml.safe_load(out.stdout)["services"]
+        for name in ("portal-stream", "portal-launcher", "portal-egress"):
+            self.assertEqual(s[name]["image"], ROBOT + ":${IMAGE_TAG}@" + self.RD, name)
+        self.assertEqual(s["portal-session-image"]["image"], SESSION + ":${IMAGE_TAG}@" + self.SD)
+        # the image the launcher starts per login is pinned too
+        self.assertEqual(s["portal-launcher"]["environment"]["PORTAL_STREAM_IMAGE"], SESSION + ":${IMAGE_TAG}@" + self.SD)
+        # the version the deploy checks is still the tag
+        self.assertEqual(s["portal-stream"]["environment"]["PORTAL_ROBOT_VERSION"], "${IMAGE_TAG}")
+
+    def test_a_malformed_or_lone_digest_fails_the_deploy(self):
+        for extra in (["--robot-digest", "latest", "--session-digest", self.SD],
+                      ["--robot-digest", self.RD, "--session-digest", "sha256:XYZ"],
+                      ["--robot-digest", self.RD]):
+            out = self.render(*extra)
+            self.assertNotEqual(out.returncode, 0, extra)
+
+
+class Version(unittest.TestCase):
+    def test_the_stream_reports_the_image_tag_it_runs(self):
+        for extra in (["docker-compose.yml"] + ROBOT_ARGS, ["--robot-only"] + ROBOT_ARGS + ["--app-network", "tdnxaycgyiloquip1wzs2t2k"]):
+            out = subprocess.run([sys.executable, SCRIPT] + ([APP] if extra[0] == "docker-compose.yml" else []) + extra, cwd=ROOT, capture_output=True, text=True)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            env = yaml.safe_load(out.stdout)["services"]["portal-stream"]["environment"]
+            self.assertEqual(env["PORTAL_ROBOT_VERSION"], "${IMAGE_TAG}")
 
 
 if __name__ == "__main__":

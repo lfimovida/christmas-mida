@@ -167,6 +167,22 @@ return [
         'ticket_drafts_enabled' => EnvDefault::get('MIDA_TICKET_DRAFTS_ENABLED', false),
 
         'visual_assets_enabled' => EnvDefault::get('MIDA_VISUAL_ASSETS_ENABLED', false),
+        // LF-1676 fase 1 (demo 12/11) — a Mida conduz um separador do Chrome da
+        // pessoa (extensão tools/mida-browser-extension) nos hosts da lista, com
+        // a sessão dela. Desligado: a ferramenta não existe e as rotas dão 404.
+        'browser_enabled' => EnvDefault::get('MIDA_BROWSER_ENABLED', false),
+        'browser_hosts' => EnvDefault::get('MIDA_BROWSER_HOSTS', 'online.realvidaseguros.pt'),
+        'browser_start_url' => EnvDefault::get('MIDA_BROWSER_START_URL', 'https://online.realvidaseguros.pt/AreaReservada/'),
+        // André 11/11 (R1 a): as ligações __doPostBack do portal contam como navegação.
+        'browser_allow_postback' => EnvDefault::get('MIDA_BROWSER_ALLOW_POSTBACK', true),
+        'browser_roles' => EnvDefault::get('MIDA_BROWSER_ROLES', 'CEO,AdministrativeCoordinator'),
+        'browser_max_steps' => (int) EnvDefault::get('MIDA_BROWSER_MAX_STEPS', 25),
+        // LF-1676 — sites PÚBLICOS de seguradoras onde a Mida pode ir buscar os
+        // documentos de um produto (browser_fetch_site_documents). A lista em
+        // vigor edita-se em Admin → Definições Gerais (mida_browser_sites); este
+        // é o valor por omissão quando a definição não existe (hosts separados
+        // por vírgulas). O portal das apólices (browser_hosts) não muda.
+        'browser_sites' => EnvDefault::get('MIDA_BROWSER_SITES', 'www.realvidaseguros.pt'),
         // LF-100059 — fornecedor de IA por funcionalidade de TEXTO: `azure` (por
         // omissão) ou `fireworks`. MIDA_PROVIDER é o nome antigo do do chat e
         // continua a valer quando MIDA_AI_PROVIDER não está definida. A OCR do
@@ -305,6 +321,9 @@ return [
         'manual' => [
             'top_k' => (int) env('MIDA_MANUAL_TOP_K', 4),
             'min_score' => (float) env('MIDA_MANUAL_MIN_SCORE', 0.25),
+            // LF-100457: split articles on their markdown headings (MidaManualMarkdownSplitter)
+            // instead of the PDF chunker's blind windows. Re-index after changing it.
+            'markdown_sections' => (bool) EnvDefault::get('MIDA_MANUAL_MARKDOWN_SECTIONS', false),
         ],
 
         // Diário da República: official daily RSS/PDF feeds, filtered through

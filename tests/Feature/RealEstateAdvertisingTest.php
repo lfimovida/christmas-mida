@@ -653,8 +653,12 @@ class RealEstateAdvertisingTest extends TestCase
         $process = $this->makeProcess($consultant, ['stage' => 'Anúncio do Imóvel']);
         $this->signRgpd($process);
         $this->registerContract($process);
-        // Uma casa de antes da regra, aprovada e suspensa.
-        $process->house->forceFill(['status' => 'approved', 'is_active' => false])->saveQuietly();
+        // Uma casa de antes da regra, aprovada e suspensa por este processo
+        // (LF-100650: só essa o processo pode retomar).
+        $process->house->forceFill([
+            'status' => 'approved', 'is_active' => false,
+            'deactivated_by' => House::DEACTIVATED_BY_PROCESS, 'deactivated_by_process_id' => $process->id,
+        ])->saveQuietly();
 
         $this->actingAs($consultant)
             ->patch(route('real-estate.process.resume-advertising', ['id' => $process->id]))

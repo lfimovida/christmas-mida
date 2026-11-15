@@ -1,17 +1,16 @@
-import { Head, useForm, usePage } from "@inertiajs/react";
+import { Head, useForm } from "@inertiajs/react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import PrimaryButton from "@/Components/PrimaryButton";
 import CheckboxInput from "@/Components/CheckboxInput";
 import NumberInput from "@/Components/NumberInput";
 import TextInput from "@/Components/TextInput";
 import { handleToast } from "@/Components/toast";
-import { useEffect } from "react";
+
 import { fieldClass } from "@/lib/fieldStyles";
 import { cn } from "@/lib/utils";
 import { announceSpeechSettingsChanged } from "@/Components/Mida/speechToken";
 
-export default function GeneralSettings({ auth, settings, vhEuriborVersion = null, midaVoices = {}, roles = [], visibilityScope = null, processEmailAccess = null, midaMeetingsAccess = null, marketingStudio = null, midaDailyLimit = null }) {
-    const { flash } = usePage().props;
+export default function GeneralSettings({ auth, settings, vhEuriborVersion = null, midaVoices = {}, roles = [], visibilityScope = null, processEmailAccess = null, midaMeetingsAccess = null, marketingStudio = null, midaDailyLimit = null, midaBrowserSites = null }) {
 
     const { data, setData, post, processing, errors } = useForm({
         cc_upload_mandatory: settings?.cc_upload_mandatory?.value ?? true,
@@ -28,6 +27,9 @@ export default function GeneralSettings({ auth, settings, vhEuriborVersion = nul
         credit_intermediation_civil_liability_policy_valid_until: settings?.credit_intermediation_civil_liability_policy_valid_until?.value ?? '',
         credit_intermediation_insurance_contracts_number: settings?.credit_intermediation_insurance_contracts_number?.value ?? '',
         credit_intermediation_insurance_contracts_validity_period: settings?.credit_intermediation_insurance_contracts_validity_period?.value ?? '',
+        // LF-1654 — curso PDEADS: validade em meses e antecedência do aviso em dias.
+        pdeads_course_validity_months: settings?.pdeads_course_validity_months?.value ?? 12,
+        pdeads_renewal_warning_days: settings?.pdeads_renewal_warning_days?.value ?? 60,
         mida_speech_voice: settings?.mida_speech_voice?.value ?? 'ava',
         mida_speech_style: settings?.mida_speech_style?.value ?? '',
         mida_speech_rate: settings?.mida_speech_rate?.value ?? '',
@@ -60,6 +62,9 @@ export default function GeneralSettings({ auth, settings, vhEuriborVersion = nul
         // LF-100651 — mensagens à Mida por pessoa e por dia (0 = sem limite).
         // Só vai no pedido quando o servidor mandou o valor em vigor.
         ...(midaDailyLimit ? { mida_daily_message_limit: String(midaDailyLimit.current ?? midaDailyLimit.default ?? '') } : {}),
+        // LF-1676 — sites públicos de seguradoras para a Mida (um por linha). Só vai
+        // no pedido quando o servidor mandou a lista em vigor.
+        ...(midaBrowserSites ? { mida_browser_sites: (midaBrowserSites.current ?? []).join("\n") } : {}),
     });
 
     // Emotions are per-voice: most voices accept none, so the picker only appears when the
@@ -109,15 +114,6 @@ export default function GeneralSettings({ auth, settings, vhEuriborVersion = nul
         }));
     };
 
-    useEffect(() => {
-        if (flash?.success) {
-            handleToast({ message: flash.success, type: 'success' });
-        }
-        if (flash?.error) {
-            handleToast({ message: flash.error, type: 'error' });
-        }
-    }, [flash]);
-
     const submit = (e) => {
         e.preventDefault();
         post(route("admin.general-settings.update"), {
@@ -133,7 +129,6 @@ export default function GeneralSettings({ auth, settings, vhEuriborVersion = nul
                 }));
                 // LF-100579: a Mida não é remontada ao navegar e guarda a voz com o token.
                 announceSpeechSettingsChanged();
-                handleToast({ message: 'Configurações atualizadas com sucesso!', type: 'success' });
             },
             onError: (formErrors) => {
                 handleToast({ message: formErrors?.vh_default_euribor || 'Erro ao atualizar configurações', type: 'error' });
@@ -376,6 +371,44 @@ export default function GeneralSettings({ auth, settings, vhEuriborVersion = nul
                                     </div>
                                 </div>
 
+                                {/* LF-1654 — validade do curso PDEADS e antecedência do aviso */}
+                                <div className="border-b border-neutral-100 pb-6">
+                                    <h3 className="text-lg font-semibold text-primary mb-2">Curso PDEADS — Renovação</h3>
+                                    <p className="text-sm text-neutral-700 mb-4">
+                                        A validade conta a partir da data do curso registada na ficha da pessoa. A lista «Renovação PDEADS» e o aviso à Diretora Financeira (Definições de Email → «Renovação do Curso PDEADS») usam estes valores.
+                                    </p>
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                        <div>
+                                            <TextInput
+                                                name="pdeads_course_validity_months"
+                                                title="Validade do curso (meses)"
+                                                type="number"
+                                                min="1"
+                                                max="120"
+                                                value={data.pdeads_course_validity_months}
+                                                onChange={(e) => setData("pdeads_course_validity_months", e.target.value)}
+                                                errorMessage={errors.pdeads_course_validity_months}
+                                                className="bg-white text-primary p-4 border border-neutral-200"
+                                                noUppercase={true}
+                                            />
+                                        </div>
+                                        <div>
+                                            <TextInput
+                                                name="pdeads_renewal_warning_days"
+                                                title="Avisar com antecedência de (dias)"
+                                                type="number"
+                                                min="1"
+                                                max="365"
+                                                value={data.pdeads_renewal_warning_days}
+                                                onChange={(e) => setData("pdeads_renewal_warning_days", e.target.value)}
+                                                errorMessage={errors.pdeads_renewal_warning_days}
+                                                className="bg-white text-primary p-4 border border-neutral-200"
+                                                noUppercase={true}
+                                            />
+                                        </div>
+                                    </div>
+                                </div>
+
                                 {/* LF-100309 — Âmbito de visibilidade por cargo */}
                                 {visibilityScope && (
                                     <div className="border border-neutral-100 rounded-lg p-4">
@@ -490,9 +523,10 @@ export default function GeneralSettings({ auth, settings, vhEuriborVersion = nul
                                         <p className="text-xs text-gray-500 mb-4">
                                             A página Email, o item no menu, os emails da caixa na comunicação do
                                             processo e o envio pela própria caixa no «Enviar email». Só os cargos
-                                            da gestão de crédito e o SuperAdmin podem ter caixa; dentro deles, só os
-                                            escolhidos aqui a veem (a Gestora de Crédito continua a ver só os
-                                            processos dela; o SuperAdmin só a sua caixa, sem emails de processos).
+                                            da gestão de crédito, o SuperAdmin e a Diretora Financeira podem ter
+                                            caixa; dentro deles, só os escolhidos aqui a veem (a Gestora de Crédito
+                                            continua a ver só os processos dela; o SuperAdmin e a Diretora
+                                            Financeira só a sua caixa, sem emails de processos).
                                             <br />
                                             Quem não está na lista continua a enviar emails ao cliente pela
                                             plataforma, como antes. Tirar um cargo da lista esconde a caixa, não
@@ -687,6 +721,32 @@ export default function GeneralSettings({ auth, settings, vhEuriborVersion = nul
                                         )}
                                         {errors?.mida_daily_message_limit && (
                                             <p className="text-xs text-red-600 mt-1">{errors.mida_daily_message_limit}</p>
+                                        )}
+                                    </div>
+                                )}
+
+                                {/* LF-1676 — Sites públicos onde a Mida pode ir buscar documentos */}
+                                {midaBrowserSites && (
+                                    <div className="border border-neutral-100 rounded-lg p-4">
+                                        <h3 className="text-lg font-semibold text-primary mb-1">Sites de seguradoras para a Mida</h3>
+                                        <p className="text-xs text-neutral-600 mb-4">
+                                            Sites públicos onde a Mida pode ir buscar os documentos de um produto (Condições
+                                            Gerais, Informações Pré-contratuais, Brochura), com a extensão da Mida no Chrome
+                                            de quem pede. Um site por linha, só o nome (ex.: www.realvidaseguros.pt), sem
+                                            https://, caminho nem *. Máximo {midaBrowserSites.max}. Vazio = nenhum site.
+                                            A extensão também tem de conhecer o site: hoje só tem permissão para os sites da Real Vida (*.realvidaseguros.pt). Outro site aparece à Mida, mas a extensão recusa-o até ser acrescentado na própria extensão.
+                                        </p>
+                                        <textarea
+                                            id="mida_browser_sites"
+                                            name="mida_browser_sites"
+                                            rows={4}
+                                            value={data.mida_browser_sites}
+                                            onChange={(e) => setData('mida_browser_sites', e.target.value)}
+                                            className="w-full max-w-md bg-white text-primary p-3 border border-neutral-200 rounded-lg font-mono text-sm"
+                                            spellCheck={false}
+                                        />
+                                        {errors?.mida_browser_sites && (
+                                            <p className="text-xs text-red-600 mt-1">{errors.mida_browser_sites}</p>
                                         )}
                                     </div>
                                 )}

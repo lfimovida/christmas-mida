@@ -15,6 +15,7 @@
 //   PORTAL_STREAM_MAX_SECONDS    docker launcher: hard lifetime of a session container (default 1200: gone by the platform's 20-minute ceiling, LF-1628)
 //   PORTAL_STREAM_INSTANCE       docker launcher: instance label (default: hostname; must differ between
 //                                the old and the new container of a rolling deploy)
+//   PORTAL_ROBOT_VERSION         the image tag this robot runs, reported by /healthz (LF-100614)
 //   CHROME_BIN                   local launcher
 //
 // Do not point this at the real portals from a machine where the AT/SS
@@ -95,6 +96,8 @@ const server = await startStreamServer({
     maxSessions: Number(env.PORTAL_STREAM_MAX_SESSIONS || 3),
     port: Number(env.PORTAL_STREAM_PORT || 8790),
     host: env.PORTAL_STREAM_HOST || '127.0.0.1',
+    // LF-100614: the image tag (IMAGE_TAG on Coolify), reported by /healthz
+    version: (env.PORTAL_ROBOT_VERSION || '').replace(/[^a-zA-Z0-9_.-]/g, '').slice(0, 80) || undefined,
     log,
 });
 

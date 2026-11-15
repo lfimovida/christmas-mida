@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\AcademyQuizDraft;
 use App\Models\AcademyModule;
 use App\Models\AcademyTrainer;
+use App\Support\AcademyRecordScope;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Inertia\Inertia;
@@ -29,7 +30,7 @@ class AcademyQuizDraftsController extends Controller
                     $draft->is_created_by_current_user = $isAcademyDirector && is_null($draft->formador_id);
                     return $draft;
                 });
-        } else {
+        } elseif (AcademyRecordScope::manages($user)) {
             // AcademyDirector sees all drafts
             $drafts = AcademyQuizDraft::with(['module', 'trainer.user:id,name', 'questions', 'sections'])
                 ->withCount(['questions', 'sections'])
@@ -40,6 +41,10 @@ class AcademyQuizDraftsController extends Controller
                     $draft->is_created_by_current_user = $isAcademyDirector && is_null($draft->formador_id);
                     return $draft;
                 });
+        } else {
+            // LF-100495 (auditoria #42): um Trainer sem ficha de formador não tem
+            // rascunhos seus; antes caía no ramo de cima e via todos.
+            $drafts = collect();
         }
 
         return Inertia::render('Academy/Drafts/Index', [
@@ -208,6 +213,12 @@ class AcademyQuizDraftsController extends Controller
     {
         $user = Auth::user();
         $draft = AcademyQuizDraft::with(['module', 'sections.questions.options', 'questions.options'])->findOrFail($id);
+
+        // LF-100495 (auditoria #42): a página traz a chave de respostas; abre só
+        // para quem gere a Academia ou para o formador dono, como o update().
+        if (!AcademyRecordScope::manages($user) && !AcademyRecordScope::ownsByFormador($user, $draft->formador_id)) {
+            abort(403, 'Não tem permissão para abrir este rascunho.');
+        }
 
         $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin']);
 

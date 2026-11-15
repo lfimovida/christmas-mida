@@ -4,7 +4,8 @@
 //
 //   POST   /sessions          signed  {sid, portal, docs, allow_issue, year?}
 //   DELETE /sessions/<sid>    signed  ends and destroys a session
-//   GET    /healthz                   {ok, sessions, launcher?: 'up'|'down'} (launcher: remote launcher only)
+//   GET    /healthz                   {ok, sessions, version?, launcher?: 'up'|'down'} (launcher: remote launcher only;
+//                                      version: buildFingerprint() of the image tag, never the tag itself)
 //   WS     /ws                        first message {type:'hello', ticket}
 //
 // Callbacks: POST <callbackBase>/internal/portal-robot/sessions/<sid>/<kind>
@@ -13,6 +14,7 @@
 //
 // Logging goes through makeLogger (an allowlist of fields). WebSocket
 // messages are never logged; neither are request bodies.
+import { createHash } from 'node:crypto';
 import http from 'node:http';
 import { WebSocketServer } from 'ws';
 import { DOC_IDS } from '../collectors.mjs';
@@ -59,6 +61,18 @@ const json = (res, status, obj) => {
  * @param {Function} [o.log]
  * @param {typeof fetch} [o.fetch]
  */
+
+/**
+ * LF-100726 — what the public /healthz reports instead of the image tag: "b-" and the
+ * first 16 hex of sha256("lf-portal-robot\n" + tag). It changes with every build, so a
+ * deploy can still tell the new robot from the old one (deploy/wait-portal-idle.sh
+ * computes the same value), but it does not say which commit runs.
+ * Test vector: buildFingerprint('prod-abc') === 'b-5b63b4260349e916'.
+ */
+export function buildFingerprint(tag) {
+    return 'b-' + createHash('sha256').update('lf-portal-robot\n' + String(tag)).digest('hex').slice(0, 16);
+}
+
 export async function startStreamServer(o) {
     const log = o.log || makeLogger();
     const hosts = resolveHosts(o.hosts);
@@ -145,6 +159,10 @@ export async function startStreamServer(o) {
                 // LF-100699: with the remote launcher, a robot is only usable when the launcher answers too.
                 // Cached: this route is public, and must not turn into one launcher call per request.
                 const body = { ok: true, sessions: sessions.size };
+                // LF-100614: the image tag this robot runs, so a deploy can tell the new one from the old
+                // LF-100726: a fingerprint, not the tag: this route is public, and the tag
+                // (prod-<git sha>) says which commit runs. The deploy hashes the tag it expects.
+                if (o.version) body.version = buildFingerprint(o.version);
                 if (typeof o.launcher?.healthy === 'function') {
                     // concurrent requests share the check in flight (validation of #975)
                     if (!launcherHealth.pending && Date.now() - launcherHealth.at >= (o.launcherHealthTtlMs ?? 10_000)) {

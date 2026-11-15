@@ -1576,7 +1576,7 @@ class ProposalsController extends Controller
             $proposal->proposalStatusHistory()->save(ProposalStatusHistory::make([
                 'proposal_status_id' => $newStatus->id,
                 'user_id' => auth()->user()->id,
-                'description' => $validatedData['notes'] ?? null
+                'description' => \App\Services\WhatsAppConsentHistory::neutralise($validatedData['notes'] ?? null)
             ]));
 
             $proposal->save();
@@ -1850,7 +1850,9 @@ class ProposalsController extends Controller
             ]);
         }
 
-        if (!in_array($user_role, ['CreditManager', 'AdministrativeCoordinator', 'FinancialDirector', 'Trainee'])) {
+        // LF-100640 — o Formando só vê dados fictícios: um processo real é 404.
+        if (!in_array($user_role, ['CreditManager', 'AdministrativeCoordinator', 'FinancialDirector'])
+            || MockModeService::isMockModeEnabled()) {
             abort(404);
         }
 
@@ -1866,6 +1868,12 @@ class ProposalsController extends Controller
             if ($proposal->business_sector_id == 1) {
                 return redirect()->route('proposal.review-insurance-specific', ['id' => $id]);
             }
+            abort(404);
+        }
+
+        // LF-100640 — o mesmo âmbito da lista de processos: a Coordenação
+        // Administrativa só abre os seus; um processo fora dele é 404.
+        if (! \App\Support\ProcessManagementAccess::proposalsQuery($user)->whereKey($proposal->id)->exists()) {
             abort(404);
         }
 
@@ -1969,6 +1977,11 @@ class ProposalsController extends Controller
 
         $proposal = Proposal::with('status')->where('id', $id)->firstOrFail();
 
+        // LF-100640 — o mesmo âmbito da página de revisão (GET): fora dele, 404.
+        if (! \App\Support\ProcessManagementAccess::proposalsQuery(Auth::user())->whereKey($proposal->id)->exists()) {
+            abort(404);
+        }
+
         // Check if proposal already has a funding - if so, prevent any edits
         $funding = Funding::where('proposal_id', $proposal->id)->first();
         if ($funding) {
@@ -2032,7 +2045,7 @@ class ProposalsController extends Controller
             $proposal->proposalStatusHistory()->save(ProposalStatusHistory::make([
                 'proposal_status_id' => $newStatus->id,
                 'user_id' => auth()->user()->id,
-                'description' => $validatedData['notes'] ?? null
+                'description' => \App\Services\WhatsAppConsentHistory::neutralise($validatedData['notes'] ?? null)
             ]));
             $proposal->save();
 
@@ -2161,10 +2174,9 @@ class ProposalsController extends Controller
             }
 
             // Delete all documents related to the proposal
-            $documents = \App\Models\Document::where('proposal_id', $proposal->id)->get();
-            foreach ($documents as $document) {
-                DocumentStorageService::deleteDocument($document);
-            }
+            // LF-100657 (#66): mesma seleção do crédito (num seguro é só o proposal_id).
+            // LF-100657: um ficheiro que o disco recusa apagar desfaz tudo.
+            DocumentStorageService::deleteDocumentsOrFail(\App\Models\Document::ofProcess($proposal)->get());
 
             // Delete insurance proposal details and related data
             if ($insuranceProposal) {
@@ -2325,10 +2337,9 @@ class ProposalsController extends Controller
                 }
 
                 // Delete all documents related to the proposal
-                $documents = \App\Models\Document::where('proposal_id', $proposal->id)->get();
-                foreach ($documents as $document) {
-                    DocumentStorageService::deleteDocument($document);
-                }
+                // LF-100657 (#66): também os ligados só a um titular deste processo.
+                // LF-100657: um ficheiro que o disco recusa apagar desfaz tudo.
+                DocumentStorageService::deleteDocumentsOrFail(\App\Models\Document::ofProcess($proposal)->get());
 
                 // Delete funding proposal details and related data
                 if ($fundingProposal) {
@@ -2405,13 +2416,15 @@ class ProposalsController extends Controller
                     'user_id' => $user->id,
                 ]);
 
+                $fileRefused = $e instanceof \App\Exceptions\DocumentFileNotDeletedException;
+
                 if (request()->header('X-Inertia')) {
-                    return redirect()->back()->withErrors(['error' => 'Erro ao eliminar proposta. Tenta novamente.']);
+                    return redirect()->back()->withErrors(['error' => $fileRefused ? $e->getMessage() : 'Erro ao eliminar proposta. Tenta novamente.']);
                 }
 
                 return response()->json([
                     'success' => false,
-                    'message' => 'Failed to delete funding proposal. Please retry.',
+                    'message' => $fileRefused ? $e->getMessage() : 'Failed to delete funding proposal. Please retry.',
                 ], 500);
             }
         });
