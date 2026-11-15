@@ -2,7 +2,7 @@ import { useForm } from "@inertiajs/react";
 import SeoHead from "@/Components/SeoHead";
 import { Button } from "@/Components/ui/button";
 
-const fmt = (iso) => (iso ? new Date(iso).toLocaleString("pt-PT", { timeZone: "Europe/Lisbon", dateStyle: "short", timeStyle: "short" }) : "");
+const fmt = (iso) => (iso ? new Date(iso).toLocaleString("pt-PT", { timeZone: "Europe/Lisbon", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "");
 
 /**
  * LF-1772 (fatia 2) — o cliente autoriza (ou recusa / retira) que a Mida grave

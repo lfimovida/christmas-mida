@@ -306,7 +306,7 @@ function WindowBanner({ window: w }) {
 // plataforma, data no futuro, declaração do organizador com a Mida).
 const CONSENT_TONE = { given: "text-emerald-700", withdrawn: "text-danger", pending: "text-amber-800", none: "text-neutral-600" };
 
-function MeetingForm({ meeting, team }) {
+export function MeetingForm({ meeting, team }) {
     const [platform, setPlatform] = useState(meeting.platforms[0]?.key ?? "zoom");
     const [joinUrl, setJoinUrl] = useState("");
     const [startsAt, setStartsAt] = useState("");

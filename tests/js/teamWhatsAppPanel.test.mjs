@@ -131,4 +131,63 @@ test('LF-1772: quem só lê não vê a janela nem os modelos; sem timeline (pain
     assert.ok(!old.includes('>Comunicações</h2>') && !old.includes('team-communications-timeline'), old);
 });
 
+
+// LF-1772 (fatia 2) — separador «Reunião».
+const { MeetingForm } = await loadModule('Components/TeamWhatsApp/TeamWhatsAppPanel.jsx');
+const meeting = {
+    platforms: [{ key: 'zoom', label: 'Zoom' }, { key: 'meet', label: 'Google Meet' }, { key: 'teams', label: 'Microsoft Teams' }],
+    consent: { state: 'pending', label: 'Consentimento para gravar pedido, à espera do cliente: sem ele a Mida não entra.', at_formatted: '01/07/2026 09:00' },
+    has_email: true, authority_text: 'Confirmo que informei todos os participantes.', route: '/whatsapp-equipas/imobiliario/5/reunioes',
+};
+
+test('Reunião: separadores só com can_write e meeting; sem meeting fica só o WhatsApp', () => {
+    const withTab = renderPage(Panel, { panel: { ...panel, meeting }, userId: 1 });
+    assert.ok(withTab.includes('data-testid="team-composer-tab-meeting"'), withTab);
+    assert.ok(withTab.includes('data-testid="team-composer-tab-whatsapp"'), withTab);
+    // WhatsApp is the tab shown first.
+    assert.ok(withTab.includes('Mensagem para o cliente') && !withTab.includes('data-testid="team-meeting-form"'), withTab);
+
+    assert.ok(!renderPage(Panel, { panel, userId: 1 }).includes('team-composer-tab-meeting'));
+    assert.ok(!renderPage(Panel, { panel: { ...panel, meeting, can_write: false, can_simulate_inbound: false }, userId: 1 }).includes('team-composer-tab-meeting'));
+});
+
+test('Reunião: o formulário tem plataformas, ligação, hora de Lisboa, a Mida e o estado do consentimento', () => {
+    const html = renderPage(MeetingForm, { meeting, team: 'imobiliario' });
+    for (const p of ['Zoom', 'Google Meet', 'Microsoft Teams']) assert.ok(html.includes(`>${p}</button>`), p);
+    assert.ok(html.includes('type="url"') && html.includes('type="datetime-local"'), html);
+    assert.ok(html.includes('hora de Lisboa'), html);
+    assert.ok(html.includes('A Mida entra e faz a ata'), html);
+    assert.ok(/data-state="pending"/.test(html) && html.includes('à espera do cliente') && html.includes('(01/07/2026 09:00)'), html);
+    assert.ok(html.includes('O convite segue por email e por WhatsApp'), html);
+    // Submit is off until there is a link and a time.
+    assert.ok(/<button type="submit" disabled=""/.test(html), html);
+    // The organiser declaration only appears once «A Mida» is ticked (client state).
+    assert.ok(!html.includes('Confirmo que informei'), html);
+
+    const noMail = renderPage(MeetingForm, { meeting: { ...meeting, has_email: false }, team: 'seguros' });
+    assert.ok(noMail.includes('por WhatsApp (sem email do cliente)'), noMail);
+});
+
+test('Reunião: consentimento retirado desliga «A Mida entra»', () => {
+    const html = renderPage(MeetingForm, { meeting: { ...meeting, consent: { state: 'withdrawn', label: 'O cliente retirou o consentimento para gravar: a Mida não entra.', at_formatted: null } }, team: 'imobiliario' });
+    assert.ok(/id="team-meet-mida-imobiliario" type="checkbox" disabled=""/.test(html), html);
+    assert.ok(html.includes('text-danger') && html.includes('retirou o consentimento'), html);
+    const ok = renderPage(MeetingForm, { meeting, team: 'imobiliario' });
+    assert.ok(!/id="team-meet-mida-imobiliario" type="checkbox" disabled=""/.test(ok), ok);
+});
+
+test('Linha do tempo: reuniões com selo próprio, filtro «Reuniões» e «Abrir ligação»', () => {
+    const timeline = [
+        { key: 'meet-3', channel: 'meeting', direction: 'outbound', author: 'Ana Consultora', body: 'Reunião Zoom marcada para 03/07/2026 15:30 · convite por email e WhatsApp (simulação)', status_label: 'A Mida faz a ata', join_url: 'https://zoom.us/j/1', at_formatted: '01/07/2026 09:00' },
+        { key: 'wa-1', channel: 'whatsapp', direction: 'outbound', author: 'Ana Consultora', body: 'Olá', status_label: 'Simulação — não enviado', at_formatted: '01/07/2026 08:00' },
+    ];
+    const html = renderPage(Panel, { panel: { ...panel, timeline, meeting }, userId: 1 });
+    assert.ok(html.includes('>Reuniões</button>'), html);
+    assert.ok(html.includes('bg-violet-100') && html.includes('>Reunião</span>'), html);
+    assert.ok(html.includes('href="https://zoom.us/j/1"') && html.includes('Abrir ligação'), html);
+    assert.ok(html.includes('rel="noopener noreferrer"'), html);
+    // A WhatsApp row has no link.
+    assert.strictEqual((html.match(/Abrir ligação/g) || []).length, 1, html);
+});
+
 console.log(`${passed} passed`);
