@@ -166,7 +166,7 @@ class MidaErrorReporter
                 'mida.stage' => in_array($value, ['turn', 'send', 'persist', 'stream', 'memory_recall', 'runtime', 'validation', 'unhandled'], true),
                 'mida.exception' => class_exists($value, false) && is_a($value, Throwable::class, true),
                 'mida.azure_status' => preg_match('/^[1-5][0-9]{2}$/', $value) === 1,
-                'mida.azure_code' => preg_match('/^[A-Za-z0-9_.-]{1,64}$/', $value) === 1,
+                'mida.azure_code' => preg_match('/^[A-Za-z0-9_.-]{1,64}$/D', $value) === 1,
                 'mida.streaming' => in_array($value, ['true', 'false'], true),
                 default => false,
             };
@@ -237,7 +237,7 @@ class MidaErrorReporter
             'mida.provider' => $this->safeIdentifier($provider),
             'mida.azure_status' => $status !== null ? (string) $status : null,
             // LF-100895: «content_filter» vs «invalid_request» etc.; identifier-shaped only.
-            'mida.azure_code' => $errorCode !== null && preg_match('/^[A-Za-z0-9_.-]{1,64}$/', $errorCode) === 1 ? $errorCode : null,
+            'mida.azure_code' => $errorCode !== null && preg_match('/^[A-Za-z0-9_.-]{1,64}$/D', $errorCode) === 1 ? $errorCode : null,
             'mida.streaming' => $streaming ? 'true' : 'false',
         ], fn ($v) => $v !== null), $user, $conversationId, 'Mida provider failed');
     }

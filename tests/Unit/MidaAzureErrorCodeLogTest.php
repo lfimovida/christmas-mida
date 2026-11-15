@@ -113,6 +113,23 @@ class MidaAzureErrorCodeLogTest extends TestCase
 
         $this->assertSame(['code' => null, 'inner_code' => null, 'filtered' => []], $codes);
         $this->assertSame(['code' => null, 'inner_code' => null, 'filtered' => []], AzureOpenAIProvider::safeErrorCodes('<html>502</html>'));
+        // t44 LOW-1: `$` alone accepts a trailing newline; the pattern is anchored with /D.
+        $this->assertNull(AzureOpenAIProvider::safeErrorCodes(json_encode(['error' => ['code' => "content_filter\n"]]))['code']);
+    }
+
+    /** t44 LOW-2: the GlitchTip scrubber keeps an identifier-shaped mida.azure_code and drops anything else. */
+    public function test_the_glitchtip_scrubber_keeps_only_an_identifier_shaped_azure_code(): void
+    {
+        foreach (['content_filter' => 'content_filter', "content_filter\n" => null, 'has space '.self::PROMPT_ECHO => null, str_repeat('a', 65) => null] as $code => $expected) {
+            $event = \Sentry\Event::createEvent();
+            $event->setMessage('Mida operation failed.');
+            $event->setTags(['mida.kind' => 'provider', 'mida.azure_code' => $code]);
+
+            $tags = MidaErrorReporter::boundedEvent($event)->getTags();
+
+            $this->assertSame('provider', $tags['mida.kind'] ?? null);
+            $this->assertSame($expected, $tags['mida.azure_code'] ?? null, json_encode($code));
+        }
     }
 
     public function test_the_glitchtip_report_carries_the_code_tag_only_when_identifier_shaped(): void

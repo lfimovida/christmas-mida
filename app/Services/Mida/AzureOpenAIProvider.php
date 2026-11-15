@@ -720,7 +720,7 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
     {
         $error = json_decode($body, true)['error'] ?? null;
         $error = is_array($error) ? $error : [];
-        $identifier = static fn ($value) => is_string($value) && preg_match('/^[A-Za-z0-9_.-]{1,64}$/', $value) === 1 ? $value : null;
+        $identifier = static fn ($value) => is_string($value) && preg_match('/^[A-Za-z0-9_.-]{1,64}$/D', $value) === 1 ? $value : null;
         $inner = is_array($error['innererror'] ?? null) ? $error['innererror'] : [];
         $results = is_array($inner['content_filter_result'] ?? null) ? $inner['content_filter_result'] : [];
 
