@@ -65,6 +65,10 @@ class MidaTrainerTraineesToolTest extends TestCase
         $theirs = AcademyClass::create(['nome' => 'Turma Alheia', 'tipo' => 'consultor', 'formador_id' => $other->id, 'status' => 'scheduled']);
 
         $ana = $this->trainee('Ana Sintetica', $mine);
+        // t44 #1225 LOW-1: a class where he is a co-trainer (academy_class_trainer) counts too.
+        $cotaught = AcademyClass::create(['nome' => 'Turma Partilhada', 'tipo' => 'consultor', 'formador_id' => $other->id, 'status' => 'scheduled']);
+        $cotaught->additionalTrainers()->attach($trainer->id);
+        $this->trainee('Duarte Partilhado', $cotaught);
         $this->trainee('Bruno Alheio', $theirs);
         $this->trainee('Carla Desistiu', $mine, AcademyClassEnrollment::STATUS_DROPPED);
 
@@ -84,12 +88,16 @@ class MidaTrainerTraineesToolTest extends TestCase
 
         $this->assertTrue($result['ok'], $result['content']);
         $data = json_decode($result['content'], true);
-        $this->assertSame(['Ana Sintetica'], array_column($data['trainees'], 'name'));
-        $this->assertSame(1, $data['total']);
-        $this->assertSame(1, $data['shown']);
-        $this->assertSame(50, $data['trainees'][0]['overall_videos_pct']);
-        $this->assertSame(['Turma Sintetica A'], $data['trainees'][0]['classes']);
-        $this->assertSame(now()->subDay()->toDateString(), $data['trainees'][0]['last_video_completed_at']);
+        $names = array_column($data['trainees'], 'name');
+        sort($names);
+        $this->assertSame(['Ana Sintetica', 'Duarte Partilhado'], $names);
+        $this->assertSame(2, $data['total']);
+        $this->assertSame(2, $data['shown']);
+        $ana = collect($data['trainees'])->firstWhere('name', 'Ana Sintetica');
+        $this->assertSame(50, $ana['overall_videos_pct']);
+        $this->assertSame(['Turma Sintetica A'], $ana['classes']);
+        $this->assertSame(now()->subDay()->toDateString(), $ana['last_video_completed_at']);
+        $this->assertSame(['Turma Partilhada'], collect($data['trainees'])->firstWhere('name', 'Duarte Partilhado')['classes']);
         $this->assertStringNotContainsString('@invalid.example', $result['content']);
         $this->assertStringNotContainsString('NIF_SECRET_', $result['content']);
         $this->assertStringNotContainsString('91000000', $result['content']);
