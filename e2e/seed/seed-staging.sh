@@ -46,3 +46,27 @@ export E2E_SEED_DRY_RUN="$DRY"
 docker exec -i \
   -e E2E_SEED_PASSWORD -e E2E_SEED_ROLES -e E2E_SEED_DRY_RUN \
   -w /var/www/html "$APP" php < "$HERE/seed-staging-users.php"
+
+# LF-100898 (parte B): depois dos utilizadores, os registos sintéticos por trás
+# das páginas de detalhe (imobiliário, ticket, notícia, manual, reunião e fonte
+# da Mida, agendamento e tentativa da academia, RGPD de crédito e de imobiliário)
+# que a spec write/detalhes/detalhes-corrigidos.spec.ts abre. O seed repõe-nos e
+# dá tokens RGPD NOVOS a cada corrida; imprime ids e tokens na última linha e
+# guardam-se em e2e/.auth/detail-pages.json — E2E_DETAIL_PAGES_FILE aponta para lá.
+# As contas do Formando e do Formador são as de escrita do .env.e2e (se houver),
+# senão e2e+trainee@ / e2e+trainer@; o seed recusa se não existirem.
+DETAILS_FILE="$HERE/../.auth/detail-pages.json"
+mkdir -p "$(dirname "$DETAILS_FILE")"
+env_e2e() { [[ -f "$HERE/../../.env.e2e" ]] && sed -n "s/^$1=//p" "$HERE/../../.env.e2e" | head -1 | sed 's/^"\(.*\)"$/\1/' || true; }
+E2E_DETAIL_TRAINEE_EMAIL="${E2E_DETAIL_TRAINEE_EMAIL:-$(env_e2e E2E_WRITE_TRAINEE_EMAIL)}"
+E2E_DETAIL_TRAINER_EMAIL="${E2E_DETAIL_TRAINER_EMAIL:-$(env_e2e E2E_WRITE_TRAINER_EMAIL)}"
+export E2E_DETAIL_TRAINEE_EMAIL E2E_DETAIL_TRAINER_EMAIL
+DETAILS_OUT="$(docker exec -i \
+  -e E2E_SEED_DRY_RUN -e E2E_DETAIL_TRAINEE_EMAIL -e E2E_DETAIL_TRAINER_EMAIL \
+  -w /var/www/html "$APP" php < "$HERE/seed-staging-detail-pages.php")"
+printf '%s\n' "$DETAILS_OUT" | /usr/bin/grep -v '^E2E_DETAIL_PAGES_JSON=' || true
+if [[ "$DRY" != 1 ]]; then
+  printf '%s\n' "$DETAILS_OUT" | sed -n 's/^E2E_DETAIL_PAGES_JSON=//p' > "$DETAILS_FILE"
+  [[ -s "$DETAILS_FILE" ]] || { echo "RECUSADO: o seed das páginas de detalhe não devolveu ids" >&2; exit 2; }
+  echo "[seed-e2e-detalhes] ids e tokens em $DETAILS_FILE — E2E_DETAIL_PAGES_FILE=$DETAILS_FILE"
+fi
