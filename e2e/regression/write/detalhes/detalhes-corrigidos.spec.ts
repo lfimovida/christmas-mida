@@ -143,7 +143,10 @@ test.describe('Mida — reunião', () => {
     const path = `/mida/reunioes/${ids.meetingUuid}`;
     await openDetail(page, path);
 
-    await expect(heading(page, 1, MEETING_TITLE)).toBeVisible();
+    await expect(
+      heading(page, 1, MEETING_TITLE),
+      'reunião da Mida: só um CEO a abre, e só se a definição mida_meeting_roles da staging incluir CEO (dado do dump)',
+    ).toBeVisible();
     await expect(heading(page, 2, 'Participantes')).toBeVisible();
     await expect(heading(page, 2, 'Artefactos')).toBeVisible();
     done(pageErrors, path);

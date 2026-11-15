@@ -54,15 +54,21 @@ docker exec -i \
 # dá tokens RGPD NOVOS a cada corrida; imprime ids e tokens na última linha e
 # guardam-se em e2e/.auth/detail-pages.json — E2E_DETAIL_PAGES_FILE aponta para lá.
 # As contas do Formando e do Formador são as de escrita do .env.e2e (se houver),
-# senão e2e+trainee@ / e2e+trainer@; o seed recusa se não existirem.
+# senão e2e+trainee@ / e2e+trainer@; os processos de crédito e de imobiliário
+# ficam com a Gestora e o Consultor Imobiliário de escrita do .env.e2e, senão
+# e2e+creditmanager@ / e2e+realestateagent@. O seed recusa se faltarem.
 DETAILS_FILE="$HERE/../.auth/detail-pages.json"
 mkdir -p "$(dirname "$DETAILS_FILE")"
 env_e2e() { [[ -f "$HERE/../../.env.e2e" ]] && sed -n "s/^$1=//p" "$HERE/../../.env.e2e" | head -1 | sed 's/^"\(.*\)"$/\1/' || true; }
 E2E_DETAIL_TRAINEE_EMAIL="${E2E_DETAIL_TRAINEE_EMAIL:-$(env_e2e E2E_WRITE_TRAINEE_EMAIL)}"
 E2E_DETAIL_TRAINER_EMAIL="${E2E_DETAIL_TRAINER_EMAIL:-$(env_e2e E2E_WRITE_TRAINER_EMAIL)}"
 export E2E_DETAIL_TRAINEE_EMAIL E2E_DETAIL_TRAINER_EMAIL
+E2E_DETAIL_CREDIT_MANAGER_EMAIL="${E2E_DETAIL_CREDIT_MANAGER_EMAIL:-$(env_e2e E2E_WRITE_CREDIT_MANAGER_EMAIL)}"
+E2E_DETAIL_AGENT_EMAIL="${E2E_DETAIL_AGENT_EMAIL:-$(env_e2e E2E_WRITE_REAL_ESTATE_AGENT_EMAIL)}"
+export E2E_DETAIL_CREDIT_MANAGER_EMAIL E2E_DETAIL_AGENT_EMAIL
 DETAILS_OUT="$(docker exec -i \
   -e E2E_SEED_DRY_RUN -e E2E_DETAIL_TRAINEE_EMAIL -e E2E_DETAIL_TRAINER_EMAIL \
+  -e E2E_DETAIL_CREDIT_MANAGER_EMAIL -e E2E_DETAIL_AGENT_EMAIL \
   -w /var/www/html "$APP" php < "$HERE/seed-staging-detail-pages.php")"
 printf '%s\n' "$DETAILS_OUT" | /usr/bin/grep -v '^E2E_DETAIL_PAGES_JSON=' || true
 if [[ "$DRY" != 1 ]]; then

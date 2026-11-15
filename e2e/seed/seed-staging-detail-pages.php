@@ -18,6 +18,14 @@
  *   RGPD crédito    /publico/rgpd/{token}                  number E2E-DETALHE-RGPD
  *   RGPD imobiliário /publico/rgpd-imobiliario/{token}     client_email e2e+detalhe-imob-rgpd@
  *
+ * A conta sintética e2e+detalhes@ (autora do ticket, notícia, manual, reunião e
+ * fonte) NÃO tem papéis: um segundo titular de CreditManager anula a Super
+ * Gestora (ProcessAssignmentService::superCreditManager() exige exactamente um)
+ * e mudaria a atribuição em todas as specs seguintes; RealEstateAgent pô-la-ia
+ * nas listas de consultores. Se uma corrida antiga lhos deu, o seed retira-os.
+ * Os processos de crédito e de imobiliário pertencem às contas e2e+ já
+ * existentes (recusa se faltarem, como o Formando e o Formador).
+ *
  * Os dois tokens públicos de RGPD são NOVOS (aleatórios, 64 caracteres) a cada
  * corrida e SOBRESCREVEM o anterior: o da corrida passada deixa de abrir. A
  * spec só abre as páginas (GET); o consentimento volta a «pendente» em cada
@@ -37,6 +45,10 @@
  *   E2E_DETAILS_OUT           (opcional) onde escrever o JSON
  *   E2E_DETAIL_TRAINEE_EMAIL  (opcional) conta do Formando da escrita (por omissão e2e+trainee@invalid.example)
  *   E2E_DETAIL_TRAINER_EMAIL  (opcional) conta do Formador da escrita (por omissão e2e+trainer@invalid.example)
+ *   E2E_DETAIL_CREDIT_MANAGER_EMAIL (opcional) Gestora de Crédito dona do processo RGPD de crédito
+ *                             (por omissão e2e+creditmanager@invalid.example)
+ *   E2E_DETAIL_AGENT_EMAIL    (opcional) Consultor Imobiliário dono do processo de imobiliário e do
+ *                             consentimento (por omissão e2e+realestateagent@invalid.example)
  *   E2E_SEED_DRY_RUN=1        (opcional) só mostra o que faria
  */
 
@@ -134,10 +146,18 @@ if (! $isStaging && ! $isLocal) {
 
 // Nenhum email sai deste processo, aconteça o que acontecer nos observers.
 config(['mail.default' => 'array']);
+// O ticket sintético nunca pode chegar ao board real: com a integração ligada
+// (PROJECTSTASKS_TICKETS_URL/SECRET preenchidos), o tickets:sync-projectstasks
+// do agendador podia empurrá-lo. Recusa em vez de confiar no blueprint.
+if (App\Services\Tickets\ProjectsTasksTicketSync::isConfigured()) {
+    refuse('integração ProjectsTasks ligada nesta app (PROJECTSTASKS_TICKETS_URL/SECRET preenchidos): o ticket sintético iria para o board real');
+}
 
 $dry = getenv('E2E_SEED_DRY_RUN') === '1';
 $traineeEmail = strtolower(trim((string) getenv('E2E_DETAIL_TRAINEE_EMAIL')) ?: 'e2e+trainee@invalid.example');
 $trainerEmail = strtolower(trim((string) getenv('E2E_DETAIL_TRAINER_EMAIL')) ?: 'e2e+trainer@invalid.example');
+$creditManagerEmail = strtolower(trim((string) getenv('E2E_DETAIL_CREDIT_MANAGER_EMAIL')) ?: 'e2e+creditmanager@invalid.example');
+$agentEmail = strtolower(trim((string) getenv('E2E_DETAIL_AGENT_EMAIL')) ?: 'e2e+realestateagent@invalid.example');
 
 /** Uma só linha com o marcador, ou nenhuma; mais de uma é recusa (nunca duplicar nem adivinhar qual). */
 function oneOrNone($query, string $what)
@@ -167,8 +187,9 @@ if ($dry) {
         $n = $q->count();
         say("dry-run: {$k} " . ($n === 1 ? 'existe (seria reposto)' : ($n === 0 ? 'seria criado' : "RECUSARIA ({$n} linhas)")));
     }
-    foreach (['Trainee' => $traineeEmail, 'Trainer' => $trainerEmail] as $r => $e) {
-        say("dry-run: conta {$r} {$e} " . (User::where('email', $e)->exists() ? 'existe' : 'NÃO EXISTE (recusaria)'));
+    foreach (['Trainee' => $traineeEmail, 'Trainer' => $trainerEmail, 'CreditManager' => $creditManagerEmail, 'RealEstateAgent' => $agentEmail] as $r => $e) {
+        $u = User::where('email', $e)->first();
+        say("dry-run: conta {$r} {$e} " . (! $u ? 'NÃO EXISTE (recusaria)' : ($u->hasRole($r) ? 'existe' : "SEM O PAPEL {$r} (recusaria)")));
     }
     exit(0);
 }
@@ -190,7 +211,7 @@ if (! $status) {
     $status->forceFill(['slug' => 'funding-pending-validation', 'name' => 'Pendente de Validação', 'business_sector_id' => 2])->save();
 }
 
-// Os utilizadores a quem o registo pertence (Formando, Formador): têm de existir
+// Os utilizadores a quem o registo pertence (Formando, Formador, Gestora, Consultor Imobiliário): têm de existir
 // e ter o papel; o seed NUNCA os cria nem lhes mexe na password.
 $trainee = User::where('email', $traineeEmail)->first();
 if (! $trainee || ! $trainee->hasRole('Trainee')) {
@@ -200,6 +221,14 @@ $trainer = User::where('email', $trainerEmail)->first();
 if (! $trainer || ! $trainer->hasRole('Trainer')) {
     refuse("a conta do Formador {$trainerEmail} não existe ou não tem o papel Trainer (corre antes o seed de utilizadores, ou define E2E_DETAIL_TRAINER_EMAIL)");
 }
+$creditManager = User::where('email', $creditManagerEmail)->first();
+if (! $creditManager || ! $creditManager->hasRole('CreditManager')) {
+    refuse("a conta da Gestora {$creditManagerEmail} não existe ou não tem o papel CreditManager (inclui CreditManager em E2E_SEED_ROLES, ou define E2E_DETAIL_CREDIT_MANAGER_EMAIL)");
+}
+$agent = User::where('email', $agentEmail)->first();
+if (! $agent || ! $agent->hasRole('RealEstateAgent')) {
+    refuse("a conta do Consultor Imobiliário {$agentEmail} não existe ou não tem o papel RealEstateAgent (inclui RealEstateAgent em E2E_SEED_ROLES, ou define E2E_DETAIL_AGENT_EMAIL)");
+}
 
 // Tokens NOVOS (64 caracteres aleatórios, como os reais) a cada corrida.
 $T = [
@@ -208,8 +237,8 @@ $T = [
 ];
 $OUT = [];
 
-DB::transaction(function () use (&$OUT, $T, $status, $trainee, $trainer) {
-    // Quem «cria» os registos: uma conta sintética, sem password utilizável.
+DB::transaction(function () use (&$OUT, $T, $status, $trainee, $trainer, $creditManager, $agent) {
+    // Autora dos registos sem dono de negócio: uma conta sintética, sem password utilizável e SEM papéis.
     $creator = User::where('email', SEED_USER_EMAIL)->first();
     if (! $creator) {
         $creator = new User();
@@ -219,10 +248,11 @@ DB::transaction(function () use (&$OUT, $T, $status, $trainee, $trainer) {
         ])->save();
         say('conta sintética ' . SEED_USER_EMAIL . ' criada');
     }
+    // Corridas antigas davam-lhe CreditManager + RealEstateAgent: retira-os (ver o cabeçalho).
     foreach (['CreditManager', 'RealEstateAgent'] as $r) {
-        Role::findOrCreate($r, 'web');
-        if (! $creator->hasRole($r)) {
-            $creator->assignRole($r);
+        if ($creator->hasRole($r)) {
+            $creator->removeRole($r);
+            say('conta sintética: papel ' . $r . ' retirado');
         }
     }
 
@@ -231,7 +261,7 @@ DB::transaction(function () use (&$OUT, $T, $status, $trainee, $trainer) {
     if (! $proposal) {
         $proposal = Proposal::create([
             'business_sector_id' => 2, 'proposal_status_id' => $status->id,
-            'creator_id' => $creator->id, 'credit_manager_id' => $creator->id,
+            'creator_id' => $creditManager->id, 'credit_manager_id' => $creditManager->id,
             'stage' => 'RGPD enviado', 'priority' => 'media', 'number' => CREDIT_NUMBER,
         ]);
         $details = FundingProposal::create([
@@ -245,6 +275,8 @@ DB::transaction(function () use (&$OUT, $T, $status, $trainee, $trainer) {
         say("RGPD crédito: processo #{$proposal->id} criado");
     } else {
         $holder = oneOrNone(AccountHolder::where('email', 'e2e+detalhe-rgpd@invalid.example'), 'titular do RGPD de crédito');
+        // Processos de corridas antigas pertenciam à conta sintética.
+        $proposal->forceFill(['creator_id' => $creditManager->id, 'credit_manager_id' => $creditManager->id])->save();
         say("RGPD crédito: processo #{$proposal->id} reposto");
     }
     if (! $holder) {
@@ -266,15 +298,16 @@ DB::transaction(function () use (&$OUT, $T, $status, $trainee, $trainer) {
         $process = RealEstateProcess::create([
             'owner_name' => 'Dono Detalhe E2E', 'owner_email' => IMOB_OWNER_EMAIL, 'owner_phone' => '910000000',
             'stage' => 'Anúncio do Imóvel', 'priority' => 'media',
-            'creator_id' => $creator->id, 'assigned_user_id' => $creator->id,
+            'creator_id' => $agent->id, 'assigned_user_id' => $agent->id,
         ])->fresh();
         say("imobiliário: processo #{$process->id} ({$process->number}) criado");
     } else {
+        $process->forceFill(['creator_id' => $agent->id, 'assigned_user_id' => $agent->id])->save();
         say("imobiliário: processo #{$process->id} ({$process->number}) reposto");
     }
     $imobConsent = oneOrNone(RealEstateRgpdConsent::where('client_email', IMOB_RGPD_EMAIL), 'consentimento RGPD de imobiliário') ?? new RealEstateRgpdConsent();
     $imobConsent->forceFill([
-        'real_estate_process_id' => $process->id, 'consultant_id' => $creator->id,
+        'real_estate_process_id' => $process->id, 'consultant_id' => $agent->id,
         'client_name' => 'Dono RGPD E2E', 'client_email' => IMOB_RGPD_EMAIL, 'client_nif' => '999999990',
         'token' => $T['rgpdImobToken'],
         'sent_at' => now()->subDay(), 'signed_at' => null, 'rejected_at' => null, 'superseded_at' => null,
