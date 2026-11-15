@@ -318,6 +318,11 @@ class TeamMeetingsTest extends TestCase
         $this->schedule($consultant, $keep->id, ['with_mida' => true, 'authority_confirmed' => true])->assertSessionHasNoErrors();
         $this->schedule($consultant, $gone->id, ['with_mida' => true, 'authority_confirmed' => true])->assertSessionHasNoErrors();
         $this->assertSame(2, TeamRecordingConsent::count());
+        // Each record's timeline shows only its own meeting.
+        foreach ([$keep, $gone] as $p) {
+            $items = collect($this->panel($consultant, $p->id)['timeline'])->where('channel', 'meeting')->values();
+            $this->assertSame(['meet-' . TeamMeeting::where('subject_id', $p->id)->value('id')], $items->pluck('key')->all());
+        }
 
         $gone->delete();
 
