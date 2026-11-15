@@ -418,4 +418,38 @@ class RecruitmentFormCvTest extends TestCase
         $this->assertNull(Document::find($cv->id));
         Storage::disk('private')->assertMissing($cv->path);
     }
+
+    // -- LF-100861: rules no test pinned (audit round 2, mutants on main a824dfb6b) --
+
+    /** Mutant C5 (row deleted although the bytes stayed): a CV the disk refuses to delete keeps its row, which is how the next run finds it. */
+    public function test_lf100861_a_cv_the_disk_refuses_to_delete_keeps_its_row(): void
+    {
+        config(['academy.candidate_cv_retention_days' => 180]);
+        [, $cv] = $this->candidateWithCv('pending', 200);
+
+        $disk = \Mockery::mock(Storage::disk('private'));
+        $disk->shouldReceive('delete')->andReturn(false);
+        Storage::set('private', $disk);
+
+        $this->artisan('academy:purge-candidate-cvs')->assertSuccessful();
+
+        $this->assertNotNull(Document::find($cv->id));
+    }
+
+    /** Mutant C7 (document type filter dropped): the sweep takes the CV only, never another file on the same candidate. */
+    public function test_lf100861_the_sweep_takes_only_the_cv_of_the_candidate(): void
+    {
+        config(['academy.candidate_cv_retention_days' => 180]);
+        [, $cv] = $this->candidateWithCv('rejected', 200);
+        Storage::disk('private')->put('candidates/outro-documento.pdf', 'x');
+        $other = $cv->replicate();
+        $other->forceFill(['document_type' => 'outro', 'path' => 'candidates/outro-documento.pdf'])->save();
+        $other->forceFill(['created_at' => now()->subDays(200)])->save();
+
+        $this->artisan('academy:purge-candidate-cvs')->assertSuccessful();
+
+        $this->assertNull(Document::find($cv->id));
+        $this->assertNotNull(Document::find($other->id));
+        Storage::disk('private')->assertExists('candidates/outro-documento.pdf');
+    }
 }
