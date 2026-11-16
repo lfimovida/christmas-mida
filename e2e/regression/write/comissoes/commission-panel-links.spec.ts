@@ -82,7 +82,9 @@ test.describe('#1281 — o painel de comissões só liga o que o utilizador abre
       // O link que fica abre mesmo.
       await link.click();
       await page.waitForURL((u) => !u.pathname.startsWith('/comissoes/painel'));
-      await expect(page.locator('body')).not.toContainText('404');
+      // adv LOW: não procurar «404» no texto (um número ou valor com 404 dava falso vermelho);
+      // o estado HTTP do detalhe é o que decide.
+      expect(await detailStatus(page, s.inside.proposalId), 'dentro: o detalhe abre (200)').toBe(200);
       expect(new URL(page.url()).pathname, 'o detalhe abre fora do painel').not.toContain('/comissoes');
       expectNoPageErrors(pageErrors);
     });
