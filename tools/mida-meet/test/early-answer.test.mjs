@@ -236,3 +236,42 @@ test('t3y LOW: the same speaker talking again inside the wait cancels the timer'
     await settle(m);
     assert.equal(av.spoken().length, 1);
 });
+
+// ---- review round 2 (#1388: t3y a1 MED/LOW, t44 a2 LOW) ----
+test('t3y: a final that adds a name (or a number) to the answered request is answered again', async () => {
+    for (const final of ['Mida, qual é o estado do processo da Joana?', 'Mida, qual é o estado do processo 1588?']) {
+        const { m } = meeting();
+        const av = avatar(m);
+        m.onPartial({ text: 'mida qual é o estado do processo', offsetSec: 4, durationSec: 2 });
+        m.maybeAnswerEarly('Ana');
+        await settle(m);
+        await m.onFinal({ text: final, offsetSec: 4, durationSec: 3 });
+        await m.chain;
+        assert.deepEqual(av.spoken(), ['Resposta: qual é o estado do processo', `Resposta: ${final.replace(/^Mida, /, '')}`], final);
+        assert.ok(decisions(m).some((d) => d.kind === 'early-final-answered'));
+    }
+});
+
+test('t44: a final swallowed as a repeat leaves a decision row (no platform event)', async () => {
+    const { m } = meeting();
+    const events = [];
+    m.emit = (ev) => events.push(ev);
+    avatar(m);
+    m.onPartial({ text: 'mida qual é o estado do processo', offsetSec: 4, durationSec: 2 });
+    m.maybeAnswerEarly('Ana');
+    await settle(m);
+    await m.onFinal({ text: 'Mida, qual é o estado do processo, por favor?', offsetSec: 4, durationSec: 3 });
+    await m.chain;
+    assert.equal(decisions(m).filter((d) => d.kind === 'early-final-skipped').length, 1);
+    assert.ok(!events.some((e) => e.kind === 'decision' && /early-final/.test(e.decision)));
+});
+
+test('t3y LOW: the fired list is pruned when a new early answer fires, not only on a final', async () => {
+    const { m } = meeting();
+    avatar(m);
+    m.earlyFired.push({ offsetSec: 1, s: 1, e: 2, words: ['x'], state: 'answered', finals: [], at: Date.now() - 61000 });
+    m.onPartial({ text: 'mida qual é o estado do processo', offsetSec: 4, durationSec: 2 });
+    m.maybeAnswerEarly('Ana');
+    await settle(m);
+    assert.deepEqual(m.earlyFired.map((f) => f.offsetSec), [4]);
+});

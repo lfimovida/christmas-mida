@@ -587,14 +587,25 @@ export class Meeting {
         const fired = this.firedEarlyFor(offsetSec, s, e);
         if (fired) {
             if (fired.state === 'pending') { fired.finals.push([speaker, text, s, e]); return this.handleUtterance(speaker, text, s, e, { transcriptOnly: true }); }
-            if (fired.state === 'answered' && sameRequest(fired, text)) return this.handleUtterance(speaker, text, s, e, { transcriptOnly: true });
+            if (fired.state === 'answered') {
+                const same = sameRequest(fired, text);
+                // decisions.jsonl only (no platform event): counts on DEV how often a final is swallowed
+                // or answered a second time before MIDA_STT_EARLY_ANSWER is switched on.
+                store.append(this.sid, 'decisions.jsonl', { at: new Date().toISOString(), kind: same ? 'early-final-skipped' : 'early-final-answered', speaker,
+                    reason: same ? 'final repeats a request already answered from a partial' : 'final carries a different or longer request: answered again' });
+                if (same) return this.handleUtterance(speaker, text, s, e, { transcriptOnly: true });
+            }
         }
         return this.handleUtterance(speaker, text, s, e);
     }
 
-    firedEarlyFor(offsetSec, s, e) {
+    pruneEarlyFired() {
         const now = Date.now();
         this.earlyFired = this.earlyFired.filter((f) => now - f.at < 60000);
+    }
+
+    firedEarlyFor(offsetSec, s, e) {
+        this.pruneEarlyFired();
         return this.earlyFired.find((f) => f.offsetSec === offsetSec || overlaps(f, s, e)) || null;
     }
 
@@ -653,6 +664,7 @@ export class Meeting {
             if (this.early !== early || this.closed || this.deleted) return;
             this.early = null;
             const entry = { offsetSec: early.offsetSec, s: early.s, e: early.e, words: requestWords(early.text), state: 'pending', finals: [], at: Date.now() };
+            this.pruneEarlyFired();
             this.earlyFired.push(entry);
             this.timing('early', { speaker: early.speaker, speech_start_rel: +early.s.toFixed(2), speech_end_rel: +early.e.toFixed(2), partial_seen_ms: early.seenAt, force_weak: early.forceWeak });
             this.handleUtterance(early.speaker, early.text, early.s, early.e, { early: entry, forceWeak: early.forceWeak })
@@ -1298,18 +1310,34 @@ const normWords = (t) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLo
 /** The words of the request after «Mida» (the part that is answered), in order. */
 function requestWords(text) { const d = detect(text); return normWords(d.rest || text); }
 /**
+ * Names and numbers in the final's request (Azure writes names capitalised; partials are lower case):
+ * a capitalised word that does not start a sentence, or any word with a digit (NIF, policy, amount).
+ */
+function keyWords(rest) {
+    const out = new Set();
+    const tokens = String(rest || '').split(/\s+/).filter(Boolean);
+    tokens.forEach((t, i) => {
+        const startsSentence = i === 0 || /[.?!…:]["»”')\]]*$/.test(tokens[i - 1]);
+        if (/\d/.test(t) || (!startsSentence && /^["«(]?\p{Lu}/u.test(t))) for (const w of normWords(t)) out.add(w);
+    });
+    return out;
+}
+/**
  * A final repeats an answered early request when it does not call Mida at all (another part of a split
- * phrase, or a revision we can no longer unsay), when its request adds at most 2 new words (Azure fixing
- * a word, a trailing «por favor»), or when it starts with an answered request of 5+ words (the partial
- * already had the whole question). Otherwise (e.g. a truncated «o que cobre» answered, then the full
- * question in the final) it is a different request and is judged again.
+ * phrase, or a revision we can no longer unsay), or when it adds no name or number the answer did not
+ * have AND it adds at most 2 new words (Azure fixing a word, a trailing «por favor») or starts with an
+ * answered request of 5+ words (the partial already had the whole question). Otherwise (a truncated
+ * «o que cobre» answered, then the full question; «… do processo da Joana?») it is judged again.
  */
 function sameRequest(fired, text) {
     const d = detect(text);
     if (d.kind === 'none') return true;
     const got = normWords(d.rest || '');
     const answered = new Set(fired.words);
-    if (got.filter((w) => !answered.has(w)).length <= 2) return true;
+    const added = got.filter((w) => !answered.has(w));
+    const keys = keyWords(d.rest);
+    if (added.some((w) => keys.has(w))) return false;
+    if (added.length <= 2) return true;
     return fired.words.length >= 5 && fired.words.every((w, i) => got[i] === w);
 }
 
