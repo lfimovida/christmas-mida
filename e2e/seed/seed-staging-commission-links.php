@@ -1,5 +1,9 @@
 <?php
 /**
+ * EFEITO NA STAGING (adv-1 LOW-2): publica o mês de comissões do extrato sintético
+ * (GeneralSetting::publishCommissionMonth), uma definição GLOBAL. Uma spec que conte
+ * com esse mês por publicar tem de o saber.
+ *
  * LF-100936 — seed idempotente dos registos sintéticos por trás da spec
  * e2e/regression/write/comissoes/commission-panel-links.spec.ts
  * (#1281 / LF-100932: o painel de comissões só liga os processos que o

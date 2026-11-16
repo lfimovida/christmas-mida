@@ -52,7 +52,11 @@ async function detailStatus(page: Page, proposalId: number): Promise<number> {
 }
 
 test.describe('#1281 — o painel de comissões só liga o que o utilizador abre', () => {
-  test.skip(!seed, `Sem ${SEED_FILE}: corre e2e/seed/seed-staging.sh (seed-staging-commission-links.php)`);
+  // adv-1 MED-1: sem o ficheiro a spec FALHA (nunca salta). O seed só recusa quando falta a
+  // conta do coordenador, e aí o resto está partido de qualquer forma; um salto passava verde.
+  test.beforeEach(() => {
+    expect(seed, `Sem ${SEED_FILE}: corre e2e/seed/seed-staging.sh (seed-staging-commission-links.php); o seed recusou ou não correu`).not.toBeNull();
+  });
 
   test.describe('Coordenador', () => {
     test.use({ role: 'coordinator' });
