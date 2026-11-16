@@ -838,3 +838,25 @@ test('LF-100714: with no pause, clicks and snapshots behave as before (no re-rea
   const s = await w.send('snapshot', {});
   assert.equal(s.result.reread, undefined);
 });
+
+test('LF-100714 (Vitor) × LF-100715: type follows the same pause rules (animation pause, stale field number)', async () => {
+  const w = boot({ driver: { typeInto: { ok: false, error: 'paused' } } });
+  await w.send('start', SITE_START);
+  const pending = w.send('type', { f: 1, text: 'abc', hosts: H });
+  setTimeout(() => w.raw({ kind: 'driver-resume' }, RUN), 150);
+  const r = await pending;
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.result.reread, true, 'driver refused during the animation → the current page');
+
+  const v = boot();
+  await v.send('start', SITE_START);
+  v.raw({ kind: 'driver-pause' }, RUN);
+  await new Promise((res) => setTimeout(res, 20));
+  v.tabs.get(10).url = `https://${RV}/Agentes/Outra.aspx`;
+  const waiting = v.send('type', { f: 2, text: 'Real', hosts: H });
+  setTimeout(() => v.raw({ kind: 'driver-resume' }, RUN), 150);
+  const r2 = await waiting;
+  assert.equal(r2.result.reread, true);
+  assert.equal(r2.result.url, `https://${RV}/Agentes/Outra.aspx`);
+  assert.deepEqual(v.calls.typed, [], 'the stale field number was never typed into');
+});

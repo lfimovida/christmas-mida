@@ -294,6 +294,8 @@
       return { ok: false, error: 'host_not_allowed' };
     }
     await pointAt(el);
+    // LF-100714 (Vitor): the person used the tab during the cursor animation: nothing is typed.
+    if (isPaused) { log('paused'); return { ok: false, error: 'paused' }; }
     el.value = text;
     // Only 'input' (#1176 t3z): a WebForms AutoPostBack field runs __doPostBack →
     // form.submit() on 'change', and form.submit() fires no submit event the

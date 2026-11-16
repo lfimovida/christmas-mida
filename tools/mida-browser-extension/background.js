@@ -463,8 +463,8 @@ async function handle(cmd) {
   }
 
   if (state.stopped) return fail('stopped_by_user');
-  // A click/fetch names a link of the page the platform last saw; after a pause that page may be gone.
-  var stale = (cmd.type === 'click' || cmd.type === 'fetch') && pausedSinceSnapshot();
+  // A click/fetch/type names a link or field of the page the platform last saw; after a pause that page may be gone.
+  var stale = (cmd.type === 'click' || cmd.type === 'fetch' || cmd.type === 'type') && pausedSinceSnapshot();
   var paused = await waitWhilePaused();
   if (paused) return fail(paused);
   var limit = await overLimit(cmd.type !== 'snapshot');
@@ -550,6 +550,7 @@ async function handle(cmd) {
   if (cmd.type === 'type') {
     try { await inject(tabId); } catch (e) { return fail('no_run_tab'); }
     var typed = await callDriver(tabId, function (f, text, ctx) { return globalThis.__midaDriver.typeInto(f, text, ctx); }, [p.f, p.text, ctx]);
+    if (typed && typed.error === 'paused') { await markPaused(); return rereadAfterPause(tabId, ctx); }
     if (!typed || !typed.ok) return fail((typed && typed.error) || 'field_not_found');
     if (state.stopped) return fail('stopped_by_user');
     await sleep(L.LIMITS.typeSettleMs); // a filter-as-you-type list redraws

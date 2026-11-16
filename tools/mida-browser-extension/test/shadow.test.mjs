@@ -373,3 +373,16 @@ test('LF-100714 (Vitor 1): a real input during the cursor animation stops the cl
   assert.equal(r.ok, true, 'after «Continuar» the click works');
   assert.deepEqual(assigned, [`${TOC}#/faturas`]);
 });
+
+test('LF-100714 (Vitor) × LF-100715: typeInto with a pause during the cursor animation types nothing', async () => {
+  const { driver, inputs, onWindow, doc } = driverOn(FORM);
+  driver.snapshot();
+  driver.showOverlay();
+  const ctx = { builtIn: [], hosts: [], web: true, allow: [] };
+  const before = inputs[0].value;
+  const typing = driver.typeInto(1, 'Real Habitação', ctx);
+  onWindow.find((l) => l.type === 'pointerdown').fn({ isTrusted: true, composedPath: () => [doc.body] });
+  assert.deepEqual(JSON.parse(JSON.stringify(await typing)), { ok: false, error: 'paused' });
+  assert.equal(inputs[0].value, before, 'the field keeps its value: nothing typed');
+  assert.deepEqual(inputs[0].events || [], [], 'no input event');
+});
