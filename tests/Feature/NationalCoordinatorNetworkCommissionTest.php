@@ -869,4 +869,51 @@ class NationalCoordinatorNetworkCommissionTest extends TestCase
         $this->assertSame('0.05', $this->vhBaseSetting()->setting_value);
         $this->assertSame(1, CommissionSettingAudit::count());
     }
+
+    // ------------------------------------------- LF-100903 (audit round 4)
+
+    /**
+     * N1: the network clawback is for a policy cancelled within its first 12
+     * months. Cancelled in its 13th month (12 full months between start and
+     * cancel), nothing is returned; in its 12th month, it is.
+     */
+    public function test_a_network_clawback_stops_at_the_13th_month_of_the_policy(): void
+    {
+        $policy = $this->payInSeptemberAndCancelInOctober(); // cancel 2026-10-15
+
+        $policy->update(['start_date' => '2025-10-10']); // TIMESTAMPDIFF = 12 → 13th month
+        $this->assertCount(0, $this->octoberNetworkClawbacks(), '13th month: no clawback');
+
+        Commission::where('user_id', $this->coordA->id)->where('month', 10)->where('year', 2026)->each(function ($c) {
+            CommissionPolicy::where('commission_id', $c->id)->delete();
+            $c->delete();
+        });
+        $policy->update(['start_date' => '2025-10-20']); // TIMESTAMPDIFF = 11 → 12th month
+        $this->assertCount(1, $this->octoberNetworkClawbacks(), '12th month: clawed back');
+    }
+
+    /**
+     * N4, N5, N7: every term of the coordinator's gross. Each value is distinct,
+     * so dropping any one term moves the total.
+     */
+    public function test_the_gross_counts_every_refund_and_reversal_term(): void
+    {
+        $calc = new NationalCoordinatorCommission($this->coordA, 10, 2026);
+        $summary = (fn () => $this->commissionsSummary)->call($calc);
+        $p = $summary->getPersonal();
+        $p->commission_receivable = 100.0;
+        $p->commission_refund = 10.0;
+        $p->bonus_refund = 5.0;
+        $p->commission_reversal = 3.0;
+        $p->bonus_reversal = 2.0;
+        $t = $summary->getTeam();
+        $t->commission_receivable = 50.0;
+        $t->commission_refund = 7.0;
+
+        $out = (fn () => $this->computeTotalCommission())->call($calc);
+
+        // 100 - 10 - 5 + 3 + 2 + 50 - 7
+        $this->assertSame(133.0, (float) $out->gross_commission);
+        $this->assertSame(17.0, (float) $out->commission_refund_total);
+    }
 }
