@@ -663,6 +663,8 @@ class MidaChatService
         // the user reads pt-PT words, whatever the model copied (DEV 29/10).
         if (is_string($final['content'] ?? null)) {
             $final['content'] = MidaInternalCodes::humanize($final['content']);
+            // LF-100940: a manual link the model put on an invented host goes back to the platform.
+            $final['content'] = MidaPlatformLinks::relativize($final['content']);
         }
         if ($toolEvidence !== []) {
             $validateContext();
