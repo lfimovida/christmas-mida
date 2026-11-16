@@ -2953,12 +2953,16 @@ class MidaToolRegistry
         }
 
         if ($all) {
-            if ($this->isDryRun($args) && ! $this->turnIsAboutNotifications($user)) {
+            if ($this->isDryRun($args) && $this->turnText !== null && ! $this->turnIsAboutNotifications($user)) {
                 // LF-100887 — DEV 15/11: «Marca as comissões do mês passado como
                 // pagas» came back as «marcar TODAS as notificações como lidas»:
                 // with no tool for the real ask, the model offered the nearest
                 // write. A bulk mark is only previewed when the person talked
-                // about notifications.
+                // about notifications. The check belongs to the chat turn that
+                // issues the preview (executeForChat, after forTurn): the
+                // MidaWriteGate and MidaToolEvidence re-checks replay an already
+                // issued preview on a context-free registry, issue nothing, and
+                // must reproduce it (deploy 15 review: they refused it).
                 return $this->fail('O utilizador não pediu para marcar notificações. Não proponha esta ação: diga-lhe que a Mida não faz o que pediu e indique o ecrã da aplicação onde o pode fazer.');
             }
             if ($this->isDryRun($args)) {
