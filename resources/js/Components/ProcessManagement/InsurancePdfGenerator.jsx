@@ -19,8 +19,8 @@ const styles = StyleSheet.create({
     fontFamily: 'Helvetica',
   },
   header: {
-    padding: 40,
-    paddingBottom: 20,
+    paddingTop: 40,
+    paddingHorizontal: 40,
   },
   title: {
     fontSize: 26,
