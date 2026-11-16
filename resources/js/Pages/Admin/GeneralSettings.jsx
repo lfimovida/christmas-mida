@@ -10,7 +10,7 @@ import { fieldClass } from "@/lib/fieldStyles";
 import { cn } from "@/lib/utils";
 import { announceSpeechSettingsChanged } from "@/Components/Mida/speechToken";
 
-export default function GeneralSettings({ auth, settings, vhEuriborVersion = null, midaVoices = {}, roles = [], visibilityScope = null, processEmailAccess = null, midaMeetingsAccess = null, midaDailyLimit = null, midaBrowserSites = null }) {
+export default function GeneralSettings({ auth, settings, vhEuriborVersion = null, midaVoices = {}, roles = [], visibilityScope = null, processEmailAccess = null, midaMeetingsAccess = null, marketingStudio = null, midaDailyLimit = null, midaBrowserSites = null }) {
 
     const { data, setData, post, processing, errors } = useForm({
         cc_upload_mandatory: settings?.cc_upload_mandatory?.value ?? true,
@@ -45,6 +45,12 @@ export default function GeneralSettings({ auth, settings, vhEuriborVersion = nul
         mida_meetings_access_roles: Array.isArray(midaMeetingsAccess?.current)
             ? midaMeetingsAccess.current
             : (Array.isArray(settings?.mida_meetings_access_roles?.value) ? settings.mida_meetings_access_roles.value : ['CEO', 'SuperAdmin']),
+        // LF-1558 — Marketing → Estúdio: quem vê, quotas e teto de custo. O
+        // servidor manda o que está em vigor, já com os valores por omissão.
+        marketing_studio_roles: Array.isArray(marketingStudio?.roles) ? marketingStudio.roles : ['CEO', 'SuperAdmin', 'MarketingDirector'],
+        marketing_studio_monthly_quota: marketingStudio?.monthly_quota ?? 40,
+        marketing_studio_role_quotas: { ...(marketingStudio?.role_quotas ?? {}) },
+        marketing_studio_monthly_budget_eur: marketingStudio?.monthly_budget_eur ?? 50,
         // LF-100309 — âmbito de visibilidade por cargo (papel => valor). O
         // servidor manda o que está em vigor, já com os valores por omissão.
         visibility_scope: { ...(visibilityScope?.current ?? {}) },
@@ -89,6 +95,22 @@ export default function GeneralSettings({ auth, settings, vhEuriborVersion = nul
             mida_meetings_access_roles: prev.mida_meetings_access_roles.includes(name)
                 ? prev.mida_meetings_access_roles.filter((r) => r !== name)
                 : [...prev.mida_meetings_access_roles, name],
+        }));
+    };
+
+    const toggleStudioRole = (name) => {
+        setData((prev) => ({
+            ...prev,
+            marketing_studio_roles: prev.marketing_studio_roles.includes(name)
+                ? prev.marketing_studio_roles.filter((r) => r !== name)
+                : [...prev.marketing_studio_roles, name],
+        }));
+    };
+
+    const setStudioRoleQuota = (name, value) => {
+        setData((prev) => ({
+            ...prev,
+            marketing_studio_role_quotas: { ...prev.marketing_studio_role_quotas, [name]: value === '' ? null : Number(value) },
         }));
     };
 
@@ -567,6 +589,103 @@ export default function GeneralSettings({ auth, settings, vhEuriborVersion = nul
                                     )}
                                     {errors?.mida_meetings_access_roles && (
                                         <p className="text-xs text-red-600 mt-1">{errors.mida_meetings_access_roles}</p>
+                                    )}
+                                </div>
+
+                                {/* LF-1558 — Marketing → Estúdio */}
+                                <div className="border border-neutral-200 rounded-lg p-4">
+                                    <h3 className="text-lg font-semibold text-primary mb-1">Estúdio de Marketing (imagens por IA)</h3>
+                                    <p className="text-xs text-neutral-500 mb-4">
+                                        Os cargos escolhidos veem «Estúdio» na Área de Marketing e podem gerar imagens
+                                        (post, story e flyer) com IA. Cada pessoa vê apenas o seu histórico.
+                                        {marketingStudio && !marketingStudio.enabled && (
+                                            <><br /><strong>O Estúdio está desligado neste ambiente; estas definições aplicam-se quando for ligado.</strong></>
+                                        )}
+                                        <br />
+                                        <strong>Sem nenhum cargo escolhido, ninguém vê o Estúdio.</strong>
+                                    </p>
+
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                                        {roles.map((role) => (
+                                            <label key={role.name} className="flex items-center gap-2 text-sm text-primary cursor-pointer">
+                                                <input
+                                                    type="checkbox"
+                                                    checked={data.marketing_studio_roles.includes(role.name)}
+                                                    onChange={() => toggleStudioRole(role.name)}
+                                                />
+                                                {role.label}
+                                            </label>
+                                        ))}
+                                    </div>
+                                    {data.marketing_studio_roles.length === 0 && (
+                                        <p className="text-xs text-amber-600 mt-3">
+                                            Nenhum cargo escolhido: o Estúdio está escondido de todos.
+                                        </p>
+                                    )}
+                                    {errors?.marketing_studio_roles && (
+                                        <p className="text-xs text-red-600 mt-1">{errors.marketing_studio_roles}</p>
+                                    )}
+
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
+                                        <div>
+                                            <label htmlFor="marketing_studio_monthly_quota" className="block text-sm font-medium text-primary mb-1">
+                                                Imagens por pessoa, por mês
+                                            </label>
+                                            <input
+                                                id="marketing_studio_monthly_quota"
+                                                type="number"
+                                                min="0"
+                                                step="1"
+                                                className={fieldClass({ invalid: !!errors?.marketing_studio_monthly_quota })}
+                                                value={data.marketing_studio_monthly_quota}
+                                                onChange={(e) => setData('marketing_studio_monthly_quota', e.target.value === '' ? '' : Number(e.target.value))}
+                                            />
+                                            {errors?.marketing_studio_monthly_quota && (
+                                                <p className="text-xs text-red-600 mt-1">{errors.marketing_studio_monthly_quota}</p>
+                                            )}
+                                        </div>
+                                        <div>
+                                            <label htmlFor="marketing_studio_monthly_budget_eur" className="block text-sm font-medium text-primary mb-1">
+                                                Teto de custo mensal da empresa (€, estimado)
+                                            </label>
+                                            <input
+                                                id="marketing_studio_monthly_budget_eur"
+                                                type="number"
+                                                min="0"
+                                                step="0.01"
+                                                className={fieldClass({ invalid: !!errors?.marketing_studio_monthly_budget_eur })}
+                                                value={data.marketing_studio_monthly_budget_eur}
+                                                onChange={(e) => setData('marketing_studio_monthly_budget_eur', e.target.value === '' ? '' : Number(e.target.value))}
+                                            />
+                                            {errors?.marketing_studio_monthly_budget_eur && (
+                                                <p className="text-xs text-red-600 mt-1">{errors.marketing_studio_monthly_budget_eur}</p>
+                                            )}
+                                        </div>
+                                    </div>
+
+                                    {data.marketing_studio_roles.length > 0 && (
+                                        <div className="mt-4">
+                                            <p className="text-sm font-medium text-primary mb-1">Quota própria por cargo (opcional)</p>
+                                            <p className="text-xs text-neutral-500 mb-2">
+                                                Vazio = a quota por pessoa acima. Quem tem vários cargos fica com a maior.
+                                            </p>
+                                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                                {roles.filter((role) => data.marketing_studio_roles.includes(role.name)).map((role) => (
+                                                    <label key={role.name} className="flex items-center justify-between gap-2 text-sm text-primary">
+                                                        <span>{role.label}</span>
+                                                        <input
+                                                            type="number"
+                                                            min="0"
+                                                            step="1"
+                                                            aria-label={`Quota mensal de ${role.label}`}
+                                                            className={cn(fieldClass(), "w-24")}
+                                                            value={data.marketing_studio_role_quotas?.[role.name] ?? ''}
+                                                            onChange={(e) => setStudioRoleQuota(role.name, e.target.value)}
+                                                        />
+                                                    </label>
+                                                ))}
+                                            </div>
+                                        </div>
                                     )}
                                 </div>
 

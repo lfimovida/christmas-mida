@@ -112,6 +112,8 @@ class HandleInertiaRequests extends Middleware
                 // LF-100372 — o envelope do topo (caixa inteligente): a mesma
                 // guarda da rota process-email.inbox.
                 'processEmail' => \App\Support\ProcessEmailAccess::canUseMailbox($user),
+                // LF-1558 — Marketing → Estúdio (flag + Configurações Gerais).
+                'marketingStudio' => \App\Support\MarketingStudioAccess::allows($user),
                 // LF-100512 — «Reuniões da Mida» no menu: a mesma regra da
                 // MidaMeetingPolicy::viewAny (Definições Gerais, só CEO por omissão).
                 'midaMeetings' => \App\Support\MidaMeetingAccess::allows($user),
