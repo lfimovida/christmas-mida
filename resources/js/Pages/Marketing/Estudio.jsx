@@ -40,7 +40,7 @@ function HistoryItem({ item, busy, canGenerate, onRegenerate, onEdit, onDelete }
             {item.status === "unconfirmed" && (
                 <div className="flex flex-wrap items-center gap-3 text-sm text-neutral-700 mb-3" role="status">
                     <span>Não foi possível confirmar o estado deste pedido. Recarregue a página para ver o resultado.</span>
-                    <button type="button" className="text-accent-ink underline" onClick={() => window.location.reload()}>
+                    <button type="button" className="inline-flex items-center min-h-11 min-w-11 text-accent-ink underline" onClick={() => window.location.reload()}>
                         Recarregar
                     </button>
                 </div>
@@ -60,9 +60,9 @@ function HistoryItem({ item, busy, canGenerate, onRegenerate, onEdit, onDelete }
                                 className="w-full rounded-lg border border-neutral-200 bg-neutral-50 object-contain"
                                 loading="lazy"
                             />
-                            <figcaption className="flex items-center justify-between text-xs text-neutral-600">
+                            <figcaption className="flex flex-wrap items-center justify-between gap-x-2 text-xs text-neutral-600">
                                 <span>{item.ai_mark}</span>
-                                <a href={image.download_url} className="text-accent-ink underline" download={image.filename}>
+                                <a href={image.download_url} className="inline-flex items-center min-h-11 min-w-11 text-accent-ink underline" download={image.filename}>
                                     Descarregar
                                 </a>
                             </figcaption>
@@ -72,13 +72,13 @@ function HistoryItem({ item, busy, canGenerate, onRegenerate, onEdit, onDelete }
             )}
 
             <div className="flex flex-wrap gap-3 text-sm">
-                <button type="button" className="text-accent-ink underline disabled:opacity-50" disabled={busy || !canGenerate} onClick={() => onRegenerate(item)}>
+                <button type="button" className="inline-flex items-center min-h-11 min-w-11 text-accent-ink underline disabled:opacity-50" disabled={busy || !canGenerate} onClick={() => onRegenerate(item)}>
                     Voltar a gerar
                 </button>
-                <button type="button" className="text-accent-ink underline disabled:opacity-50" disabled={busy || !canGenerate} onClick={() => onEdit(item)}>
+                <button type="button" className="inline-flex items-center min-h-11 min-w-11 text-accent-ink underline disabled:opacity-50" disabled={busy || !canGenerate} onClick={() => onEdit(item)}>
                     Editar o pedido
                 </button>
-                <button type="button" className="text-red-700 underline disabled:opacity-50" disabled={busy || item.status === "pending"} onClick={() => onDelete(item)}>
+                <button type="button" className="inline-flex items-center min-h-11 min-w-11 text-red-700 underline disabled:opacity-50" disabled={busy || item.status === "pending"} onClick={() => onDelete(item)}>
                     Apagar
                 </button>
             </div>

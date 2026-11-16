@@ -32,6 +32,14 @@ test('a página tem o formulário, o indisponível e as ações do histórico', 
     assert.ok((page.match(/item\.ai_mark/g) ?? []).length >= 3);
 });
 
+test('as ações do histórico têm área de toque de 44 px (min-h-11 min-w-11)', () => {
+    for (const label of ['Recarregar', 'Descarregar', 'Voltar a gerar', 'Editar o pedido', 'Apagar']) {
+        const tag = page.match(new RegExp(`<(button|a)\\b[^<]*?>\\s*${label}\\s*</`))?.[0];
+        assert.ok(tag, `falta a ação «${label}»`);
+        assert.match(tag, /className="[^"]*\bmin-h-11\b[^"]*\bmin-w-11\b/, `«${label}» sem 44 px`);
+    }
+});
+
 test('o cartão só se desenha quando a rota deixa entrar', () => {
     assert.ok(card.includes('useRouteAccess("marketingStudio")'));
     assert.ok(card.includes('if (!allowed) return null;'));
