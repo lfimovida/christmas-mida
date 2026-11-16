@@ -116,18 +116,20 @@ class AccountingExportAuditTest extends TestCase
 
     public function test_the_document_number_is_its_own_text_and_the_vat_column_has_its_total(): void
     {
-        // Um nº de documento só de algarismos, longo (como um ATCUD sem prefixo):
-        // como número o Excel arredonda-o.
-        $this->doc(['entity_name' => 'Fornecedor A', 'entity_nif' => '501234567', 'doc_number' => '12345678901234567890',
+        // O nº de documento vem do que a IA leu num PDF de fora: «2026.10» como
+        // número perdia o zero, e um texto começado por «=» seria uma fórmula
+        // que o Excel da contabilidade executava ao abrir.
+        $this->doc(['entity_name' => 'Fornecedor A', 'entity_nif' => '501234567', 'doc_number' => '2026.10',
             'doc_date' => '2026-09-01', 'direction' => 'despesa', 'total' => '123.00', 'vat' => '23.00']);
-        $this->doc(['entity_name' => 'Fornecedor B', 'doc_number' => 'FT 2026/7',
+        $this->doc(['entity_name' => 'Fornecedor B', 'doc_number' => '=1+2',
             'doc_date' => '2026-09-02', 'direction' => 'despesa', 'total' => '24.60', 'vat' => '4.60']);
 
         $sheet = $this->sheet();
 
-        $this->assertSame('12345678901234567890', $sheet->getCell('G2')->getValue());
+        $this->assertSame('2026.10', $sheet->getCell('G2')->getValue());
         $this->assertSame('501234567', $sheet->getCell('F2')->getValue());
-        $this->assertSame('FT 2026/7', $sheet->getCell('G3')->getValue());
+        $this->assertFalse($sheet->getCell('G3')->isFormula(), 'texto lido nunca é fórmula');
+        $this->assertSame('=1+2', $sheet->getCell('G3')->getValue());
         $this->assertSame('Total', $sheet->getCell('A4')->getValue());
         $this->assertEquals(147.6, $sheet->getCell('C4')->getCalculatedValue());
         $this->assertEqualsWithDelta(27.6, $sheet->getCell('H4')->getCalculatedValue(), 0.001, 'o total do IVA, não o das saídas');
@@ -139,6 +141,11 @@ class AccountingExportAuditTest extends TestCase
 
         $this->assertSame('Setembro', $sheet->getTitle());
         $this->assertSame('Total', $sheet->getCell('A2')->getValue());
+        // Sem linhas, «=SUM(C2:C1)» na própria C2 seria uma referência circular
+        // (o Excel avisa ao abrir): os totais vazios são zeros, não fórmulas.
+        foreach (['C2', 'D2', 'H2'] as $cell) {
+            $this->assertFalse($sheet->getCell($cell)->isFormula(), $cell);
+        }
         $this->assertEquals(0, $sheet->getCell('C2')->getCalculatedValue());
         $this->assertEquals(0, $sheet->getCell('D2')->getCalculatedValue());
         $this->assertEquals(0, $sheet->getCell('H2')->getCalculatedValue());
