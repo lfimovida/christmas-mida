@@ -102,6 +102,8 @@
     target.addEventListener('submit', onSubmit, true);
   }
 
+  // LF-100714 (Vitor, #1168): isPaused is set in the same tick as the person's
+  // input, so an action prepared before it is not performed (click, fetch).
   function setPaused(paused) {
     isPaused = paused === true;
     if (!ui) return;
@@ -258,6 +260,8 @@
     var g = L.clickGuard(el, cmd, { pageUrl: location.href, builtIn: ctx.builtIn, hosts: ctx.hosts, web: ctx.web === true, allow: ctx.allow });
     if (!g.ok) { log(g.error); return g; }
     await pointAt(el);
+    // The person used the tab during the cursor animation: the click is not made.
+    if (isPaused) { log('paused'); return { ok: false, error: 'paused' }; }
     if (g.kind === 'href') {
       log('navigating');
       location.assign(g.href);
@@ -323,6 +327,7 @@
       return { ok: false, error: 'host_not_allowed' };
     }
     await pointAt(el);
+    if (isPaused) { log('paused'); return { ok: false, error: 'paused' }; }
     return g;
   }
 

@@ -1,7 +1,7 @@
 import InputError from "@/Components/InputError";
 import PrimaryButton from "@/Components/PrimaryButton";
 import { Link, router, usePage } from "@inertiajs/react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 // LF-100391 — abrir um ticket sem sair da página onde se está. A página atual
 // segue com o ticket (só quem gere os tickets a vê), e os erros de validação
@@ -21,12 +21,42 @@ const EMPTY = {
     attachment: null,
 };
 
+const FOCUSABLE =
+    'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+// Os elementos onde o Tab pára, pela ordem do documento, dentro da janela.
+export function focusablesIn(panel) {
+    if (!panel) return [];
+    return [...panel.querySelectorAll(FOCUSABLE)].filter((el) => !el.closest("[hidden], [inert]") && el.getClientRects().length > 0);
+}
+
+// Tab no último → primeiro; Shift+Tab no primeiro → último; e um Tab com o
+// foco fora da janela (um clique no fundo, por exemplo) volta para dentro.
+export function trapTab(e, panel) {
+    const items = focusablesIn(panel);
+    if (!panel || items.length === 0) return;
+    const first = items[0];
+    const last = items[items.length - 1];
+    const active = panel.ownerDocument.activeElement;
+    if (!panel.contains(active)) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+    } else if (e.shiftKey && (active === first || active === panel)) {
+        e.preventDefault();
+        last.focus();
+    } else if (!e.shiftKey && active === last) {
+        e.preventDefault();
+        first.focus();
+    }
+}
+
 export default function NewTicketModal({ show, onClose }) {
     const { ticketCategories = [] } = usePage().props;
     const [data, setFields] = useState(EMPTY);
     const [errors, setErrors] = useState({});
     const [processing, setProcessing] = useState(false);
     const [fileKey, setFileKey] = useState(0);
+    const panelRef = useRef(null);
 
     const setData = (key, value) => setFields((d) => ({ ...d, [key]: value }));
 
@@ -35,10 +65,21 @@ export default function NewTicketModal({ show, onClose }) {
             setErrors({});
             return undefined;
         }
+        // Janela modal (aria-modal): o foco entra nela ao abrir e o Tab /
+        // Shift+Tab dão a volta dentro dela, sem passar para a página de trás
+        // (Vitor, #992: o Tab ia para a navegação por baixo do formulário).
         const onKey = (e) => {
-            if (e.key === "Escape") onClose();
+            if (e.key === "Escape") {
+                onClose();
+                return;
+            }
+            if (e.key === "Tab") trapTab(e, panelRef.current);
         };
         document.addEventListener("keydown", onKey);
+        const panel = panelRef.current;
+        if (panel && !panel.contains(document.activeElement)) {
+            (panel.querySelector('select, input:not([type="hidden"]), textarea') || focusablesIn(panel)[0] || panel).focus();
+        }
         return () => document.removeEventListener("keydown", onKey);
     }, [show]);
 
@@ -80,6 +121,8 @@ export default function NewTicketModal({ show, onClose }) {
         <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center overflow-y-auto px-4 py-6">
             <div className="fixed inset-0 bg-neutral-500/75" aria-hidden="true" onClick={close} />
             <form
+                ref={panelRef}
+                tabIndex={-1}
                 onSubmit={submit}
                 role="dialog"
                 aria-modal="true"

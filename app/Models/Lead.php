@@ -11,6 +11,13 @@ class Lead extends Model
 {
     use HasFactory;
 
+    /**
+     * LF-100637 — não é coluna: esta captura pública casou com a lead por um
+     * contacto sem os restantes, por isso a lead não mudou e os contactos da
+     * submissão não estão confirmados. Os avisos à equipa têm de o dizer.
+     */
+    public bool $captureContactsUnconfirmed = false;
+
     /** Pipeline stages, in display order. */
     public const STATUSES = ['novo', 'contactado', 'qualificado', 'proposta', 'ganho', 'perdido'];
 
