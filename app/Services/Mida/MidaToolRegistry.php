@@ -187,6 +187,7 @@ class MidaToolRegistry
         'get_academy_progress' => 'A ver o teu progresso na Academia…',
         'list_my_trainees' => 'A consultar os teus formandos…',
         'list_upcoming_trainings' => 'A consultar as próximas formações…',
+        'get_day_digest' => 'A ver o que tem para hoje…',
         'add_lead_note' => 'A registar a nota na lead…',
         'mark_notification_read' => 'A marcar a notificação como lida…',
         'add_process_note' => 'A registar a nota no processo…',
@@ -514,6 +515,8 @@ class MidaToolRegistry
             // The authenticated header offers the bell to every active profile
             // except VisualDesignerAccess, already checked above. Reads stay self-scoped.
             in_array($name, ['list_notifications', 'mark_notification_read'], true) => ! VisualDesignerAccess::restricts($user),
+            // LF-101011 — the «Para hoje» bubble (MidaDigestController): same service, already role-scoped per item.
+            $name === 'get_day_digest' => ! VisualDesignerAccess::restricts($user),
             // These are general sources or the caller's own assistant/profile.
             // MidaController enforces MidaAccess; no private business page is needed.
             // LF-1559 — atrás da flag; cada destino de open_page verifica o
@@ -1079,6 +1082,7 @@ class MidaToolRegistry
                 'get_academy_progress' => $this->getAcademyProgress($args, $user),
                 'list_my_trainees' => $this->listMyTrainees($args, $user),
                 'list_upcoming_trainings' => $this->listUpcomingTrainings($args, $user),
+                'get_day_digest' => $this->getDayDigest($user),
                 'add_lead_note' => $this->addLeadNote($args, $user),
                 'mark_notification_read' => $this->markNotificationRead($args, $user),
                 'add_process_note' => $this->addProcessNote($args, $user),
@@ -2681,6 +2685,28 @@ class MidaToolRegistry
      * as trainer (sessions he leads). Nothing for anyone else: the academy
      * management calendars have their own role gate we do not reproduce here.
      */
+    /**
+     * LF-101011 — «O que tenho para hoje?»: the same at most three lines the
+     * «Para hoje» bubble shows (MidaDigestService, counts only, never names,
+     * each item skipped when the user cannot open its page).
+     */
+    private function getDayDigest(User $user): array
+    {
+        $items = array_map(fn (array $item) => [
+            'text' => (string) ($item['text'] ?? ''),
+            'url' => parse_url((string) ($item['url'] ?? ''), PHP_URL_PATH) ?: null,
+            'warning' => ($item['severity'] ?? null) === 'warn',
+        ], app(\App\Services\MidaDigest\MidaDigestService::class)->forUser($user));
+
+        return $this->ok([
+            'returned' => count($items),
+            'items' => $items,
+            'note' => $items === []
+                ? 'Não há nada para hoje nos avisos da plataforma.'
+                : 'Os mesmos avisos da bolha «Para hoje» (no máximo 3, só contagens).',
+        ]);
+    }
+
     private function listUpcomingTrainings(array $args, User $user): array
     {
         $limit = min(max((int) ($args['limit'] ?? 10), 1), 20);
@@ -5001,6 +5027,16 @@ class MidaToolRegistry
                             'limit' => ['type' => 'integer', 'description' => 'Máx. de sessões (1-20, por omissão 10).'],
                         ],
                     ],
+                ],
+            ],
+
+            'get_day_digest' => [
+                'roles' => '*',
+                'def' => [
+                    'name' => 'get_day_digest',
+                    'description' => 'O resumo do dia do utilizador: os mesmos avisos da bolha «Para hoje» da Mida (no máximo 3: apólices com recibos em atraso, documentos de processos por rever, leads paradas, formação próxima, notificações por ler), só contagens, cada um com a ligação para o ecrã. '
+                        .'Use-a PRIMEIRO para «o que tenho para hoje?», «resumo do dia», «o que há de novo?» e responda com essas linhas e ligações, por palavras simples. Só liste notificações uma a uma se o utilizador pedir as notificações.',
+                    'parameters' => ['type' => 'object', 'properties' => (object) []],
                 ],
             ],
 
