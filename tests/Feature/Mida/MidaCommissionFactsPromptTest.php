@@ -62,7 +62,13 @@ class MidaCommissionFactsPromptTest extends TestCase
         foreach (['Pendente de Recibo', 'Pendente de Pagamento', 'Pago'] as $name) {
             $this->assertStringContainsString("«{$name}»", $facts);
         }
-        $this->assertStringContainsString('Nunca diga que não é preciso emitir ou carregar recibo', $facts);
+        $this->assertStringContainsString('nunca diga que não é preciso emitir ou carregar recibo', $facts);
+        // t44: a month generated without payment has no recibo, and the tools carry that flag.
+        $this->assertStringContainsString('payout_off verdadeiro nas ferramentas', $facts);
+        $this->assertStringContainsString('não tem valor a receber nem recibo a emitir', $facts);
+        // t44: the financial department or the CEO may upload it and mark it paid.
+        $this->assertStringContainsString('a direção financeira ou o CEO também o podem carregar por ela', $facts);
+        $this->assertStringContainsString('até a direção financeira ou o CEO o marcarem como pago', $facts);
         $this->assertStringContainsString('nunca indique uma data ou prazo', $facts);
         $this->assertStringContainsString('Produção (prémios, escrituras) não é comissão', $facts);
     }

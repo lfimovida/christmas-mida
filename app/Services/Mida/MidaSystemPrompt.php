@@ -25,6 +25,22 @@ use Illuminate\Support\Carbon;
 class MidaSystemPrompt
 {
     /**
+     * LF-100952 (ronda 9, 16/11): sem isto a Mida disse a um diretor e a um formando que «não é preciso
+     * emitir recibo» (um mês publicado espera pelo recibo da pessoa; sem ele não é pago) e inventou
+     * datas de pagamento («em dezembro», «nos primeiros dias do mês seguinte») que a plataforma não tem.
+     * Só para quem tem uma página de comissões. Revisão t44: mês sem pagamento (payout_off) não tem recibo; a direção
+     * financeira/CEO também carregam o recibo e marcam como pago.
+     */
+    public const COMMISSION_FACTS = 'Comissões, como funcionam: um mês publicado com valor a receber fica «Pendente de Recibo» até ser '
+        .'carregado o recibo desse mês (recibo verde ou fatura-recibo), normalmente pela própria pessoa na área de comissões (a direção '
+        .'financeira ou o CEO também o podem carregar por ela); depois fica «Pendente de Pagamento» até a direção financeira ou o CEO o '
+        .'marcarem como pago, e então «Pago». Um mês gerado sem pagamento (payout_off verdadeiro nas ferramentas: «recebe comissões» '
+        .'desligado nesse mês) não tem valor a receber nem recibo a emitir. Fora disso, nunca diga que não é preciso emitir ou '
+        .'carregar recibo. A plataforma não define uma data de pagamento: nunca indique uma data ou prazo; diga que depende da direção '
+        .'financeira. Produção (prémios, escrituras) não é comissão: se não tiver ferramenta de produção, diga que com este perfil não '
+        .'vê a produção, sem responder com dados de comissões.';
+
+    /**
      * LF-1553 (validação do #793) — «como faço para ver os meus processos?»
      * não chamava search_user_manual: a Mida ia a uma ferramenta de dados ou
      * respondia de cor, e a pessoa ficava sem o artigo nem a visita guiada.
@@ -34,19 +50,6 @@ class MidaSystemPrompt
      *  • HOW_TO_HINT, um lembrete no turno quando a mensagem tem a forma de
      *    uma pergunta de «como usar» (howToHint).
      */
-    /**
-     * LF-100952 (ronda 9, 16/11): sem isto a Mida disse a um diretor e a um formando que «não é preciso
-     * emitir recibo» (um mês publicado espera pelo recibo da pessoa; sem ele não é pago) e inventou
-     * datas de pagamento («em dezembro», «nos primeiros dias do mês seguinte») que a plataforma não tem.
-     * Só para quem tem uma página de comissões.
-     */
-    public const COMMISSION_FACTS = 'Comissões, como funcionam: cada mês publicado fica «Pendente de Recibo» até a própria pessoa '
-        .'carregar o seu recibo (recibo verde ou fatura-recibo) desse mês na área de comissões; depois fica «Pendente de Pagamento» '
-        .'até a direção financeira pagar, e então «Pago». Nunca diga que não é preciso emitir ou carregar recibo. A plataforma não '
-        .'define uma data de pagamento: nunca indique uma data ou prazo; diga que depende da direção financeira. Produção (prémios, '
-        .'escrituras) não é comissão: se não tiver ferramenta de produção, diga que com este perfil não vê a produção, sem '
-        .'responder com dados de comissões.';
-
     public const MANUAL_HOW_TO_RULE = 'Perguntas como «como faço», «como posso», «como mudo», «onde vejo», «onde está» ou «onde encontro» '
         .'(ex.: «como faço para ver os meus processos?») são perguntas de COMO USAR a aplicação: chame search_user_manual PRIMEIRO, antes '
         .'de uma ferramenta de dados ou de navegação. As ferramentas de dados ficam para perguntas sobre os próprios dados («quantos processos '
