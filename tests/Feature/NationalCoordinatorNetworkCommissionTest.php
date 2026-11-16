@@ -880,16 +880,17 @@ class NationalCoordinatorNetworkCommissionTest extends TestCase
     public function test_a_network_clawback_stops_at_the_13th_month_of_the_policy(): void
     {
         $policy = $this->payInSeptemberAndCancelInOctober(); // cancel 2026-10-15
+        $clawbacks = fn () => (new NationalCoordinatorCommission($this->coordA, 10, 2026))->calculate()
+            ->getTeam()->getCancelledPolicies()->count();
 
-        $policy->update(['start_date' => '2025-10-10']); // TIMESTAMPDIFF = 12 → 13th month
-        $this->assertCount(0, $this->octoberNetworkClawbacks(), '13th month: no clawback');
+        // Calculator level on purpose: in the 13th month the refund would be
+        // 0 € and the generator drops 0 € lines, so the statement alone cannot
+        // tell the rule from its absence.
+        $policy->update(['start_date' => '2025-10-10']); // 12 full months → 13th month
+        $this->assertSame(0, $clawbacks(), '13th month: no clawback line');
 
-        Commission::where('user_id', $this->coordA->id)->where('month', 10)->where('year', 2026)->each(function ($c) {
-            CommissionPolicy::where('commission_id', $c->id)->delete();
-            $c->delete();
-        });
-        $policy->update(['start_date' => '2025-10-20']); // TIMESTAMPDIFF = 11 → 12th month
-        $this->assertCount(1, $this->octoberNetworkClawbacks(), '12th month: clawed back');
+        $policy->update(['start_date' => '2025-10-20']); // 11 full months → 12th month
+        $this->assertSame(1, $clawbacks(), '12th month: clawed back');
     }
 
     /**
