@@ -108,6 +108,12 @@ class FireworksProvider extends AzureOpenAIProvider
         ];
     }
 
+    /** Fireworks keeps the classic chat/completions parameters, whatever the Azure deployment is. */
+    protected function usesReasoningParams(): bool
+    {
+        return false;
+    }
+
     protected function payload(#[SensitiveParameter] array $messages, #[SensitiveParameter] array $tools): array
     {
         return ['model' => $this->model()] + parent::payload($messages, $tools);

@@ -680,11 +680,15 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
     {
         $cfg = config('services.mida');
 
-        $payload = [
-            'messages' => $messages,
-            'max_tokens' => $this->maxTokens ?? (int) $cfg['max_tokens'],
-            'temperature' => $this->temperature ?? (float) $cfg['temperature'],
-        ];
+        $maxTokens = $this->maxTokens ?? (int) $cfg['max_tokens'];
+        $payload = ['messages' => $messages];
+        if ($this->usesReasoningParams()) {
+            // LF-101015: the budget also pays for the model's reasoning, so never below 4096.
+            $payload['max_completion_tokens'] = max(4096, $maxTokens);
+        } else {
+            $payload['max_tokens'] = $maxTokens;
+            $payload['temperature'] = $this->temperature ?? (float) $cfg['temperature'];
+        }
 
         if (! empty($tools)) {
             $payload['tools'] = $tools;
@@ -695,6 +699,23 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
     }
 
     /** Azure's `error.code` when prompt + max_tokens exceed the model's window. */
+    /**
+     * LF-101015 — gpt-5 / o-series deployments take `max_completion_tokens` and no
+     * temperature (HTTP 400 otherwise). `auto` decides by the deployment name.
+     */
+    protected function usesReasoningParams(): bool
+    {
+        $setting = strtolower(trim((string) config('services.mida.azure.reasoning_params', 'auto')));
+        if (in_array($setting, ['1', 'true', 'yes', 'on'], true)) {
+            return true;
+        }
+        if (in_array($setting, ['0', 'false', 'no', 'off'], true)) {
+            return false;
+        }
+
+        return (bool) preg_match('/^(gpt-5|o[1-9])/i', (string) config('services.mida.azure.deployment'));
+    }
+
     private static function exceedsContext(#[SensitiveParameter] string $body): bool
     {
         $code = json_decode($body, true)['error']['code'] ?? null;
