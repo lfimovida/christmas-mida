@@ -215,12 +215,6 @@ class CommissionsDashboardController extends Controller
     }
 
     /**
-     * O «Total Líquido» de um extrato: líquido + acertos (como a página Financeira e o recibo).
-     * Precisa do `adjustments_sum_amount` (withSum). Também o leem a página
-     * «Comissões a guardar» (LF-1651) e o pacote da Contabilidade (LF-1656, total
-     * do recibo do agente), para os ecrãs darem o mesmo valor.
-     */
-    /**
      * LF-100932 — os ids (como chaves) dos processos que este utilizador abre
      * em process.detail.by-id: a mesma porta e a mesma consulta do detalhe.
      *
@@ -240,6 +234,12 @@ class CommissionsDashboardController extends Controller
             ->all();
     }
 
+    /**
+     * O «Total Líquido» de um extrato: líquido + acertos (como a página Financeira e o recibo).
+     * Precisa do `adjustments_sum_amount` (withSum). Também o leem a página
+     * «Comissões a guardar» (LF-1651) e o pacote da Contabilidade (LF-1656, total
+     * do recibo do agente), para os ecrãs darem o mesmo valor.
+     */
     public static function statementValue(Commission $c): float
     {
         return (float) $c->net_amount + (float) ($c->adjustments_sum_amount ?? 0);
