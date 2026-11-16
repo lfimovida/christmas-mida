@@ -1379,7 +1379,19 @@ class MidaToolRegistry
 
     private function getPolicy(array $args, User $user): array
     {
-        $policy = $this->visiblePolicy((int) ($args['id'] ?? 0), $user);
+        // LF-100959: the model took «297» from the number «07/QA297» as the id
+        // and answered about another policy. By number, inside the policies
+        // this user already sees; two with the same number are never guessed.
+        $number = trim((string) ($args['policy_number'] ?? ''));
+        if ($number !== '') {
+            $matches = $this->visiblePolicyQuery($user)->where('number', $number)->limit(2)->get();
+            if ($matches->count() > 1) {
+                return $this->fail('Há mais de uma apólice com o número '.$number.'. Peça ao utilizador o titular ou o tipo de seguro.');
+            }
+            $policy = $matches->first();
+        } else {
+            $policy = $this->visiblePolicy((int) ($args['id'] ?? 0), $user);
+        }
         if (! $policy) {
             return $this->fail('Apólice não encontrada ou sem acesso.');
         }
@@ -4022,12 +4034,17 @@ class MidaToolRegistry
 
     private function visiblePolicy(int $id, User $user): ?Policy
     {
+        return $this->visiblePolicyQuery($user)->find($id);
+    }
+
+    private function visiblePolicyQuery(User $user)
+    {
         $query = Policy::with(['insuranceType', 'policyStatus', 'user']);
         if (! in_array($user->getRoleNames()->first(), self::POLICY_PRIVILEGED_ROLES, true)) {
             $query->where('user_id', $user->id);
         }
 
-        return $query->find($id);
+        return $query;
     }
 
     private function policySummary(Policy $p): array
@@ -4476,11 +4493,13 @@ class MidaToolRegistry
                 'roles' => '*',
                 'def' => [
                     'name' => 'get_policy',
-                    'description' => 'Obtém o detalhe de uma apólice pelo seu ID (número, tipo, estado, datas).',
+                    'description' => 'Obtém o detalhe de uma apólice (número, tipo, estado, datas). Indique o número da apólice (policy_number); o id interno só quando vier de outra ferramenta, nunca tirado do número.',
                     'parameters' => [
                         'type' => 'object',
-                        'required' => ['id'],
-                        'properties' => ['id' => ['type' => 'integer', 'description' => 'ID da apólice.']],
+                        'properties' => [
+                            'policy_number' => ['type' => 'string', 'description' => 'Número da apólice tal como aparece na plataforma ou o utilizador o diz (ex.: 07/083539). Preferir este.'],
+                            'id' => ['type' => 'integer', 'description' => 'ID interno da apólice, só quando vier de outra ferramenta (campo id de list_policies).'],
+                        ],
                     ],
                 ],
             ],
