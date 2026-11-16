@@ -319,4 +319,24 @@ class MidaPlatformMapTest extends TestCase
 
         $this->assertContains('/academia/contrato', $this->getRoutes());
     }
+
+    /**
+     * LF-100965 — quem não é formando não tem progresso próprio: o mapa diz-lho,
+     * para a Mida não apresentar o painel de acompanhamento dos formandos como
+     * «o seu progresso». O formando (role:Trainee em /academia/meu-progresso)
+     * não recebe a linha.
+     */
+    public function test_non_trainee_map_says_the_academy_tracking_cards_are_not_their_own_progress(): void
+    {
+        foreach (['CEO', 'FinancialDirector', 'NationalCoordinator', 'Consultant', 'CreditManager'] as $role) {
+            $map = MidaSystemPrompt::platformMap(MidaEvalGrader::fakeUser($role));
+            $this->assertStringContainsString('este perfil não é formando', $map, $role);
+            $this->assertStringContainsString('nunca o de quem pergunta', $map, $role);
+        }
+
+        \Spatie\Permission\Models\Role::findOrCreate('Trainee', 'web');
+        $trainee = \App\Models\User::factory()->create();
+        $trainee->assignRole('Trainee');
+        $this->assertStringNotContainsString('este perfil não é formando', MidaSystemPrompt::platformMap($trainee));
+    }
 }
