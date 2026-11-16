@@ -6,7 +6,9 @@ use App\Models\Commission;
 use App\Models\CommissionAdjustment;
 use App\Models\CommissionFunding;
 use App\Models\CommissionStatus;
+use App\Models\Funding;
 use App\Models\GeneralSetting;
+use App\Models\Proposal;
 use App\Models\Supervision;
 use App\Models\User;
 use Database\Seeders\RolesSeeder;
@@ -263,5 +265,41 @@ class CommissionsDashboardTest extends TestCase
             ->assertInertia(fn (AssertableInertia $p) => $p->where('canOpenCommissionsDashboard', false));
         $this->actingAs($this->user('Coordinator'))->get(route('comissoes'))
             ->assertInertia(fn (AssertableInertia $p) => $p->where('canOpenCommissionsDashboard', true));
+    }
+
+    /**
+     * LF-100932 — o painel liga o número do processo só quando o detalhe abre
+     * para quem vê o painel (o âmbito de /processos, não o dos extratos). No
+     * DEV o coordenador via o link de /processos/por-id/38 e levava um 404.
+     */
+    public function test_a_coordinator_gets_a_link_only_for_processes_he_can_open(): void
+    {
+        $coordinator = $this->user('Coordinator');
+        $mine = $this->user('Consultant', $coordinator);
+        $outsider = $this->user('Consultant');
+        $st = $this->statement($mine, 2026, 9, true, 300);
+        $this->line($st, 'LFS.09.020', 100);
+        $this->line($st, 'LFS.09.021', 200);
+        $visible = Proposal::factory()->credit()->create(['creator_id' => $mine->id]);
+        $hidden = Proposal::factory()->credit()->create(['creator_id' => $outsider->id]);
+        Funding::create(['number' => 'LFS.09.020', 'deed_date' => '2026-09-10', 'deed_amount' => 150000, 'proposal_id' => $visible->id]);
+        Funding::create(['number' => 'LFS.09.021', 'deed_date' => '2026-09-10', 'deed_amount' => 150000, 'proposal_id' => $hidden->id]);
+        GeneralSetting::publishCommissionMonth(2026, 9);
+
+        $linkOf = fn (User $viewer) => collect($this->page($viewer)->assertOk()->viewData('page')['props']['processes'])
+            ->pluck('proposal_id', 'number');
+
+        $links = $linkOf($coordinator);
+        $this->assertSame($visible->id, (int) $links['LFS.09.020']);
+        $this->assertNull($links['LFS.09.021'], 'um processo que o coordenador não abre fica em texto');
+
+        // O link que fica abre mesmo; o que saiu é o que dava 404.
+        $this->actingAs($coordinator)->get(route('process.detail.by-id', $visible->id))->assertRedirect();
+        $this->actingAs($coordinator)->get(route('process.detail.by-id', $hidden->id))->assertNotFound();
+
+        // O CEO vê tudo: os dois continuam ligados.
+        $ceoLinks = $linkOf($this->user('CEO'));
+        $this->assertSame($visible->id, (int) $ceoLinks['LFS.09.020']);
+        $this->assertSame($hidden->id, (int) $ceoLinks['LFS.09.021']);
     }
 }
