@@ -247,6 +247,26 @@ class MidaWriteGateAuditTest extends TestCase
             ['process_id' => $proposal->id, 'note' => 'A', 'dry_run' => false], $user, $chat->id, $text));
     }
 
+    /**
+     * A12: a bare «sim» never executes a write, even with exactly one action
+     * pending and a model calling that very action with its own arguments.
+     */
+    public function test_a_bare_yes_never_authorizes_a_write(): void
+    {
+        [$user, $proposal, $chat] = $this->fixture('bare-yes');
+        $gate = app(MidaWriteGate::class);
+        $this->presented($gate, $user, $proposal, $chat, 'A', 1);
+        $this->assertSame([], \App\Services\Mida\MidaConfirmation::parse('sim'), 'precondition: «sim» is a confirmation without reference');
+
+        foreach (['sim', 'Sim, confirmo.', 'ok'] as $text) {
+            if (\App\Services\Mida\MidaConfirmation::parse($text) !== []) {
+                continue;
+            }
+            $this->assertSame(MidaWriteGate::REFERENCE_REQUIRED, $gate->authorize('add_process_note',
+                ['process_id' => $proposal->id, 'note' => 'A', 'dry_run' => false], $user, $chat->id, $text), $text);
+        }
+    }
+
     /** Issue and present one action (note or priority) with the given value. */
     private function presented(MidaWriteGate $gate, $user, $proposal, $chat, string $value, int $messageId, string $tool = 'add_process_note'): array
     {
