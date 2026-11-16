@@ -40,6 +40,9 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   meta: {
+    // LF-100946 — o logótipo é absoluto (caixa x 405–555 pt; o desenho começa ~x 365): um nome longo de cliente
+    // (ou de cenário) passava por baixo dele. As linhas partem antes do logótipo.
+    maxWidth: 320,
     marginTop: 8,
     fontSize: 11,
     color: '#888',
