@@ -39,7 +39,7 @@ class MidaAcademyTraineeReadsTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        foreach (['Trainee', 'Consultant', 'CEO', 'Trainer'] as $role) {
+        foreach (['Trainee', 'Consultant', 'CEO', 'Trainer', 'AcademyDirector', 'CreditManager'] as $role) {
             Role::findOrCreate($role, 'web');
         }
         [$this->user, $this->trainee] = $this->makeTrainee('Joaquim Formando');
@@ -213,5 +213,45 @@ class MidaAcademyTraineeReadsTest extends TestCase
 
         [$ok] = $this->runTool('list_video_questions', $this->user);
         $this->assertFalse($ok, 'a trainee does not read the trainers page');
+    }
+
+    public function test_the_management_pages_overview_classes_and_trainees(): void
+    {
+        $director = User::factory()->create(['email_verified_at' => now()]);
+        $director->assignRole('AcademyDirector');
+        $trainerUser = User::factory()->create(['name' => 'Formadora Ana']);
+        $trainerUser->assignRole('Trainer');
+        $trainer = AcademyTrainer::create(['user_id' => $trainerUser->id, 'is_active' => true]);
+        AcademyClass::create(['nome' => 'Turma Novembro', 'tipo' => 'consultor', 'formador_id' => $trainer->id, 'status' => 'in_progress', 'start_date' => now()->subWeek()->toDateString()]);
+        AcademyClass::create(['nome' => 'Turma Antiga', 'tipo' => 'consultor', 'formador_id' => $trainer->id, 'status' => 'completed', 'start_date' => now()->subYear()->toDateString()]);
+        [, $done] = $this->makeTrainee('Rita Concluída', 'Trainee', 'completed');
+
+        [$ok, $data, $raw] = $this->runTool('get_academy_overview', $director);
+        $this->assertTrue($ok, $raw);
+        $this->assertSame(2, $data['formandos']['total']);
+        $this->assertSame(1, $data['formandos']['concluídos']);
+        $this->assertSame(1, $data['turmas']['a_decorrer']);
+        $this->assertSame(['Turma Novembro'], collect($data['turmas_ativas'])->pluck('turma')->all());
+        $this->assertSame('Formadora Ana', $data['turmas_ativas'][0]['formador']);
+
+        [$ok, $data, $raw] = $this->runTool('list_academy_classes', $director, ['status' => 'completed']);
+        $this->assertTrue($ok, $raw);
+        $this->assertSame(['Turma Antiga'], collect($data['turmas'])->pluck('turma')->all(), 'the page filter applies');
+        [$ok, $data] = $this->runTool('list_academy_classes', $director, ['status' => 'inventado']);
+        $this->assertFalse($ok);
+
+        [$ok, $data, $raw] = $this->runTool('list_academy_trainees', $director, ['status' => 'completed']);
+        $this->assertTrue($ok, $raw);
+        $this->assertSame(['Rita Concluída'], collect($data['formandos'])->pluck('formando')->all());
+        $this->assertStringNotContainsString('@', $raw, 'name, state and date only: no email');
+        [$ok, $data] = $this->runTool('list_academy_trainees', $director, ['search' => 'Joaquim']);
+        $this->assertSame(['Joaquim Formando'], collect($data['formandos'])->pluck('formando')->all());
+
+        $outsider = User::factory()->create(['email_verified_at' => now()]);
+        $outsider->assignRole('CreditManager');
+        foreach (['get_academy_overview', 'list_academy_classes', 'list_academy_trainees'] as $tool) {
+            [$ok] = $this->runTool($tool, $outsider);
+            $this->assertFalse($ok, "CreditManager {$tool}");
+        }
     }
 }

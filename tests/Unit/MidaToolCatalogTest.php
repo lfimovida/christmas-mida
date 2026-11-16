@@ -420,4 +420,18 @@ class MidaToolCatalogTest extends TestCase
             $this->assertNotContains($tool, $this->registry()->availableWriteTools($this->fakeUser('Trainer')), "{$tool} only reads");
         }
     }
+
+    /** LF-101025 — the Academy management pages: the read group of routes/academy.php, nothing wider. */
+    public function test_the_academy_management_reads_follow_the_academy_routes(): void
+    {
+        foreach (['get_academy_overview', 'list_academy_classes', 'list_academy_trainees'] as $tool) {
+            foreach (['AcademyDirector', 'CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'Coordinator', 'NorthCoordinator', 'AdministrativeCoordinator'] as $role) {
+                $this->assertContains($tool, $this->toolNames($role), "{$role} {$tool}");
+            }
+            foreach (['Trainer', 'Trainee', 'Consultant', 'CreditManager', 'TeamDirector', 'FinancialDirector'] as $role) {
+                $this->assertNotContains($tool, $this->toolNames($role), "{$role} {$tool}");
+            }
+            $this->assertNotContains($tool, $this->registry()->availableWriteTools($this->fakeUser('CEO')), "{$tool} only reads");
+        }
+    }
 }

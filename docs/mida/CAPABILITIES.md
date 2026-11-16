@@ -38,6 +38,7 @@ para o ecrã (o "mapa da plataforma" está no system prompt).
 | Academia — calendário | ✅ | — | `list_upcoming_trainings` |
 | Academia — os meus documentos, os meus testes, o meu contrato (LF-101025) | ✅ | — | `list_my_academy_documents`, `list_my_quizzes` (formando, como as suas páginas; nunca perguntas nem respostas), `get_my_consultant_contract` (formando; convertido só em leitura) |
 | Academia — formador: painel (turmas, formandos, testes) e perguntas dos formandos nos vídeos (LF-101025) | ✅ | — | `get_trainer_dashboard`, `list_video_questions` (Formador, Diretor da Academia, CEO, Admin, como as rotas; responder é na página) |
+| Academia — gestão: painel, turmas, formandos (LF-101025) | ✅ | — | `get_academy_overview`, `list_academy_classes`, `list_academy_trainees` (os papéis de leitura da Academia, como as rotas; formandos só com nome, estado e data) |
 | Notificações | ✅ | ✅ | `list_notifications`, `mark_notification_read` |
 | Condições dos produtos (IPC/CG Real Vida) | ✅ | — | `search_product_docs` |
 | Manual do utilizador | ✅ | — | `search_user_manual` |
@@ -118,6 +119,8 @@ era ambígua, escolheu-se o âmbito mais estreito (assinalado com ⚠).
 - "O meu contrato já foi validado?" → `get_my_consultant_contract`
 - "Tenho perguntas dos formandos por responder?" → `list_video_questions`
 - "Quantas turmas tenho a decorrer?" → `get_trainer_dashboard`
+- "Quantas candidaturas estão pendentes na Academia?" → `get_academy_overview`
+- "Quem concluiu a formação?" → `list_academy_trainees` (status=completed)
 - "Quando é a minha próxima sessão?" → `list_upcoming_trainings`
 
 **Coordenador Administrativo**
