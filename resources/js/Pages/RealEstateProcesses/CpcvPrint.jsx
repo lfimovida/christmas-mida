@@ -129,7 +129,7 @@ export default function CpcvPrint({ process, sections = [], clauses = [], deal_i
 
                         {/* No papel, o local e a data precedem as assinaturas no mesmo bloco. */}
                         <section className="mt-12 print:mt-8 flex flex-col break-inside-avoid">
-                            <p className="order-last print:order-none mt-8 print:mt-0 text-neutral-700">
+                            <p className="mt-8 print:mt-0 text-neutral-700">
                                 Local e data:{" "}
                                 <span className={place?.missing ? "text-amber-800 print:text-black italic" : "text-black"}>{place?.value ?? "[a preencher]"}</span>,{" "}
                                 <span className={date?.missing ? "text-amber-800 print:text-black italic" : "text-black"}>{date?.value ?? "[a preencher]"}</span>
