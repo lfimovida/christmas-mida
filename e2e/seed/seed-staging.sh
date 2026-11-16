@@ -46,3 +46,25 @@ export E2E_SEED_DRY_RUN="$DRY"
 docker exec -i \
   -e E2E_SEED_PASSWORD -e E2E_SEED_ROLES -e E2E_SEED_DRY_RUN \
   -w /var/www/html "$APP" php < "$HERE/seed-staging-users.php"
+
+# LF-100936: os registos sintéticos da spec write/comissoes (o painel de
+# comissões só liga os processos que o coordenador abre, #1281): um extrato com
+# duas linhas (E2E-COMLINK-DENTRO na estrutura do Coordenador, E2E-COMLINK-FORA
+# fora dela). Idempotente; os ids vão para e2e/.auth/commission-links.json
+# (E2E_COMMISSION_LINKS_FILE aponta para lá). Precisa da conta e2e+coordinator@.
+# NÃO fatal: sem ela o seed recusa, a spec fica SALTADA e o resto continua.
+CL_FILE="$HERE/../.auth/commission-links.json"
+mkdir -p "$(dirname "$CL_FILE")"
+if CL_OUT="$(docker exec -i -e E2E_SEED_DRY_RUN -w /var/www/html "$APP" php < "$HERE/seed-staging-commission-links.php")"; then
+  printf '%s\n' "$CL_OUT" | /usr/bin/grep -v '^E2E_COMMISSION_LINKS_JSON=' || true
+  if [[ "$DRY" != 1 ]]; then
+    printf '%s\n' "$CL_OUT" | sed -n 's/^E2E_COMMISSION_LINKS_JSON=//p' > "$CL_FILE"
+    if [[ -s "$CL_FILE" ]]; then
+      echo "[seed-e2e-commission-links] ids em $CL_FILE — E2E_COMMISSION_LINKS_FILE=$CL_FILE"
+    else
+      rm -f "$CL_FILE"; echo "AVISO: o seed commission-links não devolveu ids; a spec write/comissoes fica saltada" >&2
+    fi
+  fi
+else
+  rm -f "$CL_FILE"; echo "AVISO: seed commission-links recusado (falta a conta e2e+coordinator@?); a spec write/comissoes fica saltada" >&2
+fi
