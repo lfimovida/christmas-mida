@@ -1344,6 +1344,9 @@ class MidaToolRegistry
             'pending_side' => $proposal->effectivePendingSide(),
             'creator' => $names[$proposal->creator_id] ?? null,
             'assigned_to' => $names[$proposal->assigned_id] ?? null,
+            // LF-100994 — the «Gestor(a) de Crédito» card every viewer of the
+            // process sees; null = «Por atribuir». Never the responsible person.
+            'credit_manager' => $names[$proposal->credit_manager_id] ?? null,
             'created_at' => optional($proposal->created_at)->toDateTimeString(),
             'recent_notes' => $notes,
         ]) + ['process_versions' => [$proposal->id => $versions[$proposal->id] ?? 0]];
@@ -4235,7 +4238,7 @@ class MidaToolRegistry
     private function userNameMap($proposals): array
     {
         $ids = collect($proposals)
-            ->flatMap(fn ($p) => [$p->creator_id, $p->assigned_id])
+            ->flatMap(fn ($p) => [$p->creator_id, $p->assigned_id, $p->credit_manager_id ?? null])
             ->filter()->unique()->values();
 
         return User::whereIn('id', $ids)->pluck('name', 'id')->toArray();
@@ -4644,7 +4647,8 @@ class MidaToolRegistry
                 'roles' => ProcessManagementAccess::midaRoles(),
                 'def' => [
                     'name' => 'get_process',
-                    'description' => 'Obtém o detalhe de um processo de crédito (etapa, prioridade, responsável, notas recentes) pelo seu ID.',
+                    'description' => 'Obtém o detalhe de um processo de crédito (etapa, prioridade, responsável, gestor(a) de crédito, notas recentes) pelo seu ID. '
+                        .'assigned_to é o responsável do processo, NÃO o gestor de crédito; credit_manager é o gestor(a) de crédito (null = «Por atribuir»: diga isso, nunca o responsável nem o criador).',
                     'parameters' => [
                         'type' => 'object',
                         'properties' => [
