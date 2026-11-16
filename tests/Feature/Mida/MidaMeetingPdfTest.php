@@ -149,6 +149,19 @@ class MidaMeetingPdfTest extends TestCase
         self::assertSame(['um-dia' => '1440:00', 'depois' => '--:--'], $this->finalTranscriptTimes([['86400', 'um-dia'], ['86401', 'depois']]));
     }
 
+    /** LF-100703 (t44 P1) — the PDF path applies the meeting's own bound, not the one-day default. */
+    public function test_the_transcript_pdf_rows_use_this_meetings_duration(): void
+    {
+        $meeting = $this->meeting($this->user('CEO'), ['started_at' => now()->setTime(8, 0), 'ended_at' => now()->setTime(9, 0)]);
+        $source = '[{"participant":{"name":"Ana"},"words":[{"text":"dentro","start_timestamp":{"relative":60}}]},'
+            .'{"participant":{"name":"Ana"},"words":[{"text":"duas-horas","start_timestamp":{"relative":7200}}]}]';
+
+        $rows = (new \App\Services\MidaMeet\MeetingPdf)->transcriptRows($meeting, $source);
+
+        // 7200 s is under one day but over this 1-hour meeting (+5 min): unknown, last.
+        self::assertSame([['01:00', 'dentro'], ['--:--', 'duas-horas']], array_map(fn ($r) => [$r['time'], $r['text']], $rows));
+    }
+
     /** LF-100703 — same rule as the worker: a JSON string "5" is anomalous, not 00:05; and it sorts last. */
     public function test_final_transcript_numeric_string_time_reads_as_unknown(): void
     {

@@ -11,7 +11,7 @@ final class MeetingPdf
     public function render(MidaMeeting $meeting, string $kind, string $source): string
     {
         $markdown = $kind === 'minutes' ? self::withMeetingTitle($source, (string) $meeting->title) : null;
-        $transcript = $kind === 'transcript' ? $this->transcript($source, self::maxSeconds($meeting)) : [];
+        $transcript = $kind === 'transcript' ? $this->transcriptRows($meeting, $source) : [];
 
         $html = $markdown === null ? null : Str::markdown($markdown, [
             'html_input' => 'strip',
@@ -82,6 +82,12 @@ final class MeetingPdf
         }
 
         return (float) ($end->getTimestamp() - $start->getTimestamp()) + self::DURATION_SLACK_SECONDS;
+    }
+
+    /** As linhas do PDF da transcrição, com o teto DESTA reunião (o que render() usa). */
+    public function transcriptRows(MidaMeeting $meeting, string $source): array
+    {
+        return $this->transcript($source, self::maxSeconds($meeting));
     }
 
     private function transcript(string $source, float $maxSeconds = self::DEFAULT_MAX_SECONDS): array
