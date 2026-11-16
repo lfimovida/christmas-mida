@@ -67,6 +67,16 @@
 | `/inicio`, `/simular`, `/publico/simular/vida-pleno`, `/financiamento` sem scroll horizontal; CTA por toque; campos ≥ 16 px e tipos tel/email | `regression/mobile/public-mobile.spec.ts` |
 | Consultor: `/pagina-inicial`, `/leads`, `/processos`, `/comissoes` sem scroll horizontal; menu da conta por toque; «+ Nova lead» | `regression/mobile/backoffice-mobile.spec.ts` |
 
+### Lacunas do deploy 15 (LF-100999)
+
+| Papel | O quê | Ficheiro |
+|---|---|---|
+| visitante | o campo do contacto do recrutamento enche a caixa a 390 e 1440 px (#1202) | `public/phone-input.spec.ts` |
+| CEO | a 390 px: Manual criar/editar e Perfil com margem lateral ≥16 px (#1205); ficha de um colaborador sem scroll horizontal (#1091); Estúdio v1 abre (#795, só com o Estúdio ligado no alvo) | `direcao/deploy15-gaps.spec.ts` |
+| Consultor | a 390 px: Rascunhos de propostas com margem ≥16 px (#1205); 404 no Estúdio quando `E2E_MARKETING_STUDIO_ON=1` (#795) | `rede/deploy15-gaps.spec.ts` |
+| Agente Imobiliário | a 390 px: Estatísticas com margem ≥16 px (#1205) | `imobiliario/deploy15-gaps.spec.ts` |
+| CEO (escrita) | criar colaborador vazio a 390 px: recusado, nada gravado, o primeiro erro vem para o ecrã (#1091) | `write/direcao/staff-create-first-error.spec.ts` |
+
 ## Matriz papel → caminhos (`e2e/smoke/access.ts`)
 
 Cada caminho «Abre» é um teste de smoke; cada «Recusado» é um teste de
