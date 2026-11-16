@@ -188,7 +188,9 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
     const browserStopRef = useRef(false);
     // t42: um «A Mida quer abrir» por responder quando o widget desmonta → «Cancelar» (a corrida não fica à espera).
     const browserConfirmRef = useRef(null);
-    useEffect(() => () => { browserConfirmRef.current?.(false); browserConfirmRef.current = null; }, []);
+    useEffect(() => {
+        return () => { browserConfirmRef.current?.(false); browserConfirmRef.current = null; };
+    }, []);
     const startBrowserTask = useCallback(async (action) => {
         if (!action?.run_id) return;
         browserStopRef.current = false;

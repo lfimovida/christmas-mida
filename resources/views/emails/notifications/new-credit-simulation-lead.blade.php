@@ -1,14 +1,14 @@
 @extends('emails.layouts.gold-email')
 
-@section('title', 'Nova Lead do Simulador de Crédito')
-@section('preheader', !empty($data['known_person']) ? 'Uma pessoa já conhecida voltou a simular e deixou contacto — lead nova.' : 'Alguém simulou um crédito no site e deixou contacto.')
+@section('title', !empty($data['contacts_unconfirmed']) ? 'Submissão por confirmar no Simulador de Crédito' : 'Nova Lead do Simulador de Crédito')
+@section('preheader', !empty($data['contacts_unconfirmed']) ? 'Contactos não confirmados: a lead não foi alterada.' : (!empty($data['known_person']) ? 'Uma pessoa já conhecida voltou a simular e deixou contacto — lead nova.' : 'Alguém simulou um crédito no site e deixou contacto.'))
 
 @section('content')
     {{-- ============ TÍTULO ============ --}}
     <tr>
         <td align="center" style="padding: 4px 32px 0;">
             <p style="margin: 0 0 6px; font-size: 13px; font-weight: 900;"><span style="color: #E2A90C;">#</span><span style="color: #000000;">Simulador de Crédito</span></p>
-            <p style="margin: 0 0 14px; color: #000000; font-size: 20px; font-weight: 900;">Nova</p>
+            <p style="margin: 0 0 14px; color: #000000; font-size: 20px; font-weight: 900;">{{ !empty($data['contacts_unconfirmed']) ? 'Por confirmar' : 'Nova' }}</p>
             <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin: 0 auto;">
                 <tr>
                     <td style="background-color: #E2A90C; border-radius: 30px; padding: 12px 36px;">
@@ -26,7 +26,15 @@
                 <tr>
                     <td align="center" style="padding: 26px 28px;">
                         <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">
-                            @if(!empty($data['known_person']))
+                            @if(!empty($data['contacts_unconfirmed']))
+                                {{-- LF-100637 --}}
+                                Foi feita no site uma simulação de crédito com um contacto de uma lead já aberta,
+                                sem prova de que seja a mesma pessoa: <strong>contactos não confirmados</strong>.
+                                A lead e a sua simulação não foram alteradas; a submissão ficou na cronologia.
+                                @if(!empty($data['submitted_contacts']))
+                                <br><strong>Contactos indicados (não confirmados):</strong> {{ implode(' · ', $data['submitted_contacts']) }}
+                                @endif
+                            @elseif(!empty($data['known_person']))
                                 <strong>Pessoa já conhecida</strong>: tinha
                                 {{ (int) ($data['previous_leads_count'] ?? 1) === 1 ? '1 lead anterior' : (int) $data['previous_leads_count'] . ' leads anteriores' }}
                                 do Simulador de Crédito no Centro de Leads — a última{{ !empty($data['previous_lead_reference']) ? ', ' . $data['previous_lead_reference'] . ',' : '' }}

@@ -326,6 +326,32 @@ class IdentityDocumentNotCcTest extends TestCase
     }
 
     /**
+     * LF-1650: na lista de validação da equipa a categoria da identificação diz
+     * o tipo do titular — o passaporte não está sob «Cartão de Cidadão».
+     */
+    public function test_the_team_validation_category_names_the_holders_identity_document(): void
+    {
+        $proposal = $this->makeProcess('cc', 'passport');
+        [$first, $second] = $this->holders($proposal);
+        $this->identityOnFile($proposal, $first, 'cc', 'front');
+        $this->identityOnFile($proposal, $second, 'passport', 'single');
+
+        $response = $this->actingAs($this->creditManager)->get("/processos/detalhe/{$proposal->id}");
+        $response->assertOk();
+        $titles = [];
+        foreach ($response->viewData('page')['props']['proposal']['fundingProposal']['accountHolders'] ?? [] as $h) {
+            foreach ($h['required_documents'] ?? [] as $row) {
+                if ($row['is_cc_slot'] ?? false) {
+                    $titles[$h['id']] = $row['title'];
+                }
+            }
+        }
+
+        $this->assertSame(FundingRequiredDocument::CC_TITLE, $titles[$first->id]);
+        $this->assertSame('Passaporte', $titles[$second->id]);
+    }
+
+    /**
      * Revisão do #811: o passaporte carregado e ainda por submeter não aparece
      * à equipa (staging), e depois de submetido diz «Passaporte», não «Cartão
      * de Cidadão».
