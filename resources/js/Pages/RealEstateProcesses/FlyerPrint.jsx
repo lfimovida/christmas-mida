@@ -31,6 +31,10 @@ export default function FlyerPrint({ flyer, process }) {
                     html, body { background: #fff; }
                     .flyer-page { width: 100%; max-width: none; padding: 0; }
                     .flyer-sheet { width: 100%; box-shadow: none !important; border: 0 !important; }
+                    /* LF-100943: os fundos (azul da marca, gradiente) saem mesmo com
+                       «Gráficos de fundo» desligado no Ctrl+P — sem isto o texto
+                       branco saía sobre branco. */
+                    .flyer-sheet, .flyer-sheet * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
                 }
             `}</style>
 
