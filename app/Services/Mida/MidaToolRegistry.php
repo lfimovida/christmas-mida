@@ -185,6 +185,7 @@ class MidaToolRegistry
         'list_team_members' => 'A consultar a tua equipa…',
         'get_production_summary' => 'A calcular a produção…',
         'get_academy_progress' => 'A ver o teu progresso na Academia…',
+        'list_my_trainees' => 'A consultar os teus formandos…',
         'list_upcoming_trainings' => 'A consultar as próximas formações…',
         'add_lead_note' => 'A registar a nota na lead…',
         'mark_notification_read' => 'A marcar a notificação como lida…',
@@ -506,6 +507,8 @@ class MidaToolRegistry
             $name === 'list_team_members' => $this->teamPageAllowed($user),
             $name === 'get_production_summary' => $this->productionSectors($user) !== [],
             $name === 'get_academy_progress' => $this->roleRouteAllowed($user, 'academy.trainee.progress'),
+            // LF-100886 — the trainer's «Formandos» screen, nothing wider.
+            $name === 'list_my_trainees' => $this->roleRouteAllowed($user, 'academy.trainer.trainees.index'),
             $name === 'list_upcoming_trainings' => $this->roleRouteAllowed($user, 'academy.trainee.schedule')
                 || $this->roleRouteAllowed($user, 'academy.trainer.schedule.index'),
             // The authenticated header offers the bell to every active profile
@@ -1047,6 +1050,7 @@ class MidaToolRegistry
                 'list_team_members' => $this->listTeamMembers($args, $user),
                 'get_production_summary' => $this->getProductionSummary($args, $user),
                 'get_academy_progress' => $this->getAcademyProgress($args, $user),
+                'list_my_trainees' => $this->listMyTrainees($args, $user),
                 'list_upcoming_trainings' => $this->listUpcomingTrainings($args, $user),
                 'add_lead_note' => $this->addLeadNote($args, $user),
                 'mark_notification_read' => $this->markNotificationRead($args, $user),
@@ -2498,6 +2502,67 @@ class MidaToolRegistry
     }
 
     // ---------------------------------------------------------- READ: ACADEMIA --
+
+    /**
+     * LF-100886 — the trainer's own trainees, scoped exactly like
+     * AcademyTraineesController::trainerIndex (active enrollment in a class the
+     * trainer leads). Names, status and progress only: no contacts.
+     */
+    private function listMyTrainees(array $args, User $user): array
+    {
+        $trainer = AcademyTrainer::where('user_id', $user->id)->first();
+        if (! $trainer) {
+            return $this->ok(['is_trainer' => false, 'trainees' => [], 'note' => 'Este utilizador não tem ficha de formador.']);
+        }
+
+        $classIds = \App\Models\AcademyClass::forTrainer($trainer->id)->pluck('id')->all();
+        $search = trim((string) ($args['search'] ?? ''));
+
+        $trainees = AcademyTrainee::whereHas('enrollments', fn ($q) => $q->active()->whereIn('class_id', $classIds))
+            ->with([
+                'candidate:id,nome_completo,cargo_pretendido',
+                'user:id,name',
+                'enrollments' => fn ($q) => $q->active()->whereIn('class_id', $classIds)->with('academyClass:id,nome'),
+                'quizAttempts',
+            ])
+            ->when($search !== '', function ($q) use ($search) {
+                $q->where(fn ($w) => $w->whereHas('candidate', fn ($c) => $c->where('nome_completo', 'like', '%'.$search.'%'))
+                    ->orWhereHas('user', fn ($u) => $u->where('name', 'like', '%'.$search.'%')));
+            })
+            ->orderBy('registration_date', 'desc');
+        $total = (clone $trainees)->count();
+        $trainees = $trainees->limit(50)->get();
+
+        $modulesByTipo = [];
+        $rows = $trainees->map(function (AcademyTrainee $trainee) use (&$modulesByTipo) {
+            $tipo = AcademyModule::tipoForCargo($trainee->candidate?->cargo_pretendido);
+            $modules = $modulesByTipo[(string) $tipo] ??= AcademyModule::where('is_active', true)
+                ->when($tipo, fn ($q) => $q->where('tipo', $tipo))
+                ->with('videos:id,module_id')->get();
+            $progress = $trainee->user_id
+                ? AcademyVideoProgress::where('user_id', $trainee->user_id)->whereNotNull('completed_at')->get()->keyBy('video_id')
+                : collect();
+            $pcts = [];
+            foreach ($modules as $module) {
+                if ($module->videos->count() > 0) {
+                    $done = $module->videos->filter(fn ($v) => $progress->has($v->id))->count();
+                    $pcts[] = $done / $module->videos->count() * 100;
+                }
+            }
+            $graded = $trainee->quizAttempts->where('status', 'graded')->filter(fn ($a) => $a->score !== null);
+
+            return [
+                'name' => $trainee->candidate?->nome_completo ?: $trainee->user?->name,
+                'status' => $trainee->status,
+                'classes' => $trainee->enrollments->map(fn ($e) => $e->academyClass?->nome)->filter()->values()->all(),
+                'overall_videos_pct' => $pcts === [] ? null : (int) round(array_sum($pcts) / count($pcts)),
+                'last_video_completed_at' => optional($progress->max('completed_at'))->toDateString(),
+                'graded_quiz_average' => $graded->isEmpty() ? null : round((float) $graded->avg('score'), 1),
+            ];
+        })->values()->all();
+
+        return $this->ok(['is_trainer' => true, 'total' => $total, 'shown' => count($rows), 'trainees' => $rows]);
+    }
 
     /**
      * The caller's OWN academy progress. Mirrors
@@ -4816,6 +4881,19 @@ class MidaToolRegistry
                     'name' => 'get_academy_progress',
                     'description' => 'Progresso do próprio utilizador na Academia: percentagem de vídeos concluídos por módulo, média global e notas dos questionários já corrigidos. Só devolve dados do próprio.',
                     'parameters' => ['type' => 'object', 'properties' => (object) []],
+                ],
+            ],
+            'list_my_trainees' => [
+                'roles' => '*',
+                'def' => [
+                    'name' => 'list_my_trainees',
+                    'description' => 'Formandos do formador (os inscritos, com inscrição ativa, nas turmas que ele dá — o mesmo que o ecrã «Formandos» da Academia): nome, estado, turma, % de vídeos concluídos, data do último vídeo concluído e média dos testes corrigidos. Use para «quantos formandos tenho», «como está o progresso», «quem está mais atrasado».',
+                    'parameters' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'search' => ['type' => 'string', 'description' => 'Filtrar por nome (opcional).'],
+                        ],
+                    ],
                 ],
             ],
             'list_upcoming_trainings' => [
