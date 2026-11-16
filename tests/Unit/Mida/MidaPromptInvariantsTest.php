@@ -60,7 +60,7 @@ class MidaPromptInvariantsTest extends TestCase
 
         $this->assertStringContainsString('resultados das ferramentas de perguntas anteriores NÃO ficam na conversa', $prompt);
         $this->assertStringContainsString('chame de novo a ferramenta', $prompt);
-        $this->assertStringContainsString('Nunca escreva um contacto ou dado pessoal que não tenha vindo de uma ferramenta nesta volta', $prompt);
+        $this->assertStringContainsString('Nunca escreva um contacto ou dado pessoal que não tenha vindo de uma ferramenta nesta volta ou do que o próprio utilizador escreveu', $prompt);
     }
 
     public function test_prompt_falls_back_to_a_neutral_role_label(): void
