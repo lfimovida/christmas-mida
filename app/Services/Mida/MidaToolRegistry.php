@@ -2681,11 +2681,6 @@ class MidaToolRegistry
     }
 
     /**
-     * The caller's next training sessions — as trainee (own + enrolled class) or
-     * as trainer (sessions he leads). Nothing for anyone else: the academy
-     * management calendars have their own role gate we do not reproduce here.
-     */
-    /**
      * LF-101011 — «O que tenho para hoje?»: the same at most three lines the
      * «Para hoje» bubble shows (MidaDigestService, counts only, never names,
      * each item skipped when the user cannot open its page).
@@ -2707,6 +2702,11 @@ class MidaToolRegistry
         ]);
     }
 
+    /**
+     * The caller's next training sessions — as trainee (own + enrolled class) or
+     * as trainer (sessions he leads). Nothing for anyone else: the academy
+     * management calendars have their own role gate we do not reproduce here.
+     */
     private function listUpcomingTrainings(array $args, User $user): array
     {
         $limit = min(max((int) ($args['limit'] ?? 10), 1), 20);
