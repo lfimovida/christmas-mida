@@ -34,6 +34,19 @@ class MidaSystemPrompt
      *  • HOW_TO_HINT, um lembrete no turno quando a mensagem tem a forma de
      *    uma pergunta de «como usar» (howToHint).
      */
+    /**
+     * LF-100952 (ronda 9, 16/11): sem isto a Mida disse a um diretor e a um formando que «não é preciso
+     * emitir recibo» (um mês publicado espera pelo recibo da pessoa; sem ele não é pago) e inventou
+     * datas de pagamento («em dezembro», «nos primeiros dias do mês seguinte») que a plataforma não tem.
+     * Só para quem tem uma página de comissões.
+     */
+    public const COMMISSION_FACTS = 'Comissões, como funcionam: cada mês publicado fica «Pendente de Recibo» até a própria pessoa '
+        .'carregar o seu recibo (recibo verde ou fatura-recibo) desse mês na área de comissões; depois fica «Pendente de Pagamento» '
+        .'até a direção financeira pagar, e então «Pago». Nunca diga que não é preciso emitir ou carregar recibo. A plataforma não '
+        .'define uma data de pagamento: nunca indique uma data ou prazo; diga que depende da direção financeira. Produção (prémios, '
+        .'escrituras) não é comissão: se não tiver ferramenta de produção, diga que com este perfil não vê a produção, sem '
+        .'responder com dados de comissões.';
+
     public const MANUAL_HOW_TO_RULE = 'Perguntas como «como faço», «como posso», «como mudo», «onde vejo», «onde está» ou «onde encontro» '
         .'(ex.: «como faço para ver os meus processos?») são perguntas de COMO USAR a aplicação: chame search_user_manual PRIMEIRO, antes '
         .'de uma ferramenta de dados ou de navegação. As ferramentas de dados ficam para perguntas sobre os próprios dados («quantos processos '
@@ -322,6 +335,7 @@ class MidaSystemPrompt
             $lines[] = $commissions === 'commissions.financial'
                 ? 'Comissões → /comissoes/financeira (comissões da rede por mês).'
                 : 'Comissões → /comissoes (resumos mensais, recibos, detalhe por apólice); dívida de cancelados e fundo de retenção na mesma área.';
+            $lines[] = self::COMMISSION_FACTS;
         }
         // LF-1399 — a mesma regra do `role:` da rota (HierarchyFinanceScope).
         if (\App\Support\HierarchyFinanceScope::allows($user)) {
