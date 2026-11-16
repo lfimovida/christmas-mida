@@ -36,6 +36,7 @@ para o ecrã (o "mapa da plataforma" está no system prompt).
 | Produção (seguros + financiamento) | ✅ | — | `get_production_summary` |
 | Academia — progresso | ✅ | — | `get_academy_progress` |
 | Academia — calendário | ✅ | — | `list_upcoming_trainings` |
+| Academia — os meus documentos, os meus testes, o meu contrato (LF-101025) | ✅ | — | `list_my_academy_documents`, `list_my_quizzes` (formando, como as suas páginas; nunca perguntas nem respostas), `get_my_consultant_contract` (formando; convertido só em leitura) |
 | Notificações | ✅ | ✅ | `list_notifications`, `mark_notification_read` |
 | Condições dos produtos (IPC/CG Real Vida) | ✅ | — | `search_product_docs` |
 | Manual do utilizador | ✅ | — | `search_user_manual` |
@@ -111,6 +112,9 @@ era ambígua, escolheu-se o âmbito mais estreito (assinalado com ⚠).
 
 **Formando (Trainee)**
 - "Onde vou no meu percurso de formação?" → `get_academy_progress`
+- "Que testes tenho para fazer?" / "Que nota tive no teste do módulo 1?" → `list_my_quizzes`
+- "Onde está o manual do formando?" → `list_my_academy_documents`
+- "O meu contrato já foi validado?" → `get_my_consultant_contract`
 - "Quando é a minha próxima sessão?" → `list_upcoming_trainings`
 
 **Coordenador Administrativo**

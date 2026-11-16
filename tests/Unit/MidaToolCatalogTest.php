@@ -388,4 +388,22 @@ class MidaToolCatalogTest extends TestCase
         $this->assertFalse($result['ok']);
         $this->assertStringContainsString('desconhecida', $result['content']);
     }
+
+    /** LF-101025 — the trainee's own Academy pages: «Os Meus Documentos», «Os Meus Testes», «O meu contrato». */
+    public function test_the_trainee_academy_reads_follow_the_trainee_pages(): void
+    {
+        foreach (['list_my_academy_documents', 'list_my_quizzes', 'get_my_consultant_contract'] as $tool) {
+            $this->assertContains($tool, $this->toolNames('Trainee'), "Trainee {$tool}");
+            $this->assertNotContains($tool, $this->registry()->availableWriteTools($this->fakeUser('Trainee')), "{$tool} only reads");
+            foreach (['CEO', 'CreditManager', 'AcademyDirector', 'Trainer', 'OperationsDirector'] as $role) {
+                $this->assertNotContains($tool, $this->toolNames($role), "{$role} {$tool}");
+            }
+        }
+        // Who was a trainee and was converted keeps reading the contract, nothing else of the trainee area.
+        foreach (\App\Models\AcademyTrainee::POST_TRAINEE_ROLES as $role) {
+            $this->assertContains('get_my_consultant_contract', $this->toolNames($role), $role);
+            $this->assertNotContains('list_my_quizzes', $this->toolNames($role), $role);
+            $this->assertNotContains('list_my_academy_documents', $this->toolNames($role), $role);
+        }
+    }
 }

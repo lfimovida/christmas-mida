@@ -185,6 +185,9 @@ class MidaToolRegistry
         'list_team_members' => 'A consultar a tua equipa…',
         'get_production_summary' => 'A calcular a produção…',
         'get_academy_progress' => 'A ver o teu progresso na Academia…',
+        'list_my_academy_documents' => 'A ver os teus documentos da Academia…',
+        'list_my_quizzes' => 'A ver os teus testes…',
+        'get_my_consultant_contract' => 'A ver o teu contrato…',
         'list_my_trainees' => 'A consultar os teus formandos…',
         'list_upcoming_trainings' => 'A consultar as próximas formações…',
         'add_lead_note' => 'A registar a nota na lead…',
@@ -507,6 +510,12 @@ class MidaToolRegistry
             $name === 'list_team_members' => $this->teamPageAllowed($user),
             $name === 'get_production_summary' => $this->productionSectors($user) !== [],
             $name === 'get_academy_progress' => $this->roleRouteAllowed($user, 'academy.trainee.progress'),
+            // LF-101025 — «Os Meus Documentos» and «Os Meus Testes»: the trainee's own pages.
+            $name === 'list_my_academy_documents' => $this->roleRouteAllowed($user, 'academy.trainee.documents'),
+            $name === 'list_my_quizzes' => $this->roleRouteAllowed($user, 'academy.trainee.quizzes'),
+            // «O meu contrato» has no role gate: the trainee, or who was one (converted,
+            // read-only). Offered to those profiles; the contract itself decides at execution.
+            $name === 'get_my_consultant_contract' => $user->getRoleNames()->intersect(['Trainee', ...AcademyTrainee::POST_TRAINEE_ROLES])->isNotEmpty(),
             // LF-100886 — the trainer's «Formandos» screen, nothing wider.
             $name === 'list_my_trainees' => $this->roleRouteAllowed($user, 'academy.trainer.trainees.index'),
             $name === 'list_upcoming_trainings' => $this->roleRouteAllowed($user, 'academy.trainee.schedule')
@@ -1077,6 +1086,9 @@ class MidaToolRegistry
                 'list_team_members' => $this->listTeamMembers($args, $user),
                 'get_production_summary' => $this->getProductionSummary($args, $user),
                 'get_academy_progress' => $this->getAcademyProgress($args, $user),
+                'list_my_academy_documents' => $this->listMyAcademyDocuments($user),
+                'list_my_quizzes' => $this->listMyQuizzes($user),
+                'get_my_consultant_contract' => $this->getMyConsultantContract($user),
                 'list_my_trainees' => $this->listMyTrainees($args, $user),
                 'list_upcoming_trainings' => $this->listUpcomingTrainings($args, $user),
                 'add_lead_note' => $this->addLeadNote($args, $user),
@@ -2718,6 +2730,128 @@ class MidaToolRegistry
             ])->values();
 
         return $this->ok(['returned' => $rows->count(), 'trainings' => $rows]);
+    }
+
+    /**
+     * LF-101025 — the props a page action renders, read from the SAME controller
+     * action the screen calls (as the user), so the list Mida gives is the list
+     * the page shows. Null when the action did not render a page (a redirect
+     * away, a refusal).
+     */
+    private function screenProps(callable $call, User $user): ?array
+    {
+        try {
+            $response = $call();
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface) {
+            return null;
+        }
+        if (! $response instanceof \Inertia\Response) {
+            return null;
+        }
+        $request = Request::create('/mida/internal', 'GET');
+        $request->headers->set('X-Inertia', 'true');
+        $request->setUserResolver(fn () => $user);
+        $page = json_decode((string) $response->toResponse($request)->getContent(), true);
+
+        return is_array($page['props'] ?? null) ? $page['props'] : null;
+    }
+
+    /** «Os Meus Documentos»: the documents the page lists, never a path on disk. */
+    private function listMyAcademyDocuments(User $user): array
+    {
+        $props = $this->screenProps(fn () => app(\App\Http\Controllers\AcademyDocumentsController::class)->traineeDocuments(), $user);
+        if ($props === null) {
+            return $this->fail('A página «Os Meus Documentos» não está disponível para o seu perfil.');
+        }
+        $docs = collect($props['documents'] ?? [])->map(fn (array $d) => array_filter([
+            'documento' => $d['name'] ?? null,
+            'categoria' => $d['category'] ?? null,
+            'adicionado_em' => isset($d['created_at']) ? \Illuminate\Support\Carbon::parse($d['created_at'])->timezone(config('app.timezone'))->format('d-m-Y') : null,
+            'por' => $d['creator']['name'] ?? null,
+            'abrir' => ! empty($d['url']) && preg_match('#^https?://#i', (string) $d['url'])
+                ? (string) $d['url']
+                : route('academy.trainee.documents.view', ['id' => $d['id']]),
+        ], fn ($v) => $v !== null && $v !== ''))->values();
+
+        return $this->ok(['total' => $docs->count(), 'documentos' => $docs]);
+    }
+
+    /** «Os Meus Testes»: what is open to take and what was taken, with the grade. Never questions or answers. */
+    private function listMyQuizzes(User $user): array
+    {
+        $props = $this->screenProps(fn () => app(\App\Http\Controllers\AcademyQuizzesController::class)->traineeQuizzes(), $user);
+        if ($props === null) {
+            return $this->fail('Este utilizador não tem percurso de formação associado.');
+        }
+        $date = fn ($v) => $v ? \Illuminate\Support\Carbon::parse($v)->timezone(config('app.timezone'))->format('d-m-Y H:i') : null;
+        $attempts = collect($props['attempts'] ?? []);
+        $status = ['in_progress' => 'em curso', 'submitted' => 'entregue, por corrigir', 'graded' => 'corrigido'];
+        $available = collect($props['quizzes'] ?? [])->map(fn (array $item) => array_filter([
+            'teste' => $item['quiz']['titulo'] ?? null,
+            'módulo' => $item['quiz']['module']['nome'] ?? null,
+            'disponível_até' => $date($item['available_until'] ?? null),
+            'já_tentado' => $attempts->has($item['quiz']['id'] ?? 0) ? true : null,
+        ], fn ($v) => $v !== null))->values();
+        $taken = $attempts->map(fn (array $a) => array_filter([
+            'teste' => $a['quiz']['titulo'] ?? null,
+            'módulo' => $a['quiz']['module']['nome'] ?? null,
+            'estado' => $status[$a['status'] ?? ''] ?? ($a['status'] ?? null),
+            'nota' => ($a['status'] ?? null) === 'graded' && isset($a['score']) ? round((float) $a['score'], 2) : null,
+            'pontuação_máxima' => $a['quiz']['pontuacao_maxima'] ?? null,
+            'concluído_em' => $date($a['completed_at'] ?? null),
+        ], fn ($v) => $v !== null))->values();
+
+        return $this->ok(['disponíveis' => $available, 'realizados' => $taken]);
+    }
+
+    /**
+     * «O meu contrato» (LF-100170/LF-1161): the trainee's own contract, or the
+     * converted one read-only (ConsultantContractAccess) — the page's rule. Read
+     * from the model, not the page: opening the page can run the CC reading.
+     */
+    private function getMyConsultantContract(User $user): array
+    {
+        if ($user->hasRole('Trainee')) {
+            $trainee = AcademyTrainee::where('user_id', $user->id)->first();
+            $contract = $trainee ? \App\Models\AcademyConsultantContract::where('trainee_id', $trainee->id)->first() : null;
+            $readOnly = false;
+        } else {
+            $contract = \App\Support\ConsultantContractAccess::convertedContract($user);
+            $readOnly = true;
+            if (! $contract) {
+                return $this->fail('Não tem contrato de consultor da Academia para consultar.');
+            }
+        }
+        if (! $contract) {
+            return $this->ok(['estado' => 'ainda sem contrato', 'nota' => 'A minuta do contrato é gerada quando for aprovado no teste final.']);
+        }
+        $date = fn ($v) => $v?->timezone(config('app.timezone'))->format('d-m-Y');
+        $states = [
+            \App\Models\AcademyConsultantContract::STATUS_GENERATED => 'minuta disponível, por entregar',
+            \App\Models\AcademyConsultantContract::STATUS_SUBMITTED => 'entregue, à espera de validação',
+            \App\Models\AcademyConsultantContract::STATUS_VALIDATED => 'validado',
+            \App\Models\AcademyConsultantContract::STATUS_REJECTED => 'devolvido para corrigir',
+        ];
+        $next = match (true) {
+            $readOnly => null,
+            $contract->contractPurged() => 'A minuta já não está disponível; uma nova é gerada com a próxima aprovação no teste.',
+            $contract->status === \App\Models\AcademyConsultantContract::STATUS_GENERATED => 'Descarregar a minuta, assinar e entregar com o BI/CC na página «O meu contrato».',
+            $contract->status === \App\Models\AcademyConsultantContract::STATUS_REJECTED => 'Corrigir e voltar a entregar na página «O meu contrato».',
+            $contract->status === \App\Models\AcademyConsultantContract::STATUS_SUBMITTED => 'Nada: a Academia está a validar.',
+            default => null,
+        };
+
+        return $this->ok(array_filter([
+            'estado' => $states[$contract->status] ?? $contract->status,
+            'minuta_gerada_em' => $date($contract->generated_at),
+            'entregue_em' => $date($contract->submitted_at),
+            'validado_em' => $date($contract->validated_at),
+            'devolvido_em' => $contract->status === \App\Models\AcademyConsultantContract::STATUS_REJECTED ? $date($contract->rejected_at) : null,
+            'motivo_da_devolução' => $contract->status === \App\Models\AcademyConsultantContract::STATUS_REJECTED ? $contract->rejection_reason : null,
+            'só_leitura' => $readOnly ?: null,
+            'passo_seguinte' => $next,
+            'página' => route('academy.trainee.contract'),
+        ], fn ($v) => $v !== null && $v !== ''));
     }
 
     // ---------------------------------------------------------------- WRITE --
@@ -5001,6 +5135,31 @@ class MidaToolRegistry
                             'limit' => ['type' => 'integer', 'description' => 'Máx. de sessões (1-20, por omissão 10).'],
                         ],
                     ],
+                ],
+            ],
+
+            'list_my_academy_documents' => [
+                'roles' => '*',
+                'def' => [
+                    'name' => 'list_my_academy_documents',
+                    'description' => 'Os documentos da Academia do próprio formando, os mesmos da página «Os Meus Documentos»: nome, categoria, data, quem o pôs e o link para o abrir na plataforma.',
+                    'parameters' => ['type' => 'object', 'properties' => (object) []],
+                ],
+            ],
+            'list_my_quizzes' => [
+                'roles' => '*',
+                'def' => [
+                    'name' => 'list_my_quizzes',
+                    'description' => 'Os testes do próprio formando, como «Os Meus Testes»: os disponíveis (módulo, até quando) e os já feitos (estado e nota). Nunca dá perguntas nem respostas.',
+                    'parameters' => ['type' => 'object', 'properties' => (object) []],
+                ],
+            ],
+            'get_my_consultant_contract' => [
+                'roles' => '*',
+                'def' => [
+                    'name' => 'get_my_consultant_contract',
+                    'description' => 'O estado do contrato de consultor do próprio formando (ou de quem já foi convertido, só leitura), como a página «O meu contrato»: minuta por entregar, entregue, validado ou devolvido (com o motivo) e o passo seguinte.',
+                    'parameters' => ['type' => 'object', 'properties' => (object) []],
                 ],
             ],
 
