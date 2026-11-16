@@ -84,6 +84,8 @@ class MidaNotificationListTest extends TestCase
 
         $this->assertSame(['DE_HOJE'], array_map(fn ($n) => $n['data']['title'], $out['notifications']));
         $this->assertSame(now()->toDateString(), $out['today']);
+        $this->assertSame(1, $out['unread_today']);
+        $this->assertSame(3, $out['total_unread']);
         $this->assertSame(3, $this->list($user, [])['returned']);
     }
 }

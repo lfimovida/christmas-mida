@@ -1437,6 +1437,8 @@ class MidaToolRegistry
             'total_unread' => $user->unreadNotifications()->count(),
             'total' => $user->notifications()->count(),
             'today' => now()->toDateString(),
+            // t3z (#1331): total_unread is all-time; «hoje tem N» must come from here.
+            'unread_today' => $user->unreadNotifications()->where('created_at', '>=', now()->startOfDay())->count(),
             'notifications' => $rows,
         ]);
         $result['process_versions'] = [];
@@ -4504,7 +4506,7 @@ class MidaToolRegistry
                         'type' => 'object',
                         'properties' => [
                             'only_unread' => ['type' => 'boolean', 'description' => 'Apenas não lidas.'],
-                            'only_today' => ['type' => 'boolean', 'description' => 'Apenas as recebidas hoje (desde as 00:00 de Lisboa). Use para «de hoje»; o resultado traz a data de hoje em «today».'],
+                            'only_today' => ['type' => 'boolean', 'description' => 'Apenas as recebidas hoje (desde as 00:00 de Lisboa). Use para «de hoje»; o resultado traz a data de hoje em «today» e as não lidas de hoje em «unread_today» («total_unread» conta todas as datas).'],
                             'limit' => ['type' => 'integer', 'description' => 'Máx. de resultados (1-30, por omissão 10).'],
                         ],
                     ],
