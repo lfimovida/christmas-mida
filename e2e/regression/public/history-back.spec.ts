@@ -12,7 +12,7 @@ import { expectNoPageErrors } from '../../helpers/page-errors.helper';
 test.describe('Site público — voltar a uma entrada de histórico sem página', () => {
   test('Back para uma entrada `{}` (URL de «simulação concluída») não rebenta a página', async ({ page, pageErrors }) => {
     await gotoReady(page, '/simular');
-    const heading = page.getByRole('heading', { level: 1 }).first();
+    const heading = page.getByRole('heading', { level: 1 }).filter({ visible: true }).first();
     await expect(heading).toBeVisible();
     const title = (await heading.innerText()).trim();
 
@@ -24,11 +24,12 @@ test.describe('Site público — voltar a uma entrada de histórico sem página'
     await page.evaluate(() => history.back());
     await expect(page).toHaveURL(/\/simulacao-concluida-e2e-lf1800$/);
 
-    // A página continua desenhada (não ficou em branco) e nenhum erro saiu.
-    await expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible();
-    // Dá ao Inertia o tempo de reagir ao popstate antes de contar os erros.
+    // @audit-allowed: janela para recolher erros assíncronos do Inertia após o Back.
     await page.waitForTimeout(1_000);
+
+    // Nenhum erro saiu e a página continua desenhada (não ficou em branco).
     expect(pageErrors.pageErrors.filter((e) => /Page not found/.test(e)), 'sem «Page not found»').toEqual([]);
+    await expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible();
     expectNoPageErrors(pageErrors);
   });
 });
