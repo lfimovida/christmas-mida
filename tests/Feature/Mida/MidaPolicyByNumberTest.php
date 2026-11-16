@@ -103,6 +103,15 @@ class MidaPolicyByNumberTest extends TestCase
         // A partial number is not a match: no LIKE, no guessing.
         [$ok] = $this->getPolicy(['policy_number' => '700002'], $consultant);
         $this->assertFalse($ok);
+
+        // A malformed number from the model is a refusal, never a PHP error
+        // and never a fallback to the id sent alongside it.
+        foreach ([['07/700002'], ['n' => '07/700002'], 7.5, true] as $bad) {
+            [$ok, $data] = $this->getPolicy(['policy_number' => $bad, 'id' => $own->id], $consultant);
+            $this->assertFalse($ok, json_encode($bad));
+            // Not «Erro ao executar a ferramenta» (a caught PHP error, reported to GlitchTip).
+            $this->assertStringContainsString('não encontrada', $data['error'], json_encode($bad));
+        }
     }
 
     public function test_two_policies_with_the_same_number_are_never_guessed(): void

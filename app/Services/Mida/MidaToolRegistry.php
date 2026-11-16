@@ -1382,7 +1382,10 @@ class MidaToolRegistry
         // LF-100959: the model took «297» from the number «07/QA297» as the id
         // and answered about another policy. By number, inside the policies
         // this user already sees; two with the same number are never guessed.
-        $number = trim((string) ($args['policy_number'] ?? ''));
+        $number = is_scalar($args['policy_number'] ?? null) ? trim((string) $args['policy_number']) : '';
+        if ($number === '' && ($args['policy_number'] ?? null) !== null && ! is_scalar($args['policy_number'])) {
+            return $this->fail('Apólice não encontrada ou sem acesso.');
+        }
         if ($number !== '') {
             $matches = $this->visiblePolicyQuery($user)->where('number', $number)->limit(2)->get();
             if ($matches->count() > 1) {
