@@ -404,6 +404,12 @@ class MidaChatService
         $navigationWasEmitted = false;
         $bufferedDeltas = [];
         $liveDeltas = false;
+        // LF-100935 — what remember/forget really did this turn (values from the
+        // tool results), for the server-owned memory confirmation below.
+        $forgottenValues = [];
+        $rememberedValues = [];
+        $forgetAttempted = false;
+        $memoryNudged = false;
         $validateContext = function () use (&$processIds, &$memoryVersions, &$snapshots, $carried, $store, $conversation, $user, &$toolEvidence): void {
             $versions = [];
             foreach (array_unique(array_merge($carried, array_keys($processIds))) as $id) {
@@ -454,6 +460,21 @@ class MidaChatService
             $totalTokens += $response['total_tokens'];
 
             $isToolTurn = $response['finish_reason'] === 'tool_calls' && ! empty($response['tool_calls']);
+            if (! $isToolTurn && ! $memoryNudged && ! $forgetAttempted && ! $emailMode && ! $this->meetingTurn
+                && $i < $maxIterations - 1 && MidaMemoryClaims::forgetRequest($userText)
+                && ($keys = app(MidaMemoryService::class)->all($user)->pluck('key')->all()) !== []) {
+                // LF-100935 — asked to forget and answered without calling forget
+                // (DEV round 7: «Vou esquecer…», 0 tool calls, memory kept). One
+                // more round with the stored keys; the reply rewrite below
+                // covers a model that still does not call it.
+                $memoryNudged = true;
+                $bufferedDeltas = [];
+                $messages[] = ['role' => 'assistant', 'content' => (string) ($response['content'] ?? '')];
+                $messages[] = ['role' => 'system', 'content' => 'O utilizador pediu para esquecer uma preferência e a ferramenta forget não foi chamada: nada foi esquecido. '
+                    .'Preferências guardadas (chaves): '.implode(', ', $keys).'. Chame agora forget com a chave certa; se não for claro qual é, pergunte ao utilizador qual quer esquecer. Não diga que esqueceu sem chamar a ferramenta.'];
+
+                continue;
+            }
             if (! $isToolTurn) {
                 $final = $response;
                 break;
@@ -532,6 +553,7 @@ class MidaChatService
                 if (! in_array($tc['name'], self::TRUSTED_TOOLS, true)) {
                     $untrustedTool = true;
                 }
+                $forgetAttempted = $forgetAttempted || $tc['name'] === 'forget';
                 $toolStartedAt = microtime(true);
                 $result = ($memoryVersions !== [] || $requiredVersions !== []) && in_array($tc['name'], ['remember', 'forget'], true)
                     ? $store->memoryTool($memoryVersions, $user, $runTool, $requiredVersions) : $runTool();
@@ -542,6 +564,14 @@ class MidaChatService
                         'result_bytes' => strlen((string) ($result['content'] ?? '')),
                         'ok' => (bool) ($result['ok'] ?? false),
                     ];
+                }
+                if (($result['ok'] ?? false) && in_array($tc['name'], ['remember', 'forget'], true)) {
+                    $memoryResult = json_decode((string) $result['content'], true);
+                    if ($tc['name'] === 'forget' && ($memoryResult['forgotten'] ?? false)) {
+                        array_push($forgottenValues, ...array_map('strval', (array) ($memoryResult['values'] ?? [])));
+                    } elseif ($tc['name'] === 'remember' && ($memoryResult['saved'] ?? false) && isset($memoryResult['value'])) {
+                        $rememberedValues[] = (string) $memoryResult['value'];
+                    }
                 }
                 if (! empty($result['superseded_action_ids'])) {
                     // Our own confirmed write made these sibling previews stale;
@@ -663,6 +693,15 @@ class MidaChatService
         // the user reads pt-PT words, whatever the model copied (DEV 29/10).
         if (is_string($final['content'] ?? null)) {
             $final['content'] = MidaInternalCodes::humanize($final['content']);
+        }
+        // LF-100935 — the model's memory sentences are never the confirmation:
+        // what remember/forget really did is written by the server, and a claim
+        // with nothing behind it becomes one honest line (MidaMemoryClaims).
+        if (! $emailMode && ! $this->meetingTurn && is_string($final['content'] ?? null) && $final['content'] !== '') {
+            $final['content'] = MidaMemoryClaims::rewrite(
+                $final['content'], $userText, $forgottenValues, $rememberedValues,
+                $forgottenValues === [] && MidaMemoryClaims::forgetRequest($userText) && app(MidaMemoryService::class)->all($user)->isNotEmpty(),
+            );
         }
         if ($toolEvidence !== []) {
             $validateContext();

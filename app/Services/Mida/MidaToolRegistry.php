@@ -1227,7 +1227,7 @@ class MidaToolRegistry
             ]);
         }
 
-        return $this->ok(['forgotten' => true, 'message' => $result['message']]);
+        return $this->ok(['forgotten' => true, 'message' => $result['message'], 'values' => $result['values'] ?? []]);
     }
 
     // ----------------------------------------------------------------- READ --

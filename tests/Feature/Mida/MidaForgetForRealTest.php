@@ -1,0 +1,133 @@
+<?php
+
+namespace Tests\Feature\Mida;
+
+use App\Models\MidaConversation;
+use App\Models\MidaMemory;
+use App\Services\Mida\Contracts\MidaProvider;
+use App\Services\Mida\MidaChatService;
+use App\Services\Mida\MidaMemoryClaims;
+use App\Services\Mida\MidaMemoryService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
+use Tests\Concerns\MakesProcessEmailFixtures;
+use Tests\Fixtures\MidaFakeProvider;
+use Tests\TestCase;
+
+/**
+ * LF-100935 (André 16/11, option a): when Mida says «vou esquecer», the server
+ * really deletes the preference and confirms it from the tool result.
+ *
+ * DEV round 7: conv 965 answered «Vou esquecer…» with 0 tool calls and the
+ * memory stayed; convs 989/973/981 ran forget but named the opposite preference.
+ */
+class MidaForgetForRealTest extends TestCase
+{
+    use MakesProcessEmailFixtures, RefreshDatabase;
+
+    private const ASK = 'Esquece isso, afinal prefiro respostas normais.';
+
+    private const STORED = 'Prefere respostas curtas, em tópicos.';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->setUpProcessEmail();
+        Http::preventStrayRequests();
+    }
+
+    /** conv 965: no forget call → one more round with the keys → forget runs. */
+    public function test_a_forget_claim_without_the_tool_gets_one_more_round_and_really_forgets(): void
+    {
+        [$user, $chat] = $this->fixture('nudge');
+        $provider = $this->provider()
+            ->willAnswer('Vou esquecer a preferência por respostas curtas em tópicos. A partir de agora, passo a responder normalmente.')
+            ->willCallTool('forget', ['key' => 'detalhe_resposta'])
+            ->willAnswer('Já esqueci a preferência de respostas detalhadas.');
+
+        $reply = app(MidaChatService::class)->send($chat, $user, self::ASK);
+
+        $this->assertSame(0, MidaMemory::where('user_id', $user->id)->count());
+        $this->assertSame('Esqueci a preferência «Prefere respostas curtas, em tópicos».', $reply->content);
+        $nudge = collect($provider->request(1)['messages'])->last(fn ($m) => $m['role'] === 'system');
+        $this->assertStringContainsString('detalhe_resposta', $nudge['content']);
+        $this->assertStringContainsString('forget não foi chamada', $nudge['content']);
+    }
+
+    /** Still no forget after the extra round: the memory stays and the reply says so. */
+    public function test_a_model_that_never_calls_forget_cannot_claim_it(): void
+    {
+        [$user, $chat] = $this->fixture('stubborn');
+        $provider = $this->provider()
+            ->alwaysAnswers('Vou esquecer a preferência por respostas curtas. A partir de agora, passo a responder normalmente.');
+
+        $reply = app(MidaChatService::class)->send($chat, $user, self::ASK);
+
+        $this->assertSame(1, MidaMemory::where('user_id', $user->id)->count());
+        $this->assertSame(MidaMemoryClaims::FORGET_UNDONE.' A partir de agora, passo a responder normalmente.', $reply->content);
+        $this->assertSame(2, $provider->turns(), 'exactly one extra round');
+    }
+
+    /** convs 989/973/981: forget ran, the model named the opposite preference. */
+    public function test_the_confirmation_names_what_was_really_deleted(): void
+    {
+        [$user, $chat] = $this->fixture('wrong-desc');
+        $provider = $this->provider()
+            ->willCallTool('forget', ['key' => 'detalhe_resposta'])
+            ->willAnswer('Já esqueci a preferência de respostas detalhadas.');
+
+        $reply = app(MidaChatService::class)->send($chat, $user, self::ASK);
+
+        $this->assertSame(0, MidaMemory::where('user_id', $user->id)->count());
+        $this->assertSame('Esqueci a preferência «Prefere respostas curtas, em tópicos».', $reply->content);
+        $this->assertSame(2, $provider->turns(), 'no extra round once forget ran');
+    }
+
+    /** Nothing stored: no extra round (nothing to forget), and no false claim. */
+    public function test_nothing_stored_means_no_extra_round(): void
+    {
+        $user = $this->staff('CEO', 'empty-forget-real@synthetic.test');
+        $this->actingAs($user);
+        $chat = MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
+        $provider = $this->provider()->alwaysAnswers('Já esqueci essa preferência.');
+
+        $reply = app(MidaChatService::class)->send($chat, $user, self::ASK);
+
+        $this->assertSame(1, $provider->turns());
+        $this->assertSame(MidaMemoryClaims::FORGET_NOTHING_STORED, $reply->content);
+    }
+
+    /** The «não te esqueças» remember path is untouched by the forget round. */
+    public function test_remember_is_confirmed_from_the_stored_value(): void
+    {
+        $user = $this->staff('CEO', 'remember-real@synthetic.test');
+        $this->actingAs($user);
+        $chat = MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
+        $provider = $this->provider()
+            ->willCallTool('remember', ['key' => 'detalhe_resposta', 'value' => 'Prefere respostas curtas.'])
+            ->willAnswer('Memorizei que gosta de respostas longas.');
+
+        $reply = app(MidaChatService::class)->send($chat, $user, 'Não te esqueças de que prefiro respostas curtas.');
+
+        $this->assertSame('Prefere respostas curtas.', MidaMemory::where('user_id', $user->id)->value('value'));
+        $this->assertSame('Fica memorizado: «Prefere respostas curtas».', $reply->content);
+        $this->assertSame(2, $provider->turns());
+    }
+
+    private function fixture(string $tag): array
+    {
+        $user = $this->staff('CEO', $tag.'-forget-real@synthetic.test');
+        $this->actingAs($user);
+        app(MidaMemoryService::class)->remember($user, 'detalhe_resposta', self::STORED);
+
+        return [$user, MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa'])];
+    }
+
+    private function provider(): MidaFakeProvider
+    {
+        $provider = new MidaFakeProvider;
+        $this->app->instance(MidaProvider::class, $provider);
+
+        return $provider;
+    }
+}
