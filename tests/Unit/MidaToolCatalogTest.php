@@ -79,6 +79,26 @@ class MidaToolCatalogTest extends TestCase
         }
     }
 
+    /**
+     * LF-101007 (quality round 31, DEV 16/11): «taxa de juro média dos processos
+     * aprovados este mês» → the CEO got two processes approved in August called
+     * «aprovados este mês» and the mean of eleven bank offers as «a taxa média».
+     * list_processes has no date filter and get_fine_summary returns offers, not
+     * the contracted rate; the descriptions are the only place that is said.
+     */
+    public function test_process_list_and_fine_descriptions_say_what_they_cannot_answer(): void
+    {
+        $descriptions = [];
+        foreach ($this->registry()->definitionsForUser($this->fakeUser('CEO')) as $definition) {
+            $descriptions[$definition['function']['name']] = $definition['function']['description'];
+        }
+
+        $this->assertStringContainsString('não há filtro por data', $descriptions['list_processes']);
+        $this->assertStringContainsString('NÃO diga que os processos são desse período', $descriptions['list_processes']);
+        $this->assertStringContainsString('NÃO faça a média dos cenários', $descriptions['get_fine_summary']);
+        $this->assertStringContainsString('não a taxa contratada', $descriptions['get_fine_summary']);
+    }
+
     public function test_tool_names_are_unique_for_a_role(): void
     {
         $names = $this->toolNames('CEO');
