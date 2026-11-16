@@ -9,6 +9,8 @@ import { fileURLToPath } from 'node:url';
  * («01/11/2026 - 30/11/2026» em /painel/equipa e nos outros painéis) e o calendário
  * de /calendario usam o react-date-range sem `locale`; a biblioteca cai no enUS e
  * mostra «Sun Mon Tue…» e «November 2026» a toda a gente, seja qual for o browser.
+ * O DateRangePicker mostra as datas editáveis como o botão (dd/MM/yyyy), para se poder
+ * escrever 16/11/2026 (sem formato, a biblioteca mostrava «nov 1, 2026»).
  * Guarda: todo o ficheiro que DESENHA um <DateRange>/<Calendar>/<DateRangePicker>
  * do react-date-range passa `locale={pt}` (pt de date-fns/locale).
  */
@@ -24,7 +26,7 @@ test('os calendários do react-date-range falam português', () => {
         if (!m) continue;
         const names = m[1].split(',').map((s) => s.trim().split(/\s+as\s+/).pop()).filter(Boolean);
         for (const name of names) {
-            const tags = [...src.matchAll(new RegExp(`<${name}\\b([^>]*)`, 'g'))];
+            const tags = [...src.matchAll(new RegExp(`<${name}\\b((?:=>|[^>])*)`, 'g'))];
             for (const t of tags) {
                 rendered++;
                 assert.match(t[1], /\blocale=\{pt\}/, `${relative(root, p)}: <${name}> sem locale={pt}`);
@@ -32,5 +34,7 @@ test('os calendários do react-date-range falam português', () => {
             if (tags.length) assert.match(src, /import\s*\{[^}]*\bpt\b[^}]*\}\s*from\s*["']date-fns\/locale["']/, `${relative(root, p)}: falta import { pt } from "date-fns/locale"`);
         }
     }
+    const drp = readFileSync(join(root, 'resources/js/Components/Dashboard/DateRangePicker.jsx'), 'utf8');
+    assert.match(drp, /dateDisplayFormat="dd\/MM\/yyyy"/, 'o seletor dos painéis mostra dd/MM/yyyy');
     assert.ok(rendered >= 2, `esperava pelo menos 2 calendários desenhados, encontrei ${rendered}`);
 });

@@ -260,6 +260,7 @@ const DateRangePicker = ({ onRangeSelect, initialStartDate, initialEndDate, over
                         `}</style>
                         <DateRange
                             locale={pt}
+                            dateDisplayFormat="dd/MM/yyyy"
                             editableDateInputs={true}
                             onChange={handleSelect}
                             moveRangeOnFirstSelection={false}
