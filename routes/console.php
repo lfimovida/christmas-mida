@@ -444,6 +444,15 @@ Schedule::command('mida-meetings:purge')
     ->onOneServer()
     ->withoutOverlapping();
 
+// Estúdio de Marketing (LF-1558): retenção do inventário RGPD — os pedidos e as
+// imagens saem ao fim de MARKETING_STUDIO_RETENTION_DAYS (365). Corre sempre,
+// com o Estúdio ligado ou não. Ver PurgeMarketingStudio e RgpdRetentionInventoryTest.
+Schedule::command('marketing-studio:purge')
+    ->dailyAt('06:50')
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping();
+
 // LF-100445 — vídeos de formação gerados pela Mida: volta a entregar ao worker
 // os pedidos em espera e fecha os perdidos. Sem worker configurado só fecha.
 // NOTE (prod): como o academy:auto-send-tests, onde o schedule:run não dispara

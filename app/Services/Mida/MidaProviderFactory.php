@@ -90,6 +90,9 @@ final class MidaProviderFactory
         \App\Services\Accounting\AccountingDocumentReader::class => self::AZURE_ONLY,
         \App\Services\Mida\MidaEmbedder::class => self::AZURE_ONLY,
         \App\Console\Commands\MidaEvalCommand::class => self::AZURE_ONLY,
+        // LF-1558 — the Marketing Studio's image model (images/generations and
+        // images/edits); the prompt can carry a house's data and its photo.
+        \App\Services\MarketingStudio\AzureOpenAIImageGenerator::class => self::AZURE_ONLY,
     ];
 
     public static function forFeature(string $feature, array $options = []): MidaConfiguredProvider
