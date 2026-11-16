@@ -35,7 +35,7 @@ test.describe('CEO — painel da equipa, seletor de datas', () => {
 
     // Nomes dos meses (seletor de mês): em português.
     const months = (await picker.locator('.rdrMonthPicker option').allInnerTexts()).map((m) => m.trim());
-    expect(months, `meses: ${months.join(', ')}`).toContain(expect.stringMatching(/^novembro$/i));
+    expect(months.some((m) => /^novembro$/i.test(m)), `meses: ${months.join(', ')}`).toBe(true);
     expect(months.some((m) => /^November$/i.test(m)), `meses: ${months.join(', ')}`).toBe(false);
 
     // As datas no topo do calendário: dd/MM/yyyy, como no botão (não «Nov 1, 2026»).
