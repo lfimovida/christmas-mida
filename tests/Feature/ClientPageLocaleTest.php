@@ -94,7 +94,9 @@ class ClientPageLocaleTest extends TestCase
     public function test_the_validation_messages_follow_the_language_too(): void
     {
         config()->set('features.client_page_languages', ['en']);
-        $proposal = $this->makeProcess(attributes: ['docs_approved_at' => null, 'docs_submitted_at' => null]);
+        // Etapa da janela de documentos: fora dela analysisClosedRefusal() responde
+        // antes do validate() (revisão t44).
+        $proposal = $this->makeProcess(stage: 'Documentos requisitados', attributes: ['docs_approved_at' => null, 'docs_submitted_at' => null]);
 
         $this->withHeaders(['X-Client-Lang' => 'en'])
             ->from(route('public.docs.show', ['token' => $proposal->docs_request_token]))
