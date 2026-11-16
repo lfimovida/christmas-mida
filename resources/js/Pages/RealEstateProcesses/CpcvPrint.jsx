@@ -127,18 +127,23 @@ export default function CpcvPrint({ process, sections = [], clauses = [], deal_i
                             )}
                         </section>
 
-                        <section className="mt-12 grid grid-cols-1 sm:grid-cols-2 gap-10 break-inside-avoid">
-                            {["O promitente-vendedor", "O promitente-comprador"].map((who) => (
-                                <div key={who} className="text-center">
-                                    <div className="border-t border-black pt-2 mt-10">{who}</div>
-                                </div>
-                            ))}
+                        {/* LF-100942 — assinaturas e «Local e data» num só bloco indivisível:
+                            na impressão a linha do local e data ficava sozinha numa folha 2
+                            (a minuta curta passava 12 px da folha; o espaço menor no papel devolve-a a uma folha). */}
+                        <section className="mt-12 print:mt-8 break-inside-avoid">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-10">
+                                {["O promitente-vendedor", "O promitente-comprador"].map((who) => (
+                                    <div key={who} className="text-center">
+                                        <div className="border-t border-black pt-2 mt-10">{who}</div>
+                                    </div>
+                                ))}
+                            </div>
+                            <p className="mt-8 print:mt-4 text-neutral-700">
+                                Local e data:{" "}
+                                <span className={place?.missing ? "text-amber-800 print:text-black italic" : "text-black"}>{place?.value ?? "[a preencher]"}</span>,{" "}
+                                <span className={date?.missing ? "text-amber-800 print:text-black italic" : "text-black"}>{date?.value ?? "[a preencher]"}</span>
+                            </p>
                         </section>
-                        <p className="mt-8 text-neutral-700">
-                            Local e data:{" "}
-                            <span className={place?.missing ? "text-amber-800 print:text-black italic" : "text-black"}>{place?.value ?? "[a preencher]"}</span>,{" "}
-                            <span className={date?.missing ? "text-amber-800 print:text-black italic" : "text-black"}>{date?.value ?? "[a preencher]"}</span>
-                        </p>
                     </article>
                 </div>
             </div>
