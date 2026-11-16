@@ -761,7 +761,9 @@ test('LF-100714 (Vitor 1): a pause during the cursor animation: the driver does 
 });
 
 test('LF-100714 (Vitor 1): the driver refusing because of a pause, with no «Continuar» → paused_by_user', async () => {
-  const w = boot({ driver: { click: { ok: false, error: 'paused' } } });
+  let w;
+  // Real sequence: the driver's own pause message is sent in the same tick as its refusal.
+  w = boot({ driver: { click: { ok: false, error: 'paused' }, onClick: () => w.raw({ kind: 'driver-pause' }, RUN) } });
   w.lib.LIMITS.pauseWaitMs = 200;
   await w.send('start', START);
   assert.equal((await w.send('click', { n: 1, hosts: H })).error, 'paused_by_user');
@@ -859,4 +861,69 @@ test('LF-100714 (Vitor) × LF-100715: type follows the same pause rules (animati
   assert.equal(r2.result.reread, true);
   assert.equal(r2.result.url, `https://${RV}/Agentes/Outra.aspx`);
   assert.deepEqual(v.calls.typed, [], 'the stale field number was never typed into');
+});
+
+// ------------------------------------------------------------- LF-100714 (Vitor's re-test of 3abe5cc74)
+
+test('LF-100714 (Vitor re-test 2): a late «paused» reply after «Continuar» does not pause the task again', async () => {
+  let w;
+  // Pause and «Continuar» both happen during the cursor animation; the driver's refusal arrives after them.
+  const drv = { click: { ok: false, error: 'paused' } };
+  drv.onClick = () => { w.raw({ kind: 'driver-pause' }, RUN); w.raw({ kind: 'driver-resume' }, RUN); delete drv.onClick; };
+  w = boot({ driver: drv });
+  w.lib.LIMITS.pauseWaitMs = 400;
+  await w.send('start', START);
+  const r = await w.send('click', { n: 1, hosts: H });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.result.reread, true, 'the click was not made; Mida gets the current page');
+  assert.equal(clicks(w), 1, 'one driver call, refused');
+  drv.click = { ok: true, kind: 'href' }; // the person's next page; the driver acts normally again
+  const t0 = Date.now();
+  const next = await w.send('click', { n: 1, hosts: H });
+  assert.equal(next.ok, true, JSON.stringify(next));
+  assert.ok(Date.now() - t0 < 300, 'the next command did not wait on a pause: the task is not paused');
+  assert.equal(next.result.reread, undefined, 'after the re-read the next click is a normal click');
+  assert.equal(clicks(w), 2);
+  const banner = w.calls.exec.filter((c) => c.func && c.func.includes('setPaused')).map((c) => JSON.stringify(c.args));
+  assert.equal(banner.at(-1), '[false]', 'the banner ends showing Mida in control, not «em pausa»');
+});
+
+test('LF-100714 (Vitor re-test 2): a refusal whose pause message is still in flight waits for it, then for «Continuar»', async () => {
+  let w;
+  w = boot({ driver: { click: { ok: false, error: 'paused' }, onClick: () => setTimeout(() => w.raw({ kind: 'driver-pause' }, RUN), 60) } });
+  await w.send('start', START);
+  const pending = w.send('click', { n: 1, hosts: H });
+  setTimeout(() => w.raw({ kind: 'driver-resume' }, RUN), 300);
+  const t0 = Date.now();
+  const r = await pending;
+  assert.equal(r.result.reread, true);
+  assert.ok(Date.now() - t0 >= 250, 'the re-read waited for «Continuar», not a snapshot during the pause');
+});
+
+test('LF-100714 (Vitor re-test 3): with the action budget used up, the re-read after a pause still returns the page; the refused action is refunded', async () => {
+  // Budget: start + 1 action.
+  const w = boot();
+  w.lib.LIMITS.runActions = 2;
+  await w.send('start', START);
+  w.raw({ kind: 'driver-pause' }, RUN);
+  await new Promise((r) => setTimeout(r, 20));
+  w.raw({ kind: 'driver-resume' }, RUN);
+  await new Promise((r) => setTimeout(r, 20));
+  const reread = await w.send('click', { n: 1, hosts: H });
+  assert.equal(reread.ok, true, JSON.stringify(reread));
+  assert.equal(reread.result.reread, true, 'a re-read, not run_limit');
+  assert.equal((await w.send('click', { n: 1, hosts: H })).ok, true, 'the one remaining action is still available');
+  assert.equal((await w.send('click', { n: 1, hosts: H })).error, 'run_limit', 'then the budget ends the task as before');
+
+  let v;
+  const drv = { click: { ok: false, error: 'paused' } };
+  drv.onClick = () => { v.raw({ kind: 'driver-pause' }, RUN); v.raw({ kind: 'driver-resume' }, RUN); delete drv.onClick; };
+  v = boot({ driver: drv });
+  v.lib.LIMITS.runActions = 2;
+  await v.send('start', START);
+  assert.equal((await v.send('click', { n: 1, hosts: H })).result.reread, true, 'the driver refused during the animation');
+  drv.click = { ok: true, kind: 'href' };
+  const again = await v.send('click', { n: 1, hosts: H });
+  assert.equal(again.ok, true, `the refused click was refunded: ${JSON.stringify(again)}`);
+  assert.equal((await v.send('click', { n: 1, hosts: H })).error, 'run_limit');
 });

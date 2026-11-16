@@ -103,8 +103,12 @@
   }
 
   // LF-100714 (Vitor, #1168): isPaused is set in the same tick as the person's
-  // input, so an action prepared before it is not performed (click, fetch).
+  // input, so an action prepared before it is not performed (click, fetch, type).
+  // pauseEpoch counts pauses: an action that saw ANY pause during its cursor
+  // animation is cancelled, even if «Continuar» came before the animation ended.
+  var pauseEpoch = 0;
   function setPaused(paused) {
+    if (paused === true && !isPaused) pauseEpoch += 1;
     isPaused = paused === true;
     if (!ui) return;
     ui.msg.textContent = paused ? 'A Mida está em pausa porque mexeu neste separador' : 'A Mida está a controlar este separador';
@@ -259,9 +263,10 @@
     if (!el) return { ok: false, error: 'element_not_found' };
     var g = L.clickGuard(el, cmd, { pageUrl: location.href, builtIn: ctx.builtIn, hosts: ctx.hosts, web: ctx.web === true, allow: ctx.allow });
     if (!g.ok) { log(g.error); return g; }
+    var epoch = pauseEpoch;
     await pointAt(el);
-    // The person used the tab during the cursor animation: the click is not made.
-    if (isPaused) { log('paused'); return { ok: false, error: 'paused' }; }
+    // The person used the tab during the cursor animation (even if they already resumed): no click.
+    if (isPaused || pauseEpoch !== epoch) { log('paused'); return { ok: false, error: 'paused' }; }
     if (g.kind === 'href') {
       log('navigating');
       location.assign(g.href);
@@ -293,9 +298,10 @@
     if (!L.urlAllowed(location.href, { builtIn: ctx.builtIn, hosts: ctx.hosts, web: ctx.web === true, allow: ctx.allow })) {
       return { ok: false, error: 'host_not_allowed' };
     }
+    var epoch = pauseEpoch;
     await pointAt(el);
-    // LF-100714 (Vitor): the person used the tab during the cursor animation: nothing is typed.
-    if (isPaused) { log('paused'); return { ok: false, error: 'paused' }; }
+    // LF-100714 (Vitor): the person used the tab during the cursor animation (even if already resumed): nothing is typed.
+    if (isPaused || pauseEpoch !== epoch) { log('paused'); return { ok: false, error: 'paused' }; }
     el.value = text;
     // Only 'input' (#1176 t3z): a WebForms AutoPostBack field runs __doPostBack →
     // form.submit() on 'change', and form.submit() fires no submit event the
@@ -328,8 +334,9 @@
     if (g.kind === 'href' && !L.fetchAllowed(g.href, location.href, ctx.builtIn, ctx.hosts, ctx.web === true, ctx.allow)) {
       return { ok: false, error: 'host_not_allowed' };
     }
+    var epoch = pauseEpoch;
     await pointAt(el);
-    if (isPaused) { log('paused'); return { ok: false, error: 'paused' }; }
+    if (isPaused || pauseEpoch !== epoch) { log('paused'); return { ok: false, error: 'paused' }; }
     return g;
   }
 
