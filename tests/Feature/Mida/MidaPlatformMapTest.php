@@ -296,6 +296,13 @@ class MidaPlatformMapTest extends TestCase
             $this->assertStringContainsString('as notificações não são pedidos de suporte', $map, $role);
         }
         $this->assertContains('/tickets', $this->getRoutes());
+
+        // /tickets mostra só os do próprio, a todos; gerir todos é /admin/tickets
+        // (role:SuperAdmin|CEO), só no mapa de quem o abre.
+        $this->assertContains('/admin/tickets', $this->mapPaths(MidaSystemPrompt::platformMap(MidaEvalGrader::fakeUser('CEO'))));
+        foreach (['Consultant', 'CreditManager', 'FinancialDirector'] as $role) {
+            $this->assertNotContains('/admin/tickets', $this->mapPaths(MidaSystemPrompt::platformMap(MidaEvalGrader::fakeUser($role))), $role);
+        }
     }
 
     /**
