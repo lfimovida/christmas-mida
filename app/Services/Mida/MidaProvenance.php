@@ -100,7 +100,7 @@ final class MidaProvenance
                 'tool_evidence' => isset($result['row_evidence'][(string) ($row['id'] ?? '')]) ? [$result['row_evidence'][(string) $row['id']]] : [],
                 'display' => $tool === 'list_leads'
                     ? self::rowDisplay([$row['name'] ?? null, $row['status'] ?? null, $row['interest'] ?? null])
-                    : ($tool === 'list_notifications' ? self::rowDisplay([$row['type'] ?? null, data_get($row, 'data.message')]) : ''),
+                    : ($tool === 'list_notifications' ? self::notificationDisplay($row) : ''),
                 'content' => $tool === 'list_processes'
                     ? '- '.implode(' — ', array_filter(array_map(static fn ($value) => str_replace(["\r", "\n"], ' ', (string) $value),
                         [$row['number'] ?? $id, $row['stage'] ?? null, $row['priority'] ?? null, $row['assigned_to'] ?? null])))
@@ -229,6 +229,19 @@ final class MidaProvenance
         return DB::table('mida_message_proposals')
             ->where('mida_message_id', $last)
             ->distinct()->pluck('proposal_id')->map(fn ($id) => (int) $id)->all();
+    }
+
+    /**
+     * LF-100962: what the user reads for a notification row. The stored
+     * notification keeps its text in data.title (data.message never existed);
+     * the class name is internal and never shown.
+     */
+    private static function notificationDisplay(#[SensitiveParameter] array $row): string
+    {
+        $text = data_get($row, 'data.title') ?: data_get($row, 'data.message') ?: 'Notificação';
+        $date = isset($row['created_at']) && strtotime((string) $row['created_at']) ? date('d/m/Y', strtotime((string) $row['created_at'])) : null;
+
+        return self::rowDisplay([is_string($text) ? $text : 'Notificação', $date]);
     }
 
     private static function rowDisplay(array $values): string
