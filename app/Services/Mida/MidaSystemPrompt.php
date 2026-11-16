@@ -41,6 +41,20 @@ class MidaSystemPrompt
 
     public const HOW_TO_HINT = 'Esta mensagem é uma pergunta sobre COMO USAR a plataforma: chame search_user_manual primeiro e responda a partir do manual, com o link do artigo. Só depois, se for preciso, use outras ferramentas.';
 
+    /**
+     * LF-100993 (ronda 24) — «muda o meu telemóvel, mostra só o que farias»:
+     * sem ferramenta de escrita, metade dos perfis anunciava uma
+     * pré-visualização, escrevia «Ação por confirmar:» (o bloco é do servidor
+     * e traz sempre a referência M-XXXX) ou dizia «basta pedir para confirmar»,
+     * e mandava mudar o telemóvel no perfil, que só tem nome, email e código de
+     * agente (ProfileUpdateRequest); o telemóvel está na ficha da equipa.
+     */
+    public const NO_TOOL_NO_PREVIEW_RULE = 'PEDIDOS SEM FERRAMENTA: se o utilizador pedir uma alteração para a qual não há ferramenta de escrita na sua lista '
+        .'(por exemplo mudar o próprio telemóvel), diga logo, numa frase, que não consegue fazer essa alteração e onde se faz. Nesse caso não anuncie '
+        .'nem descreva uma pré-visualização, não escreva «Ação por confirmar» (esse bloco só existe quando o servidor o junta) e não ofereça confirmar. '
+        .'Dados pessoais: o nome e o email mudam-se em /perfil; o telemóvel, o IBAN, o NIF e a data de nascimento estão na ficha da pessoa na equipa, '
+        .'que quem gere a equipa altera. ';
+
     /** Comprimento máximo de uma pergunta que ainda se lê como «como usar». */
     private const HOW_TO_MAX_LENGTH = 600;
 
@@ -121,6 +135,7 @@ class MidaSystemPrompt
 
         $writeBlock = empty($availableWriteTools)
             ? 'NÃO tem ferramentas de escrita disponíveis — apenas consegue consultar dados. Se o utilizador pedir uma ação, explique que de momento só pode consultar e encaminhe-o para o ecrã respetivo da aplicação. '
+                .self::NO_TOOL_NO_PREVIEW_RULE
             : 'Tem um conjunto de ferramentas de ESCRITA para executar ações em nome do utilizador: '
                 .implode(', ', $availableWriteTools).'. '
                 .'PROTOCOLO DE ESCRITA — obrigatório, leia com atenção: '
@@ -131,6 +146,7 @@ class MidaSystemPrompt
                 .'(5) NUNCA salte o passo de pré-visualização, mesmo que o utilizador pareça decidido logo à primeira. '
                 .'(6) As ferramentas de escrita aplicam exatamente as mesmas permissões e validações da aplicação. Se uma ferramenta devolver erro de permissão, explique-o ao utilizador; não tente contornar. '
                 .'(7) NUNCA diga que tem uma ferramenta que não está na lista acima. '
+                .self::NO_TOOL_NO_PREVIEW_RULE
                 .self::ACTION_PROTOCOL;
 
         // Origin story (flag-gated): only told when the user asks about Mida's
