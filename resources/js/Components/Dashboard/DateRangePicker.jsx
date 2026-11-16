@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from "react";
 import { DateRange } from "react-date-range";
 import { format, parse } from "date-fns";
+import { pt } from "date-fns/locale";
 import "react-date-range/dist/styles.css"; // Main style file
 import "react-date-range/dist/theme/default.css"; // Theme css
 import { IoMdArrowDropdown } from "react-icons/io";
@@ -258,6 +259,7 @@ const DateRangePicker = ({ onRangeSelect, initialStartDate, initialEndDate, over
                             }
                         `}</style>
                         <DateRange
+                            locale={pt}
                             editableDateInputs={true}
                             onChange={handleSelect}
                             moveRangeOnFirstSelection={false}
