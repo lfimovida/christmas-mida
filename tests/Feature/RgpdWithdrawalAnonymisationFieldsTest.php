@@ -65,6 +65,38 @@ class RgpdWithdrawalAnonymisationFieldsTest extends TestCase
         $this->assertSame($givenAt->format('Y-m-d H:i:s'), Carbon::parse($after->marketing_consent_at)->format('Y-m-d H:i:s'));
     }
 
+    public function test_every_holder_loses_every_identifying_field_and_the_whatsapp_evidence(): void
+    {
+        [, $consent, $holder, $coHolder] = $this->makeConsentedProcess();
+        foreach ([$holder, $coHolder] as $h) {
+            $h->forceFill([
+                'birth_date'             => '1985-04-12',
+                'whatsapp_opt_in'        => true,
+                'whatsapp_opt_in_at'     => now()->subWeek(),
+                'whatsapp_opt_in_by'     => User::query()->value('id'),
+                'whatsapp_opt_in_source' => AccountHolder::WHATSAPP_SOURCE_STAFF,
+                'whatsapp_opt_in_text'   => 'Autorizo o contacto por WhatsApp.',
+                'whatsapp_opt_in_ip'     => '10.0.0.9',
+            ])->save();
+        }
+
+        $this->withdraw($consent);
+
+        // Both titulares, including the one who did not press the button.
+        foreach (['first holder' => $holder, 'co-holder' => $coHolder] as $who => $h) {
+            $a = $h->fresh();
+            $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $a->name, "$who name");
+            $this->assertSame('removido@removido.local', $a->email, "$who email");
+            $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $a->phone_number, "$who phone");
+            $this->assertNull($a->nif, "$who nif");
+            $this->assertNull($a->birth_date, "$who birth_date");
+            $this->assertFalse($a->whatsapp_opt_in, "$who whatsapp_opt_in");
+            foreach (['at', 'by', 'source', 'text', 'ip'] as $f) {
+                $this->assertNull($a->getAttribute("whatsapp_opt_in_$f"), "$who whatsapp_opt_in_$f");
+            }
+        }
+    }
+
     private function withdraw(ProposalRgpdConsent $consent): void
     {
         $this->assertSame(
