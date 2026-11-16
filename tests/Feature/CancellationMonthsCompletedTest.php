@@ -73,6 +73,13 @@ class CancellationMonthsCompletedTest extends TestCase
         $this->assertSame(3, $this->months('2025-01-15', '2025-04-15'));
     }
 
+    /** C3 (t41 review): a cancellation inside the first month still credits one paid month, so 11/12 comes back, never 12/12. */
+    public function test_a_first_month_cancellation_credits_one_month(): void
+    {
+        $this->assertSame(1, $this->months('2025-01-15', '2025-01-20'));
+        $this->assertSame(1, $this->months('2025-01-15', '2025-01-15'));
+    }
+
     /** C5: with no cancel_date the close of the commission month is the cut-off, not today. */
     public function test_without_cancel_date_the_commission_month_close_is_the_cut_off(): void
     {
