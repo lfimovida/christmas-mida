@@ -1,4 +1,4 @@
-import { test } from '../../fixtures/test';
+import { test, expect } from '../../fixtures/test';
 import { gotoReady } from '../../helpers/wait.helper';
 import { expectNoPageErrors } from '../../helpers/page-errors.helper';
 import { expectPanelDrawn } from '../../helpers/panel-drawn.helper';
@@ -22,7 +22,9 @@ test.describe('SuperAdmin — o painel nunca abre em branco', () => {
 
   for (const path of SUPERADMIN_ROUTES) {
     test(`${path} desenha um painel`, async ({ page, pageErrors }) => {
-      await gotoReady(page, path);
+      const res = await gotoReady(page, path);
+      // Um 403/erro com texto no <main> passaria a verificação do painel: 200 primeiro.
+      expect(res?.status(), path).toBe(200);
       await expectPanelDrawn(page, path);
       expectNoPageErrors(pageErrors);
     });
@@ -35,7 +37,9 @@ test.describe('Coordenador(a) — /painel/leads (cartão «Leads» da página in
   test.use({ role: 'coordinator' });
 
   test('/painel/leads desenha um painel', async ({ page, pageErrors }) => {
-    await gotoReady(page, '/painel/leads');
+    const res = await gotoReady(page, '/painel/leads');
+    // Um 403/erro com texto no <main> passaria a verificação do painel: 200 primeiro.
+    expect(res?.status(), '/painel/leads').toBe(200);
     await expectPanelDrawn(page, '/painel/leads');
     expectNoPageErrors(pageErrors);
   });
@@ -47,7 +51,9 @@ test.describe('CEO — controlo da verificação', () => {
   test.use({ role: 'ceo' });
 
   test('/painel/analisar desenha um painel', async ({ page, pageErrors }) => {
-    await gotoReady(page, '/painel/analisar');
+    const res = await gotoReady(page, '/painel/analisar');
+    // Um 403/erro com texto no <main> passaria a verificação do painel: 200 primeiro.
+    expect(res?.status(), '/painel/analisar').toBe(200);
     await expectPanelDrawn(page, '/painel/analisar');
     expectNoPageErrors(pageErrors);
   });
