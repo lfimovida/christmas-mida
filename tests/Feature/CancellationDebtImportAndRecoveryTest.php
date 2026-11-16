@@ -177,4 +177,28 @@ class CancellationDebtImportAndRecoveryTest extends TestCase
         $this->assertSame([-100.0, 200.0, 'Abate 2'], $this->ledger($this->agent)[2]);
         $this->assertSame(200.0, CancellationDebtBalance::latestBalanceFor($this->agent->id));
     }
+
+    // ── Editar o saldo inicial ──────────────────────────────────────────
+
+    /**
+     * Mudar o saldo inicial reescreve o saldo corrente de TODAS as linhas
+     * seguintes: 100 → 200 com um abate de 30 depois deixa a dívida em 170,
+     * não nos 70 antigos.
+     */
+    public function test_editing_the_opening_debt_rewrites_the_running_balance_after_it(): void
+    {
+        $this->entry($this->agent, 'imported', 100.0, 100.0, 'Saldo inicial');
+        $this->entry($this->agent, 'manual_recovery', -30.0, 70.0, 'Abate');
+
+        $this->actingAs($this->ceo)
+            ->postJson(route('cancellation-debt.opening-balances', $this->agent), ['opening_debt' => 200])
+            ->assertOk()
+            ->assertJsonPath('opening_debt', 200)
+            ->assertJsonPath('debt_balance', 170);
+
+        $this->assertSame([[200.0, 200.0], [-30.0, 170.0]], array_map(
+            fn ($row) => [$row[0], $row[1]],
+            $this->ledger($this->agent)
+        ));
+    }
 }
