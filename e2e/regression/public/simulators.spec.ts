@@ -597,6 +597,17 @@ test.describe('Simuladores públicos', () => {
     // D7 corrigido (LF-100369): o VH mostra todos os erros junto aos campos
     // (como o VP, LF-100259) e foca o primeiro, em vez de um toast por campo.
     await gotoReady(page, '/publico/simular/vida-habitacao');
+    // LF-100956 (t3z): um formulário inválido não pode sair; se a validação partir,
+    // o POST é BLOQUEADO aqui (nunca chega ao DEV nem à Real Vida) e o teste falha.
+    const posts: string[] = [];
+    await page.route('**/*', async (route) => {
+      if (route.request().method() === 'POST') {
+        posts.push(route.request().url());
+        await route.abort();
+        return;
+      }
+      await route.fallback();
+    });
     await page.getByRole('button', { name: 'Simular', exact: true }).click();
 
     const fieldErrors = page.locator('p', {
@@ -605,6 +616,7 @@ test.describe('Simuladores públicos', () => {
     await expect(fieldErrors.first()).toBeVisible();
     expect(await fieldErrors.count(), 'Prazo e Projeção assinalados ao mesmo tempo').toBeGreaterThanOrEqual(2);
     await expect(page.locator('input[name="prazo"]')).toBeFocused();
+    expect(posts, 'nenhum POST com o formulário inválido').toEqual([]);
   });
 
   test('D4 — erro da seguradora mostra o bloco de contacto', async ({ page }) => {
