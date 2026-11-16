@@ -319,4 +319,37 @@ class MidaPlatformMapTest extends TestCase
 
         $this->assertContains('/academia/contrato', $this->getRoutes());
     }
+
+    /**
+     * LF-100973 — ronda 15: a Mida não conhecia o módulo de Imobiliário e
+     * mandava a angariação para os processos de crédito.
+     */
+    public function test_the_real_estate_module_is_in_the_map_of_who_opens_it(): void
+    {
+        foreach ([...\App\Models\RealEstateProcess::allowedRoles()] as $role) {
+            $map = $this->mapFor($role);
+            $this->assertContains('/imobiliario/processos', $this->mapPaths($map), $role);
+            $this->assertContains('/imobiliario/processos/criar', $this->mapPaths($map), $role);
+            $this->assertStringContainsString('Reenviar pedido ao proprietário', $map, $role);
+            $this->assertStringContainsString('cartão CPCV', $map, $role);
+            $this->assertStringContainsString('NÃO são os processos de crédito', $map, $role);
+        }
+        foreach (['Trainee', 'CreditManager', 'MarketingDirector'] as $role) {
+            $user = MidaEvalGrader::fakeUser($role);
+            $this->assertFalse(\App\Http\Controllers\RealEstateProcessController::canOpen($user), $role);
+            $this->assertNotContains('/imobiliario/processos', $this->mapPaths($this->mapFor($role)), $role);
+        }
+        foreach (['CEO', 'Consultant', 'Trainee', 'CreditManager'] as $role) {
+            $user = MidaEvalGrader::fakeUser($role);
+            $this->assertSame(
+                \App\Support\HousingManagementAccess::allows($user),
+                in_array('/admin/imoveis', $this->mapPaths($this->mapFor($role)), true),
+                $role,
+            );
+            $this->assertContains('/imobiliario', $this->mapPaths($this->mapFor($role)), $role);
+        }
+        foreach (['/imobiliario', '/imobiliario/processos', '/imobiliario/processos/criar', '/admin/imoveis'] as $path) {
+            $this->assertContains($path, $this->getRoutes(), $path);
+        }
+    }
 }
