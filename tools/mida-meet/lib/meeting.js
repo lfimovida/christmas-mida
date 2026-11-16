@@ -87,7 +87,7 @@ export class Meeting {
         this.participants = new Map(meta.participants ? Object.entries(meta.participants) : []);
         this.pendingBare = new Map(); // speaker → expiry ms
         this.early = null; // LF-101019: the pending { offsetSec, speaker, text, forceWeak, s, e, armed, timer } «Mida, …» seen in a partial
-        this.earlyFired = []; // LF-101019: early answers already fired (60 s), matched by the finals of the same phrase
+        this.earlyFired = []; // LF-101019: early answers already fired (120 s: Azure finals on mixed audio can trail by ~30 s or more), matched by the finals of the same phrase
         this.assistantPending = 0; // LF-100582: until when a plain «sim»/«não» answers Mida's «Confirma …?»
         this.assistantInFlight = 0; // /assistant requests running (a yes said meanwhile is not an answer)
         this.chain = Promise.resolve();
@@ -601,7 +601,7 @@ export class Meeting {
 
     pruneEarlyFired() {
         const now = Date.now();
-        this.earlyFired = this.earlyFired.filter((f) => now - f.at < 60000);
+        this.earlyFired = this.earlyFired.filter((f) => now - f.at < 120000);
     }
 
     firedEarlyFor(offsetSec, s, e) {
@@ -1332,10 +1332,18 @@ function keyWords(rest) {
 function sameRequest(fired, text) {
     const d = detect(text);
     if (d.kind === 'none') return true;
-    const got = normWords(d.rest || '');
+    // The request is cut like the early one: a mid-phrase call («Bom dia a todos, Mida, qual é o
+    // estado?») is the words after her name, not the whole phrase (detect() keeps it for a mention).
+    let rest = d.rest || '';
+    if (d.kind === 'mention') {
+        const cand = earlyCandidate(text);
+        if (!cand) return true; // third person / no request: nothing new to answer
+        rest = detect(cand.text).rest || '';
+    }
+    const got = normWords(rest);
     const answered = new Set(fired.words);
     const added = got.filter((w) => !answered.has(w));
-    const keys = keyWords(d.rest);
+    const keys = keyWords(rest);
     if (added.some((w) => keys.has(w))) return false;
     if (added.length <= 2) return true;
     return fired.words.length >= 5 && fired.words.every((w, i) => got[i] === w);

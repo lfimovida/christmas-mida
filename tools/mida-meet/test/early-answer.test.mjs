@@ -269,9 +269,28 @@ test('t44: a final swallowed as a repeat leaves a decision row (no platform even
 test('t3y LOW: the fired list is pruned when a new early answer fires, not only on a final', async () => {
     const { m } = meeting();
     avatar(m);
-    m.earlyFired.push({ offsetSec: 1, s: 1, e: 2, words: ['x'], state: 'answered', finals: [], at: Date.now() - 61000 });
+    m.earlyFired.push({ offsetSec: 1, s: 1, e: 2, words: ['x'], state: 'answered', finals: [], at: Date.now() - 121000 });
     m.onPartial({ text: 'mida qual é o estado do processo', offsetSec: 4, durationSec: 2 });
     m.maybeAnswerEarly('Ana');
     await settle(m);
     assert.deepEqual(m.earlyFired.map((f) => f.offsetSec), [4]);
+});
+
+// ---- review round 3 (#1390: t3y a1 HIGH) ----
+test('t3y: a mid-phrase early answer is not answered again by its whole (unsplit) final', async () => {
+    const { m, deps } = meeting();
+    const av = avatar(m);
+    m.onPartial({ text: 'bom dia a todos mida qual é o estado', offsetSec: 30, durationSec: 6 });
+    m.maybeAnswerEarly('Ana');
+    await settle(m);
+    assert.equal(av.spoken().length, 1);
+    await m.onFinal({ text: 'Bom dia a todos, Mida, qual é o estado?', offsetSec: 30, durationSec: 6 });
+    await m.chain;
+    assert.equal(av.spoken().length, 1, 'spoken once');
+    assert.ok(decisions(m).some((d) => d.kind === 'early-final-skipped'));
+    // ... but a name added after her name in the same kind of phrase is answered again
+    await m.onFinal({ text: 'Bom dia a todos, Mida, qual é o estado do processo da Joana?', offsetSec: 31, durationSec: 6 });
+    await m.chain;
+    assert.equal(av.spoken().length, 2);
+    assert.ok(wakeCalls(deps).length >= 1);
 });
