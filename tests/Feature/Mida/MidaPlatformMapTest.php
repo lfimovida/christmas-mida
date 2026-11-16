@@ -285,6 +285,20 @@ class MidaPlatformMapTest extends TestCase
     }
 
     /**
+     * LF-100966 — a caixa de tickets (/tickets) é de todos: sem a linha no mapa a
+     * Mida dizia que não havia pedidos de suporte, ou lia notificações como tal.
+     */
+    public function test_support_tickets_are_in_every_map_and_are_not_notifications(): void
+    {
+        foreach (['CEO', 'FinancialDirector', 'NationalCoordinator', 'Consultant', 'CreditManager', 'Trainee'] as $role) {
+            $map = MidaSystemPrompt::platformMap(MidaEvalGrader::fakeUser($role));
+            $this->assertContains('/tickets', $this->mapPaths($map), $role);
+            $this->assertStringContainsString('as notificações não são pedidos de suporte', $map, $role);
+        }
+        $this->assertContains('/tickets', $this->getRoutes());
+    }
+
+    /**
      * LF-1488 — «onde está o meu contrato?»: o cartão «O Meu Contrato» (LF-1161)
      * segue ConsultantContractAccess, por pessoa. A Mida só encaminha a quem o tem.
      */

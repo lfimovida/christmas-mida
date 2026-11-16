@@ -367,6 +367,12 @@ class MidaSystemPrompt
             $lines[] = 'Documentos → /documentos. Calendário → /calendario.';
         }
         $lines[] = 'Notificações → /notificacoes.';
+        // LF-100966 — a caixa de tickets é de todos (routes/web.php, LF-100391); sem
+        // esta linha a Mida dizia que não havia pedidos de suporte na plataforma,
+        // ou apresentava notificações como se fossem pedidos de suporte.
+        $lines[] = 'Pedidos de suporte (tickets) → /tickets ('.(\App\Models\SupportTicket::canManage($user)
+            ? 'todos os pedidos, para ver e gerir'
+            : 'abrir um pedido de ajuda e ver o estado dos seus').'; as notificações não são pedidos de suporte).';
         // LF-1488 — «O Meu Contrato» (LF-1161): a mesma regra do cartão e da página
         // (ConsultantContractAccess), por pessoa e não por cargo. A página inicial
         // do formando também o tem (TraineeResponsibilities.jsx desenha-o; o
