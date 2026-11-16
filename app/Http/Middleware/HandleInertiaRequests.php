@@ -268,6 +268,8 @@ class HandleInertiaRequests extends Middleware
                 'experimental' => Features::experimental(),
                 // LF-1683 — banda escura da Plataforma 2.0 (desligada por omissão).
                 'platformV2Shell' => Features::platformV2Shell(),
+                // LF-1814 — línguas do seletor das páginas do cliente ([] = sem seletor).
+                'clientPageLanguages' => Features::clientPageLanguages(),
             ],
         ];
     }

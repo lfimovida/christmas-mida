@@ -51,4 +51,17 @@ final class Features
     {
         return (bool) config('features.accounting', false);
     }
+
+    /**
+     * LF-1814 — línguas das páginas do cliente além do português
+     * (CLIENT_PAGE_TRANSLATION=en). Lista vazia = sem seletor.
+     *
+     * @return list<string>
+     */
+    public static function clientPageLanguages(): array
+    {
+        $langs = config('features.client_page_languages', []);
+
+        return is_array($langs) ? array_values(array_intersect(['en'], $langs)) : [];
+    }
 }

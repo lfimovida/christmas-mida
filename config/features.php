@@ -91,4 +91,19 @@ return [
         FILTER_VALIDATE_BOOLEAN
     ),
 
+    /*
+    | LF-1814 — tradução das páginas do cliente (fase 1: inglês). Lista de
+    | línguas, além do português, que o cliente pode escolher no seletor das
+    | páginas públicas já migradas: CLIENT_PAGE_TRANSLATION=en. Ausente ou vazia
+    | (o caso da Coolify): nenhuma, sem seletor, a página fica como hoje. Só se
+    | aceitam as línguas que existem (hoje só `en`); o resto é ignorado. Liga-se
+    | depois de uma pessoa rever as traduções. Lê-se
+    | App\Support\Features::clientPageLanguages() (ou
+    | `features.clientPageLanguages` no frontend).
+    */
+    'client_page_languages' => array_values(array_intersect(
+        ['en'],
+        array_map('trim', explode(',', strtolower((string) EnvDefault::get('CLIENT_PAGE_TRANSLATION', ''))))
+    )),
+
 ];

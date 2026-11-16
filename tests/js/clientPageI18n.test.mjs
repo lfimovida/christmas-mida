@@ -1,0 +1,172 @@
+// LF-1814 — tradução das páginas do cliente (fase 1: inglês, atrás de
+// CLIENT_PAGE_TRANSLATION). Guarda quatro coisas:
+//   1. o núcleo (core.js): línguas ligadas, escolha guardada, plurais, marcação;
+//   2. cada dicionário de resources/js/i18n tem as MESMAS chaves, variáveis {x}
+//      e etiquetas <b> em todas as línguas (uma chave em falta mostrava a chave);
+//   3. uma página já migrada não volta a ter texto português solto no JSX;
+//   4. a página de documentos: sem a flag fica em português e sem seletor;
+//      com `en` ligado e escolhido, sai em inglês, com o aviso e com o texto
+//      escrito pela equipa marcado como português.
+//
+// Correr: `node --test tests/js/clientPageI18n.test.mjs`.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join, dirname, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createRequire } from 'node:module';
+import { loadPage, renderPage, plain } from './renderPage.mjs';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const root = resolve(here, '..', '..');
+const require = createRequire(join(root, 'package.json'));
+const { parse } = require('@babel/parser');
+const traverse = require('@babel/traverse').default;
+
+const core = await import(pathToFileURL(join(root, 'resources/js/i18n/core.js')).href);
+
+// ── 1. núcleo ────────────────────────────────────────────────────────────────
+test('línguas: português sempre; só as que o ambiente liga e que existem', () => {
+    assert.deepEqual(core.enabledLanguages(undefined), ['pt']);
+    assert.deepEqual(core.enabledLanguages({ clientPageLanguages: [] }), ['pt']);
+    assert.deepEqual(core.enabledLanguages({ clientPageLanguages: ['en'] }), ['pt', 'en']);
+    assert.deepEqual(core.enabledLanguages({ clientPageLanguages: ['en', 'xx', 'pt'] }), ['pt', 'en']);
+    assert.deepEqual(core.enabledLanguages({ clientPageLanguages: 'en' }), ['pt'], 'lixo = desligado');
+});
+
+test('escolha guardada: só vale se a língua estiver ligada', () => {
+    assert.equal(core.pickLanguage('en', ['pt', 'en']), 'en');
+    assert.equal(core.pickLanguage('en', ['pt']), 'pt', 'flag desligada depois de escolher = português');
+    assert.equal(core.pickLanguage(null, ['pt', 'en']), 'pt');
+});
+
+test('translate: variáveis, plurais, e português quando falta a chave', () => {
+    const d = { pt: { a: 'Olá, {name}!', n_one: '{count} documento', n_other: '{count} documentos', only: 'só pt' }, en: { a: 'Hello, {name}!', n_one: '{count} document', n_other: '{count} documents' } };
+    assert.equal(core.translate(d, 'en', 'a', { name: 'Ana' }), 'Hello, Ana!');
+    assert.equal(core.translate(d, 'pt', 'n', { count: 1 }), '1 documento');
+    assert.equal(core.translate(d, 'en', 'n', { count: 3 }), '3 documents');
+    assert.equal(core.translate(d, 'en', 'only'), 'só pt');
+    assert.equal(core.translate(d, 'en', 'nada'), 'nada');
+});
+
+test('parseRich: etiquetas viram pedaços, nunca HTML', () => {
+    assert.deepEqual(core.parseRich('a <b>b</b> c'), ['a ', { tag: 'b', children: 'b' }, ' c']);
+    assert.deepEqual(core.parseRich('<script>x</script>'), [{ tag: 'script', children: 'x' }], 'sem função para a etiqueta, o componente mostra só o texto');
+});
+
+// ── 2. dicionários ───────────────────────────────────────────────────────────
+const i18nDir = join(root, 'resources/js/i18n');
+const dictFiles = readdirSync(i18nDir).filter((f) => f.endsWith('.js') && f !== 'core.js');
+test('premissa: há dicionários para verificar', () => assert.ok(dictFiles.length >= 1));
+
+for (const f of dictFiles) {
+    test(`${f}: mesmas chaves, variáveis e etiquetas em todas as línguas`, async () => {
+        const dict = (await import(pathToFileURL(join(i18nDir, f)).href)).default;
+        assert.ok(dict.pt && Object.keys(dict.pt).length > 0, 'o português é a fonte');
+        for (const lang of Object.keys(dict).filter((l) => l !== 'pt')) {
+            assert.ok(Object.prototype.hasOwnProperty.call(core.LANGUAGES, lang), `${lang} não está em LANGUAGES`);
+            assert.deepEqual(Object.keys(dict[lang]).sort(), Object.keys(dict.pt).sort(), `${lang}: chaves diferentes do pt`);
+            for (const k of Object.keys(dict.pt)) {
+                assert.deepEqual(core.placeholders(dict[lang][k]), core.placeholders(dict.pt[k]), `${lang}.${k}: variáveis`);
+                assert.deepEqual(core.richTags(dict[lang][k]), core.richTags(dict.pt[k]), `${lang}.${k}: etiquetas`);
+                assert.ok(dict[lang][k].trim(), `${lang}.${k}: vazio`);
+            }
+        }
+    });
+}
+
+// ── 3. páginas migradas sem texto solto ──────────────────────────────────────
+// Uma página entra aqui quando toda a sua cópia passa pelo dicionário.
+const MIGRATED = ['resources/js/Pages/Public/DocumentsRequest.jsx'];
+// Texto que não se traduz: marcas, contactos, símbolos.
+const ALLOWED = [/^L&F$/, /^\+351[\d ]+$/, /financiamento@lfimovida\.pt$/, /^📍 Rua João Pinto Delgado/, /^Urbanização Encosta do Vau da Rocha/];
+const isProse = (txt) => {
+    const t = txt.replace(/\s+/g, ' ').trim();
+    if (!/\p{L}{2,}/u.test(t)) return false;
+    return !ALLOWED.some((re) => re.test(t));
+};
+export function looseText(src) {
+    const ast = parse(src, { sourceType: 'module', plugins: ['jsx'] });
+    const out = [];
+    const ATTRS = new Set(['title', 'placeholder', 'aria-label', 'alt']);
+    traverse(ast, {
+        JSXText(p) { if (isProse(p.node.value)) out.push(`${p.node.loc.start.line}: ${p.node.value.trim().slice(0, 60)}`); },
+        JSXAttribute(p) {
+            const v = p.node.value;
+            if (ATTRS.has(p.node.name.name) && v?.type === 'StringLiteral' && isProse(v.value)) out.push(`${p.node.loc.start.line}: ${p.node.name.name}="${v.value.slice(0, 60)}"`);
+        },
+        'StringLiteral|TemplateLiteral'(p) {
+            // texto dentro de {…} entre filhos JSX (ex.: {x ? 'Sim' : 'Não'})
+            const inChild = p.findParent((q) => q.isJSXExpressionContainer() && !q.parentPath.isJSXAttribute());
+            if (!inChild) return;
+            if (p.findParent((q) => q.isCallExpression())) return; // t("…"), route("…"), cn("…")
+            if (p.parentPath.isJSXAttribute() || p.findParent((q) => q.isJSXAttribute())) return;
+            const val = p.node.type === 'StringLiteral' ? p.node.value : p.node.quasis.map((q) => q.value.cooked).join(' ');
+            if (p.parentPath.isBinaryExpression() || p.parentPath.isObjectProperty()) return; // comparações e chaves
+            if (/\s/.test(val.trim()) || /[À-ú]/.test(val) ? isProse(val) : false) out.push(`${p.node.loc.start.line}: '${val.slice(0, 60)}'`);
+        },
+    });
+    return out;
+}
+test('âncora: texto solto é apanhado; chaves e marcas não', () => {
+    assert.equal(looseText('const x = <p>Olá mundo</p>;').length, 1);
+    assert.equal(looseText('const x = <p>{ok ? "Já enviado" : "Por enviar"}</p>;').length, 2);
+    assert.equal(looseText('const x = <a title="Abrir numa nova aba">x</a>;').length, 1, 'o título conta; um «x» de uma letra não');
+    assert.equal(looseText('const x = <p>{t("a.b")} <strong>L&F</strong> {" "}</p>;').length, 0);
+});
+for (const f of MIGRATED) {
+    test(`${f}: sem texto português solto no JSX`, () => {
+        const found = looseText(readFileSync(join(root, f), 'utf8'));
+        assert.deepEqual(found, [], `texto por traduzir (passa-o para o dicionário):\n${found.join('\n')}`);
+    });
+}
+
+// ── 4. a página de documentos, renderizada ───────────────────────────────────
+const stub = `
+export const router = { post() {}, get() {}, visit() {}, delete() {}, on() { return () => {}; } };
+export const usePage = () => ({ props: { errors: {}, auth: { user: null }, creditIntermediary: { entity: 'LIBERDADE FINANCEIRA, LDA', nif: '517750201', group: 'G', bdpRegistrationNumber: '1', address: 'a', addressFull: 'a', lenders: [], lendersSentence: '' }, features: globalThis.__features ?? {} } });
+export const Link = ({ children }) => children ?? null;
+export const Head = () => null;
+export const useForm = (data = {}) => ({ data, setData() {}, post() {}, errors: {}, processing: false });
+`;
+const DocumentsRequest = await loadPage('Public/DocumentsRequest.jsx', { inertiaStub: stub });
+const props = {
+    token: 'tok', financingType: 'Crédito Pessoal', isSubmitted: false, isApproved: false, canSubmit: false,
+    hasPending: false, firstHolder: { name: 'Ana Sousa' }, hasSecondHolder: false, rejectionPending: true,
+    rejectionNote: 'Falta a página 2 do recibo.',
+    requiredDocuments: [{ id: 19, order: 1, title: 'Cartão de Cidadão', subtitle: '', is_required: true, is_cc: true, slots: [{ holder_id: 1, holder_label: '1.º Titular', holder_name: 'Ana Sousa', uploaded: [] }] }],
+};
+const render = (features, stored) => {
+    globalThis.__features = features;
+    globalThis.window = { location: { origin: 'https://lf.test', href: 'https://lf.test/docs/tok', search: '' }, localStorage: { getItem: () => stored ?? null, setItem() {} } };
+    globalThis.document = { querySelector: () => null, getElementById: () => null, documentElement: {} };
+    try { return renderPage(DocumentsRequest, props); } finally { delete globalThis.window; delete globalThis.document; }
+};
+
+test('sem a flag: português, sem seletor, sem aviso — mesmo com «en» guardado', () => {
+    const html = render({}, 'en');
+    assert.ok(plain(html).includes('Documentos necessários para'));
+    assert.ok(plain(html).includes('Este link é pessoal e intransmissível.'));
+    assert.ok(!html.includes('aria-haspopup="listbox"'), 'sem seletor');
+    assert.ok(!html.includes('role="note"'), 'sem aviso');
+    assert.ok(!plain(html).includes('Required documents'));
+});
+
+test('flag com en, português escolhido: seletor visível, página igual', () => {
+    const html = render({ clientPageLanguages: ['en'] }, null);
+    assert.ok(html.includes('aria-haspopup="listbox"'), 'o seletor aparece');
+    assert.ok(plain(html).includes('Documentos necessários para'));
+    assert.ok(!html.includes('role="note"'));
+});
+
+test('flag com en e inglês escolhido: inglês, aviso, nota da equipa marcada', () => {
+    const html = render({ clientPageLanguages: ['en'] }, 'en');
+    const text = plain(html);
+    assert.ok(text.includes('Documents required for'), text.slice(0, 300));
+    assert.ok(text.includes('This link is personal and must not be shared.'));
+    assert.ok(text.includes('The Portuguese text is the one that applies.'), 'o aviso');
+    assert.ok(html.includes('<span lang="pt-PT">Falta a página 2 do recibo.</span>'), 'a nota da gestora fica em português, marcada');
+    assert.ok(text.includes('Written in Portuguese by your credit manager; not translated.'));
+    assert.ok(text.includes('Front of ID card') && text.includes('Upload front'));
+    assert.ok(!text.includes('Documentos necessários para'));
+});
