@@ -78,6 +78,7 @@ export default function FlyerPreview({ flyer, className = "", onOverflow }) {
         <div
             ref={sheetRef}
             className={`flyer-sheet bg-white text-black overflow-hidden ${className}`}
+            data-flyer-template={template}
             style={{ aspectRatio: "1 / 1.414", containerType: "inline-size" }}
         >
             {template === "moderno" ? (

@@ -3,13 +3,10 @@
 // 1. Sem fotografia, o moderno sai sobre o azul da marca: sem o marcador claro
 //    «Sem fotografia escolhida» por trás do texto branco, sem o gradiente.
 // 2. Com fotografia: fotografia + gradiente, como antes.
-// 3. A página de impressão força os fundos (print-color-adjust: exact): com
-//    «Gráficos de fundo» desligado no Ctrl+P o azul caía e o texto branco
-//    saía sobre branco.
+// 3. Só o Moderno pede para preservar as cores na impressão.
 //
 // Run: `node tests/js/flyerModernoSemFoto.test.mjs`.
 import assert from 'node:assert';
-import { readFileSync } from 'node:fs';
 import { loadComponent, loadPage, renderPage, plain } from './renderPage.mjs';
 
 let passed = 0;
@@ -52,9 +49,19 @@ test('clássico sem fotografia: igual (marcador na sua caixa)', () => {
     assert.ok(plain(html).includes('Sem fotografia escolhida'));
 });
 
-test('a impressão força os fundos do flyer (print-color-adjust: exact)', () => {
-    const html = renderPage(FlyerPrint, { flyer: { ...flyer('moderno'), template_label: 'Moderno', changes: [] }, process: { id: 1, number: 'LFI.09.001' } });
-    assert.match(html, /\.flyer-sheet, \.flyer-sheet \* \{[^}]*print-color-adjust: exact/);
+test('só o Moderno pede para preservar as cores na impressão', () => {
+    for (const template of ['moderno', 'classico', 'minimal']) {
+        for (const hero of [null, '/storage/x.jpg']) {
+            const html = renderPage(FlyerPrint, {
+                flyer: { ...flyer(template, hero), template_label: template, changes: [] },
+                process: { id: 1, number: 'LFI.09.001' },
+            });
+            const sheet = html.match(/<div\b[^>]*class="flyer-sheet [^"]*"[^>]*>/)?.[0];
+            assert.ok(sheet?.includes(`data-flyer-template="${template}"`), 'falta identificar o modelo na folha');
+            assert.match(html, /\.flyer-sheet\[data-flyer-template=moderno\],\s*\.flyer-sheet\[data-flyer-template=moderno\] \*\s*\{[^}]*;\s*print-color-adjust: exact;/);
+            assert.doesNotMatch(html, /\.flyer-sheet\s*(?:,\s*\.flyer-sheet\s*\*\s*)?\{[^}]*print-color-adjust/);
+        }
+    }
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);
