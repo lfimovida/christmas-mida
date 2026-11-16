@@ -43,9 +43,9 @@ test.describe('CEO — painel da equipa, seletor de datas', () => {
     await expect(inputs.first()).toHaveValue(/^\d{2}\/\d{2}\/\d{4}$/);
     await expect(inputs.nth(1)).toHaveValue(/^\d{2}\/\d{2}\/\d{4}$/);
 
-    // Fecha sem escolher nada.
-    await page.keyboard.press('Escape');
-    await page.mouse.click(5, 5);
+    // Fecha sem escolher nada (o próprio botão alterna o seletor).
+    await trigger.click();
+    await expect(trigger).toHaveAttribute('aria-expanded', 'false');
     expectNoPageErrors(pageErrors);
   });
 });
