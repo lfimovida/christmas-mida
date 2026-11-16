@@ -136,6 +136,52 @@ class MidaForgetForRealTest extends TestCase
         $this->assertSame(2, $provider->turns());
     }
 
+    /** t3z review of #1359: «Esquece, já resolvi» is «never mind», not a forget request. */
+    public function test_never_mind_gets_no_extra_round_and_no_rewrite(): void
+    {
+        [$user, $chat] = $this->fixture('never-mind');
+        $provider = $this->provider()->alwaysAnswers('Claro. O processo 5048 está em análise.');
+
+        $reply = app(MidaChatService::class)->send($chat, $user, 'Esquece, já resolvi com a Liliana. Mostra-me o processo 5048.');
+
+        $this->assertSame(1, $provider->turns());
+        $this->assertSame('Claro. O processo 5048 está em análise.', $reply->content);
+        $this->assertSame(1, MidaMemory::where('user_id', $user->id)->count());
+    }
+
+    /** t3z review of #1359: when only business tools ran, their sentences are not memory claims. */
+    public function test_a_turn_where_only_business_tools_ran_is_not_rewritten(): void
+    {
+        [$user, $chat] = $this->fixture('business');
+        $this->provider()
+            ->willCallTool('get_current_user')
+            ->willAnswer('Ficou registado na sua memória de trabalho do processo.');
+
+        $reply = app(MidaChatService::class)->send($chat, $user, 'Memoriza o número do processo que estou a ver.');
+
+        $this->assertSame('Ficou registado na sua memória de trabalho do processo.', $reply->content);
+    }
+
+    /** t3z review of #1359 LOW: a navigation on a memory turn does not flush «Vou esquecer…». */
+    public function test_a_navigation_on_a_memory_turn_does_not_stream_the_planning_text(): void
+    {
+        // No stored preference: with one, the memory fence already held the deltas back.
+        $user = $this->staff('CEO', 'nav-forget-real@synthetic.test');
+        $this->actingAs($user);
+        $chat = MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
+        $this->provider()
+            ->willCallToolAfterSaying('Vou esquecer isso e abrir as comissões. ', 'navigate_platform', ['destination' => 'commissions']);
+        $deltas = [];
+
+        app(MidaChatService::class)->stream($chat, $user, 'Esquece isso e abre as comissões.', function ($event, $data) use (&$deltas) {
+            if ($event === 'delta') {
+                $deltas[] = $data['text'];
+            }
+        });
+
+        $this->assertStringNotContainsString('Vou esquecer', implode('', $deltas));
+    }
+
     private function fixture(string $tag): array
     {
         $user = $this->staff('CEO', $tag.'-forget-real@synthetic.test');

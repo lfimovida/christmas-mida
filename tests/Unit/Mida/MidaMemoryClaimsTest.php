@@ -22,6 +22,10 @@ class MidaMemoryClaimsTest extends TestCase
             'apaga essa memória' => ['apaga essa memória por favor', true],
             'deixa de te lembrar' => ['deixa de te lembrar disso', true],
             'não te esqueças is remember' => ['Não te esqueças de que prefiro tópicos.', false],
+            // t3z review of #1359: the user's own forgetting, or «never mind».
+            'esqueci-me de anexar' => ['Esqueci-me de anexar o CC do segundo titular, posso enviar agora?', false],
+            'esquece, já resolvi' => ['Esquece, já resolvi com a Liliana. Mostra-me o processo 5048.', false],
+            'o cliente esqueceu-se' => ['O cliente esqueceu-se da assinatura', false],
             'nunca se esqueça is remember' => ['Nunca se esqueça que trato por tu', false],
             'unrelated' => ['Quantos processos tenho em curso?', false],
         ];
@@ -43,6 +47,11 @@ class MidaMemoryClaimsTest extends TestCase
             'lembras-te (a question about the past)' => ['Lembras-te do processo da Ana?', false],
             'lembra-me (a reminder)' => ['Lembra-me amanhã de ligar ao cliente', false],
             'esquece' => [self::FORGET_ASK, false],
+            // t3z review of #1359: filing a document or logging a note.
+            'guarda isto no processo' => ['Guarda isto no processo 5047.', false],
+            'fica a saber (business)' => ['Fica a saber que o cliente já pagou a escritura.', false],
+            'fica a saber (preference)' => ['Fica a saber que, a partir de agora, prefiro tópicos.', true],
+            'lembra-te de enviar (a reminder)' => ['Lembra-te de enviar o email amanhã', false],
         ];
     }
 
@@ -60,6 +69,13 @@ class MidaMemoryClaimsTest extends TestCase
             ['Memorizei que prefere respostas curtas.', 'remember'],
             ['Fica guardado que prefere tópicos.', 'remember'],
             ['Quer que esqueça a preferência por tópicos?', null],
+            ['Apaguei a preferência «respostas curtas».', 'forget'],
+            ['A preferência foi removida.', 'forget'],
+            // t3z review of #1359: business sentences.
+            ['Sem problema. Se se esqueceu de anexar o CC, pode enviá-lo agora no separador Documentos.', null],
+            ['Esqueci-me de mencionar o prazo.', null],
+            ['O documento ficou guardado no processo 5047.', null],
+            ['Registei a nota no processo 5047.', null],
             ['Não guardo esse tipo de informação.', null],
             ['Não tenho nenhuma memória com essa chave.', null],
             ['Para guardar uma preferência de trabalho, use uma conversa sem contexto de processos.', null],
@@ -145,6 +161,22 @@ class MidaMemoryClaimsTest extends TestCase
         $this->assertSame($reply, MidaMemoryClaims::rewrite($reply, 'Prefiro respostas curtas. Quantos processos tenho?', 0, ['Prefere respostas curtas.'], false));
     }
 
+    /** t3z review of #1359: the three business turns keep the model's correct answer. */
+    public static function businessTurns(): array
+    {
+        return [
+            ['Esqueci-me de anexar o CC do segundo titular, posso enviar agora?', 'Sem problema. Se se esqueceu de anexar o CC, pode enviá-lo agora no separador Documentos.'],
+            ['Guarda isto no processo 5047.', 'O documento ficou guardado no processo 5047.'],
+            ['Fica a saber que o cliente já pagou a escritura.', 'Registei a nota no processo 5047.'],
+        ];
+    }
+
+    #[DataProvider('businessTurns')]
+    public function test_business_turns_are_untouched(string $user, string $reply): void
+    {
+        $this->assertSame($reply, MidaMemoryClaims::rewrite($reply, $user, 0, [], true));
+    }
+
     public function test_unrelated_turns_are_untouched(): void
     {
         $reply = "Tem 4 processos em curso:\n- LFS.11.001\n- LFS.11.002\n\nGuardei a lista no ecrã.";
@@ -155,7 +187,7 @@ class MidaMemoryClaimsTest extends TestCase
     public function test_a_second_claim_of_the_same_kind_is_dropped_and_lists_survive(): void
     {
         $out = MidaMemoryClaims::rewrite(
-            "Esqueci isso.\n\n- Esqueci também o resto.\n- Tem 2 processos.",
+            "Esqueci isso.\n\n- Já esqueci também o resto.\n- Tem 2 processos.",
             'esquece isso', 1, [], false,
         );
 

@@ -409,6 +409,8 @@ class MidaChatService
         $forgottenCount = 0;
         $rememberedValues = [];
         $forgetAttempted = false;
+        $memoryToolRan = false;
+        $otherToolRan = false;
         $memoryNudged = false;
         // A memory turn's text may be rewritten at the end: never stream the
         // model's own «esqueci…» live, the server's line is what the user sees.
@@ -474,7 +476,8 @@ class MidaChatService
                 $bufferedDeltas = [];
                 $messages[] = ['role' => 'assistant', 'content' => (string) ($response['content'] ?? '')];
                 $messages[] = ['role' => 'system', 'content' => 'O utilizador pediu para esquecer uma preferência e a ferramenta forget não foi chamada: nada foi esquecido. '
-                    .'Preferências guardadas (chaves): '.implode(', ', $keys).'. Chame agora forget com a chave certa; se não for claro qual é, pergunte ao utilizador qual quer esquecer. Não diga que esqueceu sem chamar a ferramenta.'];
+                    .'Preferências guardadas (chaves): '.implode(', ', $keys).'. Chame agora forget com a chave certa; se não for claro qual é, pergunte ao utilizador qual quer esquecer. Não diga que esqueceu sem chamar a ferramenta. '
+                    .'Se o pedido não for sobre uma destas preferências guardadas, ignore esta nota e responda ao pedido.'];
 
                 continue;
             }
@@ -557,6 +560,11 @@ class MidaChatService
                     $untrustedTool = true;
                 }
                 $forgetAttempted = $forgetAttempted || $tc['name'] === 'forget';
+                if (in_array($tc['name'], ['remember', 'forget'], true)) {
+                    $memoryToolRan = true;
+                } else {
+                    $otherToolRan = true;
+                }
                 $toolStartedAt = microtime(true);
                 $result = ($memoryVersions !== [] || $requiredVersions !== []) && in_array($tc['name'], ['remember', 'forget'], true)
                     ? $store->memoryTool($memoryVersions, $user, $runTool, $requiredVersions) : $runTool();
@@ -640,7 +648,7 @@ class MidaChatService
                     $navigation = $result['navigation'];
                     $final = ['content' => 'A abrir '.$navigation['label'].'…'];
                     if ($emit) {
-                        if ($processIds === [] && $carried === [] && $memoryVersions === []) {
+                        if (! $memoryTurn && $processIds === [] && $carried === [] && $memoryVersions === []) {
                             foreach ($bufferedDeltas as $delta) {
                                 $emit('delta', $delta);
                             }
@@ -700,7 +708,10 @@ class MidaChatService
         // LF-100935 — the model's memory sentences are never the confirmation:
         // what remember/forget really did is written by the server, and a claim
         // with nothing behind it becomes one honest line (MidaMemoryClaims).
-        if (! $emailMode && ! $this->meetingTurn && is_string($final['content'] ?? null) && $final['content'] !== '') {
+        // A turn where only business tools ran (a filed document, a process
+        // note) is not a memory turn: its «guardado/registei» is that tool's.
+        if (! $emailMode && ! $this->meetingTurn && is_string($final['content'] ?? null) && $final['content'] !== ''
+            && ($memoryToolRan || ! $otherToolRan)) {
             $rewritten = MidaMemoryClaims::rewrite(
                 $final['content'], $userText, $forgottenCount, $rememberedValues,
                 $forgottenCount === 0 && MidaMemoryClaims::forgetRequest($userText) && app(MidaMemoryService::class)->all($user)->isNotEmpty(),

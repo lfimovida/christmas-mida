@@ -33,20 +33,35 @@ class MidaMemoryClaims
 
     public const REMEMBER_UNDONE = 'Não ficou memorizado: diga-me de novo a preferência que quer que guarde.';
 
-    /** «Esquece isso», «esqueça a preferência», «apaga essa memória» — never «não te esqueças». */
+    /**
+     * «Esquece isso», «esqueça a preferência», «apaga essa memória»: an order to
+     * Mida (imperative/infinitive) WITH an object. Never the user's own
+     * «esqueci-me de anexar», «esqueceu», «não te esqueças», nor a bare
+     * «Esquece, já resolvi» (t3z review of #1359).
+     */
     public static function forgetRequest(string $userText): bool
     {
         $text = self::ascii($userText);
         $text = preg_replace('/\b(nao|nunca) (te |se |lhe )?esquec\w*/', ' ', $text) ?? $text;
 
-        return (bool) preg_match('/\besquec\w*|\b(apaga|apague|remove|remova|elimina|elimine)\b.{0,20}\b(memoria|preferencia)|\bdeixa de te lembrar|\bdeixe de se lembrar/', $text);
+        return (bool) preg_match(
+            '/\b(esquece|esqueca|esquecer|esquecas)( te| se)? (isso|isto|aquilo|essa|esta|esse|este|o que (eu )?te disse|o que (eu )?lhe disse|o que (eu )?disse|a minha|as minhas|o meu|a preferencia|as preferencias|da memoria|que (eu )?prefiro|que (eu )?gosto)\b'
+            .'|\b(apaga|apague|remove|remova|elimina|elimine|limpa|limpe)\b.{0,30}\b(memoria|memorias|preferencia|preferencias)\b'
+            .'|\bdeixa de te lembrar|\bdeixe de se lembrar/',
+            $text,
+        );
     }
 
-    /** «Lembra-te de que…», «memoriza», «não te esqueças de que…», «fica a saber». */
+    /**
+     * «Lembra-te (de) que…», «memoriza…», «não te esqueças de que…»; «guarda» or
+     * «fica a saber» only with memory words: «Guarda isto no processo 5047» or
+     * «Fica a saber que o cliente pagou» are business turns, not preferences.
+     */
     public static function rememberRequest(string $userText): bool
     {
         return (bool) preg_match(
-            '/\b(lembra te|lembre se|memoriza|memorize|memorizar|fica a saber|fique a saber|(nao|nunca) (te|se) esquec\w*|guarda (isto|isso|que|na memoria)|guarde (isto|isso|que|na memoria))\b/',
+            '/\b(lembra te|lembre se|(nao|nunca) (te|se) esquec\w*)( de)? que\b|\bmemoriz\w*'
+            .'|\b(guarda|guarde|regista|registe|fica a saber|fique a saber)\b.{0,60}\b(memoria|preferencia|preferencias|a partir de agora|de agora em diante)\b/',
             self::ascii($userText),
         );
     }
@@ -126,10 +141,20 @@ class MidaMemoryClaims
         if (preg_match('/\b(nao|nunca|nenhum|nenhuma|nada)\b/', $text)) {
             return null;
         }
-        if (preg_match('/\besquec\w*|\bdeix(o|ei|arei) de (ter em conta|me lembrar|considerar)\b/', $text)) {
+        // Mida's own first person or a passive about a preference — never «se se
+        // esqueceu de anexar» (the user) nor «esqueci-me de mencionar».
+        $memoryWord = '(preferencia|preferencias|memoria|memorias)';
+        if (preg_match('/\b(vou esquecer|ja esqueci|esqueci (a|as|o|os|essa|esta|esse|este|isso|isto|aquilo|que)|esquecid[oa]s?)\b'
+            .'|\bdeix(o|ei|arei) de (ter em conta|me lembrar|considerar)\b'
+            .'|\b(apaguei|removi|eliminei|limpei|vou apagar|vou remover|apagad[oa]s?|removid[oa]s?|eliminad[oa]s?)\b.{0,40}\b'.$memoryWord.'\b'
+            .'|\b'.$memoryWord.'\b.{0,40}\b(apagad[oa]s?|removid[oa]s?|eliminad[oa]s?)\b/', $text)) {
             return 'forget';
         }
-        if (preg_match('/\b(memoriz\w*|guardei|guardado|guardada|guardarei|vou guardar|registei|registado|registada|anotei|anotado|anotada|tomei nota|vou lembrar me|lembrar me ei|vou ter em conta|vou passar a)\b/', $text)) {
+        // «guardado/registei/anotado» alone is a process write or a filed
+        // document: only memory vocabulary makes it a memory claim.
+        if (preg_match('/\bmemoriz\w*|\bvou lembrar me\b|\blembrar me ei\b|\bvou ter (isso|isto) em conta\b'
+            .'|\b(guardei|guardad[oa]s?|guardarei|vou guardar|registei|registad[oa]s?|anotei|anotad[oa]s?|tomei nota)\b.{0,40}\b('.$memoryWord.'|que prefere|que gosta)\b'
+            .'|\b'.$memoryWord.'\b.{0,40}\b(guardad[oa]s?|registad[oa]s?|anotad[oa]s?)\b/', $text)) {
             return 'remember';
         }
 
