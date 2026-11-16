@@ -887,7 +887,7 @@ class MidaToolRegistry
         if ($tool === 'list_leads') {
             $lead = $this->visibleLeadsQuery($user)->with(['assignedConsultant:id,name', 'owner:id,name'])->find((int) $id);
 
-            $row = $lead ? $this->leadReadRow($lead) : null;
+            $row = $lead ? $this->leadReadRow($lead, $user) : null;
 
             return $lead && $this->leadSourceAvailable($lead) ? $row : null;
         }
@@ -907,12 +907,39 @@ class MidaToolRegistry
         return null;
     }
 
-    private function leadReadRow(Lead $lead): array
+    /**
+     * LF-100889: with `$user`, `whose` tells the model whose lead it is, so it
+     * says «tem» only for the caller's own leads and «disponível no Centro de
+     * Leads» for the pool (DEV 15/11: a Consultor heard «tem 2 leads novas»
+     * for two pool leads).
+     */
+    private function leadReadRow(Lead $lead, ?User $user = null): array
     {
-        return ['id' => $lead->id, 'name' => $lead->name, 'phone' => $lead->phone, 'email' => $lead->email,
+        $row = ['id' => $lead->id, 'name' => $lead->name, 'phone' => $lead->phone, 'email' => $lead->email,
             'status' => $lead->status, 'interest' => $lead->interest, 'source' => Lead::normaliseSource($lead->source),
             'assigned_to' => optional($lead->assignedConsultant)->name, 'owner' => optional($lead->owner)->name,
             'last_contacted_at' => optional($lead->last_contacted_at)->toDateString(), 'created_at' => optional($lead->created_at)->toDateString()];
+        if ($user !== null) {
+            $row['whose'] = self::leadWhose($lead, $user);
+        }
+
+        return $row;
+    }
+
+    /** sua | centro_de_leads | por_atribuir | estrutura (see leadReadRow). */
+    private static function leadWhose(Lead $lead, User $user): string
+    {
+        if ($lead->isAvailableInPool()) {
+            return 'centro_de_leads';
+        }
+        if ((int) $lead->owner_id === (int) $user->id || (int) $lead->assigned_consultant_id === (int) $user->id) {
+            return 'sua';
+        }
+        if ($lead->owner_id === null && $lead->assigned_consultant_id === null) {
+            return 'por_atribuir';
+        }
+
+        return 'estrutura';
     }
 
     private function notificationReadRow($notification): array
@@ -2356,6 +2383,14 @@ class MidaToolRegistry
         if (! empty($args['interest'])) {
             $query->where('interest', (string) $args['interest']);
         }
+        // LF-100889: the date window is the server's, not the model's (DEV
+        // 15/11: a lead of 05/11 counted as «esta semana»).
+        foreach (['created_from' => '>=', 'created_to' => '<='] as $key => $op) {
+            $date = self::leadDateArg($args[$key] ?? null);
+            if ($date !== null) {
+                $query->whereDate('leads.created_at', $op, $date);
+            }
+        }
         if (! empty($args['search'])) {
             $term = '%'.str_replace(['%', '_'], ['\%', '\_'], (string) $args['search']).'%';
             $query->where(fn ($q) => $q->where('name', 'like', $term)
@@ -2377,7 +2412,7 @@ class MidaToolRegistry
         $countBeforeValidation = $records->count();
         $records = $records->filter(fn (Lead $lead) => in_array((int) $lead->id, $currentIds, true))->values();
         $total = max(0, $total - ($countBeforeValidation - $records->count()));
-        $rows = $records->map(fn (Lead $lead) => $this->leadReadRow($lead))->values();
+        $rows = $records->map(fn (Lead $lead) => $this->leadReadRow($lead, $user))->values();
 
         $result = $this->ok(['returned' => $rows->count(), 'total_matching' => $total, 'leads' => $rows])
             + ['process_links' => $records->pluck('proposal_id', 'id')->all()];
@@ -2387,6 +2422,17 @@ class MidaToolRegistry
         }
 
         return $result;
+    }
+
+    /** A YYYY-MM-DD argument, or null when absent or not a real date. */
+    private static function leadDateArg(mixed $value): ?string
+    {
+        if (! is_string($value) || preg_match('/^\d{4}-\d{2}-\d{2}$/', $value) !== 1) {
+            return null;
+        }
+        [$y, $m, $d] = array_map('intval', explode('-', $value));
+
+        return checkdate($m, $d, $y) ? $value : null;
     }
 
     /** Lead counts per pipeline stage, within the caller's scope. */
@@ -4873,13 +4919,15 @@ class MidaToolRegistry
                 'roles' => '*',
                 'def' => [
                     'name' => 'list_leads',
-                    'description' => 'Lista leads visíveis para o utilizador (as suas / da sua estrutura, mais as que estão no Centro de Leads por atribuir), com estado, interesse, origem e último contacto.',
+                    'description' => 'Lista leads visíveis para o utilizador (as suas / da sua estrutura, mais as que estão no Centro de Leads por atribuir), com estado, interesse, origem, data de criação e último contacto. Cada lead traz `whose`: «sua» (do utilizador), «estrutura» (de alguém da sua estrutura), «centro_de_leads» (disponível no Centro de Leads para quem a apanhar) ou «por_atribuir». Diga «tem»/«as suas leads» só para whose=sua; as do Centro de Leads são «disponíveis no Centro de Leads», nunca do utilizador. Para períodos («esta semana», «este mês») use created_from/created_to em vez de filtrar as datas à mão.',
                     'parameters' => [
                         'type' => 'object',
                         'properties' => [
                             'status' => ['type' => 'string', 'enum' => ['novo', 'contactado', 'qualificado', 'proposta', 'ganho', 'perdido']],
                             'interest' => ['type' => 'string', 'enum' => ['seguro', 'financiamento', 'imobiliario']],
                             'search' => ['type' => 'string', 'description' => 'Nome, email ou telefone.'],
+                            'created_from' => ['type' => 'string', 'description' => 'Só leads criadas nesta data ou depois (AAAA-MM-DD, inclusive).'],
+                            'created_to' => ['type' => 'string', 'description' => 'Só leads criadas até esta data (AAAA-MM-DD, inclusive).'],
                             'limit' => ['type' => 'integer', 'description' => 'Máx. de leads (1-40, por omissão 15).'],
                         ],
                     ],
