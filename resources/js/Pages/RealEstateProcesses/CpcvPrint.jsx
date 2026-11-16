@@ -15,7 +15,7 @@ import { FaExclamationTriangle, FaInfoCircle, FaPrint } from "react-icons/fa";
  */
 export default function CpcvPrint({ process, sections = [], clauses = [], deal_is_live, deal_status_label, changes_since_snapshot = [], viewer_is_validator = false }) {
     const missing = sections.flatMap((s) => s.lines).filter((l) => l.missing).length;
-    // Place and date close the contract, under the signatures — not a section at the top.
+    // Place and date belong to the closing block with the signatures.
     const signing = sections.find((s) => s.key === "signing");
     const body = sections.filter((s) => s.key !== "signing");
     const place = signing?.lines.find((l) => l.field === "signing_place");
@@ -127,22 +127,20 @@ export default function CpcvPrint({ process, sections = [], clauses = [], deal_i
                             )}
                         </section>
 
-                        {/* LF-100942 — assinaturas e «Local e data» num só bloco indivisível:
-                            na impressão a linha do local e data ficava sozinha numa folha 2
-                            (a minuta curta passava 12 px da folha; o espaço menor no papel devolve-a a uma folha). */}
-                        <section className="mt-12 print:mt-8 break-inside-avoid">
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-10">
+                        {/* No papel, o local e a data precedem as assinaturas no mesmo bloco. */}
+                        <section className="mt-12 print:mt-8 flex flex-col break-inside-avoid">
+                            <p className="order-last print:order-none mt-8 print:mt-0 text-neutral-700">
+                                Local e data:{" "}
+                                <span className={place?.missing ? "text-amber-800 print:text-black italic" : "text-black"}>{place?.value ?? "[a preencher]"}</span>,{" "}
+                                <span className={date?.missing ? "text-amber-800 print:text-black italic" : "text-black"}>{date?.value ?? "[a preencher]"}</span>
+                            </p>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-10 print:mt-4">
                                 {["O promitente-vendedor", "O promitente-comprador"].map((who) => (
                                     <div key={who} className="text-center">
                                         <div className="border-t border-black pt-2 mt-10">{who}</div>
                                     </div>
                                 ))}
                             </div>
-                            <p className="mt-8 print:mt-4 text-neutral-700">
-                                Local e data:{" "}
-                                <span className={place?.missing ? "text-amber-800 print:text-black italic" : "text-black"}>{place?.value ?? "[a preencher]"}</span>,{" "}
-                                <span className={date?.missing ? "text-amber-800 print:text-black italic" : "text-black"}>{date?.value ?? "[a preencher]"}</span>
-                            </p>
                         </section>
                     </article>
                 </div>
