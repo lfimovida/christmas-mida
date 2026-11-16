@@ -910,11 +910,12 @@ class NationalCoordinatorNetworkCommissionTest extends TestCase
         $t = $summary->getTeam();
         $t->commission_receivable = 50.0;
         $t->commission_refund = 7.0;
+        $summary->getPersonalWallet()->commission_receivable = 20.0;
 
         $out = (fn () => $this->computeTotalCommission())->call($calc);
 
-        // 100 - 10 - 5 + 3 + 2 + 50 - 7
-        $this->assertSame(133.0, (float) $out->gross_commission);
+        // 100 - 10 - 5 + 3 + 2 + 50 - 7 + 20 (carteira própria; review t41)
+        $this->assertSame(153.0, (float) $out->gross_commission);
         $this->assertSame(17.0, (float) $out->commission_refund_total);
     }
 }
