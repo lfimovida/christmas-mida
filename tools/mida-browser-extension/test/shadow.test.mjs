@@ -262,3 +262,34 @@ test('LF-100714 (Vitor 1): a real input during the cursor animation stops the cl
   assert.equal(r.ok, true, 'after «Continuar» the click works');
   assert.deepEqual(assigned, [`${TOC}#/faturas`]);
 });
+
+test('LF-100714 (Vitor re-test 1): «Continuar» BEFORE the cursor animation ends still cancels the prepared click and download', async () => {
+  const { doc, location } = fakeDocument(APP);
+  const onWindow = [];
+  const ctx = { document: doc, location, URL, console: { log() {} }, NodeFilter: { SHOW_TEXT: 4 }, WeakMap, Map, setTimeout, Promise,
+    window: { addEventListener: (type, fn, capture) => onWindow.push({ type, fn, capture }) },
+    chrome: { runtime: { sendMessage() {} } } };
+  ctx.globalThis = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(src('lib.js'), ctx);
+  ctx.MidaLib.LIMITS.cursorMs = 80;
+  vm.runInContext(src('driver.js'), ctx);
+  const driver = ctx.__midaDriver;
+  driver.showOverlay();
+  const n = JSON.parse(JSON.stringify(driver.snapshot())).links.find((l) => l.text === 'Faturas').n;
+  const opts = { web: true, allow: ['app.toconline.pt'] };
+  // Vitor's sequence: Mida starts the action; the person clicks the page; then presses «Continuar»; the animation ends.
+  const pauseThenResume = () => {
+    setTimeout(() => onWindow.find((l) => l.type === 'pointerdown').fn({ isTrusted: true, composedPath: () => [doc.body] }), 15);
+    setTimeout(() => driver.setPaused(false), 35);
+  };
+  assigned.length = 0;
+  pauseThenResume();
+  assert.deepEqual(JSON.parse(JSON.stringify(await driver.click(n, {}, opts))), { ok: false, error: 'paused' });
+  assert.deepEqual(assigned, [], 'the click prepared before the pause was not made');
+  pauseThenResume();
+  assert.equal((await driver.resolveDownload(n, {}, opts)).error, 'paused', 'nor the download');
+  const r = await driver.click(n, {}, opts);
+  assert.equal(r.ok, true, 'a NEW action after «Continuar» works');
+  assert.deepEqual(assigned, [`${TOC}#/faturas`]);
+});

@@ -90,8 +90,12 @@
 
   // LF-100714 (Vitor, #1168): the driver's own copy of the pause, set in the same
   // tick as the person's input, so an action prepared before it is not performed.
+  // pauseEpoch counts pauses: an action that saw ANY pause during its cursor
+  // animation is cancelled, even if «Continuar» came before the animation ended.
   var pausedHere = false;
+  var pauseEpoch = 0;
   function setPaused(paused) {
+    if (paused && !pausedHere) pauseEpoch += 1;
     pausedHere = paused;
     if (!ui) return;
     ui.msg.textContent = paused ? 'A Mida está em pausa porque mexeu neste separador' : 'A Mida está a controlar este separador';
@@ -205,9 +209,10 @@
     if (!el) return { ok: false, error: 'element_not_found' };
     var g = L.clickGuard(el, cmd, { pageUrl: location.href, builtIn: ctx.builtIn, hosts: ctx.hosts, web: ctx.web === true, allow: ctx.allow });
     if (!g.ok) { log(g.error); return g; }
+    var epoch = pauseEpoch;
     await pointAt(el);
-    // The person used the tab during the cursor animation: the click is not made.
-    if (pausedHere) { log('paused'); return { ok: false, error: 'paused' }; }
+    // The person used the tab during the cursor animation (even if they already resumed): no click.
+    if (pausedHere || pauseEpoch !== epoch) { log('paused'); return { ok: false, error: 'paused' }; }
     if (g.kind === 'href') {
       log('navigating');
       location.assign(g.href);
@@ -232,8 +237,9 @@
     if (g.kind === 'href' && !L.fetchAllowed(g.href, location.href, ctx.builtIn, ctx.hosts, ctx.web === true, ctx.allow)) {
       return { ok: false, error: 'host_not_allowed' };
     }
+    var epoch = pauseEpoch;
     await pointAt(el);
-    if (pausedHere) { log('paused'); return { ok: false, error: 'paused' }; }
+    if (pausedHere || pauseEpoch !== epoch) { log('paused'); return { ok: false, error: 'paused' }; }
     return g;
   }
 

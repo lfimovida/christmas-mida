@@ -247,6 +247,19 @@ async function overLimit(countsAsAction) {
 }
 
 /** LF-100714 — the person paused (driver message, or the driver refusing an action in the same tick). */
+/**
+ * Vitor re-test 2: the driver refused an action because the person paused. The
+ * pause itself is known ONLY from the driver's own driver-pause message (never
+ * from this late reply, which could re-pause a task the person already resumed).
+ * If that message is still in flight, give it a moment; the action is refunded.
+ */
+async function refusedByPause(pausesAtStart) {
+  state.actions = Math.max(1, state.actions - 1);
+  var end = Date.now() + L.LIMITS.pauseMsgMs;
+  while (state.pauses === pausesAtStart && !state.stopped && Date.now() < end) await sleep(20);
+  await save();
+}
+
 async function markPaused() {
   if (!state.paused) { state.paused = true; state.pauses += 1; await save(); log('paused'); }
 }
@@ -267,6 +280,8 @@ async function waitWhilePaused() {
 function pausedSinceSnapshot() { return state.paused || state.pauses !== state.pausesSeen; }
 
 async function rereadAfterPause(tabId, ctx) {
+  // The time limit still ends the task; the action budget is not touched by a re-read.
+  if (Date.now() - state.startedAt > L.LIMITS.runMs) { await doStop(); return fail('run_limit'); }
   var w = await waitWhilePaused();
   if (w) return fail(w);
   log('reread');
@@ -456,7 +471,9 @@ async function handle(cmd) {
   var stale = (cmd.type === 'click' || cmd.type === 'fetch') && pausedSinceSnapshot();
   var paused = await waitWhilePaused();
   if (paused) return fail(paused);
-  var limit = await overLimit(cmd.type !== 'snapshot');
+  var pausesAtStart = state.pauses;
+  // Vitor re-test 3: a re-read is not an action: it neither uses nor checks the action budget (time still applies).
+  var limit = await overLimit(cmd.type !== 'snapshot' && !stale);
   if (limit) { await doStop(); return fail(limit); }
   var hosts = p.hosts || state.hosts;
   // A snapshot has no payload: the run's rule. Other commands carry their own (never wider).
@@ -474,6 +491,12 @@ async function handle(cmd) {
     return afterLoad(tabId, await waitComplete(tabId, L.LIMITS.loadTimeoutMs), ctx);
   }
 
+  // A pause that landed after the checks above, before the driver was called: same rule.
+  if ((cmd.type === 'click' || cmd.type === 'fetch') && state.pauses !== pausesAtStart) {
+    state.actions = Math.max(1, state.actions - 1);
+    return rereadAfterPause(tabId, ctx);
+  }
+
   if (cmd.type === 'click') {
     try { await inject(tabId); } catch (e) { return fail('no_run_tab'); }
     var watch = watchNavigation(tabId);
@@ -485,10 +508,10 @@ async function handle(cmd) {
       // The page navigated away while the call was in flight: that is the click working.
       r = { ok: true, kind: 'href' };
     }
-    if (r && r.error === 'paused') { watch.cancel(); await markPaused(); return rereadAfterPause(tabId, ctx); }
+    if (r && r.error === 'paused') { watch.cancel(); await refusedByPause(pausesAtStart); return rereadAfterPause(tabId, ctx); }
     if (!r || !r.ok) { watch.cancel(); return fail((r && r.error) || 'element_not_found'); }
     if (state.stopped) { watch.cancel(); return fail('stopped_by_user'); }
-    if (r.kind === 'postback' && pausedSinceSnapshot()) { watch.cancel(); return rereadAfterPause(tabId, ctx); }
+    if (r.kind === 'postback' && pausedSinceSnapshot()) { watch.cancel(); state.actions = Math.max(1, state.actions - 1); return rereadAfterPause(tabId, ctx); }
     if (r.kind === 'postback') {
       if (p.allowPostback !== true) { watch.cancel(); return fail('postback_not_allowed'); }
       if (!(await firePostback(tabId, r.target, r.argument))) { watch.cancel(); return fail('not_a_link'); }
@@ -502,10 +525,10 @@ async function handle(cmd) {
     try { await inject(tabId); } catch (e) { return fail('no_run_tab'); }
     var target = await callDriver(tabId, function (n, c, ctx) { return globalThis.__midaDriver.resolveDownload(n, c, ctx); },
       [p.n, { allowPostback: p.allowPostback === true }, ctx]);
-    if (target && target.error === 'paused') { await markPaused(); return rereadAfterPause(tabId, ctx); }
+    if (target && target.error === 'paused') { await refusedByPause(pausesAtStart); return rereadAfterPause(tabId, ctx); }
     if (!target || !target.ok) return fail((target && target.error) || 'element_not_found');
     if (state.stopped) return fail('stopped_by_user');
-    if (pausedSinceSnapshot()) return rereadAfterPause(tabId, ctx);
+    if (pausedSinceSnapshot()) { state.actions = Math.max(1, state.actions - 1); return rereadAfterPause(tabId, ctx); }
 
     var nav = null;
     if (target.kind === 'href' && !L.fetchAllowed(target.href, rt.tab.url, ctx.builtIn, ctx.hosts, ctx.web, ctx.allow)) return fail('host_not_allowed');
