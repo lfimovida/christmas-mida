@@ -2327,15 +2327,24 @@ class MidaToolRegistry
                 ->orWhere('phone', 'like', $term)
                 ->orWhere('phone_normalized', 'like', $term));
         }
+        $stale = isset($args['no_contact_days']) && is_numeric($args['no_contact_days']);
+        if ($stale) {
+            $cutoff = now()->subDays(min(max((int) $args['no_contact_days'], 1), 365));
+            $query->where(fn ($q) => $q->where('leads.last_contacted_at', '<', $cutoff)
+                ->orWhere(fn ($never) => $never->whereNull('leads.last_contacted_at')->where('leads.created_at', '<', $cutoff)));
+        }
+        $order = fn ($q) => $stale
+            ? $q->orderByRaw('COALESCE(leads.last_contacted_at, leads.created_at) asc')->orderBy('leads.id')
+            : $q->orderByDesc('updated_at');
 
         $total = (clone $query)->count();
         $limit = min(max((int) ($args['limit'] ?? 15), 1), 40);
 
-        $discovered = (clone $query)->orderByDesc('updated_at')->limit($limit)->get(['id', 'proposal_id']);
+        $discovered = $order(clone $query)->limit($limit)->get(['id', 'proposal_id']);
         $discoveredSources = $discovered->pluck('proposal_id')->filter()->map(fn ($id) => (int) $id)->unique()->all();
         $versions = $discoveredSources === [] ? [] : app(MidaFragmentStore::class)->snapshot($discoveredSources, $user);
-        $records = $this->withoutWithdrawnLeads(clone $query)->whereKey($discovered->modelKeys())->with(['assignedConsultant:id,name', 'owner:id,name'])
-            ->orderByDesc('updated_at')->limit($limit)->get();
+        $records = $this->withoutWithdrawnLeads(clone $query)->whereKey($discovered->modelKeys())->with(['assignedConsultant:id,name', 'owner:id,name']);
+        $records = $order($records)->limit($limit)->get();
         $records = $records->filter(fn (Lead $lead) => ! $lead->proposal_id || (int) ($versions[$lead->proposal_id] ?? 0) > 0)->values();
         $currentIds = $this->currentLeadIds($records);
         $countBeforeValidation = $records->count();
@@ -4723,13 +4732,16 @@ class MidaToolRegistry
                 'roles' => '*',
                 'def' => [
                     'name' => 'list_leads',
-                    'description' => 'Lista leads visíveis para o utilizador (as suas / da sua estrutura, mais as que estão no Centro de Leads por atribuir), com estado, interesse, origem e último contacto.',
+                    'description' => 'Lista leads visíveis para o utilizador (as suas / da sua estrutura, mais as que estão no Centro de Leads por atribuir), com estado, interesse, origem e último contacto. '
+                        .'Para «sem contacto há X dias/semanas» use no_contact_days (não filtre as datas de cabeça) e responda com total_matching.',
                     'parameters' => [
                         'type' => 'object',
                         'properties' => [
                             'status' => ['type' => 'string', 'enum' => ['novo', 'contactado', 'qualificado', 'proposta', 'ganho', 'perdido']],
                             'interest' => ['type' => 'string', 'enum' => ['seguro', 'financiamento', 'imobiliario']],
                             'search' => ['type' => 'string', 'description' => 'Nome, email ou telefone.'],
+                            // LF-100991 — a ronda 22/23 viu a CEO receber uma lead de há 3 dias como «sem contacto há mais de uma semana».
+                            'no_contact_days' => ['type' => 'integer', 'description' => 'Só leads sem contacto há pelo menos N dias (1-365): último contacto anterior a hoje − N dias, ou nunca contactadas e criadas antes disso. Ordena das mais antigas para as mais recentes.'],
                             'limit' => ['type' => 'integer', 'description' => 'Máx. de leads (1-40, por omissão 15).'],
                         ],
                     ],
