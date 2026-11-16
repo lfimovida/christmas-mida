@@ -35,6 +35,20 @@ class MidaPromptInvariantsTest extends TestCase
         $this->assertStringContainsString('nunca os escreva na resposta', $prompt);
     }
 
+    /** LF-101002 (round 28): multirriscos was answered as a Real Vida product; the platform sells five. */
+    public function test_prompt_lists_the_only_products_the_platform_sells(): void
+    {
+        foreach (['Consultant', 'CreditManager', 'CEO'] as $role) {
+            $prompt = $this->promptFor($role);
+            $this->assertStringContainsString('só simula e emite estes cinco seguros', $prompt, $role);
+            foreach (['Saúde Único', 'Acidentes Pessoais Global', 'Vida Pleno', 'Vida Habitação'] as $product) {
+                $this->assertStringContainsString($product, $prompt, $role);
+            }
+            $this->assertStringContainsString('Multirriscos habitação', $prompt, $role);
+            $this->assertStringContainsString('sem o atribuir à Real Vida', $prompt, $role);
+        }
+    }
+
     private function promptFor(string $role, string $name = 'Ana Ferreira'): string
     {
         $user = MidaEvalGrader::fakeUser($role, $name);
