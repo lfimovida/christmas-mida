@@ -100,7 +100,9 @@ class RgpdConsentController extends Controller
             // rodada quando o email muda, por isso o link antigo continua a abrir;
             // a página desses estados não mostra os dados, e as props também não
             // os levam (nem o endereço corrigido), como no imobiliário.
-            'clientData' => in_array($state, ['expired', 'withdrawn'], true) ? null : [
+            // LOW-3 (t41): também retirada com apagamento pendente
+            // (withdrawal_pending): a chave é a recusa/retirada, não o estado.
+            'clientData' => ($consent->isRejected() || in_array($state, ['expired', 'withdrawn'], true)) ? null : [
                 'name'  => $consent->client_name ?? $holder?->name ?? '',
                 'email' => $consent->client_email ?? $holder?->email ?? '',
                 'nif'   => $consent->client_nif ?? $holder?->nif ?? '',

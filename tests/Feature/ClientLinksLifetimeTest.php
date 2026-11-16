@@ -722,6 +722,7 @@ class ClientLinksLifetimeTest extends TestCase
         return [
             'expirado (cron, nunca assinado)' => [false, 'expired'],
             'retirado depois de assinar' => [true, 'withdrawn'],
+            'retirado, apagamento pendente' => [true, 'withdrawal_pending'],
         ];
     }
 
@@ -736,6 +737,12 @@ class ClientLinksLifetimeTest extends TestCase
             'sent_at' => now()->subDays(10), 'signed_at' => $signed ? now()->subDays(9) : null,
         ]);
         $consent->forceFill(['rejected_at' => now()->subDay()])->save();
+        if ($state === 'withdrawal_pending') {
+            \Illuminate\Support\Facades\DB::table('rgpd_withdrawal_erasures')->insert([
+                'proposal_id' => $proposal->id, 'consent_id' => $consent->id, 'mida_plan' => '[]',
+                'attempts' => 1, 'created_at' => now(), 'updated_at' => now(),
+            ]);
+        }
         $oldToken = $consent->token;
 
         $this->correctEmail($proposal, $holder, 'corrigido@invalid.example')->assertSessionHasNoErrors();
