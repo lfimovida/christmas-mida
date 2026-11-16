@@ -6,6 +6,8 @@ use App\Models\Commission;
 use App\Models\CommissionAdjustment;
 use App\Models\CommissionStatus;
 use App\Models\User;
+use App\Services\Commissions\CommissionSummary;
+use App\Services\Commissions\CommissionToDBConverter;
 use Database\Seeders\RolesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -206,5 +208,39 @@ class CommissionAdjustmentsGuardTest extends TestCase
             ->assertNotFound();
 
         $this->assertNotNull($paidAdjustment->fresh());
+    }
+
+    // ── regenerar o mês ─────────────────────────────────────────────────
+
+    /**
+     * Regenerar apaga a comissão e cria outra; os acertos manuais passam para
+     * a nova, com os mesmos campos (senão o líquido do agente perde o acerto).
+     */
+    public function test_regenerating_an_open_month_carries_the_adjustments_to_the_new_commission(): void
+    {
+        $old = $this->commission();
+        $this->adjustment($old, 25.5);
+        CommissionAdjustment::create([
+            'commission_id' => $old->id,
+            'description' => 'Penalização',
+            'amount' => -7.25,
+            'category' => 'penalty',
+            'created_by' => $this->ceo->id,
+        ]);
+
+        CommissionToDBConverter::saveToDatabase(
+            new CommissionSummary(month: 5, year: 2026, total_api: 500, gross_commission: 123.45, net_amount: 123.45),
+            $this->agent->id,
+        );
+
+        $new = Commission::where('year', 2026)->where('month', 5)->where('user_id', $this->agent->id)->sole();
+        $this->assertNotSame($old->id, $new->id);
+        $carried = CommissionAdjustment::where('commission_id', $new->id)->orderBy('amount')->get();
+        $this->assertCount(2, $carried, 'Os acertos não passaram para a comissão regenerada.');
+        $this->assertSame(['penalty', 'correction'], $carried->pluck('category')->all(), 'A categoria dos acertos perdeu-se na regeneração.');
+        $this->assertEquals([-7.25, 25.5], $carried->map(fn ($a) => (float) $a->amount)->all());
+        $this->assertSame(['Penalização', 'Correção de taxa'], $carried->pluck('description')->all());
+        $this->assertSame([$this->ceo->id, $this->ceo->id], $carried->map(fn ($a) => (int) $a->created_by)->all());
+        $this->assertSame(0, CommissionAdjustment::where('commission_id', $old->id)->count());
     }
 }
