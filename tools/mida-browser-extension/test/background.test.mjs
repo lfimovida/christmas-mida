@@ -56,8 +56,9 @@ function boot(opts = {}) {
         if (s.includes('.snapshot()')) return [{ result: { url: t.url, title: 'T', text: '', links: [] } }];
         if (s.includes('removeOverlay')) return [{ result: true }];
         if (s.includes('__doPostBack')) { if (driver.onPostback) driver.onPostback(); return [{ result: true }]; }
-        if (s.includes('.click(')) return [{ result: driver.click || { ok: true, kind: 'href' } }];
-        if (s.includes('resolveDownload')) return [{ result: driver.resolveDownload }];
+        // LF-100714 (Vitor): onClick/onResolve run while the driver call is in flight (the cursor animation).
+        if (s.includes('.click(')) { if (driver.onClick) driver.onClick(); return [{ result: driver.click || { ok: true, kind: 'href' } }]; }
+        if (s.includes('resolveDownload')) { if (driver.onResolve) driver.onResolve(); return [{ result: driver.resolveDownload }]; }
         return [{}];
       },
     },
@@ -665,4 +666,103 @@ test('LF-100714: the default limits are 10 minutes, 30 actions and a 25 s pause 
   assert.equal(w.lib.LIMITS.runMs, 600000);
   assert.equal(w.lib.LIMITS.runActions, 30);
   assert.equal(w.lib.LIMITS.pauseWaitMs, 25000);
+});
+
+// ------------------------------------------------------------- LF-100714 (Vitor's validation of #1168)
+
+const RUN = { id: 'ext', tab: { id: 10 } };
+const clicks = (w) => w.calls.exec.filter((c) => c.func && c.func.includes('.click(')).length;
+const postbacks = (w) => w.calls.exec.filter((c) => c.func && c.func.includes('__doPostBack')).length;
+
+test('LF-100714 (Vitor 1): a pause during the cursor animation: the driver does not click; after «Continuar» the platform gets the current page', async () => {
+  const w = boot({ driver: { click: { ok: false, error: 'paused' } } });
+  await w.send('start', START);
+  const navBefore = w.calls.updated.length;
+  const pending = w.send('click', { n: 1, hosts: H });
+  setTimeout(() => w.raw({ kind: 'driver-resume' }, RUN), 150);
+  const r = await pending;
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.result.reread, true, 'a fresh snapshot, not the click result');
+  assert.equal(r.result.url, PAGE);
+  assert.equal(w.calls.updated.length, navBefore, 'the worker navigated nowhere');
+  assert.ok(!JSON.stringify(r).includes('"paused"'), 'the internal «paused» never reaches the platform');
+});
+
+test('LF-100714 (Vitor 1): the driver refusing because of a pause, with no «Continuar» → paused_by_user', async () => {
+  const w = boot({ driver: { click: { ok: false, error: 'paused' } } });
+  w.lib.LIMITS.pauseWaitMs = 200;
+  await w.send('start', START);
+  assert.equal((await w.send('click', { n: 1, hosts: H })).error, 'paused_by_user');
+});
+
+test('LF-100714 (Vitor 1): a pause that arrives while a postback click is being prepared: __doPostBack is never fired', async () => {
+  let w;
+  w = boot({ driver: { click: { ok: true, kind: 'postback', target: 'x', argument: '' }, onClick: () => w.raw({ kind: 'driver-pause' }, RUN) } });
+  await w.send('start', START);
+  const pending = w.send('click', { n: 1, hosts: H, allowPostback: true });
+  setTimeout(() => w.raw({ kind: 'driver-resume' }, RUN), 200);
+  const r = await pending;
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.result.reread, true);
+  assert.equal(postbacks(w), 0, 'the prepared postback was cancelled');
+});
+
+test('LF-100714 (Vitor 1): a pause during a download\'s cursor animation: nothing is downloaded', async () => {
+  for (const variant of ['driver', 'message']) {
+    let w;
+    const driver = variant === 'driver'
+      ? { resolveDownload: { ok: false, error: 'paused' } }
+      : { resolveDownload: { ok: true, kind: 'href', href: `https://${RV}/doc.pdf` }, onResolve: () => w.raw({ kind: 'driver-pause' }, RUN) };
+    w = boot({ driver });
+    await w.send('start', START);
+    const pending = w.send('fetch', { n: 1, hosts: H });
+    setTimeout(() => w.raw({ kind: 'driver-resume' }, RUN), 200);
+    const r = await pending;
+    assert.equal(r.ok, true, `${variant}: ${JSON.stringify(r)}`);
+    assert.equal(r.result.reread, true, variant);
+    assert.deepEqual(w.calls.downloads, [], `${variant}: no download started`);
+  }
+});
+
+test('LF-100714 (Vitor 2): the page changed during the pause: after «Continuar» a click with the old link number is not made; the new page is returned', async () => {
+  const w = boot();
+  await w.send('start', START);
+  w.raw({ kind: 'driver-pause' }, RUN);
+  await new Promise((r) => setTimeout(r, 20));
+  // The person navigates while paused.
+  w.tabs.get(10).url = `https://${RV}/Agentes/Outra.aspx`;
+  const pending = w.send('click', { n: 3, hosts: H });
+  setTimeout(() => w.raw({ kind: 'driver-resume' }, RUN), 150);
+  const r = await pending;
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.result.reread, true);
+  assert.equal(r.result.url, `https://${RV}/Agentes/Outra.aspx`, 'the current page, so Mida picks a link that exists');
+  assert.equal(clicks(w), 0, 'the stale click was never sent to the page');
+});
+
+test('LF-100714 (Vitor 2): paused and resumed BETWEEN two commands: the next click is re-read first; a click after that snapshot goes through', async () => {
+  const w = boot();
+  await w.send('start', START);
+  w.raw({ kind: 'driver-pause' }, RUN);
+  await new Promise((r) => setTimeout(r, 20));
+  w.raw({ kind: 'driver-resume' }, RUN);
+  await new Promise((r) => setTimeout(r, 20));
+  const r1 = await w.send('click', { n: 1, hosts: H });
+  assert.equal(r1.result.reread, true, 'the platform had not seen the page since the pause');
+  assert.equal(clicks(w), 0);
+  const r2 = await w.send('click', { n: 1, hosts: H });
+  assert.equal(r2.ok, true);
+  assert.equal(r2.result.reread, undefined, 'after the re-read the click is normal');
+  assert.equal(clicks(w), 1);
+});
+
+test('LF-100714: with no pause, clicks and snapshots behave as before (no re-read)', async () => {
+  const w = boot();
+  await w.send('start', START);
+  const r = await w.send('click', { n: 1, hosts: H });
+  assert.equal(r.ok, true);
+  assert.equal(r.result.reread, undefined);
+  assert.equal(clicks(w), 1);
+  const s = await w.send('snapshot', {});
+  assert.equal(s.result.reread, undefined);
 });

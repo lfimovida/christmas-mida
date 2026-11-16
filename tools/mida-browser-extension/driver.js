@@ -88,7 +88,11 @@
     target.addEventListener('keydown', onPerson, true);
   }
 
+  // LF-100714 (Vitor, #1168): the driver's own copy of the pause, set in the same
+  // tick as the person's input, so an action prepared before it is not performed.
+  var pausedHere = false;
   function setPaused(paused) {
+    pausedHere = paused;
     if (!ui) return;
     ui.msg.textContent = paused ? 'A Mida está em pausa porque mexeu neste separador' : 'A Mida está a controlar este separador';
     ui.resume.hidden = !paused;
@@ -202,6 +206,8 @@
     var g = L.clickGuard(el, cmd, { pageUrl: location.href, builtIn: ctx.builtIn, hosts: ctx.hosts, web: ctx.web === true, allow: ctx.allow });
     if (!g.ok) { log(g.error); return g; }
     await pointAt(el);
+    // The person used the tab during the cursor animation: the click is not made.
+    if (pausedHere) { log('paused'); return { ok: false, error: 'paused' }; }
     if (g.kind === 'href') {
       log('navigating');
       location.assign(g.href);
@@ -227,6 +233,7 @@
       return { ok: false, error: 'host_not_allowed' };
     }
     await pointAt(el);
+    if (pausedHere) { log('paused'); return { ok: false, error: 'paused' }; }
     return g;
   }
 

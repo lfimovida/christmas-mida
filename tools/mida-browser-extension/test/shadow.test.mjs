@@ -231,3 +231,34 @@ test('pause watch (t3z M4): a real click on the banner\'s own buttons is not «t
   assert.equal(parts['.resume'].hidden, true, '«Continuar» hides again when Mida resumes');
   assert.match(parts['.msg'].textContent, /a controlar/);
 });
+
+test('LF-100714 (Vitor 1): a real input during the cursor animation stops the click and the download; after «Continuar» they work again', async () => {
+  const { doc, location } = fakeDocument(APP);
+  const onWindow = [];
+  const ctx = { document: doc, location, URL, console: { log() {} }, NodeFilter: { SHOW_TEXT: 4 }, WeakMap, Map, setTimeout, Promise,
+    window: { addEventListener: (type, fn, capture) => onWindow.push({ type, fn, capture }) },
+    chrome: { runtime: { sendMessage() {} } } };
+  ctx.globalThis = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(src('lib.js'), ctx);
+  ctx.MidaLib.LIMITS.cursorMs = 60;
+  vm.runInContext(src('driver.js'), ctx);
+  const driver = ctx.__midaDriver;
+  const n = JSON.parse(JSON.stringify(driver.snapshot())).links.find((l) => l.text === 'Faturas').n;
+  const personClicks = () => setTimeout(() => onWindow[0].fn({ isTrusted: true, composedPath: () => [doc.body] }), 15);
+  const opts = { web: true, allow: ['app.toconline.pt'] };
+
+  assigned.length = 0;
+  personClicks();
+  assert.deepEqual(JSON.parse(JSON.stringify(await driver.click(n, {}, opts))), { ok: false, error: 'paused' });
+  assert.deepEqual(assigned, [], 'location.assign never ran');
+
+  driver.setPaused(false);
+  personClicks();
+  assert.deepEqual(JSON.parse(JSON.stringify(await driver.resolveDownload(n, {}, opts))), { ok: false, error: 'paused' }, 'download prepared during a pause is refused');
+
+  driver.setPaused(false);
+  const r = await driver.click(n, {}, opts);
+  assert.equal(r.ok, true, 'after «Continuar» the click works');
+  assert.deepEqual(assigned, [`${TOC}#/faturas`]);
+});
