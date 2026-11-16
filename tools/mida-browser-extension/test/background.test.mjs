@@ -16,14 +16,16 @@ function events() {
 /** Boot background.js in a fresh realm with a mocked chrome.* and return handles. */
 function boot(opts = {}) {
   const tabs = new Map([[1, { id: 1, url: 'https://lf.outsmartis.dev/mida', status: 'complete' }]]);
+  if (opts.session && opts.session.runTabId) tabs.set(opts.session.runTabId, { id: opts.session.runTabId, url: PAGE, status: 'complete' });
   let nextTab = 10;
-  const calls = { exec: [], created: [], updated: [], downloads: [], rules: [], order: [], discarded: [], grouped: [], groupUpdates: [], typed: [], scrolled: [], back: [] };
+  const calls = { stored: null, exec: [], created: [], updated: [], downloads: [], rules: [], order: [], discarded: [], grouped: [], groupUpdates: [], typed: [], scrolled: [], back: [] };
   const downloads = new Map();
   const driver = opts.driver || {};
   const chrome = {
     runtime: { id: 'ext', onMessage: events() },
     storage: {
-      session: { get: async () => ({}), set: async () => {} },
+      // Vitor (2nd re-test): what the worker wrote to storage.session, and a restart from it (opts.session).
+      session: { get: async () => (opts.session ? { run: JSON.parse(JSON.stringify(opts.session)) } : {}), set: async (o) => { calls.stored = JSON.parse(JSON.stringify(o.run)); } },
       // LF-100716: opts.webMode = the «Permitir a web inteira» switch; opts.granted = Chrome's https://*/* permission.
       local: { get: async (k) => (k === 'webMode' && opts.webMode ? { webMode: true } : {}), set: async () => {} },
       onChanged: events(),
@@ -581,7 +583,7 @@ test('LF-100714: a real input in the run tab pauses; «Continuar» lets the wait
   await w.send('start', START);
   w.raw({ kind: 'driver-pause' }, { id: 'ext', tab: { id: 10 } });
   await new Promise((r) => setTimeout(r, 20));
-  assert.ok(w.calls.exec.some((c) => c.func && c.func.includes('setPaused') && JSON.stringify(c.args) === '[true]'), 'banner shows the pause');
+  assert.ok(w.calls.exec.some((c) => c.func && c.func.includes('setPaused') && c.args[0] === true), 'banner shows the pause');
   const waiting = w.send('snapshot', {});
   setTimeout(() => w.raw({ kind: 'driver-resume' }, { id: 'ext', tab: { id: 10 } }), 300);
   assert.equal((await waiting).ok, true);
@@ -598,7 +600,7 @@ test('LF-100714 (t3z): a pause by clicking a link survives the navigation: the n
   w.chrome.tabs.onUpdated.fire(10, { status: 'complete' }, {});
   const reinjected = await eventually(() => w.calls.exec.slice(before).some((c) => c.tabId === 10 && c.files && c.files.includes('driver.js')), true);
   assert.equal(reinjected, true, 'the driver is injected into the new page');
-  const shown = await eventually(() => w.calls.exec.slice(before).some((c) => c.tabId === 10 && c.func && c.func.includes('setPaused') && JSON.stringify(c.args) === '[true]'), true);
+  const shown = await eventually(() => w.calls.exec.slice(before).some((c) => c.tabId === 10 && c.func && c.func.includes('setPaused') && c.args[0] === true), true);
   assert.equal(shown, true, 'the new page shows the pause banner with «Continuar»');
   // «Continuar» from the new page lets the waiting command through.
   const waiting = w.send('snapshot', {});
@@ -884,22 +886,50 @@ test('LF-100714 (Vitor re-test 2): a late «paused» reply after «Continuar» d
   assert.ok(Date.now() - t0 < 300, 'the next command did not wait on a pause: the task is not paused');
   assert.equal(next.result.reread, undefined, 'after the re-read the next click is a normal click');
   assert.equal(clicks(w), 2);
-  const banner = w.calls.exec.filter((c) => c.func && c.func.includes('setPaused')).map((c) => JSON.stringify(c.args));
-  assert.equal(banner.at(-1), '[false]', 'the banner ends showing Mida in control, not «em pausa»');
+  const banner = w.calls.exec.filter((c) => c.func && c.func.includes('setPaused')).map((c) => c.args[0]);
+  assert.equal(banner.at(-1), false, 'the banner ends showing Mida in control, not «em pausa»');
 });
 
-test('LF-100714 (Vitor re-test 2): a refusal whose pause message is still in flight waits for it, then for «Continuar»', async () => {
+test('LF-100714 (Vitor 2nd re-test 1): the pause notice arrives 650 ms after the refusal: the worker waits for «Continuar» of THAT pause', async () => {
   let w;
-  w = boot({ driver: { click: { ok: false, error: 'paused' }, onClick: () => setTimeout(() => w.raw({ kind: 'driver-pause' }, RUN), 60) } });
+  // Vitor's timing: the driver refuses (reply carries pause id p-1); the driver-pause notice lands 650 ms later.
+  w = boot({ driver: { click: { ok: false, error: 'paused', pause: 'p-1' }, onClick: () => setTimeout(() => w.raw({ kind: 'driver-pause', pause: 'p-1' }, RUN), 650) } });
   await w.send('start', START);
   const pending = w.send('click', { n: 1, hosts: H });
-  setTimeout(() => w.raw({ kind: 'driver-resume' }, RUN), 300);
+  setTimeout(() => w.raw({ kind: 'driver-resume', pause: 'p-1' }, RUN), 900);
   const t0 = Date.now();
   const r = await pending;
+  assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(r.result.reread, true);
-  assert.ok(Date.now() - t0 >= 250, 'the re-read waited for «Continuar», not a snapshot during the pause');
+  assert.ok(Date.now() - t0 >= 850, `the page came back only after «Continuar» (${Date.now() - t0} ms)`);
+  // The late notice (650 ms) did not open a second pause: the next command does not wait.
+  const t1 = Date.now();
+  assert.equal((await w.send('snapshot', {})).ok, true);
+  assert.ok(Date.now() - t1 < 150, 'no pause left open');
 });
 
+test('LF-100714 (Vitor 2nd re-test 1): a resolved pause is never reopened by its own late notice or reply', async () => {
+  let w;
+  const drv = { click: { ok: false, error: 'paused', pause: 'p-7' } };
+  // Notice and «Continuar» of p-7 arrive before the refusal reply; then a duplicate late notice.
+  drv.onClick = () => { w.raw({ kind: 'driver-pause', pause: 'p-7' }, RUN); w.raw({ kind: 'driver-resume', pause: 'p-7' }, RUN); delete drv.onClick; };
+  w = boot({ driver: drv });
+  w.lib.LIMITS.pauseWaitMs = 400;
+  await w.send('start', START);
+  const t0 = Date.now();
+  const r = await w.send('click', { n: 1, hosts: H });
+  assert.equal(r.result.reread, true);
+  assert.ok(Date.now() - t0 < 300, 'p-7 was already resolved: no wait');
+  w.raw({ kind: 'driver-pause', pause: 'p-7' }, RUN);
+  await new Promise((res) => setTimeout(res, 30));
+  const t1 = Date.now();
+  assert.equal((await w.send('snapshot', {})).ok, true);
+  assert.ok(Date.now() - t1 < 150, 'a duplicate notice of a resolved pause does not pause');
+  // A NEW pause (another id) still pauses.
+  w.raw({ kind: 'driver-pause', pause: 'p-8' }, RUN);
+  await new Promise((res) => setTimeout(res, 30));
+  assert.equal((await w.send('snapshot', {})).error, 'paused_by_user');
+});
 test('LF-100714 (Vitor re-test 3): with the action budget used up, the re-read after a pause still returns the page; the refused action is refunded', async () => {
   // Budget: start + 1 action.
   const w = boot();
@@ -926,4 +956,128 @@ test('LF-100714 (Vitor re-test 3): with the action budget used up, the re-read a
   const again = await v.send('click', { n: 1, hosts: H });
   assert.equal(again.ok, true, `the refused click was refunded: ${JSON.stringify(again)}`);
   assert.equal((await v.send('click', { n: 1, hosts: H })).error, 'run_limit');
+});
+
+// ------------------------------------------------------------- LF-100714 (Vitor's 2nd re-test: storage, restart, time)
+
+test('LF-100714 (Vitor 2nd re-test 2): a cancelled postback leaves ONE stored action; a service-worker restart does not charge it again', async () => {
+  let w;
+  w = boot({ driver: { click: { ok: true, kind: 'postback', target: 'x', argument: '' }, onClick: () => w.raw({ kind: 'driver-pause', pause: 'p-1' }, RUN) } });
+  await w.send('start', START);
+  const pending = w.send('click', { n: 1, hosts: H, allowPostback: true });
+  setTimeout(() => w.raw({ kind: 'driver-resume', pause: 'p-1' }, RUN), 200);
+  assert.equal((await pending).result.reread, true);
+  assert.equal(postbacks(w), 0);
+  assert.equal(w.calls.stored.actions, 1, 'storage: only the start is charged');
+  assert.equal(w.calls.stored.paused, false);
+  // The service worker is restarted from storage: the budget continues from 1, not 2.
+  const v = boot({ session: w.calls.stored });
+  v.lib.LIMITS.runActions = 2;
+  assert.equal((await v.send('click', { n: 1, hosts: H })).ok, true, 'one action left after the restart');
+  assert.equal(v.calls.stored.actions, 2);
+  assert.equal((await v.send('click', { n: 1, hosts: H })).error, 'run_limit');
+});
+
+test('LF-100714 (Vitor 2nd re-test 2): every refund is in storage (driver refusal, download, pause after the checks)', async () => {
+  // Driver refusal (click).
+  let a;
+  a = boot({ driver: { click: { ok: false, error: 'paused', pause: 'p-1' }, onClick: () => { a.raw({ kind: 'driver-pause', pause: 'p-1' }, RUN); a.raw({ kind: 'driver-resume', pause: 'p-1' }, RUN); } } });
+  await a.send('start', START);
+  await a.send('click', { n: 1, hosts: H });
+  assert.equal(a.calls.stored.actions, 1, 'click refused by the driver');
+  // Download refused because a pause landed while it was being resolved.
+  let b;
+  b = boot({ driver: { resolveDownload: { ok: true, kind: 'href', href: `https://${RV}/doc.pdf` }, onResolve: () => { b.raw({ kind: 'driver-pause', pause: 'p-2' }, RUN); b.raw({ kind: 'driver-resume', pause: 'p-2' }, RUN); } } });
+  await b.send('start', START);
+  assert.equal((await b.send('fetch', { n: 1, hosts: H })).result.reread, true);
+  assert.deepEqual(b.calls.downloads, []);
+  assert.equal(b.calls.stored.actions, 1, 'download cancelled');
+  // A restart after the refusal keeps the same count.
+  const c = boot({ session: b.calls.stored });
+  c.lib.LIMITS.runActions = 2;
+  assert.equal((await c.send('click', { n: 1, hosts: H })).ok, true);
+  assert.equal((await c.send('click', { n: 1, hosts: H })).error, 'run_limit');
+});
+
+test('LF-100714 (Vitor 2nd re-test 2): the pause itself survives a service-worker restart; «Continuar» of that id resolves it', async () => {
+  const w = boot();
+  await w.send('start', START);
+  w.raw({ kind: 'driver-pause', pause: 'p-3' }, RUN);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(w.calls.stored.paused, true);
+  assert.equal(w.calls.stored.pauseId, 'p-3');
+  const v = boot({ session: w.calls.stored });
+  v.lib.LIMITS.pauseWaitMs = 2000;
+  const waiting = v.send('snapshot', {});
+  setTimeout(() => v.raw({ kind: 'driver-resume', pause: 'p-3' }, RUN), 150);
+  assert.equal((await waiting).ok, true);
+  assert.deepEqual(v.calls.stored.resolved, ['p-3']);
+});
+
+test('LF-100714 (Vitor LOW): the 10 minutes run out during the pause → run_limit, not a re-read', async () => {
+  let w;
+  w = boot({ driver: { click: { ok: false, error: 'paused', pause: 'p-1' }, onClick: () => w.raw({ kind: 'driver-pause', pause: 'p-1' }, RUN) } });
+  // Time left when the action starts (700 ms); it runs out while the person holds the pause (resume at 1000 ms).
+  w.lib.LIMITS.runMs = 700;
+  await w.send('start', START);
+  const pending = w.send('click', { n: 1, hosts: H });
+  setTimeout(() => w.raw({ kind: 'driver-resume', pause: 'p-1' }, RUN), 1000);
+  assert.equal((await pending).error, 'run_limit');
+  assert.equal(w.calls.stored.stopped, true, 'the run is stopped, in storage too');
+});
+
+test('LF-100714 (Vitor 2nd re-test 1): after a navigation during the pause, the new page\'s banner gets the same pause id', async () => {
+  const w = boot();
+  await w.send('start', START);
+  w.raw({ kind: 'driver-pause', pause: 'p-9' }, RUN);
+  await new Promise((r) => setTimeout(r, 20));
+  const before = w.calls.exec.length;
+  w.tabs.get(10).url = `https://${RV}/outra`;
+  w.chrome.tabs.onUpdated.fire(10, { status: 'complete' }, {});
+  const shown = await eventually(() => w.calls.exec.slice(before).some((c) => c.func && c.func.includes('setPaused') && c.args[0] === true && c.args[1] === 'p-9'), true);
+  assert.equal(shown, true, 'setPaused(true, "p-9") on the new page');
+});
+
+// t41 review of #1176 @44904c5 (type late reply).
+test('LF-100714 × LF-100715 (Vitor re-test 2/3 for type): a late «paused» reply re-reads, does not re-pause, and refunds', async () => {
+  let w;
+  // Adapted to pause ids (Vitor's 2nd re-test): the driver's notice, «Continuar» and reply all name p-1.
+  const drv = { typeInto: { ok: false, error: 'paused', pause: 'p-1' } };
+  drv.onType = true;
+  w = boot({ driver: drv });
+  const origExec = w.chrome.scripting.executeScript;
+  w.chrome.scripting.executeScript = async (inj) => {
+    const s = String(inj.func || '');
+    if (s.includes('typeInto') && drv.onType) { drv.onType = false; w.raw({ kind: 'driver-pause', pause: 'p-1' }, RUN); w.raw({ kind: 'driver-resume', pause: 'p-1' }, RUN); }
+    return origExec(inj);
+  };
+  w.lib.LIMITS.runActions = 2; w.lib.LIMITS.pauseWaitMs = 400;
+  w.lib.LIMITS.typeSettleMs = 0; // time only the pause wait, not the list-redraw settle
+  await w.send('start', SITE_START);
+  const r = await w.send('type', { f: 1, text: 'abc', hosts: H });
+  assert.equal(r.ok, true, JSON.stringify(r)); assert.equal(r.result.reread, true);
+  drv.typeInto = { ok: true };
+  const t0 = Date.now();
+  const n = await w.send('type', { f: 1, text: 'abc', hosts: H });
+  assert.ok(Date.now() - t0 < 300, 'not paused'); assert.equal(n.ok, true, `refunded: ${JSON.stringify(n)}`);
+  assert.equal((await w.send('type', { f: 1, text: 'x', hosts: H })).error, 'run_limit');
+});
+
+test('LF-100714 × LF-100715 (Vitor 2nd re-test): type refused, pause notice 650 ms later: waits for «Continuar» of that pause; refund stored', async () => {
+  let w;
+  w = boot({ driver: { typeInto: { ok: false, error: 'paused', pause: 'p-1' }, onType: true } });
+  const origExec = w.chrome.scripting.executeScript;
+  w.chrome.scripting.executeScript = async (inj) => {
+    if (String(inj.func || '').includes('typeInto')) setTimeout(() => w.raw({ kind: 'driver-pause', pause: 'p-1' }, RUN), 650);
+    return origExec(inj);
+  };
+  await w.send('start', SITE_START);
+  const pending = w.send('type', { f: 1, text: 'abc', hosts: H });
+  setTimeout(() => w.raw({ kind: 'driver-resume', pause: 'p-1' }, RUN), 900);
+  const t0 = Date.now();
+  const r = await pending;
+  assert.equal(r.result.reread, true);
+  assert.ok(Date.now() - t0 >= 850, 'returned only after «Continuar»');
+  assert.equal(w.calls.stored.actions, 1, 'the refused type is not charged, in storage');
+  assert.equal(w.calls.typed.length, 1, 'one driver call (refused), no retry');
 });

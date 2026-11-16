@@ -52,7 +52,7 @@
     });
     shadow.querySelector('.resume').addEventListener('click', function (e) {
       if (!e.isTrusted) return;
-      try { chrome.runtime.sendMessage({ kind: 'driver-resume' }); } catch (err) { /* worker gone */ }
+      try { chrome.runtime.sendMessage({ kind: 'driver-resume', pause: pauseId }); } catch (err) { /* worker gone */ }
       setPaused(false);
     });
     (document.body || document.documentElement).appendChild(host);
@@ -86,8 +86,8 @@
     if (!e.isTrusted || !ui || !ui.host.isConnected) return;
     var path = typeof e.composedPath === 'function' ? e.composedPath() : [];
     if (path.indexOf(ui.host) !== -1) return;
-    try { chrome.runtime.sendMessage({ kind: 'driver-pause' }); } catch (err) { /* worker gone */ }
     setPaused(true);
+    try { chrome.runtime.sendMessage({ kind: 'driver-pause', pause: pauseId }); } catch (err) { /* worker gone */ }
   }
   // On WINDOW in the capture phase (t44 review of #1168): window is the first
   // node of every event path, so a page listener that calls stopPropagation()
@@ -106,9 +106,18 @@
   // input, so an action prepared before it is not performed (click, fetch, type).
   // pauseEpoch counts pauses: an action that saw ANY pause during its cursor
   // animation is cancelled, even if «Continuar» came before the animation ended.
+  // Vitor (2nd re-test): each pause has an id; the pause/resume messages and a
+  // refused action's reply carry it, so the worker matches «Continuar» to it.
   var pauseEpoch = 0;
-  function setPaused(paused) {
-    if (paused === true && !isPaused) pauseEpoch += 1;
+  var pauseId = null;
+  var instance = Math.random().toString(36).slice(2, 10);
+  function setPaused(paused, id) {
+    if (paused === true && !isPaused) {
+      pauseEpoch += 1;
+      pauseId = (typeof id === 'string' && id) ? id : instance + '-' + pauseEpoch;
+    } else if (paused === true && typeof id === 'string' && id) {
+      pauseId = id;
+    }
     isPaused = paused === true;
     if (!ui) return;
     ui.msg.textContent = paused ? 'A Mida está em pausa porque mexeu neste separador' : 'A Mida está a controlar este separador';
@@ -266,7 +275,7 @@
     var epoch = pauseEpoch;
     await pointAt(el);
     // The person used the tab during the cursor animation (even if they already resumed): no click.
-    if (isPaused || pauseEpoch !== epoch) { log('paused'); return { ok: false, error: 'paused' }; }
+    if (isPaused || pauseEpoch !== epoch) { log('paused'); return { ok: false, error: 'paused', pause: pauseId }; }
     if (g.kind === 'href') {
       log('navigating');
       location.assign(g.href);
@@ -301,7 +310,7 @@
     var epoch = pauseEpoch;
     await pointAt(el);
     // LF-100714 (Vitor): the person used the tab during the cursor animation (even if already resumed): nothing is typed.
-    if (isPaused || pauseEpoch !== epoch) { log('paused'); return { ok: false, error: 'paused' }; }
+    if (isPaused || pauseEpoch !== epoch) { log('paused'); return { ok: false, error: 'paused', pause: pauseId }; }
     el.value = text;
     // Only 'input' (#1176 t3z): a WebForms AutoPostBack field runs __doPostBack →
     // form.submit() on 'change', and form.submit() fires no submit event the
@@ -336,7 +345,7 @@
     }
     var epoch = pauseEpoch;
     await pointAt(el);
-    if (isPaused || pauseEpoch !== epoch) { log('paused'); return { ok: false, error: 'paused' }; }
+    if (isPaused || pauseEpoch !== epoch) { log('paused'); return { ok: false, error: 'paused', pause: pauseId }; }
     return g;
   }
 
@@ -347,7 +356,7 @@
     typeInto: typeInto,
     scrollPage: scrollPage,
     showOverlay: function () { buildOverlay(); return true; },
-    setPaused: function (paused) { buildOverlay(); setPaused(paused === true); return true; },
+    setPaused: function (paused, id) { buildOverlay(); setPaused(paused === true, id); return true; },
     removeOverlay: function () { removeOverlay(); return true; },
   };
   log('injected');
