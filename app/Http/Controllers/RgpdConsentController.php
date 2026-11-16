@@ -92,11 +92,15 @@ class RgpdConsentController extends Controller
         return Inertia::render('Public/RgpdConsent', [
             'state' => $state,
             'token' => $consent->token,
-            'clientName' => $consent->client_name,
+            'clientName' => $state === 'expired' ? null : $consent->client_name,
             // Editable identity fields the holder confirms before consenting.
             // Pre-filled with the consultant's input (holder record); the
             // consent snapshot wins once the holder has saved corrections.
-            'clientData' => [
+            // LF-100646 (adv-2 t41): a recusada/expirada ou retirada não é
+            // rodada quando o email muda, por isso o link antigo continua a abrir;
+            // a página desses estados não mostra os dados, e as props também não
+            // os levam (nem o endereço corrigido), como no imobiliário.
+            'clientData' => in_array($state, ['expired', 'withdrawn'], true) ? null : [
                 'name'  => $consent->client_name ?? $holder?->name ?? '',
                 'email' => $consent->client_email ?? $holder?->email ?? '',
                 'nif'   => $consent->client_nif ?? $holder?->nif ?? '',

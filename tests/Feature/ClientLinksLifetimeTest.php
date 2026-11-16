@@ -713,4 +713,37 @@ class ClientLinksLifetimeTest extends TestCase
 
         $this->post($upload, [])->assertStatus(429);
     }
+
+    // LF-100646 (adv-2 t41, MED): uma recusa/expiração ou uma retirada não é
+    // rodada quando o email muda; o link antigo abre a página do estado, mas as
+    // props não podem levar os dados do titular nem o endereço corrigido.
+    public static function closedConsentStates(): array
+    {
+        return [
+            'expirado (cron, nunca assinado)' => [false, 'expired'],
+            'retirado depois de assinar' => [true, 'withdrawn'],
+        ];
+    }
+
+    /** @dataProvider closedConsentStates */
+    public function test_an_old_closed_consent_link_does_not_carry_the_corrected_email(bool $signed, string $state): void
+    {
+        $proposal = $this->makeCreditProcess(['docs_request_token' => null, 'bank_choice_token' => null]);
+        $holder = $this->holder($proposal, true);
+        $consent = ProposalRgpdConsent::create([
+            'proposal_id' => $proposal->id, 'account_holder_id' => $holder->id,
+            'client_email' => $holder->email, 'client_name' => $holder->name,
+            'sent_at' => now()->subDays(10), 'signed_at' => $signed ? now()->subDays(9) : null,
+        ]);
+        $consent->forceFill(['rejected_at' => now()->subDay()])->save();
+        $oldToken = $consent->token;
+
+        $this->correctEmail($proposal, $holder, 'corrigido@invalid.example')->assertSessionHasNoErrors();
+        auth()->logout();
+        $this->assertSame($oldToken, $consent->fresh()->token, 'controlo: a recusada não é rodada');
+
+        $response = $this->get(route('public.rgpd.show', ['token' => $oldToken]))->assertOk();
+        $response->assertInertia(fn ($page) => $page->where('state', $state)->where('clientData', null));
+        $this->assertStringNotContainsString('corrigido@invalid.example', $response->getContent());
+    }
 }
