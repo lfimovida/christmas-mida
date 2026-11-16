@@ -135,6 +135,45 @@ class AccountingExportAuditTest extends TestCase
         $this->assertEqualsWithDelta(27.6, $sheet->getCell('H4')->getCalculatedValue(), 0.001, 'o total do IVA, não o das saídas');
     }
 
+    public function test_the_entity_and_its_nif_read_from_an_emailed_invoice_are_text_never_formulas(): void
+    {
+        // O nome e o NIF da entidade vêm do que a IA leu numa fatura recebida por
+        // email (ou do nome do ficheiro anexado): um «=HYPERLINK(...)» seria um
+        // link que o Excel da contabilidade abria, e «+1» perdia o texto.
+        $this->doc(['entity_name' => '=HYPERLINK("http://evil.example","Clique")', 'entity_nif' => '=1+1',
+            'doc_date' => '2026-09-01', 'direction' => 'despesa', 'total' => '10.00']);
+        $this->doc(['entity_name' => '+351912345678', 'entity_nif' => '+1',
+            'doc_date' => '2026-09-02', 'direction' => 'despesa', 'total' => '10.00']);
+        $this->doc(['entity_name' => null, 'original_name' => '=cmd|calc!A1.pdf', 'entity_nif' => '@SUM(1)',
+            'doc_date' => '2026-09-03', 'direction' => 'despesa', 'total' => '10.00']);
+
+        $sheet = $this->sheet();
+
+        foreach (['B2', 'F2', 'B3', 'F3', 'B4', 'F4'] as $cell) {
+            $this->assertFalse($sheet->getCell($cell)->isFormula(), "{$cell} nunca é fórmula");
+            $this->assertIsString($sheet->getCell($cell)->getValue(), "{$cell} fica texto");
+        }
+        $this->assertSame('=HYPERLINK("http://evil.example","Clique")', $sheet->getCell('B2')->getValue());
+        $this->assertSame('=1+1', $sheet->getCell('F2')->getValue());
+        $this->assertSame('+351912345678', $sheet->getCell('B3')->getValue());
+        $this->assertSame('+1', $sheet->getCell('F3')->getValue());
+        $this->assertSame('=cmd|calc!A1.pdf', $sheet->getCell('B4')->getValue());
+        $this->assertSame('@SUM(1)', $sheet->getCell('F4')->getValue());
+    }
+
+    public function test_documents_on_the_same_day_keep_the_upload_order_and_the_type_shows_its_label(): void
+    {
+        $this->doc(['entity_name' => 'Primeiro', 'doc_date' => '2026-09-10', 'doc_type' => 'nota-credito', 'direction' => 'despesa', 'total' => '1.00']);
+        $this->doc(['entity_name' => 'Segundo', 'doc_date' => '2026-09-10', 'doc_type' => 'tipo-desconhecido', 'direction' => 'despesa', 'total' => '2.00']);
+
+        $sheet = $this->sheet();
+
+        $this->assertSame('Primeiro', $sheet->getCell('B2')->getValue(), 'no mesmo dia, o carregado primeiro vem primeiro');
+        $this->assertSame('Segundo', $sheet->getCell('B3')->getValue());
+        $this->assertSame('Nota de crédito', $sheet->getCell('E2')->getValue(), 'o nome do tipo, não o código');
+        $this->assertSame('', (string) $sheet->getCell('E3')->getValue(), 'um tipo desconhecido fica vazio');
+    }
+
     public function test_an_empty_month_still_exports_a_sheet_with_zero_totals(): void
     {
         $sheet = $this->sheet();
@@ -248,6 +287,16 @@ class AccountingExportAuditTest extends TestCase
         $this->assertSame('2026-09-01 AB Lda - fatura.pdf', self::zipName(['entity_name' => 'A/B: Lda?', 'doc_date' => '2026-09-01', 'doc_type' => 'fatura']));
         $this->assertSame('2026-09-01 Fornecedor Lda.pdf', self::zipName(['entity_name' => 'Fornecedor Lda.', 'doc_date' => '2026-09-01']));
         $this->assertSame('documento-77.pdf', self::zipName(['original_name' => '???.pdf']));
+    }
+
+    public function test_names_that_differ_only_in_case_never_collide_in_the_zip(): void
+    {
+        // O ZIP aberto em Windows/macOS não distingue maiúsculas: o segundo
+        // ficheiro substituía o primeiro.
+        $used = [];
+        $this->assertSame('Fornecedor.pdf', self::zipName(['entity_name' => 'Fornecedor'], $used));
+        $this->assertSame('FORNECEDOR (2).pdf', self::zipName(['entity_name' => 'FORNECEDOR'], $used));
+        $this->assertSame('fornecedor (3).pdf', self::zipName(['entity_name' => 'fornecedor'], $used));
     }
 
     public function test_long_names_are_cut(): void
