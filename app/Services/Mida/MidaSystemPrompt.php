@@ -373,8 +373,8 @@ class MidaSystemPrompt
             $lines[] = 'Processos de Imobiliário (mediação, NÃO são os processos de crédito de /processos) → /imobiliario/processos (funil por etapa: '
                 .implode(', ', \App\Models\RealEstateProcess::STAGES).'), '
                 .'/imobiliario/processos/criar (novo processo de angariação: proprietário e imóvel). '
-                .'No detalhe de cada processo: enviar ou reenviar o pedido RGPD ao proprietário («Enviar pedido RGPD» / «Reenviar pedido ao proprietário»), '
-                .'o contrato de angariação, os documentos do imóvel, o cartão Propostas (registar as propostas de compra, link público para compradores, escolha do proprietário) '
+                .'No detalhe de cada processo: o RGPD do proprietário no cartão «Detalhes do Proprietário» (botão «Enviar RGPD»; «Reenviar pedido» se ainda não assinou; «Pedir novo consentimento» se recusou), '
+                .'o contrato de angariação (depois do RGPD assinado: «Pedir ao proprietário» / «Reenviar pedido ao proprietário», ou registar o contrato em papel), os documentos do imóvel, o cartão Propostas (registar as propostas de compra, link público para compradores, escolha do proprietário) '
                 .'e o cartão CPCV (minuta gerada dos dados do processo, cláusulas com ajuda da Mida, pedido de assinatura, validação e impressão). '
                 .'Não tem ferramenta para listar estes processos: encaminhe para /imobiliario/processos.';
         }

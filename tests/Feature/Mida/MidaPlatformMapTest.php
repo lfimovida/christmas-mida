@@ -330,7 +330,10 @@ class MidaPlatformMapTest extends TestCase
             $map = $this->mapFor($role);
             $this->assertContains('/imobiliario/processos', $this->mapPaths($map), $role);
             $this->assertContains('/imobiliario/processos/criar', $this->mapPaths($map), $role);
-            $this->assertStringContainsString('Reenviar pedido ao proprietário', $map, $role);
+            // t3z (#1316): «Reenviar pedido ao proprietário» é o do CONTRATO de
+            // angariação; o RGPD reenvia-se em «Detalhes do Proprietário».
+            $this->assertMatchesRegularExpression('/Detalhes do Proprietário» \(botão «Enviar RGPD»; «Reenviar pedido» se ainda não assinou; «Pedir novo consentimento»/u', $map, $role);
+            $this->assertMatchesRegularExpression('/contrato de angariação \(depois do RGPD assinado: «Pedir ao proprietário» \/ «Reenviar pedido ao proprietário»/u', $map, $role);
             $this->assertStringContainsString('cartão CPCV', $map, $role);
             $this->assertStringContainsString('NÃO são os processos de crédito', $map, $role);
         }
