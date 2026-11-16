@@ -1,0 +1,101 @@
+// LF-1676 fase 1 — o ciclo de passos do widget com a extensão da Mida.
+// Run: `node --test tests/js/midaBrowserTask.test.mjs`.
+import { test } from 'node:test';
+import assert from 'node:assert';
+import { runBrowserTask, observationFrom, browserTaskSummary, plainPageText } from '../../resources/js/Components/Mida/browserTask.js';
+
+const action = { kind: 'browser_task', run_id: 'a'.repeat(32), start_url: 'https://online.realvidaseguros.pt/AreaReservada/', hosts: ['online.realvidaseguros.pt'], allow_postback: true };
+const snap = (n = 1) => ({ ok: true, result: { url: 'https://online.realvidaseguros.pt/x.aspx', title: 't', text: 'texto', links: [{ n, text: 'Apólice', href: null, kind: 'postback' }] } });
+
+function fakes(serverActions, extension = {}) {
+    const sent = [];
+    const posted = [];
+    const send = async (type, payload) => {
+        sent.push({ type, payload });
+        if (extension[type]) return extension[type](payload);
+        return type === 'hello' ? { ok: true, result: { version: '0.1.0' } } : snap();
+    };
+    const post = async (runId, path, body) => {
+        posted.push({ runId, path, body });
+        return { action: path === 'stop' ? { type: 'stop', message: 'Parou.' } : serverActions.shift() };
+    };
+    return { sent, posted, send, post };
+}
+
+test('no extension: the run does not start and says how to install it', async () => {
+    const f = fakes([], { hello: () => ({ ok: false, error: 'extension_missing' }) });
+    const final = await runBrowserTask(action, { post: f.post, send: f.send });
+    assert.strictEqual(final.type, 'stop');
+    assert.match(final.message, /extensão/);
+    assert.deepStrictEqual(f.posted, []);
+});
+
+test('start → click → fetch → done, each step relayed to the server and the extension', async () => {
+    const f = fakes([
+        { type: 'click', n: 1, label: 'Apólice', allow_postback: true, hosts: action.hosts },
+        { type: 'fetch', n: 2, label: 'CP', allow_postback: true, hosts: action.hosts },
+        { type: 'done', message: 'Feito.', documents: [{ name: 'CP.pdf', size: 1 }], policy_number: '07/1' },
+    ], { fetch: () => ({ ok: true, result: { download: { filename: 'CP.pdf', size: 1, state: 'complete', path: '/home/x/CP.pdf' }, snapshot: snap().result } }) });
+    const final = await runBrowserTask(action, { post: f.post, send: f.send });
+
+    assert.strictEqual(final.type, 'done');
+    assert.deepStrictEqual(f.sent.map((s) => s.type), ['hello', 'start', 'click', 'fetch', 'stop']);
+    assert.deepStrictEqual(f.sent[1].payload, { url: action.start_url, hosts: action.hosts, allowPostback: true });
+    assert.deepStrictEqual(f.sent[2].payload, { n: 1, allowPostback: true, hosts: action.hosts });
+    // The server gets the file NAME, size and state only: never bytes nor a path.
+    const third = f.posted[2].body.observation;
+    assert.deepStrictEqual(third.download, { filename: 'CP.pdf', size: 1, state: 'complete' });
+    assert.ok(!JSON.stringify(f.posted).includes('/home/x'));
+});
+
+test('an extension error goes to the server as an error, not as a page', () => {
+    assert.deepStrictEqual(observationFrom({ ok: false, error: 'stopped_by_user' }), { error: 'stopped_by_user' });
+});
+
+test('«Parar» discards a click returned by a pending step', async () => {
+    let stop = false;
+    const f = fakes([{ type: 'click', n: 1, hosts: action.hosts }]);
+    const final = await runBrowserTask(action, {
+        post: async (runId, path, body) => {
+            if (path === 'step') stop = true;
+            return f.post(runId, path, body);
+        },
+        send: f.send,
+        stopped: () => stop,
+    });
+    assert.strictEqual(final.type, 'stop');
+    assert.deepStrictEqual(f.sent.map((command) => command.type), ['hello', 'start', 'stop']);
+    assert.deepStrictEqual(f.posted.map((request) => request.path), ['step', 'stop']);
+});
+
+test('the summary lists the downloaded files', () => {
+    const text = browserTaskSummary({ message: 'Feito.', documents: [{ name: 'CP.pdf' }, { name: 'Recibo.pdf' }], policy_number: '07/1' });
+    assert.match(text, /computador/);
+    assert.match(text, /- CP\.pdf/);
+    assert.match(text, /- Recibo\.pdf/);
+});
+
+test('site runs: the summary lists each file with its link text and source URL', () => {
+    const src = 'https://www.realvidaseguros.pt/documentos/0a1b.pdf';
+    const text = browserTaskSummary({ message: 'Feito.', documents: [{ name: '0a1b.pdf', size: 9, source: src, label: 'Download Brochura' }], policy_number: null });
+    assert.match(text, /computador/);
+    assert.ok(text.includes(`- Download Brochura: 0a1b.pdf (origem: ${src})`), text);
+    assert.ok(!text.includes('apólice'));
+});
+
+test('site runs: the start goes to the approved site with postbacks off', async () => {
+    const site = { kind: 'browser_task', label: 'o site www.realvidaseguros.pt', run_id: 'b'.repeat(32), start_url: 'https://www.realvidaseguros.pt/', hosts: ['www.realvidaseguros.pt'], allow_postback: false };
+    const f = fakes([{ type: 'done', message: 'Feito.' }]);
+    const statuses = [];
+    await runBrowserTask(site, { post: f.post, send: f.send, onStatus: (t) => statuses.push(t) });
+    assert.deepStrictEqual(f.sent[1].payload, { url: site.start_url, hosts: site.hosts, allowPostback: false });
+    assert.strictEqual(statuses[0], 'A abrir o site www.realvidaseguros.pt…');
+});
+
+test('#1034 review: page text in the summary cannot form a markdown link or HTML', () => {
+    const text = browserTaskSummary({ message: 'Feito.', documents: [{ name: '[x](https://phish.example)<img src=x>.pdf', label: '[Atualize os dados](https://phish.example)', source: 'https://www.realvidaseguros.pt/documentos/a.pdf' }] });
+    assert.ok(!text.includes(']('), text);
+    assert.ok(!text.includes('<'), text);
+    assert.match(text, /Atualize os dados/);
+    assert.strictEqual(plainPageText('`a` [b] <c>'), 'a b c');
+});

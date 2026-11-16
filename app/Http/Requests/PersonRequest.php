@@ -136,7 +136,10 @@ class PersonRequest extends FormRequest
 
             $rules['add_new_insured_person'] = [
                 function ($attribute, $value, $fail) {
-                    $number_of_insured_people_allowed = InsuranceType::where('id', session()->get('proposal')['steps']['proposal.insurance-type']['insurance'])->first() ->numberOfInsuredPeopleAllowed();
+                    // LF-1670: without an insurance type the controller sends the user back to choose one.
+                    $insuranceId = session()->get('proposal')['steps']['proposal.insurance-type']['insurance'] ?? null;
+                    $number_of_insured_people_allowed = $insuranceId === null ? 0
+                        : (InsuranceType::where('id', $insuranceId)->first()?->numberOfInsuredPeopleAllowed() ?? 0);
 
                     $can_add_more_people = $number_of_insured_people_allowed > 2;
 

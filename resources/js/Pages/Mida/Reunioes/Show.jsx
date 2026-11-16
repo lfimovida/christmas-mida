@@ -5,7 +5,7 @@ import DangerButton from "@/Components/DangerButton";
 import MeetingCosts from "@/Components/Mida/MeetingCosts";
 import MeetingMinutes from "@/Components/Mida/MeetingMinutes";
 import { handleToast } from "@/Components/toast";
-import { Head, Link, router, usePage } from "@inertiajs/react";
+import { Head, Link, router } from "@inertiajs/react";
 import { useEffect, useRef, useState } from "react";
 import axios from "axios";
 import { KIND_LABELS, eventTime, meetingDate, meetingEvents, meetingSpeakers, mergeEvents, nextTab, pollInterval, statusClass, usageRows } from "@/lib/midaMeetings";
@@ -16,7 +16,6 @@ const TABS = [["ata", "Ata"], ["transcricao", "Transcrição"], ["consumos", "Co
 // Sugestões, Tirar da reunião, Dizer, Simular), transcrição e decisões ao vivo
 // (polling de 3 s a /estado enquanto não termina), ata e artefactos.
 export default function MidaReunioesShow({ auth, meeting: initialMeeting, finance: initialFinance = null, events: initialEvents = [], has_more: initialHasMore = false, workerConfigured = false, sayMax = 600 }) {
-    const { flash } = usePage().props;
     const [meeting, setMeeting] = useState(initialMeeting);
     const [finance, setFinance] = useState({ userId: auth.user.id, value: initialFinance });
     const [events, setEvents] = useState(initialEvents);
@@ -32,11 +31,6 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, financ
 
     useEffect(() => setMeeting(initialMeeting), [initialMeeting]);
     useEffect(() => setFinance({ userId: auth.user.id, value: initialFinance }), [initialFinance, initialMeeting.uuid]);
-
-    useEffect(() => {
-        if (flash?.success) handleToast({ message: flash.success, type: "success" });
-        if (flash?.error) handleToast({ message: flash.error, type: "error" });
-    }, [flash]);
 
     useEffect(() => {
         const interval = pollInterval(meeting);
@@ -127,6 +121,11 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, financ
                             </span>
                         </div>
 
+                        {meeting.status === "failed" && meeting.failure_reason && (
+                            <p className="mb-4 rounded-md bg-red-50 border border-red-200 px-3 py-2 text-sm text-red-800" role="status">
+                                <span className="font-semibold">Porque falhou: </span>{meeting.failure_reason}
+                            </p>
+                        )}
                         {!workerConfigured && (
                             <p className="mb-4 rounded-md bg-amber-50 border border-amber-200 px-3 py-2 text-sm text-amber-800">
                                 Worker não configurado: os comandos estão desligados neste ambiente.
@@ -252,7 +251,7 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, financ
                                     </SecondaryButton>
                                 )}
                             {meeting.minutes ? (
-                                <MeetingMinutes text={meeting.minutes} participants={speakers.identified} />
+                                <MeetingMinutes text={meeting.minutes} participants={speakers.identified} title={meeting.title} />
                             ) : (
                                 <p className="text-sm text-gray-500">
                                     A ata chega alguns minutos depois do fim da reunião e é enviada por email a quem pediu a reunião.
@@ -261,13 +260,17 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, financ
                             {meeting.previous_minutes && (
                                 <details className="mt-4">
                                     <summary className="text-sm font-semibold text-gray-700 cursor-pointer">Atas de sessões anteriores</summary>
-                                    <MeetingMinutes text={meeting.previous_minutes} />
+                                    <MeetingMinutes text={meeting.previous_minutes} title={meeting.title} />
                                 </details>
                             )}
                                 </div>
                                 <div role="tabpanel" id="meeting-panel-transcricao" aria-labelledby="meeting-tab-transcricao" tabIndex={0} hidden={tab !== "transcricao"}>
                                 {transcript.length === 0 ? (
-                                    <p className="text-sm text-gray-500">Ainda sem transcrição.</p>
+                                    <p className="text-sm text-gray-500">
+                                        {meeting.transcript_purged_at
+                                            ? `A transcrição foi apagada em ${meetingDate(meeting.transcript_purged_at)}, no fim do prazo de conservação (${meeting.transcript_days} dias depois da reunião). A ata mantém-se.`
+                                            : "Ainda sem transcrição."}
+                                    </p>
                                 ) : (
                                     <ol className="space-y-2 max-h-[520px] overflow-y-auto text-sm">
                                         {transcript.map((e) => (

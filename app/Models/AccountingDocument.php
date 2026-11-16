@@ -17,6 +17,25 @@ class AccountingDocument extends Model
 
     public const SOURCE_COMMISSION_RECEIPT = 'commission_receipt';
 
+    /** LF-1657 — anexo de um email numa caixa ligada por quem tem a «Contabilidade». */
+    public const SOURCE_EMAIL = 'email';
+
+    /** LF-1657 — guardado, à espera de a IA dizer se é fatura/recibo/despesa (invisível no pacote). */
+    public const EMAIL_CLASSIFYING = 'classifying';
+
+    /** LF-1657 — «por confirmar»: a IA disse que é; fora dos totais e da exportação até ela confirmar. */
+    public const EMAIL_PENDING = 'pending';
+
+    public const EMAIL_CONFIRMED = 'confirmed';
+
+    /** LF-1657 — rejeitado por ela / descartado pela IA: sem ficheiro, só a marca (ver a migração). */
+    public const EMAIL_REJECTED = 'rejected';
+
+    public const EMAIL_DISCARDED = 'discarded';
+
+    /** Os estados de um documento do email que aparecem no pacote. */
+    public const EMAIL_VISIBLE = [self::EMAIL_PENDING, self::EMAIL_CONFIRMED];
+
     /** «por ler» = pending/processing/failed; «lido» = read. */
     public const READ_PENDING = 'pending';
 
@@ -87,7 +106,48 @@ class AccountingDocument extends Model
         'read_not_before' => 'datetime',
         'read_attempts' => 'integer',
         'excluded_at' => 'datetime',
+        'email_received_at' => 'datetime',
+        'email_decided_at' => 'datetime',
     ];
+
+    /**
+     * LF-1657 — uma marca (anexo do email rejeitado por ela ou descartado) não
+     * volta a ganhar dados: qualquer escrita Eloquent numa linha que JÁ ESTÁ
+     * na base de dados como marca é recusada. É o que protege a corrida
+     * «rejeitar enquanto a IA lê»: AccountingExtraction carregou a linha antes
+     * e escreveria por cima o sha256 e os campos lidos. Lê-se o estado da base
+     * de dados (a cópia em memória de quem escreve é a de antes). As marcas
+     * escrevem-se por query (AccountingEmailCapture::forget), sem este evento.
+     */
+    protected static function booted(): void
+    {
+        static::updating(function (self $doc) {
+            if ($doc->getOriginal('source') !== self::SOURCE_EMAIL) {
+                return null;
+            }
+            $current = static::query()->whereKey($doc->getKey())->value('email_status');
+
+            return in_array($current, [self::EMAIL_REJECTED, self::EMAIL_DISCARDED], true) ? false : null;
+        });
+    }
+
+    /**
+     * A mesma regra do booted(), mas DENTRO do UPDATE: a guarda lê o estado
+     * numa query e a escrita vem noutra, e um «Rejeitar» entre as duas deixava
+     * uma correção (ou excluir, mudar o mês…) escrever dados na marca (Vitor
+     * 10/11). Com a condição no próprio UPDATE, verificar e escrever são uma
+     * operação só: numa marca, a escrita não toca em nenhuma linha. Só
+     * atualizações (apagar não passa por aqui).
+     */
+    protected function performUpdate(\Illuminate\Database\Eloquent\Builder $query)
+    {
+        if ($this->getOriginal('source') === self::SOURCE_EMAIL) {
+            $query->where(fn ($q) => $q->whereNull('email_status')
+                ->orWhereNotIn('email_status', [self::EMAIL_REJECTED, self::EMAIL_DISCARDED]));
+        }
+
+        return parent::performUpdate($query);
+    }
 
     public function commissionReceipt()
     {
@@ -104,9 +164,47 @@ class AccountingDocument extends Model
         return $query->where('period_year', $year)->where('period_month', $month);
     }
 
+    /**
+     * Conta no pacote (totais, verificações, exportação): não excluído e, se
+     * veio do email, já confirmado por ela (LF-1657).
+     */
     public function scopeIncluded($query)
     {
-        return $query->whereNull('excluded_at');
+        return $query->whereNull('excluded_at')
+            ->where(fn ($q) => $q->whereNull('email_status')->orWhere('email_status', self::EMAIL_CONFIRMED));
+    }
+
+    /**
+     * Aparece na Contabilidade. LF-1657: um anexo do email ainda por classificar,
+     * ou que a IA/ela pôs de fora, não aparece em lado nenhum (a plataforma
+     * não é uma cópia da caixa).
+     */
+    public function scopeVisible($query)
+    {
+        return $query->where(fn ($q) => $q->whereNull('email_status')->orWhereIn('email_status', self::EMAIL_VISIBLE));
+    }
+
+    /** As rotas /contabilidade/documentos/{document} só resolvem documentos visíveis (404 para os outros). */
+    public function resolveRouteBinding($value, $field = null)
+    {
+        return $this->resolveRouteBindingQuery($this->newQuery()->visible(), $value, $field)->first();
+    }
+
+    /** A mesma regra do scopeIncluded, numa coleção já carregada. */
+    public function isIncluded(): bool
+    {
+        return $this->excluded_at === null && ($this->email_status === null || $this->email_status === self::EMAIL_CONFIRMED);
+    }
+
+    public function isFromEmail(): bool
+    {
+        return $this->source === self::SOURCE_EMAIL;
+    }
+
+    /** LF-1657 — captado do email, à espera de ela confirmar ou rejeitar. */
+    public function awaitsConfirmation(): bool
+    {
+        return $this->email_status === self::EMAIL_PENDING;
     }
 
     public function isReceipt(): bool

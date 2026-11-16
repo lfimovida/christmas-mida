@@ -419,8 +419,10 @@ class SalaryPaymentController extends Controller
             DB::beginTransaction();
 
             // Delete document and file
-            if ($salaryPayment->document_id) {
-                DocumentStorageService::deleteDocument($salaryPayment->receiptDocument);
+            // LF-100724 — recusado pelo disco: não se apaga a referência e diz-se.
+            if ($salaryPayment->document_id && $salaryPayment->receiptDocument
+                && ! DocumentStorageService::deleteDocument($salaryPayment->receiptDocument)) {
+                throw new \RuntimeException('Não foi possível apagar o ficheiro. Tente novamente; se voltar a acontecer, contacte o suporte.');
             }
 
             // Clear document reference

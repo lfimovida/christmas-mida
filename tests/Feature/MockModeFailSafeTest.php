@@ -11,6 +11,7 @@ use App\Models\User;
 use App\Services\MockModeService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -155,8 +156,7 @@ class MockModeFailSafeTest extends TestCase
     //   2. process.remove-holder         — escrita destrutiva: apaga um titular
     //   3. process.send-documents-to-banks — sai da aplicação: email real aos bancos
     //   4. process.docs.download-selected — exfiltração: PDFs reais do cliente
-    //   5. process.detail-state          — leitura de um processo real
-    //   6. api/commissions/{id}/receipt  — OUTRO controlador
+    //   5. api/commissions/{id}/receipt  — OUTRO controlador
     //                                      (CommissionReceiptController::upload)
 
     public static function guardedProcessEndpoints(): array
@@ -216,17 +216,29 @@ class MockModeFailSafeTest extends TestCase
             ->assertStatus(500);
     }
 
-    /** Leitura do estado de um processo REAL (o polling do ecrã de detalhe). */
-    public function test_a_trainee_cannot_read_the_live_state_of_a_real_process(): void
+    /**
+     * Leitura do estado de um processo REAL (o polling do ecrã de detalhe).
+     *
+     * LF-1583: um separador antigo com um processo real aberto continua a
+     * sondar depois de o browser entrar como Formando. Isto é rotina, não um
+     * incidente: 404 como o detalhe, sem o CRITICAL nem o 500 do fail-safe.
+     */
+    public function test_a_trainee_polling_the_live_state_of_a_real_process_gets_a_404_not_a_500(): void
     {
         $proposal = $this->makeCreditProposal();
+        Log::spy();
 
-        $this->actingAs($this->makeUser('Trainee'))
+        $response = $this->actingAs($this->makeUser('Trainee'))
             ->getJson(route('process.detail.state', $proposal->id))
-            ->assertStatus(500);
+            ->assertNotFound();
 
-        // Contraprova de que o 500 vem do fail-safe e não do próprio endpoint:
-        // um id de processo MOCK é servido normalmente ao Formando.
+        // Não revela nada do processo e não acorda o alerta.
+        $response->assertJsonMissingPath('revision');
+        $response->assertJsonMissingPath('stage');
+        Log::shouldNotHaveReceived('error');
+
+        // Contraprova de que o 404 vem do modo de treino e não do próprio
+        // endpoint: um id de processo MOCK é servido normalmente ao Formando.
         $this->actingAs($this->makeUser('Trainee'))
             ->getJson(route('process.detail.state', 'mock_process_1'))
             ->assertOk()

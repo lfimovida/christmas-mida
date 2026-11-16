@@ -14,7 +14,7 @@ import { join } from 'node:path';
 import { loadPage, loadComponent, renderPage, plain } from './renderPage.mjs';
 import { bundleDir } from './bundleDir.mjs';
 import {
-    anyBusy, changedFields, dateLabel, monthInputValue, nextReloadDelay, parseMonthInput, progressKey, readStatus,
+    anyBusy, changedFields, dateLabel, emailOrigin, monthInputValue, nextReloadDelay, parseMonthInput, progressKey, readStatus,
     RELOAD_MAX_MS, RELOAD_MIN_MS, retryable, sizeLabel,
 } from '../../resources/js/lib/accounting.js';
 
@@ -170,14 +170,41 @@ test('without AI configured the page says the fields are filled by hand; an empt
     assert.match(text, /Nada a assinalar/);
 });
 
+// LF-1657 — documentos captados das caixas de email.
+test('the email origin names sender, subject and date, and survives missing parts', () => {
+    assert.equal(emailOrigin({ from: 'faturas@fornecedor.test', subject: 'Fatura 12', received_at: '2026-09-03 10:00' }),
+        'Da caixa de email: faturas@fornecedor.test — «Fatura 12» (03/09/2026)');
+    assert.equal(emailOrigin({ from: null, subject: null, received_at: null }), 'Da caixa de email: remetente desconhecido');
+    assert.equal(emailOrigin(null), '');
+});
+
+test('a captured document awaiting confirmation offers Confirm and Reject, a confirmed one only Reject, neither Delete', () => {
+    const email = (status) => ({ status, from: 'faturas@fornecedor.test', subject: 'Fatura setembro', received_at: '2026-09-03 10:00' });
+    const html = renderPage(Month, monthProps({
+        documents: [
+            doc({ id: 1, source: 'email', original_name: 'fatura-email.pdf', email: email('pending') }),
+            doc({ id: 2, source: 'email', original_name: 'confirmada.pdf', email: email('confirmed') }),
+        ],
+        checks: [{ kind: 'to_confirm', message: '1 documento da caixa de email por confirmar (só entram nos totais e na exportação depois de confirmados): «fatura-email.pdf».', document_ids: [1] }],
+    }));
+    const text = plain(html);
+    assert.match(text, /Da caixa de email: faturas@fornecedor\.test — «Fatura setembro» \(03\/09\/2026\)/);
+    assert.equal((text.match(/Por confirmar/g) ?? []).length, 1);
+    assert.equal((text.match(/Confirmar(?!\w)/g) ?? []).length, 1);
+    assert.equal((text.match(/Rejeitar/g) ?? []).length, 2);
+    assert.doesNotMatch(text, /Apagar/);
+    assert.match(text, /por confirmar \(só entram nos totais/);
+});
+
 test('the index lists the months with their unread count', () => {
     const text = plain(renderPage(Index, {
         auth: { user: { id: 1 } },
-        months: [{ year: 2026, month: 10, label: 'Outubro 2026', documents: 1, unread: 0 }, { year: 2026, month: 9, label: 'Setembro 2026', documents: 42, unread: 7 }],
+        months: [{ year: 2026, month: 10, label: 'Outubro 2026', documents: 1, unread: 0 }, { year: 2026, month: 9, label: 'Setembro 2026', documents: 42, unread: 7, to_confirm: 3 }],
         maxFiles: 60,
     }));
     assert.match(text, /Outubro 2026 1 documento/);
-    assert.match(text, /Setembro 2026 42 documentos · 7 por ler/);
+    assert.match(text, /Setembro 2026 42 documentos · 7 por ler · 3 da caixa de email por confirmar/);
+    assert.doesNotMatch(text, /Outubro 2026 1 documento ·/);
 });
 
 test('the homepage card is drawn only when routeAccess.accounting is true', async () => {

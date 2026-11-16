@@ -14,6 +14,7 @@ use App\Models\CommissionPolicy;
 use App\Models\CommissionStatus;
 use App\Models\ImportConflict;
 use App\Services\Commissions\CommissionGenerator;
+use App\Support\ExecutionTime;
 use App\Support\CommissionMonthLock;
 use App\Support\PayFlags;
 use App\Exceptions\CommissionMonthPaidException;
@@ -72,7 +73,7 @@ class CommissionController extends Controller
 
     public function generateCommissionsPost(Request $request) {
         $this->assertCanGenerateCommissions();
-        set_time_limit(300); // 5 minutes for large XLS files + commission generation
+        ExecutionTime::extend(300); // 5 minutes for large XLS files + commission generation
         Log::info("Commission generation request received", ['month' => $request->input('month'), 'year' => $request->input('year')]);
 
         $request->validate([
