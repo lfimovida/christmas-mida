@@ -1472,14 +1472,33 @@ class Proposal extends Model
      * fundingDocumentSlotStates() — so the list can never disagree with the
      * counter. Each row carries a `label` ready for the client: the document
      * title, suffixed with the holder when the proposal has more than one.
+     *
+     * LF-1816: a slot that serves TWO portal documents (Não Dívida AT + SS;
+     * IRS + nota de liquidação) and holds only the robot's file for one of them
+     * is still owed the other: it comes back as that document, by name, with
+     * `half` set, exactly like the team's «Ainda em falta» line (LF-100660,
+     * PortalRobotImportService::missingSharedHalves). The counter is unchanged
+     * (the slot does hold a file); only what the client is asked for grows.
      */
     public function fundingMissingDocumentSlots(bool $submittedOnly = true): array
     {
         $slots = $this->fundingDocumentSlotStates($submittedOnly);
         $multiHolder = collect($slots)->pluck('account_holder_id')->filter()->unique()->count() > 1;
+        $sharedTitles = \App\Services\PortalRobot\PortalRobotImportService::sharedSlotTitles();
 
         return collect($slots)
-            ->reject(fn ($slot) => $slot['filled'])
+            ->flatMap(function ($slot) use ($submittedOnly, $sharedTitles) {
+                if (! $slot['filled']) {
+                    return [$slot];
+                }
+                if (! in_array(trim((string) $slot['title']), $sharedTitles, true)) {
+                    return [];
+                }
+
+                return array_map(fn ($label) => ['title' => $label, 'half' => true] + $slot,
+                    \App\Services\PortalRobot\PortalRobotImportService::missingSharedHalves(
+                        $this, (int) $slot['required_document_id'], $slot['account_holder_id'], $submittedOnly));
+            })
             ->map(function ($slot) use ($multiHolder) {
                 $slot['label'] = $slot['title']
                     . ($multiHolder && $slot['holder_name'] ? ' — ' . $slot['holder_name'] : '');

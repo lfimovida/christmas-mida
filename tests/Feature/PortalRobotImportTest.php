@@ -335,6 +335,88 @@ class PortalRobotImportTest extends TestCase
         $this->assertNotContains('Declaração de não dívida (Segurança Social)', $missing);
     }
 
+    // -- LF-1816: the client's reminder asks for the missing half too ---------
+
+    /**
+     * Day 5 of the docs window, the client has submitted part of the set and
+     * the robot filed `$docs` (submitted, as when the client asks on the page).
+     * Returns the «documentos em falta» list of the reminder the cron sent.
+     */
+    private function reminderMissingAfterRobot(Proposal $proposal): array
+    {
+        $this->artisan('reminders:credit-process', ['--proposal' => (string) $proposal->id])->assertExitCode(0);
+
+        $log = \App\Models\ProposalEmailLog::where('proposal_id', $proposal->id)
+            ->where('email_type_key', 'funding_documents_reminder')->latest('id')->first();
+        $this->assertNotNull($log, 'the day-5 reminder went out');
+
+        return $log->context['missing_documents'] ?? [];
+    }
+
+    private function partialProcessOnDay5(): Proposal
+    {
+        // Lisbon noon, far from any midnight/DST edge (as DocsReminderTest)
+        \Illuminate\Support\Carbon::setTestNow(\Illuminate\Support\Carbon::parse('2026-09-24 12:00', Proposal::DOCS_WINDOW_TIMEZONE)
+            ->setTimezone(config('app.timezone')));
+
+        return $this->docsPhaseProcess([
+            'docs_request_sent_at' => now()->subDays(5),
+            'docs_submitted_at'    => now()->subDays(4),
+        ]);
+    }
+
+    private function submitRobotFiles(Proposal $proposal): void
+    {
+        Document::where('proposal_id', $proposal->id)->where('origin', PortalRobotImportService::ORIGIN)
+            ->whereNull('submitted_at')->update(['submitted_at' => now()]);
+    }
+
+    public function test_the_client_reminder_asks_for_the_social_security_declaration_while_only_the_at_one_is_in(): void
+    {
+        $proposal = $this->partialProcessOnDay5();
+        $this->robotOutput(['at_nao_divida' => 'ok']);
+        $this->import($proposal)->assertExitCode(0);
+        $this->submitRobotFiles($proposal);
+
+        $missing = $this->reminderMissingAfterRobot($proposal);
+
+        $this->assertContains('Declaração de não dívida (Segurança Social)', $missing);
+        $this->assertNotContains('Certidão de não dívida (AT)', $missing);
+        $this->assertNotContains('Certidão de Não Dívida – AT e Segurança Social', $missing, 'name the missing document, not the half-full slot');
+        // the staff panel and its «Lembrar cliente» show the same list
+        $this->assertContains('Declaração de não dívida (Segurança Social)',
+            array_column($proposal->fresh()->fundingMissingDocumentSlots(true), 'label'));
+    }
+
+    public function test_once_the_social_security_declaration_is_in_the_client_reminder_no_longer_asks_for_it(): void
+    {
+        $proposal = $this->partialProcessOnDay5();
+        $this->robotOutput(['at_nao_divida' => 'ok', 'ss_nao_divida' => 'ok']);
+        $this->import($proposal)->assertExitCode(0);
+        $this->submitRobotFiles($proposal);
+
+        $missing = $this->reminderMissingAfterRobot($proposal);
+
+        foreach (['Declaração de não dívida (Segurança Social)', 'Certidão de não dívida (AT)', 'Certidão de Não Dívida – AT e Segurança Social'] as $line) {
+            $this->assertNotContains($line, $missing);
+        }
+    }
+
+    public function test_a_hand_upload_next_to_the_at_certificate_stops_the_client_reminder_asking_for_the_social_security_one(): void
+    {
+        $proposal = $this->partialProcessOnDay5();
+        $this->robotOutput(['at_nao_divida' => 'ok']);
+        $this->import($proposal)->assertExitCode(0);
+        $this->submitRobotFiles($proposal);
+        // the client then uploads the Social Security declaration by hand into the same slot
+        $this->handUpload($proposal, 'Certidão de Não Dívida – AT e Segurança Social');
+
+        $missing = $this->reminderMissingAfterRobot($proposal);
+
+        $this->assertNotContains('Declaração de não dívida (Segurança Social)', $missing);
+        $this->assertNotContains('Certidão de Não Dívida – AT e Segurança Social', $missing);
+    }
+
     public function test_the_notification_obeys_the_email_settings_switch(): void
     {
         Notification::fake();
