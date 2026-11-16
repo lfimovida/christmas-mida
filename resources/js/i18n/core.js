@@ -45,15 +45,31 @@ const fill = (text, vars) =>
  * chave falta nessa língua (o guard test não deixa isso chegar à main).
  * Plurais: `key_one` / `key_other`, escolhidos por `vars.count`.
  */
-export function translate(dict, lang, key, vars) {
+function template(dict, lang, key, vars) {
     let k = key;
     if (vars && typeof vars.count === "number") {
         const form = `${key}_${vars.count === 1 ? "one" : "other"}`;
         if (dict.pt?.[form] !== undefined) k = form;
     }
-    const text = dict[lang]?.[k] ?? dict.pt?.[k];
-    if (text === undefined) return key;
-    return fill(text, vars);
+    return dict[lang]?.[k] ?? dict.pt?.[k];
+}
+
+export function translate(dict, lang, key, vars) {
+    const text = template(dict, lang, key, vars);
+    return text === undefined ? key : fill(text, vars);
+}
+
+/**
+ * Como parseRich(translate(...)), mas a marcação lê-se no texto do dicionário
+ * ANTES de entrarem as variáveis: um nome de titular ou de banco com «<b>»
+ * fica texto, nunca vira negrito (revisão t40 do #1381).
+ */
+export function translateRich(dict, lang, key, vars) {
+    const text = template(dict, lang, key, vars);
+    if (text === undefined) return [key];
+    return parseRich(text).map((part) =>
+        typeof part === "string" ? fill(part, vars) : { tag: part.tag, children: fill(part.children, vars) },
+    );
 }
 
 /**

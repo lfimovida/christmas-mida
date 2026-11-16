@@ -1,7 +1,7 @@
 import { createContext, Fragment, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import axios from "axios";
 import { usePage } from "@inertiajs/react";
-import { applyLanguageHeader, CLIENT_LANG_HEADER, enabledLanguages, parseRich, pickLanguage, STORAGE_KEY, translate } from "./core";
+import { applyLanguageHeader, CLIENT_LANG_HEADER, enabledLanguages, pickLanguage, STORAGE_KEY, translate, translateRich } from "./core";
 
 // LF-1814 — a língua escolhida na página do cliente. Fica no dispositivo
 // (localStorage, sem conta nem cookie de servidor) e só vale se o ambiente a
@@ -26,6 +26,16 @@ export function ClientPageLanguageProvider({ children }) {
     // The server answers in the same language (validation errors, refusals:
     // lang/en.json via the ClientPageLocale middleware). Inertia visits go
     // through this axios, so the header rides on every post/delete of the page.
+    // <html lang> follows the language actually shown, also on a reload with
+    // «en» stored (setLanguage alone only covered a click; revisão t40).
+    useEffect(() => {
+        try {
+            document.documentElement.lang = lang === "pt" ? "pt-PT" : lang;
+        } catch {
+            /* sem documento */
+        }
+    }, [lang]);
+
     useEffect(() => {
         applyLanguageHeader(axios.defaults.headers.common, lang);
         return () => {
@@ -39,11 +49,6 @@ export function ClientPageLanguageProvider({ children }) {
             window.localStorage.setItem(STORAGE_KEY, next);
         } catch {
             /* sem armazenamento a escolha vale só nesta visita */
-        }
-        try {
-            document.documentElement.lang = next === "pt" ? "pt-PT" : next;
-        } catch {
-            /* render no servidor */
         }
     }, []);
 
@@ -66,7 +71,7 @@ export function useT(dict) {
     return useMemo(() => {
         const t = (key, vars) => translate(dict, lang, key, vars);
         const rich = (key, tags = {}, vars) =>
-            parseRich(t(key, vars)).map((part, i) =>
+            translateRich(dict, lang, key, vars).map((part, i) =>
                 typeof part === "string" ? (
                     <Fragment key={i}>{part}</Fragment>
                 ) : tags[part.tag] ? (

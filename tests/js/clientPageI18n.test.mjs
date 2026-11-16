@@ -211,3 +211,22 @@ test('a página de documentos não devolve erros em português solto', () => {
     assert.deepEqual(loose, [], `frase sem __(): ${loose.join(' | ')}`);
     assert.equal(phpKeys("__('a') . __('b\\'c')").length, 2, 'âncora do extrator');
 });
+
+// ── 6. revisão t40 do #1381 ──────────────────────────────────────────────────
+test('translateRich: «<b>» num nome (variável) fica texto; a marcação do dicionário vale', () => {
+    const d = { pt: { k: 'Olá <b>{name}</b>, banco {bank}' }, en: { k: 'Hi <b>{name}</b>, bank {bank}' } };
+    assert.deepEqual(core.translateRich(d, 'en', 'k', { name: '<b>Ana</b>', bank: '<i>X</i> & <b>Y</b>' }), [
+        'Hi ',
+        { tag: 'b', children: '<b>Ana</b>' },
+        ', bank <i>X</i> & <b>Y</b>',
+    ]);
+    assert.deepEqual(core.translateRich(d, 'en', 'nada'), ['nada']);
+    const hook = readFileSync(join(root, 'resources/js/i18n/useClientPageLanguage.jsx'), 'utf8');
+    assert.doesNotMatch(hook, /parseRich\(t\(/, 'o rich() voltava a ler a marcação depois das variáveis');
+});
+
+test('<html lang> segue a língua mostrada também ao recarregar (efeito no provider, não só no clique)', () => {
+    const hook = readFileSync(join(root, 'resources/js/i18n/useClientPageLanguage.jsx'), 'utf8');
+    assert.match(hook, /useEffect\(\(\) => \{\s*try \{\s*document\.documentElement\.lang = lang === "pt" \? "pt-PT" : lang;[\s\S]*?\}, \[lang\]\);/);
+    assert.match(readFileSync(join(root, 'resources/views/app.blade.php'), 'utf8'), /<html lang="pt-PT">/, 'premissa: em português o valor é o de hoje');
+});
