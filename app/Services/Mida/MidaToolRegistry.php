@@ -199,6 +199,7 @@ class MidaToolRegistry
         'list_insurance_types' => 'A ver os tipos de seguro…',
         'lender_bank_numbers' => 'A ver o número da L&F nos bancos…',
         'calculate_deed_taxes' => 'A calcular os impostos da escritura…',
+        'calculate_loan_payment' => 'A calcular a prestação…',
         'update_process_funding_details' => 'A atualizar os dados de financiamento…',
         'update_process_pending_side' => 'A atualizar a pendência do processo…',
         'add_process_account_holder' => 'A acrescentar o titular…',
@@ -527,6 +528,8 @@ class MidaToolRegistry
             // LF-1163: the public credit simulator's own IMT + Selo formula (open to
             // everyone); it reads no process, client or business data.
             $name === 'calculate_deed_taxes' => true,
+            // LF-100929: the same annuity as the public credit simulator; reads no data.
+            $name === 'calculate_loan_payment' => true,
             // LF-1755 — the same roles that open «Bancos Mutuantes», where the number lives.
             $name === 'lender_bank_numbers' => $this->roleRouteAllowed($user, 'bancos-mutuantes.index'),
             default => false,
@@ -1059,6 +1062,7 @@ class MidaToolRegistry
                 'list_insurance_types' => $this->listInsuranceTypes(),
                 'lender_bank_numbers' => $this->lenderBankNumbers($args),
                 'calculate_deed_taxes' => $this->calculateDeedTaxes($args),
+                'calculate_loan_payment' => $this->calculateLoanPayment($args),
                 'update_process_funding_details' => $this->updateProcessFundingDetails($args, $user),
                 'update_process_pending_side' => $this->updateProcessPendingSide($args, $user),
                 'add_process_account_holder' => $this->addProcessAccountHolder($args, $user),
@@ -3124,6 +3128,37 @@ class MidaToolRegistry
     }
 
     /**
+     * LF-100929 — prestação mensal pela MESMA anuidade do simulador de crédito
+     * (CreditSimulatorService::annuityPayment). Sem isto a Mida fazia a conta
+     * no texto e errava (1.120,80 € em vez de 1.122,61 € para 250 000 € a 30
+     * anos a 3,5%), contra a regra de honestidade (a).
+     */
+    private function calculateLoanPayment(array $args): array
+    {
+        $principal = is_numeric($args['loan_amount'] ?? null) ? (float) $args['loan_amount'] : 0.0;
+        $rate = is_numeric($args['annual_rate_pct'] ?? null) ? (float) $args['annual_rate_pct'] : null;
+        $months = is_numeric($args['term_months'] ?? null) ? (int) $args['term_months'] : 0;
+        if ($months <= 0 && is_numeric($args['term_years'] ?? null)) {
+            $months = (int) round(((float) $args['term_years']) * 12);
+        }
+        if ($principal <= 0 || $months <= 0 || $rate === null || $rate < 0 || $rate > 30 || $months > 600) {
+            return $this->fail('Preciso do montante do empréstimo, da taxa anual (TAN, em %) e do prazo para calcular a prestação.');
+        }
+
+        $payment = \App\Services\CreditSimulatorService::annuityPayment($principal, $rate, $months);
+
+        return $this->ok([
+            'prestacao_mensal' => $payment,
+            'montante' => round($principal, 2),
+            'taxa_anual_pct' => $rate,
+            'prazo_meses' => $months,
+            'total_pago' => round($payment * $months, 2),
+            'total_juros' => round($payment * $months - $principal, 2),
+            'pressupostos' => 'Prestação constante (sistema francês), taxa fixa durante todo o prazo. Não inclui seguros, comissões bancárias nem Imposto do Selo; para o cenário completo use o simulador de crédito.',
+        ]);
+    }
+
+    /**
      * LF-1755 — L&F's own (intermediary) number at each lending bank, as filled
      * in «Bancos Mutuantes». Read-only; `bank` narrows by name (case and
      * accents ignored, partial match). A bank with no number returns null.
@@ -4995,6 +5030,24 @@ class MidaToolRegistry
                             'financing_type' => ['type' => 'string', 'enum' => \App\Services\CreditSimulatorService::financingTypes(), 'description' => 'aquisicao (por omissão), transferencia (mudança de banco) ou medida_100.'],
                         ],
                         'required' => ['loan_amount', 'term_years'],
+                    ],
+                ],
+            ],
+            // LF-100929 — a mesma anuidade do simulador de crédito público.
+            'calculate_loan_payment' => [
+                'roles' => '*',
+                'def' => [
+                    'name' => 'calculate_loan_payment',
+                    'description' => 'Calcula a prestação mensal de um empréstimo (crédito à habitação ou outro) com a fórmula do simulador de crédito da plataforma: prestação constante (sistema francês). Devolve também o total pago e o total de juros. Usar SEMPRE que perguntarem quanto fica a prestação ou quanto se paga de juros; nunca faça esta conta no texto. Diga os pressupostos devolvidos.',
+                    'parameters' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'loan_amount' => ['type' => 'number', 'description' => 'Montante do empréstimo em euros.'],
+                            'annual_rate_pct' => ['type' => 'number', 'description' => 'Taxa de juro anual (TAN) em percentagem, ex.: 3.5 para 3,5%.'],
+                            'term_years' => ['type' => 'number', 'description' => 'Prazo em anos. Use term_months se o prazo vier em meses.'],
+                            'term_months' => ['type' => 'integer', 'description' => 'Prazo em meses (tem prioridade sobre term_years).'],
+                        ],
+                        'required' => ['loan_amount', 'annual_rate_pct'],
                     ],
                 ],
             ],
