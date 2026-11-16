@@ -2,24 +2,46 @@ import InputError from '@/Components/InputError';
 import InputLabel from '@/Components/InputLabel';
 import PrimaryButton from '@/Components/PrimaryButton';
 import TextInput from '@/Components/TextInput';
-import { Link, useForm, usePage } from '@inertiajs/react';
-import { Transition } from '@headlessui/react';
+import { Link, router, useForm, usePage } from '@inertiajs/react';
 import { handleToast } from '@/Components/toast';
+import { useState } from 'react';
 
 export default function UpdateProfileInformation({ mustVerifyEmail, status, pendingEmail = null, className = '' }) {
     const user = usePage().props.auth.user;
 
-    const { data, setData, patch, errors, processing, recentlySuccessful } = useForm({
+    const { data, setData, patch, errors, processing } = useForm({
         name: user.name,
         email: user.email,
         agent_code: user.agent_code || '',
     });
 
+    // LF-1819 — cancela o pedido de email novo. Manda os valores ATUAIS da
+    // conta (o pedido exige nome e email), não o que estiver por gravar no
+    // formulário: cancelar não grava mais nada.
+    const [cancelling, setCancelling] = useState(false);
+    const cancelPendingEmail = () => {
+        router.patch(route('profile.update'), {
+            name: user.name,
+            email: user.email,
+            agent_code: user.agent_code || '',
+            cancel_pending_email: true,
+        }, {
+            preserveScroll: true,
+            onStart: () => setCancelling(true),
+            onFinish: () => setCancelling(false),
+        });
+    };
+
     const submit = (e) => {
         e.preventDefault();
 
         patch(route('profile.update'), {
-            onSuccess: () => {
+            onSuccess: (page) => {
+                // LF-1819 — UMA mensagem por gravação (validação de 13/11, ponto 9):
+                // sai o «Guardado.» ao lado do botão; e quando o servidor devolve um
+                // estado (link enviado, limite, falha) é esse texto, no ecrã, que diz
+                // o que aconteceu — o toast «Perfil atualizado» seria falso aí.
+                if (page?.props?.status) return;
                 handleToast({
                     type: 'success',
                     message: 'Perfil atualizado com sucesso!',
@@ -114,6 +136,19 @@ export default function UpdateProfileInformation({ mustVerifyEmail, status, pend
                             {pendingEmail
                                 ? <>Enviámos um link para <strong>{pendingEmail}</strong>. O email da conta só muda depois de o confirmar; até lá continua a ser o atual.{" "}</>
                                 : <>O seu endereço de email ainda não foi verificado.{" "}</>}
+                            {pendingEmail && (
+                                <>
+                                    <button
+                                        type="button"
+                                        onClick={cancelPendingEmail}
+                                        disabled={cancelling}
+                                        className="underline text-sm text-neutral-700 hover:text-neutral-900 rounded-lg focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500"
+                                    >
+                                        Cancelar a mudança de email
+                                    </button>
+                                    {" · "}
+                                </>
+                            )}
                             <Link
                                 href={route('verification.send')}
                                 method="post"
@@ -157,18 +192,14 @@ export default function UpdateProfileInformation({ mustVerifyEmail, status, pend
                     </div>
                 )}
 
+                {status === 'pending-email-cancelled' && (
+                    <div className="mt-2 font-medium text-sm text-green-600">
+                        Pedido cancelado: o email da conta continua a ser {user.email}. O link enviado deixou de funcionar.
+                    </div>
+                )}
+
                 <div className="flex items-center gap-4">
                     <PrimaryButton disabled={processing}>Guardar</PrimaryButton>
-
-                    <Transition
-                        show={recentlySuccessful}
-                        enter="transition ease-in-out"
-                        enterFrom="opacity-0"
-                        leave="transition ease-in-out"
-                        leaveTo="opacity-0"
-                    >
-                        <p className="text-sm text-neutral-700">Guardado.</p>
-                    </Transition>
                 </div>
             </form>
         </section>
