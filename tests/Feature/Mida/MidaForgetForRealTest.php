@@ -48,10 +48,31 @@ class MidaForgetForRealTest extends TestCase
         $reply = app(MidaChatService::class)->send($chat, $user, self::ASK);
 
         $this->assertSame(0, MidaMemory::where('user_id', $user->id)->count());
-        $this->assertSame('Esqueci a preferência «Prefere respostas curtas, em tópicos».', $reply->content);
+        $this->assertSame('Esqueci essa preferência.', $reply->content);
         $nudge = collect($provider->request(1)['messages'])->last(fn ($m) => $m['role'] === 'system');
         $this->assertStringContainsString('detalhe_resposta', $nudge['content']);
         $this->assertStringContainsString('forget não foi chamada', $nudge['content']);
+    }
+
+    /** Streaming: the model's «Vou esquecer…» never reaches the browser, only the server's line. */
+    public function test_streaming_shows_only_the_server_confirmation(): void
+    {
+        [$user, $chat] = $this->fixture('stream');
+        $this->provider()
+            ->willAnswer('Vou esquecer a preferência por respostas curtas em tópicos.')
+            ->willCallTool('forget', ['key' => 'detalhe_resposta'])
+            ->willAnswer('Já esqueci a preferência de respostas detalhadas.');
+        $deltas = [];
+
+        $reply = app(MidaChatService::class)->stream($chat, $user, self::ASK, function ($event, $data) use (&$deltas) {
+            if ($event === 'delta') {
+                $deltas[] = $data['text'];
+            }
+        });
+
+        $this->assertSame('Esqueci essa preferência.', $reply->content);
+        $this->assertSame('Esqueci essa preferência.', implode('', $deltas));
+        $this->assertSame(0, MidaMemory::where('user_id', $user->id)->count());
     }
 
     /** Still no forget after the extra round: the memory stays and the reply says so. */
@@ -69,7 +90,7 @@ class MidaForgetForRealTest extends TestCase
     }
 
     /** convs 989/973/981: forget ran, the model named the opposite preference. */
-    public function test_the_confirmation_names_what_was_really_deleted(): void
+    public function test_the_models_wrong_description_is_replaced(): void
     {
         [$user, $chat] = $this->fixture('wrong-desc');
         $provider = $this->provider()
@@ -79,8 +100,9 @@ class MidaForgetForRealTest extends TestCase
         $reply = app(MidaChatService::class)->send($chat, $user, self::ASK);
 
         $this->assertSame(0, MidaMemory::where('user_id', $user->id)->count());
-        $this->assertSame('Esqueci a preferência «Prefere respostas curtas, em tópicos».', $reply->content);
+        $this->assertSame('Esqueci essa preferência.', $reply->content);
         $this->assertSame(2, $provider->turns(), 'no extra round once forget ran');
+        $this->assertStringNotContainsString('em tópicos', json_encode($chat->messages()->get()->toArray(), JSON_UNESCAPED_UNICODE), 'the forgotten value is not written back');
     }
 
     /** Nothing stored: no extra round (nothing to forget), and no false claim. */

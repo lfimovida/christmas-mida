@@ -404,12 +404,15 @@ class MidaChatService
         $navigationWasEmitted = false;
         $bufferedDeltas = [];
         $liveDeltas = false;
-        // LF-100935 — what remember/forget really did this turn (values from the
-        // tool results), for the server-owned memory confirmation below.
-        $forgottenValues = [];
+        // LF-100935 — what remember/forget really did this turn (from the tool
+        // results), for the server-owned memory confirmation below.
+        $forgottenCount = 0;
         $rememberedValues = [];
         $forgetAttempted = false;
         $memoryNudged = false;
+        // A memory turn's text may be rewritten at the end: never stream the
+        // model's own «esqueci…» live, the server's line is what the user sees.
+        $memoryTurn = MidaMemoryClaims::forgetRequest($userText) || MidaMemoryClaims::rememberRequest($userText);
         $validateContext = function () use (&$processIds, &$memoryVersions, &$snapshots, $carried, $store, $conversation, $user, &$toolEvidence): void {
             $versions = [];
             foreach (array_unique(array_merge($carried, array_keys($processIds))) as $id) {
@@ -424,7 +427,7 @@ class MidaChatService
             });
         };
         // Opaque history is excluded from prompts. Memory-only planning is buffered.
-        $buffer = $emit === null ? null : function (string $event, array $data) use (&$bufferedDeltas, &$processIds, &$memoryVersions, &$snapshots, &$emailMode, $carried, $emit, $conversation, $user, &$liveDeltas, $store, $deadline, &$toolEvidence): void {
+        $buffer = $emit === null ? null : function (string $event, array $data) use (&$bufferedDeltas, &$processIds, &$memoryVersions, &$snapshots, &$emailMode, $carried, $emit, $conversation, $user, &$liveDeltas, $store, $deadline, &$toolEvidence, $memoryTurn): void {
             if ($event === 'delta') {
                 $this->assertTurnActive($deadline);
                 if ($emailMode) {
@@ -432,7 +435,7 @@ class MidaChatService
                 }
                 // Memory-tool planning text remains buffered until the mutation
                 // has rebuilt the prompt; process-derived deltas use all sources.
-                if ($toolEvidence === [] && ($memoryVersions === [] || $processIds !== [] || $carried !== [])) {
+                if (! $memoryTurn && $toolEvidence === [] && ($memoryVersions === [] || $processIds !== [] || $carried !== [])) {
                     $versions = [];
                     foreach (array_unique(array_merge($carried, array_keys($processIds))) as $id) {
                         $versions[$id] = $snapshots[$id] ?? 0;
@@ -568,7 +571,7 @@ class MidaChatService
                 if (($result['ok'] ?? false) && in_array($tc['name'], ['remember', 'forget'], true)) {
                     $memoryResult = json_decode((string) $result['content'], true);
                     if ($tc['name'] === 'forget' && ($memoryResult['forgotten'] ?? false)) {
-                        array_push($forgottenValues, ...array_map('strval', (array) ($memoryResult['values'] ?? [])));
+                        $forgottenCount++;
                     } elseif ($tc['name'] === 'remember' && ($memoryResult['saved'] ?? false) && isset($memoryResult['value'])) {
                         $rememberedValues[] = (string) $memoryResult['value'];
                     }
@@ -698,10 +701,15 @@ class MidaChatService
         // what remember/forget really did is written by the server, and a claim
         // with nothing behind it becomes one honest line (MidaMemoryClaims).
         if (! $emailMode && ! $this->meetingTurn && is_string($final['content'] ?? null) && $final['content'] !== '') {
-            $final['content'] = MidaMemoryClaims::rewrite(
-                $final['content'], $userText, $forgottenValues, $rememberedValues,
-                $forgottenValues === [] && MidaMemoryClaims::forgetRequest($userText) && app(MidaMemoryService::class)->all($user)->isNotEmpty(),
+            $rewritten = MidaMemoryClaims::rewrite(
+                $final['content'], $userText, $forgottenCount, $rememberedValues,
+                $forgottenCount === 0 && MidaMemoryClaims::forgetRequest($userText) && app(MidaMemoryService::class)->all($user)->isNotEmpty(),
             );
+            if ($rewritten !== $final['content']) {
+                // The buffered deltas are the model's words: the stored message is sent instead.
+                $bufferedDeltas = [];
+            }
+            $final['content'] = $rewritten;
         }
         if ($toolEvidence !== []) {
             $validateContext();

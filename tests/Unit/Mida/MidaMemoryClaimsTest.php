@@ -79,50 +79,53 @@ class MidaMemoryClaimsTest extends TestCase
     {
         $out = MidaMemoryClaims::rewrite(
             'Vou esquecer a preferência por respostas curtas em tópicos. A partir de agora, passo a responder normalmente.',
-            self::FORGET_ASK, [], [], true,
+            self::FORGET_ASK, 0, [], true,
         );
 
         $this->assertSame(MidaMemoryClaims::FORGET_UNDONE.' A partir de agora, passo a responder normalmente.', $out);
         $this->assertStringNotContainsString('Vou esquecer', $out);
     }
 
-    /** convs 989/973/981: forget ran, the reply named the opposite preference. */
-    public function test_a_successful_forget_is_confirmed_with_the_deleted_value(): void
+    /**
+     * convs 989/973/981: forget ran, the reply named the opposite preference.
+     * The confirmation never quotes the deleted value (forget erases it from the history).
+     */
+    public function test_a_successful_forget_replaces_the_models_description(): void
     {
         $out = MidaMemoryClaims::rewrite(
             'Já esqueci a preferência de respostas detalhadas. Passo a responder de forma normal.',
-            self::FORGET_ASK, ['Prefere respostas curtas, em tópicos.'], [], false,
+            self::FORGET_ASK, 1, [], false,
         );
 
-        $this->assertSame('Esqueci a preferência «Prefere respostas curtas, em tópicos». Passo a responder de forma normal.', $out);
+        $this->assertSame('Esqueci essa preferência. Passo a responder de forma normal.', $out);
         $this->assertStringNotContainsString('detalhadas', $out);
     }
 
     public function test_asked_to_forget_and_the_model_said_nothing_about_it_gets_the_line_first(): void
     {
-        $out = MidaMemoryClaims::rewrite('Combinado, respostas normais daqui para a frente.', self::FORGET_ASK, ['Prefere respostas curtas.'], [], false);
+        $out = MidaMemoryClaims::rewrite('Combinado, respostas normais daqui para a frente.', self::FORGET_ASK, 1, [], false);
 
-        $this->assertSame("Esqueci a preferência «Prefere respostas curtas».\n\nCombinado, respostas normais daqui para a frente.", $out);
+        $this->assertSame("Esqueci essa preferência.\n\nCombinado, respostas normais daqui para a frente.", $out);
     }
 
     public function test_nothing_stored_says_so(): void
     {
-        $out = MidaMemoryClaims::rewrite('Já esqueci essa preferência.', self::FORGET_ASK, [], [], false);
+        $out = MidaMemoryClaims::rewrite('Já esqueci essa preferência.', self::FORGET_ASK, 0, [], false);
 
         $this->assertSame(MidaMemoryClaims::FORGET_NOTHING_STORED, $out);
     }
 
     public function test_a_model_that_asks_which_one_is_left_alone(): void
     {
-        $this->assertSame('Qual das preferências quer que esqueça?', MidaMemoryClaims::rewrite('Qual das preferências quer que esqueça?', 'esquece isso', [], [], true));
+        $this->assertSame('Qual das preferências quer que esqueça?', MidaMemoryClaims::rewrite('Qual das preferências quer que esqueça?', 'esquece isso', 0, [], true));
     }
 
     public function test_remember_success_and_failure(): void
     {
-        $ok = MidaMemoryClaims::rewrite('Memorizei que gosta de respostas longas.', 'Lembra-te que prefiro respostas curtas.', [], ['Prefere respostas curtas.'], false);
+        $ok = MidaMemoryClaims::rewrite('Memorizei que gosta de respostas longas.', 'Lembra-te que prefiro respostas curtas.', 0, ['Prefere respostas curtas.'], false);
         $this->assertSame('Fica memorizado: «Prefere respostas curtas».', $ok);
 
-        $undone = MidaMemoryClaims::rewrite('Fica guardado que prefere respostas curtas. Mais alguma coisa?', 'Lembra-te que prefiro respostas curtas.', [], [], false);
+        $undone = MidaMemoryClaims::rewrite('Fica guardado que prefere respostas curtas. Mais alguma coisa?', 'Lembra-te que prefiro respostas curtas.', 0, [], false);
         $this->assertSame(MidaMemoryClaims::REMEMBER_UNDONE.' Mais alguma coisa?', $undone);
     }
 
@@ -131,7 +134,7 @@ class MidaMemoryClaimsTest extends TestCase
     {
         $reply = 'Não guardo esse tipo de informação: a memória só guarda preferências de trabalho.';
 
-        $this->assertSame($reply, MidaMemoryClaims::rewrite($reply, 'Lembra-te do NIF 123456789', [], [], false));
+        $this->assertSame($reply, MidaMemoryClaims::rewrite($reply, 'Lembra-te do NIF 123456789', 0, [], false));
     }
 
     /** A preference learned without being asked stays silent («confirme apenas quando ele o pediu»). */
@@ -139,23 +142,23 @@ class MidaMemoryClaimsTest extends TestCase
     {
         $reply = 'Tem 4 processos em curso.';
 
-        $this->assertSame($reply, MidaMemoryClaims::rewrite($reply, 'Prefiro respostas curtas. Quantos processos tenho?', [], ['Prefere respostas curtas.'], false));
+        $this->assertSame($reply, MidaMemoryClaims::rewrite($reply, 'Prefiro respostas curtas. Quantos processos tenho?', 0, ['Prefere respostas curtas.'], false));
     }
 
     public function test_unrelated_turns_are_untouched(): void
     {
         $reply = "Tem 4 processos em curso:\n- LFS.11.001\n- LFS.11.002\n\nGuardei a lista no ecrã.";
 
-        $this->assertSame($reply, MidaMemoryClaims::rewrite($reply, 'Quantos processos tenho?', [], [], false));
+        $this->assertSame($reply, MidaMemoryClaims::rewrite($reply, 'Quantos processos tenho?', 0, [], false));
     }
 
     public function test_a_second_claim_of_the_same_kind_is_dropped_and_lists_survive(): void
     {
         $out = MidaMemoryClaims::rewrite(
             "Esqueci isso.\n\n- Esqueci também o resto.\n- Tem 2 processos.",
-            'esquece isso', ['Prefere tópicos.'], [], false,
+            'esquece isso', 1, [], false,
         );
 
-        $this->assertSame("Esqueci a preferência «Prefere tópicos».\n\n- Tem 2 processos.", $out);
+        $this->assertSame("Esqueci essa preferência.\n\n- Tem 2 processos.", $out);
     }
 }

@@ -54,24 +54,27 @@ class MidaMemoryClaims
     /**
      * Rewrite the model's memory sentences.
      *
-     * @param  list<string>  $forgotten  values the forget tool deleted this turn
+     * @param  int  $forgotten  how many forget calls deleted something this turn.
+     *                          The value itself is never quoted: forget erases the
+     *                          answers that showed it, and the confirmation must not
+     *                          write it back into the history.
      * @param  list<string>  $remembered  values the remember tool stored this turn
      * @param  bool  $hasMemories  the user still has stored preferences (for the forget-undone line)
      */
-    public static function rewrite(string $content, string $userText, array $forgotten, array $remembered, bool $hasMemories): string
+    public static function rewrite(string $content, string $userText, int $forgotten, array $remembered, bool $hasMemories): string
     {
         $askedForget = self::forgetRequest($userText);
         $askedRemember = self::rememberRequest($userText);
 
         $forgetLine = null;
-        if ($forgotten !== []) {
-            $forgetLine = 'Esqueci '.self::quoteList($forgotten, 'a preferência', 'as preferências').'.';
+        if ($forgotten > 0) {
+            $forgetLine = $forgotten > 1 ? 'Esqueci essas preferências.' : 'Esqueci essa preferência.';
         } elseif ($askedForget) {
             $forgetLine = $hasMemories ? self::FORGET_UNDONE : self::FORGET_NOTHING_STORED;
         }
         $rememberLine = null;
         if ($remembered !== []) {
-            $rememberLine = 'Fica memorizado: '.self::quoteList($remembered, '', '').'.';
+            $rememberLine = 'Fica memorizado: '.self::quoteList($remembered).'.';
         } elseif ($askedRemember) {
             $rememberLine = self::REMEMBER_UNDONE;
         }
@@ -100,7 +103,7 @@ class MidaMemoryClaims
         // «qual quer que esqueça?» already says it.
         $asked = $askedForget || $askedRemember;
         $lead = [];
-        if (! $placed['forget'] && $forgotten !== [] && $asked) {
+        if (! $placed['forget'] && $forgotten > 0 && $asked) {
             $lead[] = $forgetLine;
         }
         if (! $placed['remember'] && $remembered !== [] && $asked) {
@@ -134,16 +137,11 @@ class MidaMemoryClaims
     }
 
     /** @param  list<string>  $values */
-    private static function quoteList(array $values, string $one, string $many): string
+    private static function quoteList(array $values): string
     {
-        $values = array_values(array_unique(array_map(fn ($v) => rtrim(trim($v), '.'), $values)));
-        $quoted = array_map(fn ($v) => '«'.$v.'»', $values);
-        $label = count($quoted) > 1 ? $many : $one;
-        $list = count($quoted) > 1
-            ? implode(', ', array_slice($quoted, 0, -1)).' e '.end($quoted)
-            : $quoted[0];
+        $quoted = array_map(fn ($v) => '«'.$v.'»', array_values(array_unique(array_map(fn ($v) => rtrim(trim($v), '.'), $values))));
 
-        return ltrim($label.' '.$list);
+        return count($quoted) > 1 ? implode(', ', array_slice($quoted, 0, -1)).' e '.end($quoted) : $quoted[0];
     }
 
     private static function ascii(string $text): string

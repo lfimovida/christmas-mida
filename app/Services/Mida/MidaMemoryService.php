@@ -207,28 +207,19 @@ class MidaMemoryService
         ], fn ($v) => $v !== null);
     }
 
-    /**
-     * values = what was deleted (LF-100935: the server's confirmation names the
-     * preference itself, never the model's paraphrase of it). A value the
-     * deny-list would refuse is never echoed back.
-     *
-     * @return array{ok: bool, message: string, values?: list<string>}
-     */
+    /** @return array{ok: bool, message: string} */
     public function forget(User $user, #[\SensitiveParameter] string $key): array
     {
         $key = $this->normaliseKey($key);
-        $values = [];
 
-        $deleted = app(MidaFragmentStore::class)->memoryTool([], $user, function () use ($user, $key, &$values) {
-            $rows = MidaMemory::query()->where('user_id', $user->id)->where('key', $key)->get(['id', 'key', 'value']);
-            $ids = $rows->pluck('id')->all();
-            $values = $rows->filter(fn (MidaMemory $memory) => $this->reject($memory->key, $memory->value) === null)->pluck('value')->values()->all();
+        $deleted = app(MidaFragmentStore::class)->memoryTool([], $user, function () use ($user, $key) {
+            $ids = MidaMemory::query()->where('user_id', $user->id)->where('key', $key)->pluck('id')->all();
 
             return app(MidaFragmentStore::class)->mutateMemories($ids, fn () => MidaMemory::query()->whereIn('id', $ids)->delete());
         });
 
         return $deleted > 0
-            ? ['ok' => true, 'message' => "Esqueci a memória «{$key}».", 'values' => $values]
+            ? ['ok' => true, 'message' => "Esqueci a memória «{$key}»."]
             : ['ok' => false, 'message' => "Não tenho nenhuma memória com a chave «{$key}»."];
     }
 
