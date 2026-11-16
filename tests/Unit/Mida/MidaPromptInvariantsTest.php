@@ -35,16 +35,19 @@ class MidaPromptInvariantsTest extends TestCase
         $this->assertStringContainsString('nunca os escreva na resposta', $prompt);
     }
 
-    /** LF-101002 (round 28): multirriscos was answered as a Real Vida product; the platform sells five. */
+    /** LF-101002 (round 28): multirriscos was answered as a Real Vida product; the platform simulates and issues four (#1372 review t3z). */
     public function test_prompt_lists_the_only_products_the_platform_sells(): void
     {
         foreach (['Consultant', 'CreditManager', 'CEO'] as $role) {
             $prompt = $this->promptFor($role);
-            $this->assertStringContainsString('só simula e emite estes cinco seguros', $prompt, $role);
-            foreach (['Saúde Único', 'Acidentes Pessoais Global', 'Vida Pleno', 'Vida Habitação'] as $product) {
+            $this->assertStringContainsString('simula e emite apenas quatro seguros', $prompt, $role);
+            $this->assertStringContainsString('o Saúde Único só tem documentação', $prompt, $role);
+            foreach (['Acidentes Pessoais Global', 'Vida Pleno', 'Vida Habitação'] as $product) {
                 $this->assertStringContainsString($product, $prompt, $role);
             }
-            $this->assertStringContainsString('Multirriscos habitação', $prompt, $role);
+            $this->assertStringContainsString('não vende multirriscos habitação', $prompt, $role);
+            // the bank's multirriscos on a credit process is not that product
+            $this->assertStringContainsString('multirriscos exigido pelo banco num processo de crédito', $prompt, $role);
             $this->assertStringContainsString('sem o atribuir à Real Vida', $prompt, $role);
         }
     }
