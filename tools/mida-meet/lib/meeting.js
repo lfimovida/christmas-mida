@@ -86,7 +86,8 @@ export class Meeting {
         this.intervals = []; // { id, s, e }
         this.participants = new Map(meta.participants ? Object.entries(meta.participants) : []);
         this.pendingBare = new Map(); // speaker → expiry ms
-        this.early = null; // LF-101019: { offsetSec, speaker, text, forceWeak, s, e, fired, timer } of a «Mida, …» seen in a partial
+        this.early = null; // LF-101019: the pending { offsetSec, speaker, text, forceWeak, s, e, armed, timer } «Mida, …» seen in a partial
+        this.earlyFired = []; // LF-101019: early answers already fired (60 s), matched by the finals of the same phrase
         this.assistantPending = 0; // LF-100582: until when a plain «sim»/«não» answers Mida's «Confirma …?»
         this.assistantInFlight = 0; // /assistant requests running (a yes said meanwhile is not an answer)
         this.chain = Promise.resolve();
@@ -212,7 +213,7 @@ export class Meeting {
         this.pendingBare.clear();
         this.assistantPending = 0;
         // A pending early request is dropped; one already answered stays marked so its final is not answered again.
-        if (this.early) { clearTimeout(this.early.timer); if (!this.early.fired) this.early = null; }
+        if (this.early) { clearTimeout(this.early.timer); this.early = null; }
         if (this.greetTimer) clearTimeout(this.greetTimer);
         this.greetTimer = null;
         this.speakDone?.resolve('interrupted');
@@ -463,7 +464,11 @@ export class Meeting {
 
         switch (ev) {
             case 'audio_mixed_raw.data': return this.onAudio(d);
-            case 'participant_events.speech_on': if (rel != null) this.open.set(String(p.id), rel); return;
+            case 'participant_events.speech_on':
+                if (rel != null) this.open.set(String(p.id), rel);
+                // The same speaker goes on after a short pause: wait for the next speech_off.
+                if (this.early?.armed && this.early.speaker === this.participants.get(String(p.id))) { clearTimeout(this.early.timer); this.early.armed = false; }
+                return;
             case 'participant_events.speech_off': {
                 const s = this.open.get(String(p.id));
                 this.open.delete(String(p.id));
@@ -573,13 +578,35 @@ export class Meeting {
         const s = this.sampleToRel(offsetSec * 16000, checkpoints);
         const e = this.sampleToRel((offsetSec + durationSec) * 16000, checkpoints);
         const speaker = this.speakerFor(s, e);
-        // LF-101019: the phrase whose «Mida, …» was already answered from a partial goes to the
-        // transcript only; a final that beats the early answer cancels it and is handled as always.
-        const early = this.early && this.early.offsetSec === offsetSec ? this.early : null;
-        if (early) { clearTimeout(early.timer); this.early = null; }
+        // LF-101019: a final that beats the early answer cancels it and is handled as always.
+        if (this.early && (this.early.offsetSec === offsetSec || overlaps(this.early, s, e))) { clearTimeout(this.early.timer); this.early = null; }
         if (speaker === null) return; // the bot itself
-        if (early?.fired) return this.handleUtterance(speaker, text, s, e, { transcriptOnly: true });
+        // A final of a phrase (or part of a split phrase) whose «Mida, …» was already answered from a
+        // partial goes to the transcript only, unless it carries a different request or the early path
+        // declined (then it is judged as always).
+        const fired = this.firedEarlyFor(offsetSec, s, e);
+        if (fired) {
+            if (fired.state === 'pending') { fired.finals.push([speaker, text, s, e]); return this.handleUtterance(speaker, text, s, e, { transcriptOnly: true }); }
+            if (fired.state === 'answered' && sameRequest(fired, text)) return this.handleUtterance(speaker, text, s, e, { transcriptOnly: true });
+        }
         return this.handleUtterance(speaker, text, s, e);
+    }
+
+    firedEarlyFor(offsetSec, s, e) {
+        const now = Date.now();
+        this.earlyFired = this.earlyFired.filter((f) => now - f.at < 60000);
+        return this.earlyFired.find((f) => f.offsetSec === offsetSec || overlaps(f, s, e)) || null;
+    }
+
+    /** The early path finished: a final held while it was undecided is judged now if it declined. */
+    settleEarly(entry, state) {
+        if (entry.state !== 'pending') return;
+        entry.state = state;
+        const held = entry.finals.splice(0);
+        if (state !== 'declined') return;
+        for (const [speaker, text, s, e] of held) {
+            this.handleUtterance(speaker, text, s, e, { judgeOnly: true }).catch((err) => this.error('final after early decline: ' + err.message));
+        }
     }
 
     /**
@@ -590,36 +617,56 @@ export class Meeting {
      */
     onPartial({ text, offsetSec, durationSec }, checkpoints = this.checkpoints) {
         if (!config.stt.earlyAnswer || this.deleted || this.closed || !mediaAuthorized(this.meta, this.deps)) return;
-        if (this.early && this.early.offsetSec === offsetSec && this.early.fired) return;
+        const same = this.early && this.early.offsetSec === offsetSec ? this.early : null;
         const cand = earlyCandidate(text);
-        if (!cand) return;
+        // A revised hypothesis that no longer calls Mida drops the pending request.
+        if (!cand) { if (same) { clearTimeout(same.timer); this.early = null; } return; }
+        if (this.earlyFired.some((f) => f.offsetSec === offsetSec)) return; // already answered
         const s = this.sampleToRel(offsetSec * 16000, checkpoints);
         const e = this.sampleToRel((offsetSec + durationSec) * 16000, checkpoints);
         // Who is talking at the end of the hypothesis, not over the whole (possibly 30 s) phrase.
         const speaker = this.speakerFor(Math.max(s, e - 3), e);
         if (!speaker) return;
-        const timer = this.early && this.early.offsetSec === offsetSec ? this.early.timer : null;
-        this.early = { offsetSec, speaker, text: cand.text, forceWeak: cand.forceWeak, s, e, fired: false, timer, seenAt: Date.now() };
+        if (this.early && !same) clearTimeout(this.early.timer);
+        const armedAt = same?.armed ? same.armedAt : null;
+        this.early = { offsetSec, speaker, text: cand.text, forceWeak: cand.forceWeak, s, e, armed: false, timer: null, seenAt: same?.seenAt ?? Date.now() };
+        // Changed after speech_off: the partial is not stable yet; start the wait again (bounded).
+        if (same) clearTimeout(same.timer);
+        if (armedAt != null) {
+            if (Date.now() - armedAt > config.stt.earlyAnswerMaxWaitMs) { this.early = null; return; }
+            this.armEarly(this.early, armedAt);
+        }
     }
 
     maybeAnswerEarly(speakerName) {
         const early = this.early;
-        if (!early || early.fired || !speakerName || speakerName !== early.speaker) return;
+        if (!early || !speakerName || speakerName !== early.speaker) return;
+        this.armEarly(early, Date.now());
+    }
+
+    /** Fire when the partial stayed unchanged for earlyAnswerDelayMs (onPartial re-arms on a change). */
+    armEarly(early, armedAt) {
         clearTimeout(early.timer);
+        early.armed = true;
+        early.armedAt = armedAt;
         early.timer = setTimeout(() => {
-            if (this.early !== early || early.fired || this.closed || this.deleted) return;
-            early.fired = true;
+            if (this.early !== early || this.closed || this.deleted) return;
+            this.early = null;
+            const entry = { offsetSec: early.offsetSec, s: early.s, e: early.e, words: requestWords(early.text), state: 'pending', finals: [], at: Date.now() };
+            this.earlyFired.push(entry);
             this.timing('early', { speaker: early.speaker, speech_start_rel: +early.s.toFixed(2), speech_end_rel: +early.e.toFixed(2), partial_seen_ms: early.seenAt, force_weak: early.forceWeak });
-            this.handleUtterance(early.speaker, early.text, early.s, early.e, { early: true, forceWeak: early.forceWeak })
-                .catch((e) => this.error('early answer error: ' + e.message));
+            this.handleUtterance(early.speaker, early.text, early.s, early.e, { early: entry, forceWeak: early.forceWeak })
+                .catch((e) => this.error('early answer error: ' + e.message))
+                .finally(() => this.settleEarly(entry, 'declined'));
         }, config.stt.earlyAnswerDelayMs);
     }
 
     /** Entry point shared by live STT and the admin "simulate" tool (same decisions, same logs). */
-    async handleUtterance(speaker, text, s = this.lastRel, e = this.lastRel, { early = false, forceWeak = false, transcriptOnly = false } = {}) {
+    async handleUtterance(speaker, text, s = this.lastRel, e = this.lastRel, { early = null, forceWeak = false, transcriptOnly = false, judgeOnly = false } = {}) {
         if (!mediaAuthorized(this.meta, this.deps)) return;
         // An early (partial) request is not a transcript line: the final phrase is, when it arrives.
-        if (!early) {
+        // judgeOnly: a final already written while its early answer was undecided.
+        if (!early && !judgeOnly) {
             store.append(this.sid, 'live.jsonl', { rel: +s.toFixed(2), end: +e.toFixed(2), speaker, text });
             this.emit({ kind: 'transcript', speaker, text, rel: +s.toFixed(2) });
         }
@@ -665,6 +712,7 @@ export class Meeting {
                 this.decision(ok ? 'weak-confirmed' : 'weak-rejected', { speaker, reason: 'LLM check of look-alike/third-person wake word' });
                 if (!ok) return this.afterFinal();
             }
+            if (early) this.settleEarly(early, 'answered');
             if (det.command === 'silence') return this.silence(speaker);
             if (det.command === 'resume') return this.resume(speaker);
             return this.enqueueAnswer(speaker, det.rest || text, { followUp, heardAt });
@@ -1245,6 +1293,26 @@ export const newToken = () => crypto.randomBytes(24).toString('hex');
  * LF-101019: is this partial hypothesis a request to Mida worth answering before the final?
  * → { text, forceWeak } or null. Commands (silêncio) and bare «Mida» wait for the final as today.
  */
+const overlaps = (r, s, e) => Math.min(r.e, e) - Math.max(r.s, s) > 0;
+const normWords = (t) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter(Boolean);
+/** The words of the request after «Mida» (the part that is answered), in order. */
+function requestWords(text) { const d = detect(text); return normWords(d.rest || text); }
+/**
+ * A final repeats an answered early request when it does not call Mida at all (another part of a split
+ * phrase, or a revision we can no longer unsay), when its request adds at most 2 new words (Azure fixing
+ * a word, a trailing «por favor»), or when it starts with an answered request of 5+ words (the partial
+ * already had the whole question). Otherwise (e.g. a truncated «o que cobre» answered, then the full
+ * question in the final) it is a different request and is judged again.
+ */
+function sameRequest(fired, text) {
+    const d = detect(text);
+    if (d.kind === 'none') return true;
+    const got = normWords(d.rest || '');
+    const answered = new Set(fired.words);
+    if (got.filter((w) => !answered.has(w)).length <= 2) return true;
+    return fired.words.length >= 5 && fired.words.every((w, i) => got[i] === w);
+}
+
 export function earlyCandidate(text) {
     const full = detect(text);
     const words = (t) => t.trim().split(/\s+/).filter(Boolean);

@@ -18,6 +18,7 @@ function meeting(overrides = {}) {
     // Two synthetic participants, both talking over the whole test timeline.
     m.participants.set('7', 'Ana'); m.participants.set('8', 'Rui');
     m.intervals.push({ id: '7', s: 0, e: 1000 });
+    m.checkpoints = [[0, 0]]; // audio sample → meeting time 1:1, so phrase times overlap as on a real call
     return { m, deps };
 }
 function avatar(m) {
@@ -118,4 +119,120 @@ test('silence/cancel drops a pending early request', async () => {
     await settle(m);
     assert.equal(av.spoken().length, 0);
     assert.equal(m.early, null);
+});
+
+// ---- review round 1 (#1388: t44 a2, t3y a1) ----
+const wakeCalls = (deps) => deps.chat.calls.filter((c) => c.sys.startsWith('Numa reunião em português está presente uma assistente'));
+
+test('t44: a second call before the first final does not make the first final answer again', async () => {
+    const { m } = meeting();
+    const av = avatar(m);
+    m.onPartial({ text: 'mida o que cobre o seguro de saúde', offsetSec: 4, durationSec: 3 });
+    m.maybeAnswerEarly('Ana');
+    await settle(m);
+    m.onPartial({ text: 'mida e o seguro de vida', offsetSec: 20, durationSec: 2 });
+    await m.onFinal({ text: 'Mida, o que cobre o seguro de saúde?', offsetSec: 4, durationSec: 3 });
+    await m.chain;
+    assert.deepEqual(av.spoken(), ['Resposta: o que cobre o seguro de saúde']);
+});
+
+test('t44: a final split by Azure is matched by time: neither part answers again', async () => {
+    const { m } = meeting();
+    const av = avatar(m);
+    m.onPartial({ text: 'bom dia a todos mida qual é o estado', offsetSec: 30, durationSec: 6 });
+    m.maybeAnswerEarly('Ana');
+    await settle(m);
+    assert.equal(av.spoken().length, 1);
+    await m.onFinal({ text: 'Bom dia a todos.', offsetSec: 30, durationSec: 2.5 });
+    await m.onFinal({ text: 'Mida, qual é o estado?', offsetSec: 32.5, durationSec: 3.5 });
+    await m.chain;
+    assert.equal(av.spoken().length, 1);
+    assert.deepEqual(live(m).filter((l) => !l.mida).map((l) => l.text), ['Bom dia a todos.', 'Mida, qual é o estado?']);
+});
+
+test('t3y: a revised partial that no longer calls Mida drops the pending request', async () => {
+    const { m } = meeting();
+    const av = avatar(m);
+    m.onPartial({ text: 'mida o que cobre o seguro', offsetSec: 4, durationSec: 2 });
+    m.onPartial({ text: 'a média o que cobre o seguro de saúde', offsetSec: 4, durationSec: 3 });
+    m.maybeAnswerEarly('Ana');
+    await settle(m);
+    assert.equal(av.spoken().length, 0);
+    assert.equal(m.early, null);
+});
+
+test('t3y: the partial must be stable after speech_off; a change re-arms and the fuller text is answered once', async () => {
+    const { m } = meeting();
+    const av = avatar(m);
+    m.onPartial({ text: 'mida o que cobre', offsetSec: 4, durationSec: 1.5 });
+    m.maybeAnswerEarly('Ana');
+    await new Promise((r) => setTimeout(r, config.stt.earlyAnswerDelayMs / 2));
+    m.onPartial({ text: 'mida o que cobre o seguro de saúde', offsetSec: 4, durationSec: 3 });
+    await settle(m);
+    assert.deepEqual(av.spoken(), ['Resposta: o que cobre o seguro de saúde']);
+});
+
+test('t3y: partial that keeps changing past the max wait is dropped; the final answers', async () => {
+    config.stt.earlyAnswerMaxWaitMs = 30;
+    try {
+        const { m } = meeting();
+        const av = avatar(m);
+        m.onPartial({ text: 'mida o que cobre', offsetSec: 4, durationSec: 1.5 });
+        m.maybeAnswerEarly('Ana');
+        for (const t of ['mida o que cobre o', 'mida o que cobre o seguro', 'mida o que cobre o seguro de', 'mida o que cobre o seguro de saúde']) {
+            await new Promise((r) => setTimeout(r, 8));
+            m.onPartial({ text: t, offsetSec: 4, durationSec: 3 });
+        }
+        await settle(m);
+        assert.equal(av.spoken().length, 0);
+        await m.onFinal({ text: 'Mida, o que cobre o seguro de saúde?', offsetSec: 4, durationSec: 3 });
+        await m.chain;
+        assert.deepEqual(av.spoken(), ['Resposta: o que cobre o seguro de saúde?']);
+    } finally { config.stt.earlyAnswerMaxWaitMs = flagBefore.earlyAnswerMaxWaitMs; }
+});
+
+test('t3y: a truncated request answered early does not swallow the full question in the final', async () => {
+    const { m } = meeting();
+    const av = avatar(m);
+    m.onPartial({ text: 'mida o que cobre', offsetSec: 4, durationSec: 1.5 });
+    m.maybeAnswerEarly('Ana');
+    await settle(m);
+    assert.deepEqual(av.spoken(), ['Resposta: o que cobre']);
+    await m.onFinal({ text: 'Mida, o que cobre o seguro de saúde da Ana?', offsetSec: 4, durationSec: 4 });
+    await m.chain;
+    assert.deepEqual(av.spoken(), ['Resposta: o que cobre', 'Resposta: o que cobre o seguro de saúde da Ana?']);
+});
+
+test('t3y MED: an early path the wake check rejects leaves the final to be judged (also when it arrives mid-check)', async () => {
+    const chat = h.fakeChat();
+    const wrapped = async (messages, opts) => {
+        const user = messages.at(-1).content;
+        if (messages[0].content.startsWith('Numa reunião') && user.includes('"a todos mida')) { chat.calls.push({ sys: messages[0].content.slice(0, 60), user }); await new Promise((r) => setTimeout(r, 40)); return { addressed: false }; }
+        return chat(messages, opts);
+    };
+    wrapped.calls = chat.calls;
+    const { m, deps } = meeting({ chat: wrapped });
+    const av = avatar(m);
+    m.onPartial({ text: 'bom dia a todos mida qual é o estado', offsetSec: 30, durationSec: 6 });
+    m.maybeAnswerEarly('Ana');
+    await new Promise((r) => setTimeout(r, config.stt.earlyAnswerDelayMs + 15)); // early check in flight
+    await m.onFinal({ text: 'Bom dia a todos, Mida, qual é o estado?', offsetSec: 30, durationSec: 6 });
+    await new Promise((r) => setTimeout(r, 80));
+    await m.chain;
+    assert.equal(wakeCalls(deps).length, 2, 'early window rejected, then the full final judged');
+    assert.deepEqual(av.spoken(), ['Resposta: Bom dia a todos, Mida, qual é o estado?'], 'answered from the final (a mention keeps its whole phrase, as on main)');
+    assert.equal(live(m).filter((l) => !l.mida).length, 1, 'the final is one transcript line');
+});
+
+test('t3y LOW: the same speaker talking again inside the wait cancels the timer', async () => {
+    const { m } = meeting();
+    const av = avatar(m);
+    m.onPartial({ text: 'mida o que cobre o seguro de saúde', offsetSec: 4, durationSec: 3 });
+    m.maybeAnswerEarly('Ana');
+    m.onRecallEvent({ event: 'participant_events.speech_on', data: { data: { participant: { id: 7, name: 'Ana' }, timestamp: { relative: 8 } } } });
+    await settle(m);
+    assert.equal(av.spoken().length, 0);
+    m.maybeAnswerEarly('Ana');
+    await settle(m);
+    assert.equal(av.spoken().length, 1);
 });
