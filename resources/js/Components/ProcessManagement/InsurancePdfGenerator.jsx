@@ -10,6 +10,10 @@
 import React from 'react';
 import { Document, Page, Text, View, StyleSheet, pdf, Image } from '@react-pdf/renderer';
 
+// LF-100946 — o react-pdf hifeniza com regras inglesas («Vascon-celos», «Agríco-la»). Nomes de clientes,
+// de cenários e de bancos partem só entre palavras.
+const semHifenizacao = (palavra) => [palavra];
+
 const styles = StyleSheet.create({
   page: {
     padding: 0,
@@ -118,9 +122,9 @@ const InsuranceSimulationDocument = ({ processNumber, clientName, scenarioLabel,
         <View style={styles.flexRow}>
           <View>
             <Text style={styles.title}>SIMULAÇÃO DO SEGURO DE VIDA</Text>
-            {clientName ? <Text style={styles.meta}>Cliente: {clientName}</Text> : null}
+            {clientName ? <Text style={styles.meta} hyphenationCallback={semHifenizacao}>Cliente: {clientName}</Text> : null}
             {processNumber ? <Text style={styles.meta}>Processo N° GC {processNumber}</Text> : null}
-            {scenarioLabel ? <Text style={styles.meta}>Cenário: {scenarioLabel}</Text> : null}
+            {scenarioLabel ? <Text style={styles.meta} hyphenationCallback={semHifenizacao}>Cenário: {scenarioLabel}</Text> : null}
             <Text style={styles.meta}>Data: {formatarData()}</Text>
           </View>
           <View style={styles.logoSection}>
@@ -143,7 +147,7 @@ const InsuranceSimulationDocument = ({ processNumber, clientName, scenarioLabel,
           </View>
           {rows.map((row, i) => (
             <View key={i} style={styles.tableRow}>
-              <Text style={[styles.tableRowText, styles.colBank]}>{row.bank || '-'}</Text>
+              <Text style={[styles.tableRowText, styles.colBank]} hyphenationCallback={semHifenizacao}>{row.bank || '-'}</Text>
               <Text style={[styles.tableRowText, styles.colCapital]}>{row.capital || '-'}</Text>
               <Text style={[styles.tableRowText, styles.colDuracao]}>{row.duracao || '-'}</Text>
               <Text style={[styles.premiumText, styles.colPremio]}>{row.premio || '-'}</Text>
