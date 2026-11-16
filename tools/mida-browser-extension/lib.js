@@ -87,8 +87,6 @@
     runMs: 600000,
     runActions: 30,
     pauseWaitMs: 25000,
-    // Vitor re-test 2: how long a refused action waits for the driver's own pause message.
-    pauseMsgMs: 500,
     // LF-100716 (TOConline): open shadow roots read by a snapshot (Polymer / web-component apps).
     shadowRoots: 200,
     shadowDepth: 8,
