@@ -1,0 +1,121 @@
+// LF-101019 (André 16/11: «slow on meetings»): on mixed meeting audio Azure only finalizes a phrase
+// at a pause, up to ~30 s later. With MIDA_STT_EARLY_ANSWER=1 a «Mida, …» seen in a partial is answered
+// as soon as its speaker stops (Recall speech_off); the final phrase then only feeds the transcript.
+import { test, after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import * as h from '../test-support/harness.mjs';
+const { config } = await import('../lib/config.js');
+const { earlyCandidate } = h.lib.meeting;
+
+const meetings = [];
+let n = 47000;
+function meeting(overrides = {}) {
+    const uuid = h.uuidFor(++n);
+    const deps = h.fakeDeps(overrides);
+    const m = new h.lib.meeting.Meeting({ sid: uuid.replaceAll('-', ''), uuid, generation: h.generationForUuid(uuid), botId: 'synthetic-bot', status: 'in_call_recording', muted: false, proactive: false }, deps);
+    meetings.push(m);
+    m.emit = () => {};
+    // Two synthetic participants, both talking over the whole test timeline.
+    m.participants.set('7', 'Ana'); m.participants.set('8', 'Rui');
+    m.intervals.push({ id: '7', s: 0, e: 1000 });
+    return { m, deps };
+}
+function avatar(m) {
+    const messages = [];
+    const ws = { readyState: 1, send(raw) {
+        const msg = JSON.parse(raw); messages.push(msg);
+        if (msg.type === 'speak') queueMicrotask(() => m.onAvatarMessage({ type: 'ended', id: msg.id, outcome: 'completed' }, ws));
+    }, close() {} };
+    m.addAvatar(ws);
+    return { spoken: () => messages.filter((x) => x.type === 'speak').map((x) => x.text) };
+}
+const settle = async (m) => { await new Promise((r) => setTimeout(r, config.stt.earlyAnswerDelayMs + 30)); await m.chain; };
+const decisions = (m) => h.lib.store.readJsonl(m.sid, 'decisions.jsonl');
+const live = (m) => h.lib.store.readJsonl(m.sid, 'live.jsonl');
+const flagBefore = { ...config.stt };
+beforeEach(() => { config.stt.earlyAnswer = true; config.stt.earlyAnswerDelayMs = 10; });
+after(() => { Object.assign(config.stt, flagBefore); meetings.forEach((m) => m.close()); });
+
+test('earlyCandidate: a clear call with a request, never third person, bare name or a command', () => {
+    assert.deepEqual(earlyCandidate('mida qual é o estado do processo da ana'), { text: 'mida qual é o estado do processo da ana', forceWeak: false });
+    assert.deepEqual(earlyCandidate('olá mida podes ver o processo'), { text: 'olá mida podes ver o processo', forceWeak: false });
+    // Mid-phrase in a long mixed segment: judged on the two words before her name, and LLM-checked.
+    assert.deepEqual(earlyCandidate('bom dia a todos mida qual é o estado'), { text: 'a todos mida qual é o estado', forceWeak: true });
+    for (const t of ['a mida disse que vamos', 'eu falei com a mida ontem sobre isso', 'mida', 'mida qual', 'mida silêncio', 'hoje está calor', 'a média do mês']) {
+        assert.equal(earlyCandidate(t), null, t);
+    }
+});
+
+test('flag off: partials are ignored and the recognizer gets no partial callback', async () => {
+    config.stt.earlyAnswer = false;
+    const { m } = meeting();
+    m.onPartial({ text: 'mida qual é o estado do processo', offsetSec: 0, durationSec: 2 });
+    assert.equal(m.early, null);
+    let got;
+    m.deps.createRecognizer = (opts) => { got = opts; return { push() {}, close() {} }; };
+    m.onAudio({ buffer: Buffer.alloc(320).toString('base64'), timestamp: { relative: 1 } });
+    assert.equal(got.onPartial, null);
+});
+
+test('answered when the speaker stops, before the final; the final then only feeds the transcript', async () => {
+    const { m, deps } = meeting();
+    const av = avatar(m);
+    m.onPartial({ text: 'mida o que cobre o seguro de saúde', offsetSec: 4, durationSec: 3 });
+    assert.equal(av.spoken().length, 0, 'not on the partial itself');
+    m.maybeAnswerEarly('Ana');
+    await settle(m);
+    assert.deepEqual(av.spoken(), ['Resposta: o que cobre o seguro de saúde']);
+    assert.ok(decisions(m).some((d) => d.kind === 'addressed' && d.early === true));
+    assert.ok(decisions(m).some((d) => d.kind === 'timing' && d.stage === 'early'));
+    assert.equal(live(m).filter((l) => !l.mida).length, 0, 'the partial is not a transcript line');
+
+    await m.onFinal({ text: 'Mida, o que cobre o seguro de saúde? E já agora outra coisa.', offsetSec: 4, durationSec: 9 });
+    await m.chain;
+    assert.equal(av.spoken().length, 1, 'never answered twice');
+    assert.deepEqual(live(m).filter((l) => !l.mida).map((l) => l.text), ['Mida, o que cobre o seguro de saúde? E já agora outra coisa.']);
+    assert.equal(deps.chat.calls.filter((c) => c.sys.startsWith('Numa reunião em português está presente uma assistente')).length, 0, 'a clear call skips the LLM wake check');
+});
+
+test('a final that arrives first cancels the early answer: one normal reply', async () => {
+    const { m } = meeting();
+    const av = avatar(m);
+    m.onPartial({ text: 'mida o que cobre o seguro de saúde', offsetSec: 4, durationSec: 3 });
+    await m.onFinal({ text: 'Mida, o que cobre o seguro de saúde?', offsetSec: 4, durationSec: 3 });
+    m.maybeAnswerEarly('Ana');
+    await settle(m);
+    assert.deepEqual(av.spoken(), ['Resposta: o que cobre o seguro de saúde?']);
+    assert.ok(!decisions(m).some((d) => d.early));
+});
+
+test('another participant stopping does not fire it; third person never does', async () => {
+    const { m } = meeting();
+    const av = avatar(m);
+    m.onPartial({ text: 'mida o que cobre o seguro de saúde', offsetSec: 4, durationSec: 3 });
+    m.maybeAnswerEarly('Rui');
+    await settle(m);
+    assert.equal(av.spoken().length, 0);
+    m.early = null;
+    m.onPartial({ text: 'eu falei com a mida ontem sobre isso', offsetSec: 20, durationSec: 3 });
+    assert.equal(m.early, null);
+});
+
+test('mid-phrase call goes through the LLM wake check, as a mid-sentence wake word does today', async () => {
+    const { m, deps } = meeting();
+    const av = avatar(m);
+    m.onPartial({ text: 'bom dia a todos mida qual é o estado', offsetSec: 30, durationSec: 6 });
+    m.maybeAnswerEarly('Ana');
+    await settle(m);
+    assert.equal(deps.chat.calls.filter((c) => c.sys.startsWith('Numa reunião em português está presente uma assistente')).length, 1);
+    assert.equal(av.spoken().length, 1);
+});
+
+test('silence/cancel drops a pending early request', async () => {
+    const { m } = meeting();
+    const av = avatar(m);
+    m.onPartial({ text: 'mida o que cobre o seguro de saúde', offsetSec: 4, durationSec: 3 });
+    m.maybeAnswerEarly('Ana');
+    m.cancelSpeech();
+    await settle(m);
+    assert.equal(av.spoken().length, 0);
+    assert.equal(m.early, null);
+});
