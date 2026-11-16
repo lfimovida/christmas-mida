@@ -4,6 +4,7 @@ import { gotoReady, clickAndWaitForVisit } from '../../helpers/wait.helper';
 import { expectNoPageErrors, PageErrors } from '../../helpers/page-errors.helper';
 import { birthDateForAge, isoInDays } from '../../helpers/test-data.helper';
 import { mockApiError } from '../../helpers/api-mock.helper';
+import { PUBLIC_URL } from '../../helpers/env';
 
 /**
  * Os 5 simuladores públicos, do formulário aos resultados.
@@ -39,10 +40,15 @@ import { mockApiError } from '../../helpers/api-mock.helper';
  * Nota: «Crédito Habitação» NÃO é interno — o POST dá um 302 e a página de
  * resultados faz a cotação do seguro no servidor (RealVidaHabitacaoSimulator,
  * SOAP em online.realvidaseguros.pt), pelo que não se pode responder no
- * navegador. Fora do âmbito do LF-100956.
+ * navegador. Por isso, num alvo COM credenciais (DEV, prod) o teste só corre
+ * com `E2E_REAL_INSURER=1`; numa staging (sem credenciais Real Vida) o servidor
+ * não envia o pedido (RealVidaCredentials → InsurerNotConfiguredException) e o
+ * teste corre sempre.
  */
 
 const realInsurer = process.env.E2E_REAL_INSURER === '1';
+// Stagings não têm credenciais Real Vida: aí o servidor nunca contacta a seguradora.
+const targetIsStaging = /^https:\/\/lf-staging-[a-z0-9-]+\.outsmartis\.dev$/.test(PUBLIC_URL);
 // Com respostas sintéticas a simulação tem sempre de dar resultados.
 const expectInsurer = !realInsurer || process.env.E2E_EXPECT_INSURER !== '0';
 
@@ -547,6 +553,10 @@ test.describe('Simuladores públicos', () => {
   });
 
   test('Crédito Habitação: formulário até aos cenários', { tag: '@predeploy' }, async ({ page, pageErrors }) => {
+    test.skip(
+      !realInsurer && !targetIsStaging,
+      'Os resultados cotam a Real Vida no servidor: neste alvo só com E2E_REAL_INSURER=1 (demonstração combinada); numa staging corre sempre.',
+    );
     await gotoReady(page, '/simular-credito');
     await expect(page.getByRole('heading', { name: 'Simulador de Crédito' })).toBeVisible();
 
