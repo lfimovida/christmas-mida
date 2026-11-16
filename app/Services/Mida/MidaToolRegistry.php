@@ -520,7 +520,9 @@ class MidaToolRegistry
             $name === \App\Services\Mida\Browser\MidaBrowser::TOOL => \App\Services\Mida\Browser\MidaBrowser::allows($user) && \App\Support\ReviewProposalsAccess::allows($user),
             // LF-1676 — documentos PÚBLICOS de um produto: a mesma flag e papéis, sem
             // ReviewProposalsAccess (não há cliente nem apólice); precisa de um site aprovado.
-            $name === \App\Services\Mida\Browser\MidaBrowser::SITE_TOOL => \App\Services\Mida\Browser\MidaBrowser::allows($user) && \App\Services\Mida\Browser\MidaBrowser::siteHosts() !== [],
+            // LF-100716: no modo inteligente (web inteira) a lista pode estar vazia.
+            $name === \App\Services\Mida\Browser\MidaBrowser::SITE_TOOL => \App\Services\Mida\Browser\MidaBrowser::allows($user)
+                && (\App\Services\Mida\Browser\MidaBrowser::webMode() || \App\Services\Mida\Browser\MidaBrowser::siteHosts() !== []),
             $name === 'get_house' => MidaPageContext::enabled() && \App\Support\HousingManagementAccess::allows($user),
             in_array($name, ['navigate_platform', 'get_current_user', 'remember', 'forget', 'search_user_manual',
                 'search_product_docs', 'search_internal_docs', 'search_dre', 'search_asf', 'search_bdp', 'search_impic'], true) => true,
@@ -1354,20 +1356,50 @@ class MidaToolRegistry
         ], JSON_UNESCAPED_UNICODE)];
     }
 
+    /**
+     * LF-100716 — as palavras da própria pessoa para o juízo do browser: as 2
+     * mensagens anteriores dela nesta conversa e a deste turno (a mais recente
+     * no fim). Só mensagens com role 'user' (nunca texto da Mida nem de
+     * páginas). Sem mensagem neste turno: nenhuma (o juízo diz «não»).
+     *
+     * @return list<string>
+     */
+    private function personMessages(): array
+    {
+        if ($this->turnText === null || trim($this->turnText) === '') {
+            return [];
+        }
+        $previous = $this->conversationId === null ? [] : \App\Models\MidaMessage::where('conversation_id', $this->conversationId)
+            ->where('role', 'user')->where('content', '!=', 'Removido')
+            ->orderByDesc('id')->limit(\App\Services\Mida\Browser\MidaBrowserJudge::MAX_MESSAGES - 1)->pluck('content')->reverse()->map(fn ($c) => (string) $c)->values()->all();
+
+        return [...$previous, $this->turnText];
+    }
+
     /** LF-1676 — os documentos públicos de um produto num site de seguradora aprovado. */
     private function browserFetchSiteDocuments(array $args, User $user): array
     {
         $browser = \App\Services\Mida\Browser\MidaBrowser::class;
-        if (! $browser::allows($user) || $this->conversationId === null || $browser::siteHosts() === []) {
+        $web = $browser::webMode();
+        if (! $browser::allows($user) || $this->conversationId === null || (! $web && $browser::siteHosts() === [])) {
             return $this->fail('Esta função não está disponível.');
         }
         $request = trim((string) ($args['request'] ?? ''));
         if ($request === '') {
             return $this->fail('Diga que documentos procura (ex.: «documentos do Real Habitação»).');
         }
-        $startUrl = $browser::siteStartUrl(is_string($args['start_url'] ?? null) ? $args['start_url'] : null);
+        // LF-100716 (t44 MED-2): na web inteira a query do start_url só fica com as palavras da própria pessoa.
+        // LF-100716 (TOConline): MIDA_BROWSER_WEB_ALLOW abre, para os papéis listados, um site com sessão (nunca a parte fixa).
+        $startUrl = $browser::siteStartUrl(is_string($args['start_url'] ?? null) ? $args['start_url'] : null, $this->turnText, $web ? $browser::webAllowHosts($user) : []);
         if ($startUrl === null) {
-            return $this->fail('Esse endereço não está na lista de sites aprovados. Sites aprovados: '.implode(', ', $browser::siteHosts()).'.');
+            return $this->fail($web
+                ? 'Esse endereço não é permitido: só sites https, fora do correio, de contas com sessão iniciada (bancos, Finanças, redes sociais, Google Drive), do portal das apólices, da própria plataforma e de endereços internos.'
+                : 'Esse endereço não está na lista de sites aprovados. Sites aprovados: '.implode(', ', $browser::siteHosts()).'.');
+        }
+        // LF-100716 — modo inteligente: o modelo julga as mensagens da PRÓPRIA pessoa (as últimas,
+        // para um «sim» ter contexto), nunca o pedido que o modelo do chat escreveu, antes de abrir o browser.
+        if ($web && ! app(\App\Services\Mida\Browser\MidaBrowserJudge::class)->judge($user, $this->personMessages(), parse_url($startUrl, PHP_URL_HOST))['allowed']) {
+            return $this->fail(\App\Services\Mida\Browser\MidaBrowserJudge::REFUSAL);
         }
         $action = app($browser)->startSite($user, $this->conversationId, $request, $startUrl);
 
@@ -4395,12 +4427,19 @@ class MidaToolRegistry
                 'roles' => '*',
                 'def' => [
                     'name' => \App\Services\Mida\Browser\MidaBrowser::SITE_TOOL,
-                    'description' => 'Abre no Chrome do utilizador (extensão da Mida) o site PÚBLICO de uma seguradora da lista aprovada pela L&F e descarrega para o computador dele os documentos públicos de um PRODUTO (Condições Gerais, Informações Pré-contratuais/IPID, Brochura, Ficha de produto). Use quando o utilizador pedir para ir buscar/descarregar os documentos de um produto a um site de seguradora (ex.: «Descarrega os documentos do Real Habitação da Real Vida»). Para os documentos da apólice de um cliente, use browser_fetch_policy_documents. Não precisa de apólice nem de sessão iniciada.',
+                    'description' => \App\Services\Mida\Browser\MidaBrowser::webMode()
+                        // LF-100716 — modo inteligente: a web inteira, para pedidos de trabalho.
+                        ? 'Abre um site no Chrome do utilizador (extensão da Mida) e, para QUALQUER tarefa de TRABALHO na L&F, lê páginas, segue ligações e descarrega documentos para o computador dele (ex.: documentos de um produto de uma seguradora, uma lei, faturas ou extratos da contabilidade da L&F num programa de faturação como o TOConline, o menu e o contacto de um restaurante para um almoço de trabalho). Só lê e descarrega: nunca escreve, reserva nem paga. Sites com sessão iniciada (bancos, correio, redes sociais) estão bloqueados, exceto os que a L&F autorizou para a função da pessoa (indicados nas instruções); o servidor verifica o acesso, por isso não recuse por falta de autorização: chame a ferramenta. Indique start_url (https; pode ser uma pesquisa, ex.: https://duckduckgo.com/html/?q=..., só com palavras que a pessoa escreveu). A pessoa vê o endereço e carrega em «Abrir» antes de o browser o abrir. Para os documentos da apólice de um cliente, use browser_fetch_policy_documents. Não pede palavras-passe.'
+                        : 'Abre no Chrome do utilizador (extensão da Mida) o site PÚBLICO de uma seguradora da lista aprovada pela L&F e descarrega para o computador dele os documentos públicos de um PRODUTO (Condições Gerais, Informações Pré-contratuais/IPID, Brochura, Ficha de produto). Use quando o utilizador pedir para ir buscar/descarregar os documentos de um produto a um site de seguradora (ex.: «Descarrega os documentos do Real Habitação da Real Vida»). Para os documentos da apólice de um cliente, use browser_fetch_policy_documents. Não precisa de apólice nem de sessão iniciada.',
                     'parameters' => [
                         'type' => 'object', 'required' => ['request'],
                         'properties' => [
-                            'request' => ['type' => 'string', 'maxLength' => 300, 'description' => 'O que a pessoa quer, nas palavras dela (ex.: «documentos do Real Habitação»).'],
-                            'start_url' => ['type' => 'string', 'maxLength' => 2048, 'description' => 'Opcional: URL https num site aprovado por onde começar. Sem ele, começa na página inicial do primeiro site aprovado.'],
+                            'request' => ['type' => 'string', 'maxLength' => 300, 'description' => \App\Services\Mida\Browser\MidaBrowser::webMode()
+                                ? 'A tarefa, nas palavras da pessoa (ex.: «faturas de outubro no TOConline», «documentos do Real Habitação»).'
+                                : 'O que a pessoa quer, nas palavras dela (ex.: «documentos do Real Habitação»).'],
+                            'start_url' => ['type' => 'string', 'maxLength' => 2048, 'description' => \App\Services\Mida\Browser\MidaBrowser::webMode()
+                                ? 'URL https por onde começar (ex.: https://app.toconline.pt/ ou uma pesquisa).'
+                                : 'Opcional: URL https num site aprovado por onde começar. Sem ele, começa na página inicial do primeiro site aprovado.'],
                         ],
                         'additionalProperties' => false,
                     ],

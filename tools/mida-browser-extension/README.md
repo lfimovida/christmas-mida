@@ -137,11 +137,14 @@ otherwise `element_not_found`).
 
 Error codes: `stopped_by_user`, `host_not_allowed`, `no_run_tab`, `element_not_found`,
 `not_a_link`, `postback_not_allowed`, `load_timeout`, `fetch_failed`,
-`download_not_started`, `download_interrupted`, `bad_request`.
+`download_not_started`, `download_interrupted`, `bad_request`, `download_host_not_allowed`,
+`download_type_not_allowed` (LF-100716: whole-web download cancelled and deleted).
 
 ## Files
 
-- `manifest.json`: permissions `tabs`, `scripting`, `storage`, `downloads`.
+- `manifest.json`: permissions `tabs`, `scripting`, `storage`, `downloads`,
+  `declarativeNetRequestWithHostAccess` (LF-100716: while a whole-web run is active, session rules
+  on the run tab block page/frame/XHR requests to the denylist; removed when the run ends).
 - `lib.js`: pure logic (host check, link classification, click guard, snapshot capping,
   download matching, bridge filters, status logger). Used by the extension and the tests.
 - `background.js`: service worker (run tab, stopped state in `storage.session`, waits, downloads).
