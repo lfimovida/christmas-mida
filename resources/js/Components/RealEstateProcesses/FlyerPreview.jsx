@@ -82,8 +82,18 @@ export default function FlyerPreview({ flyer, className = "", onOverflow }) {
         >
             {template === "moderno" ? (
                 <div className="relative w-full h-full">
-                    <Photo heightClass="h-full absolute inset-0" />
-                    <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/35 to-black/10" />
+                    {/* LF-100943 — sem fotografia, o fundo claro do marcador deixava o
+                        texto branco ilegível (e «Sem fotografia escolhida» por trás do
+                        texto): o moderno sem fotografia sai sobre o azul da marca. O
+                        aviso de que sai sem fotografia continua no ecrã (FlyerPrint). */}
+                    {hero ? (
+                        <>
+                            <Photo heightClass="h-full absolute inset-0" />
+                            <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/35 to-black/10" />
+                        </>
+                    ) : (
+                        <div className="absolute inset-0 bg-brand-navy" data-flyer-no-photo />
+                    )}
                     <div className="relative h-full flex flex-col justify-end p-[6cqw] gap-[2cqw] text-white">
                         {f.kicker && (
                             <span className="self-start bg-white text-black font-black uppercase tracking-wide text-[2.2cqw] px-[2cqw] py-[0.8cqw] rounded-full">
