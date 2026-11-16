@@ -188,4 +188,21 @@ class CommissionReceiptPaymentFlowTest extends TestCase
         $this->assertFalse(CommissionReceipt::whereKey($receipt->id)->exists());
         $this->assertSame('pending-receipt', $this->slugOf($commission));
     }
+
+    public function test_a_paid_commissions_receipt_cannot_be_replaced(): void
+    {
+        Storage::fake('private');
+        $commission = $this->commission('paid');
+        $receipt = $this->receipt($commission, ['is_paid' => true, 'paid_at' => now(), 'paid_by' => $this->fd->id]);
+
+        $this->actingAs($this->agent)
+            ->post("/api/commissions/{$commission->id}/receipt", [
+                'file' => UploadedFile::fake()->create('outro.pdf', 10, 'application/pdf'),
+            ])
+            ->assertStatus(400)
+            ->assertJsonPath('message', 'Não é possível editar o recibo de uma comissão já paga.');
+
+        $this->assertSame('recibo-verde.pdf', $receipt->fresh()->file_name);
+        $this->assertSame('paid', $this->slugOf($commission));
+    }
 }

@@ -201,4 +201,50 @@ class CancellationDebtImportAndRecoveryTest extends TestCase
             $this->ledger($this->agent)
         ));
     }
+
+    // ── O razão: saldo corrente nunca negativo, correções ao cêntimo ──────
+
+    public function test_a_negative_stored_balance_reads_as_no_debt(): void
+    {
+        $this->entry($this->agent, 'manual_recovery', -50.0, -50.0, 'Linha antiga com saldo negativo');
+
+        $this->assertSame(0.0, CancellationDebtBalance::latestBalanceFor($this->agent->id));
+    }
+
+    /**
+     * Um abate maior do que a dívida deixa-a a 0, não a -50: a dívida que
+     * entra a seguir (40 €) é 40 €, não -10 €.
+     */
+    public function test_recalculating_clamps_the_running_balance_at_zero(): void
+    {
+        $this->entry($this->agent, 'imported', 100.0, 0.0, 'Saldo inicial');
+        $this->entry($this->agent, 'manual_recovery', -150.0, 0.0, 'Abate a mais');
+        $this->entry($this->agent, 'debt_created', 40.0, 0.0, 'Anulação');
+
+        CancellationDebtBalance::recalculateBalancesFor($this->agent->id);
+
+        $this->assertSame([100.0, 0.0, 40.0], array_column($this->ledger($this->agent), 1));
+    }
+
+    public function test_recalculating_fixes_a_balance_that_is_off_by_cents(): void
+    {
+        $this->entry($this->agent, 'imported', 100.0, 100.0, 'Saldo inicial');
+        $this->entry($this->agent, 'manual_recovery', -30.0, 70.5, 'Abate');
+
+        CancellationDebtBalance::recalculateBalancesFor($this->agent->id);
+
+        $this->assertSame([100.0, 70.0], array_column($this->ledger($this->agent), 1));
+    }
+
+    /** Com duas linhas de saldo inicial, o saldo inicial mostrado é o da mais recente. */
+    public function test_the_opening_debt_shown_is_the_latest_imported_row(): void
+    {
+        $this->entry($this->agent, 'imported', 100.0, 100.0, 'Saldo inicial antigo');
+        $this->entry($this->agent, 'imported', 250.0, 350.0, 'Saldo inicial corrigido');
+
+        $this->actingAs($this->ceo)
+            ->getJson(route('cancellation-debt.summary', $this->agent))
+            ->assertOk()
+            ->assertJsonPath('opening_debt', 250);
+    }
 }
