@@ -406,4 +406,18 @@ class MidaToolCatalogTest extends TestCase
             $this->assertNotContains('list_my_academy_documents', $this->toolNames($role), $role);
         }
     }
+
+    /** LF-101025 — the trainer's home and the videos' Q&A page reach the routes' roles only. */
+    public function test_the_trainer_academy_reads_follow_the_trainer_routes(): void
+    {
+        foreach (['get_trainer_dashboard', 'list_video_questions'] as $tool) {
+            foreach (['Trainer', 'AcademyDirector', 'CEO', 'SuperAdmin'] as $role) {
+                $this->assertContains($tool, $this->toolNames($role), "{$role} {$tool}");
+            }
+            foreach (['Trainee', 'Consultant', 'CreditManager', 'OperationsDirector'] as $role) {
+                $this->assertNotContains($tool, $this->toolNames($role), "{$role} {$tool}");
+            }
+            $this->assertNotContains($tool, $this->registry()->availableWriteTools($this->fakeUser('Trainer')), "{$tool} only reads");
+        }
+    }
 }

@@ -3,14 +3,19 @@
 namespace Tests\Feature\Mida;
 
 use App\Models\AcademyCandidate;
+use App\Models\AcademyClass;
+use App\Models\AcademyClassEnrollment;
 use App\Models\AcademyConsultantContract;
 use App\Models\AcademyModule;
+use App\Models\AcademyModuleVideo;
 use App\Models\AcademyQuiz;
 use App\Models\AcademyQuizAssignment;
 use App\Models\AcademyQuizAttempt;
 use App\Models\AcademyQuizQuestion;
 use App\Models\AcademyQuizQuestionOption;
 use App\Models\AcademyTrainee;
+use App\Models\AcademyTrainer;
+use App\Models\AcademyVideoQuestion;
 use App\Models\Document;
 use App\Models\User;
 use App\Services\Mida\MidaToolRegistry;
@@ -34,7 +39,7 @@ class MidaAcademyTraineeReadsTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        foreach (['Trainee', 'Consultant', 'CEO'] as $role) {
+        foreach (['Trainee', 'Consultant', 'CEO', 'Trainer'] as $role) {
             Role::findOrCreate($role, 'web');
         }
         [$this->user, $this->trainee] = $this->makeTrainee('Joaquim Formando');
@@ -52,10 +57,10 @@ class MidaAcademyTraineeReadsTest extends TestCase
         return [$user, $trainee];
     }
 
-    private function runTool(string $tool, User $user): array
+    private function runTool(string $tool, User $user, array $args = []): array
     {
         $this->actingAs($user);
-        $result = app(MidaToolRegistry::class)->execute($tool, [], $user);
+        $result = app(MidaToolRegistry::class)->execute($tool, $args, $user);
 
         return [$result['ok'], json_decode($result['content'], true), $result['content']];
     }
@@ -155,5 +160,58 @@ class MidaAcademyTraineeReadsTest extends TestCase
 
         [$ok] = $this->runTool('get_my_consultant_contract', $plain);
         $this->assertFalse($ok, 'a consultant who was never converted has no contract page');
+    }
+
+    public function test_the_trainer_dashboard_gives_the_pages_counts_and_active_classes(): void
+    {
+        $user = User::factory()->create(['email_verified_at' => now()]);
+        $user->assignRole('Trainer');
+        $trainer = AcademyTrainer::create(['user_id' => $user->id, 'is_active' => true]);
+        $class = AcademyClass::create(['nome' => 'Turma Novembro', 'tipo' => 'consultor', 'formador_id' => $trainer->id, 'status' => 'in_progress', 'start_date' => now()->subWeek()->toDateString()]);
+        AcademyClassEnrollment::create(['class_id' => $class->id, 'trainee_id' => $this->trainee->id, 'enrollment_date' => now(),
+            'attendance_count' => 0, 'absences_count' => 0, 'status' => 'enrolled']);
+        AcademyClass::create(['nome' => 'Turma de outro', 'tipo' => 'consultor',
+            'formador_id' => AcademyTrainer::create(['user_id' => User::factory()->create()->id, 'is_active' => true])->id, 'status' => 'in_progress']);
+
+        [$ok, $data, $raw] = $this->runTool('get_trainer_dashboard', $user);
+
+        $this->assertTrue($ok, $raw);
+        $this->assertSame(1, $data['turmas']);
+        $this->assertSame(1, $data['turmas_a_decorrer']);
+        $this->assertSame(1, $data['formandos']);
+        $this->assertSame('Turma Novembro', $data['turmas_ativas'][0]['turma']);
+        $this->assertSame(1, $data['turmas_ativas'][0]['inscritos']);
+        $this->assertStringNotContainsString('Turma de outro', $raw);
+
+        [$ok] = $this->runTool('get_trainer_dashboard', $this->user);
+        $this->assertFalse($ok, 'a trainee has no trainer page');
+    }
+
+    public function test_video_questions_list_unanswered_first_as_the_page(): void
+    {
+        $user = User::factory()->create(['name' => 'Formador Rui', 'email_verified_at' => now()]);
+        $user->assignRole('Trainer');
+        $module = AcademyModule::create(['nome' => 'Módulo 1', 'tipo' => 'consultor', 'ordem' => 0, 'is_active' => true]);
+        $video = AcademyModuleVideo::create(['module_id' => $module->id, 'titulo' => 'Vídeo IRS', 'ordem' => 1, 'path' => 'synthetic/v.mp4', 'original_name' => 'v.mp4']);
+        $answered = AcademyVideoQuestion::create(['video_id' => $video->id, 'user_id' => $this->user->id, 'body' => 'Pergunta respondida?']);
+        AcademyVideoQuestion::create(['video_id' => $video->id, 'user_id' => $user->id, 'parent_id' => $answered->id, 'body' => 'Sim, assim.']);
+        AcademyVideoQuestion::create(['video_id' => $video->id, 'user_id' => $this->user->id, 'body' => 'Pergunta em aberto?']);
+
+        [$ok, $data, $raw] = $this->runTool('list_video_questions', $user);
+        $this->assertTrue($ok, $raw);
+        $this->assertSame(1, $data['sem_resposta']);
+        $this->assertSame(2, $data['total']);
+        $this->assertSame('Pergunta em aberto?', $data['perguntas'][0]['pergunta'], 'unanswered first');
+        $this->assertSame('Joaquim Formando', $data['perguntas'][0]['formando']);
+        $this->assertSame('Vídeo IRS', $data['perguntas'][0]['vídeo']);
+        $this->assertSame('Sim, assim.', $data['perguntas'][1]['respostas'][0]['resposta']);
+        $this->assertStringContainsString('Formador', $data['perguntas'][1]['respostas'][0]['por']);
+
+        [$ok, $data] = $this->runTool('list_video_questions', $user, ['unanswered_only' => true]);
+        $this->assertTrue($ok);
+        $this->assertSame(['Pergunta em aberto?'], collect($data['perguntas'])->pluck('pergunta')->all());
+
+        [$ok] = $this->runTool('list_video_questions', $this->user);
+        $this->assertFalse($ok, 'a trainee does not read the trainers page');
     }
 }
