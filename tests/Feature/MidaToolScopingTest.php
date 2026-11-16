@@ -1211,6 +1211,35 @@ class MidaToolScopingTest extends TestCase
         $this->assertNull(session('proposal'));
     }
 
+    /**
+     * LF-100939 — DEV round 8 (conv 1003, 1019, 1027, 1035): «Vida Habitação» was refused while the
+     * list Mida then showed said «Seguro de Vida Habitação». A name that means exactly one type is
+     * that type; one that fits two is still asked.
+     */
+    public function test_start_insurance_proposal_accepts_the_name_without_seguro_de_and_asks_when_two_fit(): void
+    {
+        $habitacao = $this->insuranceType('Seguro de Vida Habitação');
+        $this->insuranceType('Seguro de Vida Pleno');
+        $this->insuranceType('Seguro de Saúde e Hospitalização');
+
+        foreach (['Vida Habitação', 'vida habitacao', 'Seguro Vida Habitação', 'seguro de vida habitação'] as $asked) {
+            [$ok, $data] = $this->runTool('start_insurance_proposal', $this->insuranceArgs(['dry_run' => true, 'insurance_type' => $asked]), $this->agent);
+            $this->assertTrue($ok, $asked.': '.json_encode($data));
+            $this->assertSame($habitacao->name, $data['preview']['tipo_de_seguro'], $asked);
+        }
+
+        [$ok, $data] = $this->runTool('start_insurance_proposal', $this->insuranceArgs(['dry_run' => true, 'insurance_type' => 'Saúde']), $this->agent);
+        $this->assertSame('Seguro de Saúde e Hospitalização', $data['preview']['tipo_de_seguro'] ?? null, json_encode($data));
+
+        // «Vida» fits two types: never guessed.
+        [$ok, $data] = $this->runTool('start_insurance_proposal', $this->insuranceArgs(['dry_run' => true, 'insurance_type' => 'Vida']), $this->agent);
+        $this->assertSame('invalid_fields', $data['status'] ?? null, json_encode($data));
+        // A word inside another word is not a match («Hab» is not «Habitação»).
+        [$ok, $data] = $this->runTool('start_insurance_proposal', $this->insuranceArgs(['dry_run' => true, 'insurance_type' => 'Hab']), $this->agent);
+        $this->assertSame('invalid_fields', $data['status'] ?? null, json_encode($data));
+        $this->assertNull(session('proposal'));
+    }
+
     /** InsuranceType is not mass-assignable, so build it explicitly rather than loosen the model. */
     private function insuranceType(string $name = 'Vida'): \App\Models\InsuranceType
     {

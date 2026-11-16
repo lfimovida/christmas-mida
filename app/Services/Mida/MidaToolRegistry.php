@@ -3164,6 +3164,31 @@ class MidaToolRegistry
      * It deliberately does NOT claim to emit a policy. Saying so in the tool description matters:
      * without it the model offers to "create the insurance proposal" and then cannot finish.
      */
+    /**
+     * LF-100939 — the ONE insurance type a name means, or null. Case, accents and a leading
+     * «Seguro (de)» do not count; then an exact name wins, else a name that contains the asked
+     * words as a whole, but only when exactly one does: «vida» (Vida Habitação and Vida Pleno)
+     * stays unresolved, so the form asks instead of guessing.
+     *
+     * @param  \Illuminate\Support\Collection<int, \App\Models\InsuranceType>  $types
+     */
+    private static function insuranceTypeMatch(\Illuminate\Support\Collection $types, string $asked): ?\App\Models\InsuranceType
+    {
+        $norm = fn (string $s): string => trim((string) preg_replace(['/^seguros?\s+(?:de\s+)?/', '/\s+/'], ['', ' '],
+            mb_strtolower(\Illuminate\Support\Str::ascii(trim($s)))));
+        $want = $norm($asked);
+        if ($want === '') {
+            return null;
+        }
+        $exact = $types->filter(fn ($t) => $norm((string) $t->name) === $want);
+        if ($exact->count() === 1) {
+            return $exact->first();
+        }
+        $words = $types->filter(fn ($t) => preg_match('/(?:^|\s)'.preg_quote($want, '/').'(?:\s|$)/', $norm((string) $t->name)) === 1);
+
+        return $words->count() === 1 ? $words->first() : null;
+    }
+
     private function startInsuranceProposal(array $args, User $user): array
     {
         $types = \App\Models\InsuranceType::orderBy('id')->get();
@@ -3173,8 +3198,9 @@ class MidaToolRegistry
 
         // Canonicalise the name before the allowed-list check, which is strict: the model tends to
         // send "vida" for "Vida" and would otherwise be told its own valid answer is invalid.
+        // LF-100939: and «Vida Habitação» for «Seguro de Vida Habitação» (DEV round 8, 4 of 5 roles).
         if (! empty($args['insurance_type'])) {
-            $match = $types->first(fn ($t) => mb_strtolower($t->name) === mb_strtolower(trim((string) $args['insurance_type'])));
+            $match = self::insuranceTypeMatch($types, (string) $args['insurance_type']);
             if ($match) {
                 $args['insurance_type'] = $match->name;
             }
@@ -3201,7 +3227,7 @@ class MidaToolRegistry
             return $form;
         }
 
-        $type = $types->first(fn ($t) => mb_strtolower($t->name) === mb_strtolower(trim((string) $args['insurance_type'])));
+        $type = self::insuranceTypeMatch($types, (string) $args['insurance_type']);
         if (! $type) {
             return $this->fail('Tipo de seguro não reconhecido. Os disponíveis são: '.$types->pluck('name')->implode(', ').'.');
         }
