@@ -13,6 +13,18 @@ export const LANGUAGES = {
 };
 
 export const STORAGE_KEY = "lf.clientPageLanguage";
+/** Cabeçalho com que a página diz ao servidor em que língua responder (ClientPageLocale.php). */
+export const CLIENT_LANG_HEADER = "X-Client-Lang";
+
+/** Põe/tira o cabeçalho num objeto de headers (axios.defaults.headers.common): pt = sem cabeçalho. */
+export function applyLanguageHeader(headers, lang) {
+    if (!lang || lang === "pt") {
+        delete headers[CLIENT_LANG_HEADER];
+    } else {
+        headers[CLIENT_LANG_HEADER] = lang;
+    }
+    return headers;
+}
 
 /** As línguas que o ambiente liga, além do português (sempre primeiro). */
 export function enabledLanguages(features) {

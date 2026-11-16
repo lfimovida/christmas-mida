@@ -170,3 +170,44 @@ test('flag com en e inglês escolhido: inglês, aviso, nota da equipa marcada', 
     assert.ok(text.includes('Front of ID card') && text.includes('Upload front'));
     assert.ok(!text.includes('Documentos necessários para'));
 });
+
+// ── 5. mensagens do servidor (fase 1b) ───────────────────────────────────────
+// O que o servidor devolve à página (erros de validação, recusas) sai na língua
+// da página: a página manda o cabeçalho X-Client-Lang, o ClientPageLocale.php
+// aplica-o e lang/en.json tem cada frase. Guarda: o cabeçalho, o mesmo axios
+// que o Inertia usa, e lang/en.json = exatamente as chaves __('…') do servidor.
+test('cabeçalho: inglês põe X-Client-Lang, português tira-o', () => {
+    const h = { Accept: 'x' };
+    assert.deepEqual(core.applyLanguageHeader(h, 'en'), { Accept: 'x', 'X-Client-Lang': 'en' });
+    assert.deepEqual(core.applyLanguageHeader(h, 'pt'), { Accept: 'x' });
+    assert.deepEqual(core.applyLanguageHeader({ 'X-Client-Lang': 'en' }, undefined), {});
+    const php = readFileSync(join(root, 'app/Http/Middleware/ClientPageLocale.php'), 'utf8');
+    assert.match(php, new RegExp(`HEADER = '${core.CLIENT_LANG_HEADER}'`), 'o nome do cabeçalho é o mesmo dos dois lados');
+});
+
+test('o provider põe o cabeçalho no axios que o Inertia usa', () => {
+    const hook = readFileSync(join(root, 'resources/js/i18n/useClientPageLanguage.jsx'), 'utf8');
+    assert.match(hook, /^import axios from "axios";$/m);
+    assert.match(hook, /applyLanguageHeader\(axios\.defaults\.headers\.common, lang\)/);
+    const inertiaRequire = createRequire(require.resolve('@inertiajs/core'));
+    assert.equal(inertiaRequire.resolve('axios'), require.resolve('axios'), 'o Inertia tem um axios seu: o cabeçalho não chegava aos pedidos');
+});
+
+const SERVER_FILES = ['app/Http/Controllers/DocumentUploadController.php', 'app/Services/PropertyDocumentRequestService.php'];
+const phpKeys = (src) => [...src.matchAll(/__\('((?:[^'\\]|\\.)*)'/g)].map((m) => m[1].replace(/\\'/g, "'"));
+const colonVars = (s) => [...s.matchAll(/:(\w+)/g)].map((m) => m[1]).sort();
+test('lang/en.json: cada frase do servidor tem inglês, e nada sobra', () => {
+    const en = JSON.parse(readFileSync(join(root, 'lang/en.json'), 'utf8'));
+    const keys = new Set(SERVER_FILES.flatMap((f) => phpKeys(readFileSync(join(root, f), 'utf8'))));
+    assert.ok(keys.size >= 20, `premissa: as frases foram encontradas (${keys.size})`);
+    assert.deepEqual([...keys].filter((k) => !(k in en)), [], 'frase sem inglês (o cliente lia português)');
+    assert.deepEqual(Object.keys(en).filter((k) => !keys.has(k)), [], 'inglês para uma frase que já não existe');
+    for (const [k, v] of Object.entries(en)) assert.deepEqual(colonVars(v), colonVars(k), `variáveis diferentes: ${k}`);
+});
+
+test('a página de documentos não devolve erros em português solto', () => {
+    const src = readFileSync(join(root, SERVER_FILES[0]), 'utf8');
+    const loose = [...src.matchAll(/(?:withErrors\(\[|withMessages\(\[|=>\s*)\s*'([A-ZÀ-Ú][^']*\s[^']*)'/g)].map((m) => m[1]);
+    assert.deepEqual(loose, [], `frase sem __(): ${loose.join(' | ')}`);
+    assert.equal(phpKeys("__('a') . __('b\\'c')").length, 2, 'âncora do extrator');
+});

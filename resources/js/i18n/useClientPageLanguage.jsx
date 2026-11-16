@@ -1,6 +1,7 @@
-import { createContext, Fragment, useCallback, useContext, useMemo, useState } from "react";
+import { createContext, Fragment, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import axios from "axios";
 import { usePage } from "@inertiajs/react";
-import { enabledLanguages, parseRich, pickLanguage, STORAGE_KEY, translate } from "./core";
+import { applyLanguageHeader, CLIENT_LANG_HEADER, enabledLanguages, parseRich, pickLanguage, STORAGE_KEY, translate } from "./core";
 
 // LF-1814 — a língua escolhida na página do cliente. Fica no dispositivo
 // (localStorage, sem conta nem cookie de servidor) e só vale se o ambiente a
@@ -21,6 +22,16 @@ export function ClientPageLanguageProvider({ children }) {
     const enabled = useMemo(() => enabledLanguages(features), [features]);
     const [chosen, setChosen] = useState(() => (typeof window === "undefined" ? null : readStored()));
     const lang = pickLanguage(chosen, enabled);
+
+    // The server answers in the same language (validation errors, refusals:
+    // lang/en.json via the ClientPageLocale middleware). Inertia visits go
+    // through this axios, so the header rides on every post/delete of the page.
+    useEffect(() => {
+        applyLanguageHeader(axios.defaults.headers.common, lang);
+        return () => {
+            delete axios.defaults.headers.common[CLIENT_LANG_HEADER];
+        };
+    }, [lang]);
 
     const setLanguage = useCallback((next) => {
         setChosen(next);
