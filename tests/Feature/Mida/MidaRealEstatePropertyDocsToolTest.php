@@ -179,7 +179,7 @@ class MidaRealEstatePropertyDocsToolTest extends TestCase
         [$ok, $data] = $this->tool($this->consultant, $this->args(true));
 
         $this->assertFalse($ok);
-        $this->assertSame('Indica um email válido do proprietário antes de pedir os documentos do imóvel.', $data['error'] ?? null);
+        $this->assertSame('Indique um email válido do proprietário antes de pedir os documentos do imóvel.', $data['error'] ?? null);
         Notification::assertNothingSent();
     }
 
