@@ -214,16 +214,6 @@ export default function HousesEdit({ auth, house, agents, canManageHouses }) {
             forceFormData: true,
             preserveState: false,
             preserveScroll: false,
-            onSuccess: (page) => {
-                // LF-1502 — «gravada, mas fora do ar» chega como aviso do
-                // servidor; o «sucesso» aqui contradizia-o.
-                if (page?.props?.flash?.warning) return;
-                handleToast({
-                    message: 'Casa atualizada com sucesso!',
-                    type: 'success',
-                    description: 'As alterações foram guardadas.'
-                });
-            },
             onError: (errors) => {
                 handleToast({
                     message: 'Erro ao atualizar casa',

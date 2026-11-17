@@ -21,7 +21,8 @@ import { ActionButton } from "./action-button";
 // não é uma notícia. `live="polite"` (role=status) ou `live="assertive"`
 // (role=alert) só para avisos que aparecem depois de uma ação. Atenção: alguns
 // leitores de ecrã não anunciam uma região «polite» que já chega com texto;
-// para isso, monte o Banner vazio e encha-o depois, ou use `assertive`.
+// para isso, monte o Banner vazio e encha-o depois, ou use `assertive`: um
+// Banner sem título, texto nem ação deixa só a região viva no DOM.
 
 export const BANNER_TONES = {
     positive: { box: "bg-surface-positive-subtle", ink: "text-fg-positive", Icon: CheckCircle2 },
@@ -33,9 +34,17 @@ export const BANNER_TONES = {
 
 const LIVE_ROLE = { polite: "status", assertive: "alert" };
 
+const hasContent = (v) => v != null && v !== false && v !== "";
+
 const Banner = React.forwardRef(
     ({ tone = "info", title, children, actionLabel, href, onAction, actionAriaLabel, live, icon, className, ...props }, ref) => {
-        const t = BANNER_TONES[tone] ?? BANNER_TONES.info;
+        // Object.hasOwn: «constructor»/«toString» não são tons (caem em info)
+        const t = Object.hasOwn(BANNER_TONES, tone) ? BANNER_TONES[tone] : BANNER_TONES.info;
+        if (!hasContent(title) && !hasContent(children) && !actionLabel) {
+            // vazio: só a região viva fica no DOM (sem caixa nem ícone), para o
+            // texto que chegar depois ser anunciado
+            return <div ref={ref} role={LIVE_ROLE[live]} data-empty="" className={className} {...props} />;
+        }
         // como no EmptyState: sem `icon` → o do tom; `icon={null}`/`false` → nenhum
         const Icon = icon === undefined ? t.Icon : icon;
         return (
@@ -48,8 +57,8 @@ const Banner = React.forwardRef(
                 <div className="flex min-w-0 flex-1 items-start gap-2.5">
                     {Icon && <Icon aria-hidden="true" className={cn("mt-0.5 h-4 w-4 shrink-0", t.ink)} />}
                     <div className="min-w-0">
-                        {title && <p className={cn("text-sm font-semibold leading-5", t.ink)}>{title}</p>}
-                        {children && <div className="text-xs leading-5 text-fg-primary">{children}</div>}
+                        {hasContent(title) && <p className={cn("text-sm font-semibold leading-5", t.ink)}>{title}</p>}
+                        {hasContent(children) && <div className="text-xs leading-5 text-fg-primary">{children}</div>}
                     </div>
                 </div>
                 {actionLabel && (

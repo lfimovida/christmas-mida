@@ -1,4 +1,4 @@
-import { Head, useForm, router, usePage } from "@inertiajs/react";
+import { Head, useForm, router } from "@inertiajs/react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";
@@ -21,6 +21,7 @@ import { reachesFormEmail, keepClientRecipient, keepClientRecipients } from "@/l
 import { Button } from "@/Components/ui/button";
 import { fieldClass } from "@/lib/fieldStyles";
 import { cn } from "@/lib/utils";
+import TeamWhatsAppNumbers from "@/Components/TeamWhatsApp/TeamWhatsAppNumbers";
 
 // Notifications whose look changes by day: the "Testar Email (customizado)"
 // modal shows a variant picker so the client can preview each version with
@@ -38,8 +39,7 @@ const TEST_VARIANTS = {
     ],
 };
 
-export default function EmailSettings({ auth, notificationTypes, roles, userRelatedFields, categories, whatsapp }) {
-    const { flash } = usePage().props;
+export default function EmailSettings({ auth, notificationTypes, roles, userRelatedFields, categories, whatsapp, whatsappTeams = null }) {
     const [expanded, setExpanded] = useState(() =>
         initialExpandedFor(
             notificationTypes,
@@ -128,24 +128,6 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
         setHasChanges(changed);
     }, [settings, originalSettings]);
 
-    // Show flash messages (only for test emails - save uses its own toast)
-    useEffect(() => {
-        if (flash?.success) {
-            handleToast({
-                type: "success",
-                message: "Sucesso",
-                description: flash.success,
-            });
-        }
-        if (flash?.error) {
-            handleToast({
-                type: "error",
-                message: "Erro",
-                description: flash.error,
-            });
-        }
-    }, [flash]);
-
     // LF-1406: categorias e tipos abrem colapsados; cada caixa abre/fecha por si.
     const toggleCategory = (category) => setExpanded((prev) => toggleCategoryState(prev, category));
     const toggleTypeBox = (typeId) => setExpanded((prev) => toggleTypeState(prev, typeId));
@@ -228,11 +210,6 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                     // Update original settings to match current
                     setOriginalSettings(JSON.parse(JSON.stringify(settings)));
                     setHasChanges(false);
-                    handleToast({
-                        type: "success",
-                        message: "Configurações atualizadas",
-                        description: "Todas as configurações foram guardadas com sucesso.",
-                    });
                 },
                 onError: (errors) => {
                     handleToast({
@@ -525,6 +502,9 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                             </p>
                         </div>
 
+                        {/* LF-100389 — números de WhatsApp das equipas (flag). */}
+                        <TeamWhatsAppNumbers teams={whatsappTeams} />
+
                         {/* Search and Filter */}
                         <div className="bg-white rounded-lg shadow-sm p-4 mb-6">
                             <div className="flex flex-col md:flex-row gap-4">
@@ -571,6 +551,9 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                 const setting = settings[type.id] || {};
                                                 // LF-100188: o link de definir password é pessoal — sem cópias.
                                                 const noCopies = type.allows_copies === false;
+                                                // LF-1526: o relatório leva as FINEs; o consultor só por
+                                                // opção própria (include_assigned), não pelo campo.
+                                                const consultantByOption = type.key === "client_report_sent";
                                                 return (
                                                     <div
                                                         key={type.id}
@@ -738,6 +721,12 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                                 <option value="user_related">Apenas o cliente</option>
                                                                                 <option value="mixed">Cliente + cópias internas (Funções + Emails)</option>
                                                                             </>
+                                                                        ) : consultantByOption ? (
+                                                                            <>
+                                                                                <option value="roles">Por Funções</option>
+                                                                                <option value="emails">Por Emails Específicos</option>
+                                                                                <option value="mixed">Misto (Funções + Emails)</option>
+                                                                            </>
                                                                         ) : (
                                                                             <>
                                                                                 <option value="roles">Por Funções</option>
@@ -827,7 +816,7 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                             <span className="text-xs text-neutral-600">fixo</span>
                                                                         </div>
                                                                     </div>
-                                                                ) : (setting.recipient_type === "user_related" ||
+                                                                ) : !consultantByOption && (setting.recipient_type === "user_related" ||
                                                                     setting.recipient_type === "mixed" ||
                                                                     setting.user_related_field === "form_email") && (
                                                                     <div>
@@ -915,10 +904,12 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                             />
                                                                             <span>
                                                                                 <span className="block text-sm font-medium text-neutral-800">
-                                                                                    Incluir responsável atribuído
+                                                                                    {consultantByOption ? "Enviar cópia ao consultor responsável" : "Incluir responsável atribuído"}
                                                                                 </span>
                                                                                 <span className="block text-xs text-neutral-600">
-                                                                                    Notifica também o utilizador a quem o processo está atribuído.
+                                                                                    {consultantByOption
+                                                                                        ? "Desligado por omissão: o relatório leva o mapa de simulações e as FINEs. Ligado, o consultor responsável pelo processo (o atribuído, senão quem o criou) recebe uma cópia."
+                                                                                        : "Notifica também o utilizador a quem o processo está atribuído."}
                                                                                 </span>
                                                                             </span>
                                                                         </label>

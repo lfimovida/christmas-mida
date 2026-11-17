@@ -145,3 +145,13 @@ test('WithAside: coluna de 360 px a partir de lg, principal primeiro no HTML, <a
     assert.match(out, /<aside aria-label="Mida e agenda"/);
     assert.doesNotMatch(html(h(ui.WithAside, null, 'só principal')), /<aside/);
 });
+
+test('WithAside: sem aside não reserva a coluna de 360 px (a principal ocupa a largura toda)', () => {
+    for (const aside of [undefined, null, false, '']) {
+        const out = html(h(ui.WithAside, { aside }, h('p', null, 'só principal')));
+        assert.doesNotMatch(out, /360px|lg:grid-cols/, `aside=${JSON.stringify(aside)}: sem coluna vazia à direita`);
+        assert.doesNotMatch(out, /<aside/);
+        assert.match(classOf(out, 'div'), /\bgrid-cols-1\b/);
+    }
+    assert.match(classOf(html(h(ui.WithAside, { aside: 0 }, 'x')), 'div'), /_360px/, 'um 0 é conteúdo e mantém a coluna');
+});

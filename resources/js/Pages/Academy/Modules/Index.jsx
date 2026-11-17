@@ -1,29 +1,17 @@
 import React, { useEffect, useRef, useState } from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Head, Link, router, usePage } from '@inertiajs/react';
+import { Head, Link, router } from '@inertiajs/react';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 import Modal from '@/Components/Modal';
-import { handleToast } from '@/Components/toast';
 import { fieldClass } from "@/lib/fieldStyles";
 import { cn } from "@/lib/utils";
 
 export default function Index({ auth, modules, isAcademyDirector = false, filters }) {
-    const { flash } = usePage().props;
     const [tipo, setTipo] = useState(filters?.tipo || '');
     const [viewingModule, setViewingModule] = useState(null);
     const [estado, setEstado] = useState(filters?.estado || 'ativos');
     const isFirstRender = useRef(true);
-
-    // Flash messages from create/edit/archive (controller redirects here).
-    useEffect(() => {
-        if (flash?.success) {
-            handleToast({ message: flash.success, type: 'success' });
-        }
-        if (flash?.error) {
-            handleToast({ message: flash.error, type: 'error' });
-        }
-    }, [flash]);
 
     const VideoCount = ({ module }) => {
         const count = module.videos?.length || 0;

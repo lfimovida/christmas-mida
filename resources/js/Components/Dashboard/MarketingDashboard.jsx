@@ -12,6 +12,7 @@ import IconLFFormatura from "../IconLF/IconLFFormatura";
 import IconLFFormacao from "../IconLF/IconLFFormacao";
 import IconLFCalendario from "../IconLF/IconLFCalendario";
 import NavigatePerObjective from "./NavigatePerObjective";
+import LeadsDashboard from "./Leads";
 import Calendar from "../CalendarBox";
 import { router } from "@inertiajs/react";
 import "@/lib/chartPt";
@@ -45,6 +46,16 @@ export default function MarketingDashboard({ role, reference, resultados }) {
             only: ['resultados']
         });
     };
+
+    // LF-1797 — o cartão «Leads» da página inicial do Marketing abre
+    // /painel/leads, mas este painel ignorava `reference` e voltava a desenhar
+    // a página do Marketing. Com reference 'leads' desenha o painel de Leads
+    // (o mesmo dos outros papéis; o Marketing vê as leads de toda a empresa,
+    // Lead::COMPANY_WIDE_ROLES).
+    if (reference === "leads") {
+        return <LeadsDashboard resultados={resultados} />;
+    }
+
     return (
         <div className="py-6 sm:py-8 md:py-12 px-4 sm:px-6 md:px-12 lg:px-20">
             <section className="relative">

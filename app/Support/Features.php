@@ -45,4 +45,16 @@ final class Features
     {
         return (bool) config('features.platform_v2_shell', false);
     }
+
+    /** LF-1656 — pacote mensal para a contabilidade (ACCOUNTING_PACK_ENABLED). */
+    public static function accounting(): bool
+    {
+        return (bool) config('features.accounting', false);
+    }
+
+    /** LF-100389 — conversa WhatsApp das equipas de Seguros e Imobiliário (fase 1, sem envio). */
+    public static function whatsappTeams(): bool
+    {
+        return (bool) config('features.whatsapp_teams', false);
+    }
 }

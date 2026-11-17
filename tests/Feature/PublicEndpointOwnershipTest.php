@@ -25,7 +25,8 @@ use Tests\TestCase;
  *    id and check nothing at all, so ids could be walked to forge staff lead
  *    alerts.
  *  ② POST publico/simulacoes — used to return raw models, handing out
- *    public_token, form_data and api_response to an anonymous caller.
+ *    public_token, form_data and api_response to an anonymous caller (and,
+ *    until LF-100637, opened them in the caller's session).
  *  ③ POST /api/real-estate/leads — used to accept a client-supplied agent_id.
  */
 class PublicEndpointOwnershipTest extends TestCase
@@ -168,11 +169,16 @@ class PublicEndpointOwnershipTest extends TestCase
 
     public function test_public_lookup_never_returns_token_form_data_or_api_response(): void
     {
+        Notification::fake();
         $simulation = $this->simulation();
 
-        $response = $this->postJson('/publico/simulacoes', ['phone' => '912345678'])
+        // LF-100637 — the lookup takes an email and answers with a message
+        // only: the listing travels after the emailed one-time link is used
+        // (PublicContactProofTest).
+        $response = $this->postJson('/publico/simulacoes', ['email' => 'cliente@example.test'])
             ->assertOk()
-            ->assertJson(['success' => true]);
+            ->assertJson(['success' => true])
+            ->assertJsonMissingPath('simulations');
 
         $body = $response->getContent();
 
@@ -185,36 +191,32 @@ class PublicEndpointOwnershipTest extends TestCase
         $this->assertStringNotContainsString('Enfermeiro', $body);
         // The lookup key itself is not echoed back either.
         $this->assertStringNotContainsString('cliente@example.test', $body);
-
-        // ...and the listing still gets everything it renders.
-        $response->assertJsonCount(1, 'simulations');
-        $row = $response->json('simulations.0');
-        $this->assertSame(
-            ['created_at', 'id', 'premium_fractioned', 'simulation_type'],
-            collect(array_keys($row))->sort()->values()->all()
-        );
-        $this->assertSame($simulation->id, $row['id']);
-        $this->assertSame('vp', $row['simulation_type']);
-        $this->assertNotNull($row['created_at']);
-        $this->assertNotNull($row['premium_fractioned']);
+        $this->assertStringNotContainsString('912345678', $body);
     }
 
     public function test_public_lookup_still_excludes_non_public_simulations(): void
     {
+        Notification::fake();
         $this->simulation(['is_public' => false]);
 
-        $this->postJson('/publico/simulacoes', ['phone' => '912345678'])
-            ->assertOk()
-            ->assertJsonCount(0, 'simulations');
+        $this->postJson('/publico/simulacoes', ['email' => 'cliente@example.test'])->assertOk();
+
+        // No public simulation for that address: no link goes out.
+        Notification::assertNothingSent();
     }
 
-    public function test_public_lookup_grants_this_session_access_to_what_it_found(): void
+    public function test_public_lookup_grants_this_session_nothing(): void
     {
-        $simulation = $this->simulation();
+        $this->simulation();
 
-        $this->postJson('/publico/simulacoes', ['phone' => '912345678'])
+        // LF-100637 — knowing the contact is not proof: the grant is written
+        // only by the one-time link mailed to the address.
+        $this->postJson('/publico/simulacoes', ['email' => 'cliente@example.test'])
             ->assertOk()
-            ->assertSessionHas(self::GRANT_KEY, [$simulation->id]);
+            ->assertSessionMissing(self::GRANT_KEY);
+        $this->postJson('/publico/simulacoes', ['phone' => '912345678'])
+            ->assertStatus(400)
+            ->assertSessionMissing(self::GRANT_KEY);
     }
 
     public function test_detail_page_from_the_lookup_requires_that_sessions_grant(): void
@@ -250,10 +252,10 @@ class PublicEndpointOwnershipTest extends TestCase
         // session bucket and only the 300/min per-IP ceiling stopped it; now
         // the client bucket falls back to the IP and the 11th call is refused.
         for ($i = 0; $i < 10; $i++) {
-            $this->postJson('/publico/simulacoes', ['phone' => '912345678'])->assertOk();
+            $this->postJson('/publico/simulacoes', ['email' => 'cliente@example.test'])->assertOk();
         }
 
-        $this->postJson('/publico/simulacoes', ['phone' => '912345678'])->assertStatus(429);
+        $this->postJson('/publico/simulacoes', ['email' => 'cliente@example.test'])->assertStatus(429);
     }
 
     // ---------------------------------------------------------------------

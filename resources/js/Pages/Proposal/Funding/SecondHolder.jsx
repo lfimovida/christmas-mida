@@ -10,6 +10,7 @@ import { handleToast } from "@/Components/toast";
 import { saveDraftFromSession } from "@/Utils/draftStorage";
 import { fillFormWithTestData } from "@/Utils/testDataFiller";
 import CitizenCardFirstStep, { CcReadMark, CitizenCardReviewCheckbox, useCitizenCardFirst } from "@/Components/Proposals/CitizenCardFirstStep";
+import { enterDoesNotSubmit } from "@/lib/enterDoesNotSubmit";
 
 // LF-1556 — o que a leitura do CC preenche no titular (o resto não está no CC).
 const CC_FIRST_FIELDS = ["name", "birth_date"];
@@ -40,7 +41,7 @@ export default function SecondHolder({ auth, stepData, previousRoute, ccFirst = 
             formTitle="2º Titular"
             onFillTestData={handleFillTestData}
         >
-            <form onSubmit={submit}>
+            <form onSubmit={submit} onKeyDown={enterDoesNotSubmit}>
                 <CitizenCardFirstStep cc={cc} ccFirst={ccFirst} personLabel="o 2.º titular" />
                 <div className={cc.showForm ? "flex flex-col gap-5" : "hidden"}>
                     <TextInput
