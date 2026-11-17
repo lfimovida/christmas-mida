@@ -344,13 +344,24 @@ class PortalRobotImportTest extends TestCase
      */
     private function reminderMissingAfterRobot(Proposal $proposal): array
     {
+        Notification::fake();
         $this->artisan('reminders:credit-process', ['--proposal' => (string) $proposal->id])->assertExitCode(0);
 
-        $log = \App\Models\ProposalEmailLog::where('proposal_id', $proposal->id)
-            ->where('email_type_key', 'funding_documents_reminder')->latest('id')->first();
-        $this->assertNotNull($log, 'the day-5 reminder went out');
+        // read what the client's email actually carries (the email log keeps no list)
+        $sent = [];
+        Notification::assertSentOnDemand(\App\Notifications\FundingDocumentsReminderNotification::class,
+            function ($notification, $channels, $notifiable) use (&$sent) {
+                $sent[] = $notification->toArray($notifiable)['data']['missing_documents'] ?? null;
 
-        return $log->context['missing_documents'] ?? [];
+                return true;
+            });
+        $this->assertCount(1, $sent, 'exactly one day-5 reminder went out');
+        $this->assertIsArray($sent[0], 'the reminder lists the missing documents');
+        $this->assertNotEmpty($sent[0], 'a partial set still has documents missing');
+        $this->assertSame(array_column($proposal->fresh()->fundingMissingDocumentSlots(true), 'label'), $sent[0],
+            'the email lists what the staff panel shows as missing');
+
+        return $sent[0];
     }
 
     private function partialProcessOnDay5(): Proposal
