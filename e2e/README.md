@@ -66,6 +66,19 @@ Decisão do André (28/09): **ler no DEV, gravar na staging.**
 - O aviso de cookies fica respondido com «rejeitar não essenciais» em todos
   os testes: Google Ads / Meta Pixel nunca carregam.
 
+## Links públicos do cliente (LF-100873)
+
+`write/publico/links-cliente.spec.ts` abre, sem sessão, `/publico/docs`,
+`/publico/escolha` e `/publico/cpcv-imobiliario` (aberto, fechado, usado,
+expirado). Os processos sintéticos vêm de `e2e/seed/seed-staging-client-links.php`
+(corrido pelo `seed-staging.sh`, que grava os tokens em
+`e2e/.auth/client-links.json`). **`E2E_CLIENT_LINKS_FILE` tem de apontar para
+esse JSON**: sem ele, ou com o ficheiro em falta, a spec FALHA (nunca salta).
+A spec consome dois processos (escolhe um banco, envia um CPCV): volta a correr
+o seed antes de repetir. O seed também corre num servidor local de teste
+(`APP_URL` 127.0.0.1/localhost, `APP_ENV=local`, base local): `php
+e2e/seed/seed-staging-client-links.php` lido do stdin, com `E2E_LINKS_OUT`.
+
 ## Contas de teste (`e2e/seed/`)
 
 `e2e/seed/seed-staging.sh <uuid-coolify>` corre `seed-staging-users.php`
