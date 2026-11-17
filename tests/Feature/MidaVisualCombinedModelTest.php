@@ -243,6 +243,28 @@ class MidaVisualCombinedModelTest extends TestCase
         $this->assertSame([], Storage::disk('private')->files('mida-visual'));
     }
 
+    /** 16/11, release #4: a texture with no image is refused at upload, not discovered in the preview. */
+    public function test_a_model_whose_material_uses_a_texture_without_image_is_refused_at_upload(): void
+    {
+        $glb = self::syntheticGlb();
+        $jsonLength = unpack('V', substr($glb, 12, 4))[1];
+        $json = json_decode(substr($glb, 20, $jsonLength), true);
+        // What the artist's WebP export left behind: a material whose texture has no image.
+        $json['materials'] = [['name' => 'MidaCollar', 'pbrMetallicRoughness' => ['baseColorTexture' => ['index' => 0]]]];
+        $json['textures'] = [['name' => 'sem imagem']];
+        $json['meshes'][0]['primitives'][0]['material'] = 0;
+        $text = json_encode($json, JSON_THROW_ON_ERROR);
+        $text .= str_repeat(' ', (4 - strlen($text) % 4) % 4);
+        $bin = substr($glb, 20 + $jsonLength);
+        $broken = 'glTF'.pack('V2', 2, 20 + strlen($text) + strlen($bin)).pack('V', strlen($text)).'JSON'.$text.$bin;
+
+        $this->actingAs($this->manager())->post(route('admin.mida-assets.store'), [
+            'note' => 'Texturas WebP partidas', 'model_glb' => $this->upload($broken),
+        ])->assertSessionHasErrors(['model_glb' => 'O material «MidaCollar» usa uma textura sem imagem (textura 0). Volte a exportar o GLB com as imagens incluídas.']);
+        $this->assertSame(0, DB::table('mida_visual_releases')->count());
+        $this->assertSame([], Storage::disk('private')->files('mida-visual'));
+    }
+
     public function test_reuse_a_combined_model_and_reuse_one_slot_of_it_as_a_plain_file(): void
     {
         $manager = $this->manager();

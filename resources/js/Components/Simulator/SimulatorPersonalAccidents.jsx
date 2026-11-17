@@ -16,6 +16,7 @@ import ProfessionAutocomplete from "./ProfessionAutocomplete";
 import InfoTip from "@/Components/InfoTip";
 import { fetchWithCsrfRetry } from "@/lib/fetchWithCsrfRetry";
 import { simulatorFailureContact } from "@/lib/simulatorFailureContact";
+import { pushUrlKeepingPage } from "@/lib/historyGuard";
 
 // `ageLimits` ({ min, max }) comes from SimulateController (ProductLimits) —
 // the same bounds the server enforces before calling Real Vida (LF-1153).
@@ -382,7 +383,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false, ageLimits
 
             // Update URL for Google Analytics tracking (public simulator only)
             if (isPublic) {
-                window.history.pushState({}, '', '/simulacao-concluida-acidentes-pessoais');
+                pushUrlKeepingPage('/simulacao-concluida-acidentes-pessoais');
             }
 
             // Track conversion for public simulator
@@ -744,7 +745,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false, ageLimits
                                     setResultData(null);
                                     // Restore original URL for Google Analytics tracking (public simulator only)
                                     if (isPublic) {
-                                        window.history.pushState({}, '', '/publico/simular/acidentes-pessoais');
+                                        pushUrlKeepingPage('/publico/simular/acidentes-pessoais');
                                     }
                                     window.scrollTo({ top: 0, behavior: 'smooth' });
                                 }}

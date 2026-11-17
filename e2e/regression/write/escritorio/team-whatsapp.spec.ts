@@ -113,6 +113,16 @@ test.describe('WhatsApp das equipas — Diretora de Marketing', () => {
     // Âncora: a página é dela (EmailSettingsAccess); só o bloco é que não.
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
     await expect(page.getByTestId('team-whatsapp-numbers')).toHaveCount(0);
+
+    // E pelo PUT: 403 da guarda canManageSettings, que corre ANTES da validação.
+    // `teams: {}` nunca grava nada: sem a guarda seria 422 (teams obrigatório).
+    const xsrf = (await page.context().cookies()).find((c) => c.name === 'XSRF-TOKEN')?.value ?? '';
+    const put = await page.request.put('/admin/definicoes-email/whatsapp-equipas', {
+      headers: { 'X-XSRF-TOKEN': decodeURIComponent(xsrf), Accept: 'application/json' },
+      data: { teams: {} },
+      maxRedirects: 0,
+    });
+    expect(put.status(), 'a Diretora de Marketing não grava os números das equipas').toBe(403);
     expectNoPageErrors(pageErrors);
   });
 });
