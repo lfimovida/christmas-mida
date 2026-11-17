@@ -179,15 +179,35 @@ class PublicTokenBackRedirectTest extends TestCase
         $this->assertSame([], $missing);
     }
 
-    /** A real Referer (a browser that still sends one) is left alone. */
-    public function test_a_present_referer_is_kept(): void
+    /**
+     * The middleware only fills an empty Referer: one the browser does send is
+     * left as it is, and a write gets its link page only when it has none.
+     * Checked on the middleware itself, whatever a controller then does with it.
+     */
+    public function test_the_middleware_fills_only_an_empty_referer(): void
     {
-        $p = $this->process();
-        $page = "/publico/docs/{$p->docs_request_token}";
-        $from = url("{$page}?secao=imovel");
+        $token = Str::random(64);
+        $seen = function (?string $referer) use ($token): ?string {
+            $request = \Illuminate\Http\Request::create("/publico/docs/{$token}/upload", 'POST');
+            if ($referer !== null) {
+                $request->headers->set('referer', $referer);
+            }
+            $route = app('router')->getRoutes()->getByName('public.docs.upload');
+            $route = (clone $route)->bind($request);
+            $request->setRouteResolver(fn () => $route);
 
-        $this->withHeaders(['X-Inertia' => 'true', 'X-Requested-With' => 'XMLHttpRequest', 'Referer' => $from])
-            ->post("{$page}/upload", $this->uploadPayload($p))
-            ->assertRedirect($from);
+            $got = null;
+            (new \App\Http\Middleware\NoReferrerOnTokenRoutes())->handle($request, function ($r) use (&$got) {
+                $got = $r->headers->get('referer');
+
+                return response('');
+            });
+
+            return $got;
+        };
+
+        $this->assertSame('https://example.test/from-here', $seen('https://example.test/from-here'));
+        $this->assertSame(url("/publico/docs/{$token}"), $seen(null));
+        $this->assertSame(url("/publico/docs/{$token}"), $seen(''));
     }
 }
