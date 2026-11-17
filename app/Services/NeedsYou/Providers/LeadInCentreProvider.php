@@ -13,7 +13,7 @@ use App\Support\HomepageNavigationAccess;
  * #2 «{nome} · lead nova no centro» → Apanhar (quem tem o Centro de Leads e
  * NÃO distribui; quem distribui recebe #3). As leads do centro e as de
  * ninguém, abertas, da mais antiga para a mais recente. As leads sem dono são
- * visíveis a toda a gente (Lead::visibleTo). Sem zona: não existe campo.
+ * visíveis a toda a gente menos ao Formando (Lead::visibleTo). Sem zona: não existe campo.
  */
 final class LeadInCentreProvider extends AbstractProvider
 {
@@ -39,7 +39,9 @@ final class LeadInCentreProvider extends AbstractProvider
 
     public function collect(User $user, int $limit): NeedsYouGroup
     {
-        $query = LeadsUnowned24hProvider::unownedQuery();
+        // LF-100640: o mesmo âmbito que a lista de leads (o Formando não vê nenhuma
+        // lead real, mesmo acumulado com outro papel). Uma só query a mais, não por item.
+        $query = LeadsUnowned24hProvider::unownedQuery()->visibleTo($user);
         $count = (int) (clone $query)->count();
         if ($count < 1) {
             return $this->empty();

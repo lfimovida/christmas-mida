@@ -72,4 +72,24 @@ class LeadInCentreProviderTest extends NeedsYouTestCase
             $this->assertNoItem($user, 'leads_unowned_24h', $role);
         }
     }
+
+    /** LF-100640 — o Formando não vê leads reais; acumular o papel Consultor não o devolve. */
+    public function test_a_trainee_stacked_on_consultant_gets_no_lead_names(): void
+    {
+        $this->lead(['name' => 'Nome Que O Formando Nao Ve', 'source' => 'centro_lf', 'pool_state' => 'pool'], 20);
+        $this->lead(['name' => 'Rita Sem Dono', 'source' => 'microsite'], 3);
+
+        $both = $this->user('Consultant');
+        $both->assignRole('Trainee');
+        $both = $both->fresh();
+        $this->assertTrue((new \App\Services\NeedsYou\Providers\LeadInCentreProvider())->appliesTo($both), 'premissa: o motor aplica-se a este utilizador');
+        $this->assertEmpty(\App\Models\Lead::visibleScopeIds($both), 'premissa: LF-100640 esconde as leads ao Formando');
+
+        $group = (new \App\Services\NeedsYou\Providers\LeadInCentreProvider())->collect($both, 5);
+        $this->assertSame(0, $group->count);
+        $this->assertSame([], $group->items);
+
+        $plain = $this->user('Consultant');
+        $this->assertSame(2, $this->group($plain, 'lead_in_centre')->count, 'o consultor sem o papel Formando continua a ver as duas');
+    }
 }
