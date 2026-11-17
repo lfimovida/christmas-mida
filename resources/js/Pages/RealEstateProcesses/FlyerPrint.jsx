@@ -31,9 +31,13 @@ export default function FlyerPrint({ flyer, process }) {
                     html, body { background: #fff; }
                     .flyer-page { width: 100%; max-width: none; padding: 0; }
                     .flyer-sheet { width: 100%; box-shadow: none !important; border: 0 !important; }
-                    /* O texto branco do Moderno depende do gradiente sobre a foto ou do fundo azul. */
+                    /* Texto branco sobre fundo: o Moderno (gradiente sobre a foto ou fundo azul) e a
+                       faixa azul do preço do Clássico (LF-100998). Sem isto, com «Gráficos de fundo»
+                       desligado, o preço saía cinzento-claro sobre branco. O Minimal não tem fundos. */
                     .flyer-sheet[data-flyer-template=moderno],
-                    .flyer-sheet[data-flyer-template=moderno] * {
+                    .flyer-sheet[data-flyer-template=moderno] *,
+                    .flyer-sheet[data-flyer-template=classico],
+                    .flyer-sheet[data-flyer-template=classico] * {
                         -webkit-print-color-adjust: exact;
                         print-color-adjust: exact;
                     }

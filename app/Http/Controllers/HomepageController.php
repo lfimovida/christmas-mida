@@ -269,7 +269,9 @@ class HomepageController extends Controller
      */
     private function devSim(): ?array
     {
-        if (app()->environment('production')) {
+        // LF-101038 — the same gate as the routes: a session key planted before
+        // a role change (or by any other means) never impersonates anyone.
+        if (! \App\Http\Controllers\DevPopupSimulatorController::allows(auth()->user())) {
             return null;
         }
 
@@ -289,7 +291,7 @@ class HomepageController extends Controller
     /** Props do cartão DEV: existe fora de produção, ativo só quando simulado. */
     private function devSimProps(?array $sim): array
     {
-        if (app()->environment('production')) {
+        if (! \App\Http\Controllers\DevPopupSimulatorController::allows(auth()->user())) {
             return ['enabled' => false];
         }
 
