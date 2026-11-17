@@ -164,3 +164,28 @@ test('revisão: ActionButton passa o ref e não perde o onClick num link', () =>
 test('revisão: rótulo longo fica com metade da linha no máximo (o valor não encolhe até uma letra)', () => {
     assert.match(html(h(ui.DetailRow, { label: 'Diretor de Distrito Júnior responsável', value: 'Tomás Pereira' })), /<dt class="max-w-\[50%\][^"]*break-words/);
 });
+
+// ── extras trazidos do #1070 (LF-100766), que fecha a favor desta cadeia ──
+test('Banner: tom que não é seu («constructor», «toString», «__proto__») cai em info e não rebenta', () => {
+    const info = classOf(html(h(ui.Banner, { tone: 'info', title: 'T' })), 'div');
+    for (const tone of ['constructor', 'toString', '__proto__', 'hasOwnProperty']) {
+        const cls = classOf(html(h(ui.Banner, { tone, title: 'T' })), 'div');
+        assert.equal(cls, info, tone);
+    }
+});
+
+test('Banner vazio: só a região viva fica no DOM (sem caixa nem ícone), para o texto de depois ser anunciado', () => {
+    const empty = html(h(ui.Banner, { live: 'polite', tone: 'negative' }));
+    assert.equal(empty, '<div role="status" data-empty=""></div>');
+    for (const blank of [null, false, '']) {
+        assert.match(html(h(ui.Banner, { live: 'assertive', title: blank }, blank)), /^<div role="alert" data-empty=""><\/div>$/);
+    }
+    // com ação, mesmo sem texto, continua a ser um aviso desenhado
+    assert.match(html(h(ui.Banner, { actionLabel: 'Ligar', href: '/x' })), /bg-surface-info-subtle/);
+});
+
+test('DetailRow: NaN é vazio («—» em fg-secondary), 0 continua a ser um valor', () => {
+    const nan = html(h(ui.DetailList, null, h(ui.DetailRow, { label: 'Taxa', value: NaN })));
+    assert.match(nan, /<dd class="[^"]*text-fg-secondary[^"]*">—<\/dd>/);
+    assert.match(html(h(ui.DetailList, null, h(ui.DetailRow, { label: 'Taxa', value: 0 }))), /text-fg-primary[^"]*">0<\/dd>/);
+});
