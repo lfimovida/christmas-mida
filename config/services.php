@@ -260,6 +260,14 @@ return [
             // a voice does not know makes Azure fall back to neutral rather than fail.
             'style' => env('MIDA_SPEECH_STYLE') ?: null,
 
+            // LF-1465 — transcrição a pedido das notas de voz do WhatsApp. Usa a
+            // MESMA chave e região acima (um só recurso Azure Speech); só o
+            // idioma e os tempos são próprios. Nada disto é segredo.
+            'stt' => [
+                'locale' => EnvDefault::get('MIDA_SPEECH_STT_LOCALE', 'pt-PT'),
+                'timeout' => (int) EnvDefault::get('MIDA_SPEECH_STT_TIMEOUT', 60),
+            ],
+
             // Voices offered in Definições Gerais, keyed by option id — two options can share the
             // same Azure voice with different prosody, which is the only expressive control the
             // older pt-PT voices accept.
@@ -585,6 +593,11 @@ return [
         // enough that the table never becomes a quiet archive of other people's
         // messages. Raise it only with a reason.
         'unmatched_retention_days' => (int) env('WHATSAPP_UNMATCHED_RETENTION_DAYS', 90),
+        // LF-100656: durante quantos dias uma mensagem que enviámos a um número
+        // decide para que processo vai a resposta desse número. Sem envio nesta
+        // janela e com o número em vários processos abertos, a mensagem fica em
+        // «WhatsApp por associar» e a gestora escolhe o processo.
+        'reply_routing_days' => (int) EnvDefault::get('WHATSAPP_REPLY_ROUTING_DAYS', 30),
         // Maps our notification type keys → Meta-approved template names.
         //
         // Single source of truth: templateName() and the Email/Email+WhatsApp

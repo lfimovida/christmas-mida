@@ -79,6 +79,13 @@ class AppServiceProvider extends ServiceProvider
             fn () => \App\Services\Mida\MidaProviderFactory::forFeature(\App\Services\Mida\MidaProviderFactory::AZURE_ONLY)
         );
 
+        // LF-1465 — a transcrição das notas de voz do WhatsApp (Azure Speech);
+        // os testes trocam-no por um falso.
+        $this->app->bind(
+            \App\Services\Speech\SpeechTranscriber::class,
+            \App\Services\Speech\AzureSpeechTranscriber::class
+        );
+
         // LF-1558 — o Estúdio de Marketing desenha pelo Azure OpenAI; os testes
         // ligam um falso a este contrato.
         $this->app->bind(
@@ -233,6 +240,10 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('api', function (Request $request) {
             return Limit::perMinute(60)->by($request->user()?->id ?: $request->ip());
         });
+
+        // LF-1465 — «Transcrever» (cada chamada ao Azure custa dinheiro): 20/min por
+        // utilizador, contador só desta rota.
+        RateLimiter::for('whatsapp-transcribe', fn (Request $request) => Limit::perMinute(20)->by('whatsapp-transcribe:' . ($request->user()?->id ?? $request->ip())));
 
         // Public, unauthenticated form + simulator endpoints. These have no auth
         // and (for the simulators) no CSRF, so they are the widest-open door on
