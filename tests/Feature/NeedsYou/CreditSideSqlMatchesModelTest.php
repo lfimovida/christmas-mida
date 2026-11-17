@@ -8,7 +8,8 @@ use App\Services\NeedsYou\Support\CreditSide;
 /**
  * §6 — o lado efetivo em SQL (CreditSide::whereEffectiveSide) dá, linha a
  * linha, o mesmo que Proposal::effectivePendingSide() para cada etapa (as 15
- * do mapa + uma desconhecida + nula) × pending_side_manual × pending_side.
+ * do mapa + uma desconhecida) × pending_side_manual × pending_side. Sem etapa
+ * nula: proposals.stage é NOT NULL DEFAULT 'Novo', o caso não existe na BD.
  * As colunas são escritas em SQL cru, de propósito: é o caso em que a coluna
  * fica desatualizada e a regra tem de valer na mesma.
  */
@@ -16,7 +17,7 @@ class CreditSideSqlMatchesModelTest extends NeedsYouTestCase
 {
     public function test_sql_side_equals_model_side_for_every_stage_manual_and_column(): void
     {
-        $stages = [...array_keys(Proposal::STAGE_TO_PENDING_SIDE), 'Etapa desconhecida', null];
+        $stages = [...array_keys(Proposal::STAGE_TO_PENDING_SIDE), 'Etapa desconhecida'];
         $sides = [CreditSide::CONSULTANT, CreditSide::GC, CreditSide::CLIENT, CreditSide::BANK];
 
         $expected = array_fill_keys($sides, []);
