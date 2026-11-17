@@ -7,9 +7,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { loadModule } from './renderPage.mjs';
 
 // Link do Inertia como um <a> verdadeiro, com as classes, para se ver o link no HTML
@@ -24,16 +23,14 @@ const { StatGrid, StatTile } = statMod;
 const h = React.createElement;
 const html = (C, p, ...kids) => renderToStaticMarkup(h(C, p, ...kids));
 
-// cores do tailwind.config.js (o import puxaria os plugins)
-const src = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', 'tailwind.config.js'), 'utf8');
-const color = (name, shade = 'DEFAULT') => {
-    const block = src.match(new RegExp(`\\b${name}: \\{([^}]*)\\}`))[1];
-    return block.match(new RegExp(`(?:^|[\\s,{])'?${shade}'?: '(#[0-9A-Fa-f]{6})'`))[1];
-};
+// cores do design-tokens.js (bg-surface-* / text-fg-*; os hex já não estão no tailwind.config.js)
+const { semantic } = await import(pathToFileURL(join(resolve(dirname(fileURLToPath(import.meta.url)), '..', '..'), 'design-tokens.js')).href);
 const pick = (cls) => {
-    if (cls === 'bg-white') return '#FFFFFF';
-    const [name, shade] = cls.replace(/^(bg|text)-/, '').split('-');
-    return color(name, shade);
+    const [, util, rest] = cls.match(/^(bg|text)-(.+)$/);
+    const group = util === 'bg' ? 'surface' : 'fg';
+    const hex = semantic[group][rest.slice(group.length + 1) || 'DEFAULT'];
+    assert.ok(hex, `token resolvido: ${cls}`);
+    return hex;
 };
 const lum = (hex) => {
     const [r, g, b] = hex.match(/\w\w/g).map((x) => parseInt(x, 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
@@ -42,20 +39,20 @@ const lum = (hex) => {
 const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
 
 // ---------------------------------------------------------------- List Row
-test('list row: <ul>/<li>, título forte numa linha, subtítulo e meta neutral-600', () => {
+test('list row: <ul>/<li>, título forte numa linha, subtítulo e meta fg-secondary', () => {
     const out = renderToStaticMarkup(h(List, null, h(ListRow, { title: 'Ana Martins', subtitle: 'Crédito habitação · Banco A', meta: 'há 2 dias', aside: h('span', null, 'Proposta') })));
-    assert.match(out, /^<ul class="[^"]*\bdivide-y\b[^"]*\bdivide-neutral-100\b[^"]*"><li class="/);
-    assert.match(out, /<p class="[^"]*\btruncate\b[^"]*\bfont-semibold\b[^"]*\btext-neutral-900\b[^"]*" title="Ana Martins">Ana Martins<\/p>/);
-    assert.match(out, /<p class="[^"]*\btruncate\b[^"]*\btext-neutral-600\b[^"]*">Crédito habitação · Banco A<\/p>/);
-    assert.match(out, /<div class="[^"]*\bitems-end\b[^"]*"><span>Proposta<\/span><span class="[^"]*\btext-neutral-600\b[^"]*">há 2 dias<\/span><\/div>/);
-    assert.ok(ratio(color('neutral', '600'), '#FFFFFF') >= 4.5, 'texto secundário passa 4,5:1 no branco');
-    assert.ok(ratio(color('neutral', '600'), color('neutral', '50')) >= 4.5, '… e no hover neutral-50');
+    assert.match(out, /^<ul class="[^"]*\bdivide-y\b[^"]*\bdivide-line-subtle\b[^"]*"><li class="/);
+    assert.match(out, /<p class="[^"]*\btruncate\b[^"]*\bfont-semibold\b[^"]*\btext-fg-primary\b[^"]*" title="Ana Martins">Ana Martins<\/p>/);
+    assert.match(out, /<p class="[^"]*\btruncate\b[^"]*\btext-fg-secondary\b[^"]*">Crédito habitação · Banco A<\/p>/);
+    assert.match(out, /<div class="[^"]*\bitems-end\b[^"]*"><span>Proposta<\/span><span class="[^"]*\btext-fg-secondary\b[^"]*">há 2 dias<\/span><\/div>/);
+    assert.ok(ratio(pick('text-fg-secondary'), pick('bg-surface-raised')) >= 4.5, 'texto secundário passa 4,5:1 no branco');
+    assert.ok(ratio(pick('text-fg-secondary'), pick('bg-surface-muted')) >= 4.5, '… e no hover surface-muted');
 });
 
 test('list row: com href há UM só link, esticado sobre a linha, com foco visível', () => {
     const out = html(ListRow, { title: 'Rui Tavares', subtitle: 'Seguro de vida', href: '/leads/7', meta: 'Hoje' });
     assert.equal(out.match(/<a /g).length, 1);
-    assert.match(out, /^<li class="[^"]*\brelative\b[^"]*\bhover:bg-neutral-50\b/);
+    assert.match(out, /^<li class="[^"]*\brelative\b[^"]*\bhover:bg-surface-muted\b/);
     assert.match(out, /<a class="(?=[^"]*\bafter:absolute\b)(?=[^"]*\bafter:inset-0\b)(?=[^"]*focus-visible:after:ring-2\b)[^"]*" href="\/leads\/7">Rui Tavares<\/a>/);
     assert.doesNotMatch(html(ListRow, { title: 'Sem link' }), /<a |hover:bg/, 'sem href não finge ser clicável');
 });
@@ -86,7 +83,7 @@ test('stat tile: <dl> em grelha 2 colunas no telemóvel, cols a partir de sm; va
 
 test('stat tile: rótulo <dt> por cima do valor <dd> grande em algarismos tabulares; branco → «—»; 0 é valor', () => {
     const out = html(StatTile, { label: 'Em atraso', value: 23, tone: 'negative' });
-    assert.match(out, /^<div data-stat-tile="negative" class="[^"]*"><dt class="[^"]*\btext-danger\b[^"]*">Em atraso<\/dt><dd class="(?=[^"]*\btext-2xl\b)(?=[^"]*\btabular-nums\b)[^"]*">23<\/dd><\/div>$/);
+    assert.match(out, /^<div data-stat-tile="negative" class="[^"]*"><dt class="[^"]*\btext-fg-negative\b[^"]*">Em atraso<\/dt><dd class="(?=[^"]*\btext-2xl\b)(?=[^"]*\btabular-nums\b)[^"]*">23<\/dd><\/div>$/);
     for (const value of [null, undefined, '', false, NaN]) assert.match(html(StatTile, { label: 'L', value }), />—<\/dd>/, String(value));
     assert.match(html(StatTile, { label: 'L', value: 0 }), />0<\/dd>/);
     assert.match(out, /<dt class="[^"]*\bbreak-words\b/);
@@ -101,7 +98,7 @@ test('stat tile: 4 tons do Figma com caixas próprias; desconhecido e nomes do p
     assert.equal(new Set(tones.map((t) => box(t)[1])).size, 4);
     assert.deepEqual(box('xpto'), box('neutral'));
     assert.equal(box('constructor')[0], 'neutral');
-    assert.match(box('neutral')[1], /\bborder\b[^"]*\bbg-white\b/);
+    assert.match(box('neutral')[1], /\bborder\b[^"]*\bbg-surface-raised\b/);
 });
 
 test('stat tile: rótulo e valor ≥ 4,5:1 sobre o fundo de cada tom', () => {

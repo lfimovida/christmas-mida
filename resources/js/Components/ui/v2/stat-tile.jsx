@@ -4,7 +4,7 @@
 // no trend, no target, no link.
 //
 // - StatGrid: 2 columns on phone, `cols` (2, 3 or 4) from sm up. A <dl>.
-// - StatTile: label (<dt>, caption, neutral-600 / tone ink; wraps, never cut)
+// - StatTile: label (<dt>, caption, fg-secondary / tone ink; wraps, never cut)
 //   above the value (<dd>, 2xl, tabular figures). Always inside a StatGrid
 //   (it emits <dt>/<dd>).
 // - tone: neutral (white with a thin border) · positive · negative · caution
@@ -17,10 +17,10 @@
 import { cn } from "@/lib/utils";
 
 export const STAT_TILE_TONES = {
-    neutral: { box: "border border-neutral-100 bg-white", label: "text-neutral-600", value: "text-neutral-900" },
-    positive: { box: "bg-success-light", label: "text-success", value: "text-success" },
-    negative: { box: "bg-danger-light", label: "text-danger", value: "text-danger" },
-    caution: { box: "bg-warning-light", label: "text-warning", value: "text-warning" },
+    neutral: { box: "border border-line-subtle bg-surface-raised", label: "text-fg-secondary", value: "text-fg-primary" },
+    positive: { box: "bg-surface-positive-subtle", label: "text-fg-positive", value: "text-fg-positive" },
+    negative: { box: "bg-surface-negative-subtle", label: "text-fg-negative", value: "text-fg-negative" },
+    caution: { box: "bg-surface-caution-subtle", label: "text-fg-caution", value: "text-fg-caution" },
 };
 
 const COLS = { 2: "sm:grid-cols-2", 3: "sm:grid-cols-3", 4: "sm:grid-cols-4" };

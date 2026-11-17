@@ -5,8 +5,8 @@
 // - List: the <ul>, rows split by a thin line.
 // - ListRow: an <li>. Left `leading` (initials, icon); centre `title` (one
 //   line, truncated) and `subtitle`; right `aside` (a status badge) and
-//   `meta` («há 2 dias»), both optional. Secondary text is neutral-600
-//   (neutral-500 does not reach 4.5:1 on white).
+//   `meta` («há 2 dias»), both optional. Secondary text is fg-secondary
+//   (fg-tertiary does not reach 4.5:1 on white).
 // - href: the whole row opens the record. The title is the ONE link of the
 //   row and a pseudo-element stretches it over the row, so a screen reader
 //   does not hear the same destination three times. Interactive things inside
@@ -27,7 +27,7 @@ const has = (v) => v != null && v !== false && v !== "";
 
 export function List({ className, children, ...props }) {
     return (
-        <ul {...props} className={cn("divide-y divide-neutral-100", className)}>
+        <ul {...props} className={cn("divide-y divide-line-subtle", className)}>
             {children}
         </ul>
     );
@@ -39,17 +39,17 @@ export function ListRow({ title, subtitle, leading, aside, meta, href, as: Comp 
             {...props}
             className={cn(
                 "relative flex min-h-11 items-center gap-3 px-4 py-3",
-                href && "transition-colors duration-150 hover:bg-neutral-50 motion-reduce:transition-none",
+                href && "transition-colors duration-150 hover:bg-surface-muted motion-reduce:transition-none",
                 className
             )}
         >
             {has(leading) ? <div className="shrink-0">{leading}</div> : null}
             <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-semibold leading-5 text-neutral-900" title={typeof title === "string" ? title : undefined}>
+                <p className="truncate text-sm font-semibold leading-5 text-fg-primary" title={typeof title === "string" ? title : undefined}>
                     {href ? (
                         <Link
                             href={href}
-                            className="after:absolute after:inset-0 after:content-[''] focus-visible:outline-none focus-visible:after:rounded-lg focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-neutral-900"
+                            className="after:absolute after:inset-0 after:content-[''] focus-visible:outline-none focus-visible:after:rounded-lg focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-fg-primary"
                         >
                             {title}
                         </Link>
@@ -57,12 +57,12 @@ export function ListRow({ title, subtitle, leading, aside, meta, href, as: Comp 
                         title
                     )}
                 </p>
-                {has(subtitle) ? <p className="truncate text-sm leading-5 text-neutral-600">{subtitle}</p> : null}
+                {has(subtitle) ? <p className="truncate text-sm leading-5 text-fg-secondary">{subtitle}</p> : null}
             </div>
             {has(aside) || has(meta) ? (
                 <div className="flex max-w-[50%] shrink-0 flex-col items-end gap-1 text-right">
                     {has(aside) ? aside : null}
-                    {has(meta) ? <span className="text-xs leading-4 text-neutral-600">{meta}</span> : null}
+                    {has(meta) ? <span className="text-xs leading-4 text-fg-secondary">{meta}</span> : null}
                 </div>
             ) : null}
         </Comp>
