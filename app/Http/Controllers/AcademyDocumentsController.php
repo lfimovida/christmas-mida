@@ -461,7 +461,9 @@ class AcademyDocumentsController extends Controller
             // Return inline response for preview. Filename includes the
             // extension when missing, plus the UTF-8 fallback for accents.
             $friendly = $this->friendlyDownloadName($document);
-            return response()->file($filePath, [
+            // LF-101035 — the constructor's Cache-Control below loses to the
+            // `public` that response()->file() sets afterwards; NoStore wins.
+            return \App\Support\NoStore::apply(response()->file($filePath, [
                 'Content-Type' => DocumentStorageService::mimeFor($document),
                 // Only the previewable types render inline; anything else is
                 // forced to attachment, so an uploaded .html/.svg cannot execute
@@ -475,7 +477,7 @@ class AcademyDocumentsController extends Controller
                 ),
                 'X-Content-Type-Options' => 'nosniff',
                 'Cache-Control' => 'private, no-cache, no-store, must-revalidate',
-            ]);
+            ]));
         } catch (\Illuminate\Database\Eloquent\ModelNotFoundException $e) {
             // No such academy document — a genuine 404, not a server error.
             abort(404, 'Documento não encontrado.');
@@ -529,7 +531,7 @@ class AcademyDocumentsController extends Controller
             abort(404, 'Documento não encontrado.');
         }
 
-        return Storage::disk($disk)->download($document->path, $this->friendlyDownloadName($document));
+        return \App\Support\NoStore::apply(Storage::disk($disk)->download($document->path, $this->friendlyDownloadName($document)));
     }
 
     /**

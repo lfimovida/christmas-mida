@@ -1975,9 +1975,9 @@ class ProcessManagementController extends Controller
                 $contents = DocumentStorageService::getDecryptedContents($document);
                 $this->logDocumentsDownloaded($proposal, 1);
 
-                return response()->streamDownload(function () use ($contents) {
+                return \App\Support\NoStore::apply(response()->streamDownload(function () use ($contents) {
                     echo $contents;
-                }, $name);
+                }, $name));
             } catch (\Throwable $e) {
                 \Log::warning('Download documento: falha ao desencriptar', [
                     'document_id' => $document->id,
@@ -1994,7 +1994,7 @@ class ProcessManagementController extends Controller
         if ($disk) {
             $this->logDocumentsDownloaded($proposal, 1);
 
-            return Storage::disk($disk)->download($document->path, $name);
+            return \App\Support\NoStore::apply(Storage::disk($disk)->download($document->path, $name));
         }
 
         \Log::warning('Download documento: ficheiro não encontrado', [
@@ -2084,9 +2084,9 @@ class ProcessManagementController extends Controller
 
             $downloadName = 'documentos_' . ($proposal->number ?: $proposal->id) . '.zip';
 
-            return response()->download($zipTempPath, $downloadName, [
+            return \App\Support\NoStore::apply(response()->download($zipTempPath, $downloadName, [
                 'Content-Type' => 'application/zip',
-            ])->deleteFileAfterSend(true);
+            ])->deleteFileAfterSend(true));
         } catch (\Throwable $e) {
             if (file_exists($zipTempPath)) { @unlink($zipTempPath); }
             if ($e instanceof \Symfony\Component\HttpKernel\Exception\HttpException) {

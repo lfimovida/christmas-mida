@@ -331,9 +331,9 @@ class MidaMeetingController extends Controller
                 ]);
             }
 
-            return response()->streamDownload(fn () => print ($meeting->minutes), "{$base}-ata.txt", [
+            return \App\Support\NoStore::apply(response()->streamDownload(fn () => print ($meeting->minutes), "{$base}-ata.txt", [
                 'Content-Type' => 'text/plain; charset=UTF-8',
-            ]);
+            ]));
         }
 
         $column = $kind === 'recording' ? 'recording_path' : ($kind === 'transcript' ? 'transcript_path' : null);
@@ -347,7 +347,7 @@ class MidaMeetingController extends Controller
             }
             $ext = pathinfo($meeting->{$column}, PATHINFO_EXTENSION);
 
-            return $disk->download($meeting->{$column}, "{$base}-{$kind}.{$ext}");
+            return \App\Support\NoStore::apply($disk->download($meeting->{$column}, "{$base}-{$kind}.{$ext}"));
         }
 
         if (! $this->worker->configured()) {
@@ -375,12 +375,12 @@ class MidaMeetingController extends Controller
             ]);
         }
 
-        return response()->streamDownload(function () use ($body) {
+        return \App\Support\NoStore::apply(response()->streamDownload(function () use ($body) {
             while (! $body->eof()) {
                 echo $body->read(1024 * 256);
                 flush();
             }
-        }, "{$base}-{$kind}.{$ext}", ['Content-Type' => $type]);
+        }, "{$base}-{$kind}.{$ext}", ['Content-Type' => $type]));
     }
 
     /**
