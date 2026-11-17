@@ -197,6 +197,7 @@ class MidaToolRegistry
         'update_real_estate_priority' => 'A mudar a prioridade do processo de Imobiliário…',
         'update_real_estate_pending_side' => 'A mudar a pendência do processo de Imobiliário…',
         'send_real_estate_offers_to_owner' => 'A enviar as propostas ao proprietário…',
+        'manage_real_estate_offer_link' => 'A tratar do link de propostas…',
         'send_real_estate_rgpd' => 'A enviar o pedido RGPD ao proprietário…',
         'add_real_estate_offer' => 'A registar a proposta de compra…',
         'create_house' => 'A criar o imóvel (rascunho)…',
@@ -496,6 +497,8 @@ class MidaToolRegistry
         'update_real_estate_priority', 'update_real_estate_pending_side',
         // LF-1840 (LF-1825, imobiliário)
         'send_real_estate_offers_to_owner',
+        // LF-1847 (LF-1825, imobiliário)
+        'manage_real_estate_offer_link',
         // LF-1830 (LF-1825, imobiliário)
         'add_real_estate_offer',
         // LF-1829 (LF-1825 #23)
@@ -576,6 +579,8 @@ class MidaToolRegistry
             $name === 'update_real_estate_priority', $name === 'update_real_estate_pending_side' => \App\Http\Controllers\RealEstateProcessController::canOpen($user),
             // LF-1840 — quem abre os Processos de Imobiliário; o processo, canEdit 'offers' e o bloqueio na execução.
             $name === 'send_real_estate_offers_to_owner' => \App\Http\Controllers\RealEstateProcessController::canOpen($user),
+            // LF-1847 — idem; o processo, canEdit 'offers' e o bloqueio (ao abrir) na execução.
+            $name === 'manage_real_estate_offer_link' => \App\Http\Controllers\RealEstateProcessController::canOpen($user),
             // LF-1830 — quem abre os Processos de Imobiliário (o checkAccess da rota);
             // o processo, a regra das propostas e o bloqueio da etapa são verificados na execução.
             $name === 'add_real_estate_offer' => \App\Http\Controllers\RealEstateProcessController::canOpen($user),
@@ -1149,6 +1154,7 @@ class MidaToolRegistry
                 'update_real_estate_priority' => $this->updateRealEstatePriority($args, $user),
                 'update_real_estate_pending_side' => $this->updateRealEstatePendingSide($args, $user),
                 'send_real_estate_offers_to_owner' => $this->sendRealEstateOffersToOwner($args, $user),
+                'manage_real_estate_offer_link' => $this->manageRealEstateOfferLink($args, $user),
                 'add_real_estate_offer' => $this->addRealEstateOffer($args, $user),
                 'create_house' => $this->createHouse($args, $user),
                 'add_real_estate_note' => $this->addRealEstateNote($args, $user),
@@ -3556,6 +3562,82 @@ class MidaToolRegistry
             fn () => session()->get('error')
                 ? $this->fail((string) session()->get('error'))
                 : $this->ok(['success' => true, 'message' => session()->get('success')])
+        );
+    }
+
+    /**
+     * LF-1847 (LF-1825, imobiliário) — «Criar link de propostas» / «Revogar» do
+     * separador Propostas: o link público por onde os compradores enviam
+     * propostas. As regras do ecrã vêm antes da pré-visualização: o processo no
+     * âmbito (visibleTo), canEdit 'offers' e, ao abrir, offersBlockReason() (o
+     * assertOffersUnlocked da ação). Um link já aberto não se abre de novo: a
+     * Mida devolve-o sem escrever. Fechar não apaga propostas. As escritas são as
+     * ações reais (createOfferLink / revokeOfferLink).
+     */
+    private function manageRealEstateOfferLink(array $args, User $user): array
+    {
+        $action = mb_strtolower(trim((string) ($args['action'] ?? '')));
+        if (! in_array($action, ['abrir', 'fechar'], true)) {
+            return $this->fail('Indique action «abrir» ou «fechar».');
+        }
+        $process = $this->visibleRealEstateProcess($args, $user);
+        if (! $process) {
+            return $this->fail('Processo de Imobiliário não encontrado ou sem acesso.');
+        }
+        $controller = app(\App\Http\Controllers\RealEstateProcessController::class);
+        if (! $controller->canManageOffers($process)) {
+            return $this->fail('Não tem permissão para gerir propostas de compra neste processo de Imobiliário.');
+        }
+        $open = \App\Models\RealEstateOfferLink::activeFor($process);
+        $lisbon = fn ($at) => $at?->copy()->setTimezone(\App\Models\RealEstateProcess::OFFICE_TIMEZONE)->format('d/m/Y H:i');
+
+        if ($action === 'abrir') {
+            if ($block = $process->offersBlockReason()) {
+                return $this->fail($block);
+            }
+            if ($open) {
+                return $this->ok(['status' => 'already_open', 'message' => 'O link de propostas já está aberto; nada foi alterado.',
+                    'url' => $open->publicUrl(), 'aberto em' => $lisbon($open->created_at)]);
+            }
+            if ($this->isDryRun($args)) {
+                return $this->preview('manage_real_estate_offer_link', [
+                    'ação' => 'ABRIR o link público onde os compradores enviam propostas',
+                    'processo' => $process->number ?? $process->id,
+                    'proprietário' => $process->owner_name ?? '—',
+                ]);
+            }
+
+            return $this->invokeController(
+                fn () => $controller->createOfferLink($this->makeRequest([], $user), $process->id),
+                $user,
+                function () use ($process) {
+                    $link = \App\Models\RealEstateOfferLink::activeFor($process);
+
+                    return $link
+                        ? $this->ok(['success' => true, 'message' => 'Link de propostas criado. Partilhe-o no anúncio.', 'url' => $link->publicUrl()])
+                        : $this->fail('O link de propostas não foi criado.');
+                }
+            );
+        }
+
+        if (! $open) {
+            return $this->fail('Este processo não tem nenhum link de propostas aberto.');
+        }
+        if ($this->isDryRun($args)) {
+            return $this->preview('manage_real_estate_offer_link', [
+                'ação' => 'FECHAR o link de propostas (deixa de aceitar propostas novas)',
+                'processo' => $process->number ?? $process->id,
+                'aberto em' => $lisbon($open->created_at) ?? '—',
+                'propostas recebidas por este link' => (string) $open->offers()->count().' (continuam no processo)',
+            ]);
+        }
+
+        return $this->invokeController(
+            fn () => $controller->revokeOfferLink($this->makeRequest([], $user), $process->id, $open->id),
+            $user,
+            fn () => $open->fresh()?->isOpen() === false
+                ? $this->ok(['success' => true, 'message' => 'Link de propostas fechado. As propostas que já entraram continuam no processo.'])
+                : $this->fail('O link de propostas não foi fechado.')
         );
     }
 
@@ -6098,6 +6180,22 @@ class MidaToolRegistry
                             'process' => ['type' => 'string', 'description' => 'Número do processo de Imobiliário (como aparece no ecrã) ou o seu id.'],
                             'offer_ids' => ['type' => 'array', 'items' => ['type' => 'integer'], 'description' => 'Ids das propostas a enviar (os da lista devolvida). Omitir para listar.'],
                             'dry_run' => ['type' => 'boolean', 'description' => 'true = pré-visualizar ou listar; false = enviar.'],
+                        ],
+                    ],
+                ],
+            ],
+            'manage_real_estate_offer_link' => [
+                'roles' => '*',
+                'def' => [
+                    'name' => 'manage_real_estate_offer_link',
+                    'description' => 'ABRE ou FECHA o link PÚBLICO por onde os compradores enviam propostas de compra a um processo de IMOBILIÁRIO, como «Criar link de propostas» / «Revogar» no separador Propostas. Abrir um link já aberto devolve o link sem alterar nada. Fechar não apaga as propostas recebidas. ESCRITA: chame primeiro com dry_run=true para pré-visualizar; só após confirmação do utilizador chame com dry_run=false.',
+                    'parameters' => [
+                        'type' => 'object',
+                        'required' => ['process', 'action', 'dry_run'],
+                        'properties' => [
+                            'process' => ['type' => 'string', 'description' => 'Número do processo de Imobiliário (como aparece no ecrã) ou o seu id.'],
+                            'action' => ['type' => 'string', 'enum' => ['abrir', 'fechar']],
+                            'dry_run' => ['type' => 'boolean', 'description' => 'true = pré-visualizar; false = executar.'],
                         ],
                     ],
                 ],
