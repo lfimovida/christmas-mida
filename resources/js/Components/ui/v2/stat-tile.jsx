@@ -12,8 +12,7 @@
 //   The label says what the number is; the colour only adds emphasis.
 // Fazer: a few counts side by side. Evitar: money or long numbers (use the
 // KPI card), more than 4 in a row.
-// Colours come from today's palette; they move to the 2.0 token names with the
-// rest of ui/v2.
+// Colours: 2.0 tokens only (designTokensGuard), same pairs as StatusPill.
 import { cn } from "@/lib/utils";
 
 export const STAT_TILE_TONES = {

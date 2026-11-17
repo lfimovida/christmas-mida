@@ -1,6 +1,6 @@
-// LF-100767 — List Row e Stat Tile do kit 2.0 (Figma «Design System ·
-// Componentes», Dados 703-5345). Ainda sem ecrãs a usá-los: o teste prova as
-// regras do Figma no HTML.
+// LF-100767 — Stat Tile do kit 2.0 (Figma «Design System · Componentes»,
+// Dados 703-5345). Ainda sem ecrãs a usá-lo: o teste prova as regras do Figma
+// no HTML. (O List Row vive no #999 / LF-100728, com seleção para a DataTable.)
 //
 //   node --test tests/js/uiV2ListStat.test.mjs
 import test from 'node:test';
@@ -11,14 +11,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { loadModule } from './renderPage.mjs';
 
-// Link do Inertia como um <a> verdadeiro, com as classes, para se ver o link no HTML
-const INERTIA_STUB = `
-import { createElement } from 'react';
-export const Link = ({ href, children, ...rest }) => createElement('a', { ...rest, href }, children);
-`;
-const listMod = await loadModule('Components/ui/v2/list-row.jsx', { inertiaStub: INERTIA_STUB });
 const statMod = await loadModule('Components/ui/v2/stat-tile.jsx');
-const { List, ListRow } = listMod;
 const { StatGrid, StatTile } = statMod;
 const h = React.createElement;
 const html = (C, p, ...kids) => renderToStaticMarkup(h(C, p, ...kids));
@@ -37,41 +30,6 @@ const lum = (hex) => {
     return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 };
 const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
-
-// ---------------------------------------------------------------- List Row
-test('list row: <ul>/<li>, título forte numa linha, subtítulo e meta fg-secondary', () => {
-    const out = renderToStaticMarkup(h(List, null, h(ListRow, { title: 'Ana Martins', subtitle: 'Crédito habitação · Banco A', meta: 'há 2 dias', aside: h('span', null, 'Proposta') })));
-    assert.match(out, /^<ul class="[^"]*\bdivide-y\b[^"]*\bdivide-line-subtle\b[^"]*"><li class="/);
-    assert.match(out, /<p class="[^"]*\btruncate\b[^"]*\bfont-semibold\b[^"]*\btext-fg-primary\b[^"]*" title="Ana Martins">Ana Martins<\/p>/);
-    assert.match(out, /<p class="[^"]*\btruncate\b[^"]*\btext-fg-secondary\b[^"]*">Crédito habitação · Banco A<\/p>/);
-    assert.match(out, /<div class="[^"]*\bitems-end\b[^"]*"><span>Proposta<\/span><span class="[^"]*\btext-fg-secondary\b[^"]*">há 2 dias<\/span><\/div>/);
-    assert.ok(ratio(pick('text-fg-secondary'), pick('bg-surface-raised')) >= 4.5, 'texto secundário passa 4,5:1 no branco');
-    assert.ok(ratio(pick('text-fg-secondary'), pick('bg-surface-muted')) >= 4.5, '… e no hover surface-muted');
-});
-
-test('list row: com href há UM só link, esticado sobre a linha, com foco visível', () => {
-    const out = html(ListRow, { title: 'Rui Tavares', subtitle: 'Seguro de vida', href: '/leads/7', meta: 'Hoje' });
-    assert.equal(out.match(/<a /g).length, 1);
-    assert.match(out, /^<li class="[^"]*\brelative\b[^"]*\bhover:bg-surface-muted\b/);
-    assert.match(out, /<a class="(?=[^"]*\bafter:absolute\b)(?=[^"]*\bafter:inset-0\b)(?=[^"]*focus-visible:after:ring-2\b)[^"]*" href="\/leads\/7">Rui Tavares<\/a>/);
-    assert.doesNotMatch(html(ListRow, { title: 'Sem link' }), /<a |hover:bg/, 'sem href não finge ser clicável');
-});
-
-test('list row: alvo de toque ≥ 44 px; partes vazias não deixam caixas; `as` muda o elemento', () => {
-    assert.match(html(ListRow, { title: 'X' }), /^<li class="[^"]*\bmin-h-11\b/);
-    const bare = html(ListRow, { title: 'X', subtitle: '', meta: null, aside: false, leading: undefined });
-    assert.equal(bare.match(/<div/g).length, 1, 'só a coluna do título');
-    assert.match(html(ListRow, { title: 'X', meta: 0 }), />0<\/span>/, 'meta 0 é conteúdo');
-    assert.match(html(ListRow, { title: 'X', as: 'div', id: 'r' }), /^<div id="r" class=/);
-    assert.match(html(ListRow, { title: 'X', leading: h('span', null, 'AM') }), /<div class="shrink-0"><span>AM<\/span><\/div>/);
-});
-
-test('list row: título longo corta-se dentro da linha (min-w-0) e mostra-se inteiro no hover; a coluna da direita não come a linha', () => {
-    const out = html(ListRow, { title: 'Rui Tavares — nome muito comprido', aside: h('span', null, 'Em análise'), meta: 'Hoje' });
-    assert.match(out, /<div class="(?=[^"]*\bmin-w-0\b)(?=[^"]*\bflex-1\b)[^"]*"><p class="[^"]*\btruncate\b[^"]*" title="Rui Tavares — nome muito comprido">/);
-    assert.match(out, /<div class="(?=[^"]*\bmax-w-\[50%\])(?=[^"]*\bshrink-0\b)(?=[^"]*\bitems-end\b)[^"]*"><span>Em análise/);
-    assert.doesNotMatch(html(ListRow, { title: h('b', null, 'nó') }), / title=/, 'título que não é texto não vai para o atributo');
-});
 
 // --------------------------------------------------------------- Stat Tile
 test('stat tile: <dl> em grelha 2 colunas no telemóvel, cols a partir de sm; valor inválido cai em 4', () => {
