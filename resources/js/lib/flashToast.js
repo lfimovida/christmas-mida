@@ -47,8 +47,19 @@ export const INLINE_FLASH = Object.freeze({
     'About': ['success'],
     'Admin/CreditSimulatorSettings': ['warning'],
     'Admin/RequiredDocuments': ['warning'],
-    // Toasts próprios com outro texto (o flash vai na descrição).
-    'Admin/EmailSettings': ['success', 'error'],
+    // LF-1622 — since the flash also shows after a back() (router `success`),
+    // these pages, which draw it in a box, would otherwise get box + toast.
+    'Recrutamento': ['success'],
+    'Financiamento': ['success'],
+    'Academy/Trainee/Contract': ['success'],
+    'Academy/Trainee/Quizzes': ['success', 'error'],
+    'Admin/DynamicSettings': ['success', 'warning'],
+    'Admin/Mida/Sources/Show': ['success', 'error'],
+    'Admin/Mida/Sources/Index': ['success'],
+    // LF-1656 — os redirects voltam ao MESMO URL (o Inertia não dispara
+    // `navigate` e o toast global não sai): as páginas desenham o flash.
+    'Accounting/Index': ['success', 'warning', 'error'],
+    'Accounting/Month': ['success', 'warning', 'error'],
 });
 
 /**

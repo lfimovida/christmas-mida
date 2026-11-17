@@ -2,6 +2,7 @@
 
 Run: python3 -m unittest discover -s deploy/tests
 """
+import hashlib
 import http.server
 import os
 import subprocess
@@ -158,13 +159,25 @@ class Probe(unittest.TestCase):
 
 
 
+def fingerprint(tag):
+    """LF-100726: what the robot's /healthz reports for its tag (buildFingerprint in server.mjs)."""
+    return "b-" + hashlib.sha256(("lf-portal-robot\n" + tag).encode()).hexdigest()[:16]
+
+
 class ProbeVersion(unittest.TestCase):
     """Review of PR 2: the probe must see the NEW robot, not the old one still answering."""
 
+    def test_the_fingerprint_matches_the_robots_test_vector(self):
+        # the same vector as tools/portal-robot/test/launcher-service.test.mjs
+        self.assertEqual(fingerprint("prod-abc"), "b-5b63b4260349e916")
+
     def test_the_expected_version_must_answer(self):
-        cases = (('{"ok":true,"sessions":0,"launcher":"up","version":"prod-new"}', 0),
-                 ('{"ok":true,"sessions":0,"launcher":"up","version":"prod-old"}', 1),
-                 ('{"ok":true,"sessions":0,"launcher":"up"}', 1))
+        new, old = fingerprint("prod-new"), fingerprint("prod-old")
+        cases = ('{"ok":true,"sessions":0,"launcher":"up","version":"%s"}' % new, 0),
+        cases += (('{"ok":true,"sessions":0,"launcher":"up","version":"%s"}' % old, 1),
+                  # an old robot that still reports its raw tag is not the new one either
+                  ('{"ok":true,"sessions":0,"launcher":"up","version":"prod-new"}', 1),
+                  ('{"ok":true,"sessions":0,"launcher":"up"}', 1))
         for body, expected in cases:
             f = FakeHealthz([body])
             out = subprocess.run(["bash", SCRIPT, "--probe", f.url, "2", "0", "--require-launcher", "--expect-version", "prod-new"],
@@ -173,7 +186,7 @@ class ProbeVersion(unittest.TestCase):
             self.assertEqual(out.returncode, expected, body)
 
     def test_options_in_any_order(self):
-        f = FakeHealthz(['{"ok":true,"sessions":0,"launcher":"up","version":"v1"}'])
+        f = FakeHealthz(['{"ok":true,"sessions":0,"launcher":"up","version":"%s"}' % fingerprint("v1")])
         out = subprocess.run(["bash", SCRIPT, "--probe", f.url, "2", "0", "--expect-version", "v1", "--require-launcher"],
                              capture_output=True, text=True, timeout=60)
         f.close()

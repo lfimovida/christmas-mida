@@ -142,17 +142,14 @@ export default function SimulationsIndex({ auth, simulations, activeTab = 'my', 
                         </>
                     )}
                 </div>
-                {(currentTab !== 'public' || simulation.public_token) && (
-                    <Link
-                        href={currentTab === 'public'
-                            ? route("simulation.view.public", simulation.public_token)
-                            : route("simulation.view", simulation.id)
-                        }
-                        className="bg-primary hover:bg-primary-hover text-white px-6 py-2 rounded-full font-bold transition-colors text-center whitespace-nowrap"
-                    >
-                        VER DETALHES
-                    </Link>
-                )}
+                {/* LF-100637 — sempre a página interna: a pública já não mostra os
+                    dados do formulário. */}
+                <Link
+                    href={route("simulation.view", simulation.id)}
+                    className="bg-primary hover:bg-primary-hover text-white px-6 py-2 rounded-full font-bold transition-colors text-center whitespace-nowrap"
+                >
+                    VER DETALHES
+                </Link>
             </div>
         </div>
     );

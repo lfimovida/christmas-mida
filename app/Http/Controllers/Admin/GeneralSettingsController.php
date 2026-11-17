@@ -5,6 +5,8 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\GeneralSetting;
 use App\Models\Role;
+use App\Support\MarketingStudioAccess;
+use App\Services\Mida\Browser\MidaBrowser;
 use App\Support\MidaDailyLimit;
 use App\Support\MidaMeetingAccess;
 use App\Support\MidaUploadLimit;
@@ -73,6 +75,14 @@ class GeneralSettingsController extends Controller
             'midaMeetingsAccess' => [
                 'current' => MidaMeetingAccess::roles(),
             ],
+            // LF-1558 — Marketing → Estúdio: quem vê, quotas e teto de custo.
+            'marketingStudio' => [
+                'enabled' => MarketingStudioAccess::enabled(),
+                'roles' => MarketingStudioAccess::roles(),
+                'monthly_quota' => MarketingStudioAccess::baseQuota(),
+                'role_quotas' => (object) MarketingStudioAccess::roleQuotas(),
+                'monthly_budget_eur' => MarketingStudioAccess::monthlyBudgetEur(),
+            ],
             // LF-100651 — limite diário de mensagens da Mida por pessoa (0 = sem limite).
             'midaDailyLimit' => [
                 'current' => MidaDailyLimit::limit(),
@@ -84,6 +94,12 @@ class GeneralSettingsController extends Controller
                 'current' => MidaUploadLimit::dailyLimit(),
                 'default' => MidaUploadLimit::DEFAULT_DAILY_LIMIT,
                 'max' => MidaUploadLimit::MAX_DAILY_LIMIT,
+            ],
+            // LF-1676 — sites públicos de seguradoras onde a Mida pode ir buscar os
+            // documentos de um produto (lista em vigor, já com o valor por omissão).
+            'midaBrowserSites' => [
+                'current' => MidaBrowser::siteHosts(),
+                'max' => MidaBrowser::MAX_SITES,
             ],
             'visibilityScope' => [
                 'roles' => collect(VisibilityScope::ROLES)
@@ -130,11 +146,20 @@ class GeneralSettingsController extends Controller
             // LF-100512 — quem abre «Reuniões da Mida».
             'mida_meetings_access_roles' => 'nullable|array',
             'mida_meetings_access_roles.*' => 'string|max:120',
+            // LF-1558 — Marketing → Estúdio.
+            'marketing_studio_roles' => 'nullable|array',
+            'marketing_studio_roles.*' => 'string|max:120',
+            'marketing_studio_monthly_quota' => 'nullable|integer|min:0|max:10000',
+            'marketing_studio_role_quotas' => 'nullable|array',
+            'marketing_studio_role_quotas.*' => 'nullable|integer|min:0|max:10000',
+            'marketing_studio_monthly_budget_eur' => 'nullable|numeric|min:0|max:100000',
             // LF-100651 — mensagens por pessoa e por dia; 0 = sem limite. Vazio é
             // recusado (não quer dizer «sem limite» por engano).
             'mida_daily_message_limit' => 'sometimes|required|integer|min:0|max:'.MidaDailyLimit::MAX_LIMIT,
             // LF-1661 (D3) — ficheiros por pessoa e por dia; 0 = sem limite.
             'mida_daily_upload_limit' => 'sometimes|required|integer|min:0|max:'.MidaUploadLimit::MAX_DAILY_LIMIT,
+            // LF-1676 — um host por linha (validado a seguir, um a um).
+            'mida_browser_sites' => 'nullable|string|max:4000',
             // LF-100309 — papel => propria_estrutura | rede_inteira.
             'visibility_scope' => 'nullable|array',
             'visibility_scope.*' => ['string', Rule::in(array_keys(VisibilityScope::VALUES))],
@@ -145,6 +170,24 @@ class GeneralSettingsController extends Controller
             'pdeads_course_validity_months.*' => 'Indique a validade do curso PDEADS em meses (de 1 a ' . PdeadsRenewal::MAX_VALIDITY_MONTHS . ').',
             'pdeads_renewal_warning_days.*' => 'Indique a antecedência do aviso em dias (de 1 a ' . PdeadsRenewal::MAX_WARNING_DAYS . ').',
         ]);
+
+        // LF-1676 — validado antes de qualquer escrita: um host inválido recusa o
+        // formulário inteiro com a lista do que está mal.
+        $browserSites = null;
+        if ($request->exists('mida_browser_sites')) {
+            $parsed = MidaBrowser::parseSites((string) ($validated['mida_browser_sites'] ?? ''));
+            if ($parsed['invalid'] !== []) {
+                throw ValidationException::withMessages([
+                    'mida_browser_sites' => 'Endereços inválidos: '.implode(', ', $parsed['invalid']).'. Escreva só o nome do site, um por linha (ex.: www.realvidaseguros.pt), sem https://, caminho, porta nem *.',
+                ]);
+            }
+            if (count($parsed['hosts']) > MidaBrowser::MAX_SITES) {
+                throw ValidationException::withMessages([
+                    'mida_browser_sites' => 'No máximo '.MidaBrowser::MAX_SITES.' sites.',
+                ]);
+            }
+            $browserSites = $parsed['hosts'];
+        }
 
         // Check before any other form writes: a cached form must not undo an
         // external approval or another editor's housing Euribor change.
@@ -252,6 +295,40 @@ class GeneralSettingsController extends Controller
             );
         }
 
+        // LF-1558 — Marketing → Estúdio. Cada chave só é gravada quando o pedido
+        // a traz (um formulário anterior a esta secção não mexe em nada); os
+        // cargos, como nas outras listas, só os que existem — lista vazia =
+        // ninguém. Uma quota por cargo vazia (null) tira a exceção desse cargo.
+        if ($request->exists('marketing_studio_roles')) {
+            GeneralSetting::updateOrCreate(
+                ['key' => MarketingStudioAccess::ROLES_KEY],
+                ['value' => json_encode(array_values(array_intersect((array) ($validated['marketing_studio_roles'] ?? []), $known))), 'type' => 'json']
+            );
+        }
+        if ($request->exists('marketing_studio_monthly_quota') && isset($validated['marketing_studio_monthly_quota'])) {
+            GeneralSetting::updateOrCreate(
+                ['key' => MarketingStudioAccess::QUOTA_KEY],
+                ['value' => (string) (int) $validated['marketing_studio_monthly_quota'], 'type' => 'integer']
+            );
+        }
+        if ($request->exists('marketing_studio_role_quotas')) {
+            $roleQuotas = [];
+            foreach ((array) ($validated['marketing_studio_role_quotas'] ?? []) as $role => $quota) {
+                if (in_array($role, $known, true) && $quota !== null) {
+                    $roleQuotas[$role] = (int) $quota;
+                }
+            }
+            GeneralSetting::updateOrCreate(
+                ['key' => MarketingStudioAccess::ROLE_QUOTAS_KEY],
+                ['value' => json_encode((object) $roleQuotas), 'type' => 'json']
+            );
+        }
+        if ($request->exists('marketing_studio_monthly_budget_eur') && isset($validated['marketing_studio_monthly_budget_eur'])) {
+            GeneralSetting::updateOrCreate(
+                ['key' => MarketingStudioAccess::BUDGET_KEY],
+                ['value' => (string) round((float) $validated['marketing_studio_monthly_budget_eur'], 2), 'type' => 'string']
+            );
+        }
         // LF-100651 — só gravado quando o pedido o traz: um formulário aberto antes
         // deste campo não repõe nem tira o limite.
         if (array_key_exists('mida_daily_message_limit', $validated)) {
@@ -265,6 +342,15 @@ class GeneralSettingsController extends Controller
             GeneralSetting::updateOrCreate(
                 ['key' => MidaUploadLimit::SETTING_KEY],
                 ['value' => (string) (int) $validated['mida_daily_upload_limit'], 'type' => 'integer']
+            );
+        }
+
+        // Só gravada quando o pedido a traz (um formulário anterior a este campo não
+        // a apaga). Vazia = nenhum site: a ferramenta da Mida desaparece.
+        if ($browserSites !== null) {
+            GeneralSetting::updateOrCreate(
+                ['key' => MidaBrowser::SITES_SETTING],
+                ['value' => json_encode($browserSites), 'type' => 'json']
             );
         }
 

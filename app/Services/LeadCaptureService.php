@@ -60,13 +60,23 @@ class LeadCaptureService
                 'requested_capital' => $data['requested_capital'] ?? null,
                 'financing_type' => $data['financing_type'] ?? null,
             ], fn ($v) => $v !== null && $v !== '');
+            // LF-100637 — contacts not typed by an anonymous visitor: a Meta lead
+            // (Meta's signed feed) or a logged-in staff member's own entry.
+            $trustedContact = ! empty($data['trusted_contact']) || $channel === Lead::CHANNEL_META_LEAD_ADS;
             $existing = self::findDuplicate($email, $phone, $data['real_estate_lead_id'] ?? null, $ownerId, $channel);
 
             if ($existing) {
+                // LF-100637 — measured before anything below changes the lead. A
+                // blank contact is not filled from an unproven match either: the
+                // next submission would then "carry both" and pass this check.
+                $corroborated = self::corroborates($existing, $email, $phone);
+                $mayEnrich = $corroborated
+                    || $trustedContact
+                    || (! empty($data['real_estate_lead_id']) && (int) $existing->real_estate_lead_id === (int) $data['real_estate_lead_id']);
                 // Reconcile: enrich blanks and record the fresh touch, never duplicate.
                 $dirty = false;
-                if (! $existing->email && $email) { $existing->email = $email; $dirty = true; }
-                if (! $existing->phone && $phone) { $existing->phone = $phone; $dirty = true; }
+                if ($mayEnrich && ! $existing->email && $email) { $existing->email = $email; $dirty = true; }
+                if ($mayEnrich && ! $existing->phone && $phone) { $existing->phone = $phone; $dirty = true; }
                 if (! $existing->real_estate_lead_id && ! empty($data['real_estate_lead_id'])) {
                     $existing->real_estate_lead_id = $data['real_estate_lead_id'];
                     $dirty = true;
@@ -93,7 +103,7 @@ class LeadCaptureService
                 }
                 // A simulator lead has no name; a later entry that asks for one fills it.
                 $incomingName = trim((string) ($data['name'] ?? ''));
-                if ($incomingName !== '' && in_array(trim((string) $existing->name), ['', 'Sem nome'], true)) {
+                if ($mayEnrich && $incomingName !== '' && in_array(trim((string) $existing->name), ['', 'Sem nome'], true)) {
                     $existing->name = $incomingName;
                     $dirty = true;
                 }
@@ -105,8 +115,16 @@ class LeadCaptureService
                 // website GC rule nor converted into a credit process. Scoped
                 // to the financing channel only: a simulation touching an
                 // already-assigned lead of another channel must not relabel it.
+                //
+                // LF-100637 (audit lead #60) — an email or a phone alone is not
+                // proof that the submitter is the lead's person: anyone who knows
+                // it could relabel the lead, replace its capital/type and its
+                // note. Only a submission that carries BOTH contacts the lead
+                // already has may rewrite it; otherwise the request is kept on
+                // the timeline note below and the staff alert, and the lead's
+                // own fields stay as they are ($corroborated, measured above).
                 $switchedToFinancing = false;
-                if ($channel === Lead::CHANNEL_SITE_FINANCING && $existing->capture_channel !== $channel) {
+                if ($corroborated && $channel === Lead::CHANNEL_SITE_FINANCING && $existing->capture_channel !== $channel) {
                     $existing->capture_channel = $channel;
                     $existing->interest = $interest;
                     $dirty = true;
@@ -114,11 +132,13 @@ class LeadCaptureService
                 }
                 // The latest request is what the lead is about now; the previous
                 // one stays in the timeline note of that earlier capture.
-                $existing->fill($financing);
+                if ($corroborated) {
+                    $existing->fill($financing);
+                }
                 // The automatic summary note follows the latest request too, or the
                 // process born on conversion would carry the old values next to the
                 // new ones. A note someone wrote by hand is left alone.
-                if ($financing && ! empty($data['notes'])
+                if ($corroborated && $financing && ! empty($data['notes'])
                     && ($switchedToFinancing || str_starts_with((string) $existing->notes, self::FINANCING_NOTE_PREFIX))) {
                     $existing->notes = $data['notes'];
                 }
@@ -128,7 +148,7 @@ class LeadCaptureService
                 }
                 // LF-1137 — a pessoa por trás da lead ganha o contacto que
                 // ainda não tinha (nunca perde o que já tem).
-                if ($existing->person) {
+                if ($mayEnrich && $existing->person) {
                     $existing->person->addContacts($email, $phone, $data['name'] ?? null);
                 }
                 // Keep the fresh submission's content: the message would be
@@ -138,9 +158,17 @@ class LeadCaptureService
                 if (! empty($data['notes'])) {
                     $touchNote .= "\n" . $data['notes'];
                 }
+                // LF-100637 — what an unproven match left off the lead stays here,
+                // marked as such, for staff to judge.
+                if (! $mayEnrich) {
+                    $touchNote .= "\nContactos indicados (não confirmados): " . implode(' · ', array_filter([
+                        trim((string) ($data['name'] ?? '')), $email, $phone,
+                    ]));
+                }
                 $existing->logActivity('note', null, $touchNote, [
                     'source' => $source,
                 ]);
+                $existing->captureContactsUnconfirmed = ! $mayEnrich;
 
                 return $existing;
             }
@@ -170,6 +198,12 @@ class LeadCaptureService
             }
             // Set through the mutator so phone/phone_normalized are normalised.
             $lead->phone = $phone;
+            // LF-100637 — a new card (the person's lead is closed or someone
+            // else's) still links to the person, but an unproven contact adds
+            // nothing to her. Lead::creating would enrich her otherwise.
+            if (! $trustedContact) {
+                $lead->person_id = \App\Models\LeadPerson::resolveFor($email, $phone, $data['name'] ?? null, false)?->id;
+            }
             $lead->save();
 
             $lead->logActivity('created', null, 'Lead captada automaticamente (' . self::sourceLabel($source) . ').', [
@@ -189,7 +223,7 @@ class LeadCaptureService
      * real_estate_lead_id link (so re-submissions of the same real-estate lead
      * never double-create), then on phone/email.
      */
-    public static function captureFromRealEstate(RealEstateLead $rel, ?string $fallbackName = null): ?Lead
+    public static function captureFromRealEstate(RealEstateLead $rel, ?string $fallbackName = null, bool $trustedContact = false): ?Lead
     {
         return self::capture([
             'source' => 'imobiliario',
@@ -200,6 +234,7 @@ class LeadCaptureService
             'assigned_consultant_id' => $rel->agent_id,
             'real_estate_lead_id' => $rel->id,
             'notes' => $rel->notes,
+            'trusted_contact' => $trustedContact,
         ]);
     }
 
@@ -254,6 +289,32 @@ class LeadCaptureService
                 ->whereNull('proposal_id'))
             ->latest('id')
             ->first();
+    }
+
+    /**
+     * LF-100637 — at most one "unconfirmed" alert per lead per hour: knowing a
+     * contact must not let anyone flood the team. The timeline keeps every one.
+     */
+    public static function claimUnconfirmedAlert(Lead $lead): bool
+    {
+        return \Illuminate\Support\Facades\Cache::add('lead-unconfirmed-alert:' . $lead->id, true, now()->addMinutes(60));
+    }
+
+    /**
+     * LF-100637 — the submission carries both contacts the lead already has
+     * (email, and phone compared normalised). Not proof either, but it is no
+     * longer enough to know one of them.
+     */
+    public static function corroborates(Lead $lead, ?string $email, ?string $phone): bool
+    {
+        $email = $email !== null ? Str::lower(trim($email)) : null;
+        $leadPhone = Lead::normalisePhone($lead->phone);
+
+        return $email !== null
+            && $lead->email !== null
+            && Str::lower(trim($lead->email)) === $email
+            && $leadPhone !== null
+            && $leadPhone === Lead::normalisePhone($phone);
     }
 
     private static function sourceLabel(string $source): string

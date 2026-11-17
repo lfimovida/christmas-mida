@@ -4,6 +4,8 @@ import { router } from "@inertiajs/react";
 import { navigationUrl } from "./navigation.js";
 import { midaPageContext } from "./pageContext.js";
 import { stashPrefill } from "./prefill.js";
+import { runBrowserTask, browserTaskSummary, sendToExtension } from "./browserTask.js";
+import BrowserOpenConfirm from "./BrowserOpenConfirm.jsx";
 import { getLivePage } from "@/lib/livePageProps";
 import { actionReferences, lastShownAnswerId } from "./confirmation.js";
 import { FaMicrophone, FaMicrophoneSlash, FaVolumeUp, FaVolumeMute, FaHeadset, FaExpand, FaCompress, FaHistory, FaPen, FaTrash } from "react-icons/fa";
@@ -181,7 +183,46 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
     const speakRepliesRef = useRef(false);
     const scrollRef = useRef(null);
 
+    // LF-1676 fase 1 — a Mida a conduzir o separador da Real Vida (extensão).
+    const [browserTask, setBrowserTask] = useState(null);
+    const browserStopRef = useRef(false);
+    // t42: um «A Mida quer abrir» por responder quando o widget desmonta → «Cancelar» (a corrida não fica à espera).
+    const browserConfirmRef = useRef(null);
+    useEffect(() => {
+        return () => { browserConfirmRef.current?.(false); browserConfirmRef.current = null; };
+    }, []);
+    const startBrowserTask = useCallback(async (action) => {
+        if (!action?.run_id) return;
+        browserStopRef.current = false;
+        setBrowserTask({ status: "A preparar…" });
+        let final;
+        try {
+            final = await runBrowserTask(action, {
+                post: async (runId, path, body) => (await window.axios.post(apiUrl(`/web-api/mida/browser-runs/${runId}/${path}`), body)).data,
+                onStatus: (status) => setBrowserTask({ status }),
+                stopped: () => browserStopRef.current,
+                // LF-100716: web inteira → a pessoa vê o URL completo e carrega em «Abrir».
+                confirmOpen: (url) => new Promise((resolve) => {
+                    const answer = (yes) => { browserConfirmRef.current = null; setBrowserTask({ status: yes ? "A abrir…" : "" }); resolve(yes === true); };
+                    browserConfirmRef.current = answer;
+                    setBrowserTask({ status: "", confirm: { url, answer } });
+                }),
+            });
+        } catch (e) {
+            await sendToExtension("stop", {}, { timeoutMs: 2000 });
+            final = { type: "stop", message: e?.response?.data?.message || "A tarefa no browser falhou. Tente outra vez." };
+        }
+        setBrowserTask(null);
+        setMessages((m) => [...m, { id: `b-${Date.now()}`, role: "assistant", content: browserTaskSummary(final) }]);
+    }, []);
+    const startBrowserTaskRef = useRef(startBrowserTask);
+    startBrowserTaskRef.current = startBrowserTask;
+
     const navigate = useCallback((action) => {
+        if (action?.kind === "browser_task") {
+            startBrowserTaskRef.current(action);
+            return;
+        }
         const url = navigationUrl(action, window.location.origin);
         if (!url) return;
         // LF-1559 — open_page: o formulário de destino lê estes valores ao
@@ -954,6 +995,13 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                             )}
                             <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3">
                                 {toolStatus && <p className="text-xs text-neutral-600 italic mb-2">{toolStatus}</p>}
+                                {browserTask?.confirm && <BrowserOpenConfirm className="mb-2" url={browserTask.confirm.url} onAnswer={browserTask.confirm.answer} />}
+                                {browserTask && !browserTask.confirm && (
+                                    <div className="flex items-center gap-2 text-xs text-neutral-700 mb-2">
+                                        <span className="italic">{browserTask.status}</span>
+                                        <button type="button" className="underline" onClick={() => { browserStopRef.current = true; sendToExtension("stop", {}, { timeoutMs: 2000 }); }}>Parar</button>
+                                    </div>
+                                )}
                                 {messages.slice(-6).map((m) => (
                                     <MidaMessage key={m.id} role={m.role} content={m.content} />
                                 ))}
@@ -1155,6 +1203,13 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                             </Fragment>
                         ))}
 
+                        {browserTask?.confirm && <BrowserOpenConfirm url={browserTask.confirm.url} onAnswer={browserTask.confirm.answer} />}
+                        {browserTask && !browserTask.confirm && (
+                            <div className="flex items-center gap-2 text-xs text-neutral-600 px-1">
+                                <span className="italic">{browserTask.status}</span>
+                                <button type="button" className="underline" onClick={() => { browserStopRef.current = true; sendToExtension("stop", {}, { timeoutMs: 2000 }); }}>Parar</button>
+                            </div>
+                        )}
                         {toolStatus && (
                             <p className="text-xs text-neutral-500 italic px-1">{toolStatus}</p>
                         )}

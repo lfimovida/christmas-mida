@@ -86,6 +86,13 @@ class AppServiceProvider extends ServiceProvider
             \App\Services\Mida\Attachments\AzureMidaImageReader::class
         );
 
+        // LF-1558 — o Estúdio de Marketing desenha pelo Azure OpenAI; os testes
+        // ligam um falso a este contrato.
+        $this->app->bind(
+            \App\Services\MarketingStudio\Contracts\ImageGenerator::class,
+            \App\Services\MarketingStudio\AzureOpenAIImageGenerator::class
+        );
+
         // Ticket decisions require JSON, with no fallback request or automatic retry.
         $this->app->bind(\App\Services\Tickets\MidaTicketSuggestionService::class, function ($app) {
             $provider = $app->make(\App\Services\Mida\Contracts\MidaProvider::class);
@@ -249,6 +256,13 @@ class AppServiceProvider extends ServiceProvider
         // o browser recarregar a página em vez de mostrar a guardada.
         RateLimiter::for('session-user', fn (Request $request) => Limit::perMinute(60)->by(
             $request->user() ? 'session-user:'.$request->user()->id : 'session-user-ip:'.$request->ip()
+        ));
+
+        // LF-1676 — os passos de uma corrida da Mida no browser (um por clique ou
+        // download). Balde próprio por utilizador, 60/min como antes (o throttle
+        // sem nome que o #1026 trouxe partilhava a chave com os outros sem nome).
+        RateLimiter::for('mida-browser-step', fn (Request $request) => Limit::perMinute(60)->by(
+            $request->user() ? 'mida-browser-step:'.$request->user()->id : 'mida-browser-step-ip:'.$request->ip()
         ));
 
         // LF-100649 — consultas de profissões/perguntas do simulador de
@@ -535,6 +549,8 @@ class AppServiceProvider extends ServiceProvider
             // da Mida num ticket: os 6/minuto que tinham como `throttle:6,1`.
             'citizen-card-extract' => 6,
             'tickets-mida-suggest' => 6,
+            // LF-1558 — pedir imagens ao Estúdio de Marketing (gerar e repetir).
+            'marketing-studio-generate' => 6,
             // LF-1556 — ler o CC no primeiro passo da emissão (os 20/minuto do throttle:20,1).
             'emission-cc-first-read' => 20,
             // LF-324 — gravar e importar os rascunhos da emissão na conta.

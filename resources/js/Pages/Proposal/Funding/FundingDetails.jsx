@@ -11,6 +11,7 @@ import { saveDraftFromSession } from "@/Utils/draftStorage";
 import { financingTypesFor } from "@/lib/financingTypes";
 import { fieldClass } from "@/lib/fieldStyles";
 import { cn } from "@/lib/utils";
+import { enterDoesNotSubmit } from "@/lib/enterDoesNotSubmit";
 
 export default function FundingDetails({ auth, stepData, previousRoute }) {
     const { data, setData, post, processing, errors } = useForm({
@@ -48,7 +49,7 @@ export default function FundingDetails({ auth, stepData, previousRoute }) {
 
     return (
         <FundingProposalsLayout auth={auth} formTitle="Dados do Financiamento">
-            <form onSubmit={submit}>
+            <form onSubmit={submit} onKeyDown={enterDoesNotSubmit}>
                 <div className="flex flex-col gap-5">
                     <div>
                         {!useMaxCapital && (

@@ -44,7 +44,7 @@ export default function InfoTip({ label = 'Mais informação', children }) {
 const CHART_STUB = `export const Bar = () => null; export const Line = () => null; export const Doughnut = () => null; export const Pie = () => null;`;
 
 globalThis.route = (name, params = {}) => `/__route__/${name}?${new URLSearchParams(params)}`;
-globalThis.window = { location: { search: '', pathname: '/painel/carteiras', origin: 'http://localhost' }, history: { state: {}, replaceState() {} } };
+globalThis.window = { location: { href: 'http://localhost/painel/carteiras', search: '', pathname: '/painel/carteiras', origin: 'http://localhost' }, history: { state: {}, replaceState() {} } };
 
 const dir = bundleDir('coord-wallets-');
 const inertiaStub = join(dir, 'inertia-stub.js');
@@ -138,6 +138,9 @@ for (const [component, role] of [['NationalCoordinatorDashboard', 'NationalCoord
             name: 'infotip-stub',
             setup(b) { b.onResolve({ filter: /(^|\/)InfoTip(\.jsx)?$/ }, () => ({ path: infoTipStub })); },
         }],
+        // LF-100709 — a paginação (Button/lucide) traz dependências CJS que
+        // fazem require('react').
+        banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
         loader: { '.jsx': 'jsx', '.js': 'jsx', '.png': 'dataurl', '.svg': 'dataurl', '.jpg': 'dataurl', '.webp': 'dataurl' },
     });
     const WalletsDashboard = (await import(pathToFileURL(out).href)).default;

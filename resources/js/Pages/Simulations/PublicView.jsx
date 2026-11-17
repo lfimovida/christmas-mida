@@ -37,9 +37,6 @@ export default function PublicSimulationView({ simulation }) {
         return types[type] || type;
     };
 
-    const formData = simulation.form_data || {};
-    const apiResponse = simulation.api_response || {};
-
     return (
         <>
             <Head title={`Simulação - ${getSimulationTypeName(simulation.simulation_type)}`}>
@@ -109,25 +106,9 @@ export default function PublicSimulationView({ simulation }) {
                             </div>
                         )}
 
-                        <div className="border-t pt-6">
-                            <h3 className="text-lg font-bold text-primary mb-4">Dados do Formulário</h3>
-                            <div className="bg-neutral-50 rounded-lg p-4">
-                                <pre className="text-xs overflow-auto">
-                                    {JSON.stringify(formData, null, 2)}
-                                </pre>
-                            </div>
-                        </div>
-
-                        {apiResponse && Object.keys(apiResponse).length > 0 && (
-                            <div className="border-t pt-6 mt-6">
-                                <h3 className="text-lg font-bold text-primary mb-4">Resposta da API</h3>
-                                <div className="bg-neutral-50 rounded-lg p-4">
-                                    <pre className="text-xs overflow-auto">
-                                        {JSON.stringify(apiResponse, null, 2)}
-                                    </pre>
-                                </div>
-                            </div>
-                        )}
+                        {/* LF-100637 — os dados do formulário (NIF, data de nascimento,
+                            respostas de saúde) e a resposta da seguradora já não vêm
+                            para uma página pública. */}
                     </div>
                 </div>
             </GuestLayout>
