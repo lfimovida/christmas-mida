@@ -43,6 +43,9 @@ class SimulateController extends Controller
      */
     private const INSURER_UNAVAILABLE_MESSAGE = 'Não foi possível contactar a seguradora. Tente novamente dentro de instantes.';
 
+    /** Teto global / limite por IP dos simuladores públicos (não é falha da seguradora). */
+    private const PUBLIC_SIMULATOR_BUSY_MESSAGE = 'Simulador temporariamente indisponível, tente mais tarde ou peça contacto';
+
     /**
      * LF-100805 — os quatro simuladores públicos de seguros são anónimos, sem
      * CSRF, e cada pedido válido chama a Real Vida (que limita o IP do nosso
@@ -2282,20 +2285,61 @@ class SimulateController extends Controller
 
     // Public POST endpoints
     /**
-     * LF-100805 — antes de qualquer validação: o honeypot e o teto global.
-     * As duas recusas dão a MESMA resposta que uma falha da seguradora (503),
-     * para o robô não aprender nem o nome do campo nem o teto.
+     * LF-100805 — antes de qualquer validação: o honeypot. Responde 200 com o
+     * formato de uma submissão bem-sucedida (sem simulação nem lead), para o
+     * robô não aprender nem o nome do campo nem que foi detetado.
      */
     private function publicSimulatorGuard(Request $request, string $label): ?\Illuminate\Http\JsonResponse
     {
         $honeypot = $request->input(self::HONEYPOT_FIELD);
         $tripped = is_array($honeypot) || (is_string($honeypot) && trim($honeypot) !== '');
 
-        if ($tripped) {
-            Log::info("{$label}: honeypot preenchido — submissão ignorada, sem chamar a seguradora.");
-        } elseif (RateLimiter::tooManyAttempts(self::PUBLIC_INSURER_CALLS_IP_KEY.$request->ip(), self::PUBLIC_INSURER_CALLS_PER_IP_PER_HOUR)) {
-            Log::info("{$label}: orçamento por IP esgotado — pedido recusado sem chamar a seguradora.");
-        } elseif (RateLimiter::tooManyAttempts(self::PUBLIC_INSURER_CALLS_KEY, self::PUBLIC_INSURER_CALLS_PER_HOUR)) {
+        if (! $tripped) {
+            return null;
+        }
+
+        Log::info("{$label}: honeypot preenchido — submissão ignorada, sem chamar a seguradora.");
+
+        return response()->json([
+            'success' => true,
+            'data' => null,
+            'simulation_token' => null,
+            'simulation_id' => null,
+        ], 200);
+    }
+
+    /**
+     * Reserva, numa só operação sob lock, uma vaga no teto global e outra no
+     * limite por IP — depois de validar o formulário e antes de chamar a
+     * seguradora. Se algum estiver esgotado recusa sem consumir o outro. O lock
+     * (Cache::lock, suportado pelos stores database/redis/array) evita que dois
+     * pedidos simultâneos passem na última vaga. Sem lock, recusa (fail closed).
+     */
+    private function reservePublicInsurerSlot(Request $request): ?\Illuminate\Http\JsonResponse
+    {
+        $ipKey = self::PUBLIC_INSURER_CALLS_IP_KEY.$request->ip();
+        $reason = null;
+
+        try {
+            Cache::lock(self::PUBLIC_INSURER_CALLS_KEY.':lock', 10)->block(5, function () use ($ipKey, &$reason) {
+                if (RateLimiter::tooManyAttempts($ipKey, self::PUBLIC_INSURER_CALLS_PER_IP_PER_HOUR)) {
+                    $reason = 'ip';
+                } elseif (RateLimiter::tooManyAttempts(self::PUBLIC_INSURER_CALLS_KEY, self::PUBLIC_INSURER_CALLS_PER_HOUR)) {
+                    $reason = 'global';
+                } else {
+                    RateLimiter::hit(self::PUBLIC_INSURER_CALLS_KEY, 3600);
+                    RateLimiter::hit($ipKey, 3600);
+                }
+            });
+        } catch (\Illuminate\Contracts\Cache\LockTimeoutException) {
+            $reason = 'lock';
+        }
+
+        if ($reason === null) {
+            return null;
+        }
+
+        if ($reason === 'global') {
             // Um erro por hora (chega ao GlitchTip), não um por pedido recusado.
             if (Cache::add(self::PUBLIC_INSURER_CALLS_KEY.':warned', true, 3600)) {
                 Log::error('Simuladores públicos de seguros: teto global atingido ('.self::PUBLIC_INSURER_CALLS_PER_HOUR.'/h) — pedidos recusados até a janela abrir.', [
@@ -2303,20 +2347,13 @@ class SimulateController extends Controller
                 ]);
             }
         } else {
-            return null;
+            Log::info("Simulador público: pedido recusado sem chamar a seguradora ({$reason}).");
         }
 
         return response()->json([
             'success' => false,
-            'error'   => self::INSURER_UNAVAILABLE_MESSAGE,
+            'error'   => self::PUBLIC_SIMULATOR_BUSY_MESSAGE,
         ], 503);
-    }
-
-    /** Conta uma chamada pública à seguradora (só as que vão mesmo sair): no global e no IP. */
-    private function countPublicInsurerCall(Request $request): void
-    {
-        RateLimiter::hit(self::PUBLIC_INSURER_CALLS_KEY, 3600);
-        RateLimiter::hit(self::PUBLIC_INSURER_CALLS_IP_KEY.$request->ip(), 3600);
     }
 
     public function simulateVPPublic(Request $request)
@@ -2344,7 +2381,9 @@ class SimulateController extends Controller
             return $validationError;
         }
 
-        $this->countPublicInsurerCall($request);
+        if ($busy = $this->reservePublicInsurerSlot($request)) {
+            return $busy;
+        }
 
         try {
             $token = $this->getRVToken('vp');
@@ -2396,7 +2435,9 @@ class SimulateController extends Controller
             ], 400);
         }
 
-        $this->countPublicInsurerCall($request);
+        if ($busy = $this->reservePublicInsurerSlot($request)) {
+            return $busy;
+        }
 
         try {
             $result = $this->getSimulationResultForVH($request->all());
@@ -2463,7 +2504,9 @@ class SimulateController extends Controller
             return $validationError;
         }
 
-        $this->countPublicInsurerCall($request);
+        if ($busy = $this->reservePublicInsurerSlot($request)) {
+            return $busy;
+        }
 
         try {
             $token = $this->getRVToken('health');
@@ -2521,7 +2564,9 @@ class SimulateController extends Controller
             return $validationError;
         }
 
-        $this->countPublicInsurerCall($request);
+        if ($busy = $this->reservePublicInsurerSlot($request)) {
+            return $busy;
+        }
 
         try {
             $token = $this->getRVToken('personal-accidents');

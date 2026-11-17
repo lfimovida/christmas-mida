@@ -7,6 +7,7 @@
 // interno nunca o envia.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { withHoneypot, HONEYPOT_FIELD_ID } from "../../resources/js/lib/publicHoneypot.js";
 
 const docWith = (value) => ({
@@ -36,3 +37,11 @@ test("o corpo original não é alterado", () => {
     withHoneypot(body, true, docWith("x"));
     assert.deepEqual(body, { capital: 1 });
 });
+
+for (const simulator of ["VP", "VH", "Health", "PersonalAccidents"]) {
+    test(`Simulator${simulator}: o 200 sem cotação termina antes de mostrar resultados ou registar uma conversão`, () => {
+        const file = new URL(`../../resources/js/Components/Simulator/Simulator${simulator}.jsx`, import.meta.url);
+        const source = readFileSync(file, "utf8");
+        assert.match(source, /await response\.json\(\);\s*if \(isPublic && response\.ok && result\.success === true && result\.data === null\) \{\s*setLoading\(false\);\s*return;\s*\}/);
+    });
+}

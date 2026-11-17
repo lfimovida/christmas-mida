@@ -25,7 +25,7 @@ class PublicInsuranceSimulatorCapTest extends TestCase
     use RefreshDatabase;
     use FakesRealVida;
 
-    private const UNAVAILABLE = 'Não foi possível contactar a seguradora. Tente novamente dentro de instantes.';
+    private const UNAVAILABLE = 'Simulador temporariamente indisponível, tente mais tarde ou peça contacto';
 
     protected function setUp(): void
     {
@@ -62,9 +62,10 @@ class PublicInsuranceSimulatorCapTest extends TestCase
             'phone' => '910000000',
             'policyHolderAge' => 40,
         ])
-            ->assertStatus(503)
-            ->assertJsonPath('success', false)
-            ->assertJsonPath('error', self::UNAVAILABLE)
+            ->assertStatus(200)
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('data', null)
+            ->assertJsonPath('simulation_id', null)
             // A resposta não nomeia o campo-armadilha.
             ->assertDontSee('website');
 
@@ -79,7 +80,7 @@ class PublicInsuranceSimulatorCapTest extends TestCase
         $this->fakeRealVida();
 
         $this->postJson(route('simulate-vp-public'), $this->vpPayload(['website' => ['x']]))
-            ->assertStatus(503);
+            ->assertStatus(200);
 
         $this->assertRealVidaNotCalled();
     }
@@ -184,5 +185,45 @@ class PublicInsuranceSimulatorCapTest extends TestCase
         Log::shouldHaveReceived('error')
             ->withArgs(fn ($message) => str_contains($message, 'teto global'))
             ->once();
+    }
+
+    public function test_a_request_refused_by_one_limit_does_not_consume_the_other(): void
+    {
+        $this->fakeRealVida();
+        $ip = '203.0.113.10';
+        $ipKey = SimulateController::PUBLIC_INSURER_CALLS_IP_KEY.$ip;
+
+        // IP esgotado: o global não é consumido.
+        for ($i = 0; $i < SimulateController::PUBLIC_INSURER_CALLS_PER_IP_PER_HOUR; $i++) {
+            RateLimiter::hit($ipKey, 3600);
+        }
+        $this->withServerVariables(['REMOTE_ADDR' => $ip])
+            ->postJson(route('simulate-vp-public'), $this->vpPayload())->assertStatus(503);
+        $this->assertSame(0, RateLimiter::attempts(SimulateController::PUBLIC_INSURER_CALLS_KEY));
+
+        // Global esgotado: o IP não é consumido.
+        RateLimiter::clear($ipKey);
+        for ($i = 0; $i < SimulateController::PUBLIC_INSURER_CALLS_PER_HOUR; $i++) {
+            RateLimiter::hit(SimulateController::PUBLIC_INSURER_CALLS_KEY, 3600);
+        }
+        $this->withServerVariables(['REMOTE_ADDR' => $ip])
+            ->postJson(route('simulate-vp-public'), $this->vpPayload())->assertStatus(503);
+        $this->assertSame(0, RateLimiter::attempts($ipKey));
+        $this->assertRealVidaNotCalled();
+    }
+
+    public function test_the_last_slot_is_reserved_once_sequentially(): void
+    {
+        $this->fakeRealVida();
+        for ($i = 0; $i < SimulateController::PUBLIC_INSURER_CALLS_PER_HOUR - 1; $i++) {
+            RateLimiter::hit(SimulateController::PUBLIC_INSURER_CALLS_KEY, 3600);
+        }
+
+        $this->postJson(route('simulate-vp-public'), $this->vpPayload())->assertOk();
+        $this->postJson(route('simulate-vp-public'), $this->vpPayload())->assertStatus(503);
+        $this->assertSame(
+            SimulateController::PUBLIC_INSURER_CALLS_PER_HOUR,
+            RateLimiter::attempts(SimulateController::PUBLIC_INSURER_CALLS_KEY)
+        );
     }
 }

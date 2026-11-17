@@ -253,6 +253,11 @@ export default function SimulatorVP({
 
             const result = await response.json();
 
+            if (isPublic && response.ok && result.success === true && result.data === null) {
+                setLoading(false);
+                return;
+            }
+
             if (!response.ok || !result.success) {
                 setLoading(false);
                 setSimulationFailed(true);
