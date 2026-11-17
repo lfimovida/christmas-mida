@@ -2884,15 +2884,25 @@ class MidaToolRegistry
             return $form;
         }
 
+        // Como na proposta de compra (t3z): «240.000» é 240 mil, não 240,00 €.
+        $price = MidaEuroAmount::parse($args['price']);
+        if ($price === null || $price <= 0) {
+            return $this->fail('Preço inválido: indique só o valor em euros, por exemplo 240000 ou 240.000.');
+        }
+        $area = MidaEuroAmount::parse($args['area']);
+        if ($area === null || $area <= 0) {
+            return $this->fail('Área inválida: indique só os m², por exemplo 108 ou 108,5.');
+        }
+
         $payload = array_filter([
             'listing_type' => $args['listing_type'],
             'property_type' => trim((string) $args['property_type']),
             'location' => trim((string) $args['location']),
             'city' => trim((string) $args['city']),
-            'price' => $args['price'],
+            'price' => $price,
             'bedrooms' => $args['bedrooms'],
             'bathrooms' => $args['bathrooms'],
-            'area' => $args['area'],
+            'area' => $area,
             'district' => isset($args['district']) ? trim((string) $args['district']) : null,
             'title' => isset($args['title']) ? trim((string) $args['title']) : null,
             'description' => $args['description'] ?? null,
@@ -2908,10 +2918,10 @@ class MidaToolRegistry
                 'morada' => $payload['location'],
                 'concelho' => $payload['city'],
                 'freguesia' => $payload['district'] ?? null,
-                'preço' => $payload['price'],
+                'preço' => MidaEuroAmount::format($price),
                 'quartos' => $payload['bedrooms'],
                 'casas de banho' => $payload['bathrooms'],
-                'área m²' => $payload['area'],
+                'área' => MidaEuroAmount::format($area, 'm²'),
                 'título' => $payload['title'] ?? null,
                 'ano' => $payload['year_built'] ?? null,
                 'classe energética' => $payload['energy_rating'] ?? null,

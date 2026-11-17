@@ -181,6 +181,32 @@ class MidaCreateHouseToolTest extends TestCase
         $this->assertSame('Moradia T3', House::findOrFail($data['house_id'])->property_type);
     }
 
+    /** «240.000» é 240 mil (o mesmo defeito que o t3z viu na proposta de compra, #1433). */
+    public function test_a_pt_pt_price_is_read_once_previewed_as_read_and_stored_the_same(): void
+    {
+        $manager = $this->userWithRole('RealEstateManager');
+        [$ok, $data] = $this->tool($manager, ['price' => '240.000', 'area' => '108,5'] + self::FIELDS + ['dry_run' => true]);
+        $this->assertTrue($ok, json_encode($data));
+        $this->assertStringContainsString('240 000,00 €', json_encode($data, JSON_UNESCAPED_UNICODE));
+        $this->assertStringContainsString('108,50 m²', json_encode($data, JSON_UNESCAPED_UNICODE));
+
+        [$ok, $data] = $this->tool($manager, ['price' => '240.000', 'area' => '108,5'] + self::FIELDS + ['dry_run' => false]);
+        $this->assertTrue($ok, json_encode($data));
+        $house = House::findOrFail($data['house_id']);
+        $this->assertEquals(240000, (float) $house->price);
+        $this->assertEquals(108.5, (float) $house->area);
+    }
+
+    public function test_a_price_with_more_than_one_reading_is_refused_before_the_preview(): void
+    {
+        foreach (['1e5', '240,000', '240000.555', 'duzentos mil'] as $price) {
+            [$ok, $data] = $this->tool($this->userWithRole('RealEstateManager'), ['price' => $price] + self::FIELDS + ['dry_run' => true]);
+            $this->assertFalse($ok, "price {$price}");
+            $this->assertStringContainsString('Preço inválido', $data['error'] ?? '', "price {$price}");
+        }
+        $this->assertSame(0, House::count());
+    }
+
     public function test_the_screens_validation_still_applies(): void
     {
         [$ok] = $this->tool($this->userWithRole('RealEstateManager'), ['price' => 9999999999] + self::FIELDS + ['dry_run' => false]);
