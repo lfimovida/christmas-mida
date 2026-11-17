@@ -125,6 +125,23 @@ final class MidaChannelDoorwayTest extends TestCase
         $this->inbound('olá', ['nonce' => $nonce])[0]->assertStatus(409);
     }
 
+    public function test_a_stale_or_future_sent_at_is_refused_even_with_a_fresh_nonce(): void
+    {
+        $provider = $this->provider()->willAnswer('nunca');
+
+        foreach ([now()->subMinutes(16), now()->addMinutes(10), 'não é data'] as $sentAt) {
+            [$response, $nonce] = $this->inbound('olá', ['sent_at' => is_string($sentAt) ? $sentAt : $sentAt->utc()->toIso8601String()]);
+            $response->assertStatus(422)->assertJson(['error' => 'stale']);
+            $this->assertSigned($response, $nonce);
+        }
+        [$missing] = $this->inbound('olá', ['sent_at' => null]);
+        $missing->assertStatus(422);
+        $this->assertSame(0, MidaConversation::count(), 'no turn for a stale request');
+
+        [$fresh] = $this->inbound('olá', ['sent_at' => now()->subMinutes(4)->utc()->toIso8601String()]);
+        $fresh->assertOk();
+    }
+
     public function test_it_is_503_when_disabled_or_the_key_is_empty(): void
     {
         $provider = $this->provider()->alwaysAnswers('NUNCA');

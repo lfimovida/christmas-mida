@@ -29,7 +29,7 @@ use Throwable;
  * com a porta desligada ou sem chave, 401 com assinatura errada. Toda a resposta
  * depois da assinatura vai assinada sobre `<nonce>.<corpo>` no mesmo cabeçalho.
  *
- * Corpo: {channel, account, message_id, text (≤ 4000), nonce, sent_at}.
+ * Corpo: {channel, account, message_id, text (≤ 4000), nonce, sent_at (± 300 s do relógio do servidor)}.
  */
 class MidaChannelInboundController extends Controller
 {
@@ -42,6 +42,8 @@ class MidaChannelInboundController extends Controller
     public const MAX_TEXT = 4000;
 
     private const NONCE_TTL_SECONDS = 900;
+
+    public const MAX_CLOCK_SKEW_SECONDS = 300;
 
     public function handle(Request $request, MidaChatService $chat): Response
     {
@@ -65,6 +67,13 @@ class MidaChannelInboundController extends Controller
         // A signed request is good once: a captured one replayed is refused.
         if (! Cache::add('mida-channel-nonce:'.hash('sha256', $nonce), 1, now()->addSeconds(self::NONCE_TTL_SECONDS))) {
             return $this->plain(['error' => 'replayed'], 409);
+        }
+
+        // The nonce is remembered for 900 s; a request older (or newer) than
+        // 300 s is refused, so a captured one cannot come back after its nonce expired.
+        $sentAt = is_string($data['sent_at'] ?? null) ? strtotime($data['sent_at']) : false;
+        if ($sentAt === false || abs(time() - $sentAt) > self::MAX_CLOCK_SKEW_SECONDS) {
+            return $this->signed($key, $nonce, ['error' => 'stale'], 422);
         }
 
         $channel = $data['channel'] ?? null;
