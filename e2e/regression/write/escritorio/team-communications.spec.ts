@@ -45,11 +45,15 @@ test.describe('Comunicações do processo de imobiliário — CEO', () => {
     await expect(panel.getByTestId('team-whatsapp-window'), 'o seed apaga as mensagens: a janela começa fechada').toHaveAttribute('data-open', 'false');
     await expect(panel.getByTestId('team-whatsapp-window')).toContainText('só pode enviar um modelo');
 
-    // O ecrã já escolheu um modelo e não deixa escolher texto livre.
+    // O ecrã já escolheu um modelo e não deixa escolher texto livre. Since the
+    // #1240 validation (bcb1d5289) a template is shown as fixed text with a
+    // «não se altera» note, and the free-text box is not rendered at all.
     const select = panel.getByTestId('team-whatsapp-template');
     await expect(select).not.toHaveValue('');
     await expect(select.locator('option[value=""]')).toBeDisabled();
-    await expect(panel.getByLabel('Mensagem para o cliente')).toHaveAttribute('readonly', '');
+    await expect(panel.getByTestId('team-whatsapp-template-text')).not.toBeEmpty();
+    await expect(panel.getByTestId('team-whatsapp-template-fixed')).toHaveText('O texto do modelo não se altera: é o que a Meta aprova.');
+    await expect(panel.getByLabel('Mensagem para o cliente')).toHaveCount(0);
 
     // Linha do tempo: só o lembrete por email; o WhatsApp está vazio.
     const timeline = panel.getByTestId('team-communications-timeline');
@@ -77,9 +81,8 @@ test.describe('Comunicações do processo de imobiliário — CEO', () => {
     await gotoReady(page, path());
     const panel = page.getByTestId('team-whatsapp-panel');
     await panel.getByTestId('team-whatsapp-template').selectOption('lembrete_acao');
-    const textarea = panel.getByLabel('Mensagem para o cliente');
-    // Preenchido no servidor: primeiro nome do proprietário.
-    await expect(textarea).toHaveValue(/^Olá Proprietária! O processo de mediação do seu imóvel aguarda/);
+    // Preenchido no servidor: primeiro nome do proprietário (fixed text, no box).
+    await expect(panel.getByTestId('team-whatsapp-template-text')).toHaveText(/^Olá Proprietária! O processo de mediação do seu imóvel aguarda/);
 
     const sent = page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === sendRoute());
     await panel.getByRole('button', { name: 'Enviar' }).click();
@@ -116,6 +119,10 @@ test.describe('Comunicações do processo de imobiliário — CEO', () => {
     await expect(panel.getByTestId('team-communications-timeline').locator('li[data-direction="inbound"]').filter({ hasText: inbound })).toHaveCount(1);
     await expect(panel.getByTestId('team-whatsapp-window')).toHaveAttribute('data-open', 'true');
     await expect(panel.getByTestId('team-whatsapp-window')).toContainText('pode escrever livremente');
+    // #1240 validation (bcb1d5289): the composer follows the window without a
+    // reload — free text is chosen and the box appears.
+    await expect(panel.getByTestId('team-whatsapp-template')).toHaveValue('');
+    await expect(panel.getByLabel('Mensagem para o cliente')).toBeVisible();
 
     await page.reload();
     const select = page.getByTestId('team-whatsapp-panel').getByTestId('team-whatsapp-template');

@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { test, expect } from '../../../fixtures/test';
 import { gotoReady } from '../../../helpers/wait.helper';
 import { expectNoPageErrors } from '../../../helpers/page-errors.helper';
@@ -36,6 +36,17 @@ async function postAsPage(page: Page, url: string, data: Record<string, string>)
   });
 }
 
+/**
+ * The demo records are never reset, so every run adds messages to them; past
+ * WHATSAPP_COLLAPSE_THRESHOLD items the panel opens collapsed and hides the
+ * list. Expand it (the choice is remembered in localStorage across reloads).
+ */
+async function expandPanel(panel: Locator) {
+  const show = panel.getByRole('button', { name: /^Mostrar (comunicações|conversa)/ });
+  if (await show.isVisible()) await show.click();
+  await expect(panel.getByRole('button', { name: 'Recolher', exact: true })).toBeVisible();
+}
+
 test.describe('WhatsApp das equipas — CEO', () => {
   test.use({ role: 'ceo' });
   test.skip(!POLICY_ID || !PROCESS_ID, 'Sem E2E_WRITE_WA_POLICY_ID / E2E_WRITE_WA_PROCESS_ID (staging com a flag)');
@@ -48,6 +59,7 @@ test.describe('WhatsApp das equipas — CEO', () => {
       // LF-1772 (#1240): o painel passou a «Comunicações <equipa>».
       await expect(panel).toHaveAttribute('aria-label', `Comunicações ${s.team}`);
       await expect(panel.getByTestId('team-whatsapp-simulation-note')).toContainText('Nada é enviado ao cliente');
+      await expandPanel(panel);
 
       // LF-1772 (#1240): texto livre só com a janela de 24 h aberta. Os
       // registos da demo podem ter mais de 24 h: abre-a com uma mensagem do
