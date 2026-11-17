@@ -502,7 +502,7 @@ export function Composer({ mode, email, send, onClose }) {
                         const body = contentRef.current?.querySelector("textarea");
                         if (body) { e.preventDefault(); body.focus(); }
                     }}
-                    className="fixed inset-x-0 bottom-0 z-50 max-h-[95dvh] overflow-y-auto rounded-t-2xl bg-white p-4 shadow-lg focus:outline-none sm:bottom-auto sm:left-1/2 sm:top-1/2 sm:w-[calc(100%-2rem)] sm:max-w-2xl sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl sm:p-5"
+                    className="lf-lift-above-cookies fixed inset-x-0 z-50 max-h-[95dvh] overflow-y-auto rounded-t-2xl bg-white p-4 shadow-lg focus:outline-none sm:left-1/2 sm:right-auto sm:w-[calc(100%-2rem)] sm:max-w-2xl sm:-translate-x-1/2 sm:translate-y-1/2 sm:[--lf-lift-base:50vh] sm:rounded-2xl sm:p-5"
                 >
                     <ComposerForm mode={mode} email={email} send={send} onCancel={requestClose} onSent={onClose} onDirtyChange={setDirty} titleAs={DialogPrimitive.Title} />
                     {askDialog}
