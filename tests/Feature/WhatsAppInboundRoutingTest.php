@@ -242,6 +242,23 @@ class WhatsAppInboundRoutingTest extends TestCase
     // Revisão da PR #922
     // ---------------------------------------------------------------
 
+    public function test_a_second_message_on_a_refused_process_bumps_the_same_bell_entry(): void
+    {
+        [$proposal] = $this->makeWaProcess(creator: $this->makeWaUser('Consultant'));
+        $gestora = $this->makeWaUser('CreditTeamManager');
+        $proposal->forceFill(['stage' => 'Recusado RGPD', 'credit_manager_id' => $gestora->id])->save();
+
+        $this->text('wamid.B1');
+        $first = DatabaseNotification::where('notifiable_id', $gestora->id)->firstOrFail();
+        $this->travel(2)->minutes();
+        $this->text('wamid.B2');
+
+        $bells = DatabaseNotification::where('notifiable_id', $gestora->id)->get();
+        $this->assertCount(1, $bells, 'one entry per process within the window');
+        $this->assertSame(2, $bells->first()->data['data']['count'], '«(2 mensagens)»');
+        $this->assertTrue($bells->first()->created_at->gt($first->created_at), 'the entry climbs back to the top');
+    }
+
     public function test_the_assigned_credit_team_manager_is_told_without_a_link_to_the_queue(): void
     {
         [$proposal] = $this->makeWaProcess(creator: $this->makeWaUser('Consultant'));

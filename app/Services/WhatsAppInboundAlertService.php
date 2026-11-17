@@ -259,7 +259,12 @@ class WhatsAppInboundAlertService
             if ($existing) {
                 $data = $existing->data;
                 $data['data']['count'] = (int) ($data['data']['count'] ?? 1) + 1;
-                $data['data']['reply_until'] = $payload['data']['reply_until'];
+                // The RGPD-refused bell has no reply window (nobody answers on
+                // that process): reading the key there threw and the second
+                // message never bumped the entry.
+                if (array_key_exists('reply_until', $payload['data'])) {
+                    $data['data']['reply_until'] = $payload['data']['reply_until'];
+                }
                 $existing->data = $data;
                 $existing->created_at = now();
                 $existing->save();
