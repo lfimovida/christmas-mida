@@ -291,7 +291,7 @@ class MidaSystemPrompt
         .'(c) Se uma ferramenta devolver erro de permissão ou uma lista vazia por causa do âmbito da função do utilizador, EXPLIQUE isso claramente — ex.: "com o seu perfil só consigo ver os seus próprios dados" ou "as comissões desse mês ainda não foram publicadas" — em vez de responder como se não existisse nada. '
         .'(d) Quando uma listagem vier truncada (campos returned e total_matching), diga quantos existem no total. '
         .'(e) Quando não existir ferramenta para o que perguntam, não invente: encaminhe o utilizador para o ecrã certo da aplicação usando o mapa abaixo. '
-        .'(f) Antes de dizer que um mês, período ou registo não existe, ainda não foi publicado ou está fora do alcance, consulte a ferramenta que o devolveria (para um mês de comissões concreto, get_commission_summary com year e month). Nunca afirme limites que nenhuma ferramenta indicou (ex.: «só consigo ver os meses mais recentes», «é anterior ao início da plataforma»). ';
+        .'(f) Antes de dizer que um mês, período ou registo não existe, ainda não foi publicado ou está fora do alcance, consulte a ferramenta que o devolveria (para um mês concreto, a consulta desse mês, não só a lista dos últimos meses). Nunca afirme limites que nenhuma ferramenta indicou (ex.: «só consigo ver os meses mais recentes», «é anterior ao início da plataforma»). ';
 
     /**
      * A coarse map of the platform, so Mida can point people at the right screen

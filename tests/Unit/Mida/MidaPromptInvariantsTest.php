@@ -110,14 +110,14 @@ class MidaPromptInvariantsTest extends TestCase
     {
         $prompt = $this->promptFor('Consultant');
         $this->assertStringContainsString('consulte a ferramenta que o devolveria', $prompt);
-        $this->assertStringContainsString('get_commission_summary com year e month', $prompt);
+        $this->assertStringContainsString('para um mês concreto, a consulta desse mês', $prompt);
         $this->assertStringContainsString('Nunca afirme limites que nenhuma ferramenta indicou', $prompt);
 
         $defs = collect(app(MidaToolRegistry::class)->definitionsForUser(MidaEvalGrader::fakeUser('Consultant', 'Ana Ferreira')))
             ->keyBy('function.name');
         $months = $defs['list_commission_months']['function']['description'];
         $this->assertStringContainsString('no máximo 24', $months);
-        $this->assertStringContainsString('Para um mês concreto', $months);
+        $this->assertStringContainsString('Para um mês concreto (ex.: fevereiro de 2019) use get_commission_summary com year e month', $months);
     }
 
     public function test_prompt_forbids_saying_she_navigated_without_running_the_tool(): void
