@@ -23,6 +23,8 @@ export function buildBody({ channel, account, messageId, text, nonce = newNonce(
     account: String(account),
     message_id: String(messageId ?? ''),
     text,
+    // Only DMs reach ask() (index.js); the platform refuses a body without this signed flag.
+    direct: true,
     nonce,
     sent_at: sentAt.toISOString(),
   });

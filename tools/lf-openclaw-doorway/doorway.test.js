@@ -23,7 +23,8 @@ function platform({ reply = 'Olá!', status = 200, sign = true, wrongKey = false
 
 test('buildBody carries the contract fields', () => {
   const b = JSON.parse(buildBody({ channel: 'discord', account: 7, messageId: 'x', text: 't' }));
-  assert.deepEqual(Object.keys(b).sort(), ['account', 'channel', 'message_id', 'nonce', 'sent_at', 'text']);
+  assert.deepEqual(Object.keys(b).sort(), ['account', 'channel', 'direct', 'message_id', 'nonce', 'sent_at', 'text']);
+  assert.equal(b.direct, true);
   assert.equal(b.account, '7');
   assert.match(b.nonce, /^[A-Za-z0-9_-]{16,128}$/);
 });
@@ -82,8 +83,10 @@ test('the plugin claims the message with before_dispatch and never falls through
   assert.deepEqual(Object.keys(hooks), ['before_dispatch']);
   process.env.MIDA_DOORWAY_URL = 'http://127.0.0.1:1/x'; // nothing listens: connection refused
   process.env.MIDA_DOORWAY_KEY = KEY;
-  const r = await hooks.before_dispatch({ content: 'olá', channel: 'discord', messageId: 'm' }, { senderId: '1' });
+  const r = await hooks.before_dispatch({ content: 'olá', channel: 'discord', messageId: 'm', isGroup: false }, { senderId: '1' });
   assert.deepEqual(r, { handled: true, text: BUSY });
+  // Fail closed: a group message AND a message of unknown kind get silence, never a Mida answer.
   assert.deepEqual(await hooks.before_dispatch({ content: 'x', channel: 'discord', isGroup: true }, { senderId: '1' }), { handled: true });
-  assert.deepEqual(await hooks.before_dispatch({ content: 'x' }, {}), { handled: true, text: BUSY });
+  assert.deepEqual(await hooks.before_dispatch({ content: 'x', channel: 'discord' }, { senderId: '1' }), { handled: true });
+  assert.deepEqual(await hooks.before_dispatch({ content: 'x', isGroup: false }, {}), { handled: true, text: BUSY });
 });

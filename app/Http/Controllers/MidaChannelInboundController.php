@@ -29,7 +29,7 @@ use Throwable;
  * com a porta desligada ou sem chave, 401 com assinatura errada. Toda a resposta
  * depois da assinatura vai assinada sobre `<nonce>.<corpo>` no mesmo cabeçalho.
  *
- * Corpo: {channel, account, message_id, text (≤ 4000), nonce, sent_at (± 300 s do relógio do servidor)}.
+ * Corpo: {channel, account, message_id, text (≤ 4000), direct (true: só mensagens diretas), nonce, sent_at (± 300 s do relógio do servidor)}.
  */
 class MidaChannelInboundController extends Controller
 {
@@ -74,6 +74,13 @@ class MidaChannelInboundController extends Controller
         $sentAt = is_string($data['sent_at'] ?? null) ? strtotime($data['sent_at']) : false;
         if ($sentAt === false || abs(time() - $sentAt) > self::MAX_CLOCK_SKEW_SECONDS) {
             return $this->signed($key, $nonce, ['error' => 'stale'], 422);
+        }
+
+        // t41 a2 MED on #1480: only a direct message gets a turn. The doorway signs `direct: true`
+        // for DMs only; anything else (a group/server message, or a body without the flag) is
+        // refused before any lookup, so a person's Mida answer never goes to a shared channel.
+        if (($data['direct'] ?? null) !== true) {
+            return $this->signed($key, $nonce, ['error' => 'not_direct'], 422);
         }
 
         $channel = $data['channel'] ?? null;

@@ -4,7 +4,7 @@ An OpenClaw plugin that makes the gateway a pure doorway to Mida. The `before_di
 inbound message, POSTs it (signed) to `POST /mida/channel/inbound` on the platform and returns Mida's signed
 answer as the reply (`{ handled: true, text }`). OpenClaw runs no model: configure no provider. On timeout (60 s),
 HTTP error or a bad answer signature the user gets «A Mida está ocupada, tente daqui a pouco.» and the message
-never falls through to a model. Group/server messages are ignored (no reply).
+never falls through to a model. Only messages OpenClaw marks as direct (`isGroup === false`) are forwarded; group/server messages and messages of unknown kind get no reply (fail closed), and the platform also refuses a body without the signed `direct: true`. The target app is only `MIDA_DOORWAY_URL`: point it at a sanitized staging instead of DEV without any code change.
 
 ## Environment (gateway container)
 

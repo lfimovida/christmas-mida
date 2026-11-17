@@ -7,8 +7,10 @@ export default {
   description: 'Claims every inbound message and answers it with Mida (signed POST to the platform).',
   register(api) {
     api.on('before_dispatch', async (event, ctx) => {
-      // A group/server channel is never answered with a person's Mida data: stay silent.
-      if (event.isGroup === true) return { handled: true };
+      // Fail CLOSED (t41 a2 MED on #1480): only a message OpenClaw marks as direct (isGroup === false)
+      // is answered; a group/server message, or one whose kind is unknown, gets silence, so a person's
+      // Mida answer can never land in a shared channel. The platform also requires the signed direct flag.
+      if (event.isGroup !== false) return { handled: true };
       const account = ctx?.senderId ?? event.senderId;
       const channel = event.channel ?? ctx?.channelId;
       if (!account || !channel) return { handled: true, text: BUSY };

@@ -73,7 +73,7 @@ final class MidaChannelDoorwayTest extends TestCase
     private function inbound(string $text = 'olá', array $body = [], ?string $key = self::KEY, ?string $raw = null): array
     {
         $body = array_merge(['channel' => 'discord', 'account' => '1001', 'message_id' => 'm-'.Str::random(6),
-            'text' => $text, 'nonce' => 'nonce-'.Str::random(24), 'sent_at' => now()->utc()->toIso8601String()], $body);
+            'text' => $text, 'direct' => true, 'nonce' => 'nonce-'.Str::random(24), 'sent_at' => now()->utc()->toIso8601String()], $body);
         $raw ??= json_encode($body, JSON_UNESCAPED_UNICODE);
         $server = ['CONTENT_TYPE' => 'application/json', 'HTTP_ACCEPT' => 'application/json'];
         if ($key !== null) {
@@ -123,6 +123,18 @@ final class MidaChannelDoorwayTest extends TestCase
         [$first, $nonce] = $this->inbound('olá', ['nonce' => 'replay-nonce-0123456789ab']);
         $first->assertOk();
         $this->inbound('olá', ['nonce' => $nonce])[0]->assertStatus(409);
+    }
+
+    public function test_a_message_not_signed_as_direct_gets_no_turn(): void
+    {
+        $provider = $this->provider()->willAnswer('nunca');
+
+        foreach ([['direct' => false], ['direct' => null], ['direct' => 'true'], ['direct' => 1]] as $body) {
+            [$response, $nonce] = $this->inbound('olá', $body);
+            $response->assertStatus(422)->assertJson(['error' => 'not_direct']);
+            $this->assertSigned($response, $nonce);
+        }
+        $this->assertSame(0, MidaConversation::count(), 'a group message never reaches Mida');
     }
 
     public function test_a_stale_or_future_sent_at_is_refused_even_with_a_fresh_nonce(): void
