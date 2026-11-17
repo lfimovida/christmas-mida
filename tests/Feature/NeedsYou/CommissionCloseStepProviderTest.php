@@ -124,6 +124,13 @@ class CommissionCloseStepProviderTest extends NeedsYouTestCase
 
     public function test_only_the_financial_close_roles_get_it(): void
     {
+        // Numa instalação nova não há mês por fechar (LF-1687): uma comissão antiga
+        // faz o fecho existir, para que o «não recebe» dos outros papéis valha algo.
+        Commission::create([
+            'user_id' => $this->user('Consultant')->id, 'year' => $this->year - 1, 'month' => 1,
+            'commission_status_id' => CommissionStatus::where('slug', 'paid')->value('id'), 'net_amount' => 10,
+        ]);
+        $this->assertNotNull($this->group($this->fd, 'commission_close_step'));
         $this->assertNotNull($this->group($this->user('CEO'), 'commission_close_step'));
         foreach (['Consultant', 'CreditTeamManager', 'OperationsDirector', 'AdministrativeCoordinator'] as $role) {
             $this->assertNoItem($this->user($role), 'commission_close_step', $role);
