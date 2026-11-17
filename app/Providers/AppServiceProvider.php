@@ -476,7 +476,7 @@ class AppServiceProvider extends ServiceProvider
                 : back();
 
             return $to->withErrors([
-                'file' => 'Estás a enviar muitos ficheiros seguidos. Espera um minuto e carrega os restantes.',
+                'file' => 'Está a enviar muitos ficheiros seguidos. Aguarde um minuto e carregue os restantes.',
             ]);
         };
         RateLimiter::for('public-token-upload', fn (Request $request) => [
