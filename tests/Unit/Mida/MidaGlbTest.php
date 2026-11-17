@@ -138,6 +138,112 @@ class MidaGlbTest extends TestCase
         }
     }
 
+    /**
+     * 16/11, release #4: the artist's WebP export left three base-colour textures with no image
+     * (no `source`, no EXT_texture_webp). The upload was accepted and GLTFLoader then threw
+     * "reading 'uri'" in the preview, which fell back to the static portrait.
+     */
+    public function test_texture_and_image_references_used_by_materials_are_validated(): void
+    {
+        $usedTexture = fn (array $json) => $json['materials'][0]['pbrMetallicRoughness']['baseColorTexture']['index'];
+        $mutations = [
+            'texture with no image (Indy #4)' => ['sem imagem', function (&$json) use ($usedTexture) {
+                $json['textures'][$usedTexture($json)] = ['sampler' => 0];
+            }],
+            'EXT_texture_webp source out of range' => ['imagem inexistente', function (&$json) use ($usedTexture) {
+                $json['textures'][$usedTexture($json)]['extensions']['EXT_texture_webp']['source'] = 999999;
+            }],
+            'fallback source out of range' => ['imagem inexistente', function (&$json) use ($usedTexture) {
+                $json['textures'][$usedTexture($json)]['source'] = 999999;
+            }],
+            'texture sampler out of range' => ['sampler inexistente', function (&$json) use ($usedTexture) {
+                $json['textures'][$usedTexture($json)]['sampler'] = 999999;
+            }],
+            'material texture index out of range' => ['textura inexistente', fn (&$json) => $json['materials'][0]['pbrMetallicRoughness']['baseColorTexture']['index'] = 999999],
+            'extension texture index out of range' => ['textura inexistente', fn (&$json) => $json['materials'][0]['extensions']['KHR_materials_clearcoat']['clearcoatTexture'] = ['index' => 999999]],
+            'image bufferView out of range' => ['imagem do GLB é inválida', fn (&$json) => $json['images'][0]['bufferView'] = 999999],
+            'image without data' => ['imagem do GLB é inválida', fn (&$json) => $json['images'][0] = ['mimeType' => 'image/webp']],
+            'image format the viewer cannot decode' => ['formato', fn (&$json) => $json['images'][0]['mimeType'] = 'image/ktx2'],
+            // KTX2 is not supported yet (no transcoder in the viewer): its source is not a fallback.
+            'KTX2-only texture (KHR_texture_basisu)' => ['sem imagem', function (&$json) use ($usedTexture) {
+                $json['textures'][$usedTexture($json)] = ['sampler' => 0, 'extensions' => ['KHR_texture_basisu' => ['source' => 0]]];
+            }],
+            'primitive material out of range' => ['material inexistente', fn (&$json) => $json['meshes'][0]['primitives'][0]['material'] = 999999],
+            'textures container' => ['texturas do GLB são inválidas', fn (&$json) => $json['textures'] = 'broken'],
+        ];
+
+        foreach ($mutations as $label => [$message, $mutation]) {
+            $path = $this->mutate($mutation);
+            try {
+                MidaGlb::validate($path, 'bust');
+                $this->fail("O GLB inválido foi aceite: {$label}.");
+            } catch (InvalidArgumentException $exception) {
+                self::assertStringContainsString($message, $exception->getMessage(), $label);
+            } finally {
+                unlink($path);
+            }
+        }
+    }
+
+    public function test_valid_optional_textures_and_png_jpeg_fallbacks_are_accepted(): void
+    {
+        $variants = [
+            // An unused broken texture never reaches GLTFLoader (it loads textures per material).
+            'unused texture without image' => fn (&$json) => $json['textures'][] = ['sampler' => 0],
+            'material without any texture' => function (&$json) {
+                foreach ($json['materials'] as &$material) {
+                    unset($material['pbrMetallicRoughness']['baseColorTexture'], $material['normalTexture']);
+                }
+            },
+            'plain PNG/JPEG source, no extension' => function (&$json) {
+                $json['images'][0]['mimeType'] = 'image/png';
+                $json['images'][1]['mimeType'] = 'image/jpeg';
+                foreach ($json['textures'] as &$texture) {
+                    $texture = ['sampler' => 0, 'source' => $texture['extensions']['EXT_texture_webp']['source']];
+                }
+            },
+            'WebP with PNG fallback source' => function (&$json) {
+                $json['textures'][0]['source'] = 0;
+            },
+            'texture without sampler' => function (&$json) {
+                unset($json['textures'][0]['sampler']);
+            },
+        ];
+
+        foreach ($variants as $label => $mutation) {
+            $path = $this->mutate($mutation);
+            try {
+                $this->assertSame([], MidaGlb::validate($path, 'bust'), $label);
+            } finally {
+                unlink($path);
+            }
+        }
+    }
+
+    /**
+     * The real files from the artist are not committed (12–37 MB). Run locally with
+     * MIDA_GLB_SAMPLES_DIR pointing at a folder with indy-webp.glb (original WebP export),
+     * indy-webp-fixed.glb (same, without the three dangling references) and indy-png.glb.
+     */
+    public function test_artist_sample_files_when_available(): void
+    {
+        $dir = getenv('MIDA_GLB_SAMPLES_DIR');
+        if (! $dir || ! is_file("{$dir}/indy-webp.glb")) {
+            $this->markTestSkipped('MIDA_GLB_SAMPLES_DIR não definido: amostras da Indy indisponíveis.');
+        }
+
+        try {
+            MidaGlb::validate("{$dir}/indy-webp.glb", 'model');
+            $this->fail('O GLB WebP original da Indy foi aceite.');
+        } catch (InvalidArgumentException $exception) {
+            self::assertStringContainsString('COTTON Absolute Black', $exception->getMessage());
+        }
+        foreach (['indy-webp-fixed.glb', 'indy-png.glb'] as $file) {
+            $warnings = MidaGlb::validate("{$dir}/{$file}", 'model');
+            self::assertNotContains(MidaGlb::WARNING_NO_SKIN, $warnings, $file);
+        }
+    }
+
     public function test_malformed_semantic_containers_are_rejected_cleanly(): void
     {
         foreach ([

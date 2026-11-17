@@ -19,7 +19,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { router } from "@inertiajs/react";
 import { FaWhatsapp } from "react-icons/fa";
-import { loadCollapsed, saveCollapsed, unseenInbound } from "@/lib/whatsappPanel";
+import { defaultTemplateKey, loadCollapsed, saveCollapsed, unseenInbound } from "@/lib/whatsappPanel";
 
 export default function TeamWhatsAppPanel({ panel, userId, className = "mb-6" }) {
     const messages = panel?.messages ?? [];
@@ -27,9 +27,19 @@ export default function TeamWhatsAppPanel({ panel, userId, className = "mb-6" })
     const templates = panel?.templates ?? [];
     const windowOpen = panel?.window?.open ?? true;
     const [channel, setChannel] = useState("all");
-    const [template, setTemplate] = useState(() => (windowOpen || templates.length === 0 ? "" : templates[0].key));
+    const [template, setTemplate] = useState(() => defaultTemplateKey(windowOpen, templates));
+    // #1240 validation: when the window opens (the client wrote) or closes while
+    // the page is open, the choice follows it — free text when open, the first
+    // template when closed — so the banner and the box never disagree.
+    const [lastWindowOpen, setLastWindowOpen] = useState(windowOpen);
+    if (lastWindowOpen !== windowOpen) {
+        setLastWindowOpen(windowOpen);
+        setTemplate(defaultTemplateKey(windowOpen, templates));
+    }
     const storage = typeof window !== "undefined" ? window.localStorage : null;
-    const [collapsed, setCollapsed] = useState(() => loadCollapsed(storage, `team-${userId}`, messages.length));
+    // #1240 validation: with «Comunicações» the count is every item (emails too).
+    const itemCount = timeline ? timeline.length : messages.length;
+    const [collapsed, setCollapsed] = useState(() => loadCollapsed(storage, `team-${userId}`, itemCount));
     const [body, setBody] = useState("");
     const [inbound, setInbound] = useState("");
     const [busy, setBusy] = useState(false);
@@ -88,7 +98,7 @@ export default function TeamWhatsAppPanel({ panel, userId, className = "mb-6" })
                     </p>
                 </div>
                 <button type="button" onClick={toggle} className="min-h-[36px] rounded-full px-3 text-xs font-bold text-emerald-800 hover:bg-emerald-100" aria-expanded={!collapsed}>
-                    {collapsed ? `Mostrar conversa (${messages.length})` : "Recolher"}
+                    {collapsed ? `${timeline ? "Mostrar comunicações" : "Mostrar conversa"} (${itemCount})` : "Recolher"}
                 </button>
             </div>
 
@@ -178,18 +188,34 @@ export default function TeamWhatsAppPanel({ panel, userId, className = "mb-6" })
                         </div>
                     )}
                     <div className="flex flex-col gap-2 sm:flex-row">
-                        <label htmlFor={`team-wa-body-${panel.team}`} className="sr-only">Mensagem para o cliente</label>
-                        <textarea
-                            id={`team-wa-body-${panel.team}`}
-                            value={template ? (templates.find((t) => t.key === template)?.text ?? "") : body}
-                            onChange={(e) => setBody(e.target.value)}
-                            readOnly={!!template}
-                            maxLength={panel.max_body}
-                            rows={template ? 4 : 2}
-                            placeholder="Escrever ao cliente (simulação — não é enviado)"
-                            className={`min-h-[44px] flex-1 rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-emerald-500 focus:ring-emerald-500 ${template ? "bg-neutral-50 text-neutral-700" : ""}`}
-                        />
-                        <button type="submit" disabled={busy || (!template && !body.trim())} className="min-h-[44px] rounded-full bg-emerald-600 px-5 text-sm font-bold text-white disabled:cursor-not-allowed disabled:bg-neutral-300 disabled:text-neutral-600">
+                        {template ? (
+                            <div className="min-w-0 flex-1">
+                                <p
+                                    id={`team-wa-body-${panel.team}`}
+                                    className="whitespace-pre-wrap break-words rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm text-neutral-700"
+                                    data-testid="team-whatsapp-template-text"
+                                >
+                                    {templates.find((t) => t.key === template)?.text ?? ""}
+                                </p>
+                                <p className="mt-1 text-xs text-neutral-500" data-testid="team-whatsapp-template-fixed">
+                                    O texto do modelo não se altera: é o que a Meta aprova.
+                                </p>
+                            </div>
+                        ) : (
+                            <>
+                                <label htmlFor={`team-wa-body-${panel.team}`} className="sr-only">Mensagem para o cliente</label>
+                                <textarea
+                                    id={`team-wa-body-${panel.team}`}
+                                    value={body}
+                                    onChange={(e) => setBody(e.target.value)}
+                                    maxLength={panel.max_body}
+                                    rows={2}
+                                    placeholder="Escrever ao cliente (simulação — não é enviado)"
+                                    className="min-h-[44px] flex-1 rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-emerald-500 focus:ring-emerald-500"
+                                />
+                            </>
+                        )}
+                        <button type="submit" disabled={busy || (!template && !body.trim())} className="min-h-[44px] rounded-full bg-emerald-600 px-5 text-sm font-bold text-white disabled:cursor-not-allowed disabled:bg-neutral-300 disabled:text-neutral-600 sm:self-start">
                             {busy ? "A registar…" : "Enviar"}
                         </button>
                     </div>
@@ -265,7 +291,7 @@ function Timeline({ items, channel, setChannel }) {
                     const out = i.direction === "outbound";
                     return (
                         <li key={i.key} className="flex items-start gap-2" data-channel={i.channel} data-direction={i.direction}>
-                            <span className={`mt-1 shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold ${(CHIP[i.channel] ?? CHIP.whatsapp).cls}`}>
+                            <span className={`mt-1 w-20 shrink-0 rounded-full px-2 py-0.5 text-center text-[11px] font-bold ${(CHIP[i.channel] ?? CHIP.whatsapp).cls}`}>
                                 {(CHIP[i.channel] ?? CHIP.whatsapp).label}
                             </span>
                             <div className={`min-w-0 flex-1 rounded-2xl border px-3 py-2 ${out ? "border-amber-100 bg-amber-50/60" : "border-neutral-200 bg-white"}`}>

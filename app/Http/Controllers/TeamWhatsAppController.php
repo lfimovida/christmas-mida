@@ -169,7 +169,7 @@ class TeamWhatsAppController extends Controller
                 ->contact($policy->taxpayer_number, $policy->id, $policy->holder_name);
 
             return ['seguros', TeamWhatsApp::SUBJECT_POLICY, (int) $policy->id, $this->usablePhone($contact['phone'] ?? null),
-                ($contact['name'] ?? null) ?: $policy->holder_name, null, $policy];
+                TeamWhatsApp::policyClientName($contact, $policy), null, $policy];
         }
 
         if ($subject === 'imobiliario') {
@@ -181,7 +181,7 @@ class TeamWhatsAppController extends Controller
                 abort(403, 'Sem permissão para escrever ao cliente deste processo.');
             }
 
-            return ['imobiliario', TeamWhatsApp::SUBJECT_REAL_ESTATE, (int) $process->id, $this->usablePhone($process->owner_phone), $process->owner_name,
+            return ['imobiliario', TeamWhatsApp::SUBJECT_REAL_ESTATE, (int) $process->id, $this->usablePhone($process->owner_phone), TeamWhatsApp::realEstateClientName($process),
                 $process->owner_email, $process];
         }
 

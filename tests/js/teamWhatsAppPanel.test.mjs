@@ -7,6 +7,7 @@
 //
 // Correr: `node tests/js/teamWhatsAppPanel.test.mjs`.
 import assert from 'node:assert';
+import { readFileSync } from 'node:fs';
 import { loadModule, renderPage } from './renderPage.mjs';
 
 let passed = 0;
@@ -17,6 +18,7 @@ function test(name, fn) {
 }
 
 const Panel = (await loadModule('Components/TeamWhatsApp/TeamWhatsAppPanel.jsx')).default;
+const { defaultTemplateKey } = await loadModule('lib/whatsappPanel.js');
 
 const panel = {
     team: 'imobiliario', team_label: 'Imobiliário', team_phone: '+351910000001', team_active: true,
@@ -119,8 +121,39 @@ test('LF-1772: janela fechada = só modelo; o texto do modelo aparece e não se 
     const html = renderPage(Panel, { panel: { ...comms, window: { open: false, until: null, until_formatted: null } }, userId: 1 });
     assert.ok(/data-open="false"/.test(html) && html.includes('só pode enviar um modelo'), html);
     assert.ok(/<option value=""[^>]*disabled/.test(html), html);
-    assert.ok(/<textarea[^>]*readonly/i.test(html), html);
-    assert.ok(html.includes('Olá Maria! Falta o CPCV. Ana, Grupo L&amp;F'), html);
+    // #1240 validation: the chosen template shows its whole text (not a scrolling
+    // read-only box), says it cannot be edited, and there is no free-text box.
+    assert.ok(/data-testid="team-whatsapp-template-text"[^>]*>Olá Maria! Falta o CPCV\. Ana, Grupo L&amp;F</.test(html), html);
+    assert.ok(html.includes('O texto do modelo não se altera'), html);
+    assert.ok(!/<textarea/.test(html), html);
+});
+
+test('#1240: a escolha do modelo acompanha a janela (aberta = texto livre; fechada = primeiro modelo)', () => {
+    assert.strictEqual(defaultTemplateKey(true, comms.templates), '');
+    assert.strictEqual(defaultTemplateKey(false, comms.templates), 'cpcv_assinado');
+    assert.strictEqual(defaultTemplateKey(false, []), '');
+    const src = readFileSync(new URL('../../resources/js/Components/TeamWhatsApp/TeamWhatsAppPanel.jsx', import.meta.url), 'utf8');
+    // the choice is recomputed when the window changes, not only on mount
+    assert.ok(/if \(lastWindowOpen !== windowOpen\)[\s\S]{0,120}setTemplate\(defaultTemplateKey\(windowOpen, templates\)\)/.test(src), 'window change resets the choice');
+});
+
+test('#1240: recolhido conta todas as comunicações (emails incluídos), não só o WhatsApp', () => {
+    const onlyEmails = { ...comms, messages: [], timeline: [comms.timeline[1]] };
+    const store = { getItem: () => 'collapsed', setItem: () => {} };
+    globalThis.window = { localStorage: store };
+    try {
+        const html = renderPage(Panel, { panel: onlyEmails, userId: 1 });
+        assert.ok(html.includes('Mostrar comunicações (1)'), html);
+        assert.ok(!html.includes('(0)'), html);
+    } finally {
+        delete globalThis.window;
+    }
+});
+
+test('#1240: as etiquetas de canal têm largura fixa (mensagens alinhadas)', () => {
+    const html = renderPage(Panel, { panel: comms, userId: 1 });
+    const chips = html.match(/<span class="mt-1 w-20 shrink-0[^"]*"/g) || [];
+    assert.strictEqual(chips.length, 2, html);
 });
 
 test('LF-1772: quem só lê não vê a janela nem os modelos; sem timeline (painel antigo) fica como antes', () => {

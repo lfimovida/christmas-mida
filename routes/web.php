@@ -257,7 +257,9 @@ Route::middleware(['auth', 'verified'])->prefix('dev/popups')->group(function ()
 });
 
 // Public simulator routes (no auth required)
-Route::group(['prefix' => 'publico'], function () {
+// LF-100876: as páginas com {token} deste grupo levam um tecto de leituras por
+// IP (o limitador não conta mais nada) e Referrer-Policy: no-referrer.
+Route::group(['prefix' => 'publico', 'middleware' => [\App\Http\Middleware\NoReferrerOnTokenRoutes::class, 'throttle:public-token-view']], function () {
     Route::get('/simular/vida-pleno', [SimulateController::class, 'vpPublic'])->name('simulate.vp.public');
     Route::get('/simular/vida-habitacao', [SimulateController::class, 'vhPublic'])->name('simulate.vh.public');
     Route::get('/simular/saude', [SimulateController::class, 'healthPublic'])->name('simulate.health.public');
@@ -312,7 +314,7 @@ Route::group(['prefix' => 'publico'], function () {
 
     // RGPD consent (token-based, no auth)
     Route::get('/rgpd/{token}', [\App\Http\Controllers\RgpdConsentController::class, 'show'])->name('public.rgpd.show');
-    Route::post('/rgpd/{token}/aceitar', [\App\Http\Controllers\RgpdConsentController::class, 'accept'])->name('public.rgpd.accept');
+    Route::post('/rgpd/{token}/aceitar', [\App\Http\Controllers\RgpdConsentController::class, 'accept'])->middleware('throttle:public-token-action')->name('public.rgpd.accept');
     // LF-252: NIF-checked withdrawal, same limiter as the real-estate one.
     Route::post('/rgpd/{token}/recusar', [\App\Http\Controllers\RgpdConsentController::class, 'reject'])
         ->middleware('throttle:rgpd-withdrawal')
@@ -327,8 +329,8 @@ Route::group(['prefix' => 'publico'], function () {
     // RGPD do proprietário num processo de imobiliário (LF-1166) — o mesmo
     // mecanismo do crédito, noutra tabela e com o âmbito da mediação.
     Route::get('/rgpd-imobiliario/{token}', [\App\Http\Controllers\RealEstateRgpdConsentController::class, 'show'])->name('public.real-estate-rgpd.show');
-    Route::post('/rgpd-imobiliario/{token}/aceitar', [\App\Http\Controllers\RealEstateRgpdConsentController::class, 'accept'])->name('public.real-estate-rgpd.accept');
-    Route::post('/rgpd-imobiliario/{token}/recusar', [\App\Http\Controllers\RealEstateRgpdConsentController::class, 'reject'])->name('public.real-estate-rgpd.reject');
+    Route::post('/rgpd-imobiliario/{token}/aceitar', [\App\Http\Controllers\RealEstateRgpdConsentController::class, 'accept'])->middleware('throttle:public-token-action')->name('public.real-estate-rgpd.accept');
+    Route::post('/rgpd-imobiliario/{token}/recusar', [\App\Http\Controllers\RealEstateRgpdConsentController::class, 'reject'])->middleware('throttle:public-token-action')->name('public.real-estate-rgpd.reject');
     // LF-252: retirar DEPOIS de assinar (confirma com o NIF; idempotente).
     Route::post('/rgpd-imobiliario/{token}/retirar', [\App\Http\Controllers\RealEstateRgpdConsentController::class, 'withdraw'])
         ->middleware('throttle:rgpd-withdrawal')
@@ -349,16 +351,16 @@ Route::group(['prefix' => 'publico'], function () {
     // assinado (LF-1166 / decisão do Ricardo 22/09). Mesma mecânica do RGPD
     // acima: token de 64 caracteres, sem autenticação, sem sessão.
     Route::get('/contrato-angariacao/{token}', [\App\Http\Controllers\RealEstateListingContractController::class, 'show'])->name('public.real-estate-listing-contract.show');
-    Route::post('/contrato-angariacao/{token}', [\App\Http\Controllers\RealEstateListingContractController::class, 'upload'])->name('public.real-estate-listing-contract.upload');
+    Route::post('/contrato-angariacao/{token}', [\App\Http\Controllers\RealEstateListingContractController::class, 'upload'])->middleware('throttle:public-token-upload')->name('public.real-estate-listing-contract.upload');
     Route::get('/contrato-angariacao/{token}/documento', [\App\Http\Controllers\RealEstateListingContractController::class, 'document'])->name('public.real-estate-listing-contract.document');
 
     // O proprietário envia os documentos do imóvel pedidos (LF-100242, decisão
     // do Ricardo 23/09) — como o crédito faz com os documentos do cliente.
     Route::get('/documentos-imovel/{token}', [\App\Http\Controllers\RealEstatePropertyDocsController::class, 'show'])->name('public.real-estate-property-docs.show');
-    Route::post('/documentos-imovel/{token}', [\App\Http\Controllers\RealEstatePropertyDocsController::class, 'upload'])->name('public.real-estate-property-docs.upload');
-    Route::post('/documentos-imovel/{token}/submeter', [\App\Http\Controllers\RealEstatePropertyDocsController::class, 'submit'])->name('public.real-estate-property-docs.submit');
+    Route::post('/documentos-imovel/{token}', [\App\Http\Controllers\RealEstatePropertyDocsController::class, 'upload'])->middleware('throttle:public-token-upload')->name('public.real-estate-property-docs.upload');
+    Route::post('/documentos-imovel/{token}/submeter', [\App\Http\Controllers\RealEstatePropertyDocsController::class, 'submit'])->middleware('throttle:public-token-action')->name('public.real-estate-property-docs.submit');
     // LF-100383 — o proprietário remove um ficheiro seu ainda não aceite.
-    Route::delete('/documentos-imovel/{token}/{documentId}', [\App\Http\Controllers\RealEstatePropertyDocsController::class, 'delete'])->whereNumber('documentId')->name('public.real-estate-property-docs.delete');
+    Route::delete('/documentos-imovel/{token}/{documentId}', [\App\Http\Controllers\RealEstatePropertyDocsController::class, 'delete'])->whereNumber('documentId')->middleware('throttle:public-token-upload')->name('public.real-estate-property-docs.delete');
 
     // ---------------------------------------------- Imobiliário F5 (LF-100244)
 
@@ -378,7 +380,7 @@ Route::group(['prefix' => 'publico'], function () {
     Route::get('/propostas-imovel/{token}', [\App\Http\Controllers\RealEstateOfferChoiceController::class, 'show'])
         ->name('public.real-estate-offer-choice.show');
     Route::post('/propostas-imovel/{token}/escolher', [\App\Http\Controllers\RealEstateOfferChoiceController::class, 'choose'])
-        ->name('public.real-estate-offer-choice.choose');
+        ->middleware('throttle:public-token-action')->name('public.real-estate-offer-choice.choose');
     Route::get('/propostas-imovel/{token}/registo', [\App\Http\Controllers\RealEstateOfferChoiceController::class, 'register'])
         ->name('public.real-estate-offer-choice.register');
 
@@ -395,11 +397,11 @@ Route::group(['prefix' => 'publico'], function () {
     Route::get('/docs/{token}', [\App\Http\Controllers\DocumentUploadController::class, 'show'])->name('public.docs.show');
     Route::get('/docs/{token}/ver/{documentId}', [\App\Http\Controllers\DocumentUploadController::class, 'viewDocument'])->name('public.docs.view')
         ->where('documentId', '[0-9]{1,18}'); // LF-100471: id não numérico/enorme era um 500
-    Route::post('/docs/{token}/upload', [\App\Http\Controllers\DocumentUploadController::class, 'upload'])->name('public.docs.upload');
-    Route::delete('/docs/{token}/upload', [\App\Http\Controllers\DocumentUploadController::class, 'deleteUpload'])->name('public.docs.delete');
-    Route::post('/docs/{token}/submit', [\App\Http\Controllers\DocumentUploadController::class, 'submit'])->name('public.docs.submit');
+    Route::post('/docs/{token}/upload', [\App\Http\Controllers\DocumentUploadController::class, 'upload'])->middleware('throttle:public-token-upload')->name('public.docs.upload');
+    Route::delete('/docs/{token}/upload', [\App\Http\Controllers\DocumentUploadController::class, 'deleteUpload'])->middleware('throttle:public-token-upload')->name('public.docs.delete');
+    Route::post('/docs/{token}/submit', [\App\Http\Controllers\DocumentUploadController::class, 'submit'])->middleware('throttle:public-token-action')->name('public.docs.submit');
     // LF-1460 — «Enviar à gestora» da secção «Imóvel» (documentos para a avaliação).
-    Route::post('/docs/{token}/imovel/enviar', [\App\Http\Controllers\DocumentUploadController::class, 'submitProperty'])->name('public.docs.property-submit');
+    Route::post('/docs/{token}/imovel/enviar', [\App\Http\Controllers\DocumentUploadController::class, 'submitProperty'])->middleware('throttle:public-token-action')->name('public.docs.property-submit');
     // LF-1560 (fatia 2) — «Obter automaticamente» das Finanças / Segurança
     // Social: abrir, consultar e cancelar a sessão de login transmitido. O
     // login em si vai da página diretamente para o serviço de sessões.
@@ -423,7 +425,7 @@ Route::group(['prefix' => 'publico'], function () {
 
     // Bank choice — "Simulações e Comparações" (token-based, no auth; LF-100065)
     Route::get('/escolha/{token}', [\App\Http\Controllers\BankChoiceController::class, 'show'])->name('public.bank-choice.show');
-    Route::post('/escolha/{token}/confirmar', [\App\Http\Controllers\BankChoiceController::class, 'choose'])->name('public.bank-choice.choose');
+    Route::post('/escolha/{token}/confirmar', [\App\Http\Controllers\BankChoiceController::class, 'choose'])->middleware('throttle:public-token-action')->name('public.bank-choice.choose');
     Route::get('/escolha/{token}/fine/{fineId}', [\App\Http\Controllers\BankChoiceController::class, 'viewFine'])->name('public.bank-choice.fine')
         ->where('fineId', '[0-9]{1,18}'); // LF-100471
 });
@@ -1746,6 +1748,34 @@ Route::middleware('auth')->group(function () {
             ->whereIn('kind', \App\Models\MidaMeeting::ARTIFACTS)
             ->middleware('authz:authorizeMeeting')
             ->name('mida-meetings.artifact');
+    });
+
+    // LF-1558 — Marketing → Estúdio (imagens por IA). Quem entra decide
+    // MarketingStudioAccess (MARKETING_STUDIO_ENABLED + Configurações Gerais →
+    // marketing_studio_roles), chamada em cada método por authorizeStudio().
+    Route::middleware('verified')->prefix('marketing/estudio')->group(function () {
+        Route::get('/', [\App\Http\Controllers\MarketingStudioController::class, 'index'])
+            ->middleware('authz:authorizeStudio')
+            ->name('marketing-studio.index');
+        Route::post('/', [\App\Http\Controllers\MarketingStudioController::class, 'store'])
+            ->middleware(['authz:authorizeStudio', 'throttle:marketing-studio-generate'])
+            ->name('marketing-studio.store');
+        Route::get('/{generation}', [\App\Http\Controllers\MarketingStudioController::class, 'show'])
+            ->whereNumber('generation')
+            ->middleware('authz:authorizeStudio')
+            ->name('marketing-studio.show');
+        Route::post('/{generation}/regenerar', [\App\Http\Controllers\MarketingStudioController::class, 'regenerate'])
+            ->whereNumber('generation')
+            ->middleware(['authz:authorizeStudio', 'throttle:marketing-studio-generate'])
+            ->name('marketing-studio.regenerate');
+        Route::get('/{generation}/imagens/{index}', [\App\Http\Controllers\MarketingStudioController::class, 'file'])
+            ->whereNumber('generation')->whereNumber('index')
+            ->middleware('authz:authorizeStudio')
+            ->name('marketing-studio.file');
+        Route::delete('/{generation}', [\App\Http\Controllers\MarketingStudioController::class, 'destroy'])
+            ->whereNumber('generation')
+            ->middleware('authz:authorizeStudio')
+            ->name('marketing-studio.destroy');
     });
 
     // LF-264 — simulador de crédito interno: todos os perfis autenticados
