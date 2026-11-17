@@ -96,6 +96,17 @@ class RealEstateProcessController extends Controller
     }
 
     /**
+     * LF-1832 — quem pode pedir os documentos do imóvel ao proprietário (a
+     * regra de requestPropertyDocuments: canEdit 'property_documents'), para a
+     * Mida recusar antes de pré-visualizar. O chamador já verificou canOpen()
+     * e visibleTo().
+     */
+    public function canRequestPropertyDocuments(RealEstateProcess $process): bool
+    {
+        return $this->canEdit($process, 'property_documents');
+    }
+
+    /**
      * Quem pode fazer o quê num processo. Mesma forma do crédito, com uma
      * diferença deliberada: aqui o consultor trabalha o processo sozinho (não
      * há Gestor(a) de Crédito a meio), por isso pode mudar etapa, prioridade e
