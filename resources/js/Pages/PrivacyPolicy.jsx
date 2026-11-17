@@ -7,7 +7,7 @@ import LoginIconLink from "@/Components/Guest/LoginIconLink";
 // LF-100369 G4 — data FIXA da última alteração ao texto (era `new Date()`:
 // a página dizia que as condições mudavam todos os dias). Atualizar à mão
 // sempre que o texto desta página mudar.
-const LAST_UPDATED = "21 de maio de 2026";
+const LAST_UPDATED = "18 de novembro de 2026";
 
 export default function PrivacyPolicyPage() {
     return (
@@ -57,7 +57,7 @@ export default function PrivacyPolicyPage() {
                                     O Grupo Liberdade Financeira Unipessoal Lda. ("nós", "nosso" ou "empresa") respeita a sua privacidade e está comprometido em proteger os seus dados pessoais. Esta Política de Privacidade explica como recolhemos, utilizamos, partilhamos e protegemos as suas informações pessoais, em conformidade com o Regulamento Geral sobre a Proteção de Dados (RGPD) - Regulamento (UE) 2016/679 e a Lei n.º 58/2019, de 8 de agosto, que garante a execução do RGPD na ordem jurídica nacional.
                                 </p>
                                 <p className="text-neutral-800 leading-relaxed">
-                                    Ao utilizar o nosso site e serviços, aceita as práticas descritas nesta política. Se não concordar com esta política, não deve utilizar os nossos serviços.
+                                    Esta política informa sobre o tratamento dos seus dados; não lhe pede qualquer autorização. Quando um tratamento depende do seu consentimento, pedimo-lo à parte, de forma expressa (por exemplo, no pedido de consentimento enviado para cada processo ou no aviso de cookies).
                                 </p>
                             </section>
 
@@ -71,7 +71,11 @@ export default function PrivacyPolicyPage() {
                                     <p className="text-neutral-800 mb-2"><strong>NIPC:</strong> 515326720</p>
                                     <p className="text-neutral-800 mb-2"><strong>Morada:</strong> Rua Padre Américo, nº 300, 5000-761 Vila Cova, Vila Real, Portugal</p>
                                     <p className="text-neutral-800 mb-2"><strong>E-mail:</strong> geral@lfimovida.pt</p>
+                                    <p className="text-neutral-800 mb-2"><strong>Telefone:</strong> +351 912 653 866</p>
                                 </div>
+                                <p className="text-neutral-800 leading-relaxed mb-4">
+                                    Os pedidos e questões sobre os seus dados pessoais são tratados através do endereço <a href="mailto:geral@lfimovida.pt" className="text-accent-ink hover:underline">geral@lfimovida.pt</a>.
+                                </p>
                                 <p className="text-neutral-800 leading-relaxed">
                                     Os dados pessoais poderão igualmente ser tratados por empresas pertencentes ao Grupo L&amp;F, sempre que tal seja necessário para a prestação dos serviços solicitados pelo utilizador.
                                 </p>
@@ -89,7 +93,14 @@ export default function PrivacyPolicyPage() {
                                     <li><strong>Dados de navegação:</strong> endereço IP, tipo de navegador, páginas visitadas, tempo de permanência</li>
                                     <li><strong>Cookies e tecnologias similares:</strong> consulte a nossa <Link href={route("cookies")} className="text-accent-ink hover:underline">Política de Cookies</Link></li>
                                     <li><strong>Dados de comunicação:</strong> correspondência trocada connosco através de e-mail ou outros canais</li>
-                                    <li><strong>Dados profissionais e financeiros:</strong> informações necessárias à análise de propostas de seguros, crédito, financiamentos ou outros serviços solicitados</li>
+                                    <li><strong>Dados profissionais e financeiros:</strong> informações necessárias à análise de propostas de seguros, crédito, financiamentos ou outros serviços solicitados, incluindo IBAN e dados bancários, recibos de vencimento, declarações de IRS, extratos bancários e o mapa de responsabilidades do Banco de Portugal</li>
+                                    <li><strong>Documentos de identificação:</strong> imagem do Cartão de Cidadão ou de outro documento de identificação, com número e fotografia</li>
+                                    <li><strong>Dados de saúde:</strong> respostas a questionários de saúde, apenas quando necessárias para uma proposta de seguro de vida</li>
+                                    <li><strong>Consentimentos:</strong> o registo do consentimento que nos dá (incluindo a assinatura eletrónica, a data e o endereço IP)</li>
+                                    <li><strong>Mensagens:</strong> mensagens trocadas connosco por WhatsApp e e-mails enviados às caixas de correio da nossa equipa</li>
+                                    <li><strong>Reuniões:</strong> gravação, transcrição e ata de reuniões online, apenas quando autoriza a sua gravação</li>
+                                    <li><strong>Mediação imobiliária:</strong> dados de proprietários e compradores e documentos necessários ao negócio (por exemplo, contrato-promessa, documento de identificação e estado civil)</li>
+                                    <li><strong>Recrutamento e formação:</strong> currículo, documento de identificação, certificados e registo criminal de candidatos e formandos</li>
                                 </ul>
                             </section>
 
@@ -99,11 +110,12 @@ export default function PrivacyPolicyPage() {
                                     Utilizamos os seus dados pessoais para as seguintes finalidades:
                                 </p>
                                 <ul className="list-disc pl-6 mb-4 space-y-2 text-neutral-800">
-                                    <li><strong>Prestação de serviços solicitados:</strong> processamento de simulações de seguros, gestão de propostas e contratação de seguros</li>
+                                    <li><strong>Prestação de serviços solicitados:</strong> intermediação de crédito (análise do processo e envio às instituições de crédito), simulações, gestão de propostas e contratação de seguros, e mediação imobiliária</li>
+                                    <li><strong>Recrutamento e formação:</strong> análise de candidaturas e formação dos consultores da nossa rede</li>
                                     <li><strong>Comunicação:</strong> resposta a solicitações, envio de informações sobre os nossos serviços</li>
                                     <li><strong>Melhoria dos serviços:</strong> análise de utilização do site para melhorar a experiência do utilizador</li>
                                     <li><strong>Obrigações legais:</strong> cumprimento de obrigações legais e regulamentares aplicáveis ao sector segurador, financeiro e da intermediação de crédito</li>
-                                    <li><strong>Marketing:</strong> envio de comunicações comerciais (com o seu consentimento prévio)</li>
+                                    <li><strong>Marketing:</strong> envio de comunicações comerciais (com o seu consentimento prévio) e publicidade no nosso site, apenas depois de aceitar os cookies respetivos (ver a <Link href={route("cookies")} className="text-accent-ink hover:underline">Política de Cookies</Link>)</li>
                                     <li><strong>Prevenção de fraude:</strong> detecção e prevenção de actividades fraudulentas</li>
                                     <li>Gestão interna e administrativa das empresas do <strong>Grupo Liberdade Financeira Unipessoal Lda.</strong></li>
                                 </ul>
@@ -117,6 +129,7 @@ export default function PrivacyPolicyPage() {
                                 <ul className="list-disc pl-6 mb-4 space-y-2 text-neutral-800">
                                     <li><strong>Execução de contrato:</strong> para a prestação dos serviços solicitados</li>
                                     <li><strong>Consentimento:</strong> quando nos dá consentimento explícito para determinadas utilizações</li>
+                                    <li><strong>Consentimento explícito para dados de saúde:</strong> as respostas a questionários de saúde só são tratadas com o seu consentimento explícito, para a proposta de seguro a que se destinam</li>
                                     <li><strong>Obrigação legal:</strong> para cumprir obrigações legais aplicáveis ao sector segurador, financeiro e de intermediação de crédito</li>
                                     <li><strong>Interesse legítimo:</strong> para melhorar os nossos serviços, prevenir fraudes e assegurar a gestão administrativa e operacional do Grupo Liberdade Financeira Unipessoal Lda.</li>
                                 </ul>
@@ -129,24 +142,50 @@ export default function PrivacyPolicyPage() {
                                 </p>
                                 <ul className="list-disc pl-6 mb-4 space-y-2 text-neutral-800">
                                     <li><strong>Instituições financeiras e entidades de crédito parceiras:</strong> para análise e apresentação de propostas de financiamento ou crédito</li>
-                                    <li><strong>Prestadores de serviços:</strong> empresas que nos prestam serviços de apoio (hospedagem, análise de dados, etc.)</li>
+                                    <li><strong>Seguradoras parceiras</strong> (por exemplo, a Real Vida Seguros): para simulações, cotações e contratação de seguros</li>
+                                    <li><strong>Prestadores de serviços (subcontratantes):</strong> empresas que tratam dados por nossa conta, indicadas abaixo</li>
                                     <li><strong>Autoridades competentes:</strong> quando exigido por lei ou para cumprimento de obrigações regulamentares</li>
                                     <li><strong>Advogados e consultores:</strong> para defesa dos nossos interesses legais quando necessário</li>
                                     <li><strong>Empresas pertencentes ao Grupo Liberdade Financeira Unipessoal Lda.:</strong> para fins administrativos, comerciais, operacionais e de prestação dos serviços solicitados</li>
                                 </ul>
+                                <p className="text-neutral-800 leading-relaxed mb-4">
+                                    Os prestadores de serviços que tratam dados pessoais por nossa conta são:
+                                </p>
+                                <ul className="list-disc pl-6 mb-4 space-y-2 text-neutral-800">
+                                    <li><strong>Outsmartis</strong> (Portugal): desenvolvimento e manutenção da plataforma</li>
+                                    <li><strong>Hetzner Online GmbH</strong> (Alemanha): alojamento da plataforma, da base de dados e dos documentos</li>
+                                    <li><strong>Microsoft</strong> (Azure OpenAI e Azure Speech): inteligência artificial da assistente Mida, incluindo a leitura de documentos e a voz</li>
+                                    <li><strong>Fireworks AI</strong> (EUA): fornecedor alternativo de modelos de inteligência artificial</li>
+                                    <li><strong>Recall.ai</strong> (EUA, servidores na União Europeia): participação da Mida nas reuniões online cuja gravação autorizou</li>
+                                    <li><strong>Meta</strong> (WhatsApp, anúncios e formulários do Facebook e Instagram, Meta Pixel): mensagens consigo e publicidade</li>
+                                    <li><strong>Google</strong> (Google Ads): publicidade, apenas depois de aceitar os cookies respetivos</li>
+                                    <li><strong>OneSignal</strong> (EUA): notificações no telemóvel da nossa equipa, sem dados de clientes além do número do processo</li>
+                                    <li><strong>Bunny.net</strong> (União Europeia): tipos de letra do site</li>
+                                    <li><strong>Fornecedor de alojamento de correio eletrónico</strong> do Grupo L&amp;F: envio e receção de e-mails</li>
+                                </ul>
                                 <p className="text-neutral-800 leading-relaxed">
-                                    Garantimos que todos os terceiros que acedem aos seus dados cumprem as mesmas obrigações de protecção de dados.
+                                    Estes prestadores só tratam os dados segundo as nossas instruções e estão obrigados, por contrato, a protegê-los.
                                 </p>
                             </section>
 
                             <section className="mb-8">
-                                <h2 className="text-2xl font-bold text-primary mb-4">7. Conservação dos Dados</h2>
+                                <h2 className="text-2xl font-bold text-primary mb-4">7. Inteligência Artificial</h2>
+                                <p className="text-neutral-800 leading-relaxed mb-4">
+                                    A nossa equipa usa a Mida, uma assistente de inteligência artificial, para ler documentos que nos envia (por exemplo, o Cartão de Cidadão, recibos de vencimento ou a ficha de informação normalizada), preparar textos e responder a perguntas sobre os processos. Os modelos de inteligência artificial são fornecidos pelos prestadores indicados acima, que não usam os seus dados para treinar os modelos.
+                                </p>
+                                <p className="text-neutral-800 leading-relaxed">
+                                    Nenhuma decisão com efeitos jurídicos ou que o afete de forma significativa é tomada só pela inteligência artificial: a Mida prepara, e é sempre uma pessoa da nossa equipa que decide e envia.
+                                </p>
+                            </section>
+
+                            <section className="mb-8">
+                                <h2 className="text-2xl font-bold text-primary mb-4">8. Conservação dos Dados</h2>
                                 <p className="text-neutral-800 leading-relaxed mb-4">
                                     Conservamos os seus dados pessoais apenas pelo tempo necessário para as finalidades para as quais foram recolhidos, incluindo:
                                 </p>
                                 <ul className="list-disc pl-6 mb-4 space-y-2 text-neutral-800">
                                     <li>Durante a vigência da relação contratual</li>
-                                    <li>Após o termo do contrato, pelo período exigido por lei (geralmente 7 anos para documentos contabilísticos e fiscais)</li>
+                                    <li>Após o termo do contrato, pelo período exigido por lei: 10 anos para documentos contabilísticos e fiscais e 7 anos para os dados exigidos pela lei de prevenção do branqueamento de capitais</li>
                                     <li>Até que retire o seu consentimento, quando o tratamento se baseie no consentimento</li>
                                 </ul>
                                 <p className="text-neutral-800 leading-relaxed">
@@ -155,7 +194,7 @@ export default function PrivacyPolicyPage() {
                             </section>
 
                             <section className="mb-8">
-                                <h2 className="text-2xl font-bold text-primary mb-4">8. Os Seus Direitos</h2>
+                                <h2 className="text-2xl font-bold text-primary mb-4">9. Os Seus Direitos</h2>
                                 <p className="text-neutral-800 leading-relaxed mb-4">
                                     De acordo com o RGPD, tem os seguintes direitos:
                                 </p>
@@ -169,7 +208,7 @@ export default function PrivacyPolicyPage() {
                                     <li><strong>Direito de retirar o consentimento:</strong> pode retirar o consentimento a qualquer momento</li>
                                 </ul>
                                 <p className="text-neutral-800 leading-relaxed mb-4">
-                                    Para exercer estes direitos, contacte-nos através de: <a href="mailto:geral@lfimovida.pt" className="text-accent-ink hover:underline">geral@lfimovida.pt</a>
+                                    Para exercer estes direitos, contacte-nos através de: <a href="mailto:geral@lfimovida.pt" className="text-accent-ink hover:underline">geral@lfimovida.pt</a>. Pode também retirar o consentimento dado para um processo através da ligação enviada com o pedido de consentimento. Respondemos no prazo de um mês, que pode ser prorrogado nos termos do RGPD.
                                 </p>
                                 <p className="text-neutral-800 leading-relaxed">
                                     O titular dos dados poderá ainda apresentar reclamação junto da Comissão Nacional de Protecção de Dados (CNPD), caso considere que os seus dados estão a ser tratados em violação da legislação aplicável.
@@ -177,15 +216,14 @@ export default function PrivacyPolicyPage() {
                             </section>
 
                             <section className="mb-8">
-                                <h2 className="text-2xl font-bold text-primary mb-4">9. Segurança dos Dados</h2>
+                                <h2 className="text-2xl font-bold text-primary mb-4">10. Segurança dos Dados</h2>
                                 <p className="text-neutral-800 leading-relaxed mb-4">
                                     Implementamos medidas técnicas e organizativas adequadas para proteger os seus dados pessoais contra acesso não autorizado, alteração, divulgação ou destruição, incluindo:
                                 </p>
                                 <ul className="list-disc pl-6 mb-4 space-y-2 text-neutral-800">
-                                    <li>Criptografia de dados sensíveis</li>
-                                    <li>Controlos de acesso rigorosos</li>
+                                    <li>Cifragem de credenciais e de documentos sensíveis selecionados</li>
+                                    <li>Acesso aos dados restrito por perfil de utilizador</li>
                                     <li>Monitorização regular dos sistemas</li>
-                                    <li>Formação regular da equipa sobre protecção de dados</li>
                                 </ul>
                                 <p className="text-neutral-800 leading-relaxed">
                                     Apesar da adopção de medidas de segurança adequadas, nenhuma transmissão de dados através da Internet ou sistema de armazenamento electrónico pode ser garantida como absolutamente segura.
@@ -193,7 +231,7 @@ export default function PrivacyPolicyPage() {
                             </section>
 
                             <section className="mb-8">
-                                <h2 className="text-2xl font-bold text-primary mb-4">10. Transferências Internacionais</h2>
+                                <h2 className="text-2xl font-bold text-primary mb-4">11. Transferências Internacionais</h2>
                                 <p className="text-neutral-800 leading-relaxed mb-4">
                                     Alguns dos nossos prestadores de serviços podem estar localizados fora da União Europeia. Nesses casos, garantimos que são implementadas salvaguardas adequadas, tais como:
                                 </p>
@@ -203,12 +241,12 @@ export default function PrivacyPolicyPage() {
                                     <li>Outros mecanismos legais reconhecidos</li>
                                 </ul>
                                 <p className="text-neutral-800 leading-relaxed">
-                                    Alguns serviços utilizados pelo Grupo Liberdade Financeira Unipessoal Lda. poderão recorrer a fornecedores tecnológicos sediados fora do Espaço Económico Europeu, incluindo serviços de cloud, análise estatística, marketing e comunicação.
+                                    Em concreto, a Microsoft (parte do processamento de inteligência artificial pode ocorrer fora da União Europeia), a Fireworks AI, a Recall.ai, a Meta, a Google e a OneSignal são empresas com sede ou serviços nos Estados Unidos. Estas transferências assentam no Quadro de Privacidade de Dados UE-EUA, quando a empresa aderiu a ele, ou nas cláusulas contratuais tipo da Comissão Europeia.
                                 </p>
                             </section>
 
                             <section className="mb-8">
-                                <h2 className="text-2xl font-bold text-primary mb-4">11. Reclamações</h2>
+                                <h2 className="text-2xl font-bold text-primary mb-4">12. Reclamações</h2>
                                 <p className="text-neutral-800 leading-relaxed mb-4">
                                     Se considerar que o tratamento dos seus dados pessoais viola o RGPD, tem o direito de apresentar uma reclamação junto da autoridade de controlo competente:
                                 </p>
@@ -223,9 +261,9 @@ export default function PrivacyPolicyPage() {
                             </section>
 
                             <section className="mb-8">
-                                <h2 className="text-2xl font-bold text-primary mb-4">12. Alterações a Esta Política</h2>
+                                <h2 className="text-2xl font-bold text-primary mb-4">13. Alterações a Esta Política</h2>
                                 <p className="text-neutral-800 leading-relaxed mb-4">
-                                    Podemos atualizar esta Política de Privacidade periodicamente. Notificaremos sobre alterações significativas através do nosso site ou por e-mail. A data da última atualização encontra-se no topo desta página.
+                                    Podemos atualizar esta Política de Privacidade periodicamente. Publicamos as alterações nesta página. A data da última atualização encontra-se no topo desta página.
                                 </p>
                                 <p className="text-neutral-800 leading-relaxed">
                                     Recomendamos a consulta periódica desta Política de Privacidade para se manter informado sobre a forma como protegemos os seus dados pessoais.
@@ -233,7 +271,7 @@ export default function PrivacyPolicyPage() {
                             </section>
 
                             <section className="mb-8">
-                                <h2 className="text-2xl font-bold text-primary mb-4">13. Contacto</h2>
+                                <h2 className="text-2xl font-bold text-primary mb-4">14. Contacto</h2>
                                 <p className="text-neutral-800 leading-relaxed mb-4">
                                     Para questões sobre esta Política de Privacidade ou sobre o tratamento dos seus dados pessoais, contacte-nos:
                                 </p>

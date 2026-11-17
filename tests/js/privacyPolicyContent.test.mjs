@@ -1,0 +1,45 @@
+// LF-100017 (André 17/11): a Política de Privacidade diz a verdade sobre o que
+// a plataforma faz. Este teste fixa as decisões; a revisão semanal (lf-security)
+// compara a lista de prestadores com a configuração e abre um card se divergir.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+const src = readFileSync(new URL('../../resources/js/Pages/PrivacyPolicy.jsx', import.meta.url), 'utf8');
+
+test('não pede aceitação: usar o site não é consentimento', () => {
+    assert.doesNotMatch(src, /aceita as práticas descritas/);
+    assert.doesNotMatch(src, /não deve utilizar os nossos serviços/);
+});
+
+test('contacto de dados = geral@lfimovida.pt (sem DPO nomeado)', () => {
+    assert.match(src, /pedidos e questões sobre os seus dados pessoais são tratados através do endereço/);
+    assert.match(src, /mailto:geral@lfimovida\.pt/);
+});
+
+test('lista cada subcontratante em uso', () => {
+    for (const name of ['Outsmartis', 'Hetzner', 'Microsoft', 'Azure OpenAI', 'Fireworks AI', 'Recall.ai', 'Meta', 'WhatsApp', 'Google', 'OneSignal', 'Bunny.net', 'correio eletrónico']) {
+        assert.ok(src.includes(name), `prestador em falta: ${name}`);
+    }
+});
+
+test('secção sobre a Mida: sem decisões automatizadas', () => {
+    assert.match(src, /Inteligência Artificial<\/h2>/);
+    assert.match(src, /Nenhuma decisão com efeitos jurídicos/);
+});
+
+test('conservação: 10 anos fiscal e 7 anos branqueamento', () => {
+    assert.match(src, /10 anos para documentos contabilísticos e fiscais/);
+    assert.match(src, /7 anos para os dados exigidos pela lei de prevenção do branqueamento de capitais/);
+    assert.doesNotMatch(src, /geralmente 7 anos/);
+});
+
+test('não promete o que não existe (formação, aviso por e-mail)', () => {
+    assert.doesNotMatch(src, /Formação regular da equipa/);
+    assert.doesNotMatch(src, /através do nosso site ou por e-mail/);
+});
+
+test('secções numeradas em sequência', () => {
+    const nums = [...src.matchAll(/text-primary mb-4">(\d+)\. /g)].map((m) => Number(m[1]));
+    assert.deepEqual(nums, nums.map((_, i) => i + 1));
+});
