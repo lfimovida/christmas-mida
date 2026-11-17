@@ -484,6 +484,9 @@ class FineFieldMapper
      * whole loan is a fixed rate. Returns null when there is no fixed period to
      * reason about, leaving the text classifier in charge.
      */
+    /** #1033 — pontos percentuais: 3,40 e 3,4 são a mesma taxa; 1,9 e 3,4 não. */
+    private const SAME_RATE_TOLERANCE = 0.05;
+
     /**
      * LF-1724 — the index tenor in months when the «fixed period» the model read
      * is only the first revision period of a variable rate: it is no longer
@@ -503,6 +506,18 @@ class FineFieldMapper
 
         $wording = self::flatText($extracted['tipo_taxa']['value'] ?? null);
         if (str_contains($wording, 'mista') || str_contains($wording, 'fixa')) {
+            return null;
+        }
+
+        // #1033 a1 (t43): a promoção real — «1,9% fixa nos primeiros 6 meses,
+        // depois Euribor 6M + spread» — também cabe no prazo do indexante. O que
+        // a distingue do 1.º período de revisão é a taxa: a do 1.º período É a
+        // TAN; uma taxa fixa diferente da TAN é uma perna fixa a sério e fica
+        // mista, como no main. Sem uma das duas não há como comparar: a taxa
+        // fixa sozinha passa a TAN (abaixo), a TAN sozinha não decide nada.
+        $fixedRate = $extracted['taxa_fixa_taxa']['value'] ?? null;
+        $tan = $extracted['tan']['value'] ?? null;
+        if (is_numeric($fixedRate) && is_numeric($tan) && abs((float) $fixedRate - (float) $tan) > self::SAME_RATE_TOLERANCE) {
             return null;
         }
 

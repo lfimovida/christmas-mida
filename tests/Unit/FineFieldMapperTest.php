@@ -389,7 +389,51 @@ class FineFieldMapperTest extends TestCase
                 'prazo_meses' => ['value' => '360'],
                 'indexante' => ['value' => 'Euribor a 6 meses'],
             ], 'mista'],
+            // #1033 a1 (t43): a real promo fits the tenor too; its rate is not the TAN.
+            'promo 1,9% fixed 6 m, then Euribor 6 m, TAN 3,4: mista' => [[
+                'tipo_taxa' => ['value' => 'variável'],
+                'taxa_fixa_meses' => ['value' => '6'],
+                'taxa_fixa_taxa' => ['value' => '1,9'],
+                'tan' => ['value' => '3,4'],
+                'prazo_meses' => ['value' => '360'],
+                'indexante' => ['value' => 'Euribor a 6 meses'],
+            ], 'mista'],
+            'promo 2,0% fixed 12 m, then Euribor 12 m, TAN 3,5: mista' => [[
+                'tipo_taxa' => ['value' => 'taxa variável'],
+                'taxa_fixa_meses' => ['value' => '12'],
+                'taxa_fixa_taxa' => ['value' => '2,0'],
+                'tan' => ['value' => '3,5'],
+                'prazo_meses' => ['value' => '360'],
+                'indexante' => ['value' => 'Euribor 12M'],
+            ], 'mista'],
+            'first period at the TAN (3,40 vs 3,4): variavel_6m' => [[
+                'tipo_taxa' => ['value' => 'variável'],
+                'taxa_fixa_meses' => ['value' => '6'],
+                'taxa_fixa_taxa' => ['value' => '3,40'],
+                'tan' => ['value' => '3,4'],
+                'prazo_meses' => ['value' => '360'],
+                'indexante' => ['value' => 'Euribor a 6 meses'],
+            ], 'variavel_6m'],
         ];
+    }
+
+    /** #1033 a1 (t43): the promo's fixed rate and months survive; the TAN stays the variable one. */
+    public function test_a_promo_fixed_rate_below_the_tan_keeps_its_fixed_leg(): void
+    {
+        $result = $this->mapper->normalize(['cenarios' => [[
+            'tipo_taxa' => ['value' => 'variável'],
+            'taxa_fixa_meses' => ['value' => '6'],
+            'taxa_fixa_taxa' => ['value' => '1,9'],
+            'tan' => ['value' => '3,4'],
+            'spread' => ['value' => '0,9'],
+            'prazo_meses' => ['value' => '360'],
+            'indexante' => ['value' => 'Euribor a 6 meses'],
+        ]]]);
+
+        $scenario = $result['scenarios'][0];
+        $this->assertSame('mista', $scenario['type']);
+        $this->assertEqualsWithDelta(1.9, (float) str_replace(',', '.', (string) $scenario['extracted']['taxa_fixa_taxa']['value']), 0.0001, 'o 1,9% não desaparece');
+        $this->assertSame('6', (string) $scenario['extracted']['taxa_fixa_meses']['value']);
     }
 
     /** #1033 review: the first-period rate is not lost when the TAN came empty. */
