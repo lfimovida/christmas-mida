@@ -96,16 +96,6 @@ class RealEstateProcessController extends Controller
     }
 
     /**
-     * LF-1830 — quem pode registar uma proposta de compra neste processo (a
-     * regra de storeOffer: canEdit 'offers'), para a Mida recusar antes de
-     * pré-visualizar. O chamador já verificou canOpen() e visibleTo().
-     */
-    public function canManageOffers(RealEstateProcess $process): bool
-    {
-        return $this->canEdit($process, 'offers');
-    }
-
-    /**
      * LF-1833 — o imóvel pode ser ligado a um processo novo por quem está
      * autenticado (a regra de store: attachableHousesQuery), para a Mida
      * recusar antes de pré-visualizar e sem descrever o imóvel.
@@ -134,6 +124,16 @@ class RealEstateProcessController extends Controller
     public function canSendRgpd(RealEstateProcess $process): bool
     {
         return $this->canEdit($process, 'rgpd');
+    }
+
+    /**
+     * LF-1830 — quem pode registar uma proposta de compra neste processo (a
+     * regra de storeOffer: canEdit 'offers'), para a Mida recusar antes de
+     * pré-visualizar. O chamador já verificou canOpen() e visibleTo().
+     */
+    public function canManageOffers(RealEstateProcess $process): bool
+    {
+        return $this->canEdit($process, 'offers');
     }
 
     /**
