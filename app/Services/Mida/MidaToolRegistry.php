@@ -3206,9 +3206,16 @@ class MidaToolRegistry
             return $form;
         }
 
+        // t3z (MED): «250.000» é 250 mil para quem lê e 250,00 € para `numeric`.
+        // Só passa um valor com uma leitura; a pré-visualização mostra-o lido.
+        $amount = MidaEuroAmount::parse($args['amount']);
+        if ($amount === null || $amount <= 0) {
+            return $this->fail('Valor da proposta inválido: indique só o valor em euros, por exemplo 250000 ou 250.000,50.');
+        }
+
         $payload = array_filter([
             'buyer_name' => trim((string) $args['buyer_name']),
-            'amount' => $args['amount'],
+            'amount' => $amount,
             'buyer_email' => isset($args['buyer_email']) ? trim((string) $args['buyer_email']) : null,
             'buyer_phone' => isset($args['buyer_phone']) ? trim((string) $args['buyer_phone']) : null,
             'buyer_nif' => isset($args['buyer_nif']) ? trim((string) $args['buyer_nif']) : null,
@@ -3225,8 +3232,8 @@ class MidaToolRegistry
                 'ação' => 'REGISTAR uma proposta de compra (fica registada em seu nome)',
                 'processo' => $process->number ?? $process->id,
                 'comprador' => $payload['buyer_name'],
-                'valor (€)' => $payload['amount'],
-                'preço pedido (€)' => $house?->askingPrice(),
+                'valor' => MidaEuroAmount::format($amount),
+                'preço pedido' => $house?->askingPrice() !== null ? MidaEuroAmount::format((float) $house->askingPrice()) : null,
                 'email' => $payload['buyer_email'] ?? null,
                 'telefone' => $payload['buyer_phone'] ?? null,
                 'NIF' => $payload['buyer_nif'] ?? null,
@@ -5152,7 +5159,7 @@ class MidaToolRegistry
                         'properties' => [
                             'process' => ['type' => 'string', 'description' => 'Número do processo de Imobiliário (como aparece no ecrã) ou o seu id.'],
                             'buyer_name' => ['type' => 'string', 'description' => 'Nome do comprador.'],
-                            'amount' => ['type' => 'number', 'description' => 'Valor da proposta em euros.'],
+                            'amount' => ['type' => 'number', 'description' => 'Valor da proposta em euros, só o número (ex.: 250000).'],
                             'buyer_email' => ['type' => 'string'],
                             'buyer_phone' => ['type' => 'string'],
                             'buyer_nif' => ['type' => 'string'],

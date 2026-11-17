@@ -51,7 +51,7 @@ class MidaRealEstateOfferToolTest extends TestCase
 
     private function offer(array $extra = []): array
     {
-        return ['process' => $this->process->number, 'buyer_name' => 'João Comprador SINTETICO', 'amount' => 225000] + $extra;
+        return $extra + ['process' => $this->process->number, 'buyer_name' => 'João Comprador SINTETICO', 'amount' => 225000];
     }
 
     public function test_offered_only_to_whoever_opens_the_real_estate_processes(): void
@@ -141,6 +141,30 @@ class MidaRealEstateOfferToolTest extends TestCase
 
         $this->assertFalse($ok);
         $this->assertSame($expected, $data['error'] ?? null);
+        $this->assertSame(0, RealEstateOffer::count());
+    }
+
+    /** t3z (MED) — «250.000» é 250 mil: lido como tal, mostrado como tal, gravado como tal. */
+    public function test_a_pt_pt_amount_is_read_once_previewed_as_read_and_stored_the_same(): void
+    {
+        [$ok, $data] = $this->tool($this->consultant, $this->offer(['amount' => '250.000', 'dry_run' => true]));
+        $this->assertTrue($ok, json_encode($data));
+        $this->assertStringContainsString('250 000,00 €', json_encode($data, JSON_UNESCAPED_UNICODE));
+
+        foreach (['250.000' => 250000.0, '250.000,50' => 250000.5, '1500,5' => 1500.5, 225000 => 225000.0] as $given => $stored) {
+            [$ok, $data] = $this->tool($this->consultant, $this->offer(['amount' => $given, 'dry_run' => false]));
+            $this->assertTrue($ok, json_encode($data));
+            $this->assertEquals($stored, (float) $this->process->offers()->latest('id')->value('amount'), "amount {$given}");
+        }
+    }
+
+    public function test_an_amount_with_more_than_one_reading_is_refused_before_the_preview(): void
+    {
+        foreach (['1e5', '250,000', '250000.555', 'duzentos mil', '-100', 0] as $amount) {
+            [$ok, $data] = $this->tool($this->consultant, $this->offer(['amount' => $amount, 'dry_run' => true]));
+            $this->assertFalse($ok, "amount {$amount}");
+            $this->assertStringContainsString('Valor da proposta inválido', $data['error'] ?? '', "amount {$amount}");
+        }
         $this->assertSame(0, RealEstateOffer::count());
     }
 
