@@ -113,6 +113,27 @@ final class OrganogramaAccess
         return User::query()->whereDoesntHave('roles', fn ($q) => $q->where('name', 'Inactive'));
     }
 
+    /**
+     * LF-1687 — o topo da hierarquia: ninguém está acima do CEO, por isso ele
+     * nunca está «sem supervisor». No organograma é a raiz da árvore mesmo sem
+     * ninguém ativo abaixo (OrganogramaController::buildTree), e o motor
+     * «Precisa de ti» não o conta (UsersWithoutSupervisorProvider) — numa
+     * empresa só com o CEO a lista «Sem supervisor» está vazia, não diz «1».
+     */
+    public const HIERARCHY_ROOT_ROLES = ['CEO'];
+
+    /** O papel (o primeiro, como node() do organograma) é o topo da hierarquia? */
+    public static function isHierarchyRoot(?string $role): bool
+    {
+        return $role !== null && in_array($role, self::HIERARCHY_ROOT_ROLES, true);
+    }
+
+    /** Os utilizadores ativos do topo da hierarquia (para o NOT IN do fornecedor). */
+    public static function hierarchyRootUsersQuery(): \Illuminate\Database\Eloquent\Builder
+    {
+        return self::activeUsersQuery()->whereHas('roles', fn ($q) => $q->whereIn('name', self::HIERARCHY_ROOT_ROLES));
+    }
+
     /** @return list<string> STAFF_ROLES ∪ os papéis da definição de âmbito. */
     public static function roles(): array
     {

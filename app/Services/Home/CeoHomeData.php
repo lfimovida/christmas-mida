@@ -31,7 +31,8 @@ use Illuminate\Support\Facades\DB;
  *  - crédito escriturado = SUM(fundings.deed_amount) por deed_date, janela de
  *    12 meses de fundingTargetWindowStart() (LF-1390);
  *  - carteira = contagem das apólices ativas (wallets);
- *  - «em atraso» = AtRiskPolicyService::counts(null)['cards']['overdue'] (charges);
+ *  - «em atraso» = AtRiskPolicyService::counts(scopeFor($user))['cards']['overdue']
+ *    (o recorte de reminders.at-risk / Cobranças: empresa para o CEO);
  *  - Top 3 = DashboardController::topSellersByApi do MÊS ANTERIOR (Ponto 118).
  *
  * Cada bloco é guardado pelo MESMO ajudante que o ecrã de destino usa hoje
@@ -44,8 +45,14 @@ use Illuminate\Support\Facades\DB;
  */
 final class CeoHomeData
 {
-    /** Chaves do motor «Precisa de ti» (LF-1710) que o bloco «Só tu podes decidir» mostra, pela ordem do Figma. */
-    public const NEEDS_YOU_KEYS = ['credit_without_gc', 'commission_close_step', 'leads_unowned_24h', 'users_without_supervisor'];
+    /**
+     * Chaves do motor «Precisa de ti» (LF-1710) que o bloco «Só tu podes decidir»
+     * mostra, PELA ORDEM do Figma / C1 §3 (crédito, escrituras, leads, pessoas):
+     * os grupos são reordenados por esta lista, não pela prioridade do motor.
+     * Decisão 17/11 (LF-1687 ## Decisions): escrituras = deeds_to_register, o
+     * stepper do fecho (commission_close_step) fica fora da v1 do CEO.
+     */
+    public const NEEDS_YOU_KEYS = ['credit_without_gc', 'deeds_to_register', 'leads_unowned_24h', 'users_without_supervisor'];
 
     /** Meses dos gráficos e das linhas de tendência (o atual = até hoje). */
     public const MONTHS = 6;
@@ -84,7 +91,7 @@ final class CeoHomeData
             ->whereNull('cancel_date');
 
         $needsYou = Features::needsYou()
-            ? $this->needsYou->for($user, self::NEEDS_YOU_KEYS)->toArray()
+            ? self::inSpecOrder($this->needsYou->for($user, self::NEEDS_YOU_KEYS)->toArray())
             : null;
 
         return [
@@ -93,7 +100,7 @@ final class CeoHomeData
             'can' => $can,
             'premiums' => $can['production'] ? $this->premiums($active, $today) : null,
             'credit' => $can['credit'] ? $this->credit($today) : null,
-            'wallet' => $can['wallets'] ? $this->wallet($active, $today, $can['atRisk']) : null,
+            'wallet' => $can['wallets'] ? $this->wallet($user, $active, $today, $can['atRisk']) : null,
             'needsYou' => $needsYou,
             'mida' => $can['mida'] ? $this->mida($active, $today, $needsYou) : null,
             'top' => $can['ranking'] ? $this->top($today, $activeStatusId) : null,
@@ -106,11 +113,38 @@ final class CeoHomeData
         return [
             'production' => DashboardAccess::allowsRoute($user, 'dashboard.production'),
             'credit' => DashboardAccess::allowsRoute($user, 'dashboard.credit'),
-            'wallets' => DashboardAccess::allowsRoute($user, 'dashboard.wallets'),
+            // O número é a carteira de TODA a empresa: além da rota, só quem lê
+            // o valor de carteira de toda a gente (paineis.carteiras_valor_todos,
+            // DashboardAccess::walletValuesFor === true). A coordenação, que abre
+            // a rota mas só vê a sua rede, não recebe o bloco.
+            'wallets' => DashboardAccess::allowsRoute($user, 'dashboard.wallets')
+                && DashboardAccess::walletValuesFor($user) === true,
             'atRisk' => HomepageNavigationAccess::atRiskPolicies($user),
             'ranking' => NationalCoordinatorBlockedRoutes::allows($user),
-            'mida' => MidaAccess::chatForUser($user, request()),
+            // A MESMA resposta com que o widget monta (HandleInertiaRequests
+            // midaEnabled = forUser): os botões do cartão abrem o widget, logo o
+            // cartão só existe quando o widget existe. chatForUser inclui a porta
+            // da Academia, que não monta o widget — daria botões mortos.
+            'mida' => MidaAccess::forUser($user, request()),
         ];
+    }
+
+    /**
+     * Os grupos pela ordem de NEEDS_YOU_KEYS (C1 §3 «nesta ordem»), não pela
+     * prioridade do motor; um grupo fora da lista fica no fim, pela ordem em que veio.
+     *
+     * @param  array{total: int, groups: list<array<string, mixed>>}  $needsYou
+     * @return array{total: int, groups: list<array<string, mixed>>}
+     */
+    public static function inSpecOrder(array $needsYou): array
+    {
+        $rank = array_flip(self::NEEDS_YOU_KEYS);
+        $groups = $needsYou['groups'];
+        $order = array_keys($groups);
+        usort($order, fn (int $a, int $b) => [$rank[$groups[$a]['key']] ?? PHP_INT_MAX, $a] <=> [$rank[$groups[$b]['key']] ?? PHP_INT_MAX, $b]);
+        $needsYou['groups'] = array_values(array_map(fn (int $i) => $groups[$i], $order));
+
+        return $needsYou;
     }
 
     // ------------------------------------------------------------------ 2.1 / B4
@@ -165,7 +199,7 @@ final class CeoHomeData
     // ------------------------------------------------------------------ 2.3
 
     /** @param  callable(): Builder  $active */
-    private function wallet(callable $active, Carbon $today, bool $canSeeAtRisk): array
+    private function wallet(User $user, callable $active, Carbon $today, bool $canSeeAtRisk): array
     {
         $policies = (int) $active()->count();
 
@@ -182,9 +216,13 @@ final class CeoHomeData
 
         $overdue = null;
         if ($canSeeAtRisk) {
-            // charges(): CEO = CHARGES_COMPANY_WIDE_ROLES → $ownerIds = null. Sem
+            // O MESMO recorte da página para onde o botão leva (reminders.at-risk
+            // e Cobranças: AtRiskPolicyService::scopeFor): o CEO e a Financeira
+            // veem a empresa ('all' → null); um SuperAdmin com seguros vê a sua
+            // equipa, nunca um número mais largo do que a página lhe mostra. Sem
             // sincronização ainda (last_sync null) a linha não aparece (§6).
-            $summary = $this->atRisk->counts(null, ['overdue']);
+            [$scope] = AtRiskPolicyService::scopeFor($user);
+            $summary = $this->atRisk->counts(is_array($scope) ? $scope : null, ['overdue']);
             if ($summary['last_sync'] !== null) {
                 $overdue = [
                     'policies' => (int) ($summary['cards']['overdue']['policies'] ?? 0),
@@ -206,22 +244,28 @@ final class CeoHomeData
     /**
      * O resumo é calculado dos números (sem chamada ao modelo): «A semana fechou
      * com N apólices e M escrituras. Há K coisas que só tu podes decidir hoje.»
+     * A semana = os últimos 7 dias (hoje e os 6 anteriores, spec 2.6), com
+     * limite superior: uma data futura não conta. Com o motor «Precisa de ti»
+     * desligado ($needsYou null) a segunda frase não existe: B3 está escondido,
+     * não vazio, e a Mida não afirma o que não contou.
      *
      * @param  callable(): Builder  $active
      * @param  array{total: int, groups: list<array<string, mixed>>}|null  $needsYou
      */
     private function mida(callable $active, Carbon $today, ?array $needsYou): array
     {
-        $weekAgo = $today->copy()->subDays(7)->toDateString();
-        $policies = (int) $active()->where('start_date', '>=', $weekAgo)->count();
-        $deeds = (int) Funding::query()->where('deed_date', '>=', $weekAgo)->count();
-        $rows = $needsYou === null ? 0 : count($needsYou['groups']);
+        $week = [$today->copy()->subDays(6)->toDateString(), $today->toDateString()];
+        $policies = (int) $active()->whereBetween('start_date', $week)->count();
+        $deeds = (int) Funding::query()->whereBetween('deed_date', $week)->count();
 
         $summary = 'A semana fechou com ' . self::plural($policies, 'apólice', 'apólices')
-            . ' e ' . self::plural($deeds, 'escritura', 'escrituras') . '. ';
-        $summary .= $rows > 0
-            ? 'Há ' . ($rows === 1 ? '1 coisa que só tu podes decidir hoje.' : "{$rows} coisas que só tu podes decidir hoje.")
-            : 'Hoje não há nada à tua espera.';
+            . ' e ' . self::plural($deeds, 'escritura', 'escrituras') . '.';
+        if ($needsYou !== null) {
+            $rows = count($needsYou['groups']);
+            $summary .= ' ' . ($rows > 0
+                ? 'Há ' . ($rows === 1 ? '1 coisa que só tu podes decidir hoje.' : "{$rows} coisas que só tu podes decidir hoje.")
+                : 'Hoje não há nada à tua espera.');
+        }
 
         return [
             'summary' => $summary,

@@ -46,8 +46,26 @@ class CommissionCloseStepProviderTest extends NeedsYouTestCase
         return [$item->title, $item->subtitle, $item->url, $item->actionLabel];
     }
 
+    public function test_a_fresh_install_has_nothing_to_close(): void
+    {
+        // Nunca houve sincronização nem comissões: o fecho nunca começou (LF-1687).
+        $this->assertNoItem($this->fd, 'commission_close_step', 'Sem RVS e sem comissões não há mês por fechar.');
+
+        // Bastou uma comissão antiga para o fecho existir: o passo 1 volta.
+        Commission::create([
+            'user_id' => $this->user('Consultant')->id, 'year' => $this->year - 1, 'month' => 1,
+            'commission_status_id' => CommissionStatus::where('slug', 'paid')->value('id'), 'net_amount' => 10,
+        ]);
+        [$title] = $this->step();
+        $this->assertSame("Atualizar dados da Real Vida de {$this->name}", $title);
+    }
+
     public function test_the_steps_follow_each_other_until_the_month_is_paid(): void
     {
+        // Uma sincronização antiga: o fecho já existe nesta instalação.
+        $older = Carbon::create($this->year, $this->month, 1)->subMonth();
+        RvsSync::create(['year' => (int) $older->year, 'month' => (int) $older->month]);
+
         // 1 — Real Vida do mês
         [$title, $subtitle, $url] = $this->step();
         $this->assertSame("Atualizar dados da Real Vida de {$this->name}", $title);

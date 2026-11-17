@@ -48,7 +48,7 @@ export function lisbonTime(date = new Date()) {
     }
 }
 
-/** As linhas do bloco B3: os grupos do motor, pela ordem em que chegam, achatados. */
+/** As linhas do bloco B3: os grupos do motor, já pela ordem do spec (CeoHomeData::inSpecOrder), achatados. */
 export function needsYouRows(needsYou) {
     const groups = Array.isArray(needsYou?.groups) ? needsYou.groups : [];
     return groups.flatMap((g) => (Array.isArray(g.items) ? g.items : []).map((item) => ({ ...item, group: g.key })));

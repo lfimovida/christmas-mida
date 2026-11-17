@@ -10,8 +10,10 @@ use App\Support\OrganogramaAccess;
 /**
  * #16 «{N} pessoas sem supervisor no organograma» (quem reestrutura a rede
  * inteira: Qe b). O conjunto «Sem supervisor» de OrganogramaController::buildTree,
- * numa só contagem SQL com a mesma regra: ativos, sem superior ativo e sem
- * ninguém ativo abaixo. UsersWithoutSupervisorProviderTest compara com a árvore.
+ * numa só contagem SQL com a mesma regra: ativos, sem superior ativo, sem
+ * ninguém ativo abaixo e fora do topo da hierarquia (o CEO é a raiz, nunca
+ * «sem supervisor»: OrganogramaAccess::HIERARCHY_ROOT_ROLES).
+ * UsersWithoutSupervisorProviderTest compara com a árvore.
  */
 final class UsersWithoutSupervisorProvider extends AbstractProvider
 {
@@ -49,6 +51,8 @@ final class UsersWithoutSupervisorProvider extends AbstractProvider
             ->where(fn ($q) => $q->whereNull('users.supervisor_id')->orWhereNotIn('users.supervisor_id', $active()))
             // e sem ninguém ativo abaixo (NOT IN sem NULLs: o filtro whereNotNull é obrigatório)
             ->whereNotIn('users.id', OrganogramaAccess::activeUsersQuery()->whereNotNull('users.supervisor_id')->select('users.supervisor_id'))
+            // e não é o topo da hierarquia (LF-1687: o CEO nunca está «sem supervisor»)
+            ->whereNotIn('users.id', OrganogramaAccess::hierarchyRootUsersQuery()->select('users.id'))
             ->count();
     }
 

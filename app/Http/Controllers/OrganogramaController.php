@@ -407,6 +407,15 @@ class OrganogramaController extends Controller
         }
         unset($node);
 
+        // LF-1687 — o topo da hierarquia (CEO) é raiz mesmo sem ninguém ativo
+        // abaixo: ninguém está acima dele, logo nunca está «Sem supervisor».
+        // A mesma regra que UsersWithoutSupervisorProvider aplica em SQL.
+        foreach ($users as $u) {
+            if ($u->hasAnyRole(OrganogramaAccess::HIERARCHY_ROOT_ROLES)) {
+                $linked[$u->id] = true;
+            }
+        }
+
         // Roots = linked users whose supervisor is not in the set (or null)
         // These are the top of the hierarchy chains
         foreach ($mapped as $id => $node) {

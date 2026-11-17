@@ -20,6 +20,7 @@ class NeedsYouCatalogueTest extends TestCase
         'credit_fine_to_check', 'credit_report_to_write', 'credit_send_to_banks', 'credit_pending_on_gc',
         'credit_without_gc', 'commission_close_step', 'commission_receipt_due', 'monthly_commitment_unfilled',
         'post_training_call_due', 'users_without_supervisor', 'insurer_proposals_stalled', 'rvs_sync_stale',
+        'deeds_to_register', // LF-1687 (C1 §3 linha 2)
     ];
 
     public function test_every_configured_provider_is_well_formed_and_the_keys_are_unique(): void

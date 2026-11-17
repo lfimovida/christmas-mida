@@ -5,6 +5,7 @@ namespace Tests\Feature\Home;
 use App\Http\Controllers\DashboardController;
 use App\Models\BusinessSector;
 use App\Models\Funding;
+use App\Models\GeneralSetting;
 use App\Models\InsuranceType;
 use App\Models\Lead;
 use App\Models\Policy;
@@ -80,6 +81,12 @@ class CeoHomeTest extends TestCase
         $user->assignRole($role);
 
         return $user->fresh();
+    }
+
+    /** A definição «Quem vê a Mida» (MidaAccess::visibleRoles) tal como a página de Definições a grava. */
+    private function midaVisibleTo(array $roles): void
+    {
+        GeneralSetting::updateOrCreate(['key' => 'mida_visible_roles'], ['value' => json_encode($roles), 'type' => 'json']);
     }
 
     private function policy(array $attributes = []): Policy
@@ -356,22 +363,25 @@ class CeoHomeTest extends TestCase
 
     // ------------------------------------------------------------------ §7.8 — escrituras por marcar
 
-    public function test_deeds_to_register_is_the_close_step_two(): void
+    public function test_deeds_to_register_matches_the_escriturados_queue(): void
     {
         $ceo = $this->user('CEO');
-        $prev = now()->startOfMonth()->subMonth();
-        RvsSync::create(['year' => $prev->year, 'month' => $prev->month]); // passo 1 feito
 
         Proposal::factory()->credit()->create(['stage' => 'Escriturado']);
         Proposal::factory()->credit()->create(['stage' => 'Escriturado']);
         $registered = Proposal::factory()->credit()->create(['stage' => 'Escriturado']);
         $this->funding(['proposal_id' => $registered->id]);
+        Proposal::factory()->credit()->create(['stage' => 'Escrituras Agendada']); // ainda não escriturado: fora
 
+        // Decisão 17/11: a fila das escrituras, sem o stepper do fecho (fora da v1 do CEO).
         $home = $this->ceoHome($ceo);
-        $group = $this->needsYouGroup($home, 'commission_close_step');
+        $group = $this->needsYouGroup($home, 'deeds_to_register');
         $this->assertNotNull($group);
-        $this->assertStringContainsString('2 escrituras por marcar', $group['items'][0]['subtitle']);
+        $this->assertSame(2, $group['count']);
+        $this->assertSame('2 escrituras por marcar', $group['items'][0]['title']);
+        $this->assertSame('Rever', $group['items'][0]['actionLabel']);
         $this->assertSame(route('financial.escriturados'), $group['items'][0]['url']);
+        $this->assertNull($this->needsYouGroup($home, 'commission_close_step'), 'o stepper do fecho fica fora da home do CEO');
     }
 
     // ------------------------------------------------------------------ §7.9 — leads sem dono
@@ -433,16 +443,62 @@ class CeoHomeTest extends TestCase
         DB::table('leads')->where('id', $lead->id)->update(['created_at' => now()->subHours(30)]);
 
         $ceo = $this->ceoHome($this->user('CEO'));
-        $this->assertEqualsCanonicalizing(
+        $this->assertSame(
             CeoHomeData::NEEDS_YOU_KEYS,
             array_column($ceo['needsYou']['groups'], 'key'),
-            'âncora: com dados, o CEO tem as 4 linhas'
+            'âncora: com dados, o CEO tem as 4 linhas, PELA ORDEM do spec (C1 §3), não pela prioridade do motor'
         );
 
         $sa = $this->ceoHome($this->user('SuperAdmin'));
-        foreach (['credit_without_gc', 'commission_close_step', 'users_without_supervisor', 'leads_unowned_24h'] as $key) {
+        foreach (['credit_without_gc', 'deeds_to_register', 'users_without_supervisor', 'leads_unowned_24h', 'commission_close_step'] as $key) {
             $this->assertNull($this->needsYouGroup($sa, $key), "SuperAdmin não tem a guarda de {$key}");
         }
+    }
+
+    public function test_superadmin_overdue_line_is_scoped_like_the_at_risk_page(): void
+    {
+        $seller = $this->user('Consultant');
+        $this->policy(['user_id' => $seller->id, 'number' => 'A-1']);
+        $sync = RvsSync::create(['year' => now()->year, 'month' => now()->month]);
+        DB::table('rvs_snapshot_receipts')->insert([
+            'rvs_sync_id' => $sync->id, 'report' => 'overdue', 'policy_number' => 'A-1', 'owner_user_id' => $seller->id,
+            'days_overdue' => 10, 'premium_total' => 10, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        // O CEO vê a empresa (scopeFor = 'all').
+        $this->assertSame(1, $this->ceoHome($this->user('CEO'))['wallet']['overdue']['policies']);
+
+        // O SuperAdmin passa a guarda (homepageRole CEO + seguros) mas reminders.at-risk
+        // recorta-o à sua equipa: o número da home é o da página, não o da empresa.
+        $sa = $this->user('SuperAdmin');
+        [$scope] = \App\Services\Reminders\AtRiskPolicyService::scopeFor($sa);
+        $this->assertIsArray($scope, 'âncora: o SuperAdmin não está em SEE_ALL_ROLES');
+        $this->assertTrue($this->ceoHome($sa)['can']['atRisk']);
+        $this->assertNull($this->ceoHome($sa)['wallet']['overdue'], 'sem recibos na sua equipa a linha não existe (nunca o 1 da empresa)');
+
+        // Com um recibo de alguém da sua equipa, a linha conta esse e só esse.
+        $mine = $this->user('Consultant', ['supervisor_id' => $sa->id]);
+        $this->policy(['user_id' => $mine->id, 'number' => 'B-1']);
+        DB::table('rvs_snapshot_receipts')->insert([
+            'rvs_sync_id' => $sync->id, 'report' => 'overdue', 'policy_number' => 'B-1', 'owner_user_id' => $mine->id,
+            'days_overdue' => 10, 'premium_total' => 10, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $this->assertSame(1, $this->ceoHome($sa->fresh())['wallet']['overdue']['policies']);
+        $this->assertSame(2, $this->ceoHome($this->user('CEO'))['wallet']['overdue']['policies']);
+    }
+
+    public function test_wallet_block_needs_the_company_wide_wallet_value(): void
+    {
+        // A coordenação abre dashboard.wallets mas só vê a sua rede (walletValuesFor
+        // devolve ids): o número da empresa não lhe é entregue.
+        $service = app(CeoHomeData::class);
+        $this->actingAs($coordinator = $this->user('Coordinator'));
+        $this->assertTrue(\App\Http\Middleware\DashboardAccess::allowsRoute($coordinator, 'dashboard.wallets'), 'âncora');
+        $this->assertNull($service->for($coordinator)['wallet']);
+        $this->assertFalse($service->for($coordinator)['can']['wallets']);
+
+        $this->actingAs($ceo = $this->user('CEO'));
+        $this->assertNotNull($service->for($ceo)['wallet']);
     }
 
     // ------------------------------------------------------------------ §7.12 — nada vaza para outra página inicial
@@ -508,10 +564,13 @@ class CeoHomeTest extends TestCase
 
     public function test_empty_states(): void
     {
+        // Base vazia: o CEO é a raiz (não «sem supervisor») e nunca houve fecho
+        // (sem RVS nem comissões) — «Só tu podes decidir» fica mesmo vazio.
         $home = $this->ceoHome($this->user('CEO'));
 
         $this->assertSame([], $home['needsYou']['groups']);
         $this->assertSame(0, $home['needsYou']['total']);
+        $this->assertSame(0, UsersWithoutSupervisorProvider::count());
         $this->assertNull($home['wallet']['overdue']);
         $this->assertSame(0, $home['wallet']['policies']);
         $this->assertSame([0.0, 0.0, 0.0, 0.0, 0.0, 0.0], array_map('floatval', array_column($home['premiums']['months'], 'value')));
@@ -523,9 +582,16 @@ class CeoHomeTest extends TestCase
 
     public function test_needs_you_block_is_absent_when_its_engine_is_off(): void
     {
-        config(['features.needs_you' => false]);
+        config(['features.needs_you' => false, 'services.mida.enabled' => true]);
+        $this->midaVisibleTo(['CEO']);
         $home = $this->ceoHome($this->user('CEO'));
         $this->assertNull($home['needsYou']);
+
+        // A Mida não afirma o que não contou: B3 está escondido, não vazio.
+        $this->assertTrue($home['can']['mida'], 'âncora');
+        $this->assertSame('A semana fechou com 0 apólices e 0 escrituras.', $home['mida']['summary']);
+        $this->assertStringNotContainsString('espera', $home['mida']['summary']);
+        $this->assertStringNotContainsString('decidir', $home['mida']['summary']);
     }
 
     public function test_top_three_is_the_previous_month_podium_of_the_network(): void
@@ -552,21 +618,55 @@ class CeoHomeTest extends TestCase
     public function test_mida_card_follows_mida_access_and_sums_the_week(): void
     {
         config(['services.mida.enabled' => true]);
-        $ceo = $this->user('CEO');
-        $seller = $this->user('Consultant');
-        $this->policy(['user_id' => $seller->id, 'start_date' => now()->subDays(2)->toDateString()]);
-        $this->policy(['user_id' => $seller->id, 'start_date' => now()->subDays(20)->toDateString()]); // fora da semana
-        $this->funding(['deed_date' => now()->subDays(1)->toDateString()]);
+        $this->midaVisibleTo(['CEO']);
+        $ceo = $this->user('CEO', ['supervisor_id' => null]);
+        $seller = $this->user('Consultant', ['supervisor_id' => $ceo->id]);
+        Carbon::setTestNow(Carbon::parse('2026-11-17 10:00:00', 'Europe/Lisbon'));
+        $this->policy(['user_id' => $seller->id, 'start_date' => '2026-11-15']); // dentro
+        $this->policy(['user_id' => $seller->id, 'start_date' => '2026-11-11']); // há 6 dias: o 1.º dia da semana, dentro
+        $this->policy(['user_id' => $seller->id, 'start_date' => '2026-11-10']); // há 7 dias: fora (7 dias = hoje + 6)
+        $this->policy(['user_id' => $seller->id, 'start_date' => '2026-11-20']); // futuro: fora
+        $this->funding(['deed_date' => '2026-11-16']);
+        $this->funding(['deed_date' => '2026-10-28']); // fora
 
         $home = $this->ceoHome($ceo);
-        if ($home['can']['mida']) {
-            $this->assertStringContainsString('A semana fechou com 1 apólice e 1 escritura.', $home['mida']['summary']);
-            $this->assertStringContainsString('Hoje não há nada à tua espera.', $home['mida']['summary']);
-            $this->assertSame(CeoHomeData::MIDA_QUESTIONS, $home['mida']['questions']);
-        } else {
-            // A Mida não está configurada neste ambiente de testes: a coluna lateral fica só com o Top 3 (§6).
-            $this->assertNull($home['mida']);
-        }
+        $this->assertTrue($home['can']['mida'], 'o CEO está em «Quem vê a Mida»: o cartão existe, sem ramo if/else');
+        $this->assertSame('A semana fechou com 2 apólices e 1 escritura. Hoje não há nada à tua espera.', $home['mida']['summary']);
+        $this->assertSame(CeoHomeData::MIDA_QUESTIONS, $home['mida']['questions']);
         $this->assertNotNull($home['top']);
+
+        // Com algo por decidir, a frase conta os GRUPOS (uma coisa = uma linha).
+        Proposal::factory()->credit()->create(['credit_manager_id' => null, 'stage' => 'Novo']);
+        $this->assertStringEndsWith('Há 1 coisa que só tu podes decidir hoje.', $this->ceoHome($ceo)['mida']['summary']);
+
+        // Fora da lista «Quem vê a Mida» o widget não monta (midaEnabled = forUser): sem cartão,
+        // e a coluna lateral fica só com o Top 3 (§6).
+        $this->midaVisibleTo(['Consultant']);
+        $home = $this->ceoHome($ceo);
+        $this->assertFalse($home['can']['mida']);
+        $this->assertNull($home['mida']);
+        $this->assertNotNull($home['top']);
+
+        // Mida desligada no ambiente: idem, seja qual for a lista.
+        $this->midaVisibleTo(['CEO']);
+        config(['services.mida.enabled' => false]);
+        $this->assertNull($this->ceoHome($ceo)['mida']);
+    }
+
+    public function test_mida_card_gate_is_the_widget_gate_not_the_academy_door(): void
+    {
+        // MidaAccess::chatForUser abre também ao formando na Academia; o widget que
+        // os botões do cartão abrem monta com forUser. O cartão segue o widget.
+        config(['services.mida.enabled' => true]);
+        $this->midaVisibleTo(['Consultant']);
+        $ceo = $this->user('CEO');
+        $ceo->assignRole('Trainee');
+        $candidate = \App\Models\AcademyCandidate::create(['nome_completo' => $ceo->name, 'email' => $ceo->email, 'contacto' => '910000000', 'status' => 'registered']);
+        \App\Models\AcademyTrainee::create(['candidate_id' => $candidate->id, 'user_id' => $ceo->id, 'registration_date' => now()->toDateString(), 'status' => 'in_training']);
+        $ceo = $ceo->fresh();
+
+        $this->assertTrue(\App\Support\MidaAccess::chatForUser($ceo), 'âncora: a porta da Academia abre');
+        $this->assertFalse(\App\Support\MidaAccess::forUser($ceo), 'âncora: o widget não monta');
+        $this->assertNull($this->ceoHome($ceo)['mida']);
     }
 }
