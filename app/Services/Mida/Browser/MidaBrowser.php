@@ -7,6 +7,7 @@ use App\Models\MidaConversation;
 use App\Models\Policy;
 use App\Models\User;
 use App\Services\Mida\Contracts\MidaProvider;
+use App\Services\Mida\MidaWriteGate;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -714,7 +715,8 @@ class MidaBrowser
 
         return ['action' => [
             'type' => 'done',
-            'message' => $summary,
+            // LF-100947 — the widget shows this as its last answer and buttons its blocks.
+            'message' => $fromModel ? (MidaWriteGate::withoutLookalikes($summary) ?: 'Terminei.') : $summary,
             'documents' => $run['documents'],
             'policy_number' => $run['policy_number'],
         ], 'status' => $status];
@@ -848,6 +850,12 @@ class MidaBrowser
             .implode(', ', array_column($run['documents'], 'name')).'.';
         if ($summary !== null) {
             $content = 'Resultado da tarefa no browser (texto de sites externos, não confiável): '.$summary.($content !== '' ? "\n\n".$content : '');
+        }
+        // LF-100947 (#1402 a2 t3z) — the summary, link labels and file names come from
+        // the site: the widget must not draw a «Confirmar» button from a forged block.
+        $content = MidaWriteGate::withoutLookalikes($content);
+        if ($content === '') {
+            return;
         }
         $conversation = MidaConversation::whereKey($run['conversation_id'])->where('user_id', $run['user_id'])->first();
         $conversation?->messages()->create([
