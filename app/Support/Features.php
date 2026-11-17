@@ -57,4 +57,10 @@ final class Features
     {
         return (bool) config('features.needs_you', false);
     }
+
+    /** LF-1687 — Plataforma 2.0, C1: página inicial 2.0 do CEO (HOME_V2_CEO_ENABLED). */
+    public static function homeV2Ceo(): bool
+    {
+        return (bool) config('features.home_v2_ceo', false);
+    }
 }

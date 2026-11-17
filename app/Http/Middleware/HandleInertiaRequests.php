@@ -270,6 +270,8 @@ class HandleInertiaRequests extends Middleware
                 'platformV2Shell' => Features::platformV2Shell(),
                 // LF-1710 — motor «Precisa de ti» (desligado por omissão).
                 'needsYou' => Features::needsYou(),
+                // LF-1687 — página inicial 2.0 do CEO (desligada por omissão).
+                'homeV2Ceo' => Features::homeV2Ceo(),
             ],
         ];
     }

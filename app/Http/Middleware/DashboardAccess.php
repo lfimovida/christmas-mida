@@ -246,6 +246,25 @@ class DashboardAccess
         'dashboard.payments' => ['AdministrativeCoordinator'],
     ];
 
+    /**
+     * LF-1687 — a resposta do mapa para um utilizador e uma rota do grupo, sem
+     * passar pelo pedido: a página inicial 2.0 só desenha um indicador quando a
+     * rota para onde ele leva abre a este utilizador. A MESMA regra do handle()
+     * (SELF_SCOPED passa; senão ROUTE_ROLES), sem o desvio do Coordenador Nacional.
+     */
+    public static function allowsRoute(?\App\Models\User $user, string $routeName): bool
+    {
+        if ($user === null) {
+            return false;
+        }
+        if (in_array($routeName, self::SELF_SCOPED, true)) {
+            return true;
+        }
+        $allowed = self::ROUTE_ROLES[$routeName] ?? [];
+
+        return $allowed !== [] && $user->hasAnyRole($allowed);
+    }
+
     public function handle(Request $request, Closure $next): Response
     {
         $user = $request->user();

@@ -168,6 +168,32 @@ class DashboardController extends Controller
         return now()->startOfDay()->subYearNoOverflow()->addDay();
     }
 
+    /**
+     * [Ponto 118] O pódio dos seguros: as $limit pessoas destes papéis com mais
+     * API (base + complementar) em apólices ativas iniciadas na janela. A MESMA
+     * consulta do separador Pessoal (index) e do «Top 3» da página inicial 2.0
+     * do CEO (LF-1687), para os dois ecrãs nunca discordarem.
+     *
+     * @param  list<string>  $roles
+     * @return list<array{name: string, value: float, avatar: mixed}>
+     */
+    public static function topSellersByApi(array $roles, Carbon $from, Carbon $to, ?int $activeStatusId, int $limit = 3): array
+    {
+        return User::select('users.name', 'users.photo', DB::raw('SUM(policies.base_api + policies.complementary_api) as total_api'))
+            ->whereHas('roles', fn ($q) => $q->whereIn('name', $roles))
+            ->join('policies', 'users.id', '=', 'policies.user_id')
+            ->where('policies.policy_status_id', $activeStatusId ?? 0)
+            ->whereNull('policies.cancel_date')
+            ->whereBetween('policies.start_date', [$from, $to])
+            ->groupBy('users.id', 'users.name', 'users.photo')
+            ->orderByDesc('total_api')
+            ->limit($limit)
+            ->get()
+            ->map(fn ($u) => ['name' => $u->name, 'value' => round($u->total_api, 2), 'avatar' => $u->photo])
+            ->values()
+            ->toArray();
+    }
+
     public function index()
     {
         $user = Auth::user();
@@ -400,20 +426,7 @@ class DashboardController extends Controller
         );
 
         // Get top workers for Seguros (Insurance) - by API value (mês anterior)
-        $topWorkersSeguros = $salesOnly(
-            User::select('users.name', 'users.photo', DB::raw('SUM(policies.base_api + policies.complementary_api) as total_api'))
-                ->join('policies', 'users.id', '=', 'policies.user_id')
-                ->where('policies.policy_status_id', $activeStatus->id ?? 0)
-                ->whereNull('policies.cancel_date')
-                ->whereBetween('policies.start_date', [$prevMonthStart, $prevMonthEnd])
-        )
-            ->groupBy('users.id', 'users.name', 'users.photo')
-            ->orderByDesc('total_api')
-            ->limit(3)
-            ->get()
-            ->map(fn($u) => ['name' => $u->name, 'value' => round($u->total_api, 2), 'avatar' => $u->photo])
-            ->values()
-            ->toArray();
+        $topWorkersSeguros = self::topSellersByApi($topRoles, $prevMonthStart, $prevMonthEnd, $activeStatus->id ?? null);
 
         // Get top workers for Financiamentos (Funding) - by deed_amount (mês anterior)
         $topWorkersFinanciamentos = $salesOnly(
