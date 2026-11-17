@@ -673,7 +673,14 @@ class SecondHolderService
                 $proposal->setRawAttributes(Proposal::whereKey($proposal->id)->lockForUpdate()->first()->getAttributes(), true);
 
                 foreach (Document::where('account_holder_id', $holder->id)->get() as $document) {
-                    DocumentStorageService::deleteDocument($document);
+                    // LF-100724 — um disco que recusa apagar devolve false. Seguir
+                    // em frente apagava o titular e deixava a linha do documento
+                    // sem processo nem titular: nenhum purge a voltava a encontrar.
+                    if (! DocumentStorageService::deleteDocument($document)) {
+                        throw ValidationException::withMessages([
+                            'titular' => 'Não foi possível apagar um ficheiro deste titular, por isso não foi removido. Tente novamente; se voltar a acontecer, contacte o suporte.',
+                        ]);
+                    }
                 }
 
                 // LF-100517: before deleting consent, where the holder's
@@ -816,6 +823,13 @@ class SecondHolderService
             ->update([
                 'phone'      => $placeholder,
                 'body'       => $placeholder,
+                // LF-1465 — a transcrição de uma nota de voz dele.
+                'transcription_status' => null,
+                'transcription_attempt' => null,
+                'transcription_started_at' => null,
+                'transcription_error' => null,
+                'transcription'  => null,
+                'transcribed_at' => null,
                 'updated_at' => now(),
             ]);
 

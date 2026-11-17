@@ -1,9 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Head, Link, usePage } from '@inertiajs/react';
+import { Head, Link } from '@inertiajs/react';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
-import { handleToast } from '@/Components/toast';
 import { FaCalendarAlt, FaMapMarkerAlt, FaChalkboardTeacher, FaBook, FaUserTie, FaUser } from 'react-icons/fa';
 
 export default function Index({ auth, schedules, classes, modules, trainers, trainees, isTrainer, isAcademyDirector = false }) {
@@ -11,15 +10,6 @@ export default function Index({ auth, schedules, classes, modules, trainers, tra
     const [filterMonth, setFilterMonth] = useState(new Date().getMonth());
     const [filterYear, setFilterYear] = useState(new Date().getFullYear());
 
-    const { flash } = usePage().props;
-    useEffect(() => {
-        if (flash?.success) {
-            handleToast({ type: 'success', message: flash.success });
-        }
-        if (flash?.error) {
-            handleToast({ type: 'error', message: flash.error });
-        }
-    }, [flash]);
 
     const getTraineeName = (trainee) => {
         if (trainee?.user?.name) return trainee.user.name;

@@ -142,7 +142,7 @@ class IdentityDocumentVisibilityTest extends TestCase
                 continue;
             }
             foreach ($h['required_documents'] ?? [] as $row) {
-                if (($row['title'] ?? null) === 'Cartão de Cidadão') {
+                if ($row['is_cc_slot'] ?? false) { // LF-1650: the title now names the holder's document type
                     return $row;
                 }
             }

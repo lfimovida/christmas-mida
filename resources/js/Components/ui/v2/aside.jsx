@@ -8,20 +8,25 @@ import { cn } from "@/lib/utils";
 // ordem no HTML é a mesma da leitura (principal primeiro), por isso o teclado
 // e o leitor de ecrã seguem a ordem que se vê em qualquer largura.
 
-const WithAside = React.forwardRef(({ aside, asideLabel, children, className, ...props }, ref) => (
-    <div
-        ref={ref}
-        className={cn("grid grid-cols-1 gap-3 sm:gap-4 lg:grid-cols-[minmax(0,1fr)_360px]", className)}
-        {...props}
-    >
-        <div className="flex min-w-0 flex-col gap-3 sm:gap-4">{children}</div>
-        {aside != null && (
-            <aside aria-label={asideLabel} className="flex min-w-0 flex-col gap-3 sm:gap-4">
-                {aside}
-            </aside>
-        )}
-    </div>
-));
+// Sem `aside` (null, undefined, false ou "") a coluna de 360 px não é
+// reservada: a principal ocupa a largura toda (Vitor, revisão do #989).
+const WithAside = React.forwardRef(({ aside, asideLabel, children, className, ...props }, ref) => {
+    const hasAside = aside != null && aside !== false && aside !== "";
+    return (
+        <div
+            ref={ref}
+            className={cn("grid grid-cols-1 gap-3 sm:gap-4", hasAside && "lg:grid-cols-[minmax(0,1fr)_360px]", className)}
+            {...props}
+        >
+            <div className="flex min-w-0 flex-col gap-3 sm:gap-4">{children}</div>
+            {hasAside && (
+                <aside aria-label={asideLabel} className="flex min-w-0 flex-col gap-3 sm:gap-4">
+                    {aside}
+                </aside>
+            )}
+        </div>
+    );
+});
 WithAside.displayName = "WithAside";
 
 export { WithAside };

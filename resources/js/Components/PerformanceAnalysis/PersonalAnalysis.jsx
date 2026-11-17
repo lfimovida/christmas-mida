@@ -194,7 +194,8 @@ export default function PersonalAnalysis({
                 handleToast({
                     message: message,
                     type: 'success',
-                    description: `Performance de ${currentMonth}/${currentYear} registada`
+                    description: `Performance de ${currentMonth}/${currentYear} registada`,
+                    overridesFlash: true,
                 });
             },
             onError: (errors) => {

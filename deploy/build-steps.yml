@@ -59,11 +59,20 @@ steps:
         for pair in "lf-portal-robot:Dockerfile" "lf-portal-session:session.Dockerfile"; do
           REPO="${pair%%:*}"; FILE="${pair#*:}"
           IMG="$(GITEA_REGISTRY)/outsmartis/$REPO:$TAG"
+          META="$(Agent.TempDirectory)/$REPO.metadata.json"
           DOCKER_CONFIG="$(Agent.TempDirectory)/docker" buildctl --addr tcp://ado-buildkit:1234 build \
             --progress=plain --frontend dockerfile.v0 --opt platform=linux/amd64 --opt filename="$FILE" \
             --local context="$CTX" --local dockerfile="$CTX" \
-            --output "type=image,name=$IMG,push=true"
-          echo "##[section]pushed $IMG"
+            --output "type=image,name=$IMG,push=true" --metadata-file "$META"
+          # Security follow-up of #976: the digest this push produced. The prod deploy
+          # pulls by it, so a tag moved in the registry after the build is never run.
+          DIGEST=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("containerimage.digest",""))' "$META")
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "##[error]no image digest for $IMG (buildctl metadata)"; exit 1; }
+          echo "##[section]pushed $IMG@$DIGEST"
+          case "$REPO" in
+            lf-portal-robot) echo "##vso[task.setvariable variable=ROBOT_DIGEST;isOutput=true]$DIGEST" ;;
+            lf-portal-session) echo "##vso[task.setvariable variable=SESSION_DIGEST;isOutput=true]$DIGEST" ;;
+          esac
         done
         # LF-100614: the prod deploy reads this; no output = no robot images in this run
         echo "##vso[task.setvariable variable=REGISTRY;isOutput=true]$(GITEA_REGISTRY)"

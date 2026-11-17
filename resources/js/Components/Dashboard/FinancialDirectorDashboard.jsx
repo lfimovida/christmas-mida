@@ -11,6 +11,7 @@ import WalletsDashboard from "@/Components/Dashboard/WalletsDashboard";
 import ProductionDashboard from "@/Components/Dashboard/ProductionDashboard";
 import CollectionsPanel from "@/Components/Dashboard/CollectionsPanel";
 import FinancialClose from "@/Components/Dashboard/FinancialClose";
+import LeadsDashboard from "@/Components/Dashboard/Leads";
 
 /**
  * Painel da Diretora Financeira.
@@ -80,6 +81,8 @@ export default function FinancialDirectorDashboard({ role, reference, resultados
             {reference === "contracts" && <ContractsDirectorFinancal resultados={resultados} />}
             {reference === "wallets" && <WalletsDashboard resultados={resultados} />}
             {reference === "production" && <ProductionDashboard resultados={resultados} />}
+            {/* LF-1796: cartão «Leads» da página inicial; sem separador novo. */}
+            {reference === "leads" && <LeadsDashboard resultados={resultados} />}
         </>
     );
 }
