@@ -27,30 +27,88 @@
     shadow.innerHTML =
       '<style>' +
       '.frame{position:fixed;inset:0;border:4px solid #7c3aed;box-sizing:border-box;pointer-events:none}' +
-      '.banner{position:fixed;top:8px;left:50%;transform:translateX(-50%);display:flex;gap:12px;align-items:center;' +
+      '.banner{position:fixed;top:8px;left:8px;right:8px;margin:0 auto;width:max-content;max-width:calc(100vw - 16px);box-sizing:border-box;display:flex;gap:12px;align-items:center;' +
       'background:#7c3aed;color:#fff;font:600 14px/1.2 system-ui,sans-serif;padding:8px 12px;border-radius:8px;' +
       'box-shadow:0 2px 10px rgba(0,0,0,.3);pointer-events:auto}' +
       '.banner button{all:unset;cursor:pointer;background:#fff;color:#7c3aed;padding:4px 10px;border-radius:6px;font-weight:700}' +
+      // t42 review of #1168: `all:unset` also resets display, so the [hidden] UA rule stopped hiding «Continuar».
+      '.banner button[hidden]{display:none}' +
       '.cursor{position:fixed;width:18px;height:18px;margin:-9px 0 0 -9px;border-radius:50%;background:#f59e0b;' +
       'border:2px solid #fff;box-shadow:0 0 0 2px #7c3aed;left:50%;top:50%;transition:left .6s ease,top .6s ease;pointer-events:none}' +
       '.hl{position:fixed;border:3px solid #f59e0b;border-radius:4px;background:rgba(245,158,11,.15);display:none;pointer-events:none}' +
       '</style>' +
       '<div class="frame"></div>' +
-      '<div class="banner"><span>A Mida está a controlar este separador</span><button type="button">Parar</button></div>' +
+      '<div class="banner"><span class="msg">A Mida está a controlar este separador</span>' +
+      '<button type="button" class="resume" hidden>Continuar</button><button type="button" class="stop">Parar</button></div>' +
       '<div class="hl"></div><div class="cursor"></div>';
-    shadow.querySelector('button').addEventListener('click', function (e) {
+    shadow.querySelector('.stop').addEventListener('click', function (e) {
       if (!e.isTrusted) return; // only a real click by the person
       try { chrome.runtime.sendMessage({ kind: 'driver-stop' }); } catch (err) { /* worker gone */ }
       removeOverlay();
+    });
+    shadow.querySelector('.resume').addEventListener('click', function (e) {
+      if (!e.isTrusted) return;
+      try { chrome.runtime.sendMessage({ kind: 'driver-resume', pause: pauseId }); } catch (err) { /* worker gone */ }
+      setPaused(false);
     });
     (document.body || document.documentElement).appendChild(host);
     ui = {
       host: host,
       cursor: shadow.querySelector('.cursor'),
       hl: shadow.querySelector('.hl'),
+      msg: shadow.querySelector('.msg'),
+      resume: shadow.querySelector('.resume'),
     };
+    watchPerson();
     log('overlay');
     return ui;
+  }
+
+  // LF-100714 — the person takes the tab back: a REAL click or key (isTrusted;
+  // Mida never synthesises events, it follows links with location.assign) on
+  // the page while Mida controls it pauses the task. The banner's own buttons
+  // are not «the page».
+  var watching = false;
+  function onPerson(e) {
+    if (!e.isTrusted || !ui || !ui.host.isConnected) return;
+    var path = typeof e.composedPath === 'function' ? e.composedPath() : [];
+    if (path.indexOf(ui.host) !== -1) return;
+    setPaused(true);
+    try { chrome.runtime.sendMessage({ kind: 'driver-pause', pause: pauseId }); } catch (err) { /* worker gone */ }
+  }
+  // On WINDOW in the capture phase (t44 review of #1168): window is the first
+  // node of every event path, so a page listener that calls stopPropagation()
+  // on document or below can no longer hide the person's input from Mida.
+  function watchPerson() {
+    var target = typeof window !== 'undefined' && window && typeof window.addEventListener === 'function'
+      ? window : (typeof document.addEventListener === 'function' ? document : null);
+    if (watching || !target) return;
+    watching = true;
+    target.addEventListener('pointerdown', onPerson, true);
+    target.addEventListener('keydown', onPerson, true);
+  }
+
+  // LF-100714 (Vitor, #1168): the driver's own copy of the pause, set in the same
+  // tick as the person's input, so an action prepared before it is not performed.
+  // pauseEpoch counts pauses: an action that saw ANY pause during its cursor
+  // animation is cancelled, even if «Continuar» came before the animation ended.
+  // Vitor (2nd re-test): each pause has an id; the pause/resume messages and a
+  // refused action's reply carry it, so the worker matches «Continuar» to it.
+  var pausedHere = false;
+  var pauseEpoch = 0;
+  var pauseId = null;
+  var instance = Math.random().toString(36).slice(2, 10);
+  function setPaused(paused, id) {
+    if (paused && !pausedHere) {
+      pauseEpoch += 1;
+      pauseId = (typeof id === 'string' && id) ? id : instance + '-' + pauseEpoch;
+    } else if (paused && typeof id === 'string' && id) {
+      pauseId = id;
+    }
+    pausedHere = paused;
+    if (!ui) return;
+    ui.msg.textContent = paused ? 'A Mida está em pausa porque mexeu neste separador' : 'A Mida está a controlar este separador';
+    ui.resume.hidden = !paused;
   }
 
   function removeOverlay() {
@@ -160,7 +218,10 @@
     if (!el) return { ok: false, error: 'element_not_found' };
     var g = L.clickGuard(el, cmd, { pageUrl: location.href, builtIn: ctx.builtIn, hosts: ctx.hosts, web: ctx.web === true, allow: ctx.allow });
     if (!g.ok) { log(g.error); return g; }
+    var epoch = pauseEpoch;
     await pointAt(el);
+    // The person used the tab during the cursor animation (even if they already resumed): no click.
+    if (pausedHere || pauseEpoch !== epoch) { log('paused'); return { ok: false, error: 'paused', pause: pauseId }; }
     if (g.kind === 'href') {
       log('navigating');
       location.assign(g.href);
@@ -185,7 +246,9 @@
     if (g.kind === 'href' && !L.fetchAllowed(g.href, location.href, ctx.builtIn, ctx.hosts, ctx.web === true, ctx.allow)) {
       return { ok: false, error: 'host_not_allowed' };
     }
+    var epoch = pauseEpoch;
     await pointAt(el);
+    if (pausedHere || pauseEpoch !== epoch) { log('paused'); return { ok: false, error: 'paused', pause: pauseId }; }
     return g;
   }
 
@@ -194,6 +257,7 @@
     click: click,
     resolveDownload: resolveDownload,
     showOverlay: function () { buildOverlay(); return true; },
+    setPaused: function (paused, id) { buildOverlay(); setPaused(paused === true, id); return true; },
     removeOverlay: function () { removeOverlay(); return true; },
   };
   log('injected');

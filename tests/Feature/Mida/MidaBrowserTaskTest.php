@@ -307,6 +307,22 @@ class MidaBrowserTaskTest extends TestCase
         $this->assertSame('done', $this->step($runId, $this->page($link))->json('action.type'));
     }
 
+    /** LF-100714 — the extension's own refusals end the run with their own sentence, and nothing more is asked of the model. */
+    public function test_a_pause_by_the_person_and_the_extension_limit_end_the_run(): void
+    {
+        $runId = $this->startRun()['navigation']['run_id'];
+        $paused = $this->step($runId, ['error' => 'paused_by_user']);
+        $this->assertSame('stop', $paused->json('action.type'));
+        $this->assertSame(MidaBrowser::PAUSED_MESSAGE, $paused->json('action.message'));
+        $this->assertSame('finished', $this->step($runId, $this->page([]))->json('status'), 'the run is over');
+
+        $runId = $this->startRun()['navigation']['run_id'];
+        $limit = $this->step($runId, ['error' => 'run_limit']);
+        $this->assertSame('done', $limit->json('action.type'));
+        $this->assertSame(MidaBrowser::RUN_LIMIT_MESSAGE, $limit->json('action.message'));
+        $this->assertSame([], $this->model->seen, 'no model call for either');
+    }
+
     public function test_a_chat_turn_that_calls_the_tool_hands_the_browser_task_to_the_widget(): void
     {
         $this->model->queue = [[MidaBrowser::TOOL, ['policy_id' => $this->policy->id]]];
