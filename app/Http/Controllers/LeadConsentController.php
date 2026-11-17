@@ -16,6 +16,7 @@ use Illuminate\Support\Facades\Log;
 use Inertia\Inertia;
 use Inertia\Response;
 use Symfony\Component\HttpFoundation\StreamedResponse;
+use App\Support\NoStore;
 
 /**
  * LF-1402 — separador «Consentimentos» do Centro de Leads: o registo de
@@ -165,7 +166,7 @@ class LeadConsentController extends Controller
 
         $filename = 'consentimentos-marketing-' . now()->format('Y-m-d-His') . '.csv';
 
-        return response()->streamDownload(function () use ($user, $filters, $wholeRegister) {
+        return NoStore::apply(response()->streamDownload(function () use ($user, $filters, $wholeRegister) {
             $handle = fopen('php://output', 'w');
             // BOM: o Excel em PT abre o ficheiro em UTF-8 e não parte os acentos.
             fwrite($handle, "\xEF\xBB\xBF");
@@ -208,7 +209,7 @@ class LeadConsentController extends Controller
             }
 
             fclose($handle);
-        }, $filename, ['Content-Type' => 'text/csv; charset=UTF-8']);
+        }, $filename, ['Content-Type' => 'text/csv; charset=UTF-8']));
     }
 
     private function authorizeTab(?User $user): void
