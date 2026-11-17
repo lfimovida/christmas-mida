@@ -22,12 +22,15 @@ class WhatsAppTranscriptionMyIsamTest extends TestCase
 
     public function test_purge_between_final_revalidation_and_write_cannot_resurrect_text(): void
     {
+        // LF-101067: any isolated test_* MySQL database (the suite runner names its
+        // own), never a real one: this test switches a table to MyISAM.
+        $database = (string) DB::connection()->getDatabaseName();
         if (config('app.env') !== 'testing' || config('database.default') !== 'mysql'
-            || DB::connection()->getDatabaseName() !== 'test_lf_seguros') {
-            $this->fail('Requires isolated mysql test_lf_seguros.');
+            || ! str_starts_with($database, 'test_')) {
+            $this->fail('Requires an isolated mysql test_* database.');
         }
 
-        $this->assertSame('test_lf_seguros', DB::selectOne('SELECT DATABASE() AS db')->db);
+        $this->assertSame($database, DB::selectOne('SELECT DATABASE() AS db')->db);
         $this->setUpWhatsAppMedia();
         $speech = new FakeSpeechTranscriber;
         $this->app->instance(SpeechTranscriber::class, $speech);
