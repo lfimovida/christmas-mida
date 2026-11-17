@@ -90,17 +90,26 @@ class MidaProcessByPositionTest extends TestCase
     {
         $older = $this->process('2026-01-10 09:00:00');
         $withdrawn = $this->process('2026-03-10 09:00:00');
-        \Illuminate\Support\Facades\DB::table('mida_process_lifecycles')->insert([
+        // The store reads lifecycles through its own connection (mida_lifecycle_gate),
+        // outside this test's transaction: write the row there and remove it after.
+        $store = app(\App\Services\Mida\MidaFragmentStore::class);
+        $store->withdrawnProcessIds();
+        $gate = \Illuminate\Support\Facades\DB::connection('mida_lifecycle_gate');
+        $gate->table('mida_process_lifecycles')->insert([
             'proposal_id' => $withdrawn->id, 'version' => 2, 'revoked' => true,
             'created_at' => now(), 'updated_at' => now(),
         ]);
-        $this->assertSame([$withdrawn->id], app(\App\Services\Mida\MidaFragmentStore::class)->withdrawnProcessIds([$withdrawn->id]), 'fixture: really withdrawn');
+        try {
+            $this->assertSame([$withdrawn->id], $store->withdrawnProcessIds([$withdrawn->id]), 'fixture: really withdrawn');
 
-        [$result, $data] = $this->getProcess(['which' => 'mais_recente']);
+            [$result, $data] = $this->getProcess(['which' => 'mais_recente']);
 
-        $this->assertTrue($result['ok'], $result['content']);
-        $this->assertSame($older->id, $data['process_id']);
-        $this->assertNotContains($withdrawn->id, MidaToolRegistry::proposalsTouched('get_process', ['which' => 'mais_recente'], $result));
+            $this->assertTrue($result['ok'], $result['content']);
+            $this->assertSame($older->id, $data['process_id']);
+            $this->assertNotContains($withdrawn->id, MidaToolRegistry::proposalsTouched('get_process', ['which' => 'mais_recente'], $result));
+        } finally {
+            $gate->table('mida_process_lifecycles')->where('proposal_id', $withdrawn->id)->delete();
+        }
     }
 
     public function test_an_explicit_number_wins_over_the_position_and_id_zero_does_not(): void
