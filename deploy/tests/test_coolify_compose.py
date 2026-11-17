@@ -63,6 +63,35 @@ class AppOnly(unittest.TestCase):
         self.assertNotIn("networks", compose)
 
 
+    def test_the_scheduler_stops_on_sigterm(self):
+        # LF-100592: php:apache's STOPSIGNAL SIGWINCH is ignored by schedule:work, so each redeploy
+        # killed it after 10 s, while the DB (stopped at the same time) was already gone.
+        out = generate()
+        self.assertEqual(out.returncode, 0, out.stderr)
+        s = yaml.safe_load(out.stdout)["services"]
+        self.assertEqual(s["scheduler"].get("stop_signal"), "SIGTERM")
+        self.assertTrue(s["scheduler"].get("init"))
+        # apache's graceful stop is SIGWINCH on purpose: the app keeps the image default
+        self.assertNotIn("stop_signal", s["app"])
+
+    def test_the_scheduler_runs_under_the_graceful_stop_wrapper(self):
+        # LF-100592 (review t44): on SIGTERM the wrapper interrupts the schedule and waits for
+        # running tasks; Docker's grace must outlast the wrapper's own (50 s default).
+        out = generate()
+        self.assertEqual(out.returncode, 0, out.stderr)
+        sched = yaml.safe_load(out.stdout)["services"]["scheduler"]
+        self.assertEqual(sched["command"],
+                         ["/usr/local/bin/scheduler-graceful.sh", "php", "artisan", "schedule:work"])
+        self.assertEqual(sched.get("stop_grace_period"), "60s")
+        with open(os.path.join(ROOT, "docker", "scheduler-graceful.sh")) as f:
+            wrapper = f.read()
+        self.assertIn('GRACE="${SCHEDULER_STOP_GRACE_SECONDS:-50}"', wrapper)
+        with open(os.path.join(ROOT, "Dockerfile")) as f:
+            dockerfile = f.read()
+        self.assertIn("COPY docker/scheduler-graceful.sh /usr/local/bin/scheduler-graceful.sh", dockerfile)
+        self.assertRegex(dockerfile, r"RUN chmod \+x [^\n]*/usr/local/bin/scheduler-graceful\.sh")
+
+
 ROBOT_SERVICES = ("portal-stream", "portal-launcher", "portal-egress", "portal-session-image")
 
 
@@ -249,6 +278,36 @@ class ProdRobotOnly(unittest.TestCase):
         out = subprocess.run([sys.executable, SCRIPT], cwd=ROOT, capture_output=True, text=True)
         self.assertNotEqual(out.returncode, 0)
         self.assertIn("image", out.stderr)
+
+
+class PinnedByDigest(unittest.TestCase):
+    """Security follow-up of #976: prod pulls the robot images by the digest the build pushed."""
+
+    RD = "sha256:" + "a" * 64
+    SD = "sha256:" + "b" * 64
+
+    def render(self, *extra):
+        return subprocess.run([sys.executable, SCRIPT, "--robot-only"] + ROBOT_ARGS + ["--app-network", "tdnxaycgyiloquip1wzs2t2k", *extra],
+                              cwd=ROOT, capture_output=True, text=True)
+
+    def test_every_robot_and_session_image_is_pinned_to_its_digest(self):
+        out = self.render("--robot-digest", self.RD, "--session-digest", self.SD)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        s = yaml.safe_load(out.stdout)["services"]
+        for name in ("portal-stream", "portal-launcher", "portal-egress"):
+            self.assertEqual(s[name]["image"], ROBOT + ":${IMAGE_TAG}@" + self.RD, name)
+        self.assertEqual(s["portal-session-image"]["image"], SESSION + ":${IMAGE_TAG}@" + self.SD)
+        # the image the launcher starts per login is pinned too
+        self.assertEqual(s["portal-launcher"]["environment"]["PORTAL_STREAM_IMAGE"], SESSION + ":${IMAGE_TAG}@" + self.SD)
+        # the version the deploy checks is still the tag
+        self.assertEqual(s["portal-stream"]["environment"]["PORTAL_ROBOT_VERSION"], "${IMAGE_TAG}")
+
+    def test_a_malformed_or_lone_digest_fails_the_deploy(self):
+        for extra in (["--robot-digest", "latest", "--session-digest", self.SD],
+                      ["--robot-digest", self.RD, "--session-digest", "sha256:XYZ"],
+                      ["--robot-digest", self.RD]):
+            out = self.render(*extra)
+            self.assertNotEqual(out.returncode, 0, extra)
 
 
 class Version(unittest.TestCase):

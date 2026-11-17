@@ -41,6 +41,17 @@ Schedule::command('portal-robot:sweep')
     ->onOneServer()
     ->withoutOverlapping(5);
 
+// LF-100706: portal robot alerts (lf-alerts) every 5 min and the daily digest;
+// silent while PORTAL_ROBOT_ENABLED is off or DISCORD_ALERTS_WEBHOOK is empty.
+Schedule::command('portal-robot:monitor')
+    ->everyFiveMinutes()
+    ->onOneServer()
+    ->withoutOverlapping(10);
+Schedule::command('portal-robot:monitor --digest')
+    ->dailyAt('08:00')
+    ->timezone('Europe/Lisbon')
+    ->onOneServer();
+
 // #691 F5: crash leftovers of the OCR/FINE temp dirs (client document pages),
 // swept even when no later OCR run would do it. Per server: the dirs are local.
 Schedule::command('fine:sweep-ocr-temp')
@@ -433,6 +444,15 @@ Schedule::command('mida-meetings:purge')
     ->onOneServer()
     ->withoutOverlapping();
 
+// Estúdio de Marketing (LF-1558): retenção do inventário RGPD — os pedidos e as
+// imagens saem ao fim de MARKETING_STUDIO_RETENTION_DAYS (365). Corre sempre,
+// com o Estúdio ligado ou não. Ver PurgeMarketingStudio e RgpdRetentionInventoryTest.
+Schedule::command('marketing-studio:purge')
+    ->dailyAt('06:50')
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping();
+
 // LF-100445 — vídeos de formação gerados pela Mida: volta a entregar ao worker
 // os pedidos em espera e fecha os perdidos. Sem worker configurado só fecha.
 // NOTE (prod): como o academy:auto-send-tests, onde o schedule:run não dispara
@@ -494,9 +514,10 @@ Schedule::command('queue:work mida_tickets --queue=mida-tickets --stop-when-empt
 // ritmo (quota do Azure partilhada) e arruma os parados; o worker, como o dos
 // tickets, drena a cada minuto e sai — um documento pode levar até 280 s (OCR
 // + modelo), daí o background e o bloqueio de 10 min. Só com ACCOUNTING_PACK_ENABLED.
+// LF-1657: o dispatch-reads corre sempre — com a flag desligada só descarta os
+// anexos do email ainda escondidos (bytes que nenhuma leitura vai classificar).
 Schedule::command('accounting:dispatch-reads')
     ->everyMinute()
-    ->when(fn () => \App\Support\Features::accounting())
     ->onOneServer()
     ->withoutOverlapping(5);
 Schedule::command('queue:work accounting --queue=accounting --stop-when-empty --max-time=50 --sleep=1 --tries=1 --timeout=290')

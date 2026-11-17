@@ -500,15 +500,16 @@ class EmailNotificationTypesSeeder extends Seeder
                 // este tipo estiver desligado.
                 'key' => 'client_report_sent',
                 'name' => 'Relatório enviado ao cliente',
-                'description' => 'Relatório do processo de crédito enviado ao cliente (com o mapa de simulações e as FINEs em anexo). Esta configuração define quem recebe CÓPIA além do cliente (ex.: CEO e responsável hierárquico) e desligá-la impede o envio ao cliente.',
+                'description' => 'Relatório do processo de crédito enviado ao cliente (com o mapa de simulações e as FINEs em anexo). Esta configuração define quem recebe CÓPIA além do cliente (ex.: CEO e responsável hierárquico; o consultor responsável só com a opção própria, desligada por omissão) e desligá-la impede o envio ao cliente.',
                 'category' => 'financing',
                 'is_active' => true,
+                // LF-1526: sem consultor por omissão (a opção é include_assigned).
                 'default_setting' => [
                     'is_enabled' => true,
                     'recipient_type' => 'mixed',
                     'recipient_roles' => ['CEO'],
                     'recipient_emails' => [],
-                    'user_related_field' => 'creator_id',
+                    'user_related_field' => null,
                 ],
             ],
             [
@@ -1265,6 +1266,21 @@ class EmailNotificationTypesSeeder extends Seeder
                     'recipient_roles' => null,
                     'recipient_emails' => [],
                     'user_related_field' => 'form_email', // Dynamic email passed by MarketingConsent
+                ],
+            ],
+            [
+                // LF-100637 — also registered by migration 2026_11_05_130000.
+                'key' => 'public_simulation_access_link',
+                'name' => 'Acesso às Simulações (link de uso único)',
+                'description' => 'Link de uso único enviado a quem pede, em «Consultar Simulações», para ver as simulações feitas no site com o seu email.',
+                'category' => 'system',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email', // The address typed in the lookup
                 ],
             ],
 

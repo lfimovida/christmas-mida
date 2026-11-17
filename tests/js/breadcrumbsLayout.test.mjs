@@ -163,7 +163,10 @@ test('buildBreadcrumbs: uma rota que não existe no Ziggy não vira ligação', 
 });
 
 test('pageTitleFrom tira o nome da aplicação', () => {
+    // LF-1728: formato novo (nome primeiro) e o antigo (marca primeiro).
+    assert.strictEqual(lib.pageTitleFrom('Documentos - Grupo L&F'), 'Documentos');
     assert.strictEqual(lib.pageTitleFrom('Grupo L&F - Documentos'), 'Documentos');
+    assert.strictEqual(lib.pageTitleFrom('Consultor(a) Luís Bicho - Grupo L&F'), 'Consultor(a) Luís Bicho');
     assert.strictEqual(lib.pageTitleFrom('Grupo L&F'), '');
     assert.strictEqual(lib.pageTitleFrom(''), '');
     assert.strictEqual(lib.pageTitleFrom('Outra'), 'Outra');

@@ -7,10 +7,13 @@ import { Head, Link, router, useForm } from "@inertiajs/react";
 import { formatMoneyPt } from "@/lib/formatPt";
 import {
     EDITABLE_FIELDS,
+    zipSummary,
+    zipSummaryText,
     createAutoReload,
     retryable,
     changedFields,
     dateLabel,
+    emailOrigin,
     formValue,
     monthInputValue,
     parseMonthInput,
@@ -20,6 +23,8 @@ import {
 
 // LF-1656 — o pacote de um mês para a contabilidade: carregar, rever a
 // leitura da IA, verificações, mudar de mês, excluir e exportar (ZIP + Excel).
+// LF-1657 — os anexos de faturação captados da caixa de email aparecem «por
+// confirmar», com o remetente e o assunto; ela confirma ou rejeita.
 
 const TONES = {
     neutral: "bg-neutral-100 text-neutral-700",
@@ -36,6 +41,8 @@ const CHECK_TONES = {
     unread: "neutral",
     low_confidence: "warning",
     missing_recurring: "neutral",
+    to_confirm: "warning",
+    email_unreadable: "neutral",
 };
 
 const FIELD_LABELS = {
@@ -152,6 +159,17 @@ export default function AccountingMonth({
     const [target, setTarget] = useState(monthInputValue(period.year, period.month));
     const [editing, setEditing] = useState(null);
     const toRetry = retryable(documents);
+    // LF-1781 — o que o ZIP leva, dito debaixo do botão; e um sinal ao clicar,
+    // porque o servidor monta o ZIP antes de o descarregar começar.
+    const zip = zipSummaryText(zipSummary(documents));
+    const [zipPreparing, setZipPreparing] = useState(false);
+    const zipTimer = useRef(null);
+    useEffect(() => () => clearTimeout(zipTimer.current), []);
+    const onZipClick = () => {
+        setZipPreparing(true);
+        clearTimeout(zipTimer.current);
+        zipTimer.current = setTimeout(() => setZipPreparing(false), 8000);
+    };
 
     // Enquanto houver documentos a avançar na fila, a página atualiza-se
     // sozinha: 15 s com progresso, depois cada vez mais devagar (até 2 min);
@@ -189,6 +207,12 @@ export default function AccountingMonth({
         router.post(route("accounting.move"), { ids: selected, ...dest }, { preserveScroll: true, onSuccess: () => setSelected([]) });
     };
 
+    const reject = (doc) => {
+        if (window.confirm(`Rejeitar «${doc.original_name}»? Sai do pacote e o ficheiro é apagado do servidor.`)) {
+            action("accounting.reject", doc);
+        }
+    };
+
     const remove = (doc) => {
         if (window.confirm(`Apagar «${doc.original_name}»? O ficheiro sai do servidor.`)) {
             action("accounting.destroy", doc, "delete");
@@ -219,13 +243,20 @@ export default function AccountingMonth({
                                     </Link>
                                 </div>
                             </div>
-                            <div className="flex gap-2">
-                                <a href={route("accounting.export.zip", [period.year, period.month])} className="px-4 py-2 rounded-lg bg-primary text-white text-sm font-medium">
-                                    Descarregar ZIP
-                                </a>
-                                <a href={route("accounting.export.xlsx", [period.year, period.month])} className="px-4 py-2 rounded-lg border border-neutral-300 text-sm font-medium text-neutral-800">
-                                    Só o Excel
-                                </a>
+                            <div className="flex flex-col gap-2 sm:items-end max-w-md">
+                                <div className="flex gap-2">
+                                    <a href={route("accounting.export.zip", [period.year, period.month])} onClick={onZipClick} className="px-4 py-2 rounded-lg bg-primary text-white text-sm font-medium">
+                                        Descarregar ZIP
+                                    </a>
+                                    <a href={route("accounting.export.xlsx", [period.year, period.month])} className="px-4 py-2 rounded-lg border border-neutral-300 text-sm font-medium text-neutral-800">
+                                        Só o Excel
+                                    </a>
+                                </div>
+                                <p className="text-xs text-neutral-600 sm:text-right" data-testid="zip-summary">{zip.contents}</p>
+                                {zip.warning && <p className="text-xs text-amber-800 sm:text-right" data-testid="zip-warning">{zip.warning}</p>}
+                                <p className="text-xs text-neutral-700 sm:text-right" role="status" aria-live="polite">
+                                    {zipPreparing ? "A preparar o ZIP… a descarga começa sozinha (veja a barra de transferências do navegador)." : ""}
+                                </p>
                             </div>
                         </div>
 
@@ -348,7 +379,7 @@ export default function AccountingMonth({
                                             {documents.map((doc) => {
                                                 const status = readStatus(doc);
                                                 return (
-                                                    <tr key={doc.id} className={doc.excluded ? "opacity-50" : "hover:bg-neutral-50"}>
+                                                    <tr key={doc.id} className={doc.excluded ? "opacity-50" : doc.email?.status === "pending" ? "bg-amber-50/40" : "hover:bg-neutral-50"}>
                                                         <td className="px-3 py-3 align-top">
                                                             <input
                                                                 type="checkbox"
@@ -371,9 +402,17 @@ export default function AccountingMonth({
                                                             {doc.source === "commission_receipt" && (
                                                                 <div className="text-xs text-neutral-500">Recibo do agente{doc.agent ? ` ${doc.agent}` : ""} (na plataforma)</div>
                                                             )}
+                                                            {doc.email && (
+                                                                <div className="text-xs text-neutral-500">
+                                                                    {emailOrigin(doc.email)}
+                                                                    {doc.email.status === "pending" && (
+                                                                        <> · <Badge tone="warning">Por confirmar</Badge></>
+                                                                    )}
+                                                                </div>
+                                                            )}
                                                             {doc.excluded && <div className="text-xs text-neutral-500">{doc.withdrawn ? "Recibo retirado pelo agente — fora do pacote" : "Excluído do pacote"}</div>}
                                                         </td>
-                                                        <td className="px-3 py-3 align-top">{types[doc.doc_type] ?? "—"}</td>
+                                                        <td className="px-3 py-3 align-top">{types[doc.doc_type] ?? (doc.email?.status === "pending" ? "Possível fatura" : "—")}</td>
                                                         <td className="px-3 py-3 align-top text-right whitespace-nowrap">
                                                             {doc.direction === "despesa" ? formatMoneyPt(doc.total) : ""}
                                                         </td>
@@ -387,6 +426,14 @@ export default function AccountingMonth({
                                                         </td>
                                                         <td className="px-3 py-3 align-top">
                                                             <div className="flex flex-wrap gap-x-3 gap-y-1 text-sm">
+                                                                {doc.email?.status === "pending" && (
+                                                                    <button type="button" onClick={() => action("accounting.confirm", doc)} className="text-primary font-medium hover:underline">
+                                                                        Confirmar
+                                                                    </button>
+                                                                )}
+                                                                {doc.email && (
+                                                                    <button type="button" onClick={() => reject(doc)} className="text-danger hover:underline">Rejeitar</button>
+                                                                )}
                                                                 <button type="button" onClick={() => setEditing(doc)} className="text-primary hover:underline">Corrigir</button>
                                                                 {!status.busy && !doc.withdrawn && (
                                                                     <button type="button" onClick={() => action("accounting.retry", doc)} className="text-primary hover:underline">

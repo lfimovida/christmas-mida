@@ -365,11 +365,11 @@ class QaAccountsSeederTest extends TestCase
     public function test_a_saida_conta_as_fichas_dos_processos_de_validacao(): void
     {
         $this->artisan('db:seed', ['--class' => QaAccountsSeeder::class, '--force' => true])
-            // 12 from the monthly production + QA-CR + QA-CD (empty database).
-            ->expectsOutputToContain(sprintf('  %-22s %d', 'fichas', 14))
+            // 12 from the monthly production + QA-CR + QA-CD + QA-CS + QA-CT (LF-100662; the migration seeds banks).
+            ->expectsOutputToContain(sprintf('  %-22s %d', 'fichas', 16))
             ->assertSuccessful();
 
-        $this->assertSame(14, FundingProposal::count());
+        $this->assertSame(16, FundingProposal::count());
     }
 
     public function test_nao_envia_nada_ao_semear_os_dados_de_validacao(): void
@@ -633,6 +633,160 @@ class QaAccountsSeederTest extends TestCase
         $response->assertJsonMissingValidationErrors('financing_type');
         $response->assertOk();
         $this->assertSame('Nota gravada pelo cartão (revisão #396).', $details->fresh()->notes);
+    }
+
+    /** LF-100662 — envio agendado + CC visíveis na grelha, e o estado «depois do primeiro envio». */
+    public function test_cria_processos_com_envio_agendado_cc_e_lembretes_idempotente(): void
+    {
+        \App\Models\BankContact::create(['bank_name' => 'Banco A Real', 'email' => 'real-a@banco-real.example']);
+        \App\Models\BankContact::create(['bank_name' => 'Banco B Real', 'email' => 'real-b@banco-real.example']);
+
+        (new QaAccountsSeeder())->run();
+        (new QaAccountsSeeder())->run();
+
+        $process = Proposal::where('number', 'like', 'QA-CS-%')->get();
+        $this->assertCount(1, $process);
+        $process = $process->first();
+        $this->assertStringContainsString('TESTE – envio agendado e CC', $process->process_notes);
+        $this->assertNull($process->outgoingSendRefusal());
+
+        $sends = \App\Models\ScheduledBankSend::where('proposal_id', $process->id)->get();
+        $this->assertCount(1, $sends);
+        $send = $sends->first();
+        $lisbon = $send->scheduled_at->copy()->setTimezone('Europe/Lisbon');
+        $this->assertSame('pending', $send->status);
+        $this->assertEqualsWithDelta(30, now()->diffInDays($send->scheduled_at), 3);
+        $this->assertFalse($lisbon->isWeekend());
+        $this->assertSame(10, $lisbon->hour);
+        $this->assertSame('Banco A Real', $send->recipients[0]['bank_name']);
+        $this->assertSame('qa+banco-teste@invalid.example', $send->recipients[0]['email']);
+
+        // O CC é visível: o banco está na lista da grelha e o contacto/CC resolvidos são os do processo.
+        $controller = app(\App\Http\Controllers\ProcessManagementController::class);
+        $m = new \ReflectionMethod($controller, 'bankContactsFor');
+        $m->setAccessible(true);
+        $listed = $m->invoke($controller, $process)->firstWhere('bank_name', 'Banco A Real');
+        $this->assertNotNull($listed);
+        $this->assertSame('qa+banco-teste@invalid.example', \App\Support\BankContactLayers::forProposal($process)->resolve($listed)['email']);
+        $rows = \App\Models\ProposalBankManager::where('proposal_id', $process->id)->get();
+        $this->assertCount(1, $rows);
+        $this->assertSame('Banco A Real', $rows->first()->bank_name);
+        $this->assertSame(['qa+cc1@invalid.example', 'qa+cc2@invalid.example'], $rows->first()->cc_emails);
+        $this->assertSame(
+            ['qa+cc1@invalid.example', 'qa+cc2@invalid.example'],
+            \App\Support\BankProcessCc::for($process->id, ['Banco A Real'], $send->recipients[0]['email'], $send->recipients[0]['bank_contact_id'])
+        );
+
+        // Processo 2: depois do primeiro envio, com lembretes ligados.
+        $rem = Proposal::where('number', 'like', 'QA-CT-%')->get();
+        $this->assertCount(1, $rem);
+        $rem = $rem->first();
+        $this->assertStringContainsString('TESTE – lembretes aos bancos', $rem->process_notes);
+        $this->assertNotNull($rem->banks_first_sent_at);
+        $this->assertTrue((bool) $rem->banks_auto_reminders_enabled);
+        $this->assertSame('09:00', $rem->banks_daily_reminder_time);
+        $this->assertSame(2, (int) $rem->banks_reminder_interval_business_days);
+        $logs = \App\Models\ProposalEmailLog::where('proposal_id', $rem->id)->get();
+        $this->assertCount(1, $logs);
+        $this->assertSame('documents_sent_to_bank', $logs->first()->email_type_key);
+        $this->assertTrue($logs->first()->context['has_documents']);
+        $this->assertStringEndsWith('@invalid.example', $logs->first()->recipient_email);
+        $next = \App\Console\Commands\SendDailyBankReminders::nextReminderDateFor($rem->fresh());
+        $this->assertNotNull($next);
+        $this->assertFalse($next->isWeekend());
+        $this->assertTrue($next->isFuture());
+
+        // Uma edição do testador sobrevive a nova corrida.
+        $rows->first()->update(['cc_emails' => ['editado@invalid.example'], 'gestor_nome' => 'Editado']);
+        (new QaAccountsSeeder())->run();
+        $this->assertSame(['editado@invalid.example'], $rows->first()->fresh()->cc_emails);
+        $this->assertSame('Editado', $rows->first()->fresh()->gestor_nome);
+
+        // Um envio pendente não se mexe; um que já saiu repõe-se sem duplicar.
+        $send->update(['scheduled_at' => now()->addDays(5)->startOfMinute()]);
+        $pendingAt = $send->fresh()->scheduled_at;
+        (new QaAccountsSeeder())->run();
+        $this->assertEquals($pendingAt, $send->fresh()->scheduled_at);
+        $send->update(['status' => 'sent', 'scheduled_at' => now()->subDay()]);
+        (new QaAccountsSeeder())->run();
+        $this->assertSame(1, \App\Models\ScheduledBankSend::where('proposal_id', $process->id)->count());
+        $this->assertSame('pending', $send->fresh()->status);
+        $this->assertTrue($send->fresh()->scheduled_at->isFuture());
+        $this->assertSame(1, \App\Models\ProposalEmailLog::where('proposal_id', $rem->id)->count());
+    }
+
+    /** LF-100662: the warning is a visible note, and a re-seed undoes a «repor» of the bank email. */
+    public function test_aviso_visivel_e_novo_seed_repoe_o_contacto_depois_de_repor(): void
+    {
+        \App\Models\BankContact::create(['bank_name' => 'Banco A Real', 'email' => 'real-a@banco-real.example']);
+        \App\Models\BankContact::create(['bank_name' => 'Banco B Real', 'email' => 'real-b@banco-real.example']);
+
+        (new QaAccountsSeeder())->run();
+        (new QaAccountsSeeder())->run();
+
+        foreach (['QA-CS-%', 'QA-CT-%'] as $series) {
+            $p = Proposal::where('number', 'like', $series)->firstOrFail();
+            $notes = \App\Models\ProcessNote::where('proposal_id', $p->id)->get();
+            $this->assertCount(1, $notes, "{$series}: one warning note, not duplicated by a re-seed");
+            $this->assertStringContainsString('não limpar nem repor', $notes->first()->note);
+            $this->assertNull($notes->first()->assigned_to, 'internal note');
+        }
+
+        // «definido neste processo ✕» on the email: name and email blank, CC kept (measured in the app).
+        $cs = Proposal::where('number', 'like', 'QA-CS-%')->firstOrFail();
+        $row = \App\Models\ProposalBankManager::where('proposal_id', $cs->id)->firstOrFail();
+        $row->update(['gestor_nome' => null, 'email' => null]);
+        $this->assertSame('real-a@banco-real.example', \App\Support\BankContactLayers::forProposal($cs)->resolve(\App\Models\BankContact::where('bank_name', 'Banco A Real')->first())['email']);
+
+        (new QaAccountsSeeder())->run();
+        $row->refresh();
+        $this->assertSame('qa+banco-teste@invalid.example', $row->email);
+        $this->assertSame('[QA] Gestor Teste', $row->gestor_nome);
+        $this->assertSame(['qa+cc1@invalid.example', 'qa+cc2@invalid.example'], $row->cc_emails);
+
+        // An address the tester typed is still kept.
+        $row->update(['email' => 'escrito@invalid.example']);
+        (new QaAccountsSeeder())->run();
+        $this->assertSame('escrito@invalid.example', $row->fresh()->email);
+    }
+
+    /** LF-100662 — sem override de email (fora de `testing`) nada fica armado; com override, tudo. */
+    public function test_guarda_do_email_so_arma_com_override_ou_mailer_inofensivo(): void
+    {
+        \App\Models\BankContact::create(['bank_name' => 'Banco A Real', 'email' => 'real-a@banco-real.example']);
+
+        config(['mail.override.recipient' => null, 'mail.default' => 'smtp']);
+        $seeder = new QaAccountsSeeder();
+        $seeder->enforceMailGuard = true;
+        $seeder->run();
+
+        $cs = Proposal::where('number', 'like', 'QA-CS-%')->firstOrFail();
+        $ct = Proposal::where('number', 'like', 'QA-CT-%')->firstOrFail();
+        $this->assertSame(0, \App\Models\ScheduledBankSend::where('proposal_id', $cs->id)->count());
+        $this->assertFalse((bool) $ct->banks_auto_reminders_enabled);
+        $this->assertNull($ct->banks_daily_reminder_time);
+        $this->assertSame(1, \App\Models\ProposalBankManager::where('proposal_id', $cs->id)->count(), 'o CC é semeado na mesma');
+        $this->assertStringContainsString('Não limpar nem repor o email do banco', $cs->process_notes);
+        $this->assertStringContainsString('Não limpar nem repor o email do banco', $ct->process_notes);
+
+        config(['mail.override.recipient' => 'testes@testes.example']);
+        $seeder->run();
+        $this->assertSame(1, \App\Models\ScheduledBankSend::where('proposal_id', $cs->id)->where('status', 'pending')->count());
+
+        // Processo novo com override ligado: lembretes armados.
+        \App\Models\ProposalEmailLog::where('proposal_id', $ct->id)->delete();
+        \Illuminate\Support\Facades\DB::table("proposals")->where("id", $ct->id)->delete();
+        $seeder->run();
+        $ct = Proposal::where('number', 'like', 'QA-CT-%')->firstOrFail();
+        $this->assertTrue((bool) $ct->banks_auto_reminders_enabled);
+        $this->assertSame('09:00', $ct->banks_daily_reminder_time);
+        $log = \App\Models\ProposalEmailLog::where('proposal_id', $ct->id)->firstOrFail();
+        $this->assertStringContainsString('Documentação do processo', $log->subject);
+        $this->assertNotEmpty($log->context['document_labels']);
+
+        // Mailer que não entrega também serve.
+        config(['mail.override.recipient' => null, 'mail.default' => 'log']);
+        $this->assertTrue((fn () => $this->mailIsSafe())->call($seeder));
     }
 
     private function qa(string $key): User

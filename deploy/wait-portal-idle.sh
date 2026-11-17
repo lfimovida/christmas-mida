@@ -28,7 +28,10 @@
 # when it reports one, launcher "up"; with --require-launcher the answer MUST
 # report launcher "up", as the DEV stack runs the remote launcher; with
 # --expect-version the answer MUST report that version, so the old robot still
-# answering during a restart is not taken for the new one); exits 1 after
+# answering during a restart is not taken for the new one. LF-100726: the robot
+# reports a fingerprint of its tag, never the tag: "b-" + the first 16 hex of
+# sha256("lf-portal-robot\n" + tag), the same as buildFingerprint() in
+# tools/portal-robot/lib/stream/server.mjs); exits 1 after
 # <tries> without that.
 set -uo pipefail
 
@@ -59,7 +62,9 @@ if [[ "${1:-}" == "--probe" ]]; then
     while (( $# )); do
         case "$1" in
             --require-launcher) REQUIRE_LAUNCHER=1 ;;
-            --expect-version) EXPECT_VERSION="${2:?--expect-version needs a value}"; shift ;;
+            --expect-version)
+                EXPECT_VERSION=$(TAG="${2:?--expect-version needs a value}" python3 -c 'import hashlib,os; print("b-" + hashlib.sha256(("lf-portal-robot\n" + os.environ["TAG"]).encode()).hexdigest()[:16])')
+                shift ;;
             *) echo "unknown probe option: $1" >&2; exit 64 ;;
         esac
         shift

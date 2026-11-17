@@ -14,8 +14,8 @@ import { join } from 'node:path';
 import { loadPage, loadComponent, renderPage, plain } from './renderPage.mjs';
 import { bundleDir } from './bundleDir.mjs';
 import {
-    anyBusy, changedFields, dateLabel, monthInputValue, nextReloadDelay, parseMonthInput, progressKey, readStatus,
-    RELOAD_MAX_MS, RELOAD_MIN_MS, retryable, sizeLabel,
+    anyBusy, changedFields, dateLabel, emailOrigin, monthInputValue, nextReloadDelay, parseMonthInput, progressKey, readStatus,
+    RELOAD_MAX_MS, RELOAD_MIN_MS, retryable, sizeLabel, zipSummary, zipSummaryText,
 } from '../../resources/js/lib/accounting.js';
 
 const dir = bundleDir('accounting-');
@@ -136,6 +136,39 @@ test('the month page shows totals, checks, unread reasons, the agent receipt and
     assert.doesNotMatch(text, /não está configurada/);
 });
 
+test('the ZIP summary counts what goes in (not excluded, not awaiting confirmation) and how many are still unread', () => {
+    const docs = [
+        doc(),
+        doc({ id: 2, read_status: 'failed' }),
+        doc({ id: 3, excluded: true, read_status: 'queued' }),
+        doc({ id: 4, email: { status: 'pending' } }),
+        doc({ id: 5, email: { status: 'confirmed' }, read_status: 'queued' }),
+        doc({ id: 6, email: { status: null } }),
+    ];
+    // Como scopeIncluded: email_status nulo também entra.
+    assert.deepEqual(zipSummary(docs), { included: 4, unread: 2 });
+    const many = zipSummaryText({ included: 3, unread: 2 });
+    assert.match(many.contents, /Excel do mês e os 3 documentos incluídos/);
+    assert.match(many.warning, /^2 ainda por ler: saem com o nome original/);
+    const one = zipSummaryText({ included: 1, unread: 1 });
+    assert.match(one.contents, /e o documento incluído/);
+    assert.match(one.warning, /^1 ainda por ler: sai /);
+    assert.equal(zipSummaryText({ included: 2, unread: 0 }).warning, null);
+    assert.match(zipSummaryText({ included: 0, unread: 0 }).contents, /só o Excel do mês/);
+});
+
+test('the month page says what the ZIP carries and warns about the unread ones', () => {
+    const html = renderPage(Month, monthProps());
+    assert.match(html, /data-testid="zip-summary"/);
+    const text = plain(html);
+    // doc 1 (lido) e doc 2 (por ler) entram; doc 3 está excluído.
+    assert.match(text, /O ZIP leva o Excel do mês e os 2 documentos incluídos/);
+    assert.match(text, /1 ainda por ler: sai com o nome original e sem valores no Excel/);
+    const allRead = plain(renderPage(Month, monthProps({ documents: [doc()] })));
+    assert.match(allRead, /e o documento incluído/);
+    assert.doesNotMatch(allRead, /ainda por ler/);
+});
+
 test('the month page offers «read again» for the unread, shows the AI pause and a withdrawn receipt', () => {
     const props = monthProps({
         aiPaused: true,
@@ -170,14 +203,41 @@ test('without AI configured the page says the fields are filled by hand; an empt
     assert.match(text, /Nada a assinalar/);
 });
 
+// LF-1657 — documentos captados das caixas de email.
+test('the email origin names sender, subject and date, and survives missing parts', () => {
+    assert.equal(emailOrigin({ from: 'faturas@fornecedor.test', subject: 'Fatura 12', received_at: '2026-09-03 10:00' }),
+        'Da caixa de email: faturas@fornecedor.test — «Fatura 12» (03/09/2026)');
+    assert.equal(emailOrigin({ from: null, subject: null, received_at: null }), 'Da caixa de email: remetente desconhecido');
+    assert.equal(emailOrigin(null), '');
+});
+
+test('a captured document awaiting confirmation offers Confirm and Reject, a confirmed one only Reject, neither Delete', () => {
+    const email = (status) => ({ status, from: 'faturas@fornecedor.test', subject: 'Fatura setembro', received_at: '2026-09-03 10:00' });
+    const html = renderPage(Month, monthProps({
+        documents: [
+            doc({ id: 1, source: 'email', original_name: 'fatura-email.pdf', email: email('pending') }),
+            doc({ id: 2, source: 'email', original_name: 'confirmada.pdf', email: email('confirmed') }),
+        ],
+        checks: [{ kind: 'to_confirm', message: '1 documento da caixa de email por confirmar (só entram nos totais e na exportação depois de confirmados): «fatura-email.pdf».', document_ids: [1] }],
+    }));
+    const text = plain(html);
+    assert.match(text, /Da caixa de email: faturas@fornecedor\.test — «Fatura setembro» \(03\/09\/2026\)/);
+    assert.equal((text.match(/Por confirmar/g) ?? []).length, 1);
+    assert.equal((text.match(/Confirmar(?!\w)/g) ?? []).length, 1);
+    assert.equal((text.match(/Rejeitar/g) ?? []).length, 2);
+    assert.doesNotMatch(text, /Apagar/);
+    assert.match(text, /por confirmar \(só entram nos totais/);
+});
+
 test('the index lists the months with their unread count', () => {
     const text = plain(renderPage(Index, {
         auth: { user: { id: 1 } },
-        months: [{ year: 2026, month: 10, label: 'Outubro 2026', documents: 1, unread: 0 }, { year: 2026, month: 9, label: 'Setembro 2026', documents: 42, unread: 7 }],
+        months: [{ year: 2026, month: 10, label: 'Outubro 2026', documents: 1, unread: 0 }, { year: 2026, month: 9, label: 'Setembro 2026', documents: 42, unread: 7, to_confirm: 3 }],
         maxFiles: 60,
     }));
     assert.match(text, /Outubro 2026 1 documento/);
-    assert.match(text, /Setembro 2026 42 documentos · 7 por ler/);
+    assert.match(text, /Setembro 2026 42 documentos · 7 por ler · 3 da caixa de email por confirmar/);
+    assert.doesNotMatch(text, /Outubro 2026 1 documento ·/);
 });
 
 test('the homepage card is drawn only when routeAccess.accounting is true', async () => {

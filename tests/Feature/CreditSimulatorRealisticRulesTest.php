@@ -118,6 +118,57 @@ class CreditSimulatorRealisticRulesTest extends TestCase
             ->assertSessionHasNoErrors();
     }
 
+    // ------------------------------------------------- LF-1726 teto de 40 anos
+
+    public function test_the_client_case_twenty_five_years_old_cannot_have_forty_five_years(): void
+    {
+        // Validação de 10/11: o público aceitou 45 anos a um cliente de 25
+        // (25 + 45 = 70 passa a regra dos 75; o teto era o do segurador, 57).
+        $this->post(route('credit-simulator.public.store'), $this->payload([
+            'birth_date_1' => $this->bornYearsAgo(25),
+            'term_years' => 45,
+        ]))->assertSessionHasErrors(['term_years' => 'O prazo máximo do crédito à habitação é de 40 anos.']);
+
+        $this->post(route('credit-simulator.public.store'), $this->payload([
+            'birth_date_1' => $this->bornYearsAgo(25),
+            'term_years' => 40,
+        ]))->assertRedirect(route('credit-simulator.public.results'))->assertSessionHasNoErrors();
+    }
+
+    public function test_the_internal_simulator_has_the_same_forty_year_cap_and_blames_the_ceiling_not_the_age(): void
+    {
+        $user = $this->internalUser();
+
+        $response = $this->internalSimulate($user, ['birth_date_1' => $this->bornYearsAgo(25), 'term_years' => 41]);
+        $response->assertStatus(422)->assertJsonValidationErrors('term_years');
+        $this->assertSame(['O prazo máximo do crédito à habitação é de 40 anos.'], $response->json('errors.term_years'));
+
+        $this->internalSimulate($user, ['birth_date_1' => $this->bornYearsAgo(25), 'term_years' => 40])->assertOk();
+        // A regra da idade continua: 50 anos, 26 de prazo, culpa a idade.
+        $this->assertStringContainsString('Com a idade indicada',
+            $this->internalSimulate($user, ['term_years' => 26])->json('errors.term_years.0'));
+    }
+
+    public function test_the_ceiling_is_configurable_but_never_above_the_insurer(): void
+    {
+        config(['credit_simulator.max_term_years' => 35]);
+        $this->assertSame(35, CreditSimulatorService::maxTermYears());
+        config(['credit_simulator.max_term_years' => 99]);
+        $this->assertSame(RealVidaHabitacaoSimulator::MAX_TERM_YEARS, CreditSimulatorService::maxTermYears());
+        config(['credit_simulator.max_term_years' => 0]);
+        $this->assertSame(40, CreditSimulatorService::maxTermYears(), 'valor ilegível no ambiente');
+    }
+
+    public function test_one_message_names_the_limit_that_binds(): void
+    {
+        // 50 anos + 45: manda a idade (25), não o teto — como o formulário diz.
+        $response = $this->internalSimulate($this->internalUser(), ['term_years' => 45]);
+        $response->assertStatus(422);
+        $errors = $response->json('errors.term_years');
+        $this->assertCount(1, $errors);
+        $this->assertStringContainsString('o prazo máximo é de 25 anos', $errors[0]);
+    }
+
     public function test_two_holders_are_capped_by_the_oldest(): void
     {
         $user = $this->internalUser();
@@ -180,7 +231,7 @@ class CreditSimulatorRealisticRulesTest extends TestCase
     {
         // A regra do prazo IGNORA uma data ausente ou ilegível. Isso só é o
         // lado seguro porque a data é obrigatória e validada: sem esta garantia,
-        // apagar a data passaria a ser a maneira de obter 57 anos de prazo.
+        // apagar a data passaria a ser a maneira de obter o prazo máximo (40).
         $user = $this->internalUser();
 
         foreach ([null, '', 'não-é-uma-data'] as $bad) {
@@ -203,7 +254,7 @@ class CreditSimulatorRealisticRulesTest extends TestCase
         $assert = function (AssertableInertia $page) {
             $page->where('limits.maxAgeAtPayoff', 75)
                 ->where('limits.maxEffortRatePct', 45)
-                ->where('limits.maxTermYears', RealVidaHabitacaoSimulator::MAX_TERM_YEARS)
+                ->where('limits.maxTermYears', 40)
                 ->has('limits.financingTypes', 3);
         };
 

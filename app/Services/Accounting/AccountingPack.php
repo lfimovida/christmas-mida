@@ -169,15 +169,28 @@ class AccountingPack
     }
 
     /**
-     * As verificações do pacote, só sobre os documentos incluídos.
+     * As verificações do pacote, só sobre os documentos incluídos (LF-1657:
+     * mais a lista dos captados do email por confirmar).
      *
      * @param  Collection<int, AccountingDocument>  $docs
      * @return list<array{kind: string, message: string, document_ids: list<int>}>
      */
     public function checks(int $year, int $month, Collection $docs): array
     {
-        $included = $docs->whereNull('excluded_at')->values();
+        $included = $docs->filter(fn ($d) => $d->isIncluded())->values();
         $checks = [];
+
+        // 0. LF-1657: captados do email à espera dela (fora dos totais e da
+        // exportação até ela os confirmar).
+        $toConfirm = $docs->filter(fn ($d) => $d->awaitsConfirmation() && $d->excluded_at === null);
+        if ($toConfirm->isNotEmpty()) {
+            $checks[] = [
+                'kind' => 'to_confirm',
+                'message' => ($toConfirm->count() === 1 ? '1 documento da caixa de email por confirmar' : $toConfirm->count().' documentos da caixa de email por confirmar')
+                    .' (só entram nos totais e na exportação depois de confirmados): '.$this->names($toConfirm).'.',
+                'document_ids' => $toConfirm->pluck('id')->values()->all(),
+            ];
+        }
 
         // 1. Duplicados exatos: os mesmos bytes (sha256).
         foreach ($included->filter(fn ($d) => $d->sha256 && $d->size > 0)->groupBy('sha256') as $group) {
@@ -261,14 +274,15 @@ class AccountingPack
 
     /**
      * Saídas (despesas), Entradas (receitas) e Lucro = Entradas − Saídas, como
-     * na folha dela. Só documentos incluídos e com total.
+     * na folha dela. Só documentos incluídos (LF-1657: os do email só depois
+     * de confirmados) e com total.
      *
      * @param  Collection<int, AccountingDocument>  $docs
      * @return array{out: float, in: float, profit: float}
      */
     public function totals(Collection $docs): array
     {
-        $included = $docs->whereNull('excluded_at')->filter(fn ($d) => $d->total !== null);
+        $included = $docs->filter(fn ($d) => $d->isIncluded() && $d->total !== null);
         $out = round((float) $included->where('direction', 'despesa')->sum(fn ($d) => (float) $d->total), 2);
         $in = round((float) $included->where('direction', 'receita')->sum(fn ($d) => (float) $d->total), 2);
 

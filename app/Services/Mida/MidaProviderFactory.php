@@ -79,11 +79,20 @@ final class MidaProviderFactory
         \App\Services\Fine\FineReportWriter::class => self::AZURE_ONLY,
         \App\Services\CitizenCard\CitizenCardExtractionService::class => self::AZURE_ONLY,
         \App\Services\CitizenCard\CitizenCardReader::class => self::AZURE_ONLY,
+        // LF-1676 — the Real Vida page text Mida reads to pick the next link.
+        // It used the bare binding (Azure) already; declared, not moved.
+        \App\Services\Mida\Browser\MidaBrowser::class => self::AZURE_ONLY,
+        // LF-100716 — o juízo «útil para a L&F?» antes de uma corrida na web
+        // inteira: só o pedido da pessoa (nunca texto de páginas). Azure, como o resto.
+        \App\Services\Mida\Browser\MidaBrowserJudge::class => self::AZURE_ONLY,
         // LF-1656 — faturas, recibos e extratos da empresa (texto/OCR), para o
         // pacote mensal da contabilidade. Azure, como o resto; mudar é uma decisão.
         \App\Services\Accounting\AccountingDocumentReader::class => self::AZURE_ONLY,
         \App\Services\Mida\MidaEmbedder::class => self::AZURE_ONLY,
         \App\Console\Commands\MidaEvalCommand::class => self::AZURE_ONLY,
+        // LF-1558 — the Marketing Studio's image model (images/generations and
+        // images/edits); the prompt can carry a house's data and its photo.
+        \App\Services\MarketingStudio\AzureOpenAIImageGenerator::class => self::AZURE_ONLY,
     ];
 
     public static function forFeature(string $feature, array $options = []): MidaConfiguredProvider

@@ -18,6 +18,18 @@ export function dateLabel(iso) {
 }
 
 /**
+ * LF-1657 — de onde veio um documento captado da caixa de email:
+ * «Da caixa de email: remetente — «assunto» (data)».
+ */
+export function emailOrigin(email) {
+    if (!email) return "";
+    const parts = [email.from || "remetente desconhecido"];
+    if (email.subject) parts.push(`«${email.subject}»`);
+    const when = email.received_at ? ` (${dateLabel(email.received_at.slice(0, 10))})` : "";
+    return `Da caixa de email: ${parts.join(" — ")}${when}`;
+}
+
+/**
  * Estado de leitura para mostrar: «Na fila», «A ler…», «Parado», «Por ler»,
  * «Lido», «Lido — rever». «Parado» = na fila/a ler há tempo demais (o servidor
  * diz `stale`): não conta como em curso e tem o botão «Ler outra vez».
@@ -90,6 +102,29 @@ export function createAutoReload({ schedule, cancel, reload }) {
 export const retryable = (documents) => documents.filter((doc) => !doc.excluded && (
     (doc.read_status === "failed" && !doc.not_retryable) || (readStatus(doc).label === "Parado")
 ));
+
+/**
+ * LF-1781 — o que o «Descarregar ZIP» leva, contado como o servidor
+ * (AccountingDocument::scopeIncluded): não excluído e, se veio do email,
+ * já confirmado. `unread` = desses, os que ainda não foram lidos (saem com o
+ * nome original e sem valores no Excel).
+ */
+// Espelha AccountingDocument::scopeIncluded (o que AccountingExport::zip mete na pasta «documentos»).
+export function zipSummary(documents) {
+    const included = documents.filter((doc) => !doc.excluded && (!doc.email?.status || doc.email.status === "confirmed"));
+    return { included: included.length, unread: included.filter((doc) => doc.read_status !== "read").length };
+}
+
+/** As frases debaixo dos botões de exportação (LF-1781). */
+export function zipSummaryText({ included, unread }) {
+    const contents = included === 0
+        ? "O ZIP leva só o Excel do mês: ainda não há documentos incluídos."
+        : `O ZIP leva o Excel do mês e ${included === 1 ? "o documento incluído" : `os ${included} documentos incluídos`} (pasta «documentos», com nomes por data e entidade). Excluídos e por confirmar ficam de fora.`;
+    const warning = unread === 0
+        ? null
+        : `${unread === 1 ? "1 ainda por ler: sai" : `${unread} ainda por ler: saem`} com o nome original e sem valores no Excel.`;
+    return { contents, warning };
+}
 
 /** O valor de um campo como fica no formulário (texto; null → ""). */
 export const formValue = (value) => (value === null || value === undefined ? "" : String(value));

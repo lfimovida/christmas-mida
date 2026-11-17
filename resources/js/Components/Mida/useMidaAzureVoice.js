@@ -3,6 +3,7 @@ import * as Sentry from "@sentry/react";
 import { apiUrl } from "@/Utils/apiUrl";
 import { stripMarkdownForSpeech } from "./speechText";
 import { createSpeechQueue } from "./speechQueue";
+import { guardSpeaker, retireSpeaker } from "./speakerGuard";
 import { onSpeechSettingsChanged, resolveTokenExpiry } from "./speechToken";
 import {
     decideSpeechFailure,
@@ -221,6 +222,8 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continu
         queueRef.current.reset();
         speakGenRef.current += 1;      // anything in flight is now stale
         stopVisemeClock();
+        // LF-1660: um `sourceopen` ainda na fila deste leitor passa a não fazer nada.
+        retireSpeaker(playerRef.current);
         try {
             playerRef.current?.pause();
             playerRef.current?.close?.();
@@ -488,6 +491,7 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continu
                         // quem fala durante o intervalo da repetição.
                         player.onAudioStart = null;
                         player.onAudioEnd = null;
+                        retireSpeaker(player);   // LF-1660
                         try {
                             player.pause();
                             player.close?.();
@@ -550,6 +554,13 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continu
                     }
                     if (watchdog === null) return;   // o vigia já desistiu desta tentativa
                     player = new sdk.SpeakerAudioDestination();
+                    // LF-1660: o `onsourceopen` do SDK faz `mediaSource.duration = …`, que o
+                    // Safari recusa (InvalidStateError por tratar) se o MediaSource já não
+                    // estiver aberto. Num leitor ainda em uso só se deixa rasto: o áudio
+                    // não vai começar e é o vigia que repete ou desiste. Ver speakerGuard.js.
+                    guardSpeaker(player, (kind, detail) =>
+                        reportSpeechFailure("leitor de áudio", { kind, attempt: number, ...detail }, "breadcrumb")
+                    );
                     playerRef.current = player;
                     // Agora que as locuções se encadeiam, o sintetizador anterior pode ainda estar
                     // pendurado num callback que nunca chegou (websocket meio aberto): fecha-se antes
@@ -649,6 +660,7 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continu
                     // Falha sem áudio: o onAudioEnd nunca vai chegar, por isso a fila
                     // tem de ser libertada aqui — era este o caminho que a deixava presa.
                     const failed = () => {
+                        retireSpeaker(player);   // LF-1660
                         try {
                             player.pause();
                         } catch {

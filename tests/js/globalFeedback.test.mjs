@@ -71,7 +71,12 @@ test('D1: o id é o mesmo que um handleToast da página com o mesmo texto (não 
 
 test('D1/D5: app.jsx liga as regras aos eventos do router', () => {
     const src = readFileSync(join(root, 'resources/js/app.jsx'), 'utf8');
-    assert.match(src, /router\.on\('navigate',[\s\S]*?globalFlashToasts\(event\.detail\.page\)\.forEach\(\(t\) => handleToast\(t\)\)/);
+    // LF-1622 — the flash owner (lib/serverFlash) is fed by the three events:
+    // navigate (first page only), success (every visit, same URL included)
+    // and finish (closes the response window).
+    assert.match(src, /router\.on\('navigate',[\s\S]*?serverFlash\.navigate\(event\.detail\.page\)/);
+    assert.match(src, /router\.on\('success', \(event\) => serverFlash\.success\(event\.detail\.page\)\)/);
+    assert.match(src, /router\.on\('finish', \(\) => serverFlash\.finish\(\)\)/);
     // O «sem rede» é do LF-100070 (makeInertiaExceptionHandler); um segundo
     // tratador de `exception` daria dois toasts para a mesma falha.
     assert.equal((src.match(/router\.on\('exception'/g) || []).length, 1, 'um só tratador de exception');
@@ -129,4 +134,20 @@ test('D2: uma página que rebenta mostra o fallback com Recarregar e Página ini
 test('D2: app.jsx embrulha o <App> na ErrorBoundary com este fallback', () => {
     const src = readFileSync(join(root, 'resources/js/app.jsx'), 'utf8');
     assert.match(src, /<Sentry\.ErrorBoundary fallback=\{<AppErrorBoundaryFallback \/>\}>\s*<App \{\.\.\.props\} \/>\s*<\/Sentry\.ErrorBoundary>/);
+});
+
+// LF-1622 — handleToast takes ONE object. `handleToast('success', msg)` left
+// `type` and `message` undefined: the post-training follow-up toasts came out
+// empty. No call in resources/js may pass positional arguments.
+test('LF-1622: handleToast is never called with positional arguments', async () => {
+    const { readdirSync, statSync } = await import('node:fs');
+    const walk = (dir) => readdirSync(dir).flatMap((name) => {
+        const p = join(dir, name);
+        return statSync(p).isDirectory() ? walk(p) : /\.(jsx?|tsx?)$/.test(name) ? [p] : [];
+    });
+    const offenders = walk(join(root, 'resources/js'))
+        .flatMap((file) => readFileSync(file, 'utf8').split('\n')
+            .map((line, i) => (/\bhandleToast\(\s*['"`]/.test(line) ? `${file.slice(root.length + 1)}:${i + 1}` : null))
+            .filter(Boolean));
+    assert.deepEqual(offenders, []);
 });

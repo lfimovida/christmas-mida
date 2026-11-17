@@ -11,7 +11,9 @@
 - **Recusa**: o papel é recusado — 403/404 ou redireccionado para fora — e a
   resposta não é 5xx nem um ecrã vazio.
 - **Coerência**: todos os links internos da página inicial de cada papel estão
-  na matriz (`e2e/smoke/access.ts`) ou em `IGNORED_HOME_LINKS` com razão.
+  na matriz (`e2e/smoke/access.ts`) ou em `IGNORED_HOME_LINKS` com razão; um
+  link-acção (`HOME_ACTION_LINKS`) só conta se o seu destino estiver na matriz
+  do papel.
 - **Regressão**: fluxo do princípio ao fim pela UI, com persistência
   verificada depois de recarregar quando há escrita.
 
@@ -37,6 +39,7 @@
 | visitante → Gestora de Crédito | `/financiamento` → lead; simulador de crédito → «quero que um gestor me contacte» → lead (saltado se o simulador estiver desligado) | `write/escritorio/public-leads.spec.ts` |
 | Consultor | Centro de Leads: criar → recarregar → detalhe → apagar → 404 (+ E2E-2/LF-100378: o SuperAdmin é recusado, decisão LF-100491) | `write/rede/leads-centre.spec.ts` |
 | Consultor, Formando | processo de crédito pelo assistente com CC carregado; persistência (Consultor); modo de simulação (Formando) | `write/rede/credit-process.spec.ts` |
+| Consultor, Formando | proposta de seguro (acidentes pessoais) pelo assistente: aterra em «Rever Propostas» com o toast de sucesso (Formando: «Modo de Treino»), nunca «sessão expirou» (LF-1756) | `write/rede/insurance-emit.spec.ts` |
 | Gestora de Crédito / Super Gestora | cria processo em nome do Consultor; portão RGPD recusa avançar; atribuição a GC; GC abre o processo; descontinuar com motivo | `write/escritorio/credit-manager.spec.ts` |
 | Coordenadora Administrativa → Consultor | biblioteca: carrega PDF atribuído ao Consultor → ele vê-o → apaga → desaparece para os dois | `write/escritorio/documents-library.spec.ts` |
 | Agente / Gestor Imobiliário | o Agente cria uma casa (pendente); a Gestão vê-a; casa de OUTRO agente não aparece ao Agente; a Gestão apaga | `write/imobiliario/houses.spec.ts` |
@@ -102,8 +105,8 @@ o login recusado (`write/auth/login.spec.ts`).
 |---|---|---|
 | Diretor de Equipa (DE) (`TeamDirector`) | `/pagina-inicial` `/manual` `/notificacoes` `/perfil` `/painel` `/simular` `/leads` `/proposta/sector-de-negocio` `/proposta/revisao` `/processos` `/imobiliario/processos` `/documentos` `/academia/candidatos` `/organograma` `/analise-performance/pessoal` `/ranking` `/comissoes` `/lembretes/aniversarios` `/lembretes/apolices-em-risco` `/acompanhamento-pos-formacao` `/equipa` `/simulacoes/historico`* | `/painel/consulta-contratos` (/pagina-inicial) `/comissoes/em-atraso` (/pagina-inicial) `/registar` (/pagina-inicial) `/rvs/sincronizacao` (/pagina-inicial) `/admin/definicoes-comissoes` (403) `/comissoes/gerar` (/pagina-inicial) `/admin/documentos` (/pagina-inicial) `/academia/modulos` (/pagina-inicial) `/financeira/escriturados` (/pagina-inicial) `/admin/vales` (/pagina-inicial) `/equipa/criar` (403) |
 | Diretor Distrital Júnior (DDJ) (`JuniorDistrictDirector`) | `/pagina-inicial` `/manual` `/notificacoes` `/perfil` `/painel` `/ranking` `/simular` `/leads` `/proposta/revisao` `/processos` `/imobiliario/processos` `/documentos` `/academia/candidatos` `/organograma` `/analise-performance/pessoal` `/comissoes` `/lembretes/aniversarios` `/lembretes/apolices-em-risco` `/acompanhamento-pos-formacao` `/equipa` `/simulacoes/historico`* | `/painel/consulta-contratos` (/pagina-inicial) `/comissoes/em-atraso` (/pagina-inicial) `/registar` (/pagina-inicial) `/rvs/sincronizacao` (/pagina-inicial) `/admin/definicoes-comissoes` (403) `/comissoes/gerar` (/pagina-inicial) `/admin/documentos` (/pagina-inicial) `/academia/modulos` (/pagina-inicial) `/financeira/escriturados` (/pagina-inicial) `/admin/vales` (/pagina-inicial) `/equipa/criar` (403) |
-| Consultor (`Consultant`) | `/pagina-inicial` `/manual` `/notificacoes` `/perfil` `/painel` `/simular` `/simulacoes` `/leads` `/proposta/sector-de-negocio` `/proposta/revisao` `/processos` `/imobiliario/processos` `/analise-performance/pessoal` `/documentos` `/comissoes` `/ranking` `/lembretes/aniversarios` `/lembretes/apolices-em-risco` `/organograma`* | `/painel/consulta-contratos` (/pagina-inicial) `/comissoes/em-atraso` (/pagina-inicial) `/registar` (/pagina-inicial) `/rvs/sincronizacao` (/pagina-inicial) `/admin/definicoes-comissoes` (403) `/comissoes/gerar` (/pagina-inicial) `/admin/documentos` (/pagina-inicial) `/academia/modulos` (/pagina-inicial) `/financeira/escriturados` (/pagina-inicial) `/admin/vales` (/pagina-inicial) |
-| Formando(a) (`Trainee`) | `/pagina-inicial` `/manual` `/notificacoes` `/perfil` `/academia/meu-progresso` `/academia/formacao` `/academia/meus-quizzes` `/academia/meus-documentos` `/academia/meu-calendario` `/simular` `/painel` `/simulacoes` `/proposta/sector-de-negocio` `/proposta/revisao` `/processos` `/analise-performance/pessoal` `/comissoes` `/academia/contrato`* | `/painel/consulta-contratos` (/pagina-inicial) `/comissoes/em-atraso` (/pagina-inicial) `/registar` (/pagina-inicial) `/rvs/sincronizacao` (/pagina-inicial) `/admin/definicoes-comissoes` (403) `/comissoes/gerar` (/pagina-inicial) `/admin/documentos` (/pagina-inicial) `/academia/modulos` (/pagina-inicial) `/financeira/escriturados` (/pagina-inicial) `/admin/vales` (/pagina-inicial) `/imobiliario/processos` (403) |
+| Consultor (`Consultant`) | `/pagina-inicial` `/manual` `/notificacoes` `/perfil` `/painel` `/simular` `/simulacoes` `/leads` `/proposta/sector-de-negocio` `/proposta/revisao` `/processos` `/imobiliario/processos` `/analise-performance/pessoal` `/documentos` `/comissoes` `/ranking` `/lembretes/aniversarios` `/lembretes/apolices-em-risco` | `/painel/consulta-contratos` (/pagina-inicial) `/comissoes/em-atraso` (/pagina-inicial) `/registar` (/pagina-inicial) `/rvs/sincronizacao` (/pagina-inicial) `/admin/definicoes-comissoes` (403) `/comissoes/gerar` (/pagina-inicial) `/admin/documentos` (/pagina-inicial) `/academia/modulos` (/pagina-inicial) `/financeira/escriturados` (/pagina-inicial) `/admin/vales` (/pagina-inicial) `/organograma` (404) |
+| Formando(a) (`Trainee`) | `/pagina-inicial` `/manual` `/notificacoes` `/perfil` `/academia/meu-progresso` `/academia/formacao` `/academia/meus-quizzes` `/academia/meus-documentos` `/academia/meu-calendario` `/simular` `/painel` `/simulacoes` `/proposta/sector-de-negocio` `/proposta/revisao` `/processos` `/analise-performance/pessoal` `/comissoes` `/academia/contrato`* | `/painel/consulta-contratos` (/pagina-inicial) `/comissoes/em-atraso` (/pagina-inicial) `/registar` (/pagina-inicial) `/rvs/sincronizacao` (/pagina-inicial) `/admin/definicoes-comissoes` (403) `/comissoes/gerar` (/pagina-inicial) `/admin/documentos` (/pagina-inicial) `/academia/modulos` (/pagina-inicial) `/financeira/escriturados` (/pagina-inicial) `/admin/vales` (/pagina-inicial) `/imobiliario/processos` (403) `/organograma` (404) |
 
 ### Grupo `academia` (projecto `academia-tests`)
 
@@ -147,12 +150,36 @@ o login recusado (`write/auth/login.spec.ts`).
 | Gestor(a) Imobiliário | · | · | · | · | · | · | · | · | · | · | · | ✓ | ✓ | · | · |
 
 
+### Ecrãs de morada fixa corrigidos a 14-15/11/2026 (LF-100898, parte A)
+
+Medidos a 15/11/2026 na staging `lf-staging-authz` (main `a824dfb6b`), um GET por
+papel; entram na matriz acima (`WEEKEND_PAGES` em `e2e/smoke/access.ts`). Os
+outros papéis são recusados com redirect para `/pagina-inicial`, excepto onde se diz.
+
+| Caminho | Abre (smoke) | Recusa |
+|---|---|---|
+| `/academia/{turmas,documentos,quizzes,rascunhos,calendario}/criar` | CEO, SuperAdmin, Diretor(a) da Academia | todos os outros |
+| `/academia/formador/{turmas,documentos,calendario}/criar` | Diretor(a) da Academia, Formador(a) | todos os outros |
+| `/academia/formador/{quizzes,rascunhos}/criar` | CEO, SuperAdmin, Diretor(a) da Academia, Formador(a) | todos os outros |
+| `/admin/manual/criar`, `/admin/noticias/criar` | CEO, SuperAdmin, Diretor(a) de Operações, Diretor(a) de Marketing | todos os outros |
+| `/admin/tickets` | CEO, SuperAdmin | todos os outros |
+| `/comissoes/a-guardar` | CEO, Diretora Financeira | todos os outros |
+| `/comissoes/painel` | CEO, Coordenador(a) Nacional, Coordenador(a), Norte, Sul, Diretora Financeira | todos os outros |
+| `/whatsapp/por-associar` | CEO, Gestor(a) de Crédito | todos os outros |
+| `/equipa/criar` | CEO, Diretor(a) de Operações, Coordenador(a) Nacional, Diretora Financeira, Coordenadora Administrativa | não medido aqui (a forma varia: 403 ou `/painel`); Gestor de Equipa de Crédito, DE e DDJ já em `refused` |
+| `/pagamentos/meus-recibos`, `/tickets` | todos os papéis com sessão | — |
+
+Já cobertos antes (ficam como estão): `/admin/manual` (`SETTINGS_OPEN`),
+`/academia/formacao` (Formando, `allowed`), `/academia/contrato` (Formando,
+`HOMEPAGE_EXTRA`). Deixado de fora: `/proposta/rascunhos` (redirecciona para
+`/proposta/sector-de-negocio` em todos os papéis) e `/comissoes/ultima` (muda no #1146).
+
 ## Não coberto (ainda)
 
 - Validação de documentos e avanço normal de etapa num processo: o RGPD só se
   aceita na página pública com o token que vai no email ao cliente (a UI do
   processo não o mostra); o registo manual de RGPD (PR #94) não está em main.
   Coberto: o portão RGPD recusa avançar, e fechar (Descontinuado) grava.
-- Emissão de propostas de seguros (assistente `/proposta/seguros/*`).
+- Emissão de seguros além de acidentes pessoais (saúde, vida habitação, vida pleno) e a persistência da proposta emitida.
 - Comissões: geração e publicação (escrevem dados financeiros).
 - Mida (assistente) e voz.

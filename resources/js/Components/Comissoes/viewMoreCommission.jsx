@@ -729,6 +729,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                                 throw new Error(response.data.message);
                               }
                             } catch (error) {
+                              // LF-100724: a refused delete answers 500 with a pt-PT message; show it, not axios's text
                               handleToast({ message: serverErrorMessage(error, 'Erro ao eliminar recibo.'), type: 'error' });
                             }
                           }}
