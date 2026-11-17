@@ -41,8 +41,11 @@ class NeedsYouNoDuplicateTest extends NeedsYouTestCase
 
         $this->assertSame(count($subjects), count(array_unique($subjects)), 'Um registo apareceu duas vezes: ' . implode(', ', array_diff_assoc($subjects, array_unique($subjects))));
         $this->assertSame(array_sum(array_map(fn ($g) => $g->count, $result->groups)), $result->total());
+        // A Gestora de Crédito também tem o compromisso mensal na página inicial
+        // (MonthlyCommitmentAccess, preso ao fixture dos cartões): uma linha só,
+        // com o seu próprio assunto (commitment_month), nunca um processo.
         $this->assertEqualsCanonicalizing(
-            ['credit_docs_to_validate', 'credit_fine_to_check', 'credit_report_to_write', 'credit_send_to_banks', 'credit_pending_on_gc'],
+            ['credit_docs_to_validate', 'credit_fine_to_check', 'credit_report_to_write', 'credit_send_to_banks', 'credit_pending_on_gc', 'monthly_commitment_unfilled'],
             $result->keys()
         );
     }
