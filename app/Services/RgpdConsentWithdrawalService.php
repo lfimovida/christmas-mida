@@ -967,7 +967,7 @@ class RgpdConsentWithdrawalService
         // telefone e o NIF (colunas, form_data e a resposta da seguradora), e os
         // alertas sobre elas apontam para a Simulation. Saem as duas, como no
         // LeadController::purgeLinkedSimulations().
-        $simulationIds = DB::table('simulations')->whereIn('lead_id', $leads->pluck('id'))->pluck('id');
+        $simulationIds = \App\Models\Simulation::idsForErasedLeads($leads->pluck('id'));
         if ($simulationIds->isNotEmpty()) {
             DB::table('notifications')
                 ->where('data->related_model_type', (new \App\Models\Simulation)->getMorphClass())
@@ -1646,6 +1646,13 @@ class RgpdConsentWithdrawalService
             ->update([
                 'phone' => self::PURGED_PLACEHOLDER,
                 'body' => self::PURGED_PLACEHOLDER,
+                // LF-1465 — a transcrição de uma nota de voz é texto do cliente.
+                'transcription_status' => null,
+                'transcription_attempt' => null,
+                'transcription_started_at' => null,
+                'transcription_error' => null,
+                'transcription' => null,
+                'transcribed_at' => null,
                 'updated_at' => now(),
             ]);
 
@@ -2152,6 +2159,8 @@ class RgpdConsentWithdrawalService
                 'proposal_id' => $proposal->id,
                 'proposal_number' => $proposal->number,
                 'bank_name' => $bank['bank_name'] ?? null,
+                // LF-1755: L&F's own number at this bank, quoted in the notice.
+                'bank_internal_number' => \App\Support\BankInternalNumber::for(null, $bank['bank_name'] ?? null, $proposal->id),
                 'withdrawn_at' => now()->format('d-m-Y'),
             ];
             try {

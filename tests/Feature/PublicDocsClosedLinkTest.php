@@ -200,6 +200,24 @@ class PublicDocsClosedLinkTest extends TestCase
         $this->assertNull(Document::find($receipt->id));
     }
 
+    /**
+     * LF-100724 — o disco recusa apagar: o documento fica (e o ficheiro), e o
+     * cliente lê que não saiu, em vez de um «apagado» falso.
+     */
+    public function test_a_refused_file_delete_tells_the_client_instead_of_claiming_success(): void
+    {
+        [$p, $receipt] = $this->process('Documentos requisitados');
+
+        $refuses = \Mockery::mock(\Illuminate\Contracts\Filesystem\Filesystem::class)->shouldIgnoreMissing();
+        $refuses->shouldReceive('exists')->with($receipt->path)->andReturn(true);
+        $refuses->shouldReceive('delete')->with($receipt->path)->andReturn(false);
+        Storage::set('private', $refuses);
+
+        $this->delete(route('public.docs.delete', ['token' => $p->docs_request_token]), ['document_id' => $receipt->id])
+            ->assertSessionHasErrors('file');
+        $this->assertNotNull(Document::find($receipt->id));
+    }
+
     public function test_recusado_rgpd_stays_a_404(): void
     {
         [$p, $receipt, $cc] = $this->process('Recusado RGPD');

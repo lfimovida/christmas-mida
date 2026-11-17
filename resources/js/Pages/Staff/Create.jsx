@@ -13,11 +13,12 @@ import CheckboxInput from "@/Components/CheckboxInput";
 import SingleSelectionInput from "@/Components/SingleSelectionInput";
 import PhotoUpload from "@/Components/PhotoUpload";
 import { format } from 'date-fns';
+import { scrollToFirstError } from "@/lib/scrollToFirstError";
 
 
 const ChooseRoleContainer = ({ data, roles, handleRoleChoice, errors, onPhotoChange }) => {
     return (
-        <div className="bg-white rounded-2xl p-10 flex flex-col gap-y-5">
+        <div className="bg-white rounded-2xl p-5 md:p-10 flex flex-col gap-y-5">
             <PhotoUpload
                 onPhotoChange={onPhotoChange}
                 title="Foto do Utilizador"
@@ -31,6 +32,7 @@ const ChooseRoleContainer = ({ data, roles, handleRoleChoice, errors, onPhotoCha
                 onChange={(data) => handleRoleChoice(data)}
                 value={data.role}
                 eloquent
+                listClassName="sm:grid sm:grid-cols-2 sm:gap-x-6 md:block"
                 errorMessage={errors.role && "Escolha um dos cargos"}
             />
         </div>
@@ -98,8 +100,11 @@ export default function Create({
 
     const submit = (e) => {
         e.preventDefault();
+        const form = e.currentTarget;
         post(route("staff.store"), {
             forceFormData: true,
+            // LF-100787 — no telemóvel o erro do cargo fica longe do «Submeter».
+            onError: () => scrollToFirstError(form),
         });
     };
 
@@ -158,8 +163,9 @@ export default function Create({
         >
             <form onSubmit={submit}>
                 <div className="py-10">
-                    <div className="flex gap-x-10 w-full">
-                        <div className="flex flex-col w-1/3 gap-y-5">
+                    {/* LF-100818: below 768 px one column (photo + roles, then the fields). */}
+                    <div className="flex flex-col md:flex-row gap-y-5 md:gap-x-10 w-full">
+                        <div className="flex flex-col w-full md:w-1/3 gap-y-5">
                             <ChooseRoleContainer
                                 data={data}
                                 roles={roles}
@@ -169,8 +175,8 @@ export default function Create({
                             />
                         </div>
 
-                        <div className="flex flex-col w-2/3">
-                            <div className="bg-white rounded-2xl p-10 flex flex-col gap-y-5">
+                        <div className="flex flex-col w-full md:w-2/3">
+                            <div className="bg-white rounded-2xl p-5 md:p-10 flex flex-col gap-y-5">
                                 <TextInput
                                     id="name"
                                     title="Nome Completo"

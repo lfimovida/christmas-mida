@@ -26,7 +26,7 @@
         <p class="meta">Nomes comunicados pela fonte da reunião: {{ implode(', ', $meeting->participants) }}. A identidade das pessoas não foi verificada.</p>
     @endif
     @if($warnings)
-        <div class="notice"><strong>Conteúdo recebido para revisão</strong><ul>@foreach($warnings as $warning)<li>{{ $warning }}</li>@endforeach</ul></div>
+        <div class="notice"><strong>Antes de partilhar a ata</strong><ul>@foreach($warnings as $warning)<li>{{ $warning }}</li>@endforeach</ul></div>
     @endif
     @if($kind === 'minutes')
         <div class="minutes">{!! $markdown !!}</div>

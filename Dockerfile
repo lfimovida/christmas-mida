@@ -158,7 +158,9 @@ RUN composer dump-autoload --optimize --no-dev --no-interaction \
     && chmod -R ug+rwX storage bootstrap/cache
 
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
-RUN chmod +x /usr/local/bin/entrypoint.sh
+# LF-100592: the scheduler runs under this wrapper (graceful stop on SIGTERM).
+COPY docker/scheduler-graceful.sh /usr/local/bin/scheduler-graceful.sh
+RUN chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/scheduler-graceful.sh
 
 EXPOSE 80
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]

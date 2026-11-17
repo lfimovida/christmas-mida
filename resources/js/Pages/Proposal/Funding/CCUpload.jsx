@@ -148,13 +148,9 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
                     message: 'Proposta de financiamento emitida com sucesso!',
                     type: 'success',
                 });
-                // Redirect to the RGPD enviado tile — that's where the proposal
-                // sits once the RGPD consent email is dispatched. "Novo" is now
-                // reserved for failure cases (e.g. email send failed).
-                router.visit(route('process.stage', { stage: 'RGPD enviado' }), {
-                    preserveState: false,
-                    preserveScroll: false,
-                });
+                // LF-1756 — the server's redirect already lands on the process's stage
+                // («RGPD enviado», or «Novo» if the consent email failed); a second
+                // visit here would always force «RGPD enviado».
             },
             onError: (errors) => {
                 setIsSubmitting(false);

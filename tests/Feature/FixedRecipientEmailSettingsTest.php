@@ -585,22 +585,176 @@ class FixedRecipientEmailSettingsTest extends TestCase
         $this->assertSame('O cliente (1.º titular do processo)', $this->pageTypes()['client_report_sent']['fixed_primary_recipient']);
     }
 
-    public function test_the_client_report_copies_the_consultant_when_the_page_shows_the_field(): void
+    // LF-1526 (André 05/11): o relatório leva os dados da FINE; o consultor
+    // só recebe cópia com a opção «Enviar cópia ao consultor responsável»
+    // (include_assigned neste tipo), desligada por omissão.
+
+    private function ceoAndConsultantProcess(): Proposal
     {
-        $this->setting('client_report_sent')->update([
-            'recipient_type' => 'mixed',
-            'recipient_roles' => [],
-            'recipient_emails' => [],
-            'user_related_field' => 'creator_id',
-            'include_supervisor' => false,
-        ]);
+        $consultant = User::factory()->create(['email' => 'consultor@lf-teste.pt']);
+        $consultant->assignRole('Consultant');
         $proposal = $this->makeProcess();
+        $proposal->forceFill(['creator_id' => $consultant->id])->save();
+
+        return $proposal->fresh();
+    }
+
+    private function reportRecipients(): array
+    {
+        $to = [];
+        Mail::assertSent(ClientReportMail::class, function ($mail) use (&$to) {
+            foreach ($mail->to as $r) {
+                $to[$r['address']] = $mail->audience;
+            }
+
+            return true;
+        });
+        ksort($to);
+
+        return $to;
+    }
+
+    public function test_by_default_the_client_report_reaches_the_client_and_the_ceo_but_not_the_consultant(): void
+    {
+        $proposal = $this->ceoAndConsultantProcess();
         Mail::fake();
 
         $this->sendReport($proposal);
 
-        Mail::assertSent(ClientReportMail::class, 2);
-        Mail::assertSent(ClientReportMail::class, fn ($mail) => $mail->hasTo('gc@lf-teste.pt') && $mail->audience === 'internal');
+        $this->assertSame(
+            ['ceo@lf-teste.pt' => 'internal', 'joao@teste.pt' => 'client'],
+            $this->reportRecipients()
+        );
+    }
+
+    public function test_the_client_report_copies_the_consultant_when_the_option_is_on(): void
+    {
+        $this->setting('client_report_sent')->update(['include_assigned' => true]);
+        $proposal = $this->ceoAndConsultantProcess();
+        Mail::fake();
+
+        $this->sendReport($proposal);
+
+        $this->assertSame(
+            ['ceo@lf-teste.pt' => 'internal', 'consultor@lf-teste.pt' => 'internal', 'joao@teste.pt' => 'client'],
+            $this->reportRecipients()
+        );
+    }
+
+    public function test_with_the_option_on_the_assigned_consultant_gets_the_copy_not_the_creator(): void
+    {
+        $this->setting('client_report_sent')->update(['include_assigned' => true]);
+        $proposal = $this->ceoAndConsultantProcess();
+        $assigned = User::factory()->create(['email' => 'atribuido@lf-teste.pt']);
+        $assigned->assignRole('Consultant');
+        $proposal->forceFill(['assigned_id' => $assigned->id])->save();
+        Mail::fake();
+
+        $this->sendReport($proposal->fresh());
+
+        $this->assertSame(
+            ['atribuido@lf-teste.pt' => 'internal', 'ceo@lf-teste.pt' => 'internal', 'joao@teste.pt' => 'client'],
+            $this->reportRecipients()
+        );
+    }
+
+    public function test_a_related_user_field_left_on_the_row_no_longer_copies_the_consultant(): void
+    {
+        // O que a produção tem desde o LF-100188: «Misto» + creator_id.
+        $this->setting('client_report_sent')->update([
+            'recipient_type' => 'mixed',
+            'recipient_roles' => ['CEO'],
+            'user_related_field' => 'creator_id',
+            'include_assigned' => false,
+        ]);
+        $proposal = $this->ceoAndConsultantProcess();
+        Mail::fake();
+
+        $this->sendReport($proposal);
+
+        $this->assertSame(
+            ['ceo@lf-teste.pt' => 'internal', 'joao@teste.pt' => 'client'],
+            $this->reportRecipients()
+        );
+    }
+
+    public function test_the_migration_turns_the_consultant_copy_off_and_keeps_the_other_copies(): void
+    {
+        $id = $this->setting('client_report_sent')->id;
+        DB::table('email_notification_settings')->where('id', $id)->update([
+            'recipient_type' => 'mixed', 'recipient_roles' => json_encode(['CEO']),
+            'recipient_emails' => json_encode(['direcao@lf-teste.pt']), 'user_related_field' => 'creator_id',
+            'include_supervisor' => true, 'include_assigned' => true,
+        ]);
+        $other = $this->setting('funding_rgpd_signed');
+        $otherBefore = $other->only(['recipient_type', 'user_related_field', 'include_assigned']);
+
+        $migration = require base_path('database/migrations/2026_11_11_120000_client_report_consultant_copy_off.php');
+        $migration->up();
+        $after = $this->setting('client_report_sent')->toArray();
+        $migration->up();
+        $this->assertEquals(
+            array_diff_key($after, ['updated_at' => 1]),
+            array_diff_key($this->setting('client_report_sent')->toArray(), ['updated_at' => 1])
+        );
+
+        $s = $this->setting('client_report_sent');
+        $this->assertSame('mixed', $s->recipient_type);
+        $this->assertSame(['CEO'], $s->recipient_roles);
+        $this->assertSame(['direcao@lf-teste.pt'], $s->recipient_emails);
+        $this->assertNull($s->user_related_field);
+        $this->assertFalse((bool) $s->include_assigned);
+        $this->assertTrue((bool) $s->include_supervisor);
+        $this->assertTrue((bool) $s->is_enabled);
+        $this->assertSame($otherBefore, $this->setting('funding_rgpd_signed')->only(['recipient_type', 'user_related_field', 'include_assigned']));
+    }
+
+    public function test_the_routes_store_the_consultant_option_and_never_the_related_user_field(): void
+    {
+        $type = EmailNotificationType::where('key', 'client_report_sent')->firstOrFail();
+
+        $this->actingAs($this->ceo)->put(route('admin.email-settings.update', $type->id), [
+            'is_enabled' => true,
+            'recipient_type' => 'user_related',
+            'recipient_roles' => ['CEO'],
+            'user_related_field' => 'creator_id',
+            'include_assigned' => true,
+        ])->assertSessionHasNoErrors();
+        $s = $this->setting('client_report_sent');
+        $this->assertSame(['emails', null, true], [$s->recipient_type, $s->user_related_field, (bool) $s->include_assigned]);
+
+        $this->actingAs($this->ceo)->post(route('admin.email-settings.bulk-update'), [
+            'settings' => [[
+                'id' => $type->id,
+                'is_enabled' => true,
+                'recipient_type' => 'mixed',
+                'recipient_roles' => ['CEO'],
+                'recipient_emails' => [],
+                'user_related_field' => 'creator_id',
+                'include_assigned' => false,
+            ]],
+        ])->assertSessionHasNoErrors();
+        $s = $this->setting('client_report_sent');
+        $this->assertSame(['mixed', null, false], [$s->recipient_type, $s->user_related_field, (bool) $s->include_assigned]);
+    }
+
+    public function test_the_migration_turns_a_consultant_only_row_into_no_copies(): void
+    {
+        $id = $this->setting('client_report_sent')->id;
+        DB::table('email_notification_settings')->where('id', $id)->update([
+            'recipient_type' => 'user_related', 'recipient_roles' => json_encode(['CEO']),
+            'recipient_emails' => json_encode(['ignorado@lf-teste.pt']), 'user_related_field' => 'creator_id',
+        ]);
+
+        (require base_path('database/migrations/2026_11_11_120000_client_report_consultant_copy_off.php'))->up();
+
+        // «Por Utilizador Relacionado» lia só o consultor: sem ele, ninguém
+        // (as funções e os emails que esse tipo ignorava não nascem).
+        $s = $this->setting('client_report_sent');
+        $this->assertSame('emails', $s->recipient_type);
+        $this->assertEmpty($s->recipient_roles);
+        $this->assertEmpty($s->recipient_emails);
+        $this->assertNull($s->user_related_field);
     }
 
     // -- Migração --------------------------------------------------------------

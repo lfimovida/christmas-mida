@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { meetingEvents, meetingSpeakers, minutesWarnings } from '../../resources/js/lib/midaMeetings.js';
+import { meetingEvents, meetingSpeakers, minutesWarnings, minutesWithMeetingTitle } from '../../resources/js/lib/midaMeetings.js';
 import { loadComponent, loadPage, renderPage, plain } from './renderPage.mjs';
 
 test('profile displays the full database meeting notice without granting a meeting link', async () => {
@@ -48,7 +48,7 @@ test('meeting detail distinguishes delivered information from capture authority 
     assert.match(plain(html), /não autoriza/);
 });
 
-test('meeting diagnostics never become business decisions and historical events remain intact', () => {
+test('speech (including what Mida said) is the transcript; every worker decision, state and error is diagnostics', () => {
     const events = [
         { id: 1, kind: 'decision', text: '[addressed] addressed: wake word' },
         { id: 2, kind: 'decision', text: '[answer] answer: LLM 147 ms' },
@@ -60,9 +60,9 @@ test('meeting diagnostics never become business decisions and historical events 
     ];
     const original = structuredClone(events);
     const grouped = meetingEvents(events);
-    assert.deepEqual(grouped.transcript.map(e => e.id), [5]);
-    assert.deepEqual(grouped.interventions.map(e => e.id), [4, 6]);
-    assert.deepEqual(grouped.diagnostics.map(e => e.id), [1, 2, 3, 7]);
+    assert.deepEqual(grouped.transcript.map(e => e.id), [4, 5]);
+    assert.deepEqual(grouped.diagnostics.map(e => e.id), [1, 2, 3, 6, 7]);
+    assert.equal(grouped.interventions, undefined);
     assert.deepEqual(events, original);
 });
 
@@ -81,7 +81,7 @@ test('synthetic content defects are reported without rewriting the received summ
     const text = '## Participantes\n- (nenhuma)\n\n## Resumo\n[00:00] Ana: texto. [00:01] Mida: resposta.\n\n## Decisões\n- [00:01] Mida: resposta.\n';
     const warnings = minutesWarnings(text, ['Ana']);
     assert.equal(warnings.length, 3);
-    assert.match(warnings[0], /reproduz intervenções/);
+    assert.match(warnings[0], /cita falas da transcrição em vez de as resumir/);
     assert.deepEqual(minutesWarnings('## Resumo\nAssuntos organizados.\n\n## Decisões\n- Rever o plano.'), []);
     assert.match(text, /Mida: resposta/);
 });
@@ -107,4 +107,15 @@ test('meeting detail separates source participants, unassociated speakers, diagn
     assert.match(html, /Descarregar ata \(PDF\)/);
     assert.match(html, /\?pdf=1/);
     assert.doesNotMatch(html, /<pre[^>]*>.*# Ata/);
+});
+
+test('the worker\'s generic minutes title gives way to the meeting title (LF-100505 demo)', () => {
+    const generic = '# Ata — Reunião — ata para revisão\n\nReunião: X\n\n## Resumo\nTexto.';
+    assert.equal(minutesWithMeetingTitle(generic, 'Reunião de equipa').split('\n')[0], '# Ata — Reunião de equipa');
+    assert.match(minutesWithMeetingTitle(generic, 'Equipa'), /## Resumo\nTexto\./);
+    // Sem título, ou outra ata: fica como veio.
+    assert.equal(minutesWithMeetingTitle(generic, ''), generic);
+    assert.equal(minutesWithMeetingTitle('# Ata — Direção\n\nTexto', 'Equipa'), '# Ata — Direção\n\nTexto');
+    // Um título com quebra de linha não abre um bloco novo no markdown.
+    assert.equal(minutesWithMeetingTitle(generic, 'Linha 1\n## Injetado').split('\n')[0], '# Ata — Linha 1 ## Injetado');
 });

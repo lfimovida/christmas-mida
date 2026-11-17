@@ -82,6 +82,8 @@ final class CapabilityCatalogue
         'pagamentos.internos' => 'Pagamentos internos',
         'pagamentos.consultores' => 'Pagamentos a consultores',
         'contratos_consultores.gerir' => 'Consulta e gestão dos contratos dos consultores',
+        // LF-1656 — hoje AccountingAccess (flag ACCOUNTING_PACK_ENABLED + CEO/DF).
+        'contabilidade.pacote' => 'Contabilidade: pacote mensal de documentos para a contabilidade',
 
         // ------------------------------------------------- Crédito (processos)
         'processos.ver' => 'Abrir a gestão de processos de crédito',
@@ -141,6 +143,10 @@ final class CapabilityCatalogue
         'mida.modo_deus' => 'Modo deus da Mida',
         'mida.reunioes' => 'Criar e acompanhar reuniões da Mida',
         'mida.reunioes_financeiro' => 'Consultar custos das reuniões da Mida',
+
+        // ----------------------------------------------------------- Marketing
+        // LF-1558 — Marketing → Estúdio (imagens por IA).
+        'marketing.estudio' => 'Gerar imagens no Estúdio de Marketing',
     ];
 
     /** @return list<string> */
