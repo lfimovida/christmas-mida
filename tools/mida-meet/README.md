@@ -215,6 +215,7 @@ A blank numeric variable counts as unset and uses the default. So do non-numeric
 | `MIDA_MEET_CALLBACK_GIVE_UP_MS` | `21600000` (6 h) | A callback still failing (5xx/408/429/network) after this long is dropped |
 | `MIDA_MEET_CALLBACK_CLIENT_ERROR_ATTEMPTS` | `3` | Attempts before a callback the platform rejects (4xx) is dropped |
 | `MIDA_MEET_RETENTION_DAYS` | `30` | The daily sweep deletes `ended`/`failed` meetings older than this |
+| `MIDA_MEET_RECALL_DELETE_MEDIA` | off | `1` = once the platform ACKs a meeting's artifacts, ask Recall to delete that bot's media (`POST /bot/{id}/delete_media/`); retried with backoff from `DATA_DIR/recall-purge.json`, never blocks the minutes (LF-1845) |
 | `MIDA_MEET_MAX_MEETINGS` | `5` | Meetings joining or live at once; one more create gets `503` |
 | `MIDA_MEET_ALLOW_HTTP` | off | `1` = accept `http://` callback URLs for 127.0.0.1/localhost only (local dev, tests) |
 | `MIDA_MEET_LEGACY_ADMIN` | off | `1` = serve the prototype's admin panel on `/` (basic auth) |

@@ -1,0 +1,112 @@
+// LF-1845: Recall's copy of a meeting is deleted once the platform ACKs its own copy; failures are
+// logged and retried with backoff, never block the ACK, and the queue survives a restart.
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import * as h from '../test-support/harness.mjs';
+import { createRecallPurge, PURGE_FILE } from '../lib/recall-purge.js';
+
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'recall-purge-'));
+
+test('queue: success removes the entry; a failure backs off; 404 counts as done; it gives up after maxAttempts', async () => {
+    const dir = tmp();
+    let clock = 1_000_000;
+    const answers = new Map([['ok', [null]], ['flaky', [500, null]], ['gone', [404]], ['dead', [500, 500, 500]]]);
+    const calls = [];
+    const purge = createRecallPurge({
+        dir, now: () => clock, maxAttempts: 3, baseMs: 1000, maxMs: 5000,
+        deleteMedia: async (id) => {
+            calls.push(id);
+            const status = answers.get(id).shift();
+            if (status) throw Object.assign(new Error('fake'), { status });
+        },
+    });
+    for (const id of answers.keys()) assert.equal(purge.enqueue(id, 'sid'), true);
+    assert.equal(purge.enqueue('ok', 'sid'), false, 'a bot is queued once');
+
+    await purge.runOnce();
+    assert.deepEqual(Object.keys(purge.pending()).sort(), ['dead', 'flaky']);
+    assert.equal(purge.pending().flaky.attempts, 1);
+    assert.equal(purge.pending().flaky.nextAt, clock + 1000, 'first retry after baseMs');
+
+    await purge.runOnce();
+    assert.equal(calls.filter((c) => c === 'flaky').length, 1, 'not retried before nextAt');
+
+    clock += 1000;
+    await purge.runOnce();
+    assert.deepEqual(Object.keys(purge.pending()), ['dead']);
+    assert.equal(purge.pending().dead.nextAt, clock + 2000, 'backoff doubles');
+
+    clock += 2000;
+    await purge.runOnce();
+    assert.deepEqual(purge.pending(), {}, 'gave up after maxAttempts (logged), queue empty');
+
+    // Survives a restart: a new instance on the same dir sees what is still queued.
+    purge.enqueue('later', 'sid');
+    const again = createRecallPurge({ dir, deleteMedia: async () => {} });
+    assert.ok(again.pending().later);
+    assert.ok(fs.existsSync(path.join(dir, PURGE_FILE)));
+    fs.rmSync(dir, { recursive: true, force: true });
+});
+
+const platform = await h.fakePlatform();
+const recall = h.fakeRecall({ deleteMediaStatus: (id) => (id === failingBot ? 503 : null) });
+let failingBot = null;
+const w = await h.startWorker(h.fakeDeps({ recall }));
+const cfg = h.lib.config.config;
+after(async () => { cfg.recallDeleteMedia = false; await w.worker.close(); await platform.close(); });
+
+async function endedAndAcked(n, { ack = true } = {}) {
+    const uuid = h.uuidFor(n), generation = crypto.randomUUID();
+    assert.equal((await w.api('POST', '/api/meetings', h.createBody(uuid, platform, { generation }))).status, 201);
+    const m = w.worker.byUuid(uuid);
+    m.meta.status = 'call_ended'; m.meta.endedAt = new Date().toISOString();
+    m.meta.artifacts = { recording: { status: 'not_produced' }, transcript: { status: 'not_produced' }, minutes: { status: 'not_produced' } };
+    m.save();
+    const artifacts = { recording: { status: 'not_produced' }, transcript: { status: 'not_produced' }, minutes: { status: 'not_produced' } };
+    const r = ack ? await w.api('POST', `/api/meetings/${uuid}/ack`, { generation, artifacts }) : null;
+    return { uuid, m, r };
+}
+
+test('flag off (default): the ACK and the DELETE never touch Recall media', async () => {
+    cfg.recallDeleteMedia = false;
+    const { uuid, r } = await endedAndAcked(1845);
+    assert.equal(r.status, 200);
+    assert.equal((await w.api('DELETE', `/api/meetings/${uuid}`)).status, 204);
+    await w.worker.recallPurge.runOnce();
+    assert.deepEqual(recall.calls.deleteMedia, []);
+});
+
+test('flag on: the ACK deletes that bot\'s media at Recall; a live meeting is never purged', async () => {
+    cfg.recallDeleteMedia = true;
+    const { m, r } = await endedAndAcked(1846);
+    assert.equal(r.status, 200);
+    await w.worker.recallPurge.runOnce();
+    assert.deepEqual(recall.calls.deleteMedia, [m.meta.botId]);
+
+    // Not ACKed / still live: nothing is queued.
+    const live = await endedAndAcked(1847, { ack: false });
+    live.m.meta.status = 'in_call_recording'; live.m.save();
+    await w.worker.recallPurge.runOnce();
+    assert.ok(!recall.calls.deleteMedia.includes(live.m.meta.botId));
+});
+
+test('flag on: Recall failing never blocks the ACK or the DELETE; the bot stays queued for a retry', async () => {
+    cfg.recallDeleteMedia = true;
+    const { uuid, m, r } = await (async () => {
+        const out = await endedAndAcked(1848, { ack: false });
+        failingBot = out.m.meta.botId;
+        const artifacts = { recording: { status: 'not_produced' }, transcript: { status: 'not_produced' }, minutes: { status: 'not_produced' } };
+        const ack = await w.api('POST', `/api/meetings/${out.uuid}/ack`, { generation: out.m.meta.generation, artifacts });
+        return { ...out, r: ack };
+    })();
+    assert.equal(r.status, 200, 'the ACK answers even though Recall is down');
+    await w.worker.recallPurge.runOnce();
+    assert.ok(recall.calls.deleteMedia.includes(m.meta.botId));
+    assert.equal(w.worker.recallPurge.pending()[m.meta.botId].attempts, 1);
+    assert.equal((await w.api('DELETE', `/api/meetings/${uuid}`)).status, 204, 'the worker copy can still be released');
+    assert.ok(w.worker.recallPurge.pending()[m.meta.botId], 'still queued after the meeting is gone');
+});

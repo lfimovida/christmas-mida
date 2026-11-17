@@ -60,10 +60,10 @@ export async function waitFor(fn, { timeout = 10000, every = 20, what = 'conditi
 }
 
 // ---------- fake Recall ----------
-export function fakeRecall({ failCreate = false, gate = null } = {}) {
+export function fakeRecall({ failCreate = false, gate = null, deleteMediaStatus = null } = {}) {
     let n = 0;
     const bots = new Map();
-    const calls = { create: [], leave: [], delete: [], chat: [], start: [], stop: [] };
+    const calls = { create: [], leave: [], delete: [], chat: [], start: [], stop: [], deleteMedia: [] };
     const statusChange = (code) => ({ code, sub_code: null, created_at: new Date().toISOString() });
     return {
         bots, calls,
@@ -89,6 +89,11 @@ export function fakeRecall({ failCreate = false, gate = null } = {}) {
             bots.get(id).status_changes.push(statusChange('in_call_not_recording'));
         },
         async deleteBot(id) { calls.delete.push(id); },
+        async deleteMedia(id) {
+            calls.deleteMedia.push(id);
+            const status = typeof deleteMediaStatus === 'function' ? deleteMediaStatus(id) : deleteMediaStatus;
+            if (status) throw Object.assign(new Error(`Recall POST /bot/${id}/delete_media/ -> ${status}`), { status });
+        },
         async leaveCall(id) { calls.leave.push(id); },
         async sendChat(id, message) { calls.chat.push({ id, message }); },
         forget(id) { bots.delete(id); },
