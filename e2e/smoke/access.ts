@@ -530,6 +530,67 @@ export const ACCESS: Record<RoleKey, Access> = {
 };
 
 /**
+ * Ecrãs de morada fixa corrigidos nos fins-de-semana de 14-15/11/2026 que o
+ * smoke não abria (LF-100898, parte A). MEDIDOS na staging `lf-staging-authz`
+ * a 15/11/2026 (main `a824dfb6b`), um GET por papel e por caminho: `abre` =
+ * 200, mesma morada, componente Inertia, zero erros de consola/rede; os
+ * restantes papéis com sessão foram mandados para a página inicial (200 em
+ * /pagina-inicial), e entram em `refused` quando `refuse` é verdadeiro.
+ *   - `refuse: false` em /equipa/criar: a forma da recusa varia com o papel
+ *     (403 para Gestor de Equipa de Crédito/DE/DDJ — já em `refused` —, redirect
+ *     para /painel nos outros) e REFUSAL_SHAPE é por caminho; não se mede aqui.
+ *   - `refuse: false` em /pagamentos/meus-recibos e /tickets: abrem a todos.
+ * Fora desta lista, medido e deixado de fora: /proposta/rascunhos (redirecciona
+ * para /proposta/sector-de-negocio em todos os papéis).
+ */
+const ALL_ROLES = (Object.keys(ACCESS) as RoleKey[]).filter((r) => r !== 'inactive' && r !== 'deactivationTarget');
+const WEEKEND_PAGES: { path: string; opens: RoleKey[]; refuse: boolean }[] = [
+  ...['turmas', 'documentos', 'quizzes', 'rascunhos', 'calendario'].map((a) => ({
+    path: `/academia/${a}/criar`,
+    opens: ['ceo', 'superAdmin', 'academyDirector'] as RoleKey[],
+    refuse: true,
+  })),
+  ...['turmas', 'documentos', 'calendario'].map((a) => ({
+    path: `/academia/formador/${a}/criar`,
+    opens: ['academyDirector', 'trainer'] as RoleKey[],
+    refuse: true,
+  })),
+  ...['quizzes', 'rascunhos'].map((a) => ({
+    path: `/academia/formador/${a}/criar`,
+    opens: ['ceo', 'superAdmin', 'academyDirector', 'trainer'] as RoleKey[],
+    refuse: true,
+  })),
+  { path: '/admin/manual/criar', opens: ['ceo', 'superAdmin', 'operationsDirector', 'marketingDirector'], refuse: true },
+  { path: '/admin/noticias/criar', opens: ['ceo', 'superAdmin', 'operationsDirector', 'marketingDirector'], refuse: true },
+  { path: '/admin/tickets', opens: ['ceo', 'superAdmin'], refuse: true },
+  { path: '/comissoes/a-guardar', opens: ['ceo', 'financialDirector'], refuse: true },
+  {
+    path: '/comissoes/painel',
+    opens: ['ceo', 'nationalCoordinator', 'coordinator', 'northCoordinator', 'southCoordinator', 'financialDirector'],
+    refuse: true,
+  },
+  { path: '/whatsapp/por-associar', opens: ['ceo', 'creditManager'], refuse: true },
+  {
+    path: '/equipa/criar',
+    opens: ['ceo', 'operationsDirector', 'nationalCoordinator', 'financialDirector', 'adminCoordinator'],
+    refuse: false,
+  },
+  { path: '/pagamentos/meus-recibos', opens: ALL_ROLES, refuse: false },
+  { path: '/tickets', opens: ALL_ROLES, refuse: false },
+];
+for (const { path, opens, refuse } of WEEKEND_PAGES) {
+  if (refuse) REFUSAL_SHAPE[path] = '/pagina-inicial';
+  for (const role of ALL_ROLES) {
+    const access = ACCESS[role];
+    if (opens.includes(role)) {
+      if (!access.allowed.includes(path)) access.allowed.push(path);
+    } else if (refuse && !access.refused.includes(path)) {
+      access.refused.push(path);
+    }
+  }
+}
+
+/**
  * Área de administração / definições: cada papel abre só as suas. Só se
  * ABRE cada página (GET) — nada é gravado; «RVS sincronização» abre sem
  * disparar a sincronização. Medido na staging a 27/09/2026 para os 20
