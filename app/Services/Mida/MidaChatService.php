@@ -771,7 +771,9 @@ class MidaChatService
             $mixedMemoryLine = MidaMemoryClaims::rewrite('', $userText, $forgottenCount, $rememberedValues, false);
         }
         if (! $emailMode && ! $this->meetingTurn && is_string($final['content'] ?? null)
-            && ($final['content'] !== '' || ($memoryToolRan && ! $otherToolRan)) && ($memoryToolRan || ! $otherToolRan)) {
+            && ($final['content'] !== '' || ($memoryToolRan && ! $otherToolRan))
+            // LF-100935 A1b patch 3 (t44): a forget asked together with a business question cannot claim it.
+            && ($memoryToolRan || ! $otherToolRan || MidaMemoryClaims::forgetRequest($userText))) {
             $rewritten = MidaMemoryClaims::rewrite(
                 $final['content'], $userText, $forgottenCount, $rememberedValues,
                 ($forgottenCount > 0 || MidaMemoryClaims::forgetRequest($userText)) && app(MidaMemoryService::class)->all($user)->isNotEmpty(),
