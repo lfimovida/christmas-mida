@@ -19,6 +19,9 @@
   var lastFields = new Map();
   var ui = null;
   var isPaused = false;
+  // Vitor 17/11 — counts «Parar» (the banner's, or the platform's via stop()): an action whose
+  // cursor animation saw one is never performed (nothing typed, no link followed).
+  var stopEpoch = 0;
 
   // ---------------------------------------------------------------- overlay
 
@@ -47,6 +50,7 @@
       '<div class="hl"></div><div class="cursor"></div>';
     shadow.querySelector('.stop').addEventListener('click', function (e) {
       if (!e.isTrusted) return; // only a real click by the person
+      stopEpoch += 1;
       try { chrome.runtime.sendMessage({ kind: 'driver-stop' }); } catch (err) { /* worker gone */ }
       removeOverlay();
     });
@@ -127,6 +131,20 @@
   function removeOverlay() {
     if (ui && ui.host.isConnected) ui.host.remove();
     ui = null;
+  }
+
+  /** «Parar» from the platform: cancels any action still in its animation, then removes the overlay. */
+  function stop() {
+    stopEpoch += 1;
+    removeOverlay();
+    return true;
+  }
+
+  /** The person (or the platform) acted during the animation: -> the refusal, or null to go ahead. */
+  function interrupted(epoch, stops) {
+    if (stopEpoch !== stops) { log('stopped'); return { ok: false, error: 'stopped_by_user' }; }
+    if (isPaused || pauseEpoch !== epoch) { log('paused'); return { ok: false, error: 'paused', pause: pauseId }; }
+    return null;
   }
 
   function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
@@ -273,9 +291,11 @@
     var g = L.clickGuard(el, cmd, { pageUrl: location.href, builtIn: ctx.builtIn, hosts: ctx.hosts, web: ctx.web === true, allow: ctx.allow });
     if (!g.ok) { log(g.error); return g; }
     var epoch = pauseEpoch;
+    var stops = stopEpoch;
     await pointAt(el);
-    // The person used the tab during the cursor animation (even if they already resumed): no click.
-    if (isPaused || pauseEpoch !== epoch) { log('paused'); return { ok: false, error: 'paused', pause: pauseId }; }
+    // The person used the tab (or pressed «Parar») during the cursor animation, even if they already resumed: no click.
+    var why = interrupted(epoch, stops);
+    if (why) return why;
     if (g.kind === 'href') {
       log('navigating');
       location.assign(g.href);
@@ -308,9 +328,19 @@
       return { ok: false, error: 'host_not_allowed' };
     }
     var epoch = pauseEpoch;
+    var stops = stopEpoch;
     await pointAt(el);
     // LF-100714 (Vitor): the person used the tab during the cursor animation (even if already resumed): nothing is typed.
-    if (isPaused || pauseEpoch !== epoch) { log('paused'); return { ok: false, error: 'paused', pause: pauseId }; }
+    // Vitor 17/11: «Parar» during the animation: nothing is typed either.
+    var why = interrupted(epoch, stops);
+    if (why) return why;
+    // Vitor 17/11: the page had 600 ms to swap the field, turn it into a password/card field,
+    // disable it or move off the run's hosts: everything is checked again right before the write.
+    if (fieldFor(f) !== el) return { ok: false, error: 'field_not_found' };
+    if (!L.fieldTypeable(describeField(el))) { log('field_not_allowed'); return { ok: false, error: 'field_not_allowed' }; }
+    if (!L.urlAllowed(location.href, { builtIn: ctx.builtIn, hosts: ctx.hosts, web: ctx.web === true, allow: ctx.allow })) {
+      return { ok: false, error: 'host_not_allowed' };
+    }
     el.value = text;
     // Only 'input' (#1176 t3z): a WebForms AutoPostBack field runs __doPostBack →
     // form.submit() on 'change', and form.submit() fires no submit event the
@@ -344,8 +374,10 @@
       return { ok: false, error: 'host_not_allowed' };
     }
     var epoch = pauseEpoch;
+    var stops = stopEpoch;
     await pointAt(el);
-    if (isPaused || pauseEpoch !== epoch) { log('paused'); return { ok: false, error: 'paused', pause: pauseId }; }
+    var why = interrupted(epoch, stops);
+    if (why) return why;
     return g;
   }
 
@@ -358,6 +390,7 @@
     showOverlay: function () { buildOverlay(); return true; },
     setPaused: function (paused, id) { buildOverlay(); setPaused(paused === true, id); return true; },
     removeOverlay: function () { removeOverlay(); return true; },
+    stop: stop,
   };
   log('injected');
 })();

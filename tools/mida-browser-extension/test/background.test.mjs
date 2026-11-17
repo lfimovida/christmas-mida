@@ -33,13 +33,20 @@ function boot(opts = {}) {
     permissions: { contains: async ({ origins }) => opts.granted !== false && JSON.stringify(origins) === '["https://*/*"]' },
     // LF-100716: the run tab's denylist rules (session rules).
     declarativeNetRequest: {
-      updateSessionRules: async (u) => { calls.rules.push(JSON.parse(JSON.stringify(u))); calls.order.push(u.addRules.length ? 'rules_on' : 'rules_off'); },
+      // Vitor 17/11: opts.rulesFail(u) -> true makes Chrome refuse that update.
+      updateSessionRules: async (u) => {
+        if (opts.rulesFail && opts.rulesFail(u, calls)) { calls.order.push('rules_refused'); throw new Error('quota'); }
+        calls.rules.push(JSON.parse(JSON.stringify(u)));
+        calls.order.push(!u.addRules.length ? 'rules_off' : (u.addRules.length === 1 && u.addRules[0].id === 7 && u.removeRuleIds.length === 1 ? 'post_on' : 'rules_on'));
+        if (u.addRules.length === 0 && u.removeRuleIds.length === 1 && u.removeRuleIds[0] === 7) calls.order[calls.order.length - 1] = 'post_off';
+      },
     },
     // LF-100714: the run tab's «Mida» group.
     tabGroups: { update: async (id, props) => { calls.groupUpdates.push({ id, ...props }); return { id }; } },
     tabs: {
       group: async ({ tabIds }) => { calls.grouped.push(JSON.parse(JSON.stringify(tabIds))); return 5; },
       onUpdated: events(), onRemoved: events(),
+      remove: async (id) => { tabs.delete(id); calls.order.push(`remove ${id}`); },
       get: async (id) => { if (!tabs.has(id)) throw new Error('no tab'); return { ...tabs.get(id) }; },
       create: async ({ url, active }) => {
         const t = { id: nextTab++, url, status: 'complete', active };
@@ -62,8 +69,8 @@ function boot(opts = {}) {
         const s = func.toString();
         const t = tabs.get(target.tabId);
         if (s.includes('.snapshot()')) return [{ result: { url: t.url, title: 'T', text: '', links: [] } }];
-        if (s.includes('removeOverlay')) return [{ result: true }];
-        if (s.includes('__doPostBack')) { if (driver.onPostback) driver.onPostback(); return [{ result: true }]; }
+        if (s.includes('removeOverlay')) { calls.order.push('driver_stop'); return [{ result: true }]; }
+        if (s.includes('__doPostBack')) { calls.order.push('postback'); if (driver.onPostback) driver.onPostback(); return [{ result: driver.postback === undefined ? true : driver.postback }]; }
         // LF-100714 (Vitor): onClick/onResolve run while the driver call is in flight (the cursor animation).
         if (s.includes('.click(')) { if (driver.onClick) driver.onClick(); return [{ result: driver.click || { ok: true, kind: 'href' } }]; }
         if (s.includes('resolveDownload')) { if (driver.onResolve) driver.onResolve(); return [{ result: driver.resolveDownload }]; }
@@ -150,11 +157,13 @@ test('start opens a new active tab, injects the driver and returns a snapshot; r
   const r = await w.send('start', START);
   assert.equal(r.ok, true);
   assert.equal(r.result.url, PAGE);
-  assert.deepEqual(w.calls.created, [{ url: PAGE, active: true }]);
+  // Vitor 17/11: a blank tab first, its rules, THEN the site.
+  assert.deepEqual(w.calls.created, [{ url: 'about:blank', active: true }]);
+  assert.deepEqual(w.calls.updated.map((u) => u.url), [PAGE]);
   assert.ok(w.calls.exec.some((c) => c.files && c.files.includes('driver.js')));
   await w.send('start', START);
   assert.equal(w.calls.created.length, 1);
-  assert.equal(w.calls.updated.length, 1);
+  assert.equal(w.calls.updated.length, 2);
 });
 
 test('commands before start report no_run_tab; bad payloads report bad_request', async () => {
@@ -349,7 +358,7 @@ test('LF-100716: switch on but the server in list mode (web not asked) → list 
   // A list run stays a list run: a later command cannot widen it.
   assert.equal((await w.send('start', START)).ok, true);
   assert.equal((await w.send('open', { url: WEB, hosts: H, web: true })).error, 'host_not_allowed');
-  assert.deepEqual(w.calls.updated, [], 'refused before navigating');
+  assert.deepEqual(w.calls.updated.map((u) => u.url), [PAGE], 'only the start navigated: the open was refused before navigating');
 });
 
 test('LF-100716: both on → any https site; the denylist is refused at start and on open', async () => {
@@ -427,10 +436,11 @@ test('LF-100716: a whole-web run puts the denylist rules on the run tab BEFORE i
   assert.deepEqual(w.calls.rules.at(-1), { removeRuleIds: [1, 2, 3, 4, 5, 6, 7], addRules: [] });
 });
 
-test('LF-100716: a list run gets no whole-web rules (and clears any left over)', async () => {
+test('LF-100716: a list run gets no whole-web rules (and clears any left over): only the POST block', async () => {
   const w = boot({ webMode: true });
   assert.equal((await w.send('start', START)).ok, true);
-  assert.ok(w.calls.rules.every((u) => u.addRules.length === 0));
+  assert.ok(w.calls.rules.every((u) => u.addRules.every((r) => r.id === 7)));
+  assert.deepEqual(w.calls.rules[0].removeRuleIds, [1, 2, 3, 4, 5, 6, 7]);
 });
 
 test('LF-100716: a redirect off-host also removes the run tab rules', async () => {
@@ -685,7 +695,7 @@ test('LF-100714: the default limits are 10 minutes, 30 actions and a 25 s pause 
 
 const SITE_START = { url: PAGE, hosts: H, allowPostback: false };
 
-test('LF-100715: a run without postbacks blocks POST navigations from the run tab; the policy portal (postbacks) does not', async () => {
+test('LF-100715 (Vitor 17/11): every run blocks POST navigations from the run tab, the policy portal (postbacks) included', async () => {
   const w = boot();
   assert.equal((await w.send('start', SITE_START)).ok, true);
   const on = w.calls.rules.at(-1);
@@ -696,7 +706,106 @@ test('LF-100715: a run without postbacks blocks POST navigations from the run ta
 
   const portal = boot();
   assert.equal((await portal.send('start', START)).ok, true);
-  assert.ok(portal.calls.rules.every((u) => u.addRules.length === 0), 'the policy portal keeps its __doPostBack links');
+  assert.deepEqual(portal.calls.rules.at(-1).addRules.map((r) => r.id), [7], 'the policy portal run is blocked too (only our own postback lifts it)');
+  assert.deepEqual(portal.calls.order.slice(0, 2), ['rules_on', `goto ${PAGE}`], 'before the first load');
+});
+
+test('Vitor 17/11: list mode installs the rules BEFORE the site loads; if Chrome refuses them the site is never opened', async () => {
+  const w = boot();
+  assert.equal((await w.send('start', SITE_START)).ok, true);
+  assert.deepEqual(w.calls.order.slice(0, 2), ['rules_on', `goto ${PAGE}`]);
+
+  const bad = boot({ rulesFail: (u) => u.addRules.length > 0 });
+  const r = await bad.send('start', SITE_START);
+  assert.equal(r.error, 'rules_failed');
+  assert.ok(!bad.calls.updated.some((u) => u.url === PAGE), 'the site was never opened');
+  assert.ok(bad.calls.order.includes('remove 10'), 'the blank tab it made is closed');
+  assert.equal((await bad.send('snapshot', {})).error, 'stopped_by_user', 'and no later command runs');
+
+  // An existing run tab whose new rules are refused is not navigated either (and is not closed).
+  let adds = 0;
+  const again = boot({ rulesFail: (u) => u.addRules.length > 0 && ++adds > 1 });
+  assert.equal((await again.send('start', SITE_START)).ok, true);
+  const before = again.calls.updated.length;
+  assert.equal((await again.send('start', SITE_START)).error, 'rules_failed');
+  assert.equal(again.calls.updated.length, before);
+  assert.ok(!again.calls.order.some((o) => o.startsWith('remove')));
+});
+
+test('Vitor 17/11: no declarativeNetRequest at all = fail closed (start refused, nothing opened)', async () => {
+  const w = boot();
+  delete w.chrome.declarativeNetRequest;
+  assert.equal((await w.send('start', START)).error, 'rules_failed');
+  assert.ok(!w.calls.updated.some((u) => u.url === PAGE));
+});
+
+test('Vitor 17/11: a portal postback lifts the POST block only for its own navigation, then puts it back', async () => {
+  const w = boot({ driver: { click: { ok: true, kind: 'postback', target: 'ctl00$x', argument: '' },
+    onPostback: () => setTimeout(() => { w.chrome.tabs.onUpdated.fire(10, { status: 'loading' }); w.chrome.tabs.onUpdated.fire(10, { status: 'complete' }); }, 5) } });
+  assert.equal((await w.send('start', START)).ok, true);
+  w.calls.order.length = 0;
+  assert.equal((await w.send('click', { n: 1, hosts: H, allowPostback: true })).ok, true);
+  assert.deepEqual(w.calls.order, ['post_off', 'postback', 'post_on']);
+  assert.deepEqual(w.calls.rules.at(-1).addRules, [{ id: 7, priority: 3, action: { type: 'block' },
+    condition: { tabIds: [10], resourceTypes: ['main_frame', 'sub_frame'], requestMethods: ['post'] } }]);
+});
+
+test('Vitor 17/11: postback fail-closed paths: lift refused → nothing fired; put-back refused → the run stops; not a link → block back', async () => {
+  const click = { ok: true, kind: 'postback', target: 'ctl00$x', argument: '' };
+  const lift = boot({ driver: { click }, rulesFail: (u) => u.addRules.length === 0 && u.removeRuleIds.length === 1 });
+  await lift.send('start', START);
+  assert.equal((await lift.send('click', { n: 1, hosts: H, allowPostback: true })).error, 'rules_failed');
+  assert.ok(!lift.calls.order.includes('postback'), 'nothing fired without the block lifted');
+
+  const back = boot({ driver: { click }, rulesFail: (u) => u.addRules.length === 1 && u.removeRuleIds.length === 1 });
+  await back.send('start', START);
+  assert.equal((await back.send('click', { n: 1, hosts: H, allowPostback: true })).error, 'rules_failed');
+  assert.equal(back.calls.order.at(-1), 'driver_stop', 'the run is stopped');
+  assert.equal((await back.send('snapshot', {})).error, 'stopped_by_user');
+
+  const nolink = boot({ driver: { click, postback: false } });
+  await nolink.send('start', START);
+  nolink.calls.order.length = 0;
+  assert.equal((await nolink.send('click', { n: 1, hosts: H, allowPostback: true })).error, 'not_a_link');
+  assert.deepEqual(nolink.calls.order, ['post_off', 'postback', 'post_on']);
+});
+
+test('Vitor 17/11: a run started without postbacks never lifts the block, even if a command asks', async () => {
+  const w = boot({ driver: { click: { ok: true, kind: 'postback', target: 'ctl00$x', argument: '' } } });
+  await w.send('start', SITE_START);
+  w.calls.order.length = 0;
+  assert.equal((await w.send('click', { n: 1, hosts: H, allowPostback: true })).error, 'postback_not_allowed');
+  assert.deepEqual(w.calls.order, []);
+});
+
+test('Vitor 17/11: «Parar» while a postback is in flight: the block is not re-added over the stopped run', async () => {
+  let w;
+  w = boot({ driver: { click: { ok: true, kind: 'postback', target: 'ctl00$x', argument: '' },
+    onPostback: () => setTimeout(() => { w.send('stop', {}); }, 1) } });
+  await w.send('start', START);
+  w.calls.order.length = 0;
+  const r = await w.send('click', { n: 1, hosts: H, allowPostback: true });
+  assert.equal(r.error, 'stopped_by_user');
+  assert.ok(!w.calls.order.includes('post_on'), w.calls.order.join(','));
+  assert.equal(w.calls.rules.at(-1).addRules.length, 0, 'rules stay removed');
+});
+
+test('Vitor 17/11: a postback download lifts the block for its own navigation and puts it back', async () => {
+  const w = boot({ driver: { resolveDownload: { ok: true, kind: 'postback', target: 'ctl00$dl', argument: '' },
+    onPostback: () => setTimeout(() => w.chrome.downloads.download({ url: `https://${RV}/Agentes/Doc.aspx` }), 2) } });
+  await w.send('start', START);
+  w.calls.order.length = 0;
+  const r = await w.send('fetch', { n: 2, hosts: H, allowPostback: true });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(w.calls.order.filter((o) => o.startsWith('post')), ['post_off', 'postback', 'post_on']);
+});
+
+test('Vitor 17/11: «Parar» reaches the driver through stop() (cancels an action still animating)', async () => {
+  const w = boot();
+  await w.send('start', START);
+  await w.send('stop', {});
+  const call = w.calls.exec.filter((c) => c.func && c.func.includes('removeOverlay')).at(-1);
+  assert.match(call.func, /__midaDriver\.stop\(\)/);
 });
 
 test('LF-100715: type sends field n and the text to the driver, then a fresh snapshot; never a submit flag', async () => {

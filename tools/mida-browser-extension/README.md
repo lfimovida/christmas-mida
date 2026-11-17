@@ -40,8 +40,19 @@ platform tab (the old bridge loses its connection when the extension reloads).
 - Limit every task to 10 minutes and 30 actions (start, open, click, fetch; reading a
   page is free), whatever the platform asks (`run_limit`). «Parar» in the conversation
   answers at once, even while a command waits on a pause.
-  An action already under way (a click or page open) may still finish after «Parar»;
-  the next command then fails with `stopped_by_user`. If the person's click opens
+  A click, download or typing still in its cursor animation when «Parar» is pressed
+  (banner or conversation) is cancelled: nothing is typed, no link followed. A page
+  load already sent may still finish; the next command fails with `stopped_by_user`.
+- Block POST navigations from the run tab for the WHOLE task, the policy portal
+  included (declarativeNetRequest session rule, installed on a blank tab BEFORE the
+  first URL loads). Only the extension's own `__doPostBack` on the policy portal
+  lifts it, for that one navigation, and puts it back. If Chrome refuses the rules the
+  site is not opened (`rules_failed`); if it refuses to put the block back, the task
+  stops. The person's own form posts are blocked too while the task runs: «Parar»
+  gives them the tab back.
+- Check a field again right before typing (after the cursor animation): if the page
+  turned it into a password/card field, disabled it, added a postback handler or
+  swapped it, nothing is typed. If the person's click opens
   another page in the Mida tab, the banner comes back on that page, still paused.
 
 ## What it cannot do (by design)
@@ -128,8 +139,8 @@ function mida(type, payload = {}) {
 | `fetch` | `{n, hosts, allowPostback}` (a link from the last snapshot; a `url` field is `bad_request`) | `{download: {filename, size, state}, snapshot}` |
 | `stop` | – | `{stopped: true}`; same as «Parar» |
 
-`allowPostback` must be exactly `true` for a postback link to be clicked (the
-platform sends `true`; the flag stays in the protocol).
+`allowPostback` must be exactly `true` for a postback link to be clicked, on the
+command AND on the `start` of the task (a command never widens its task).
 
 Snapshot:
 

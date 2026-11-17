@@ -473,3 +473,101 @@ test('LF-100714 (Vitor 2nd re-test 1): the refusal and the «Continuar» message
   parts['.resume'].fn({ isTrusted: true });
   assert.equal(sent.at(-1).pause, 'p-from-worker');
 });
+
+// ------------------------------------------------------------- Vitor 17/11 (#1176 FAIL): «Parar» and late field changes
+
+test('Vitor 17/11: «Parar» from the platform (driver.stop) during the cursor animation types nothing', async () => {
+  const { driver, inputs } = driverOn(FORM);
+  driver.snapshot();
+  const before = inputs[0].value;
+  const typing = driver.typeInto(1, 'Real Habitação', { builtIn: [], hosts: [], web: true, allow: [] });
+  driver.stop(); // the worker's doStop, while the cursor is still moving
+  assert.equal((await typing).error, 'stopped_by_user');
+  assert.equal(inputs[0].value, before, 'nothing typed');
+  assert.deepEqual(inputs[0].events || [], [], 'no input event');
+});
+
+test('Vitor 17/11: «Parar» on the banner (a real click) during the animation cancels the pending write, click and download', async () => {
+  const { doc, location } = fakeDocument(FORM.concat(APP));
+  const onWindow = [];
+  const parts = {};
+  const make = doc.createElement;
+  doc.createElement = () => {
+    const host = make();
+    host.attachShadow = () => ({ set innerHTML(v) {}, querySelector: (sel) => (parts[sel] = parts[sel] || { style: {}, hidden: true, textContent: '',
+      on: {}, addEventListener(type, fn) { this.on[type] = fn; } }) });
+    return host;
+  };
+  const ctx = { document: doc, location, URL, console: { log() {} }, NodeFilter: { SHOW_TEXT: 4 }, WeakMap, Map, setTimeout, Promise,
+    Event: class { constructor(type) { this.type = type; } },
+    window: { addEventListener: (type, fn, capture) => onWindow.push({ type, fn, capture }) },
+    chrome: { runtime: { sendMessage() {} } } };
+  ctx.globalThis = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(src('lib.js'), ctx);
+  ctx.MidaLib.LIMITS.cursorMs = 40;
+  vm.runInContext(src('driver.js'), ctx);
+  const driver = ctx.__midaDriver;
+  const snap = JSON.parse(JSON.stringify(driver.snapshot()));
+  const n = snap.links.find((l) => l.text === 'Faturas').n;
+  const inputs = walk(doc.kids, []).filter((e) => e.tagName === 'INPUT');
+  const opts = { builtIn: [], hosts: [], web: true, allow: ['app.toconline.pt'] };
+  const parar = () => setTimeout(() => parts['.stop'].on.click({ isTrusted: true }), 10);
+
+  const before = inputs[0].value;
+  parar();
+  assert.equal((await driver.typeInto(1, 'Real Habitação', opts)).error, 'stopped_by_user');
+  assert.equal(inputs[0].value, before, 'nothing typed after «Parar»');
+  assigned.length = 0;
+  driver.showOverlay();
+  parar();
+  assert.equal((await driver.click(n, {}, opts)).error, 'stopped_by_user');
+  assert.deepEqual(assigned, [], 'no link followed after «Parar»');
+  driver.showOverlay();
+  parar();
+  assert.equal((await driver.resolveDownload(n, {}, opts)).error, 'stopped_by_user', 'no download after «Parar»');
+  // A page script's synthetic click on «Parar» does not count, and a NEW action after a stop works.
+  driver.showOverlay();
+  setTimeout(() => parts['.stop'].on.click({ isTrusted: false }), 10);
+  assert.equal((await driver.click(n, {}, opts)).ok, true);
+});
+
+test('Vitor 17/11: a field that turns sensitive DURING the cursor animation is refused at write time, nothing typed', async () => {
+  for (const change of [
+    (e) => e.setAttribute('type', 'password'),
+    (e) => e.setAttribute('autocomplete', 'cc-number'),
+    (e) => e.setAttribute('aria-label', 'Palavra-passe'),
+    (e) => e.setAttribute('onchange', AUTOPOSTBACK),
+    (e) => e.setAttribute('disabled', ''),
+  ]) {
+    const { driver, inputs } = driverOn(FORM);
+    driver.snapshot();
+    const before = inputs[0].value;
+    const typing = driver.typeInto(1, 'abc', { builtIn: [], hosts: [], web: true, allow: [] });
+    change(inputs[0]); // after the first check, while the cursor moves
+    assert.equal((await typing).error, 'field_not_allowed', change.toString());
+    assert.equal(inputs[0].value, before, `untouched: ${change}`);
+    assert.deepEqual(inputs[0].events || [], []);
+  }
+});
+
+test('Vitor 17/11: a field the page swapped or removed during the animation is not written', async () => {
+  const { driver, inputs } = driverOn(FORM);
+  driver.snapshot();
+  const before = inputs[0].value;
+  const typing = driver.typeInto(1, 'abc', { builtIn: [], hosts: [], web: true, allow: [] });
+  inputs[0].removeAttribute('data-mida-f');
+  assert.equal((await typing).error, 'field_not_found');
+  assert.equal(inputs[0].value, before);
+});
+
+test('Vitor 17/11: the page left the run hosts during the animation: nothing typed', async () => {
+  const { driver, inputs, doc } = driverOn(FORM);
+  driver.snapshot();
+  const before = inputs[0].value;
+  const ctx = { builtIn: [], hosts: [], web: true, allow: [] };
+  const typing = driver.typeInto(1, 'abc', ctx);
+  ctx.web = false; // same object: the list rule no longer allows the page
+  assert.equal((await typing).error, 'host_not_allowed');
+  assert.equal(inputs[0].value, before);
+});

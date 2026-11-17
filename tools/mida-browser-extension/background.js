@@ -76,21 +76,55 @@ function fail(code) { return { ok: false, error: code }; }
 /**
  * LF-100716 — whole-web runs: block requests from the run tab to the denylist
  * (declarativeNetRequest session rules, tabIds = the run tab) for as long as
- * the run lasts. LF-100715 — every run without postbacks also blocks POST
- * navigations from the run tab (L.postRule). tabId null removes them.
+ * the run lasts. LF-100715 (Vitor 17/11) — EVERY run also blocks POST
+ * navigations from the run tab (L.postRule), the policy portal included: only
+ * the worker's own __doPostBack lifts it, for that one navigation
+ * (withPostback). tabId null removes them.
  */
 function runRules(tabId) {
   if (tabId === null) return [];
-  return (state.web === true ? L.dnrRules(tabId, state.allow) : []).concat(state.allowPostback === true ? [] : [L.postRule(tabId)]);
+  return (state.web === true ? L.dnrRules(tabId, state.allow) : []).concat([L.postRule(tabId)]);
+}
+
+/** -> true when Chrome took the rules. Fails closed: no declarativeNetRequest = false (except a removal). */
+async function updateRules(u) {
+  if (!chrome.declarativeNetRequest) return u.addRules.length === 0;
+  try {
+    await chrome.declarativeNetRequest.updateSessionRules(u);
+    return true;
+  } catch (e) {
+    log('rules_failed');
+    return false;
+  }
 }
 
 async function setRunRules(tabId) {
-  if (!chrome.declarativeNetRequest) return;
+  return updateRules({ removeRuleIds: L.DNR_RULE_IDS.concat([L.POST_RULE_ID]), addRules: runRules(tabId) });
+}
+
+/**
+ * LF-100715 (Vitor 17/11) — a postback of the policy portal: the POST block is
+ * lifted, the postback fired, and the block put back once that navigation (and
+ * download) ended. Nothing is fired if lifting fails; if putting it back fails
+ * the run stops (fail closed). A run that stopped or lost its tab meanwhile
+ * keeps its rules removed. -> {fired, outcome} | {error}
+ */
+async function withPostback(tabId, target, argument, settle) {
+  if (state.allowPostback !== true) return { error: 'postback_not_allowed' };
+  if (!(await updateRules({ removeRuleIds: [L.POST_RULE_ID], addRules: [] }))) return { error: 'rules_failed' };
+  var fired = false;
+  var outcome;
   try {
-    await chrome.declarativeNetRequest.updateSessionRules({
-      removeRuleIds: L.DNR_RULE_IDS.concat([L.POST_RULE_ID]), addRules: runRules(tabId),
-    });
-  } catch (e) { /* rules are a second layer: the host checks still stop the run */ }
+    fired = await firePostback(tabId, target, argument);
+    outcome = fired ? await settle() : null;
+  } finally {
+    if (!state.stopped && state.runTabId === tabId
+      && !(await updateRules({ removeRuleIds: [L.POST_RULE_ID], addRules: [L.postRule(tabId)] }))) {
+      await doStop();
+      return { error: 'rules_failed' };
+    }
+  }
+  return fired ? { fired: true, outcome: outcome } : { error: 'not_a_link' };
 }
 function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
 
@@ -218,7 +252,8 @@ async function doStop() {
   log('stopped');
   var t = await getTab(state.runTabId);
   if (t) {
-    try { await callDriver(t.id, function () { return globalThis.__midaDriver && globalThis.__midaDriver.removeOverlay(); }); }
+    // Vitor 17/11: stop() also cancels an action still in its cursor animation (nothing is typed or followed).
+    try { await callDriver(t.id, function () { return globalThis.__midaDriver && (globalThis.__midaDriver.stop ? globalThis.__midaDriver.stop() : globalThis.__midaDriver.removeOverlay()); }); }
     catch (e) { /* tab off-host or gone */ }
   }
 }
@@ -493,19 +528,18 @@ async function handle(cmd) {
     // LF-100716 (TOConline): the server's explicit allow list, only on the whole web and never over the fixed denylist.
     state.allow = web ? L.allowList(p.allow) : [];
     var existing = await getTab(state.runTabId);
-    var tab;
-    if (web) {
-      // The denylist rules are on the tab BEFORE it loads the first URL (a redirect may fire at once).
-      tab = existing || await chrome.tabs.create({ url: 'about:blank', active: true });
-      await setRunRules(tab.id);
-      tab = await chrome.tabs.update(tab.id, { url: p.url, active: true });
-    } else {
+    // The rules (POST block; denylist on the whole web) are on the tab BEFORE it loads the first
+    // URL, in every mode (Vitor 17/11: a redirect or page script may POST at once). If Chrome
+    // refuses them the site is never opened (fail closed).
+    var tab = existing || await chrome.tabs.create({ url: 'about:blank', active: true });
+    if (!(await setRunRules(tab.id))) {
+      state.stopped = true;
+      await save();
       await setRunRules(null);
-      if (existing) tab = await chrome.tabs.update(existing.id, { url: p.url, active: true });
-      else tab = await chrome.tabs.create({ url: p.url, active: true });
-      // LF-100715: the POST rule (the first load is a GET; the rule is on before any later step).
-      await setRunRules(tab.id);
+      if (!existing) { try { await chrome.tabs.remove(tab.id); } catch (e) { /* already closed */ } }
+      return fail('rules_failed');
     }
+    tab = await chrome.tabs.update(tab.id, { url: p.url, active: true });
     state.runTabId = tab.id;
     await save();
     await groupRunTab(tab.id);
@@ -560,7 +594,9 @@ async function handle(cmd) {
     if (r.kind === 'postback' && pausedSinceSnapshot()) { watch.cancel(); await refund(); return rereadAfterPause(tabId, ctx); }
     if (r.kind === 'postback') {
       if (p.allowPostback !== true) { watch.cancel(); return fail('postback_not_allowed'); }
-      if (!(await firePostback(tabId, r.target, r.argument))) { watch.cancel(); return fail('not_a_link'); }
+      var pb = await withPostback(tabId, r.target, r.argument, function () { watch.arm(); return watch.promise; });
+      if (pb.error) { watch.cancel(); return fail(pb.error); }
+      return afterLoad(tabId, pb.outcome, ctx);
     }
     watch.arm();
     return afterLoad(tabId, await watch.promise, ctx);
@@ -576,7 +612,8 @@ async function handle(cmd) {
     if (state.stopped) return fail('stopped_by_user');
     if (pausedSinceSnapshot()) { await refund(); return rereadAfterPause(tabId, ctx); }
 
-    var nav = null;
+    var navOutcome = 'quiet';
+    var out;
     if (target.kind === 'href' && !L.fetchAllowed(target.href, rt.tab.url, ctx.builtIn, ctx.hosts, ctx.web, ctx.allow)) return fail('host_not_allowed');
     var dl = watchDownload(ctx, target.kind === 'href' ? target.href : undefined);
     if (target.kind === 'href') {
@@ -586,16 +623,19 @@ async function handle(cmd) {
         dl.cancel();
         return fail('fetch_failed');
       }
+      out = await dl.promise;
     } else {
       if (p.allowPostback !== true) { dl.cancel(); return fail('postback_not_allowed'); }
-      nav = watchNavigation(tabId);
-      if (!(await firePostback(tabId, target.target, target.argument))) {
-        dl.cancel(); nav.cancel(); return fail('not_a_link');
-      }
-      nav.arm();
+      var nav = watchNavigation(tabId);
+      var fpb = await withPostback(tabId, target.target, target.argument, async function () {
+        nav.arm();
+        var got = await dl.promise;
+        return { download: got, nav: await nav.promise };
+      });
+      if (fpb.error) { dl.cancel(); nav.cancel(); return fail(fpb.error); }
+      out = fpb.outcome.download;
+      navOutcome = fpb.outcome.nav;
     }
-    var out = await dl.promise;
-    var navOutcome = nav ? await nav.promise : 'quiet';
     if (out.error) return fail(out.error === 'cancelled' ? 'download_not_started' : out.error);
     if (out.item.state === 'interrupted') return fail('download_interrupted');
     log('download_complete');

@@ -105,6 +105,8 @@
     'download_host_not_allowed', 'download_type_not_allowed',
     // LF-100715 — typing: the field is gone, sensitive, or the text is not allowed.
     'field_not_found', 'field_not_allowed', 'text_not_allowed', 'no_history',
+    // Vitor 17/11 — Chrome refused the run tab's block rules (the site is not opened / the run stops).
+    'rules_failed',
   ];
 
   var COMMAND_TYPES = ['hello', 'start', 'snapshot', 'click', 'open', 'fetch', 'stop', 'type', 'scroll', 'back'];
