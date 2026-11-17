@@ -52,6 +52,41 @@ test('queue: success removes the entry; a failure backs off; 404 counts as done;
     fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test('queue: an enqueue made while a pass waits on Recall is not lost (#1466 review)', async () => {
+    const dir = tmp();
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    const calls = [];
+    const purge = createRecallPurge({ dir, deleteMedia: async (id) => { calls.push(id); if (id === 'A') await gate; } });
+    purge.enqueue('A', 'sa');
+    const pass = purge.runOnce();
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(calls, ['A'], 'the pass is waiting on A');
+    assert.equal(purge.enqueue('B', 'sb'), true, 'B queued during the pass');
+    release();
+    await pass;
+    assert.ok(purge.pending().B, 'B survives the pass that started before it');
+    await purge.runOnce();
+    assert.deepEqual(calls, ['A', 'B']);
+    assert.deepEqual(purge.pending(), {});
+    fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('queue: a bot already purged is never asked again; 409 (deletion in progress) counts as done', async () => {
+    const dir = tmp();
+    const calls = [];
+    const purge = createRecallPurge({ dir, deleteMedia: async (id) => { calls.push(id); if (id === 'busy') throw Object.assign(new Error('fake'), { status: 409 }); } });
+    purge.enqueue('x', 's'); purge.enqueue('busy', 's');
+    await purge.runOnce();
+    assert.deepEqual(purge.pending(), {});
+    assert.ok(purge.done().x && purge.done().busy);
+    assert.equal(purge.enqueue('x', 's'), false, 'the catch-up after an ACK purge does not re-queue');
+    assert.equal(purge.enqueue('busy', 's'), false);
+    await purge.runOnce();
+    assert.deepEqual(calls, ['x', 'busy'], 'Recall asked once per bot');
+    fs.rmSync(dir, { recursive: true, force: true });
+});
+
 const platform = await h.fakePlatform();
 const recall = h.fakeRecall({ deleteMediaStatus: (id) => (id === failingBot ? 503 : null) });
 let failingBot = null;
@@ -84,6 +119,10 @@ test('flag on: the ACK deletes that bot\'s media at Recall; a live meeting is ne
     cfg.recallDeleteMedia = true;
     const { m, r } = await endedAndAcked(1846);
     assert.equal(r.status, 200);
+    await w.worker.recallPurge.runOnce();
+    assert.deepEqual(recall.calls.deleteMedia, [m.meta.botId]);
+    // The worker-copy DELETE afterwards (its catch-up enqueue) does not ask Recall a second time.
+    assert.equal((await w.api('DELETE', `/api/meetings/${m.meta.uuid}`)).status, 204);
     await w.worker.recallPurge.runOnce();
     assert.deepEqual(recall.calls.deleteMedia, [m.meta.botId]);
 
