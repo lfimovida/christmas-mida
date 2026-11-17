@@ -57,4 +57,10 @@ final class Features
     {
         return (bool) config('features.needs_you', false);
     }
+
+    /** LF-100389 — conversa WhatsApp das equipas de Seguros e Imobiliário (fase 1, sem envio). */
+    public static function whatsappTeams(): bool
+    {
+        return (bool) config('features.whatsapp_teams', false);
+    }
 }
