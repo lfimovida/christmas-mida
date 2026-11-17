@@ -600,6 +600,22 @@ class ProcessTimelineClientEmailTest extends TestCase
         $this->assertSame([], $item['meta']['links'], 'um banco não tem link de resposta');
     }
 
+    /** LF-1755: the bank's L&F number goes in the subject, right after the token (log too). */
+    public function test_a_bank_send_quotes_the_banks_lf_number_in_the_subject(): void
+    {
+        $p = $this->process();
+        [$bpi] = $this->banks($p);
+        $bpi->forceFill(['lf_internal_number' => 'LFN-31'])->save();
+
+        $this->send($this->gc, $p, ['to' => [], 'banks' => [$bpi->id]])->assertOk();
+
+        $token = \App\Services\BankEmailCorrelation::token($p);
+        Mail::assertSent(ProcessClientEmailMail::class, fn ($m) => $m->hasTo('gestor@bpi.test')
+            && str_starts_with($m->subjectLine, $token.' Nº L&F LFN-31'));
+        $log = ProposalEmailLog::where('email_type_key', ProcessClientEmailService::TYPE_KEY)->sole();
+        $this->assertStringContainsString('Nº L&F LFN-31', $log->subject);
+    }
+
     public function test_holders_and_a_bank_together_each_get_their_own_email(): void
     {
         $p = $this->process();

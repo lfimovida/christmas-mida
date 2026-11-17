@@ -1,7 +1,6 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useRef, useState } from "react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Head, Link, router, usePage } from "@inertiajs/react";
-import { handleToast } from "@/Components/toast";
 import { UploadCloud, FileText, Trash2, ExternalLink } from "lucide-react";
 import { Button } from "@/Components/ui/button";
 
@@ -24,16 +23,11 @@ function formatDate(iso) {
 }
 
 export default function ConsultantContractShow({ consultant, contract, statuses = [] }) {
-    const { auth, flash } = usePage().props;
+    const { auth } = usePage().props;
     const [file, setFile] = useState(null);
     const [uploading, setUploading] = useState(false);
     const [error, setError] = useState("");
     const inputRef = useRef(null);
-
-    useEffect(() => {
-        if (flash?.success) handleToast({ message: flash.success, type: "success" });
-        if (flash?.error) handleToast({ message: flash.error, type: "error" });
-    }, [flash]);
 
     const submit = (e) => {
         e.preventDefault();

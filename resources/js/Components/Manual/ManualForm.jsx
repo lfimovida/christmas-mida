@@ -122,10 +122,12 @@ export default function ManualForm({ article = null, categories = [], roles = []
                 description: "A imagem foi inserida no corpo do artigo.",
             });
         } catch (error) {
+            const imageError = error.response?.data?.errors?.image?.[0];
+
             handleToast({
                 message: "Erro ao carregar imagem",
                 type: "error",
-                description: "Verifique que o ficheiro é uma imagem válida (máx. 16MB).",
+                description: imageError || "Não foi possível carregar a imagem. Tente novamente.",
             });
         } finally {
             setUploadingImage(false);

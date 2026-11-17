@@ -27,6 +27,8 @@ const INERTIA_STUB = `
 import React from 'react';
 export const Link = ({ href, children }) => React.createElement('a', { href }, children);
 export const usePage = () => ({ props: { routeAccess: { reviewProposals: true } } });
+// LF-100709 — a lista por utilizador é paginada e escreve ?pagina= pelo router.
+export const router = { page: { url: '/painel/carteiras' }, replaceState(page) { this.page = page; } };
 `;
 // Desde o LF-1376 (#343) o WalletsDashboard tem um ⓘ (InfoTip) em cada título.
 // O InfoTip real traz o Radix, cujo react-remove-scroll faz `require('react')`
@@ -70,6 +72,7 @@ await build({
         name: 'infotip-stub',
         setup(b) { b.onResolve({ filter: /(^|\/)InfoTip(\.jsx)?$/ }, () => ({ path: infoTipStub })); },
     }],
+    banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
     loader: { '.jsx': 'jsx', '.js': 'jsx', '.png': 'dataurl', '.svg': 'dataurl', '.jpg': 'dataurl', '.webp': 'dataurl' },
 });
 

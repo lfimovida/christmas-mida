@@ -129,8 +129,11 @@ test('impressão completa: fecha com o local e a data, sem nada por preencher', 
     assert.ok(!text.includes('não é para assinar tal como está'), 'o alerta ficou com a minuta completa');
     assert.ok(printHtml(true).includes('bg-blue-50') && !printHtml(true).includes('bg-amber-50'), 'o aviso da minuta completa continua âmbar');
     assert.ok(!text.includes('[a preencher]'), 'ficou «[a preencher]» no contrato completo');
-    // Place and date close the contract; they are not a section at the top.
-    assert.ok(text.indexOf('Local e data') > text.indexOf('O promitente-comprador'), 'local e data antes das assinaturas');
+    const placeAndDate = text.indexOf('Local e data:');
+    assert.ok(placeAndDate > text.indexOf('Cláusulas'), 'local e data depois das cláusulas');
+    for (const signer of ['O promitente-vendedor', 'O promitente-comprador']) {
+        assert.ok(text.indexOf(signer) > placeAndDate, `local e data antes de ${signer}`);
+    }
 });
 
 test('impressão completa vista pelo CEO: pede-lhe que reveja, não que espere por si próprio', () => {

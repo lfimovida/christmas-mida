@@ -1,0 +1,552 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import { src, RV, PAGE } from './helpers.mjs';
+
+function events() {
+  const ls = [];
+  return {
+    ls,
+    addListener: (f) => ls.push(f),
+    removeListener: (f) => { const i = ls.indexOf(f); if (i >= 0) ls.splice(i, 1); },
+    fire: (...a) => ls.slice().forEach((f) => f(...a)),
+  };
+}
+
+/** Boot background.js in a fresh realm with a mocked chrome.* and return handles. */
+function boot(opts = {}) {
+  const tabs = new Map([[1, { id: 1, url: 'https://lf.outsmartis.dev/mida', status: 'complete' }]]);
+  let nextTab = 10;
+  const calls = { exec: [], created: [], updated: [], downloads: [], rules: [], order: [], discarded: [] };
+  const downloads = new Map();
+  const driver = opts.driver || {};
+  const chrome = {
+    runtime: { id: 'ext', onMessage: events() },
+    storage: {
+      session: { get: async () => ({}), set: async () => {} },
+      // LF-100716: opts.webMode = the «Permitir a web inteira» switch; opts.granted = Chrome's https://*/* permission.
+      local: { get: async (k) => (k === 'webMode' && opts.webMode ? { webMode: true } : {}), set: async () => {} },
+      onChanged: events(),
+    },
+    permissions: { contains: async ({ origins }) => opts.granted !== false && JSON.stringify(origins) === '["https://*/*"]' },
+    // LF-100716: the run tab's denylist rules (session rules).
+    declarativeNetRequest: {
+      updateSessionRules: async (u) => { calls.rules.push(JSON.parse(JSON.stringify(u))); calls.order.push(u.addRules.length ? 'rules_on' : 'rules_off'); },
+    },
+    tabs: {
+      onUpdated: events(), onRemoved: events(),
+      get: async (id) => { if (!tabs.has(id)) throw new Error('no tab'); return { ...tabs.get(id) }; },
+      create: async ({ url, active }) => {
+        const t = { id: nextTab++, url, status: 'complete', active };
+        tabs.set(t.id, t); calls.created.push({ url, active }); return { ...t };
+      },
+      update: async (id, { url, active }) => {
+        const t = tabs.get(id); if (url) t.url = url; calls.updated.push({ id, url, active }); calls.order.push(`goto ${url}`); return { ...t };
+      },
+    },
+    scripting: {
+      executeScript: async ({ target, files, func, args, world }) => {
+        calls.exec.push({ tabId: target.tabId, files, func: func && func.toString(), args, world });
+        if (files) return [{}];
+        const s = func.toString();
+        const t = tabs.get(target.tabId);
+        if (s.includes('.snapshot()')) return [{ result: { url: t.url, title: 'T', text: '', links: [] } }];
+        if (s.includes('removeOverlay')) return [{ result: true }];
+        if (s.includes('__doPostBack')) { if (driver.onPostback) driver.onPostback(); return [{ result: true }]; }
+        if (s.includes('.click(')) return [{ result: driver.click || { ok: true, kind: 'href' } }];
+        if (s.includes('resolveDownload')) return [{ result: driver.resolveDownload }];
+        return [{}];
+      },
+    },
+    downloads: {
+      onCreated: events(), onChanged: events(),
+      download: async ({ url }) => {
+        calls.downloads.push(url);
+        const dlUrl = opts.downloadUrl || url;
+        const item = { id: 99, url: dlUrl, finalUrl: opts.finalUrl || dlUrl, referrer: opts.referrer || PAGE, filename: opts.filename || '/home/ana/Downloads/Apolice 1.pdf',
+          fileSize: 1234, bytesReceived: 1234, state: 'in_progress', startTime: new Date().toISOString() };
+        downloads.set(99, item);
+        setTimeout(() => {
+          chrome.downloads.onCreated.fire({ ...item });
+          item.state = opts.downloadEnds || 'complete';
+          chrome.downloads.onChanged.fire({ id: 99, state: { current: item.state } });
+        }, 5);
+        return 99;
+      },
+      search: async ({ id }) => (downloads.has(id) ? [{ ...downloads.get(id) }] : []),
+      cancel: async (id) => { calls.discarded.push(`cancel ${id}`); },
+      removeFile: async (id) => { calls.discarded.push(`removeFile ${id}`); },
+      erase: async ({ id }) => { calls.discarded.push(`erase ${id}`); },
+    },
+  };
+  const ctx = { chrome, console: { log: (s) => logs.push(s) }, URL, setTimeout, clearTimeout, Promise };
+  const logs = [];
+  ctx.self = ctx;
+  ctx.importScripts = (f) => vm.runInContext(src(f), ctx, { filename: f });
+  vm.createContext(ctx);
+  vm.runInContext(src('background.js'), ctx, { filename: 'background.js' });
+  ctx.MidaLib.LIMITS.quietMs = 30;
+  ctx.MidaLib.LIMITS.downloadStartMs = 60;
+  const platform = { id: 'ext', frameId: 0, tab: { id: 1 }, url: 'https://lf.outsmartis.dev/mida', origin: 'https://lf.outsmartis.dev' };
+  let seq = 0;
+  function send(type, payload, sender = platform) {
+    return new Promise((resolve) => {
+      const keep = chrome.runtime.onMessage.ls[0]({ kind: 'platform-command', cmd: { id: `c${++seq}`, type, payload } }, sender, (r) => resolve(JSON.parse(JSON.stringify(r))));
+      if (keep !== true) resolve('ignored');
+    });
+  }
+  return { chrome, tabs, calls, send, platform, logs, downloads, raw: (m, s) => chrome.runtime.onMessage.ls[0](m, s, () => {}) };
+}
+
+const H = [RV];
+const START = { url: PAGE, hosts: H, allowPostback: true };
+
+// #1034 review (t44, 1 flake in 4 runs): a fixed 10 ms wait for the worker to
+// react raced on a busy box. Poll for the expected value instead (max 2 s).
+async function eventually(read, expected, ms = 2000) {
+  const end = Date.now() + ms;
+  let last;
+  while (Date.now() < end) {
+    last = await read();
+    if (last === expected) return last;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  return last;
+}
+
+test('hello returns version and the built-in host list', async () => {
+  const w = boot();
+  const r = await w.send('hello', {});
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.result.hosts, [RV, 'www.realvidaseguros.pt']);
+  assert.match(r.result.version, /^\d+\.\d+\.\d+$/);
+});
+
+test('start refuses URLs outside the intersection of both host lists, without opening a tab', async () => {
+  const w = boot();
+  assert.equal((await w.send('start', { url: 'https://evil.pt/', hosts: ['evil.pt'] })).error, 'host_not_allowed');
+  assert.equal((await w.send('start', { url: PAGE, hosts: ['other.pt'] })).error, 'host_not_allowed');
+  assert.equal((await w.send('start', { url: `http://${RV}/`, hosts: H })).error, 'host_not_allowed');
+  assert.equal(w.calls.created.length, 0);
+});
+
+test('start opens a new active tab, injects the driver and returns a snapshot; reuses it next time', async () => {
+  const w = boot();
+  const r = await w.send('start', START);
+  assert.equal(r.ok, true);
+  assert.equal(r.result.url, PAGE);
+  assert.deepEqual(w.calls.created, [{ url: PAGE, active: true }]);
+  assert.ok(w.calls.exec.some((c) => c.files && c.files.includes('driver.js')));
+  await w.send('start', START);
+  assert.equal(w.calls.created.length, 1);
+  assert.equal(w.calls.updated.length, 1);
+});
+
+test('commands before start report no_run_tab; bad payloads report bad_request', async () => {
+  const w = boot();
+  assert.equal((await w.send('snapshot', {})).error, 'no_run_tab');
+  assert.equal((await w.send('click', { n: 'x', hosts: H })).error, 'bad_request');
+});
+
+test('stop: every later command returns stopped_by_user until a new start; overlay removed', async () => {
+  const w = boot();
+  await w.send('start', START);
+  assert.equal((await w.send('stop', {})).ok, true);
+  assert.ok(w.calls.exec.some((c) => c.func && c.func.includes('removeOverlay')));
+  for (const [t, p] of [['snapshot', {}], ['click', { n: 1, hosts: H }], ['open', { url: PAGE, hosts: H }], ['fetch', { n: 1, hosts: H }]]) {
+    assert.equal((await w.send(t, p)).error, 'stopped_by_user', t);
+  }
+  assert.equal((await w.send('start', START)).ok, true);
+  assert.equal((await w.send('snapshot', {})).ok, true);
+});
+
+test('the «Parar» message stops only when it comes from the run tab', async () => {
+  const w = boot();
+  await w.send('start', START);
+  w.raw({ kind: 'driver-stop' }, { id: 'ext', tab: { id: 777 } });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal((await w.send('snapshot', {})).ok, true);
+  w.raw({ kind: 'driver-stop' }, { id: 'ext', tab: { id: 10 } });
+  assert.equal(await eventually(async () => (await w.send('snapshot', {})).error, 'stopped_by_user'), 'stopped_by_user');
+});
+
+test('commands are only accepted from the platform origins, top frame, not from the run tab', async () => {
+  const w = boot();
+  await w.send('start', START);
+  assert.equal(await w.send('hello', {}, { ...w.platform, origin: 'https://evil.pt', url: 'https://evil.pt/' }), 'ignored');
+  assert.equal(await w.send('hello', {}, { ...w.platform, frameId: 2 }), 'ignored');
+  assert.equal(await w.send('hello', {}, { ...w.platform, id: 'other-ext' }), 'ignored');
+  assert.equal(await w.send('hello', {}, { ...w.platform, tab: { id: 10 }, origin: `https://${RV}`, url: PAGE }), 'ignored');
+  assert.equal((await w.send('hello', {})).ok, true);
+});
+
+test('a redirect of the run tab off the allowlist ends the run with host_not_allowed', async () => {
+  const w = boot();
+  await w.send('start', START);
+  w.tabs.get(10).url = 'https://evil.pt/login';
+  w.chrome.tabs.onUpdated.fire(10, { url: 'https://evil.pt/login' }, {});
+  assert.equal(await eventually(async () => (await w.send('snapshot', {})).error, 'host_not_allowed'), 'host_not_allowed');
+  assert.equal((await w.send('start', START)).ok, true);
+});
+
+test('open refuses off-list URLs without navigating', async () => {
+  const w = boot();
+  await w.send('start', START);
+  const before = w.calls.updated.length;
+  assert.equal((await w.send('open', { url: 'https://evil.pt/', hosts: H })).error, 'host_not_allowed');
+  assert.equal((await w.send('open', { url: PAGE, hosts: [] })).error, 'host_not_allowed');
+  assert.equal(w.calls.updated.length, before);
+});
+
+test('click: driver refusals pass through; a postback is never fired without allowPostback === true', async () => {
+  const w = boot({ driver: { click: { ok: true, kind: 'postback', target: 'gv', argument: 'Page$2' } } });
+  await w.send('start', START);
+  assert.equal((await w.send('click', { n: 1, hosts: H })).error, 'postback_not_allowed');
+  assert.equal((await w.send('click', { n: 1, hosts: H, allowPostback: 'true' })).error, 'postback_not_allowed');
+  assert.ok(!w.calls.exec.some((c) => c.world === 'MAIN'));
+  const r = await w.send('click', { n: 1, hosts: H, allowPostback: true });
+  assert.equal(r.ok, true);
+  const main = w.calls.exec.filter((c) => c.world === 'MAIN');
+  assert.equal(main.length, 1);
+  assert.equal(JSON.stringify(main[0].args), '["gv","Page$2"]');
+  const w2 = boot({ driver: { click: { ok: false, error: 'not_a_link' } } });
+  await w2.send('start', START);
+  assert.equal((await w2.send('click', { n: 1, hosts: H })).error, 'not_a_link');
+});
+
+test('fetch of an href link downloads to the computer and returns basename/size/state only', async () => {
+  const doc = `https://${RV}/Agentes/Doc.ashx?id=5`;
+  const w = boot({ driver: { resolveDownload: { ok: true, kind: 'href', href: doc } } });
+  await w.send('start', START);
+  const r = await w.send('fetch', { n: 3, hosts: H });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(w.calls.downloads, [doc]);
+  assert.deepEqual(r.result.download, { filename: 'Apolice 1.pdf', size: 1234, state: 'complete' });
+  assert.equal(r.result.snapshot.url, PAGE);
+  assert.ok(!JSON.stringify(r).includes('base64'));
+  assert.ok(!JSON.stringify(r).includes('/home/ana'));
+});
+
+test('fetch by url is gone: only fetch {n} from the last snapshot', async () => {
+  const w = boot();
+  await w.send('start', START);
+  for (const url of [`https://${RV}/a.pdf`, '/a.pdf', 'https://evil.pt/a.pdf', "javascript:__doPostBack('a','')"]) {
+    assert.equal((await w.send('fetch', { url, hosts: H })).error, 'bad_request', url);
+  }
+  assert.deepEqual(w.calls.downloads, []);
+  assert.ok(!w.calls.exec.some((c) => c.func && c.func.includes('resolveDownload')));
+});
+
+test('href fetch: a download whose URL is not the resolved href is not ours -> download_not_started', async () => {
+  const doc = `https://${RV}/Agentes/Doc.ashx?id=5`;
+  const w = boot({ downloadUrl: `https://${RV}/Agentes/Doc.ashx?id=6`, driver: { resolveDownload: { ok: true, kind: 'href', href: doc } } });
+  await w.send('start', START);
+  assert.equal((await w.send('fetch', { n: 1, hosts: H })).error, 'download_not_started');
+});
+
+test('href fetch: a link to another allowlisted host is refused before downloading', async () => {
+  const w = boot({ driver: { resolveDownload: { ok: true, kind: 'href', href: 'https://docs.realvidaseguros.pt/a.pdf' } } });
+  await w.send('start', { ...START, hosts: [RV, 'docs.realvidaseguros.pt'] });
+  assert.equal((await w.send('fetch', { n: 1, hosts: [RV, 'docs.realvidaseguros.pt'] })).error, 'host_not_allowed');
+  assert.deepEqual(w.calls.downloads, []);
+});
+
+test('fetch reports download_interrupted', async () => {
+  const w = boot({ downloadEnds: 'interrupted', driver: { resolveDownload: { ok: true, kind: 'href', href: `https://${RV}/a.pdf` } } });
+  await w.send('start', START);
+  assert.equal((await w.send('fetch', { n: 1, hosts: H })).error, 'download_interrupted');
+});
+
+test('fetch of a postback link clicks it and picks up the native download; else download_not_started', async () => {
+  let w;
+  w = boot({
+    driver: {
+      resolveDownload: { ok: true, kind: 'postback', target: 'gv', argument: 'Download$1' },
+      onPostback: () => setTimeout(() => {
+        const now = new Date().toISOString();
+        // Unrelated downloads first: one from another site, one that started before the action.
+        w.downloads.set(3, { id: 3, url: 'https://news.pt/a.pdf', finalUrl: 'https://news.pt/a.pdf', referrer: 'https://news.pt/', filename: '/x/news.pdf', fileSize: 1, state: 'complete', startTime: now });
+        w.chrome.downloads.onCreated.fire({ ...w.downloads.get(3) });
+        w.downloads.set(4, { id: 4, url: 'blob:y', finalUrl: 'blob:y', referrer: PAGE, filename: '/x/old.pdf', fileSize: 2, state: 'complete', startTime: '2020-01-01T00:00:00.000Z' });
+        w.chrome.downloads.onCreated.fire({ ...w.downloads.get(4) });
+        w.downloads.set(5, { id: 5, url: 'blob:x', finalUrl: 'blob:x', referrer: PAGE, filename: 'C:\\Users\\a\\Downloads\\Recibo.pdf', fileSize: 10, state: 'complete', startTime: now });
+        w.chrome.downloads.onCreated.fire({ ...w.downloads.get(5) });
+      }, 5),
+    },
+  });
+  await w.send('start', START);
+  assert.equal((await w.send('fetch', { n: 2, hosts: H })).error, 'postback_not_allowed');
+  const r = await w.send('fetch', { n: 2, hosts: H, allowPostback: true });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(r.result.download, { filename: 'Recibo.pdf', size: 10, state: 'complete' });
+  assert.ok(r.result.snapshot);
+
+  // Only an unrelated download appears: no fallback to "the first new download".
+  let w2;
+  w2 = boot({
+    driver: {
+      resolveDownload: { ok: true, kind: 'postback', target: 'gv', argument: 'x' },
+      onPostback: () => setTimeout(() => {
+        w2.downloads.set(8, { id: 8, url: 'https://news.pt/a.pdf', finalUrl: 'https://news.pt/a.pdf', referrer: '', filename: '/x/n.pdf', fileSize: 1, state: 'complete', startTime: new Date().toISOString() });
+        w2.chrome.downloads.onCreated.fire({ ...w2.downloads.get(8) });
+      }, 5),
+    },
+  });
+  await w2.send('start', START);
+  assert.equal((await w2.send('fetch', { n: 2, hosts: H, allowPostback: true })).error, 'download_not_started');
+});
+
+test('worker console output is status words only', async () => {
+  const w = boot();
+  await w.send('start', START);
+  await w.send('snapshot', {});
+  assert.ok(w.logs.length > 0);
+  for (const l of w.logs) assert.match(l, /^\[mida\]( [a-z_]+)+$/);
+});
+
+// ---------------------------------------------------------------- LF-100716: whole-web mode
+
+const WEB = 'https://www.example-restaurante.pt/menu';
+
+test('LF-100716: switch off → list rules even when the platform asks for the whole web', async () => {
+  const w = boot();
+  assert.equal((await w.send('hello', {})).result.web, false);
+  assert.equal((await w.send('start', { url: WEB, hosts: H, web: true })).error, 'host_not_allowed');
+  assert.equal(w.calls.created.length, 0);
+  // On the list it still works, and says it is NOT on the whole web.
+  const r = await w.send('start', { ...START, web: true });
+  assert.equal(r.ok, true);
+  assert.equal(r.result.web, false);
+});
+
+test('LF-100716: switch on without Chrome\'s permission → list rules', async () => {
+  const w = boot({ webMode: true, granted: false });
+  assert.equal((await w.send('hello', {})).result.web, false);
+  assert.equal((await w.send('start', { url: WEB, hosts: H, web: true })).error, 'host_not_allowed');
+});
+
+test('LF-100716: switch on but the server in list mode (web not asked) → list rules', async () => {
+  const w = boot({ webMode: true });
+  assert.equal((await w.send('hello', {})).result.web, true);
+  assert.equal((await w.send('start', { url: WEB, hosts: H })).error, 'host_not_allowed');
+  assert.equal((await w.send('start', { url: WEB, hosts: H, web: false })).error, 'host_not_allowed');
+  assert.equal(w.calls.created.length, 0);
+  // A list run stays a list run: a later command cannot widen it.
+  assert.equal((await w.send('start', START)).ok, true);
+  assert.equal((await w.send('open', { url: WEB, hosts: H, web: true })).error, 'host_not_allowed');
+  assert.deepEqual(w.calls.updated, [], 'refused before navigating');
+});
+
+test('LF-100716: both on → any https site; the denylist is refused at start and on open', async () => {
+  const w = boot({ webMode: true });
+  const r = await w.send('start', { url: WEB, hosts: H, web: true });
+  assert.equal(r.ok, true);
+  assert.equal(r.result.web, true);
+  for (const url of ['https://lf.outsmartis.dev/admin', 'https://www.lfimovida.pt/', 'https://mail.google.com/', 'https://webmail.empresa.pt/',
+    'https://127.0.0.1/', 'https://192.168.1.1/', 'https://[::1]/', 'http://www.example-restaurante.pt/', 'https://intranet/']) {
+    assert.equal((await w.send('open', { url, hosts: H, web: true })).error, 'host_not_allowed', url);
+    assert.equal((await w.send('start', { url, hosts: H, web: true })).error, 'host_not_allowed', url);
+  }
+});
+
+test('LF-100716: a redirect onto a denied host ends a whole-web run', async () => {
+  const w = boot({ webMode: true });
+  assert.equal((await w.send('start', { url: WEB, hosts: H, web: true })).ok, true);
+  w.tabs.get(10).url = 'https://mail.google.com/mail/u/0/';
+  w.chrome.tabs.onUpdated.fire(10, { url: 'https://mail.google.com/mail/u/0/' }, {});
+  assert.equal(await eventually(async () => (await w.send('snapshot', {})).error, 'host_not_allowed'), 'host_not_allowed');
+});
+
+test('LF-100716: turning the switch off mid-run narrows the run back to the list', async () => {
+  const w = boot({ webMode: true });
+  assert.equal((await w.send('start', { url: WEB, hosts: H, web: true })).ok, true);
+  w.chrome.storage.onChanged.fire({ webMode: { newValue: false } }, 'local');
+  assert.equal((await w.send('snapshot', {})).error, 'host_not_allowed');
+});
+
+test('LF-100716: whole-web fetch still only downloads from the page\'s own host', async () => {
+  const w = boot({ webMode: true, driver: { resolveDownload: { ok: true, kind: 'href', href: 'https://cdn.other-site.pt/a.pdf' } } });
+  assert.equal((await w.send('start', { url: WEB, hosts: H, web: true })).ok, true);
+  assert.equal((await w.send('fetch', { n: 1, hosts: H, web: true })).error, 'host_not_allowed');
+  assert.equal(w.calls.downloads.length, 0);
+});
+
+// ---------------------------------------------------------------- LF-100716 fix round 1 (t44 + adversarial)
+
+test('LF-100716 MED-1: the policy portal is never opened by a whole-web run (list runs still reach it)', async () => {
+  const w = boot({ webMode: true });
+  assert.equal((await w.send('start', { url: PAGE, hosts: H, web: true })).error, 'host_not_allowed');
+  assert.equal((await w.send('start', { url: WEB, hosts: H, web: true })).ok, true);
+  assert.equal((await w.send('open', { url: PAGE, hosts: H, web: true })).error, 'host_not_allowed');
+  assert.equal((await w.send('start', START)).ok, true, 'a policy (list) run still opens the portal');
+});
+
+test('LF-100716: logged-in sites (bank, Finanças, Drive, LinkedIn) are refused on a whole-web run', async () => {
+  const w = boot({ webMode: true });
+  for (const url of ['https://www.cgd.pt/', 'https://www.portaldasfinancas.gov.pt/', 'https://drive.google.com/', 'https://www.linkedin.com/feed/']) {
+    assert.equal((await w.send('start', { url, hosts: H, web: true })).error, 'host_not_allowed', url);
+  }
+  assert.equal(w.calls.created.length, 0);
+});
+
+test('LF-100716: a whole-web run puts the denylist rules on the run tab BEFORE it loads, and removes them at stop', async () => {
+  const w = boot({ webMode: true });
+  assert.equal((await w.send('start', { url: WEB, hosts: H, web: true })).ok, true);
+  assert.deepEqual(w.calls.created, [{ url: 'about:blank', active: true }]);
+  assert.deepEqual(w.calls.order.slice(0, 2), ['rules_on', `goto ${WEB}`]);
+  const on = w.calls.rules[0];
+  assert.deepEqual(on.removeRuleIds, [1, 2, 3, 4, 5, 6]);
+  assert.equal(on.addRules.length, 5, 'sem lista explícita, sem regra 6');
+  for (const r of on.addRules) {
+    assert.deepEqual(r.condition.tabIds, [10]);
+    assert.deepEqual(r.condition.resourceTypes, ['main_frame', 'sub_frame', 'xmlhttprequest']);
+    assert.equal(r.action.type, 'block');
+  }
+  for (const d of ['mail.google.com', 'lfimovida.pt', 'nip.io']) assert.ok(on.addRules[0].condition.requestDomains.includes(d), d);
+  // LF-100716 (TOConline): sites com sessão e o portal numa regra própria (a única que a lista explícita pode excluir).
+  for (const d of ['cgd.pt', RV]) assert.ok(on.addRules[4].condition.requestDomains.includes(d), d);
+  assert.equal(on.addRules[4].condition.excludedRequestDomains, undefined, 'nunca exclusões (apanhariam subdomínios)');
+  await w.send('stop', {});
+  assert.deepEqual(w.calls.rules.at(-1), { removeRuleIds: [1, 2, 3, 4, 5, 6], addRules: [] });
+});
+
+test('LF-100716: a list run gets no whole-web rules (and clears any left over)', async () => {
+  const w = boot({ webMode: true });
+  assert.equal((await w.send('start', START)).ok, true);
+  assert.ok(w.calls.rules.every((u) => u.addRules.length === 0));
+});
+
+test('LF-100716: a redirect off-host also removes the run tab rules', async () => {
+  const w = boot({ webMode: true });
+  assert.equal((await w.send('start', { url: WEB, hosts: H, web: true })).ok, true);
+  w.tabs.get(10).url = 'https://mail.google.com/';
+  w.chrome.tabs.onUpdated.fire(10, { url: 'https://mail.google.com/' }, {});
+  assert.equal(await eventually(async () => w.calls.order.at(-1), 'rules_off'), 'rules_off');
+});
+
+test('LF-100716: a whole-web download that ends on a denied host is cancelled and deleted', async () => {
+  const w = boot({ webMode: true, finalUrl: 'https://10.0.0.1/a.pdf', referrer: WEB, driver: { resolveDownload: { ok: true, kind: 'href', href: `${WEB}.pdf` } } });
+  assert.equal((await w.send('start', { url: WEB, hosts: H, web: true })).ok, true);
+  assert.equal((await w.send('fetch', { n: 1, hosts: H, web: true })).error, 'download_host_not_allowed');
+  assert.deepEqual(w.calls.discarded, ['cancel 99', 'removeFile 99', 'erase 99']);
+});
+
+test('LF-100716 LOW-2: a whole-web download that is not a document is cancelled and deleted; a PDF is kept', async () => {
+  const w = boot({ webMode: true, filename: '/home/ana/Downloads/setup.exe', referrer: WEB, driver: { resolveDownload: { ok: true, kind: 'href', href: `${WEB}.pdf` } } });
+  assert.equal((await w.send('start', { url: WEB, hosts: H, web: true })).ok, true);
+  assert.equal((await w.send('fetch', { n: 1, hosts: H, web: true })).error, 'download_type_not_allowed');
+  assert.deepEqual(w.calls.discarded, ['cancel 99', 'removeFile 99', 'erase 99']);
+
+  const ok = boot({ webMode: true, referrer: WEB, driver: { resolveDownload: { ok: true, kind: 'href', href: `${WEB}.pdf` } } });
+  assert.equal((await ok.send('start', { url: WEB, hosts: H, web: true })).ok, true);
+  const r = await ok.send('fetch', { n: 1, hosts: H, web: true });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(ok.calls.discarded, []);
+});
+
+test('LF-100716: a list (policy) run keeps any file type, as before', async () => {
+  const w = boot({ filename: '/home/ana/Downloads/Apolice.zip', driver: { resolveDownload: { ok: true, kind: 'href', href: `https://${RV}/Doc.ashx?id=1` } } });
+  assert.equal((await w.send('start', START)).ok, true);
+  const r = await w.send('fetch', { n: 1, hosts: H });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(w.calls.discarded, []);
+});
+
+// ---------------------------------------------------------------- LF-100716: downloads a page starts by itself
+
+function pageDownload(w, id, { url, finalUrl, referrer, filename = '' }) {
+  const item = { id, url, finalUrl: finalUrl || url, referrer, filename, state: 'in_progress', startTime: new Date().toISOString() };
+  w.downloads.set(id, item);
+  w.chrome.downloads.onCreated.fire({ ...item });
+  return item;
+}
+const settle = () => new Promise((r) => setTimeout(r, 30));
+
+test('LF-100716: a download the page starts by itself in a whole-web run is checked like fetch_document', async () => {
+  const w = boot({ webMode: true });
+  assert.equal((await w.send('start', { url: WEB, hosts: H, web: true })).ok, true);
+  // Not a document: refused once Chrome knows the file name.
+  const exe = pageDownload(w, 50, { url: 'https://www.example-restaurante.pt/get?id=1', referrer: WEB });
+  await settle();
+  assert.deepEqual(w.calls.discarded, [], 'no name yet: nothing decided');
+  exe.filename = '/home/ana/Downloads/setup.exe';
+  w.chrome.downloads.onChanged.fire({ id: 50, filename: { current: exe.filename } });
+  await settle();
+  assert.deepEqual(w.calls.discarded, ['cancel 50', 'removeFile 50', 'erase 50']);
+  // Redirected to a denied host: refused at once.
+  pageDownload(w, 51, { url: 'https://www.example-restaurante.pt/menu.pdf', finalUrl: 'https://192.168.1.1/menu.pdf', referrer: WEB });
+  await settle();
+  assert.deepEqual(w.calls.discarded.slice(3), ['cancel 51', 'removeFile 51', 'erase 51']);
+  // A PDF from the run's site is kept.
+  pageDownload(w, 52, { url: 'https://www.example-restaurante.pt/menu.pdf', referrer: WEB, filename: '/home/ana/Downloads/menu.pdf' });
+  await settle();
+  assert.equal(w.calls.discarded.length, 6);
+});
+
+test('LF-100716: downloads from other tabs, list runs, or after the run stopped are left alone', async () => {
+  const w = boot({ webMode: true });
+  assert.equal((await w.send('start', { url: WEB, hosts: H, web: true })).ok, true);
+  pageDownload(w, 60, { url: 'https://outro.pt/setup.exe', referrer: 'https://outro.pt/', filename: '/d/setup.exe' });
+  await w.send('stop', {});
+  pageDownload(w, 61, { url: 'https://www.example-restaurante.pt/setup.exe', referrer: WEB, filename: '/d/setup.exe' });
+  const list = boot({ webMode: true });
+  assert.equal((await list.send('start', START)).ok, true);
+  pageDownload(list, 62, { url: `https://${RV}/x.zip`, referrer: PAGE, filename: '/d/x.zip' });
+  await settle();
+  assert.deepEqual(w.calls.discarded, []);
+  assert.deepEqual(list.calls.discarded, []);
+});
+
+// ------------------------------------------- LF-100716 (TOConline, André 13/11): explicit allow list
+
+const TOC = 'https://app.toconline.pt/';
+
+test('LF-100716 (TOConline): the run\'s allow list opens a logged-in/portal host on the whole web; not without it, not in list mode', async () => {
+  const w = boot({ webMode: true });
+  // Without allow: the policy portal and a bank stay refused on the whole web.
+  assert.equal((await w.send('start', { url: PAGE, hosts: H, web: true })).error, 'host_not_allowed');
+  assert.equal((await w.send('start', { url: 'https://www.cgd.pt/', hosts: H, web: true, allow: ['app.toconline.pt'] })).error, 'host_not_allowed');
+  // With allow: allowed (a policy host in allow is dropped: still refused), and DNR rule 6 allows the exact host only.
+  assert.equal((await w.send('start', { url: PAGE, hosts: H, web: true, allow: [RV] })).error, 'host_not_allowed', 'allow never beats the policy portal');
+  const r = await w.send('start', { url: 'https://www.cgd.pt/', hosts: H, web: true, allow: [RV, 'lf.outsmartis.dev', 'www.cgd.pt'] });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  const on = w.calls.rules.filter((u) => u.addRules.length).at(-1);
+  assert.equal(on.addRules[5].id, 6);
+  assert.equal(on.addRules[5].action.type, 'allow');
+  assert.equal(on.addRules[5].condition.regexFilter, '^https://(www\\.cgd\\.pt)(?::443)?(?:[/?#]|$)', 'exact host only, never the platform or the portal');
+  // A later click with a WIDER allow list than the run's is narrowed to the run's.
+  const w2 = boot({ webMode: true });
+  assert.equal((await w2.send('start', { url: TOC, hosts: [], web: true, allow: ['app.toconline.pt'] })).ok, true);
+  const wider = await w2.send('open', { url: 'https://www.cgd.pt/', hosts: [], web: true, allow: ['app.toconline.pt', 'www.cgd.pt'] });
+  assert.equal(wider.error, 'host_not_allowed');
+  assert.ok(!w2.calls.updated.some((u) => u.url === 'https://www.cgd.pt/'), 'the tab never goes there');
+  // Switch off (list rules): allow is ignored.
+  const w3 = boot({ webMode: false });
+  assert.equal((await w3.send('start', { url: TOC, hosts: [], web: true, allow: ['app.toconline.pt'] })).error, 'host_not_allowed');
+});
+
+test('LF-100716 (TOConline): the allow list never opens the platform, webmail or an IP', async () => {
+  const w = boot({ webMode: true });
+  for (const url of ['https://lf.outsmartis.dev/', 'https://mail.google.com/', 'https://192.168.1.1/', 'https://webmail.empresa.pt/']) {
+    const host = new URL(url).hostname;
+    assert.equal((await w.send('start', { url, hosts: [host], web: true, allow: [host] })).error, 'host_not_allowed', url);
+  }
+  assert.equal(w.calls.created.length, 0);
+});
+
+test('LF-100716 (TOConline): an invoice download from an allowed host is kept (pdf and xml)', async () => {
+  for (const filename of ['/home/ana/Downloads/FT 2026-10.pdf', '/home/ana/Downloads/saft.xml']) {
+    const w = boot({ webMode: true, filename, referrer: TOC, driver: { resolveDownload: { ok: true, kind: 'href', href: `${TOC}doc/1` } } });
+    assert.equal((await w.send('start', { url: TOC, hosts: [], web: true, allow: ['app.toconline.pt'] })).ok, true);
+    const r = await w.send('fetch', { n: 1, hosts: [], web: true, allow: ['app.toconline.pt'] });
+    assert.equal(r.ok, true, `${filename} ${JSON.stringify(r)}`);
+    assert.deepEqual(w.calls.discarded, [], filename);
+  }
+  // A logged-in host named in the allow list: its download is kept too.
+  const CGD = 'https://www.cgd.pt/';
+  const w = boot({ webMode: true, referrer: CGD, driver: { resolveDownload: { ok: true, kind: 'href', href: `${CGD}doc/1.pdf` } } });
+  assert.equal((await w.send('start', { url: CGD, hosts: [], web: true, allow: ['www.cgd.pt'] })).ok, true);
+  const r = await w.send('fetch', { n: 1, hosts: [], web: true, allow: ['www.cgd.pt'] });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(w.calls.discarded, []);
+});

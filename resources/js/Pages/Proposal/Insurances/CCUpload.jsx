@@ -5,14 +5,12 @@ import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";
 import BackButton from "@/Components/BackButton";
 import { useEffect, useState } from "react";
-import { router, usePage } from "@inertiajs/react";
+import { router } from "@inertiajs/react";
 import { handleToast } from "@/Components/toast";
 import { saveDraftFromSession } from "@/Utils/draftStorage";
-import { afterIssueRouteName } from "@/Utils/afterIssue";
 import { queueVisit, isSkippedVisit, notifyDroppedAction, dismissDroppedAction } from "@/lib/emissionVisitQueue";
 
 export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadMandatory = true, importantDocument = null, discardedIdentityDocuments = [], discardedImportantDocument = false }) {
-    const routeAccess = usePage().props?.routeAccess;
     const [uploadedFiles, setUploadedFiles] = useState({});
     const [isSubmitting, setIsSubmitting] = useState(false);
     // LF-100561 — the «Ação interrompida» notice belongs to this page.
@@ -91,12 +89,9 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
                     message: 'Proposta emitida com sucesso!',
                     type: 'success',
                 });
-                // «Rever Propostas» quando a rota deixa entrar; senão a página
-                // inicial — nunca um 404 a seguir a emitir (LF-1503).
-                router.visit(route(afterIssueRouteName(routeAccess)), {
-                    preserveState: false,
-                    preserveScroll: false,
-                });
+                // LF-1756 — o servidor já redireciona para «Rever Propostas» ou
+                // para a página inicial (LF-1503, ReviewProposalsAccess); uma
+                // segunda visita aqui só repetia o pedido.
             },
             onError: (errors) => {
                 setIsSubmitting(false);

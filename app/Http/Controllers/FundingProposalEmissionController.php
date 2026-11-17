@@ -562,17 +562,17 @@ class FundingProposalEmissionController extends Controller
             // Clear session after successful submission
             session()->forget('proposal');
 
-            // For Inertia requests, return back() with flash data
-            // Frontend uses only: [] to prevent navigation, so popup stays visible
+            // LF-1756 — straight to the stage the new process sits in («RGPD
+            // enviado», or «Novo» when the consent email could not go). Not
+            // back(): that is the CC-upload page, whose wizard session was just
+            // cleared, so it answered «A sessão da proposta expirou» and the
+            // global flash toast (LF-1622) showed that instead of the success.
             if ($request->header('X-Inertia')) {
-                // Store flash data in session
                 session()->flash('proposal_submitted', true);
                 session()->flash('proposal_id', $proposalDB->id);
                 session()->flash('success', 'Proposta de financiamento emitida com sucesso!');
 
-                // Return back() - frontend uses only: [] to prevent navigation
-                // This keeps all existing props intact
-                return back();
+                return redirect()->route('process.stage', ['stage' => $proposalDB->fresh()->stage ?: 'Novo']);
             }
 
             // For non-Inertia requests, redirect normally
@@ -663,10 +663,13 @@ class FundingProposalEmissionController extends Controller
         $mockId = MockModeService::storeMockProposal($mockProposal);
 
         // Also create a mock process so it appears in credit processes page
+        // LF-1756 — the stage a real process reaches once the consent email
+        // goes («RGPD enviado»), where the trainee is taken next; at «Novo»
+        // the list they land on was empty.
         $mockProcess = [
             'business_sector_id' => 2, // Funding
             'creator_id' => Auth::id(),
-            'stage' => 'Novo',
+            'stage' => 'RGPD enviado',
             'priority' => 'media',
             'pending_side' => 'Cliente',
             'proposal_status_id' => $mockProposal['proposal_status_id'],
@@ -677,14 +680,14 @@ class FundingProposalEmissionController extends Controller
         // Clear session proposal data
         session()->forget('proposal');
 
-        // For Inertia requests, return back() with flash data
+        // LF-1756 — see the real path: never back() to the cleared wizard.
         if ($request->header('X-Inertia')) {
             session()->flash('proposal_submitted', true);
             session()->flash('proposal_id', $mockId);
             session()->flash('success', 'Proposta de financiamento (Modo de Treino) emitida com sucesso!');
             session()->flash('is_mock', true);
 
-            return back();
+            return redirect()->route('process.stage', ['stage' => $mockProcess['stage']]);
         }
 
         // For non-Inertia requests, redirect normally

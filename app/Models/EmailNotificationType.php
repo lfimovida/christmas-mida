@@ -63,6 +63,7 @@ class EmailNotificationType extends Model
         // Público — quem preencheu o formulário
         'recruitment_candidate_confirmation',
         'marketing_consent_confirmation',
+        'public_simulation_access_link', // LF-100637
         // Academia — o formando
         'trainee_registered',
         'quiz_available',

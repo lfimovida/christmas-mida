@@ -23,6 +23,7 @@ import { useReactToPrint } from "react-to-print";
 import PrintableVHResult from "./PrintableVHResult";
 import { validateVhForm } from "@/lib/vhFormRules";
 import { simulatorFailureContact } from "@/lib/simulatorFailureContact";
+import { pushUrlKeepingPage } from "@/lib/historyGuard";
 
 export default function SimulatorVH({ paymentSplittings, coverages, isPublic = false, defaultEuribor = "2.217", consultor = null }) {
     const [numPessoas, setNumPessoas] = useState(1);
@@ -610,7 +611,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
 
                                     // Update URL for Google Analytics tracking (public simulator only)
                                     if (isPublic) {
-                                        window.history.pushState({}, '', '/simulacao-concluida-vida-habitacao');
+                                        pushUrlKeepingPage('/simulacao-concluida-vida-habitacao');
                                     }
 
                                     // Track conversion for public simulator
@@ -656,7 +657,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                             setResultData(null);
                             // Restore original URL for Google Analytics tracking (public simulator only)
                             if (isPublic) {
-                                window.history.pushState({}, '', '/publico/simular/vida-habitacao');
+                                pushUrlKeepingPage('/publico/simular/vida-habitacao');
                             }
                         }}
                     />
