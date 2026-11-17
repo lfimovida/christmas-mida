@@ -56,6 +56,8 @@ class MidaChatService
     /** Tools a meeting turn never offers. */
     private const MEETING_EXCLUDED_TOOLS = ['navigate_platform', 'remember', 'forget'];
 
+    public const MEETING_READ_ONLY = 'Nas reuniões a Mida só consulta; faça a ação na plataforma.';
+
     public const EMAIL_CONTEXT_NOTICE = 'Contexto limitado aos emails disponíveis; pode conter prévias ou texto truncado. Anexos não analisados. Pendências são possíveis inferências, não o estado oficial do processo. Consulta de fontes locais, sem confirmação da sincronização ou do estado atual da caixa externa.';
 
     private readonly MidaProvider $provider;
@@ -382,6 +384,11 @@ class MidaChatService
         if ($this->meetingTurn) {
             $toolDefs = array_values(array_filter($toolDefs, fn ($def) => ! in_array($def['function']['name'], self::MEETING_EXCLUDED_TOOLS, true)));
         }
+        // Pilot safety: a meeting turn only reads unless MIDA_MEET_VOICE_WRITES is on.
+        $meetingReadOnly = $this->meetingTurn && ! filter_var(config('services.mida_meet.voice_writes', false), FILTER_VALIDATE_BOOL);
+        if ($meetingReadOnly) {
+            $toolDefs = array_values(array_filter($toolDefs, fn ($def) => ! $this->tools->isWriteTool($def['function']['name'])));
+        }
         if ($emailMode) {
             $toolDefs = array_values(array_filter($toolDefs, fn ($def) => ! in_array($def['function']['name'], [...$this->tools->availableWriteTools($user), 'remember', 'forget'], true)));
         }
@@ -494,6 +501,11 @@ class MidaChatService
                 // facto (o id herdado da página incluído): a proveniência e as
                 // ligações RGPD abaixo seguem estes, como o recibo.
                 $args = $this->tools->effectiveArgs($tc['name'], is_array($args) ? $args : []);
+                if ($meetingReadOnly && $this->tools->isWriteTool($tc['name'])) {
+                    $messages[] = ['role' => 'tool', 'tool_call_id' => $tc['id'], 'content' => json_encode(['error' => self::MEETING_READ_ONLY], JSON_UNESCAPED_UNICODE)];
+
+                    continue;
+                }
                 if ($emailMode && in_array($tc['name'], [...$this->tools->availableWriteTools($user), 'remember', 'forget'], true)) {
                     $memoryNotices[] = ['content' => 'O contexto de emails é apenas de leitura. Use uma conversa sem emails para executar ações ou guardar preferências.'];
                     $messages[] = ['role' => 'tool', 'tool_call_id' => $tc['id'], 'content' => json_encode(['error' => 'O contexto de emails é apenas de leitura.'], JSON_UNESCAPED_UNICODE)];
@@ -966,7 +978,9 @@ class MidaChatService
         }
         $system = MidaSystemPrompt::build(
             $user,
-            $this->tools->availableWriteTools($user),
+            // Pilot safety: a read-only meeting announces no write tool either.
+            $this->meetingTurn && ! filter_var(config('services.mida_meet.voice_writes', false), FILTER_VALIDATE_BOOL)
+                ? [] : $this->tools->availableWriteTools($user),
             $memoryBlock,
             ! $this->meetingTurn,
         );
