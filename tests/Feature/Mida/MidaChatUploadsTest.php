@@ -124,7 +124,8 @@ class MidaChatUploadsTest extends TestCase
         $this->vision = new \stdClass;
         $this->vision->calls = 0;
         $this->vision->timeouts = [];
-        $this->vision->result = ['text' => 'Recibo de vencimento. Vencimento base 1500 EUR.', 'detected_type' => 'payslip', 'citizen_card' => false];
+        // Só o /titular chama a visão (LF-1662 Q1 a): por omissão, lê o CC do titular sintético de creditProcess.
+        $this->vision->result = ['text' => 'CARTÃO DE CIDADÃO TITULAR SINTETICO 14 05 1980', 'detected_type' => 'cc', 'citizen_card' => true];
         $this->app->instance(MidaImageReader::class, new class($this->vision) implements MidaImageReader
         {
             public function __construct(private \stdClass $vision) {}
@@ -280,11 +281,26 @@ class MidaChatUploadsTest extends TestCase
         return $row->fresh();
     }
 
-    private function ccPhoto(): MidaAttachment
+    /** O MRZ (TD1) do titular sintético de creditProcess: nascido a 14/05/1980, apelido SINTETICO. */
+    private const HOLDER_MRZ = "I<PRT0000000<ZZ00<<<<<<<<<<<<\n8005140F3001011PRT<<<<<<<<<<<4\nSINTETICO<<TITULAR<<<<<<<<<<<<";
+
+    /** M1: o OCR local de um CC; por omissão, frente e verso do titular sintético de creditProcess. */
+    private function ccPhoto(string $person = "TITULAR SINTETICO\n14 05 1980\n".self::HOLDER_MRZ): MidaAttachment
     {
-        Process::fake(['*tesseract*' => Process::result("REPUBLICA PORTUGUESA\nCARTÃO DE CIDADÃO\nTITULAR SINTETICO\nI<PRT0000000<ZZ00<<<<<<<<<<<<")]);
+        Process::fake(['*tesseract*' => Process::result("REPUBLICA PORTUGUESA\nCARTÃO DE CIDADÃO\n{$person}")]);
 
         return $this->uploadOne(UploadedFile::fake()->createWithContent('CC Titular Sintetico.jpg', $this->jpegWithExif()));
+    }
+
+    /** M1: o CC continua fechado, nada foi ao Azure e nada ficou guardado. */
+    private function assertCcStillClosed(MidaAttachment $row): void
+    {
+        $row->refresh();
+        $this->assertNull($row->proposal_id);
+        $this->assertNull($row->account_holder_id);
+        $this->assertNull($row->cc_unlocked_at);
+        $this->assertNull($row->extracted_text);
+        $this->assertSame(0, $this->vision->calls, 'nada vai ao Azure antes de o titular ser confirmado');
     }
 
     // -------------------------------------------------------------- upload --
@@ -674,7 +690,7 @@ class MidaChatUploadsTest extends TestCase
         [$proposal, $holder] = $this->creditProcess(signed: true);
         $this->assertTrue(app(MidaToolRegistry::class)->canReadProcess($this->user, $proposal->id), 'pré-condição: o CEO vê o processo');
         $row = $this->ccPhoto();
-        $this->vision->result = ['text' => 'CARTÃO DE CIDADÃO NOME TITULAR-LIDO', 'detected_type' => 'cc', 'citizen_card' => true];
+        $this->vision->result = ['text' => 'CARTÃO DE CIDADÃO NOME TITULAR-LIDO TITULAR SINTETICO 14 05 1980', 'detected_type' => 'cc', 'citizen_card' => true];
 
         $this->actingAs($this->user)->postJson("/web-api/mida/attachments/{$row->id}/titular", [
             'proposal_id' => $proposal->id, 'account_holder_id' => $holder->id,
@@ -769,6 +785,403 @@ class MidaChatUploadsTest extends TestCase
             'proposal_id' => $proposal->id, 'account_holder_id' => $holder->id,
         ])->assertStatus(409)->assertJsonPath('message', MidaAttachmentCitizenCard::DISABLED);
         $this->assertNull($row->fresh()->extracted_text);
+    }
+
+    // ------------------------------------------- M1: o CC é do titular? --
+
+    public function test_the_cc_of_another_person_is_refused_before_azure(): void
+    {
+        [$proposal, $holder] = $this->creditProcess(signed: true);
+        $row = $this->ccPhoto("OUTRA PESSOA FICTICIA\n02 03 1975");
+
+        $this->unlock($row, $proposal, $holder)->assertStatus(422)
+            ->assertJsonPath('read', false)->assertJsonPath('message', MidaAttachmentCitizenCard::MISMATCH);
+        $this->assertCcStillClosed($row);
+
+        // O prompt continua sem nada do cartão.
+        $this->send([$row->id], 'Lê-me isto')->assertOk();
+        $this->assertStringNotContainsString('OUTRA PESSOA', $this->lastPrompt());
+    }
+
+    public function test_an_inconclusive_local_ocr_is_refused_before_azure(): void
+    {
+        [$proposal, $holder] = $this->creditProcess(signed: true);
+        $row = $this->ccPhoto();
+        // Na ligação o OCR local já não lê o cartão (fotografia ilegível, tesseract em baixo).
+        Process::fake(['*tesseract*' => Process::result('')]);
+
+        $this->unlock($row, $proposal, $holder)->assertStatus(422)->assertJsonPath('message', MidaAttachmentCitizenCard::MISMATCH);
+        $this->assertCcStillClosed($row);
+    }
+
+    public function test_the_name_alone_or_the_birth_date_alone_is_not_enough(): void
+    {
+        [$proposal, $holder] = $this->creditProcess(signed: true);
+
+        // O nome do titular, outra data de nascimento.
+        $row = $this->ccPhoto("TITULAR SINTETICO\n14 05 1981");
+        $this->unlock($row, $proposal, $holder)->assertStatus(422);
+        $this->assertCcStillClosed($row);
+
+        // A data de nascimento do titular, outro apelido.
+        $other = $this->ccPhoto("TITULAR DIFERENTE\n14 05 1980");
+        $this->unlock($other, $proposal, $holder)->assertStatus(422);
+        $this->assertCcStillClosed($other);
+    }
+
+    public function test_the_holder_nif_on_the_card_confirms_it(): void
+    {
+        [$proposal, $holder] = $this->creditProcess(signed: true);
+        $holder->forceFill(['nif' => '245678913'])->save();
+        // O verso do CC do titular: o NIF e o MRZ, sem a data impressa.
+        $row = $this->ccPhoto("N.º DE IDENTIFICAÇÃO FISCAL 245 678 913\n".self::HOLDER_MRZ);
+        $this->vision->result = ['text' => 'CARTÃO DE CIDADÃO NIF-LIDO 245678913 SINTETICO<<TITULAR', 'detected_type' => 'cc', 'citizen_card' => true];
+
+        $this->unlock($row, $proposal, $holder)->assertOk()->assertJsonPath('read', true);
+        $this->assertSame(1, $this->vision->calls);
+        $this->assertStringContainsString('NIF-LIDO', $row->fresh()->extracted_text);
+    }
+
+    public function test_a_manual_confirmation_cannot_skip_the_match(): void
+    {
+        [$proposal, $holder] = $this->creditProcess(signed: true);
+        $row = $this->ccPhoto("OUTRA PESSOA FICTICIA\n02 03 1975");
+
+        $this->actingAs($this->user)->postJson("/web-api/mida/attachments/{$row->id}/titular", [
+            'proposal_id' => $proposal->id, 'account_holder_id' => $holder->id,
+            'confirm' => true, 'confirmed' => true, 'force' => true, 'override' => true,
+        ])->assertStatus(422)->assertJsonPath('message', MidaAttachmentCitizenCard::MISMATCH);
+        $this->assertCcStillClosed($row);
+    }
+
+    public function test_withdrawn_consent_is_refused_before_the_match_and_azure(): void
+    {
+        [$proposal, $holder] = $this->creditProcess(signed: true);
+        $row = $this->ccPhoto();
+        ProposalRgpdConsent::where('proposal_id', $proposal->id)->update(['rejected_at' => now()]);
+
+        $response = $this->unlock($row, $proposal, $holder);
+        $response->assertStatus(409)->assertJsonPath('read', false);
+        $this->assertNotSame(MidaAttachmentCitizenCard::MISMATCH, $response->json('message'));
+        $this->assertCcStillClosed($row);
+    }
+
+    public function test_a_cc_flagged_by_the_old_vision_check_is_refused_when_the_local_ocr_does_not_see_it(): void
+    {
+        [$proposal, $holder] = $this->creditProcess(signed: true);
+        // Antes de 17/11 a visão marcava CCs que o OCR local não vê: uma linha assim.
+        Process::fake(['*tesseract*' => Process::result('texto ilegível')]);
+        $row = $this->uploadOne(UploadedFile::fake()->createWithContent('antigo.jpg', $this->jpegWithExif()));
+        $row->forceFill(['cc_suspected' => true, 'detected_type' => 'cc', 'extracted_text' => null])->save();
+
+        $this->unlock($row, $proposal, $holder)->assertStatus(422)->assertJsonPath('message', MidaAttachmentCitizenCard::MISMATCH);
+        $this->assertCcStillClosed($row);
+    }
+
+    public function test_a_bundle_pdf_unlocks_only_the_holder_cc_page(): void
+    {
+        [$proposal, $holder] = $this->creditProcess(signed: true);
+        $row = $this->uploadOne($this->pdfFile([
+            'Recibo de vencimento SALARIO-DE-OUTRA-PESSOA',
+            'REPUBLICA PORTUGUESA CARTAO DE CIDADAO TITULAR SINTETICO 14 05 1980',
+            'Declaracao de IRS DADOS-DE-TERCEIRO',
+        ], 'dossier.pdf'));
+        $this->assertTrue($row->cc_suspected);
+
+        $this->unlock($row, $proposal, $holder)->assertOk()->assertJsonPath('read', true);
+        $text = (string) $row->fresh()->extracted_text;
+        $this->assertStringContainsString('TITULAR SINTETICO', $text);
+        $this->assertStringNotContainsString('SALARIO-DE-OUTRA-PESSOA', $text);
+        $this->assertStringNotContainsString('DADOS-DE-TERCEIRO', $text);
+        $this->assertSame(0, $this->vision->calls, 'um PDF nunca vai à visão');
+
+        $this->send([$row->id], 'Resume o dossier')->assertOk();
+        $this->assertStringNotContainsString('SALARIO-DE-OUTRA-PESSOA', $this->lastPrompt());
+    }
+
+    public function test_a_bundle_pdf_with_someone_else_cc_is_refused(): void
+    {
+        [$proposal, $holder] = $this->creditProcess(signed: true);
+        $row = $this->uploadOne($this->pdfFile([
+            'Recibo de vencimento',
+            'REPUBLICA PORTUGUESA CARTAO DE CIDADAO OUTRA PESSOA 02 03 1975',
+        ], 'dossier.pdf'));
+
+        $this->unlock($row, $proposal, $holder)->assertStatus(422);
+        $this->assertCcStillClosed($row);
+    }
+
+    public function test_two_cards_in_one_photo_are_refused_even_when_one_is_the_holder(): void
+    {
+        [$proposal, $holder] = $this->creditProcess(signed: true);
+        // O casal fotografado lado a lado: o titular e o cônjuge (outra pessoa).
+        $row = $this->ccPhoto("APELIDO(S) SINTETICO NOME(S) TITULAR 14 05 1980\nREPUBLICA PORTUGUESA CARTAO DE CIDADAO\nAPELIDO(S) CONJUGE NOME(S) OUTRA 02 03 1975\nI<PRT1111111<ZZ11<<<<<<<<<<<<");
+
+        $this->unlock($row, $proposal, $holder)->assertStatus(422)->assertJsonPath('message', MidaAttachmentCitizenCard::MISMATCH);
+        $this->assertCcStillClosed($row);
+    }
+
+    public function test_a_pdf_page_with_two_cards_is_refused(): void
+    {
+        [$proposal, $holder] = $this->creditProcess(signed: true);
+        $row = $this->uploadOne($this->pdfFile([
+            // Uma linha curta (pdftotext corta o que sai da página): dois NIF válidos e diferentes.
+            'CARTAO DE CIDADAO TITULAR SINTETICO 14 05 1980 245678913 123456789',
+        ], 'casal.pdf'));
+        $this->assertTrue($row->cc_suspected);
+
+        $this->unlock($row, $proposal, $holder)->assertStatus(422);
+        $this->assertCcStillClosed($row);
+    }
+
+    public function test_an_azure_read_of_another_person_is_thrown_away(): void
+    {
+        [$proposal, $holder] = $this->creditProcess(signed: true);
+        $row = $this->ccPhoto();
+        // O OCR local confirmou o titular, mas o Azure lê outro cartão (texto apagado ao OCR, papel ao lado…).
+        $this->vision->result = ['text' => 'CARTÃO DE CIDADÃO OUTRA PESSOA-AZURE 02 03 1975', 'detected_type' => 'cc', 'citizen_card' => true];
+
+        $this->unlock($row, $proposal, $holder)->assertStatus(422)->assertJsonPath('message', MidaAttachmentCitizenCard::MISMATCH);
+        $this->assertSame(1, $this->vision->calls);
+        $row->refresh();
+        $this->assertNull($row->proposal_id);
+        $this->assertNull($row->cc_unlocked_at);
+        $this->assertNull($row->extracted_text);
+        $this->assertStringNotContainsString('OUTRA PESSOA-AZURE', json_encode(DB::table('mida_attachments')->get()));
+    }
+
+    public function test_the_holder_nif_without_the_holder_name_is_not_enough(): void
+    {
+        [$proposal, $holder] = $this->creditProcess(signed: true);
+        $holder->forceFill(['nif' => '245678913'])->save();
+        // O CC de outra pessoa fotografado em cima de uma nota de IRS do titular.
+        $row = $this->ccPhoto("OUTRA PESSOA FICTICIA\nNIF DO SUJEITO PASSIVO 245678913");
+
+        $this->unlock($row, $proposal, $holder)->assertStatus(422);
+        $this->assertCcStillClosed($row);
+    }
+
+    public function test_a_holder_birth_date_stored_as_dd_mm_yyyy_still_matches(): void
+    {
+        [$proposal, $holder] = $this->creditProcess(signed: true);
+        $holder->forceFill(['birth_date' => '14/05/1980'])->save();
+        $row = $this->ccPhoto();
+
+        $this->unlock($row, $proposal, $holder)->assertOk()->assertJsonPath('read', true);
+    }
+
+    public function test_twins_sharing_a_first_name_do_not_match_each_other(): void
+    {
+        $holder = (new AccountHolder)->forceFill(['name' => 'Maria Inês Silva', 'birth_date' => '1990-01-02', 'nif' => null]);
+
+        $this->assertFalse(MidaAttachmentCitizenCard::matchesHolder('APELIDO(S) SILVA NOME(S) MARIA JOAO 02 01 1990', $holder));
+        $this->assertTrue(MidaAttachmentCitizenCard::matchesHolder('APELIDO(S) SILVA NOME(S) MARIA INES 02 01 1990', $holder));
+    }
+
+    // ------------------------- re-review lf-security M-1: frente + verso --
+
+    public function test_the_holder_front_with_another_person_back_is_refused_by_the_other_nif(): void
+    {
+        [$proposal, $holder] = $this->creditProcess(signed: true);
+        $holder->forceFill(['nif' => '245678913'])->save();
+        // A frente do titular e, ao lado, o verso do cônjuge (o NIF dele, sem MRZ legível).
+        $row = $this->ccPhoto("APELIDO(S) SINTETICO NOME(S) TITULAR 14 05 1980\nN.º DE IDENTIFICAÇÃO FISCAL 123 456 789");
+
+        $this->unlock($row, $proposal, $holder)->assertStatus(422)->assertJsonPath('message', MidaAttachmentCitizenCard::MISMATCH);
+        $this->assertCcStillClosed($row);
+    }
+
+    public function test_the_holder_front_with_another_person_mrz_is_refused(): void
+    {
+        [$proposal, $holder] = $this->creditProcess(signed: true);
+        // Sem NIF legível: o MRZ do verso é do cônjuge (outra data, outro apelido).
+        $row = $this->ccPhoto("APELIDO(S) SINTETICO NOME(S) TITULAR 14 05 1980\nI<PRT2222222<ZZ22<<<<<<<<<<<<\n7503021M3001011PRT<<<<<<<<<<<4\nCONJUGE<<OUTRA<<<<<<<<<<<<<<<");
+
+        $this->unlock($row, $proposal, $holder)->assertStatus(422);
+        $this->assertCcStillClosed($row);
+    }
+
+    public function test_an_mrz_with_the_holder_surname_but_another_birth_date_is_refused(): void
+    {
+        [$proposal, $holder] = $this->creditProcess(signed: true);
+        $row = $this->ccPhoto("TITULAR SINTETICO\n14 05 1980\nI<PRT0000000<ZZ00<<<<<<<<<<<<\n8105140F3001011PRT<<<<<<<<<<<4\nSINTETICO<<TITULAR<<<<<<<<<<<<");
+
+        $this->unlock($row, $proposal, $holder)->assertStatus(422);
+        $this->assertCcStillClosed($row);
+    }
+
+    public function test_an_mrz_with_the_holder_birth_date_but_another_surname_is_refused(): void
+    {
+        [$proposal, $holder] = $this->creditProcess(signed: true);
+        // O verso do cônjuge nascido no mesmo dia: a data do MRZ bate, o apelido não.
+        $row = $this->ccPhoto("TITULAR SINTETICO\n14 05 1980\nI<PRT2222222<ZZ22<<<<<<<<<<<<\n8005140M3001011PRT<<<<<<<<<<<4\nCONJUGE<<OUTRA<<<<<<<<<<<<<<<");
+
+        $this->unlock($row, $proposal, $holder)->assertStatus(422);
+        $this->assertCcStillClosed($row);
+    }
+
+    public function test_an_mrz_without_a_readable_name_line_is_inconclusive(): void
+    {
+        [$proposal, $holder] = $this->creditProcess(signed: true);
+        $row = $this->ccPhoto("TITULAR SINTETICO\n14 05 1980\nI<PRT0000000<ZZ00<<<<<<<<<<<<\n8005140F3001011PRT<<<<<<<<<<<4");
+
+        $this->unlock($row, $proposal, $holder)->assertStatus(422);
+        $this->assertCcStillClosed($row);
+    }
+
+    public function test_a_holder_without_a_nif_and_a_nif_on_the_image_is_refused(): void
+    {
+        [$proposal, $holder] = $this->creditProcess(signed: true);
+        $this->assertNull($holder->nif, 'pré-condição: titular sem NIF registado');
+        $row = $this->ccPhoto("TITULAR SINTETICO\n14 05 1980\nNIF 245678913\n".self::HOLDER_MRZ);
+
+        $this->unlock($row, $proposal, $holder)->assertStatus(422);
+        $this->assertCcStillClosed($row);
+    }
+
+    public function test_a_pdf_page_with_the_holder_front_and_another_nif_is_refused(): void
+    {
+        [$proposal, $holder] = $this->creditProcess(signed: true);
+        $holder->forceFill(['nif' => '245678913'])->save();
+        $row = $this->uploadOne($this->pdfFile(['CARTAO DE CIDADAO TITULAR SINTETICO 14 05 1980 NIF 123456789'], 'casal.pdf'));
+        $this->assertTrue($row->cc_suspected);
+
+        $this->unlock($row, $proposal, $holder)->assertStatus(422);
+        $this->assertCcStillClosed($row);
+    }
+
+    public function test_an_azure_read_with_another_nif_is_thrown_away(): void
+    {
+        [$proposal, $holder] = $this->creditProcess(signed: true);
+        $holder->forceFill(['nif' => '245678913'])->save();
+        $row = $this->ccPhoto();
+        // O OCR local só leu o cartão do titular; o Azure leu também o verso do cônjuge.
+        $this->vision->result = ['text' => 'CARTÃO DE CIDADÃO TITULAR SINTETICO 14 05 1980 NIF 123456789', 'detected_type' => 'cc', 'citizen_card' => true];
+
+        $this->unlock($row, $proposal, $holder)->assertStatus(422)->assertJsonPath('message', MidaAttachmentCitizenCard::MISMATCH);
+        $this->assertSame(1, $this->vision->calls);
+        $this->assertNull($row->fresh()->extracted_text);
+        $this->assertStringNotContainsString('123456789', json_encode(DB::table('mida_attachments')->get()));
+    }
+
+    public function test_two_mrz_read_with_ocr_variants_count_as_two_cards(): void
+    {
+        [$proposal, $holder] = $this->creditProcess(signed: true);
+        // L-2: «IKPRT» e «I«PRT» são o MRZ para o classificador; também para a contagem.
+        $row = $this->ccPhoto("TITULAR SINTETICO\n14 05 1980\nIKPRT0000000<ZZ00<<<<<<<<<<<<\n8005140F3001011PRT<<<<<<<<<<<4\nSINTETICO<<TITULAR<<<<<<<<<<<<\nI«PRT2222222<ZZ22<<<<<<<<<<<<");
+
+        $this->unlock($row, $proposal, $holder)->assertStatus(422);
+        $this->assertCcStillClosed($row);
+    }
+
+    public function test_the_holder_front_and_back_with_an_ocr_variant_mrz_still_unlock(): void
+    {
+        [$proposal, $holder] = $this->creditProcess(signed: true);
+        $holder->forceFill(['nif' => '245678913'])->save();
+        $row = $this->ccPhoto("APELIDO(S) SINTETICO NOME(S) TITULAR 14 05 1980\nN.º DE IDENTIFICAÇÃO FISCAL 245 678 913\nI«PRT0000000<ZZ00<<<<<<<<<<<<\n8005140F3001011PRT<<<<<<<<<<<4\nSINTETICO<<TITULAR<<<<<<<<<<<<");
+        $this->vision->result = ['text' => "CARTÃO DE CIDADÃO TITULAR SINTETICO 14 05 1980 NIF 245678913\n".self::HOLDER_MRZ, 'detected_type' => 'cc', 'citizen_card' => true];
+
+        $this->unlock($row, $proposal, $holder)->assertOk()->assertJsonPath('read', true);
+        $this->assertSame(1, $this->vision->calls);
+    }
+
+    public function test_the_holder_sns_number_that_passes_the_nif_check_digit_still_unlocks(): void
+    {
+        // L-4: o n.º de utente do SNS (9 algarismos) do próprio titular não é «outro NIF».
+        [$proposal, $holder] = $this->creditProcess(signed: true);
+        $holder->forceFill(['nif' => '245678913'])->save();
+        $back = "N.º DE IDENTIFICAÇÃO FISCAL 245 678 913\nN.º DE UTENTE DE SAÚDE 123 456 789\n".self::HOLDER_MRZ;
+        $row = $this->ccPhoto("APELIDO(S) SINTETICO NOME(S) TITULAR 14 05 1980\n".$back);
+        $this->vision->result = ['text' => "CARTÃO DE CIDADÃO TITULAR SINTETICO 14 05 1980\n".$back, 'detected_type' => 'cc', 'citizen_card' => true];
+
+        $this->unlock($row, $proposal, $holder)->assertOk()->assertJsonPath('read', true);
+    }
+
+    public function test_another_nif_after_the_sns_number_is_still_refused(): void
+    {
+        [$proposal, $holder] = $this->creditProcess(signed: true);
+        $holder->forceFill(['nif' => '245678913'])->save();
+        $row = $this->ccPhoto("APELIDO(S) SINTETICO NOME(S) TITULAR 14 05 1980\nN.º DE UTENTE DE SAÚDE 111 111 111\nNIF 123 456 789");
+
+        $this->unlock($row, $proposal, $holder)->assertStatus(422);
+        $this->assertCcStillClosed($row);
+    }
+
+    public function test_the_holder_birth_date_only_as_another_card_expiry_in_its_mrz_is_refused(): void
+    {
+        // L-5: cônjuge com o mesmo apelido cujo cartão expira no dia em que o titular nasceu.
+        [$proposal, $holder] = $this->creditProcess(signed: true);
+        $row = $this->ccPhoto("TITULAR SINTETICO\n14 05 1980\nI<PRT2222222<ZZ22<<<<<<<<<<<<\n7503021M8005140PRT<<<<<<<<<<<4\nSINTETICO<<OUTRA<<<<<<<<<<<<<<");
+
+        $this->unlock($row, $proposal, $holder)->assertStatus(422);
+        $this->assertCcStillClosed($row);
+    }
+
+    // ---------- hardening pós-L-4: um verso sem MRZ legível não confirma nada --
+
+    /** O verso real: rótulos numa linha, valores na seguinte (o rótulo mais próximo de cada valor é SAÚDE). */
+    private const BACK_LABELS = "N.º DE IDENTIFICAÇÃO FISCAL N.º DE SEGURANÇA SOCIAL N.º DE UTENTE DE SAÚDE\n";
+
+    public function test_the_holder_front_with_another_person_back_and_an_unreadable_mrz_is_refused(): void
+    {
+        [$proposal, $holder] = $this->creditProcess(signed: true);
+        $holder->forceFill(['nif' => '245678913'])->save();
+        $row = $this->ccPhoto("APELIDO(S) SINTETICO NOME(S) TITULAR 14 05 1980\n".self::BACK_LABELS."123456789 12345678901 111111111\n~~ ilegível ~~");
+
+        $this->unlock($row, $proposal, $holder)->assertStatus(422)->assertJsonPath('message', MidaAttachmentCitizenCard::MISMATCH);
+        $this->assertCcStillClosed($row);
+    }
+
+    public function test_the_holder_front_and_back_in_the_real_label_row_layout_unlock(): void
+    {
+        [$proposal, $holder] = $this->creditProcess(signed: true);
+        $holder->forceFill(['nif' => '245678913'])->save();
+        $text = "APELIDO(S) SINTETICO NOME(S) TITULAR 14 05 1980\n".self::BACK_LABELS."245678913 12345678901 123456789\n".self::HOLDER_MRZ;
+        $row = $this->ccPhoto($text);
+        $this->vision->result = ['text' => "CARTÃO DE CIDADÃO\n".$text, 'detected_type' => 'cc', 'citizen_card' => true];
+
+        $this->unlock($row, $proposal, $holder)->assertOk()->assertJsonPath('read', true);
+        $this->assertSame(1, $this->vision->calls);
+    }
+
+    public function test_the_holder_own_back_with_a_cut_off_mrz_is_refused(): void
+    {
+        [$proposal, $holder] = $this->creditProcess(signed: true);
+        $holder->forceFill(['nif' => '245678913'])->save();
+        // O próprio verso do titular, mas a fotografia cortou a 1.ª linha do MRZ: tirar outra.
+        $row = $this->ccPhoto("APELIDO(S) SINTETICO NOME(S) TITULAR 14 05 1980\n".self::BACK_LABELS."245678913 12345678901 123456789\n8005140F3001011PRT<<<<<<<<<<<4\nSINTETICO<<TITULAR<<<<<<<<<<<<");
+
+        $this->unlock($row, $proposal, $holder)->assertStatus(422);
+        $this->assertCcStillClosed($row);
+    }
+
+    public function test_the_refused_match_logs_no_personal_data(): void
+    {
+        $lines = [];
+        Log::listen(function ($event) use (&$lines) {
+            $lines[] = $event->message.' '.json_encode($event->context, JSON_UNESCAPED_UNICODE);
+        });
+        [$proposal, $holder] = $this->creditProcess(signed: true);
+        $holder->forceFill(['nif' => '245678913'])->save();
+        $row = $this->ccPhoto("OUTRA PESSOA FICTICIA\n02 03 1975");
+
+        $this->unlock($row, $proposal, $holder)->assertStatus(422);
+        $all = implode("\n", $lines);
+        $this->assertStringContainsString('não confirmado', $all);
+        foreach (['OUTRA PESSOA', 'FICTICIA', '1975', 'Sintético', 'SINTETICO', '245678913', '1980'] as $personal) {
+            $this->assertStringNotContainsString($personal, $all);
+        }
+    }
+
+    public function test_the_match_ignores_accents_case_and_particles(): void
+    {
+        $holder = (new AccountHolder)->forceFill(['name' => 'José da Conceição', 'birth_date' => '1980-05-14', 'nif' => null]);
+
+        $this->assertTrue(MidaAttachmentCitizenCard::matchesHolder("APELIDO(S) CONCEICAO\nNOME(S) JOSE\n14.05.1980", $holder));
+        $this->assertFalse(MidaAttachmentCitizenCard::matchesHolder("CONCEICAO JOSE\n14 05 1980 999", (clone $holder)->forceFill(['birth_date' => 'não é uma data'])));
+        $this->assertFalse(MidaAttachmentCitizenCard::matchesHolder('JOSE CONCEICAO 114 05 1980', $holder), 'a data tem de estar isolada');
+        $this->assertFalse(MidaAttachmentCitizenCard::matchesHolder('JOSEFA CONCEICAO 14 05 1980', $holder), 'o nome tem de ser a palavra inteira');
+        $this->assertFalse(MidaAttachmentCitizenCard::matchesHolder('JOSE CONCEICAO 14 05 1980', $holder->forceFill(['name' => ''])));
     }
 
     // -------------------------------------------------------- RGPD / purgas --
@@ -906,7 +1319,7 @@ class MidaChatUploadsTest extends TestCase
     {
         [$proposal, $holder] = $this->creditProcess(signed: true);
         $row = $this->ccPhoto();
-        $this->vision->result = ['text' => 'CARTÃO DE CIDADÃO NOME TITULAR-LIDO', 'detected_type' => 'cc', 'citizen_card' => true];
+        $this->vision->result = ['text' => 'CARTÃO DE CIDADÃO NOME TITULAR-LIDO TITULAR SINTETICO 14 05 1980', 'detected_type' => 'cc', 'citizen_card' => true];
         $this->unlock($row, $proposal, $holder)->assertOk();
 
         $this->chat->reply = 'O titular chama-se TITULAR-LIDO.';
@@ -945,7 +1358,7 @@ class MidaChatUploadsTest extends TestCase
         $other = $this->linkToHolder($this->uploadOne($this->pdfFile(['Recibo OUTRO-ANEXO-OK'])));
         $otherProcess = (int) $other->proposal_id;
         $row = $this->ccPhoto();
-        $this->vision->result = ['text' => 'CARTÃO DE CIDADÃO NOME TITULAR-LIDO', 'detected_type' => 'cc', 'citizen_card' => true];
+        $this->vision->result = ['text' => 'CARTÃO DE CIDADÃO NOME TITULAR-LIDO TITULAR SINTETICO 14 05 1980', 'detected_type' => 'cc', 'citizen_card' => true];
         $this->unlock($row, $proposal, $holder)->assertOk();
         $current = collect([$row->fresh(), $other->fresh()]);
         $built = $prompt->build($current, collect(), $this->user);
@@ -1013,7 +1426,7 @@ class MidaChatUploadsTest extends TestCase
             {
                 MidaAttachment::whereKey($this->row->id)->update(['proposal_id' => $this->a->id, 'account_holder_id' => $this->holder->id, 'cc_unlocked_at' => now()]);
 
-                return ['text' => 'CARTÃO DE CIDADÃO TITULAR-CORRIDA', 'detected_type' => 'cc', 'citizen_card' => true];
+                return ['text' => 'CARTÃO DE CIDADÃO TITULAR-CORRIDA TITULAR SINTETICO 14 05 1980', 'detected_type' => 'cc', 'citizen_card' => true];
             }
         });
 
@@ -1026,7 +1439,7 @@ class MidaChatUploadsTest extends TestCase
     {
         [$proposal, $holder] = $this->creditProcess(signed: true);
         $row = $this->ccPhoto();
-        $this->vision->result = ['text' => 'CARTÃO DE CIDADÃO TITULAR-CORRIDA', 'detected_type' => 'cc', 'citizen_card' => true];
+        $this->vision->result = ['text' => 'CARTÃO DE CIDADÃO TITULAR-CORRIDA TITULAR SINTETICO 14 05 1980', 'detected_type' => 'cc', 'citizen_card' => true];
         $this->app->instance(MidaImageReader::class, new class($proposal) implements MidaImageReader
         {
             public function __construct(private Proposal $proposal) {}
@@ -1035,7 +1448,7 @@ class MidaChatUploadsTest extends TestCase
             {
                 ProposalRgpdConsent::where('proposal_id', $this->proposal->id)->update(['rejected_at' => now()]);
 
-                return ['text' => 'CARTÃO DE CIDADÃO TITULAR-CORRIDA', 'detected_type' => 'cc', 'citizen_card' => true];
+                return ['text' => 'CARTÃO DE CIDADÃO TITULAR-CORRIDA TITULAR SINTETICO 14 05 1980', 'detected_type' => 'cc', 'citizen_card' => true];
             }
         });
 

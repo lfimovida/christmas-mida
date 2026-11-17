@@ -143,14 +143,35 @@ class MidaAttachmentStore
     }
 
     /**
+     * LF-1661 (M1) — as páginas que parecem um CC, lidas só no servidor, para
+     * confirmar o titular antes do Azure.
+     *
+     * @return list<string>
+     */
+    public function citizenCardPages(MidaAttachment $attachment): array
+    {
+        $bytes = self::contents($attachment);
+
+        return $bytes === null ? [] : $this->extractor->citizenCardPages($bytes, $attachment->mime);
+    }
+
+    /**
      * D5 b: lê o CC (fora de qualquer lock: a visão do Azure pode demorar).
      * O texto só fica guardado por saveCitizenCard, depois de a regra do
      * consentimento ser verificada outra vez com lock.
      *
+     * $matchedPages: as páginas que citizenCardPages leu e que confirmaram o
+     * titular. Num PDF fica SÓ o texto dessas páginas (um dossier pode ter
+     * documentos de outras pessoas); um PDF nunca vai à visão.
+     *
+     * @param  list<string>  $matchedPages
      * @return array{text: string, page_count: ?int}
      */
-    public function readCitizenCard(MidaAttachment $attachment): array
+    public function readCitizenCard(MidaAttachment $attachment, #[\SensitiveParameter] array $matchedPages): array
     {
+        if ($attachment->mime === 'application/pdf') {
+            return ['text' => mb_substr(trim(implode("\f", $matchedPages)), 0, MidaAttachmentExtractor::MAX_STORED_CHARS), 'page_count' => $attachment->page_count];
+        }
         $bytes = self::contents($attachment);
         if ($bytes === null) {
             return ['text' => '', 'page_count' => $attachment->page_count];

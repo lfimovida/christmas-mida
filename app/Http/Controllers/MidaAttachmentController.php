@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\AccountHolder;
 use App\Models\MidaAttachment;
 use App\Models\MidaConversation;
 use App\Services\Mida\Attachments\MidaAttachmentCitizenCard;
@@ -144,10 +145,28 @@ class MidaAttachmentController extends Controller
             return response()->json(['message' => $refusal, 'read' => false], $status);
         }
 
+        // M1: antes do Azure, o OCR local tem de mostrar que o cartão é deste
+        // titular (NIF, ou data de nascimento + nome). Sem isso, nada sai e nada
+        // fica guardado; não há forma de o confirmar à mão.
+        $holder = AccountHolder::find($holderId);
+        $matched = $holder ? array_values(array_filter($store->citizenCardPages($row), fn (string $page) => MidaAttachmentCitizenCard::matchesHolder($page, $holder))) : [];
+        if ($matched === []) {
+            Log::info('Mida: CC anexado não confirmado para o titular escolhido', ['attachment_id' => (int) $row->id]);
+
+            return response()->json(['message' => MidaAttachmentCitizenCard::MISMATCH, 'read' => false], 422);
+        }
+
         // A leitura (Azure, até 60 s) fica fora do lock; a regra volta a ser
         // verificada COM lock antes de guardar, e um consentimento retirado
         // entretanto deita o texto fora.
-        $read = $store->readCitizenCard($row);
+        $read = $store->readCitizenCard($row, $matched);
+        // O que o Azure leu tem de mostrar o mesmo titular (e um só cartão): se
+        // não, o texto é deitado fora e não chega ao modelo nem fica guardado.
+        if (! MidaAttachmentCitizenCard::matchesHolder($read['text'], $holder)) {
+            Log::info('Mida: CC anexado não confirmado para o titular escolhido (leitura)', ['attachment_id' => (int) $row->id]);
+
+            return response()->json(['message' => MidaAttachmentCitizenCard::MISMATCH, 'read' => false], 422);
+        }
         try {
             $outcome = DB::transaction(function () use ($row, $cc, $proposalId, $holderId, $read) {
                 $locked = MidaAttachment::whereKey($row->id)->where('user_id', Auth::id())->lockForUpdate()->first();
