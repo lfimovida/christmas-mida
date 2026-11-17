@@ -12,7 +12,13 @@ var log = L.makeLogger(function (s) { console.log(s); });
 // ------------------------------------------------------------------ state
 // Persisted in storage.session so a suspended worker still remembers "stopped".
 
-var state = { stopped: false, runTabId: null, hosts: [], offHost: false, web: false, allow: [] };
+var state = { stopped: false, runTabId: null, hosts: [], offHost: false, web: false, allow: [],
+  // LF-100714 — when the task started, how many actions it took, paused by the person, its tab group.
+  startedAt: 0, actions: 0, paused: false, groupId: null,
+  // LF-100714 (Vitor, #1168) — pauses so far, and how many there had been when the platform last saw the page.
+  pauses: 0, pausesSeen: 0,
+  // Vitor (2nd re-test): the open pause's id (from the driver) and the ids already resolved by «Continuar».
+  pauseId: null, resolved: [] };
 var builtIn = L.DEFAULT_HOSTS.slice();
 // LF-100716 — «Permitir a web inteira» (options, off by default).
 var webSwitch = false;
@@ -182,6 +188,8 @@ async function snapshotOf(tabId, ctx) {
     if (!snap) return fail('no_run_tab');
     // LF-100716: the server applies the list rules unless the extension says it ran on the whole web.
     snap.web = ctx.web === true;
+    state.pausesSeen = state.pauses;
+    await save();
     return { ok: true, result: snap };
   } catch (e) {
     return fail('no_run_tab');
@@ -205,6 +213,114 @@ async function doStop() {
     try { await callDriver(t.id, function () { return globalThis.__midaDriver && globalThis.__midaDriver.removeOverlay(); }); }
     catch (e) { /* tab off-host or gone */ }
   }
+}
+
+/**
+ * LF-100714 — the run tab sits in its own «Mida» tab group. Only the run tab is
+ * ever grouped: the person's other tabs and groups are never touched.
+ */
+async function groupRunTab(tabId) {
+  if (!chrome.tabs.group || !chrome.tabGroups) return;
+  try {
+    var t = await getTab(tabId);
+    if (t && state.groupId !== null && t.groupId === state.groupId) return;
+    var gid = await chrome.tabs.group({ tabIds: [tabId] });
+    state.groupId = gid;
+    await chrome.tabGroups.update(gid, { title: 'Mida', color: 'purple' });
+  } catch (e) { /* grouping is a courtesy: the frame and banner still show control */ }
+}
+
+async function showPaused(paused) {
+  var t = await getTab(state.runTabId);
+  if (!t) return;
+  // The pause id goes with it: «Continuar» on a new page resolves the same pause.
+  try { await callDriver(t.id, function (p, id) { return globalThis.__midaDriver && globalThis.__midaDriver.setPaused(p, id); }, [paused, state.pauseId]); }
+  catch (e) { /* tab navigating: the next command shows it */ }
+}
+
+/** LF-100714 — the task's own limits (time, actions), checked before every action. -> error code | null */
+async function overLimit(countsAsAction) {
+  if (!state.startedAt) return null; // no task yet: the run-tab check answers no_run_tab
+  if (Date.now() - state.startedAt > L.LIMITS.runMs) return 'run_limit';
+  if (countsAsAction) {
+    state.actions += 1;
+    await save();
+    if (state.actions > L.LIMITS.runActions) return 'run_limit';
+  }
+  return null;
+}
+
+/** LF-100714 — the person paused (driver message, or the driver refusing an action in the same tick). */
+/**
+ * Vitor re-test 2: the driver refused an action because the person paused. The
+ * pause itself is known ONLY from the driver's own driver-pause message (never
+ * from this late reply, which could re-pause a task the person already resumed).
+ * If that message is still in flight, give it a moment; the action is refunded.
+ */
+async function refusedByPause(reply) {
+  await refund();
+  // The reply names its pause. Not resolved yet (its notice may still be on the way, e.g. 650 ms
+  // later): open it now and wait for «Continuar» of THAT pause. Resolved already: never reopen it.
+  if (reply && typeof reply.pause === 'string' && reply.pause) await openPause(reply.pause);
+}
+
+/** An action counted before the run knew it would not be performed is given back, in storage too. */
+async function refund() {
+  state.actions = Math.max(1, state.actions - 1);
+  await save();
+}
+
+/** A pause by the person (id from the driver; none from an old driver). Resolved ids never reopen. */
+async function openPause(id) {
+  if (id && state.resolved.indexOf(id) !== -1) return;
+  if (state.paused && (!id || state.pauseId === id)) return;
+  if (!state.paused) state.pauses += 1;
+  state.paused = true;
+  state.pauseId = id || null;
+  await save();
+  log('paused');
+}
+
+/** «Continuar» for pause id (or any pause, from an old driver). */
+async function resolvePause(id) {
+  if (id && state.resolved.indexOf(id) === -1) {
+    state.resolved.push(id);
+    if (state.resolved.length > 20) state.resolved.shift();
+  }
+  if (state.paused && (!id || !state.pauseId || state.pauseId === id)) {
+    state.paused = false;
+    state.pauseId = null;
+    log('resumed');
+  }
+  await save();
+}
+
+/** LF-100714 — while paused, wait for «Continuar» (or «Parar»), at most pauseWaitMs. */
+async function waitWhilePaused() {
+  var end = Date.now() + L.LIMITS.pauseWaitMs;
+  while (state.paused && !state.stopped && Date.now() < end) await sleep(200);
+  if (state.stopped) return 'stopped_by_user';
+  return state.paused ? 'paused_by_user' : null;
+}
+
+/**
+ * LF-100714 (Vitor, #1168) — a click or download prepared on a page the person
+ * has since taken over is never performed: wait for «Continuar», then give the
+ * platform the CURRENT page (its link numbers are the ones that now exist).
+ */
+function pausedSinceSnapshot() { return state.paused || state.pauses !== state.pausesSeen; }
+
+async function rereadAfterPause(tabId, ctx) {
+  // The time limit still ends the task; the action budget is not touched by a re-read.
+  if (Date.now() - state.startedAt > L.LIMITS.runMs) { await doStop(); return fail('run_limit'); }
+  var w = await waitWhilePaused();
+  if (w) return fail(w);
+  // The 10 minutes may have run out while the person had the tab (Vitor LOW).
+  if (Date.now() - state.startedAt > L.LIMITS.runMs) { await doStop(); return fail('run_limit'); }
+  log('reread');
+  var snap = await snapshotOf(tabId, ctx);
+  if (snap.ok) snap.result.reread = true;
+  return snap;
 }
 
 /** Run WebForms' own __doPostBack in the page world. -> true | false (no such function). */
@@ -356,6 +472,13 @@ async function handle(cmd) {
     if (!L.urlAllowed(p.url, { builtIn: builtIn, hosts: p.hosts, web: web, allow: web ? L.allowList(p.allow) : [] })) return fail('host_not_allowed');
     state.stopped = false;
     state.offHost = false;
+    state.paused = false;
+    state.pauses = 0;
+    state.pausesSeen = 0;
+    state.pauseId = null;
+    state.resolved = [];
+    state.startedAt = Date.now();
+    state.actions = 1; // the start itself
     state.web = web;
     state.hosts = L.normalizeHostList(p.hosts);
     // LF-100716 (TOConline): the server's explicit allow list, only on the whole web and never over the fixed denylist.
@@ -374,10 +497,19 @@ async function handle(cmd) {
     }
     state.runTabId = tab.id;
     await save();
+    await groupRunTab(tab.id);
     return afterLoad(tab.id, await waitComplete(tab.id, L.LIMITS.loadTimeoutMs), runCtx());
   }
 
   if (state.stopped) return fail('stopped_by_user');
+  // A click/fetch names a link of the page the platform last saw; after a pause that page may be gone.
+  var stale = (cmd.type === 'click' || cmd.type === 'fetch') && pausedSinceSnapshot();
+  var paused = await waitWhilePaused();
+  if (paused) return fail(paused);
+  var pausesAtStart = state.pauses;
+  // Vitor re-test 3: a re-read is not an action: it neither uses nor checks the action budget (time still applies).
+  var limit = await overLimit(cmd.type !== 'snapshot' && !stale);
+  if (limit) { await doStop(); return fail(limit); }
   var hosts = p.hosts || state.hosts;
   // A snapshot has no payload: the run's rule. Other commands carry their own (never wider).
   var ctx = cmd.type === 'snapshot' ? runCtx() : cmdCtx(hosts, p.web, p.allow);
@@ -386,11 +518,18 @@ async function handle(cmd) {
   var tabId = rt.tab.id;
 
   if (cmd.type === 'snapshot') return snapshotOf(tabId, ctx);
+  if (stale) return rereadAfterPause(tabId, ctx);
 
   if (cmd.type === 'open') {
     if (!L.urlAllowed(p.url, ctx)) return fail('host_not_allowed');
     await chrome.tabs.update(tabId, { url: p.url });
     return afterLoad(tabId, await waitComplete(tabId, L.LIMITS.loadTimeoutMs), ctx);
+  }
+
+  // A pause that landed after the checks above, before the driver was called: same rule.
+  if ((cmd.type === 'click' || cmd.type === 'fetch') && state.pauses !== pausesAtStart) {
+    await refund();
+    return rereadAfterPause(tabId, ctx);
   }
 
   if (cmd.type === 'click') {
@@ -404,8 +543,10 @@ async function handle(cmd) {
       // The page navigated away while the call was in flight: that is the click working.
       r = { ok: true, kind: 'href' };
     }
+    if (r && r.error === 'paused') { watch.cancel(); await refusedByPause(r); return rereadAfterPause(tabId, ctx); }
     if (!r || !r.ok) { watch.cancel(); return fail((r && r.error) || 'element_not_found'); }
     if (state.stopped) { watch.cancel(); return fail('stopped_by_user'); }
+    if (r.kind === 'postback' && pausedSinceSnapshot()) { watch.cancel(); await refund(); return rereadAfterPause(tabId, ctx); }
     if (r.kind === 'postback') {
       if (p.allowPostback !== true) { watch.cancel(); return fail('postback_not_allowed'); }
       if (!(await firePostback(tabId, r.target, r.argument))) { watch.cancel(); return fail('not_a_link'); }
@@ -419,8 +560,10 @@ async function handle(cmd) {
     try { await inject(tabId); } catch (e) { return fail('no_run_tab'); }
     var target = await callDriver(tabId, function (n, c, ctx) { return globalThis.__midaDriver.resolveDownload(n, c, ctx); },
       [p.n, { allowPostback: p.allowPostback === true }, ctx]);
+    if (target && target.error === 'paused') { await refusedByPause(target); return rereadAfterPause(tabId, ctx); }
     if (!target || !target.ok) return fail((target && target.error) || 'element_not_found');
     if (state.stopped) return fail('stopped_by_user');
+    if (pausedSinceSnapshot()) { await refund(); return rereadAfterPause(tabId, ctx); }
 
     var nav = null;
     if (target.kind === 'href' && !L.fetchAllowed(target.href, rt.tab.url, ctx.builtIn, ctx.hosts, ctx.web, ctx.allow)) return fail('host_not_allowed');
@@ -476,7 +619,22 @@ chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
     });
     return false;
   }
+  if (msg.kind === 'driver-pause' || msg.kind === 'driver-resume') {
+    ready.then(async function () {
+      if (!sender.tab || sender.tab.id !== state.runTabId || state.stopped) return;
+      var id = typeof msg.pause === 'string' ? msg.pause : null;
+      if (msg.kind === 'driver-pause') await openPause(id);
+      else await resolvePause(id);
+      await showPaused(state.paused);
+    });
+    return false;
+  }
   if (msg.kind === 'platform-command' && fromPlatform(sender)) {
+    // LF-100714 — «Parar» from the conversation never waits behind a paused command.
+    if (msg.cmd && msg.cmd.type === 'stop') {
+      handle(msg.cmd).then(sendResponse, function () { sendResponse(fail('fetch_failed')); });
+      return true;
+    }
     enqueue(function () { return handle(msg.cmd); })
       .then(sendResponse, function () { sendResponse(fail('fetch_failed')); });
     return true;
@@ -486,7 +644,20 @@ chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
 
 // A redirect off the allowlist (or onto a denied host, in whole-web mode) ends the run immediately.
 chrome.tabs.onUpdated.addListener(function (tabId, info) {
-  if (!info.url || tabId !== state.runTabId) return;
+  if (tabId !== state.runTabId) return;
+  // LF-100714 (t3z review of #1168): the person's click on a link both pauses
+  // and navigates. The new page has no driver, so without this there is no
+  // banner and «Continuar» cannot be reached. Re-inject and show the pause.
+  if (info.status === 'complete') {
+    ready.then(async function () {
+      if (tabId !== state.runTabId || !state.paused || state.stopped) return;
+      var t = await getTab(tabId);
+      if (!t || !t.url || !L.urlAllowed(t.url, runCtx())) return;
+      try { await inject(tabId); } catch (e) { return; /* not scriptable: the run ends on its limits */ }
+      await showPaused(true);
+    });
+  }
+  if (!info.url) return;
   ready.then(function () {
     if (tabId === state.runTabId && !L.urlAllowed(info.url, runCtx())) {
       log('host_not_allowed');
