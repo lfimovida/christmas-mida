@@ -21,6 +21,7 @@ import CpcvCard from "@/Components/RealEstateProcesses/CpcvCard";
 import CreditAnalysisCard from "@/Components/RealEstateProcesses/CreditAnalysisCard";
 import { PRIORITY_META, PRIORITY_ORDER, formatPrice, formatArea, stageOptionState, hasReachedStage, formatPercent } from "@/lib/realEstateProcess";
 import { Button } from "@/Components/ui/button";
+import TeamWhatsAppPanel from "@/Components/TeamWhatsApp/TeamWhatsAppPanel";
 
 const toastErrors = (errors, fallback) => handleToast({ message: Object.values(errors || {})[0] || fallback, type: "error" });
 
@@ -789,7 +790,7 @@ function StageHistoryCard({ history }) {
     );
 }
 
-export default function Detail({ auth, process, permissions = {}, sideMenu = {}, constants = {} }) {
+export default function Detail({ auth, process, permissions = {}, sideMenu = {}, constants = {}, teamWhatsApp = null }) {
     const [ask, askDialog] = useAskDialog();
     const { url } = usePage();
     const params = new URLSearchParams(url.split("?")[1] || "");
@@ -819,9 +820,16 @@ export default function Detail({ auth, process, permissions = {}, sideMenu = {},
         const advertised = constants.advertisedStages || [];
         if (advertised.includes(selectedStage) && !advertised.includes(process.stage)) {
             const ad = process.advertising || {};
-            const message = ad.house_vetoed
-                ? `Ao passar para «${selectedStage}», o imóvel NÃO vai aparecer no site: está desativado em Gestão de Imóveis. Podes voltar a publicá-lo depois, no bloco «Anúncio do Imóvel».`
-                : `Ao passar para «${selectedStage}», o imóvel fica visível no site público imediatamente.`;
+            // LF-100650: só se promete «voltar a publicar» quando foi este
+            // processo que suspendeu o anúncio; o que a gestão desligou ou
+            // rejeitou (ou outro processo suspendeu) não volta por aqui. A
+            // frase de quem é vem do servidor, a mesma da recusa do «Voltar a
+            // publicar» (RealEstateProcessController::resumeRefusal).
+            const message = !ad.house_vetoed
+                ? `Ao passar para «${selectedStage}», o imóvel fica visível no site público imediatamente.`
+                : ad.house_veto_resumable
+                    ? `Ao passar para «${selectedStage}», o imóvel NÃO vai aparecer no site: o anúncio foi suspenso neste processo. Podes voltar a publicá-lo depois, no bloco «Anúncio do Imóvel».`
+                    : `Ao passar para «${selectedStage}», o imóvel NÃO vai aparecer no site. ${ad.house_veto_reason || "Só a gestão o pode voltar a ativar, em Gestão de Imóveis."}`;
             const warnings = [];
             if (!ad.house_vetoed && ad.photo_count === 0) warnings.push("• Atenção: o anúncio ainda não tem fotografias.");
             if (!ad.house_vetoed && !ad.has_listing_text) warnings.push("• Atenção: o anúncio ainda não tem texto.");
@@ -942,6 +950,8 @@ export default function Detail({ auth, process, permissions = {}, sideMenu = {},
                         <AutoAdvanceBand process={process} canManage={permissions.canManageAutoAdvance} />
 
                         <OwnerCard process={process} permissions={permissions} constants={constants} />
+                        {/* LF-100389 — conversa WhatsApp da equipa de Imobiliário (flag; fase 1 sem envio). */}
+                        <TeamWhatsAppPanel panel={teamWhatsApp} userId={auth?.user?.id} className="" />
                         {/* LF-1482 — documentos dos intervenientes (CC, Ficha BCFT). */}
                         <ClientDocumentsCard process={process} canManage={permissions.canManageClientDocuments} />
                         <HouseCard process={process} permissions={permissions} />

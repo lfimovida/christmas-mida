@@ -68,7 +68,8 @@ final class CapabilityCatalogue
         'comissoes.painel' => 'Painel de comissões pagas e por pagar (global e por processo; coordenadores só a sua estrutura)',
         'comissoes.rever_publicar' => 'Rever, ajustar, excluir apólices e publicar as comissões do mês',
         'comissoes.pagar' => 'Marcar comissões como pagas e exportar recibos',
-        'comissoes.em_atraso' => 'Relatório de comissões em atraso',
+        'comissoes.em_atraso' => 'Relatório de prémios em atraso (valor dos recibos em atraso, por agente)',
+        'comissoes.a_guardar' => 'Comissões a guardar: em atraso e fundo dos cancelados, por pessoa e acumulado até ao mês (LF-1651)',
         'comissoes.diagnostico' => 'Página de diagnóstico do cálculo de comissões',
         'comissoes.ver_financeiro' => 'Vista financeira das comissões (todas as pessoas)',
         'comissoes.ver_equipa' => 'Comissões, pagamentos e carteira da própria estrutura (LF-1399)',
@@ -81,6 +82,8 @@ final class CapabilityCatalogue
         'pagamentos.internos' => 'Pagamentos internos',
         'pagamentos.consultores' => 'Pagamentos a consultores',
         'contratos_consultores.gerir' => 'Consulta e gestão dos contratos dos consultores',
+        // LF-1656 — hoje AccountingAccess (flag ACCOUNTING_PACK_ENABLED + CEO/DF).
+        'contabilidade.pacote' => 'Contabilidade: pacote mensal de documentos para a contabilidade',
 
         // ------------------------------------------------- Crédito (processos)
         'processos.ver' => 'Abrir a gestão de processos de crédito',
@@ -140,6 +143,10 @@ final class CapabilityCatalogue
         'mida.modo_deus' => 'Modo deus da Mida',
         'mida.reunioes' => 'Criar e acompanhar reuniões da Mida',
         'mida.reunioes_financeiro' => 'Consultar custos das reuniões da Mida',
+
+        // ----------------------------------------------------------- Marketing
+        // LF-1558 — Marketing → Estúdio (imagens por IA).
+        'marketing.estudio' => 'Gerar imagens no Estúdio de Marketing',
     ];
 
     /** @return list<string> */

@@ -71,6 +71,9 @@ export const LOGIN_FIELDS = `<input id="username" name="username" autocomplete="
   <button id="submitBtn" style="position:absolute;left:100px;top:220px;width:120px;height:30px">Autenticar</button>`;
 export const LOGIN_POINTS = Object.freeze({ username: [250, 115], password: [250, 175], submit: [160, 235] });
 
+// a page that keeps changing, so a screencast keeps sending frames while it is shown
+const ANIMATE = "setInterval(() => { const t = document.getElementById('tick'); if (t) t.textContent = String(Date.now()); }, 30)";
+
 const html = (title, body, script = '') =>
     `<!doctype html><html lang="pt"><head><meta charset="utf-8"><title>${title}</title></head><body>${body}${script ? `<script>${script}</script>` : ''}</body></html>`;
 
@@ -123,8 +126,33 @@ export async function startMockPortal(initial = {}) {
                 state.loginFormPosted = true;
                 const body = new URLSearchParams(await readBody(req));
                 state.humanLogins = [...(state.humanLogins || []), { portal: 'at', username: body.get('username'), password: body.get('password') }];
+                // LF-100686: what the AT shows right after this login (once)
+                const after = state.atAfterLogin;
+                state.atAfterLogin = null;
+                if (after === 'secondFactor') return redirect(res, `${hosts.acesso}/v2/segundoFator`);
+                state.atLoggedIn = true;
+                if (after === 'error404') return redirect(res, `${hosts.sitfiscal}/geral/erro`);
+                if (after === 'backToLogin') return redirect(res, `${hosts.sitfiscal}/geral/sessaoPerdida`);
+                if (after === 'dropToHome') return redirect(res, `${hosts.sitfiscal}/geral/sessaoLargada`);
+                return redirect(res, `${hosts.sitfiscal}/geral/dashboard`);
+            }
+            // LF-100686: a second step on acesso.gov.pt itself (a code), which the client must see and answer
+            if (u.pathname === '/v2/segundoFator' && req.method === 'POST') {
+                await readBody(req);
                 state.atLoggedIn = true;
                 return redirect(res, `${hosts.sitfiscal}/geral/dashboard`);
+            }
+            if (u.pathname === '/v2/segundoFator') {
+                state.secondFactorServedAt = Date.now();
+                return send(
+                    res,
+                    200,
+                    html(
+                        'Código de confirmação',
+                        `<p id="tick">0</p><form method="post" action="/v2/segundoFator">${LOGIN_FIELDS}</form>`,
+                        ANIMATE,
+                    ),
+                );
             }
             if (u.pathname === '/logout') {
                 state.atLoggedOut = true;
@@ -199,6 +227,26 @@ export async function startMockPortal(initial = {}) {
         async sitfiscal(req, res, u) {
             if (!state.atLoggedIn) return toAtLogin(res, u.pathname);
             if (u.pathname === '/geral/dashboard') return send(res, 200, html('Portal das Finanças', '<p>Bem-vindo</p>'));
+            // LF-100686: the AT's own error page right after the login (a moving page, so the
+            // screencast keeps producing frames while it is shown), then on to the dashboard
+            if (u.pathname === '/geral/erro') {
+                state.errorPageServedAt = Date.now();
+                return send(
+                    res,
+                    404,
+                    html('HTTP Status 404', '<h1>HTTP Status 404 – Not Found</h1><p id="tick">0</p>', `${ANIMATE};setTimeout(() => { location.href = '/geral/dashboard'; }, ${state.atErrorMs || 1500});`),
+                );
+            }
+            // LF-100686: the portal drops the new session and sends the client back to the login
+            if (u.pathname === '/geral/sessaoPerdida') {
+                state.atLoggedIn = false;
+                return send(res, 200, html('Portal das Finanças', '<p id="tick">0</p>', `${ANIMATE};setTimeout(() => { location.href = '/geral/dashboard'; }, 800);`));
+            }
+            // LF-100686: the portal drops the new session to its public home (not to the login form)
+            if (u.pathname === '/geral/sessaoLargada') {
+                state.atLoggedIn = false;
+                return send(res, 200, html('Portal das Finanças', '<p id="tick">0</p>', `${ANIMATE};setTimeout(() => { location.href = '${hosts.www}/at/html/index.html'; }, 800);`));
+            }
             if (u.pathname === '/pessoal/contactos/dadosPessoais') {
                 return send(
                     res,

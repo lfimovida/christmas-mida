@@ -111,6 +111,10 @@ return [
         // Local pilot: expose callbacks only, while the platform UI stays private.
         'callback_origin' => EnvDefault::get('MIDA_MEET_CALLBACK_ORIGIN', ''),
         'timeout' => (int) EnvDefault::get('MIDA_MEET_WORKER_TIMEOUT', 15),
+        // Pilot safety (Francisco 17/11): in a meeting Mida only reads unless
+        // this is on. Off = no write tool is offered or executed in a meeting
+        // turn, and a spoken «sim» confirms nothing (MeetingAssistant).
+        'voice_writes' => EnvDefault::get('MIDA_MEET_VOICE_WRITES', false),
         // O POST de criação: o worker responde 202 enquanto a Recall cria o bot
         // (até ~5 min) e a plataforma repete; corre fora do pedido do ecrã.
         // Desistir ao fim de `create_give_up_minutes` sem bot.
@@ -167,6 +171,34 @@ return [
         'ticket_drafts_enabled' => EnvDefault::get('MIDA_TICKET_DRAFTS_ENABLED', false),
 
         'visual_assets_enabled' => EnvDefault::get('MIDA_VISUAL_ASSETS_ENABLED', false),
+        // LF-1676 fase 1 (demo 12/11) — a Mida conduz um separador do Chrome da
+        // pessoa (extensão tools/mida-browser-extension) nos hosts da lista, com
+        // a sessão dela. Desligado: a ferramenta não existe e as rotas dão 404.
+        'browser_enabled' => EnvDefault::get('MIDA_BROWSER_ENABLED', false),
+        'browser_hosts' => EnvDefault::get('MIDA_BROWSER_HOSTS', 'online.realvidaseguros.pt'),
+        'browser_start_url' => EnvDefault::get('MIDA_BROWSER_START_URL', 'https://online.realvidaseguros.pt/AreaReservada/'),
+        // André 11/11 (R1 a): as ligações __doPostBack do portal contam como navegação.
+        'browser_allow_postback' => EnvDefault::get('MIDA_BROWSER_ALLOW_POSTBACK', true),
+        'browser_roles' => EnvDefault::get('MIDA_BROWSER_ROLES', 'CEO,AdministrativeCoordinator'),
+        'browser_max_steps' => (int) EnvDefault::get('MIDA_BROWSER_MAX_STEPS', 25),
+        // LF-1676 — sites PÚBLICOS de seguradoras onde a Mida pode ir buscar os
+        // documentos de um produto (browser_fetch_site_documents). A lista em
+        // vigor edita-se em Admin → Definições Gerais (mida_browser_sites); este
+        // é o valor por omissão quando a definição não existe (hosts separados
+        // por vírgulas). O portal das apólices (browser_hosts) não muda.
+        'browser_sites' => EnvDefault::get('MIDA_BROWSER_SITES', 'www.realvidaseguros.pt'),
+        // LF-100716 — `list` (por omissão): só os sites da lista acima. `smart`
+        // («modo inteligente», André 12-13/11): qualquer site https fora da lista
+        // de bloqueio (MidaBrowser::DENIED_DOMAINS), depois de o modelo julgar que
+        // o pedido é útil para o trabalho na L&F. Só vale com a opção «Permitir a
+        // web inteira» também ligada na extensão; senão aplicam-se as regras da lista.
+        'browser_web_mode' => EnvDefault::get('MIDA_BROWSER_WEB_MODE', 'list'),
+        // LF-100716 (TOConline, André 13/11) — `host=Papel1|Papel2, …` (ex.:
+        // `app.toconline.pt=FinancialDirector|CEO`): no modo inteligente, para quem
+        // tem um desses papéis, o host passa mesmo que esteja nos sites com sessão ou
+        // no portal das apólices. Nunca a plataforma, o correio web, IPs nem nomes
+        // privados. Vazio por omissão.
+        'browser_web_allow' => EnvDefault::get('MIDA_BROWSER_WEB_ALLOW', ''),
         // LF-100059 — fornecedor de IA por funcionalidade de TEXTO: `azure` (por
         // omissão) ou `fireworks`. MIDA_PROVIDER é o nome antigo do do chat e
         // continua a valer quando MIDA_AI_PROVIDER não está definida. A OCR do
@@ -227,6 +259,14 @@ return [
             // newer voice families do, the plain pt-PT neural voices do not, and sending a style
             // a voice does not know makes Azure fall back to neutral rather than fail.
             'style' => env('MIDA_SPEECH_STYLE') ?: null,
+
+            // LF-1465 — transcrição a pedido das notas de voz do WhatsApp. Usa a
+            // MESMA chave e região acima (um só recurso Azure Speech); só o
+            // idioma e os tempos são próprios. Nada disto é segredo.
+            'stt' => [
+                'locale' => EnvDefault::get('MIDA_SPEECH_STT_LOCALE', 'pt-PT'),
+                'timeout' => (int) EnvDefault::get('MIDA_SPEECH_STT_TIMEOUT', 60),
+            ],
 
             // Voices offered in Definições Gerais, keyed by option id — two options can share the
             // same Azure voice with different prosody, which is the only expressive control the
@@ -305,6 +345,9 @@ return [
         'manual' => [
             'top_k' => (int) env('MIDA_MANUAL_TOP_K', 4),
             'min_score' => (float) env('MIDA_MANUAL_MIN_SCORE', 0.25),
+            // LF-100457: split articles on their markdown headings (MidaManualMarkdownSplitter)
+            // instead of the PDF chunker's blind windows. Re-index after changing it.
+            'markdown_sections' => (bool) EnvDefault::get('MIDA_MANUAL_MARKDOWN_SECTIONS', false),
         ],
 
         // Diário da República: official daily RSS/PDF feeds, filtered through
@@ -796,4 +839,38 @@ return [
         'recover_quiet_seconds' => max(1, (int) EnvDefault::get('RVS_ALERT_RECOVER_QUIET_SECONDS', 600)),
     ],
 
+
+    // LF-1558 — Marketing → Estúdio: imagens geradas por IA (post, story, flyer).
+    // Desligado por omissão (MARKETING_STUDIO_ENABLED). Sem deployment de imagem
+    // configurado o Estúdio abre e diz «indisponível»: nada é pedido ao Azure.
+    // O endpoint e a chave caem nos da Mida quando não estão definidos (o
+    // gpt-image-1 só existe em algumas regiões; um recurso próprio é o normal).
+    'marketing_studio' => [
+        'enabled' => filter_var(EnvDefault::get('MARKETING_STUDIO_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
+        'image' => [
+            'endpoint' => EnvDefault::get('MARKETING_STUDIO_IMAGE_ENDPOINT', fn () => env('MIDA_AZURE_ENDPOINT')),
+            'api_key' => EnvDefault::get('MARKETING_STUDIO_IMAGE_API_KEY', fn () => env('MIDA_AZURE_API_KEY')),
+            // Vazio = Estúdio indisponível. Ex.: gpt-image-1.
+            'deployment' => EnvDefault::get('MARKETING_STUDIO_IMAGE_DEPLOYMENT', ''),
+            'api_version' => EnvDefault::get('MARKETING_STUDIO_IMAGE_API_VERSION', '2025-04-01-preview'),
+            // low | medium | high — o custo por imagem depende disto (ver cost_per_image_eur).
+            'quality' => EnvDefault::get('MARKETING_STUDIO_IMAGE_QUALITY', 'medium'),
+            'timeout' => (int) EnvDefault::get('MARKETING_STUDIO_IMAGE_TIMEOUT', 240),
+        ],
+        // Estimativa por imagem (EUR), por qualidade e formato do pedido
+        // (square = 1024x1024; portrait = 1024x1536). Arredondada para cima a
+        // partir do preço público do gpt-image-1 em USD; serve o teto global de
+        // custo, não a fatura.
+        'cost_per_image_eur' => [
+            'low' => ['square' => 0.011, 'portrait' => 0.016],
+            'medium' => ['square' => 0.042, 'portrait' => 0.063],
+            'high' => ['square' => 0.167, 'portrait' => 0.25],
+        ],
+        // Cada imagem de referência (fotografia da casa, retrato da Mida) entra
+        // como tokens de imagem: uma margem fixa por referência.
+        'cost_per_reference_eur' => 0.01,
+        // Retenção (inventário RGPD): o histórico e os ficheiros saem ao fim
+        // deste número de dias (marketing-studio:purge, diário).
+        'retention_days' => max(1, (int) EnvDefault::get('MARKETING_STUDIO_RETENTION_DAYS', 365)),
+    ],
 ];

@@ -360,7 +360,8 @@ class InsuranceSimulatorLeadTest extends TestCase
         $this->simulateVp()->assertOk();
         $lead = Lead::sole();
 
-        foreach (['CEO', 'MarketingDirector', 'OperationsDirector', 'Consultant', 'TeamDirector', 'Trainee'] as $role) {
+        foreach (['CEO', 'MarketingDirector', 'OperationsDirector', 'Consultant', 'TeamDirector'] as $role) {
+            // LF-100640: o Formando já não vê leads reais (TraineeRealDataIsolationTest).
             $user = $this->makeUser($role);
             $this->assertContains($lead->id, $this->boardLeadIds($user), "{$role} should see it");
             $this->actingAs($user)->get(route('leads.show', $lead->id))->assertOk();

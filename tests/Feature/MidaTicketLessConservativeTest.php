@@ -799,8 +799,23 @@ class MidaTicketLessConservativeTest extends TestCase
             'azure', config('services.mida.azure.deployment'),
         ], JSON_THROW_ON_ERROR));
         // The v7 line proves the hash above is the real formula, so the v6 inequality means something.
-        $this->assertSame($hash('automatic-review-v7-general'), $service->fingerprint($ticket, true));
-        $this->assertSame($hash('manual-review-v7'), $service->fingerprint($ticket));
+        $this->assertSame($hash('automatic-review-v13-general'), $service->fingerprint($ticket, true));
+        $this->assertSame($hash('manual-review-v13'), $service->fingerprint($ticket));
+        // Codex review of e750b3ce8: v12 (pushed) let a first name after an elided particle through («d'Inês»).
+        $this->assertNotSame($hash('automatic-review-v12-general'), $service->fingerprint($ticket, true));
+        $this->assertNotSame($hash('manual-review-v12'), $service->fingerprint($ticket));
+        // Codex review of 72027ea9d: v11 (pushed) let unlisted names next to a phrase and elided particles through.
+        $this->assertNotSame($hash('automatic-review-v11-general'), $service->fingerprint($ticket, true));
+        $this->assertNotSame($hash('manual-review-v11'), $service->fingerprint($ticket));
+        // Review of 70b72e813: v10 (pushed) let a first name after em/para/no/na through as a place.
+        $this->assertNotSame($hash('automatic-review-v10-general'), $service->fingerprint($ticket, true));
+        $this->assertNotSame($hash('manual-review-v10'), $service->fingerprint($ticket));
+        // PR-A review round 3: v9 also tagged 2620a0cc4, whose screen-phrase separator hid a name.
+        $this->assertNotSame($hash('automatic-review-v9-general'), $service->fingerprint($ticket, true));
+        $this->assertNotSame($hash('manual-review-v9'), $service->fingerprint($ticket));
+        // PR-A review of c252d11bc: v8 drafts were made while manual labels could exempt a name.
+        $this->assertNotSame($hash('automatic-review-v8-general'), $service->fingerprint($ticket, true));
+        $this->assertNotSame($hash('manual-review-v8'), $service->fingerprint($ticket));
         $this->assertNotSame($hash('automatic-review-v6-general'), $service->fingerprint($ticket, true));
         $this->assertNotSame($hash('manual-review-v6'), $service->fingerprint($ticket));
     }
@@ -1359,7 +1374,9 @@ class MidaTicketLessConservativeTest extends TestCase
 
     public function test_a_published_manual_title_is_not_read_as_a_person_name(): void
     {
-        // Validation 30/10, ticket #4: «Ranking Nacional» escalated as process_data.
+        // Validation 30/10, ticket #4: «Ranking Nacional» escalated as process_data. The fix then
+        // cut published titles out of the text; PR-A review rounds 2-3 replaced that (an editable
+        // title such as «Pacheco Vilhena» exempted the name in it) with SCREEN_PHRASES in code.
         ManualArticle::create(['slug' => 'ranking-nacional', 'title' => 'Ranking Nacional', 'category' => 'Geral',
             'body' => 'O Ranking Nacional mostra a produção dos consultores.', 'status' => 'published',
             'include_in_mida' => true, 'is_general' => true]);

@@ -96,8 +96,9 @@ export default function ReceiptUploader({
                 throw new Error(result.message || 'Erro ao eliminar recibo');
             }
         } catch (error) {
+            // LF-100724: a refused delete answers 500 with a pt-PT message; show it, not axios's text
             handleToast({
-                message: error.message || 'Erro ao eliminar recibo',
+                message: error.response?.data?.message || error.message || 'Erro ao eliminar recibo',
                 type: 'error',
             });
         } finally {

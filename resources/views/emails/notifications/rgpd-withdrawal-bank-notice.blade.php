@@ -38,6 +38,8 @@
                         Nos termos dos artigos 17.º, n.º 2, e 19.º do RGPD, pedimos que deixem de tratar os dados deste cliente que vos enviámos e que os apaguem dos vossos sistemas, salvo quando outra base legal vos obrigue a conservá-los.
                         <br><br>
                         @if(!empty($data['proposal_number']))<strong>Processo:</strong> {{ $data['proposal_number'] }}<br>@endif
+                        {{-- LF-1755: o número da L&F neste banco. --}}
+                        @if(!empty($data['bank_internal_number']))<strong>Nº interno L&amp;F neste banco:</strong> {{ $data['bank_internal_number'] }}<br>@endif
                         @if(!empty($data['bank_name']))<strong>Banco:</strong> {{ $data['bank_name'] }}@endif
                     </td>
                 </tr>

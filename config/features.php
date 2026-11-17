@@ -66,4 +66,43 @@ return [
         FILTER_VALIDATE_BOOLEAN
     ),
 
+    /*
+    | LF-1683 — Plataforma 2.0, B1: a banda escura no topo de cada página
+    | (logo, «+ Novo», data, notificações, conta, migalhas), no lugar do herói
+    | com notícias. Desligado por omissão; liga-se com
+    | PLATFORM_V2_SHELL_ENABLED=true. Desligado, o cabeçalho é o de hoje para
+    | todos. Lê-se App\Support\Features::platformV2Shell() (ou
+    | `features.platformV2Shell` no frontend).
+    */
+    'platform_v2_shell' => filter_var(
+        EnvDefault::get('PLATFORM_V2_SHELL_ENABLED', false),
+        FILTER_VALIDATE_BOOLEAN
+    ),
+
+    /*
+    | LF-1656 — «Contabilidade»: o pacote mensal de faturas, recibos e despesas
+    | que a Direção Financeira envia à contabilidade (ZIP + Excel). Desligado
+    | por omissão; liga-se com ACCOUNTING_PACK_ENABLED=true. Desligado, as rotas
+    | /contabilidade respondem 404 a todos, o cartão não aparece e a fila de
+    | leitura por IA não corre. Lê-se App\Support\Features::accounting().
+    */
+    'accounting' => filter_var(
+        EnvDefault::get('ACCOUNTING_PACK_ENABLED', false),
+        FILTER_VALIDATE_BOOLEAN
+    ),
+
+    /*
+    | LF-100389 — WhatsApp das equipas de Seguros e Imobiliário (fase 1): a
+    | conversa na apólice e no processo de imobiliário e os números por equipa.
+    | FASE 1 NÃO ENVIA NADA: cada mensagem fica gravada como «Simulação — não
+    | enviado», sem nenhuma chamada à Meta (o envio real é a fase 2). Desligado
+    | por omissão; liga-se com WHATSAPP_TEAMS_ENABLED=true. Desligado, o painel
+    | não aparece, as rotas respondem 404 e as definições dos números não
+    | aparecem. Lê-se App\Support\Features::whatsappTeams().
+    */
+    'whatsapp_teams' => filter_var(
+        EnvDefault::get('WHATSAPP_TEAMS_ENABLED', false),
+        FILTER_VALIDATE_BOOLEAN
+    ),
+
 ];

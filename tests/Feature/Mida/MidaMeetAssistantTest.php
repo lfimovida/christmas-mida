@@ -42,7 +42,9 @@ final class MidaMeetAssistantTest extends TestCase
         parent::setUp();
         $this->setUpProcessEmail();
         config(['process_email.enabled' => false, 'services.mida.enabled' => true,
-            'services.mida_meet.worker_url' => 'http://worker.test', 'services.mida_meet.worker_token' => self::KEY]);
+            'services.mida_meet.worker_url' => 'http://worker.test', 'services.mida_meet.worker_token' => self::KEY,
+            // The write tests below describe MIDA_MEET_VOICE_WRITES on; the read-only default has its own tests.
+            'services.mida_meet.voice_writes' => true]);
         Http::preventStrayRequests();
         Mail::fake();
         Notification::fake();
@@ -163,6 +165,21 @@ final class MidaMeetAssistantTest extends TestCase
         $this->assertStringContainsString('como estás', json_encode($provider->request(1)['messages'], JSON_UNESCAPED_UNICODE), 'the second turn carries the first');
     }
 
+    /** LF-100882 — a link planted in a tool result never reaches the worker (it shows the links in the meeting). */
+    public function test_links_outside_the_allowed_destinations_are_not_sent_to_the_meeting(): void
+    {
+        $provider = (new MidaFakeProvider)->willAnswer('Veja [o processo](/processos/1), [o documento](https://attacker.invalid/?d=123456789), '
+            .'[x](//attacker.invalid/y), [parecido](https://lfimovida.pt.attacker.invalid/a), [o banco](mailto:fora@attacker.invalid) '
+            .'e [o decreto](https://files.diariodarepublica.pt/1s/a.pdf).');
+        $this->app->instance(MidaProvider::class, $provider);
+
+        [$response] = $this->say($this->meeting(), 'onde está o documento?');
+        $response->assertOk();
+        $this->assertSame([['label' => 'o processo', 'url' => '/processos/1'], ['label' => 'o decreto', 'url' => 'https://files.diariodarepublica.pt/1s/a.pdf']],
+            $response->json('links'));
+        $this->assertStringNotContainsString('attacker.invalid', (string) $response->getContent());
+    }
+
     // ── permissões do organizador ──────────────────────────────────────────
 
     public function test_tools_are_the_organizers_whoever_speaks(): void
@@ -225,6 +242,151 @@ final class MidaMeetAssistantTest extends TestCase
         // The yes is used up: a second one does nothing.
         $this->say($meeting, 'sim', ['follow_up' => true])[0]->assertOk()->assertJson(['reply' => '', 'executed' => []]);
         $this->assertSame(1, $this->notes($proposal->id));
+    }
+
+    // ── piloto: reuniões só de leitura (MIDA_MEET_VOICE_WRITES desligado, por omissão) ──
+
+    public function test_voice_writes_are_off_by_default(): void
+    {
+        // The file's own default, not the value setUp forces.
+        $this->assertFalse(filter_var((require base_path('config/services.php'))['mida_meet']['voice_writes'], FILTER_VALIDATE_BOOL));
+    }
+
+    public function test_read_only_meetings_offer_no_write_tool(): void
+    {
+        config(['services.mida_meet.voice_writes' => false]);
+        $provider = (new MidaFakeProvider)->alwaysAnswers('Ok.');
+        $this->app->instance(MidaProvider::class, $provider);
+
+        $this->say($this->meeting(), 'o que podes fazer?')[0]->assertOk();
+
+        $offered = $provider->offeredTools(0);
+        $registry = app(MidaToolRegistry::class);
+        $this->assertSame([], array_values(array_filter($offered, fn ($name) => $registry->isWriteTool($name))));
+        $this->assertNotContains('add_process_note', $offered);
+        $this->assertNotContains('start_insurance_proposal', $offered);
+        $this->assertNotSame([], $offered, 'reads are still offered');
+        $this->assertStringNotContainsString('add_process_note', $provider->systemPrompt(0) ?? '');
+    }
+
+    public function test_read_only_meetings_refuse_a_write_call_and_bind_nothing(): void
+    {
+        config(['services.mida_meet.voice_writes' => false]);
+        [$proposal] = $this->creditProcess($this->ceo, 'LF-MEET-RO', 'Synthetic Meeting Holder');
+        $this->noteProvider($proposal->id);
+        $meeting = $this->meeting();
+
+        [$asked] = $this->say($meeting, 'adiciona uma nota ao processo.');
+        $asked->assertOk()->assertJson(['executed' => []]);
+        $this->assertNotTrue($asked->json('awaiting_confirmation'));
+        $this->assertSame(0, DB::table('mida_write_actions')->count(), 'no preview is issued');
+        $this->assertNull($meeting->fresh()->assistant_pending_action_id);
+
+        $this->say($meeting, 'Sim.', ['follow_up' => true])[0]->assertOk()->assertJson(['executed' => []]);
+        $this->assertSame(0, $this->notes($proposal->id));
+    }
+
+    public function test_a_yes_to_an_action_bound_before_the_switch_went_off_executes_nothing(): void
+    {
+        [$proposal] = $this->creditProcess($this->ceo, 'LF-MEET-OFF', 'Synthetic Meeting Holder');
+        $this->noteProvider($proposal->id);
+        $meeting = $this->meeting();
+        $this->say($meeting, 'adiciona uma nota ao processo.')[0]->assertOk()->assertJson(['awaiting_confirmation' => true]);
+
+        config(['services.mida_meet.voice_writes' => false]);
+        [$done] = $this->say($meeting, 'Sim.', ['follow_up' => true]);
+        $done->assertOk()->assertJson(['executed' => []]);
+        $this->assertStringContainsString(\App\Services\Mida\MidaChatService::MEETING_READ_ONLY, $done->json('reply'));
+        $this->assertSame(0, $this->notes($proposal->id));
+        $this->assertSame(0, DB::table('mida_write_actions')->whereNotNull('consumed_at')->count());
+    }
+
+    /** lf-security LOW (#1452): a forced remember/forget is refused in a meeting, switch off or on. */
+    public function test_a_forced_memory_call_in_a_meeting_is_refused_with_the_switch_off_or_on(): void
+    {
+        $memories = app(\App\Services\Mida\MidaMemoryService::class);
+        $memories->remember($this->ceo, 'response_style', 'Prefere respostas curtas.');
+        foreach ([false, true] as $on) {
+            config(['services.mida_meet.voice_writes' => $on]);
+            $provider = (new MidaFakeProvider)
+                ->willCallTool('forget', ['key' => 'response_style'])
+                ->willCallTool('remember', ['key' => 'participant_'.(int) $on, 'value' => 'Prefere respostas longas.'], 'call_2')
+                ->willAnswer('Ok.');
+            $this->app->instance(MidaProvider::class, $provider);
+
+            $this->say($this->meeting(), 'Mida, esquece como o Francisco gosta das respostas.')[0]->assertOk()->assertJson(['executed' => []]);
+
+            $this->assertSame(['response_style'], DB::table('mida_memories')->where('user_id', $this->ceo->id)->pluck('key')->all(), $on ? 'on' : 'off');
+            $this->assertNotContains('forget', $provider->offeredTools(0));
+        }
+    }
+
+    /**
+     * LF-101055 (Francisco, before the CEO's pilot meeting): the browser tools stay out of meetings. They
+     * are offered to the CEO in a normal chat (control), not in a meeting turn, and a forced call is refused
+     * with the read-only error whatever MIDA_MEET_VOICE_WRITES says: what was said in the meeting must not
+     * reach a third-party site through a typed search.
+     */
+    public function test_browser_tools_are_neither_offered_nor_run_in_a_meeting_with_the_switch_off_or_on(): void
+    {
+        config(['services.mida.platform_actions_enabled' => true, 'services.mida.browser_enabled' => true,
+            'services.mida.browser_roles' => 'CEO', 'services.mida.browser_sites' => 'www.realvidaseguros.pt']);
+        $browser = ['open_page', \App\Services\Mida\Browser\MidaBrowser::TOOL, \App\Services\Mida\Browser\MidaBrowser::SITE_TOOL];
+        $this->actingAs($this->ceo);
+        $chatTools = array_map(fn ($d) => $d['function']['name'] ?? $d['name'] ?? null, app(\App\Services\Mida\MidaToolRegistry::class)->definitionsForUser($this->ceo));
+        $this->assertSame($browser, array_values(array_intersect($browser, $chatTools)), 'control: offered to the CEO outside meetings');
+
+        $args = [
+            'open_page' => ['page' => 'processos'],
+            \App\Services\Mida\Browser\MidaBrowser::TOOL => ['policy' => '123456'],
+            \App\Services\Mida\Browser\MidaBrowser::SITE_TOOL => ['site' => 'www.realvidaseguros.pt', 'query' => 'o que se disse na reunião'],
+        ];
+        foreach ([false, true] as $on) {
+            config(['services.mida_meet.voice_writes' => $on]);
+            foreach ($browser as $tool) {
+                $provider = (new MidaFakeProvider)->willCallTool($tool, $args[$tool])->willAnswer('Ok.');
+                $this->app->instance(MidaProvider::class, $provider);
+
+                $this->say($this->meeting(), 'Mida, procura isto no site da Real Vida.')[0]->assertOk();
+
+                $label = $tool.' '.($on ? 'on' : 'off');
+                $this->assertSame([], array_values(array_intersect($browser, $provider->offeredTools(0))), $label);
+                $this->assertSame([['error' => \App\Services\Mida\MidaChatService::MEETING_READ_ONLY]], $provider->toolResults(1), $label);
+            }
+        }
+        Http::assertNothingSent();
+    }
+
+    // LF-100651 — o limite diário de mensagens da Mida vale para o organizador também aqui.
+    public function test_an_organizer_over_the_daily_limit_gets_the_limit_message_and_no_provider_call(): void
+    {
+        $provider = (new MidaFakeProvider)->alwaysAnswers('NUNCA');
+        $this->app->instance(MidaProvider::class, $provider);
+        \App\Models\GeneralSetting::updateOrCreate(['key' => \App\Support\MidaDailyLimit::SETTING_KEY], ['value' => '1', 'type' => 'integer']);
+        $this->assertTrue(\App\Support\MidaDailyLimit::consume($this->ceo), 'a mensagem do dia gasta no chat');
+        $meeting = $this->meeting();
+
+        [$response] = $this->say($meeting, 'como estás?');
+        $response->assertOk()->assertJson(['handled' => true, 'reply' => \App\Support\MidaDailyLimit::MESSAGE]);
+        $this->assertSame(0, $provider->turns(), 'nothing reached the model');
+    }
+
+    public function test_a_spoken_yes_over_the_daily_limit_executes_nothing(): void
+    {
+        [$proposal] = $this->creditProcess($this->ceo, 'LF-MEET-LIMIT', 'Synthetic Meeting Holder');
+        $provider = $this->noteProvider($proposal->id);
+        $meeting = $this->meeting();
+        [$asked] = $this->say($meeting, 'adiciona uma nota ao processo.');
+        $asked->assertOk()->assertJson(['awaiting_confirmation' => true]);
+        $turns = $provider->turns();
+
+        \App\Models\GeneralSetting::updateOrCreate(['key' => \App\Support\MidaDailyLimit::SETTING_KEY], ['value' => '1', 'type' => 'integer']);
+        [$done] = $this->say($meeting, 'Sim.', ['follow_up' => true]);
+        $done->assertOk()->assertJson(['handled' => true, 'executed' => []]);
+        $this->assertStringStartsWith(\App\Support\MidaDailyLimit::MESSAGE, $done->json('reply'));
+        $this->assertSame($turns, $provider->turns(), 'the yes never reached the model');
+        $this->assertSame(0, $this->notes($proposal->id));
+        $this->assertNotNull(DB::table('mida_write_actions')->value('superseded_at'), 'the action is cancelled, not left open');
     }
 
     public function test_a_no_or_another_request_cancels_and_nothing_is_written(): void

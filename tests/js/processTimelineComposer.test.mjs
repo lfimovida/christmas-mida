@@ -79,10 +79,10 @@ test('sem os fios da caixa (consultor) o filtro «Emails» fica, com os emails a
     assert.deepEqual(server.map((c) => [c.key, c.count]), [['note', 1]]);
 });
 
-test('«Emails» pede ao servidor as três fontes; «Automáticos» só a da plataforma', () => {
+test('«Emails» pede ao servidor as três fontes; «Automáticos» a da plataforma e a do robô dos portais', () => {
     assert.deepEqual(CHIPS.map((c) => c.label), ['Notas', 'WhatsApp', 'Emails', 'Automáticos']);
     assert.deepEqual(buildParams({ ...DEFAULT_FILTERS, source: 'email' }).sources, ['email', 'client_email', 'client_reply']);
-    assert.deepEqual(buildParams({ ...DEFAULT_FILTERS, source: 'platform' }).sources, ['platform']);
+    assert.deepEqual(buildParams({ ...DEFAULT_FILTERS, source: 'platform' }).sources, ['platform', 'portal_robot']);
 });
 
 test('«Responder» a um email ao cliente preenche «Re: assunto» sem empilhar', () => {

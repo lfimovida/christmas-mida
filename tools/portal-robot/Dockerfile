@@ -16,7 +16,7 @@ WORKDIR /app
 COPY package.json package-lock.json .npmrc ./
 RUN npm ci --ignore-scripts --omit=dev && npm cache clean --force
 COPY lib ./lib
-COPY serve.mjs egress.mjs run.mjs ./
+COPY serve.mjs egress.mjs run.mjs launch.mjs ./
 
 ENV NODE_ENV=production \
     PORTAL_STREAM_LAUNCHER=docker \

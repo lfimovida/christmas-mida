@@ -41,6 +41,17 @@ class PortalRobotSessionController extends Controller
         return $session;
     }
 
+    /**
+     * LF-1629: what the page re-reads while a session runs after the client
+     * closed the modal (or from another tab). The same list the page gets on
+     * load, no uuid — a plain JSON read, so it never interrupts an upload the
+     * way an Inertia reload would.
+     */
+    public function index(string $token): JsonResponse
+    {
+        return response()->json(['sessions' => PortalRobotSessionService::pageSessions(self::proposalFor($token))]);
+    }
+
     public function start(Request $request, string $token): JsonResponse
     {
         $proposal = self::proposalFor($token);

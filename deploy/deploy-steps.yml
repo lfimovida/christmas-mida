@@ -7,6 +7,10 @@
 #     It builds from source with its own compose and volumes (the live DB is in
 #     them), so the pipeline only pins the commit and deploys, like the by-hand
 #     deploys did. Its compose is never sent from here.
+#   robotSvcUuid (PROD, LF-100614): the portal robot's own Coolify Service next
+#     to that app (deploy/deploy-portal-robot.sh). With appUuid: a wait for open
+#     portal sessions before the app deploy. With robotOnly: the robot deploy
+#     itself (its own stage, after the app and the robot image build).
 parameters:
   - name: tagPrefix
     type: string
@@ -23,33 +27,86 @@ parameters:
   - name: predeployBackup
     type: boolean
     default: false
+  # false = the job runs on dev-central's deploy pool, which reaches the Coolify API directly (HZ-100071);
+  # true = a Microsoft agent joins headscale first.
+  - name: viaTailnet
+    type: boolean
+    default: true
+  # LF-100689 (DEV): the public host of the portal robot. Set → the robot's
+  # services join the stack (images built by build-steps with portalRobot), and
+  # the deploy waits for 0 open portal sessions before the restart.
+  - name: portalRobotHost
+    type: string
+    default: ''
+  # LF-100614 (PROD): the robot's Coolify Service uuid (empty or a missing
+  # variable = not set up yet: the robot step is skipped with a warning) and
+  # the app's Docker network (its Coolify uuid), which portal-stream joins.
+  - name: robotSvcUuid
+    type: string
+    default: ''
+  - name: appNetwork
+    type: string
+    default: ''
+  # LF-100614 (PROD): the registry Build_Prod_Robot pushed the robot's images to
+  # (its output). Empty = not built in this run: the robot is left as it is.
+  - name: robotRegistry
+    type: string
+    default: ''
+  # Security follow-up of #976 (PROD): the digests of those images (sha256:...);
+  # the robot deploy refuses to run them by tag alone
+  - name: robotDigest
+    type: string
+    default: ''
+  - name: sessionDigest
+    type: string
+    default: ''
+  # LF-100614 (PROD): only the portal robot's Service (Deploy_Prod_Robot stage)
+  - name: robotOnly
+    type: boolean
+    default: false
 
 steps:
   - script: |
       set -euo pipefail
-      curl -fsSL https://tailscale.com/install.sh | sh
-      sudo tailscaled --tun=userspace-networking --socks5-server=localhost:1055 \
-        --socket=/tmp/ts.sock --state=/tmp/ts.state >/tmp/tsd.log 2>&1 &
+      VIA_TAILNET=${{ parameters.viaTailnet }}
+      if [[ "$VIA_TAILNET" == True ]]; then
+        curl -fsSL https://tailscale.com/install.sh | sh
+        sudo tailscaled --tun=userspace-networking --socks5-server=localhost:1055 \
+          --socket=/tmp/ts.sock --state=/tmp/ts.state >/tmp/tsd.log 2>&1 &
+      fi
       # One EXIT trap for every path (success, set -e abort, signal): removes the
       # backup key material and leaves the tailnet.
       PD_KEY=""; PD_KH=""
       cleanup() {
         rm -f "$PD_KEY" "$PD_KH"
-        sudo tailscale --socket=/tmp/ts.sock logout >/dev/null 2>&1 || true
+        if [[ "$VIA_TAILNET" == True ]]; then sudo tailscale --socket=/tmp/ts.sock logout >/dev/null 2>&1 || true; fi
       }
       trap cleanup EXIT
-      sleep 5
-      sudo tailscale --socket=/tmp/ts.sock up --login-server=https://hs.outsmart.is --authkey="$HS_AUTHKEY" \
-        --hostname="ado-lf-${{ parameters.tagPrefix }}-$(Build.BuildId)" --timeout=60s
+      if [[ "$VIA_TAILNET" == True ]]; then
+        sleep 5
+        sudo tailscale --socket=/tmp/ts.sock up --login-server=https://hs.outsmart.is --authkey="$HS_AUTHKEY" \
+          --hostname="ado-lf-${{ parameters.tagPrefix }}-$(Build.BuildId)" --timeout=60s
+      fi
 
       TAG="${{ parameters.tagPrefix }}-$(Build.SourceVersion)"
       BASE="$(coolifyUrl)/api/v1"
       SVC="${{ parameters.svcUuid }}"
       APP="${{ parameters.appUuid }}"
-      [[ -n "$SVC" || -n "$APP" ]] || { echo "##[error]set svcUuid or appUuid"; exit 1; }
+      ROBOT_ONLY=${{ parameters.robotOnly }}
+      [[ -n "$SVC" || -n "$APP" || "$ROBOT_ONLY" == True ]] || { echo "##[error]set svcUuid, appUuid or robotOnly"; exit 1; }
       # A variable missing from the group would arrive as the literal "$(NAME)".
       [[ -z "$APP" || "$APP" =~ ^[a-z0-9]{24}$ ]] || { echo "##[error]appUuid is not a Coolify uuid: '$APP'"; exit 1; }
       AUTH="Authorization: Bearer $COOLIFY_TOKEN"
+      ROBOT_HOST="${{ parameters.portalRobotHost }}"
+
+      # LF-100614 (prod): the robot's callbacks go to the app; restarting the app
+      # in the middle of a portal session would lose its result. Before the DB
+      # backup, so the dump is taken right before the deploy. Public check, no tailnet.
+      # Known limit: a session that starts during the server build (10-20 min) can
+      # still lose its result when the app containers are replaced.
+      if [[ -n "$APP" && -n "$ROBOT_HOST" ]]; then
+        ROBOT_SVC="${{ parameters.robotSvcUuid }}" ROBOT_HOST="$ROBOT_HOST" bash deploy/deploy-portal-robot.sh wait
+      fi
 
       if [[ -n "${PREDEPLOY_BACKUP:-}" ]]; then
         # HZ-100038: dump the DB before touching anything; a failed backup stops
@@ -91,9 +148,21 @@ steps:
         echo "##[section]pre-deploy backup done"
       fi
 
-      export ALL_PROXY=socks5://localhost:1055
+      [[ "$VIA_TAILNET" == True ]] && export ALL_PROXY=socks5://localhost:1055
       # A freshly joined node can take a few seconds to reach Coolify.
       for i in $(seq 1 12); do curl -s -o /dev/null --max-time 5 "$(coolifyUrl)/api/health" && break; sleep 5; done
+
+      # LF-100614: the prod portal robot, its own Coolify Service. Coolify calls go
+      # through the tailnet (COOLIFY_PROXY); the public health checks do not.
+      if [[ "$ROBOT_ONLY" == True ]]; then
+        PROXY=""; [[ "$VIA_TAILNET" == True ]] && PROXY="socks5://localhost:1055"
+        env -u ALL_PROXY ROBOT_SVC="${{ parameters.robotSvcUuid }}" ROBOT_HOST="$ROBOT_HOST" \
+          APP_NETWORK="${{ parameters.appNetwork }}" REGISTRY="${{ parameters.robotRegistry }}" TAG="$TAG" \
+          ROBOT_DIGEST="${{ parameters.robotDigest }}" SESSION_DIGEST="${{ parameters.sessionDigest }}" \
+          COOLIFY_BASE="$BASE" COOLIFY_PROXY="$PROXY" SETTLE_SECONDS="${{ parameters.settleSeconds }}" \
+          bash deploy/deploy-portal-robot.sh deploy
+        exit 0
+      fi
 
       if [[ -n "$APP" ]]; then
         SHA="$(Build.SourceVersion)"
@@ -134,7 +203,19 @@ steps:
         echo "##[error]$URL/iniciar-sessao is not answering 200 after the wait. Rollback commit: $ROLLBACK"; exit 1
       fi
 
-      python3 deploy/coolify-compose.py "$(GITEA_REGISTRY)/outsmartis/$(imageRepo)" > /tmp/compose.yml
+      ROBOT_ARGS=()
+      if [[ -n "$ROBOT_HOST" ]]; then
+        ROBOT_ARGS=(--portal-robot tools/portal-robot/docker-compose.yml
+          --robot-image "$(GITEA_REGISTRY)/outsmartis/lf-portal-robot"
+          --session-image "$(GITEA_REGISTRY)/outsmartis/lf-portal-session"
+          --robot-host "$ROBOT_HOST" --stack-network "$SVC")
+      fi
+      python3 deploy/coolify-compose.py "$(GITEA_REGISTRY)/outsmartis/$(imageRepo)" docker-compose.yml ${ROBOT_ARGS[@]+"${ROBOT_ARGS[@]}"} > /tmp/compose.yml
+      # The restart below restarts the whole stack, robot included: let a
+      # client's live portal login end first (at most 10 min, then deploy anyway).
+      if [[ -n "$ROBOT_HOST" ]]; then
+        bash deploy/wait-portal-idle.sh "https://$ROBOT_HOST/healthz" 600 20
+      fi
       printf '{"docker_compose_raw":"%s"}' "$(base64 -w0 /tmp/compose.yml)" > /tmp/compose.json
 
       # Always show the status code: `curl -sf` hid a 401 behind "exit 22".
@@ -154,17 +235,28 @@ steps:
       # A 200 on /up is not enough: if the new service did not start, whatever
       # still serves the domain answers. versao.txt says which image it is.
       URL="https://$(APP_HOST)"
+      APP_OK=""
       for i in $(seq 1 40); do
         CODE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$URL/up" || echo 000)
         VERSAO=$(curl -s --max-time 10 "$URL/versao.txt?v=$i" | head -c 80 || true)
-        [[ "$CODE" == 200 && "$VERSAO" == "$TAG" ]] && { echo "##[section]$URL/up -> 200, versao.txt = $TAG"; exit 0; }
+        [[ "$CODE" == 200 && "$VERSAO" == "$TAG" ]] && { echo "##[section]$URL/up -> 200, versao.txt = $TAG"; APP_OK=1; break; }
         echo "[$i] /up -> $CODE, versao.txt = '${VERSAO}' (expecting $TAG)"; sleep 20
       done
-      echo "##[error]$URL is not serving $TAG after the wait"; exit 1
-    displayName: 'headscale + Coolify deploy + probe'
+      [[ -n "$APP_OK" ]] || { echo "##[error]$URL is not serving $TAG after the wait"; exit 1; }
+      # LF-100689: the robot restarted with the stack; a robot that does not
+      # come up (e.g. a missing PORTAL_ROBOT_STREAM_SECRET makes it exit) must
+      # turn the run red, not hide behind the app's green probe. Same /healthz
+      # reader as the wait above (LF-100692); a launcher reported down fails it.
+      if [[ -n "$ROBOT_HOST" ]]; then
+        bash deploy/wait-portal-idle.sh --probe "https://$ROBOT_HOST/healthz" 12 10 --require-launcher --expect-version "$TAG" && exit 0
+        echo "##[error]the app is deployed but the portal robot is not healthy on https://$ROBOT_HOST/healthz (see the portal-stream and portal-launcher container logs)"; exit 1
+      fi
+      exit 0
+    displayName: 'Coolify deploy + probe'
     env:
       COOLIFY_TOKEN: ${{ parameters.coolifyToken }}
-      HS_AUTHKEY: $(HS_AUTHKEY)
+      ${{ if eq(parameters.viaTailnet, true) }}:
+        HS_AUTHKEY: $(HS_AUTHKEY)
       ${{ if eq(parameters.predeployBackup, true) }}:
         PREDEPLOY_BACKUP: 'yes'
         PREDEPLOY_SSH_KEY_B64: $(PREDEPLOY_SSH_KEY_B64)

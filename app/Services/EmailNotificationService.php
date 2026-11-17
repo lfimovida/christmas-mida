@@ -34,6 +34,13 @@ use Illuminate\Database\Eloquent\Model;
 class EmailNotificationService
 {
     /**
+     * LF-1772 (#1247 review): $data keys only the dynamic (client) recipient
+     * gets; every other recipient (copies by role, address or related user)
+     * gets the email without them.
+     */
+    public const CLIENT_ONLY_KEYS = ['consent_url'];
+
+    /**
      * Send email notification for a given type
      * 
      * This method is designed to be non-blocking. It catches all exceptions internally
@@ -162,6 +169,12 @@ class EmailNotificationService
                 $payload = ($isDynamic && $clientWithdrawUrl !== null)
                     ? $data + ['rgpd_withdraw_url' => $clientWithdrawUrl]
                     : $data;
+                // LF-1772 (#1247 review): links that let the CLIENT decide
+                // (the recording consent) go in the client's own copy only;
+                // a staff copy would let someone else decide for them.
+                if (! $isDynamic) {
+                    $payload = array_diff_key($payload, array_flip(self::CLIENT_ONLY_KEYS));
+                }
 
                 try {
                     if ($recipient instanceof User) {
@@ -454,6 +467,16 @@ class EmailNotificationService
                 // assigned_id…) ou que um admin lhe junte o papel. Só os emails
                 // sobre ela própria (o modelo relacionado é ela) lhe chegam.
                 if (VisualDesignerAccess::restricts($recipient)
+                    && !($relatedModel instanceof User && $relatedModel->is($recipient))) {
+                    continue;
+                }
+                // LF-100653 — quem foi arquivado (papel Inactive) deixa de receber
+                // dados de clientes por email, venha como cargo, campo do registo,
+                // responsável hierárquico, atribuído ou gestora de crédito. Mesma
+                // regra da plataforma (EnsureUserIsActive::isInactive). Os emails
+                // escritos à mão (strings) não passam por aqui; só os emails sobre
+                // a própria pessoa (o modelo relacionado é ela) lhe chegam.
+                if (\App\Http\Middleware\EnsureUserIsActive::isInactive($recipient)
                     && !($relatedModel instanceof User && $relatedModel->is($recipient))) {
                     continue;
                 }

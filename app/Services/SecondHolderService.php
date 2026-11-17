@@ -354,6 +354,8 @@ class SecondHolderService
      * palavra comum…): texto livre é trabalho da retirada de consentimento.
      * O email é trocado em qualquer linha mas só com fronteiras (ana@x.pt não
      * toca em joana@x.pt). Corre antes de $holder->delete().
+     * LF-1628: also the portal robot's entry row, which names the holder whose
+     * portal account it used («Robô dos portais: entrou … (titular <nome>) …»).
      * Seguimento: guardar account_holder_id em proposal_status_histories.
      */
     private static function purgeHistoryAndEmailLogs(Proposal $proposal, AccountHolder $holder): void
@@ -410,6 +412,15 @@ class SecondHolderService
                 $text = $addPrefix . $placeholder . ' (' . $placeholder . ').' . substr($text, strlen($addLine));
             } elseif (!$homonym && $replyPrefix !== null && str_starts_with($text, $replyPrefix)) {
                 $text = $placeholder . substr($text, strlen($name));
+            } elseif (!$homonym && $name !== '' && str_starts_with($text, \App\Services\PortalRobot\PortalRobotHistory::PREFIX . 'entrou ')) {
+                // LF-1628: the robot's entry row names the holder whose portal account it used
+                foreach ([' (titular ' . $name . ') às ', ' (titular ' . $name . '); '] as $who) {
+                    $pos = strpos($text, $who);
+                    if ($pos !== false) {
+                        $text = substr($text, 0, $pos) . str_replace($name, $placeholder, $who) . substr($text, $pos + strlen($who));
+                        break;
+                    }
+                }
             }
 
             return $scrubEmail($text);
@@ -662,7 +673,14 @@ class SecondHolderService
                 $proposal->setRawAttributes(Proposal::whereKey($proposal->id)->lockForUpdate()->first()->getAttributes(), true);
 
                 foreach (Document::where('account_holder_id', $holder->id)->get() as $document) {
-                    DocumentStorageService::deleteDocument($document);
+                    // LF-100724 — um disco que recusa apagar devolve false. Seguir
+                    // em frente apagava o titular e deixava a linha do documento
+                    // sem processo nem titular: nenhum purge a voltava a encontrar.
+                    if (! DocumentStorageService::deleteDocument($document)) {
+                        throw ValidationException::withMessages([
+                            'titular' => 'Não foi possível apagar um ficheiro deste titular, por isso não foi removido. Tente novamente; se voltar a acontecer, contacte o suporte.',
+                        ]);
+                    }
                 }
 
                 // LF-100517: before deleting consent, where the holder's
@@ -805,6 +823,13 @@ class SecondHolderService
             ->update([
                 'phone'      => $placeholder,
                 'body'       => $placeholder,
+                // LF-1465 — a transcrição de uma nota de voz dele.
+                'transcription_status' => null,
+                'transcription_attempt' => null,
+                'transcription_started_at' => null,
+                'transcription_error' => null,
+                'transcription'  => null,
+                'transcribed_at' => null,
                 'updated_at' => now(),
             ]);
 

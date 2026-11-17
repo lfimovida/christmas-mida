@@ -25,6 +25,7 @@ import { validateVpForm, erroredFieldLabels, serverFieldErrors } from "@/lib/vpF
 import { simulatorFailureContact } from "@/lib/simulatorFailureContact";
 import { fieldClass } from "@/lib/fieldStyles";
 import { cn } from "@/lib/utils";
+import { pushUrlKeepingPage } from "@/lib/historyGuard";
 
 export default function SimulatorVP({
     paymentSplittings,
@@ -283,7 +284,7 @@ export default function SimulatorVP({
 
             // Update URL for Google Analytics tracking (public simulator only)
             if (isPublic) {
-                window.history.pushState({}, '', '/simulacao-concluida-vida-pleno');
+                pushUrlKeepingPage('/simulacao-concluida-vida-pleno');
             }
 
             // Track conversion for public simulator
@@ -962,7 +963,7 @@ export default function SimulatorVP({
                                 setResultData(null);
                                 // Restore original URL for Google Analytics tracking (public simulator only)
                                 if (isPublic) {
-                                    window.history.pushState({}, '', '/publico/simular/vida-pleno');
+                                    pushUrlKeepingPage('/publico/simular/vida-pleno');
                                 }
                             }}
                             ref={printRef} 
