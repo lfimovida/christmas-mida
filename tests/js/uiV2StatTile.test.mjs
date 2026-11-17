@@ -2,7 +2,7 @@
 // Dados 703-5345). Ainda sem ecrãs a usá-lo: o teste prova as regras do Figma
 // no HTML. (O List Row vive no #999 / LF-100728, com seleção para a DataTable.)
 //
-//   node --test tests/js/uiV2ListStat.test.mjs
+//   node --test tests/js/uiV2StatTile.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
@@ -66,4 +66,15 @@ test('stat tile: rótulo e valor ≥ 4,5:1 sobre o fundo de cada tom', () => {
             assert.ok(ratio(fg, bg) >= 4.5, `${tone}: ${fg} sobre ${bg} = ${ratio(fg, bg).toFixed(2)}:1`);
         }
     }
+});
+
+test('ui/v2 não usa Object.hasOwn (rebenta o render no iOS < 15.4); exporta o Stat Tile no index', async () => {
+    const { readdirSync, readFileSync } = await import('node:fs');
+    const dir = join(resolve(dirname(fileURLToPath(import.meta.url)), '..', '..'), 'resources/js/Components/ui/v2');
+    for (const f of readdirSync(dir)) {
+        assert.doesNotMatch(readFileSync(join(dir, f), 'utf8'), /Object\.hasOwn\s*\(/, f);
+    }
+    const idx = await loadModule('Components/ui/v2/index.js', { inertiaStub: 'export const Link = () => null; export const router = { on() { return () => {}; } }; export const usePage = () => ({ props: {} });' });
+    assert.equal(typeof idx.StatTile, 'function');
+    assert.equal(typeof idx.StatGrid, 'function');
 });

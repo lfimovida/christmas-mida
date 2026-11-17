@@ -33,7 +33,8 @@ export function StatGrid({ cols = 4, className, children, ...props }) {
 }
 
 export function StatTile({ label, value, tone = "neutral", className, ...props }) {
-    const key = Object.hasOwn(STAT_TILE_TONES, tone) ? tone : "neutral";
+    // hasOwnProperty.call e não Object.hasOwn: este rebenta no iOS < 15.4
+    const key = Object.prototype.hasOwnProperty.call(STAT_TILE_TONES, tone) ? tone : "neutral";
     const t = STAT_TILE_TONES[key];
     const blank = value === null || value === undefined || value === "" || value === false || Number.isNaN(value);
     return (
