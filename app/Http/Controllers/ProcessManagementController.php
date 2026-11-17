@@ -6071,6 +6071,10 @@ class ProcessManagementController extends Controller
         $clientOn = \App\Services\EmailNotificationService::isEnabled('funding_deed_scheduled_client');
         $consultantOn = \App\Services\EmailNotificationService::isEnabled('funding_deed_scheduled_consultant');
         if (!$clientOn && !$consultantOn) {
+            // LF-1112: os dois tipos saem desligados; enquanto ninguém os
+            // ligar, a etapa não manda nada nem avisa (decisão do LF-1112, que
+            // o DeedScheduledBankManagerEmailTest guarda). Com pelo menos um
+            // ligado, o cliente segue as regras das outras etapas (abaixo).
             return null;
         }
 
@@ -6113,14 +6117,15 @@ class ProcessManagementController extends Controller
                 'bank_manager_email' => filter_var($manager['email'], FILTER_VALIDATE_EMAIL) ? trim((string) $manager['email']) : null,
             ];
 
-            if ($clientOn && $firstHolder) {
-                // O link de retirada RGPD é do CLIENTE (leva o token dele): só
-                // entra nos dados deste envio, nunca nos do consultor, cuja
-                // notificação fica guardada na base de dados (sininho).
-                $this->sendClientStageEmail($proposal, 'funding_deed_scheduled_client', $data + [
-                    'rgpd_withdraw_url' => \App\Models\ProposalRgpdConsent::withdrawUrlForProposal($proposal),
-                ], $firstHolder, $clientEmailTypes, $skippedClientTypes, $resend);
-            }
+            // LF-100438: sempre, como nas outras etapas — sendClientStageEmail
+            // trata o «sem titular» e o «tipo desligado» (linha + aviso); antes,
+            // `$clientOn && $firstHolder` calava os dois casos.
+            // O link de retirada RGPD é do CLIENTE (leva o token dele): só
+            // entra nos dados deste envio, nunca nos do consultor, cuja
+            // notificação fica guardada na base de dados (sininho).
+            $this->sendClientStageEmail($proposal, 'funding_deed_scheduled_client', $data + [
+                'rgpd_withdraw_url' => \App\Models\ProposalRgpdConsent::withdrawUrlForProposal($proposal),
+            ], $firstHolder, $clientEmailTypes, $skippedClientTypes, $resend);
             // Uma vez por entrada na etapa, como o email ao cliente: recuar e
             // voltar a «Escrituras Agendada» não repete o aviso ao consultor
             // (o registo de emails do processo é a memória).
