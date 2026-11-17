@@ -9,7 +9,8 @@ const FILES = ['lib.js', 'background.js', 'driver.js', 'bridge.js', 'options.js'
 test('manifest: MV3, minimum permissions, no cookies/webRequest/<all_urls>', () => {
   const m = JSON.parse(src('manifest.json'));
   assert.equal(m.manifest_version, 3);
-  assert.deepEqual(m.permissions.sort(), ['downloads', 'scripting', 'storage', 'tabs']);
+  // LF-100716: DNR only in its host-access form (rules block the run tab's requests to the denylist).
+  assert.deepEqual(m.permissions.sort(), ['declarativeNetRequestWithHostAccess', 'downloads', 'scripting', 'storage', 'tabs']);
   assert.deepEqual(m.host_permissions, [
     'https://*.realvidaseguros.pt/*', 'https://lf.outsmartis.dev/*', 'https://lfimovida.pt/*',
     'https://www.lfimovida.pt/*',

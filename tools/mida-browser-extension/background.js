@@ -12,8 +12,10 @@ var log = L.makeLogger(function (s) { console.log(s); });
 // ------------------------------------------------------------------ state
 // Persisted in storage.session so a suspended worker still remembers "stopped".
 
-var state = { stopped: false, runTabId: null, hosts: [], offHost: false };
+var state = { stopped: false, runTabId: null, hosts: [], offHost: false, web: false, allow: [] };
 var builtIn = L.DEFAULT_HOSTS.slice();
+// LF-100716 — «Permitir a web inteira» (options, off by default).
+var webSwitch = false;
 
 var ready = (async function () {
   try {
@@ -24,6 +26,10 @@ var ready = (async function () {
     var l = await chrome.storage.local.get('builtInHosts');
     if (l && Array.isArray(l.builtInHosts)) builtIn = L.normalizeHostList(l.builtInHosts);
   } catch (e) { /* defaults */ }
+  try {
+    var w = await chrome.storage.local.get('webMode');
+    webSwitch = !!(w && w.webMode === true);
+  } catch (e) { /* off */ }
 })();
 
 function save() {
@@ -34,11 +40,44 @@ chrome.storage.onChanged.addListener(function (changes, area) {
   if (area === 'local' && changes.builtInHosts) {
     builtIn = L.normalizeHostList(changes.builtInHosts.newValue || L.DEFAULT_HOSTS);
   }
+  if (area === 'local' && changes.webMode) webSwitch = changes.webMode.newValue === true;
 });
+
+/** The switch is on AND Chrome granted the optional https://*\/* permission. */
+async function webGranted() {
+  if (!webSwitch) return false;
+  try { return await chrome.permissions.contains({ origins: L.WEB_ORIGINS }); } catch (e) { return false; }
+}
+
+/** The rule of the run (the switch is read again at every check: turning it off narrows a running run). */
+function runCtx() {
+  return { builtIn: builtIn, hosts: state.hosts, web: state.web === true && webSwitch, allow: state.allow || [] };
+}
+
+/** The rule of one command: never wider than the run's (its allow list is a subset of the run's). */
+function cmdCtx(hosts, web, allow) {
+  var runAllow = state.allow || [];
+  return { builtIn: builtIn, hosts: hosts, web: web === true && runCtx().web,
+    allow: L.allowList(allow).filter(function (h) { return runAllow.indexOf(h) !== -1; }) };
+}
 
 // ------------------------------------------------------------------ helpers
 
 function fail(code) { return { ok: false, error: code }; }
+
+/**
+ * LF-100716 — whole-web runs: block requests from the run tab to the denylist
+ * (declarativeNetRequest session rules, tabIds = the run tab) for as long as
+ * the run lasts. tabId null removes them.
+ */
+async function setRunRules(tabId) {
+  if (!chrome.declarativeNetRequest) return;
+  try {
+    await chrome.declarativeNetRequest.updateSessionRules({
+      removeRuleIds: L.DNR_RULE_IDS, addRules: tabId === null ? [] : L.dnrRules(tabId, state.allow),
+    });
+  } catch (e) { /* rules are a second layer: the host checks still stop the run */ }
+}
 function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
 
 async function getTab(id) {
@@ -112,15 +151,15 @@ function watchNavigation(tabId) {
 }
 
 /** The run tab, if it exists and is on an allowed host; else an error code. */
-async function runTab(hosts) {
+async function runTab(ctx) {
   if (state.offHost) return { error: 'host_not_allowed' };
   var t = await getTab(state.runTabId);
   if (!t) return { error: 'no_run_tab' };
-  if (!L.hostAllowed(t.url, builtIn, state.hosts)) {
-    await endRun(true); // the tab left the run's allowlist
+  if (!L.urlAllowed(t.url, runCtx())) {
+    await endRun(true); // the tab left the run's allowlist (or reached a denied host)
     return { error: 'host_not_allowed' };
   }
-  if (!L.hostAllowed(t.url, builtIn, hosts)) return { error: 'host_not_allowed' }; // this command's list is narrower
+  if (!L.urlAllowed(t.url, ctx)) return { error: 'host_not_allowed' }; // this command's rule is narrower
   return { tab: t };
 }
 
@@ -128,34 +167,38 @@ async function endRun(offHost) {
   state.offHost = !!offHost;
   if (offHost) state.runTabId = null;
   await save();
+  if (offHost) await setRunRules(null);
   log('run_ended');
 }
 
-async function snapshotOf(tabId, hosts) {
+async function snapshotOf(tabId, ctx) {
   var t = await getTab(tabId);
   if (!t) return fail('no_run_tab');
-  if (!L.hostAllowed(t.url, builtIn, state.hosts)) { await endRun(true); return fail('host_not_allowed'); }
-  if (!L.hostAllowed(t.url, builtIn, hosts)) return fail('host_not_allowed');
+  if (!L.urlAllowed(t.url, runCtx())) { await endRun(true); return fail('host_not_allowed'); }
+  if (!L.urlAllowed(t.url, ctx)) return fail('host_not_allowed');
   try {
     await inject(tabId);
     var snap = await callDriver(tabId, function () { return globalThis.__midaDriver.snapshot(); });
     if (!snap) return fail('no_run_tab');
+    // LF-100716: the server applies the list rules unless the extension says it ran on the whole web.
+    snap.web = ctx.web === true;
     return { ok: true, result: snap };
   } catch (e) {
     return fail('no_run_tab');
   }
 }
 
-async function afterLoad(tabId, outcome, hosts) {
+async function afterLoad(tabId, outcome, ctx) {
   if (state.stopped) return fail('stopped_by_user');
   if (outcome === 'removed') return fail('no_run_tab');
   if (outcome === 'timeout') return fail('load_timeout');
-  return snapshotOf(tabId, hosts);
+  return snapshotOf(tabId, ctx);
 }
 
 async function doStop() {
   state.stopped = true;
   await save();
+  await setRunRules(null);
   log('stopped');
   var t = await getTab(state.runTabId);
   if (t) {
@@ -185,9 +228,10 @@ async function firePostback(tabId, target, argument) {
  * exact DownloadItem, {error:'download_not_started'} after downloadStartMs, or
  * the in-progress item when downloadDoneMs runs out.
  */
-function watchDownload(hosts, href) {
-  var opts = { builtIn: builtIn, hosts: hosts, since: Date.now(), href: href };
+function watchDownload(ctx, href) {
+  var opts = { builtIn: ctx.builtIn, hosts: ctx.hosts, web: ctx.web === true, allow: ctx.allow, since: Date.now(), href: href };
   var chosen = null;
+  var discarding = false;
   var done;
   var p = new Promise(function (resolve) { done = resolve; });
   var startTimer = setTimeout(function () {
@@ -206,14 +250,23 @@ function watchDownload(hosts, href) {
     chrome.downloads.search({ id: chosen }).then(function (items) {
       var it = items && items[0];
       if (!it) return finish({ error: 'download_interrupted' });
+      // LF-100716: on the whole web a download that ended on a denied host, or is not a document, is cancelled and deleted.
+      var refused = opts.web !== true ? null : downloadRefusal(it);
+      if (refused) {
+        if (discarding) return;
+        discarding = true;
+        return discard(it).then(function () { finish({ error: refused }); });
+      }
       if (it.state === 'complete' || it.state === 'interrupted' || why === 'timeout') finish({ item: it });
     }, function () { finish({ error: 'download_interrupted' }); });
   }
+  function discard(it) { return discardDownload(it.id); }
   function onCreated(item) {
     if (chosen === null && L.downloadMatches(item, opts)) choose(item.id);
   }
   function onChanged(delta) {
-    if (delta.id === chosen && delta.state && delta.state.current !== 'in_progress') lookup('changed');
+    if (delta.id !== chosen) return;
+    if ((delta.state && delta.state.current !== 'in_progress') || delta.finalUrl || delta.filename) lookup('changed');
   }
   function finish(v) {
     clearTimeout(startTimer);
@@ -227,6 +280,64 @@ function watchDownload(hosts, href) {
   return { promise: p, cancel: function () { finish({ error: 'cancelled' }); } };
 }
 
+// ------------------------------------------------------------------ downloads of a whole-web run
+
+var discarded = new Set();
+
+/** Cancel a download and delete its file (once per id). */
+async function discardDownload(id) {
+  if (discarded.has(id)) return;
+  discarded.add(id);
+  try { await chrome.downloads.cancel(id); } catch (e) { /* already complete */ }
+  try { await chrome.downloads.removeFile(id); } catch (e) { /* cancel removed the partial file */ }
+  try { await chrome.downloads.erase({ id: id }); } catch (e) { /* gone */ }
+}
+
+/** Why a whole-web download is refused (denied final host, not a document), or null. */
+function downloadRefusal(it) {
+  if (!L.webAllowed(it.finalUrl || it.url, state.allow)) return 'download_host_not_allowed';
+  if (L.documentTypeDenied(it.filename)) return 'download_type_not_allowed';
+  return null;
+}
+
+/**
+ * LF-100716 — downloads a page starts by itself during a whole-web run (not
+ * through fetch_document) get the same checks. A download item has no tab id:
+ * it belongs to the run when its referrer is on the run tab's current host.
+ * Checked when created and again when Chrome knows its file name / final URL.
+ */
+var runDownloads = new Set();
+
+async function runTabHost() {
+  if (state.stopped || state.web !== true || !webSwitch) return null;
+  var t = await getTab(state.runTabId);
+  var u = t && t.url ? (function () { try { return new URL(t.url); } catch (e) { return null; } })() : null;
+  return u ? u.hostname.toLowerCase() : null;
+}
+
+async function checkRunDownload(id) {
+  var items;
+  try { items = await chrome.downloads.search({ id: id }); } catch (e) { return; }
+  var it = items && items[0];
+  if (it && downloadRefusal(it)) { log('download_refused'); await discardDownload(id); }
+}
+
+chrome.downloads.onCreated.addListener(function (item) {
+  ready.then(async function () {
+    var host = await runTabHost();
+    var ref = item.referrer ? (function () { try { return new URL(item.referrer).hostname.toLowerCase(); } catch (e) { return null; } })() : null;
+    if (!host || ref !== host) return;
+    runDownloads.add(item.id);
+    await checkRunDownload(item.id);
+  });
+});
+
+chrome.downloads.onChanged.addListener(function (delta) {
+  if (!runDownloads.has(delta.id) || !(delta.filename || delta.finalUrl || delta.state)) return;
+  if (delta.state && delta.state.current !== 'in_progress') runDownloads.delete(delta.id);
+  checkRunDownload(delta.id);
+});
+
 // ------------------------------------------------------------------ commands
 
 async function handle(cmd) {
@@ -236,35 +347,50 @@ async function handle(cmd) {
   var p = cmd.payload || {};
   log(cmd.type);
 
-  if (cmd.type === 'hello') return { ok: true, result: { version: L.VERSION, hosts: builtIn.slice() } };
+  if (cmd.type === 'hello') return { ok: true, result: { version: L.VERSION, hosts: builtIn.slice(), web: await webGranted() } };
   if (cmd.type === 'stop') { await doStop(); return { ok: true, result: { stopped: true } }; }
 
   if (cmd.type === 'start') {
-    if (!L.hostAllowed(p.url, builtIn, p.hosts)) return fail('host_not_allowed');
+    // LF-100716: the whole web only when the platform asks for it AND the switch (with Chrome's permission) is on.
+    var web = p.web === true && await webGranted();
+    if (!L.urlAllowed(p.url, { builtIn: builtIn, hosts: p.hosts, web: web, allow: web ? L.allowList(p.allow) : [] })) return fail('host_not_allowed');
     state.stopped = false;
     state.offHost = false;
+    state.web = web;
     state.hosts = L.normalizeHostList(p.hosts);
+    // LF-100716 (TOConline): the server's explicit allow list, only on the whole web and never over the fixed denylist.
+    state.allow = web ? L.allowList(p.allow) : [];
     var existing = await getTab(state.runTabId);
     var tab;
-    if (existing) tab = await chrome.tabs.update(existing.id, { url: p.url, active: true });
-    else tab = await chrome.tabs.create({ url: p.url, active: true });
+    if (web) {
+      // The denylist rules are on the tab BEFORE it loads the first URL (a redirect may fire at once).
+      tab = existing || await chrome.tabs.create({ url: 'about:blank', active: true });
+      await setRunRules(tab.id);
+      tab = await chrome.tabs.update(tab.id, { url: p.url, active: true });
+    } else {
+      await setRunRules(null);
+      if (existing) tab = await chrome.tabs.update(existing.id, { url: p.url, active: true });
+      else tab = await chrome.tabs.create({ url: p.url, active: true });
+    }
     state.runTabId = tab.id;
     await save();
-    return afterLoad(tab.id, await waitComplete(tab.id, L.LIMITS.loadTimeoutMs), state.hosts);
+    return afterLoad(tab.id, await waitComplete(tab.id, L.LIMITS.loadTimeoutMs), runCtx());
   }
 
   if (state.stopped) return fail('stopped_by_user');
   var hosts = p.hosts || state.hosts;
-  var rt = await runTab(hosts);
+  // A snapshot has no payload: the run's rule. Other commands carry their own (never wider).
+  var ctx = cmd.type === 'snapshot' ? runCtx() : cmdCtx(hosts, p.web, p.allow);
+  var rt = await runTab(ctx);
   if (rt.error) return fail(rt.error);
   var tabId = rt.tab.id;
 
-  if (cmd.type === 'snapshot') return snapshotOf(tabId, hosts);
+  if (cmd.type === 'snapshot') return snapshotOf(tabId, ctx);
 
   if (cmd.type === 'open') {
-    if (!L.hostAllowed(p.url, builtIn, hosts)) return fail('host_not_allowed');
+    if (!L.urlAllowed(p.url, ctx)) return fail('host_not_allowed');
     await chrome.tabs.update(tabId, { url: p.url });
-    return afterLoad(tabId, await waitComplete(tabId, L.LIMITS.loadTimeoutMs), hosts);
+    return afterLoad(tabId, await waitComplete(tabId, L.LIMITS.loadTimeoutMs), ctx);
   }
 
   if (cmd.type === 'click') {
@@ -273,7 +399,7 @@ async function handle(cmd) {
     var r;
     try {
       r = await callDriver(tabId, function (n, c, ctx) { return globalThis.__midaDriver.click(n, c, ctx); },
-        [p.n, { allowPostback: p.allowPostback === true }, { builtIn: builtIn, hosts: hosts }]);
+        [p.n, { allowPostback: p.allowPostback === true }, ctx]);
     } catch (e) {
       // The page navigated away while the call was in flight: that is the click working.
       r = { ok: true, kind: 'href' };
@@ -285,20 +411,20 @@ async function handle(cmd) {
       if (!(await firePostback(tabId, r.target, r.argument))) { watch.cancel(); return fail('not_a_link'); }
     }
     watch.arm();
-    return afterLoad(tabId, await watch.promise, hosts);
+    return afterLoad(tabId, await watch.promise, ctx);
   }
 
   if (cmd.type === 'fetch') {
     // Downloads to the person's computer; the platform gets {filename, size, state}, never bytes.
     try { await inject(tabId); } catch (e) { return fail('no_run_tab'); }
     var target = await callDriver(tabId, function (n, c, ctx) { return globalThis.__midaDriver.resolveDownload(n, c, ctx); },
-      [p.n, { allowPostback: p.allowPostback === true }, { builtIn: builtIn, hosts: hosts }]);
+      [p.n, { allowPostback: p.allowPostback === true }, ctx]);
     if (!target || !target.ok) return fail((target && target.error) || 'element_not_found');
     if (state.stopped) return fail('stopped_by_user');
 
     var nav = null;
-    if (target.kind === 'href' && !L.fetchAllowed(target.href, rt.tab.url, builtIn, hosts)) return fail('host_not_allowed');
-    var dl = watchDownload(hosts, target.kind === 'href' ? target.href : undefined);
+    if (target.kind === 'href' && !L.fetchAllowed(target.href, rt.tab.url, ctx.builtIn, ctx.hosts, ctx.web, ctx.allow)) return fail('host_not_allowed');
+    var dl = watchDownload(ctx, target.kind === 'href' ? target.href : undefined);
     if (target.kind === 'href') {
       try {
         await chrome.downloads.download({ url: target.href });
@@ -319,7 +445,7 @@ async function handle(cmd) {
     if (out.error) return fail(out.error === 'cancelled' ? 'download_not_started' : out.error);
     if (out.item.state === 'interrupted') return fail('download_interrupted');
     log('download_complete');
-    var snap = await afterLoad(tabId, navOutcome, hosts);
+    var snap = await afterLoad(tabId, navOutcome, ctx);
     if (!snap.ok) return snap;
     return { ok: true, result: { download: L.downloadResult(out.item), snapshot: snap.result } };
   }
@@ -358,11 +484,11 @@ chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
   return false;
 });
 
-// A redirect off the allowlist ends the run immediately.
+// A redirect off the allowlist (or onto a denied host, in whole-web mode) ends the run immediately.
 chrome.tabs.onUpdated.addListener(function (tabId, info) {
   if (!info.url || tabId !== state.runTabId) return;
   ready.then(function () {
-    if (tabId === state.runTabId && !L.hostAllowed(info.url, builtIn, state.hosts)) {
+    if (tabId === state.runTabId && !L.urlAllowed(info.url, runCtx())) {
       log('host_not_allowed');
       endRun(true);
     }
@@ -370,5 +496,5 @@ chrome.tabs.onUpdated.addListener(function (tabId, info) {
 });
 
 chrome.tabs.onRemoved.addListener(function (tabId) {
-  if (tabId === state.runTabId) { state.runTabId = null; save(); }
+  if (tabId === state.runTabId) { state.runTabId = null; save(); setRunRules(null); }
 });
