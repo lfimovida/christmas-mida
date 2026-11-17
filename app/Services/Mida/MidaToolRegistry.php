@@ -200,6 +200,7 @@ class MidaToolRegistry
         'list_insurance_types' => 'A ver os tipos de seguro…',
         'lender_bank_numbers' => 'A ver o número da L&F nos bancos…',
         'calculate_deed_taxes' => 'A calcular os impostos da escritura…',
+        'list_required_documents' => 'A ver os documentos exigidos…',
         'update_process_funding_details' => 'A atualizar os dados de financiamento…',
         'update_process_pending_side' => 'A atualizar a pendência do processo…',
         'add_process_account_holder' => 'A acrescentar o titular…',
@@ -532,6 +533,9 @@ class MidaToolRegistry
             // LF-1163: the public credit simulator's own IMT + Selo formula (open to
             // everyone); it reads no process, client or business data.
             $name === 'calculate_deed_taxes' => true,
+            // LF-101033 — the same people who open credit processes; the list itself is
+            // what the portal shows every client, no process or client data.
+            $name === 'list_required_documents' => ProcessManagementAccess::allows($user),
             // LF-1755 — the same roles that open «Bancos Mutuantes», where the number lives.
             $name === 'lender_bank_numbers' => $this->roleRouteAllowed($user, 'bancos-mutuantes.index'),
             default => false,
@@ -1092,6 +1096,7 @@ class MidaToolRegistry
                 'list_insurance_types' => $this->listInsuranceTypes(),
                 'lender_bank_numbers' => $this->lenderBankNumbers($args),
                 'calculate_deed_taxes' => $this->calculateDeedTaxes($args),
+                'list_required_documents' => $this->listRequiredDocuments($args),
                 'update_process_funding_details' => $this->updateProcessFundingDetails($args, $user),
                 'update_process_pending_side' => $this->updateProcessPendingSide($args, $user),
                 'add_process_account_holder' => $this->addProcessAccountHolder($args, $user),
@@ -3284,6 +3289,62 @@ class MidaToolRegistry
      * tool without hijacking the user's own in-progress draft.
      */
     /**
+     * LF-101033 — the documents the portal asks a client for, per financing type,
+     * read by the same rule as the real request (FundingDocumentsMode::rows: the
+     * type's own list, the «Crédito Pessoal» one, or nothing while paused) plus,
+     * for types with a property, the separate property request (propertySlots).
+     * Before this Mida only found the request FLOW in the manual and answered
+     * «depende do tipo» without a single document (8/8 roles, 16/11 eval).
+     */
+    private function listRequiredDocuments(array $args): array
+    {
+        $types = array_keys(\App\Support\FinancingType::LABELS);
+        $type = trim((string) ($args['financing_type'] ?? ''));
+
+        if ($type === '') {
+            return $this->ok([
+                'financing_types' => array_map(fn (string $t) => [
+                    'financing_type' => $t,
+                    'label' => \App\Support\FinancingType::label($t),
+                ], $types),
+                'note' => 'Indique o tipo de financiamento. Para «crédito à habitação» sem mais detalhe, mostre a lista de Nova Aquisição e diga o que muda numa Transferência e num Financiamento a 100%.',
+            ]);
+        }
+        if (! in_array($type, $types, true)) {
+            return $this->fail('Tipo de financiamento desconhecido. Use um de: '.implode(', ', $types).'.');
+        }
+
+        $row = fn (\App\Models\FundingRequiredDocument $d) => [
+            'title' => $d->title,
+            'subtitle' => $d->subtitle,
+            'per_holder' => (bool) $d->is_per_holder,
+            'required' => $d->is_required === null ? true : (bool) $d->is_required,
+        ];
+
+        $paused = \App\Support\FundingDocumentsMode::paused($type);
+        $mode = \App\Support\FundingDocumentsMode::mode($type);
+        $data = [
+            'financing_type' => $type,
+            'label' => \App\Support\FinancingType::label($type),
+            'documents' => $paused ? [] : \App\Support\FundingDocumentsMode::rows($type)->map($row)->values()->all(),
+            'source' => $paused
+                ? 'Neste momento não é pedido nenhum documento ao cliente para este tipo (pedido em pausa em Documentos Exigidos).'
+                : ($mode === \App\Support\FundingDocumentsMode::FALLBACK
+                    ? 'Este tipo usa a lista do Crédito Pessoal (Administração → Documentos Exigidos).'
+                    : 'Lista própria deste tipo (Administração → Documentos Exigidos).'),
+        ];
+
+        if (\App\Support\FinancingType::involvesProperty($type)) {
+            $data['property_documents'] = \App\Models\FundingRequiredDocument::query()->propertySlots()->get()->map($row)->values()->all();
+            $data['property_note'] = 'Os documentos do imóvel são um segundo pedido, separado, para a avaliação do banco.';
+        }
+
+        $data['note'] = 'É a lista que o portal pede ao cliente. Não acrescente documentos que não estejam aqui.';
+
+        return $this->ok($data);
+    }
+
+    /**
      * LF-1163 — impostos de escritura (IMT + Selo) pela MESMA implementação do
      * simulador de crédito e do Mapa de Simulações (deedTaxesQuote), com os
      * pressupostos por extenso para a Mida os dizer.
@@ -5186,6 +5247,19 @@ class MidaToolRegistry
                         'type' => 'object',
                         'properties' => [
                             'bank' => ['type' => 'string', 'description' => 'Nome (ou parte do nome) do banco; vazio = todos.'],
+                        ],
+                    ],
+                ],
+            ],
+            'list_required_documents' => [
+                'roles' => ProcessManagementAccess::midaRoles(),
+                'def' => [
+                    'name' => 'list_required_documents',
+                    'description' => 'Documentos que o cliente tem de entregar num processo de crédito, por tipo de financiamento: a lista real que o portal lhe pede (Administração → Documentos Exigidos), com os documentos do imóvel à parte quando o tipo tem imóvel. Usar sempre que perguntarem que documentos o cliente precisa de entregar; não inventar documentos fora da lista. Sem tipo, devolve os tipos para perguntar qual.',
+                    'parameters' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'financing_type' => ['type' => 'string', 'enum' => array_keys(\App\Support\FinancingType::LABELS), 'description' => 'Tipo de financiamento. Crédito à habitação para comprar casa = Nova Aquisição; mudar de banco = Transferência.'],
                         ],
                     ],
                 ],

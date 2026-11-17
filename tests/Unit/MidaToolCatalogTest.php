@@ -109,7 +109,7 @@ class MidaToolCatalogTest extends TestCase
             'list_at_risk_policies', 'search_policy_holder', 'get_process_pipeline_counts',
             'get_process_documents_status', 'get_fine_summary', 'list_leads',
             'get_leads_pipeline_counts', 'list_team_members', 'get_production_summary',
-            'list_upcoming_trainings',
+            'list_upcoming_trainings', 'list_required_documents',
         ] as $tool) {
             $this->assertContains($tool, $names);
         }
@@ -141,6 +141,8 @@ class MidaToolCatalogTest extends TestCase
         $this->assertNotContains('get_process_pipeline_counts', $names);
         $this->assertNotContains('get_process_documents_status', $names);
         $this->assertNotContains('list_team_members', $names);
+        // LF-101033: the required-documents list follows the process screens.
+        $this->assertNotContains('list_required_documents', $names);
 
         // But the academy tools, which are what a trainee actually needs, are there.
         $this->assertContains('get_academy_progress', $names);
