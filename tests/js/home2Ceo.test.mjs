@@ -58,6 +58,14 @@ const EMPTY = {
     top: { ...FULL.top, rows: [] },
 };
 
+test('«Ouvir» só com a permissão de voz da Mida (midaVoice) E um navegador que fala', () => {
+    assert.equal(page.canListen(true, true), true);
+    assert.equal(page.canListen(false, true), false, 'sem midaVoice o botão não aparece');
+    assert.equal(page.canListen(undefined, true), false);
+    assert.equal(page.canListen(true, false), false);
+    assert.doesNotMatch(html(FULL), /Ouvir/, 'o primeiro render (SSR) nunca desenha o botão');
+});
+
 test('ajudantes: dinheiro pt-PT (ponto nos milhares, M€ a partir do milhão) e linhas do motor achatadas', () => {
     assert.equal(page.money(51872), '51.872 €');
     assert.equal(page.money(2870000), '2,87 M€');

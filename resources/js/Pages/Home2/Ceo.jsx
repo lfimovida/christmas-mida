@@ -1,4 +1,4 @@
-import { Head, Link } from "@inertiajs/react";
+import { Head, Link, usePage } from "@inertiajs/react";
 import { useEffect, useState } from "react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { ActionRow, Card, FOCUS_RING, KpiTile, WithAside } from "@/Components/ui/v2";
@@ -224,12 +224,21 @@ function ChartCard({ title, data, monthName }) {
 }
 
 // ── B6 · a Mida ────────────────────────────────────────────────────────────
+// «Ouvir» fala com a mesma permissão de voz do widget da Mida: a prop
+// partilhada `midaVoice` (MidaAccess::voiceForUser, MIDA_VOICE_ROLES). Sem ela
+// o botão não aparece, mesmo que o navegador saiba falar.
+export function canListen(midaVoice, browserCanSpeak) {
+    return midaVoice === true && browserCanSpeak === true;
+}
+
 function MidaCard({ mida, className }) {
+    const midaVoice = usePage().props?.midaVoice === true;
     const [text, setText] = useState("");
-    const [canSpeak, setCanSpeak] = useState(false);
+    const [browserCanSpeak, setBrowserCanSpeak] = useState(false);
     useEffect(() => {
-        setCanSpeak(typeof window !== "undefined" && "speechSynthesis" in window);
+        setBrowserCanSpeak(typeof window !== "undefined" && "speechSynthesis" in window);
     }, []);
+    const canSpeak = canListen(midaVoice, browserCanSpeak);
 
     const speak = () => {
         if (!canSpeak) return;
