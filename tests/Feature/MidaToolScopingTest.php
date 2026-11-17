@@ -198,13 +198,27 @@ class MidaToolScopingTest extends TestCase
         [$ok, $data] = $this->runTool('get_commission_summary', ['year' => 2026, 'month' => 6], $this->agent);
         $this->assertFalse($ok);
         $this->assertStringContainsString('ainda não foi publicada', $data['error']);
-        $this->assertStringContainsString('mais recente é 05/2026', $data['error']);
+        $this->assertStringContainsString('mais recente é 05/2026 (publicado)', $data['error']);
 
         // Published month in which this agent has no commission: still his own latest, never the other agent's 08.
         [$ok, $data] = $this->runTool('get_commission_summary', ['year' => 2026, 'month' => 8], $this->agent);
         $this->assertFalse($ok);
         $this->assertStringContainsString('mais recente é 05/2026', $data['error']);
         $this->assertStringNotContainsString('999', json_encode($data));
+    }
+
+    /** Review t43: the CEO sees unpublished months, so the hint must not call one «publicado»; year beats month. */
+    public function test_for_the_ceo_the_hint_says_when_the_latest_month_is_unpublished(): void
+    {
+        $this->commissionFor($this->agent, 2025, 12, 80.00);
+        $this->commissionFor($this->agent, 2026, 1, 120.00);   // not published
+        GeneralSetting::publishCommissionMonth(2025, 12);
+
+        [$ok, $data] = $this->runTool('get_commission_summary', ['year' => 2026, 'month' => 3, 'user_id' => $this->agent->id], $this->ceo);
+
+        $this->assertFalse($ok);
+        $this->assertStringContainsString('mais recente é 01/2026 (ainda não publicado', $data['error']);
+        $this->assertStringNotContainsString('12/2025', $data['error']);
     }
 
     public function test_with_nothing_published_it_says_so(): void

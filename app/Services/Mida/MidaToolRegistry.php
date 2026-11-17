@@ -1831,8 +1831,10 @@ class MidaToolRegistry
         $latestHint = function () use ($latest): string {
             $c = $latest();
 
+            // A gestão (COMMISSION_PRIVILEGED_ROLES) vê meses por publicar: dizê-lo.
             return $c
-                ? sprintf(' O mês publicado mais recente é %02d/%d: chame sem year/month para o ver.', (int) $c->month, (int) $c->year)
+                ? sprintf(' O mês mais recente é %02d/%d%s: chame sem year/month para o ver.', (int) $c->month, (int) $c->year,
+                    GeneralSetting::isCommissionMonthPublished((int) $c->year, (int) $c->month) ? ' (publicado)' : ' (ainda não publicado: só a gestão o vê)')
                 : ' Ainda não há nenhuma comissão publicada.';
         };
 
