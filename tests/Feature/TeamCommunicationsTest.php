@@ -217,6 +217,35 @@ class TeamCommunicationsTest extends TestCase
         // a name already in mixed case is left exactly as written
         $this->assertStringStartsWith('Olá McKenzie! ', $text('McKenzie Dias'));
         $this->assertStringStartsWith('Olá joão! ', $text('joão pires'));
-        $this->assertStringStartsWith('Olá cliente! ', $text('   '));
+        // no known name: greet without one, never with a role or «cliente»
+        $this->assertStringStartsWith('Olá! A sua apólice', $text('   '));
+        $this->assertStringStartsWith('Olá! A sua apólice', $text(null));
+    }
+
+    public function test_a_policy_with_no_known_name_previews_and_records_the_same_greeting(): void
+    {
+        // #1240 validation: the panel previewed «Olá Tomador!» while «Olá cliente!» was recorded.
+        $owner = $this->userWithRole('Consultant', null, ['can_access_insurance' => true]);
+        $typeId = \App\Models\InsuranceType::forceCreate([
+            'business_sector_id' => \App\Models\BusinessSector::where('slug', 'insurances')->value('id'),
+            'name' => 'Vida 1772b', 'slug' => 'vida-1772b', 'rv_code' => 'V8',
+        ])->id;
+        $statusId = (\App\Models\PolicyStatus::firstWhere('slug', 'active')
+            ?? \App\Models\PolicyStatus::forceCreate(['name' => 'Ativa', 'slug' => 'active']))->id;
+        $policy = \App\Models\Policy::create([
+            'number' => '41/177202', 'start_date' => now()->subMonth()->toDateString(), 'is_reactivated' => false,
+            'base_api' => 100, 'complementary_api' => 0, 'holder_name' => null, 'taxpayer_number' => '249876551',
+            'insurance_type_id' => $typeId, 'policy_status_id' => $statusId, 'user_id' => $owner->id,
+        ]);
+
+        $panel = $this->actingAs($owner)->get(route('proposal.review-policy', ['id' => $policy->id]))
+            ->assertOk()->viewData('page')['props']['teamWhatsApp'];
+        $this->assertSame('Tomador', $panel['client_name'], 'the role stays as the display fallback');
+        $preview = $panel['templates'][0]['text'];
+        $this->assertStringStartsWith('Olá! A sua apólice foi emitida.', $preview);
+
+        $this->actingAs($owner)->post(route('team-whatsapp.send', ['subject' => 'apolice', 'id' => $policy->id]), ['template' => 'apolice_emitida'])
+            ->assertSessionHasNoErrors();
+        $this->assertSame($preview, TeamWhatsAppMessage::where('direction', 'outbound')->sole()->body);
     }
 }

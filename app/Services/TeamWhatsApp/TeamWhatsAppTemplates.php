@@ -11,7 +11,7 @@ namespace App\Services\TeamWhatsApp;
  * (decisão do André, 15/11). Até lá o painel diz «por aprovar na Meta» e,
  * como na fase 1 do LF-100389, nada sai: a mensagem grava-se como simulação.
  *
- * {nome} = primeiro nome do cliente; {consultor} = nome de quem envia.
+ * {nome} = primeiro nome do cliente (sem nome: «Olá!»); {consultor} = nome de quem envia.
  */
 final class TeamWhatsAppTemplates
 {
@@ -79,7 +79,8 @@ final class TeamWhatsAppTemplates
         if ($first !== '' && mb_strtoupper($first, 'UTF-8') === $first && mb_strtolower($first, 'UTF-8') !== $first) {
             $first = mb_convert_case(mb_strtolower($first, 'UTF-8'), MB_CASE_TITLE, 'UTF-8');
         }
-        $text = str_replace('{nome}', $first !== '' ? $first : 'cliente', $text);
+        // No known name: greet without one («Olá!»), never with a role or «cliente».
+        $text = $first !== '' ? str_replace('{nome}', $first, $text) : str_replace(' {nome}', '', $text);
         $consultant = trim((string) $consultantName);
 
         return $consultant !== ''

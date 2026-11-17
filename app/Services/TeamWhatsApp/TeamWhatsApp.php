@@ -131,6 +131,26 @@ final class TeamWhatsApp
 
     // ------------------------------------------------------------- painéis
 
+    /**
+     * The client's real name, or null when none is known. The templates are
+     * filled with this one value both in the panel preview and when sending,
+     * so what the team reads is what is recorded (and, in phase 2, sent).
+     * A role label («Tomador», «Proprietário») is only a display fallback.
+     */
+    public static function policyClientName(?array $contact, Policy $policy): ?string
+    {
+        $name = trim((string) (($contact['name'] ?? null) ?: $policy->holder_name));
+
+        return $name !== '' ? $name : null;
+    }
+
+    public static function realEstateClientName(RealEstateProcess $process): ?string
+    {
+        $name = trim((string) $process->owner_name);
+
+        return $name !== '' ? $name : null;
+    }
+
     public static function panelForPolicy(?User $user, Policy $policy): ?array
     {
         if (! Features::whatsappTeams() || ! self::policyVisibleTo($user, $policy)) {
@@ -145,8 +165,9 @@ final class TeamWhatsApp
             team: 'seguros',
             subjectType: self::SUBJECT_POLICY,
             subjectId: (int) $policy->id,
-            clientName: $contact['name'] ?: ($policy->holder_name ?: 'Tomador'),
+            clientName: self::policyClientName($contact, $policy) ?? 'Tomador',
             clientRole: 'Tomador',
+            greetName: self::policyClientName($contact, $policy),
             // LF-100239: a página só mostra o contacto quando há razão para
             // ligar; o painel nunca mostra o número inteiro, para não ser o
             // atalho que essa regra fecha.
@@ -176,8 +197,9 @@ final class TeamWhatsApp
             team: 'imobiliario',
             subjectType: self::SUBJECT_REAL_ESTATE,
             subjectId: (int) $process->id,
-            clientName: $process->owner_name ?: 'Proprietário',
+            clientName: self::realEstateClientName($process) ?? 'Proprietário',
             clientRole: 'Proprietário',
+            greetName: self::realEstateClientName($process),
             // O número do proprietário já está na própria página.
             clientPhoneLabel: $e164,
             phoneUsable: $e164 !== null,
@@ -193,7 +215,7 @@ final class TeamWhatsApp
     }
 
     private static function panel(
-        string $team, string $subjectType, int $subjectId, string $clientName, string $clientRole,
+        string $team, string $subjectType, int $subjectId, string $clientName, string $clientRole, ?string $greetName,
         ?string $clientPhoneLabel, bool $phoneUsable, array $consent, bool $canWrite,
         ?string $senderName, array $emails, string $sendRoute, string $injectRoute,
     ): array {
@@ -239,7 +261,7 @@ final class TeamWhatsApp
             // LF-1772: Comunicações = WhatsApp + emails ao cliente, mais recente em cima.
             'timeline' => self::timeline($messages, $emails),
             'window' => self::window($subjectType, $subjectId),
-            'templates' => TeamWhatsAppTemplates::forTeam($team, $clientName, $senderName),
+            'templates' => TeamWhatsAppTemplates::forTeam($team, $greetName, $senderName),
             'routes' => ['send' => $sendRoute, 'simulate_inbound' => $injectRoute],
         ];
     }
