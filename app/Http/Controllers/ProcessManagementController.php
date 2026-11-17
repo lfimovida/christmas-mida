@@ -5287,8 +5287,9 @@ class ProcessManagementController extends Controller
                 // A phone is not a process identifier: the same client back for
                 // a second credit, or a couple sharing a handset, puts one
                 // number on two open processes. An inbound message is attached
-                // to one of them — by the message the client quoted when there
-                // is one, by the newest live process otherwise — and until now
+                // to one of them — by the message the client quoted, else by
+                // the live process that last wrote to that number; with neither
+                // it waits in «WhatsApp por associar» (LF-100656) — and until now
                 // nothing on the screen said a choice had been made. Answering
                 // about the wrong credit is a real way to lose a client's trust,
                 // and the person reading the thread is the one who can tell.
