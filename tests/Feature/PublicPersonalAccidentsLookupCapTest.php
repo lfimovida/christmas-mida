@@ -60,7 +60,7 @@ class PublicPersonalAccidentsLookupCapTest extends TestCase
     /** Esgota o teto global como se muitos IPs o tivessem gasto. */
     private function exhaustGlobalCap(): void
     {
-        for ($i = 0; $i < SimulateController::PUBLIC_LOOKUP_MISSES_PER_HOUR; $i++) {
+        for ($i = 0; $i < SimulateController::PUBLIC_INSURER_CALLS_PER_HOUR; $i++) {
             RateLimiter::hit(SimulateController::PUBLIC_LOOKUP_MISSES_KEY, 3600);
         }
     }
@@ -130,7 +130,7 @@ class PublicPersonalAccidentsLookupCapTest extends TestCase
         $this->assertSame(2, $this->lookupCalls(), 'a lista vazia ficou mais de 10 min');
     }
 
-    public function test_the_global_cap_refuses_an_anonymous_miss_like_an_outage_without_calling_the_insurer(): void
+    public function test_the_global_cap_refuses_an_anonymous_miss_with_the_busy_message_without_calling_the_insurer(): void
     {
         $this->fakeInsurer();
         $this->exhaustGlobalCap();
@@ -140,7 +140,8 @@ class PublicPersonalAccidentsLookupCapTest extends TestCase
             $this->getJson($url)
                 ->assertStatus(503)
                 ->assertJsonPath('success', false)
-                ->assertJsonPath('error', 'Não foi possível contactar a seguradora. Tente novamente dentro de instantes.');
+                // revisão t3y a2: a mesma mensagem do teto das simulações públicas (#1127)
+                ->assertJsonPath('error', 'Simulador temporariamente indisponível, tente mais tarde ou peça contacto');
         }
 
         $this->assertSame(0, $this->lookupCalls());
@@ -176,7 +177,7 @@ class PublicPersonalAccidentsLookupCapTest extends TestCase
         // Outro IP ainda tem o seu orçamento: o global não foi gasto por um só.
         $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.77'])
             ->getJson('/simular/acidentes-pessoais/perguntas/9999')->assertOk();
-        $this->assertLessThan(SimulateController::PUBLIC_LOOKUP_MISSES_PER_HOUR, $perIp);
+        $this->assertLessThan(SimulateController::PUBLIC_INSURER_CALLS_PER_HOUR, $perIp);
     }
 
     public function test_only_cache_misses_count_against_the_cap(): void
@@ -199,6 +200,36 @@ class PublicPersonalAccidentsLookupCapTest extends TestCase
         $this->actingAs($staff)->getJson('/simular/acidentes-pessoais/perguntas/5')->assertOk();
         $this->actingAs($staff)->getJson('/simular/acidentes-pessoais/profissoes')->assertOk();
         $this->assertSame(2, $this->lookupCalls());
-        $this->assertSame(SimulateController::PUBLIC_LOOKUP_MISSES_PER_HOUR, RateLimiter::attempts(SimulateController::PUBLIC_LOOKUP_MISSES_KEY));
+        $this->assertSame(SimulateController::PUBLIC_INSURER_CALLS_PER_HOUR, RateLimiter::attempts(SimulateController::PUBLIC_LOOKUP_MISSES_KEY));
+    }
+
+    /**
+     * Revisão t3y a2 (#1131): consultas e simulações anónimas gastam o MESMO teto
+     * global, por isso juntas nunca passam das 120 operações por hora na Real Vida.
+     */
+    public function test_lookups_and_public_simulations_share_one_global_budget(): void
+    {
+        $this->fakeInsurer();
+        $this->getJson('/simular/acidentes-pessoais/perguntas/5')->assertOk();
+        $this->assertSame(1, RateLimiter::attempts(SimulateController::PUBLIC_INSURER_CALLS_KEY));
+
+        $this->exhaustGlobalCap();
+        $this->getJson('/simular/acidentes-pessoais/perguntas/6')->assertStatus(503);
+        $this->assertSame(1, $this->lookupCalls());
+    }
+
+    /** Revisão t3y a2: sem o lock (outro pedido a reservar) a consulta é recusada, nunca passa sem contar. */
+    public function test_a_lookup_is_refused_when_the_budget_lock_cannot_be_taken(): void
+    {
+        $this->fakeInsurer();
+        $held = \Illuminate\Support\Facades\Cache::lock(SimulateController::PUBLIC_INSURER_CALLS_KEY.':lock', 30);
+        $this->assertTrue($held->get());
+        try {
+            $this->getJson('/simular/acidentes-pessoais/perguntas/5')->assertStatus(503);
+        } finally {
+            $held->release();
+        }
+        $this->assertSame(0, $this->lookupCalls());
+        $this->assertSame(0, RateLimiter::attempts(SimulateController::PUBLIC_INSURER_CALLS_KEY));
     }
 }

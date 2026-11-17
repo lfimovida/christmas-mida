@@ -52,9 +52,10 @@ class SimulateController extends Controller
      * que vão mesmo sair: cada IP tem um orçamento por hora (uma cotação
      * precisa de 1-3), e todos juntos um teto global. Quem tem sessão não conta.
      */
-    public const PUBLIC_LOOKUP_MISSES_PER_HOUR = 120;
-
-    public const PUBLIC_LOOKUP_MISSES_KEY = 'public-ap-lookups-global';
+    // Revisão t3y a2 (#1131): o teto global é UM só para todo o trabalho anónimo
+    // na Real Vida (consultas e simulações), o PUBLIC_INSURER_CALLS_KEY do #1127;
+    // dois tetos independentes somavam-se contra o mesmo limite de IP.
+    public const PUBLIC_LOOKUP_MISSES_KEY = self::PUBLIC_INSURER_CALLS_KEY;
 
     public const PUBLIC_LOOKUP_MISSES_PER_IP_PER_HOUR = 20;
 
@@ -1906,28 +1907,15 @@ class SimulateController extends Controller
             return null;
         }
 
-        $ipKey = self::PUBLIC_LOOKUP_MISSES_IP_KEY.request()->ip();
-
-        if (RateLimiter::tooManyAttempts($ipKey, self::PUBLIC_LOOKUP_MISSES_PER_IP_PER_HOUR)) {
-            Log::info('Acidentes Pessoais (consultas anónimas): orçamento por IP esgotado — pedido recusado sem chamar a seguradora.');
-        } elseif (RateLimiter::tooManyAttempts(self::PUBLIC_LOOKUP_MISSES_KEY, self::PUBLIC_LOOKUP_MISSES_PER_HOUR)) {
-            // Um erro por hora (chega ao GlitchTip), não um por pedido recusado.
-            if (Cache::add(self::PUBLIC_LOOKUP_MISSES_KEY.':warned', true, 3600)) {
-                Log::error('Acidentes Pessoais (consultas anónimas): teto global atingido ('.self::PUBLIC_LOOKUP_MISSES_PER_HOUR.'/h) — pedidos recusados até a janela abrir.', [
-                    'rota' => request()->route()?->getName(),
-                ]);
-            }
-        } else {
-            RateLimiter::hit(self::PUBLIC_LOOKUP_MISSES_KEY, 3600);
-            RateLimiter::hit($ipKey, 3600);
-
-            return null;
-        }
-
-        return response()->json([
-            'success' => false,
-            'error' => self::INSURER_UNAVAILABLE_MESSAGE,
-        ], 503);
+        // Revisão t3y a2 (#1131): a mesma reserva sob lock do #1127 (dois pedidos
+        // simultâneos não passam na última vaga; sem lock recusa), com o orçamento
+        // por IP das consultas e o teto global partilhado com as simulações.
+        return $this->reserveAnonymousRealVidaSlot(
+            request(),
+            self::PUBLIC_LOOKUP_MISSES_IP_KEY.request()->ip(),
+            self::PUBLIC_LOOKUP_MISSES_PER_IP_PER_HOUR,
+            'Acidentes Pessoais (consultas anónimas)',
+        );
     }
 
     public function getPersonalAccidentsQuestions($professionId)
@@ -2403,12 +2391,27 @@ class SimulateController extends Controller
      */
     private function reservePublicInsurerSlot(Request $request): ?\Illuminate\Http\JsonResponse
     {
-        $ipKey = self::PUBLIC_INSURER_CALLS_IP_KEY.$request->ip();
+        return $this->reserveAnonymousRealVidaSlot(
+            $request,
+            self::PUBLIC_INSURER_CALLS_IP_KEY.$request->ip(),
+            self::PUBLIC_INSURER_CALLS_PER_IP_PER_HOUR,
+            'Simuladores públicos de seguros',
+        );
+    }
+
+    /**
+     * Uma vaga no teto global anónimo da Real Vida (partilhado por simulações e
+     * consultas) e outra no orçamento por IP do chamador, numa só operação sob
+     * lock; recusa sem consumir nada quando um deles está esgotado ou o lock não
+     * chega (fail closed).
+     */
+    private function reserveAnonymousRealVidaSlot(Request $request, string $ipKey, int $ipLimit, string $label): ?\Illuminate\Http\JsonResponse
+    {
         $reason = null;
 
         try {
-            Cache::lock(self::PUBLIC_INSURER_CALLS_KEY.':lock', 10)->block(5, function () use ($ipKey, &$reason) {
-                if (RateLimiter::tooManyAttempts($ipKey, self::PUBLIC_INSURER_CALLS_PER_IP_PER_HOUR)) {
+            Cache::lock(self::PUBLIC_INSURER_CALLS_KEY.':lock', 10)->block(5, function () use ($ipKey, $ipLimit, &$reason) {
+                if (RateLimiter::tooManyAttempts($ipKey, $ipLimit)) {
                     $reason = 'ip';
                 } elseif (RateLimiter::tooManyAttempts(self::PUBLIC_INSURER_CALLS_KEY, self::PUBLIC_INSURER_CALLS_PER_HOUR)) {
                     $reason = 'global';
@@ -2428,12 +2431,12 @@ class SimulateController extends Controller
         if ($reason === 'global') {
             // Um erro por hora (chega ao GlitchTip), não um por pedido recusado.
             if (Cache::add(self::PUBLIC_INSURER_CALLS_KEY.':warned', true, 3600)) {
-                Log::error('Simuladores públicos de seguros: teto global atingido ('.self::PUBLIC_INSURER_CALLS_PER_HOUR.'/h) — pedidos recusados até a janela abrir.', [
+                Log::error($label.': teto global anónimo da Real Vida atingido ('.self::PUBLIC_INSURER_CALLS_PER_HOUR.'/h) — pedidos recusados até a janela abrir.', [
                     'rota' => $request->route()?->getName(),
                 ]);
             }
         } else {
-            Log::info("Simulador público: pedido recusado sem chamar a seguradora ({$reason}).");
+            Log::info("{$label}: pedido recusado sem chamar a seguradora ({$reason}).");
         }
 
         return response()->json([
