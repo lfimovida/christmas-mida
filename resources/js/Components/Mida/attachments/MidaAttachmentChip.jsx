@@ -36,7 +36,9 @@ export default function MidaAttachmentChip({ item, onRemove, onUnlocked }) {
                         type="button"
                         onClick={() => onRemove(item.key)}
                         aria-label={`Remover ${item.name}`}
-                        className="ml-auto shrink-0 p-1 -m-1 text-neutral-500 hover:text-neutral-900"
+                        // Área de toque de 44 px (h-11 w-11); -my-3.5 deixa-lhe 16 px na linha
+                        // (a altura do text-xs), por isso o chip não cresce.
+                        className="ml-auto -my-3.5 -mr-2 flex h-11 w-11 shrink-0 items-center justify-center text-neutral-500 hover:text-neutral-900"
                     >
                         <FaTimes className="h-3 w-3" />
                     </button>

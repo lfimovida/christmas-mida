@@ -865,7 +865,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                     onChange={(e) => setInput(e.target.value)}
                     onKeyDown={onKeyDown}
                     rows={1}
-                    placeholder="Escreva a sua mensagem…"
+                    placeholder={compact ? "Mensagem…" : "Escreva a sua mensagem…"}
                     className="flex-1 resize-none max-h-32 rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-accent"
                 />
                 <button

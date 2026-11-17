@@ -167,6 +167,23 @@ test('server refusals are shown verbatim on the chip: per-file 422 and the daily
     h.tree.unmount();
 });
 
+test('phone fixes (UI review #1049): the remove ✕ is a 44 px target and the placeholder is short on a phone', () => {
+    const h = mountHook({ enabled: true, conversationId: 3, ensureConversation: async () => 3 });
+    reply = () => new Promise(() => {});
+    act(() => { h.get().addFiles([file('a.pdf', 10, 'application/pdf')]); });
+    const remove = all(h.tree, (n) => n.type === 'button' && n.props['aria-label'] === 'Remover a.pdf')[0];
+    assert.ok(remove, 'o chip tem o botão Remover');
+    const classes = remove.props.className.split(/\s+/);
+    assert.ok(classes.includes('h-11') && classes.includes('w-11'), `44×44 px: ${remove.props.className}`);
+    // lf-uiux LOW 1: 44 − 2×14 = 16 px na linha (text-xs), o chip não cresce.
+    assert.ok(classes.includes('-my-3.5'), `sem crescer o chip: ${remove.props.className}`);
+    h.tree.unmount();
+
+    const widget = readFileSync(join(root, 'resources/js/Components/Mida/MidaWidget.jsx'), 'utf8');
+    // `compact` é o mesmo (max-width: 639px) que já encolhe o painel no telemóvel.
+    assert.match(widget, /placeholder=\{compact \? "Mensagem…" : "Escreva a sua mensagem…"\}/);
+});
+
 test('the widget sends the ready ids as attachment_ids, and only with the flag on', () => {
     const widget = readFileSync(join(root, 'resources/js/Components/Mida/MidaWidget.jsx'), 'utf8');
     const mount = readFileSync(join(root, 'resources/js/Components/Mida/MidaMount.jsx'), 'utf8');
