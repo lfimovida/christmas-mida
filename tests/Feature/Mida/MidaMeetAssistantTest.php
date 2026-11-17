@@ -42,7 +42,9 @@ final class MidaMeetAssistantTest extends TestCase
         parent::setUp();
         $this->setUpProcessEmail();
         config(['process_email.enabled' => false, 'services.mida.enabled' => true,
-            'services.mida_meet.worker_url' => 'http://worker.test', 'services.mida_meet.worker_token' => self::KEY]);
+            'services.mida_meet.worker_url' => 'http://worker.test', 'services.mida_meet.worker_token' => self::KEY,
+            // The write tests below describe MIDA_MEET_VOICE_WRITES on; the read-only default has its own tests.
+            'services.mida_meet.voice_writes' => true]);
         Http::preventStrayRequests();
         Mail::fake();
         Notification::fake();
@@ -240,6 +242,83 @@ final class MidaMeetAssistantTest extends TestCase
         // The yes is used up: a second one does nothing.
         $this->say($meeting, 'sim', ['follow_up' => true])[0]->assertOk()->assertJson(['reply' => '', 'executed' => []]);
         $this->assertSame(1, $this->notes($proposal->id));
+    }
+
+    // ── piloto: reuniões só de leitura (MIDA_MEET_VOICE_WRITES desligado, por omissão) ──
+
+    public function test_voice_writes_are_off_by_default(): void
+    {
+        // The file's own default, not the value setUp forces.
+        $this->assertFalse(filter_var((require base_path('config/services.php'))['mida_meet']['voice_writes'], FILTER_VALIDATE_BOOL));
+    }
+
+    public function test_read_only_meetings_offer_no_write_tool(): void
+    {
+        config(['services.mida_meet.voice_writes' => false]);
+        $provider = (new MidaFakeProvider)->alwaysAnswers('Ok.');
+        $this->app->instance(MidaProvider::class, $provider);
+
+        $this->say($this->meeting(), 'o que podes fazer?')[0]->assertOk();
+
+        $offered = $provider->offeredTools(0);
+        $registry = app(MidaToolRegistry::class);
+        $this->assertSame([], array_values(array_filter($offered, fn ($name) => $registry->isWriteTool($name))));
+        $this->assertNotContains('add_process_note', $offered);
+        $this->assertNotContains('start_insurance_proposal', $offered);
+        $this->assertNotSame([], $offered, 'reads are still offered');
+        $this->assertStringNotContainsString('add_process_note', $provider->systemPrompt(0) ?? '');
+    }
+
+    public function test_read_only_meetings_refuse_a_write_call_and_bind_nothing(): void
+    {
+        config(['services.mida_meet.voice_writes' => false]);
+        [$proposal] = $this->creditProcess($this->ceo, 'LF-MEET-RO', 'Synthetic Meeting Holder');
+        $this->noteProvider($proposal->id);
+        $meeting = $this->meeting();
+
+        [$asked] = $this->say($meeting, 'adiciona uma nota ao processo.');
+        $asked->assertOk()->assertJson(['executed' => []]);
+        $this->assertNotTrue($asked->json('awaiting_confirmation'));
+        $this->assertSame(0, DB::table('mida_write_actions')->count(), 'no preview is issued');
+        $this->assertNull($meeting->fresh()->assistant_pending_action_id);
+
+        $this->say($meeting, 'Sim.', ['follow_up' => true])[0]->assertOk()->assertJson(['executed' => []]);
+        $this->assertSame(0, $this->notes($proposal->id));
+    }
+
+    public function test_a_yes_to_an_action_bound_before_the_switch_went_off_executes_nothing(): void
+    {
+        [$proposal] = $this->creditProcess($this->ceo, 'LF-MEET-OFF', 'Synthetic Meeting Holder');
+        $this->noteProvider($proposal->id);
+        $meeting = $this->meeting();
+        $this->say($meeting, 'adiciona uma nota ao processo.')[0]->assertOk()->assertJson(['awaiting_confirmation' => true]);
+
+        config(['services.mida_meet.voice_writes' => false]);
+        [$done] = $this->say($meeting, 'Sim.', ['follow_up' => true]);
+        $done->assertOk()->assertJson(['executed' => []]);
+        $this->assertStringContainsString(\App\Services\Mida\MidaChatService::MEETING_READ_ONLY, $done->json('reply'));
+        $this->assertSame(0, $this->notes($proposal->id));
+        $this->assertSame(0, DB::table('mida_write_actions')->whereNotNull('consumed_at')->count());
+    }
+
+    /** lf-security LOW (#1452): a forced remember/forget is refused in a meeting, switch off or on. */
+    public function test_a_forced_memory_call_in_a_meeting_is_refused_with_the_switch_off_or_on(): void
+    {
+        $memories = app(\App\Services\Mida\MidaMemoryService::class);
+        $memories->remember($this->ceo, 'response_style', 'Prefere respostas curtas.');
+        foreach ([false, true] as $on) {
+            config(['services.mida_meet.voice_writes' => $on]);
+            $provider = (new MidaFakeProvider)
+                ->willCallTool('forget', ['key' => 'response_style'])
+                ->willCallTool('remember', ['key' => 'participant_'.(int) $on, 'value' => 'Prefere respostas longas.'], 'call_2')
+                ->willAnswer('Ok.');
+            $this->app->instance(MidaProvider::class, $provider);
+
+            $this->say($this->meeting(), 'Mida, esquece como o Francisco gosta das respostas.')[0]->assertOk()->assertJson(['executed' => []]);
+
+            $this->assertSame(['response_style'], DB::table('mida_memories')->where('user_id', $this->ceo->id)->pluck('key')->all(), $on ? 'on' : 'off');
+            $this->assertNotContains('forget', $provider->offeredTools(0));
+        }
     }
 
     // LF-100651 — o limite diário de mensagens da Mida vale para o organizador também aqui.
