@@ -476,15 +476,21 @@ class CeoHomeTest extends TestCase
         $this->assertTrue($this->ceoHome($sa)['can']['atRisk']);
         $this->assertNull($this->ceoHome($sa)['wallet']['overdue'], 'sem recibos na sua equipa a linha não existe (nunca o 1 da empresa)');
 
-        // Com um recibo de alguém da sua equipa, a linha conta esse e só esse.
-        $mine = $this->user('Consultant', ['supervisor_id' => $sa->id]);
-        $this->policy(['user_id' => $mine->id, 'number' => 'B-1']);
-        DB::table('rvs_snapshot_receipts')->insert([
-            'rvs_sync_id' => $sync->id, 'report' => 'overdue', 'policy_number' => 'B-1', 'owner_user_id' => $mine->id,
-            'days_overdue' => 10, 'premium_total' => 10, 'created_at' => now(), 'updated_at' => now(),
-        ]);
+        // O SuperAdmin não tem equipa de ver (User::getTeamMembers: só ele), por isso
+        // um recibo de quem o tem como supervisor também não entra — a página
+        // reminders.at-risk dele não o mostra. O seu próprio recibo, sim: esse e só esse.
+        $below = $this->user('Consultant', ['supervisor_id' => $sa->id]);
+        $this->policy(['user_id' => $below->id, 'number' => 'B-1']);
+        $this->policy(['user_id' => $sa->id, 'number' => 'S-1']);
+        foreach ([['B-1', $below->id], ['S-1', $sa->id]] as [$number, $owner]) {
+            DB::table('rvs_snapshot_receipts')->insert([
+                'rvs_sync_id' => $sync->id, 'report' => 'overdue', 'policy_number' => $number, 'owner_user_id' => $owner,
+                'days_overdue' => 10, 'premium_total' => 10, 'created_at' => now(), 'updated_at' => now(),
+            ]);
+        }
+        $this->assertSame([$sa->id], \App\Services\Reminders\AtRiskPolicyService::scopeFor($sa->fresh())[0], 'âncora: o recorte da página é só ele');
         $this->assertSame(1, $this->ceoHome($sa->fresh())['wallet']['overdue']['policies']);
-        $this->assertSame(2, $this->ceoHome($this->user('CEO'))['wallet']['overdue']['policies']);
+        $this->assertSame(3, $this->ceoHome($this->user('CEO'))['wallet']['overdue']['policies']);
     }
 
     public function test_wallet_block_needs_the_company_wide_wallet_value(): void
@@ -636,7 +642,9 @@ class CeoHomeTest extends TestCase
         $this->assertNotNull($home['top']);
 
         // Com algo por decidir, a frase conta os GRUPOS (uma coisa = uma linha).
-        Proposal::factory()->credit()->create(['credit_manager_id' => null, 'stage' => 'Novo']);
+        // creator_id explícito: a fábrica criaria um utilizador sem supervisor, que
+        // é ele próprio uma segunda linha («pessoas sem supervisor»).
+        Proposal::factory()->credit()->create(['credit_manager_id' => null, 'stage' => 'Novo', 'creator_id' => $seller->id]);
         $this->assertStringEndsWith('Há 1 coisa que só tu podes decidir hoje.', $this->ceoHome($ceo)['mida']['summary']);
 
         // Fora da lista «Quem vê a Mida» o widget não monta (midaEnabled = forUser): sem cartão,
