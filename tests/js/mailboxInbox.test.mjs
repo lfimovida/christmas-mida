@@ -17,6 +17,11 @@ function test(name, fn) {
     passed++;
     console.log('  ok -', name);
 }
+async function testAsync(name, fn) {
+    await fn();
+    passed++;
+    console.log('  ok -', name);
+}
 
 const lib = await loadModule('lib/mailbox.js');
 const page = await loadPageModule('ProcessEmail/Inbox.jsx');
@@ -129,7 +134,7 @@ test('envio desligado: sem botões de resposta, com o motivo', () => {
 });
 
 test('compositor: responder a todos pré-preenche destinatários (sem ela) e cita o original', () => {
-    const out = renderToStaticMarkup(React.createElement(page.Composer, { mode: 'reply_all', email: detail(), send, onClose() {} }));
+    const out = renderToStaticMarkup(React.createElement(page.ComposerForm, { mode: 'reply_all', email: detail(), send, onCancel() {}, onSent() {} }));
     assert.match(out, /data-testid="composer"/);
     assert.match(out, /value="gestor@bpi\.test, colega@lfimovida\.pt"/);
     assert.match(out, /value="chefe@bpi\.test"/);
@@ -139,10 +144,10 @@ test('compositor: responder a todos pré-preenche destinatários (sem ela) e cit
 });
 
 test('compositor: novo email tem campo de assunto; encaminhar lista os anexos que seguem', () => {
-    const fresh = renderToStaticMarkup(React.createElement(page.Composer, { mode: 'new', email: null, send, onClose() {} }));
+    const fresh = renderToStaticMarkup(React.createElement(page.ComposerForm, { mode: 'new', email: null, send, onCancel() {}, onSent() {} }));
     assert.match(fresh, /Novo email/);
     assert.match(fresh, /maxLength="200"/);
-    const fwd = renderToStaticMarkup(React.createElement(page.Composer, { mode: 'forward', email: detail({ attachments: [{ id: 7, name: 'FINE.pdf', status: 'stored', url: '/a/7' }] }), send, onClose() {} }));
+    const fwd = renderToStaticMarkup(React.createElement(page.ComposerForm, { mode: 'forward', email: detail({ attachments: [{ id: 7, name: 'FINE.pdf', status: 'stored', url: '/a/7' }] }), send, onCancel() {}, onSent() {} }));
     assert.match(fwd, /Enc: Simulação/);
     assert.match(fwd, /Anexos: FINE\.pdf/);
     assert.match(fwd, /Mensagem encaminhada/);
@@ -194,6 +199,42 @@ test('composeDefaults: responder a um enviado escreve aos destinatários dele', 
 test('composeSubject não repete prefixos', () => {
     assert.strictEqual(lib.composeSubject('reply', { subject: 'RE: Fwd: Reunião' }), 'Re: Reunião');
     assert.strictEqual(lib.composeSubject('forward', { subject: 'Re: Reunião' }), 'Enc: Reunião');
+});
+
+// ---------------------------------------------------------------- LF-101049: diálogo da plataforma
+
+test('LF-101049: rascunho = qualquer campo mudado; sem nada escrito não é rascunho', () => {
+    const initial = { to: 'a@b.pt', cc: '', body: '\n\n> Olá' };
+    assert.strictEqual(page.composerIsDirty(initial, { ...initial, subject: '' }), false);
+    assert.strictEqual(page.composerIsDirty(initial, { ...initial, subject: '  ' }), false);
+    assert.strictEqual(page.composerIsDirty(initial, { ...initial, subject: 'Olá' }), true);
+    assert.strictEqual(page.composerIsDirty(initial, { ...initial, subject: '', body: 'Bom dia\n\n> Olá' }), true);
+    assert.strictEqual(page.composerIsDirty(initial, { ...initial, subject: '', to: '' }), true);
+    assert.strictEqual(page.composerIsDirty(initial, { ...initial, subject: '', cc: 'c@d.pt' }), true);
+});
+
+await testAsync('LF-101049: fechar sem rascunho fecha sem perguntar; com rascunho pergunta e só fecha se ela confirmar', async () => {
+    let asked = 0, closed = 0;
+    const ask = (answer) => async (q) => { asked++; assert.strictEqual(q.title, 'Descartar o email?'); return answer; };
+    assert.strictEqual(await page.closeComposer({ dirty: false, ask: ask(false), onClose: () => closed++ }), true);
+    assert.deepStrictEqual([asked, closed], [0, 1]);
+    assert.strictEqual(await page.closeComposer({ dirty: true, ask: ask(false), onClose: () => closed++ }), false);
+    assert.deepStrictEqual([asked, closed], [1, 1]);
+    assert.strictEqual(await page.closeComposer({ dirty: true, ask: ask(true), onClose: () => closed++ }), true);
+    assert.deepStrictEqual([asked, closed], [2, 2]);
+});
+
+test('LF-101049: o compositor é o Dialog da plataforma (Esc/fora passam pelo guarda), sem overlay feito à mão, ✕ de 44 px', () => {
+    const src = readFileSync(new URL('../../resources/js/Pages/ProcessEmail/Inbox.jsx', import.meta.url), 'utf8');
+    const composer = src.slice(src.indexOf('export function Composer('), src.indexOf('export function ComposerForm('));
+    assert.match(composer, /<Dialog open onOpenChange=\{\(open\) => \{ if \(!open\) requestClose\(\); \}\}>/);
+    assert.match(composer, /<DialogOverlay \/>/);
+    assert.match(composer, /onCancel=\{requestClose\}/);
+    assert.match(composer, /\{askDialog\}/);
+    assert.doesNotMatch(src, /role="dialog"/);
+    assert.doesNotMatch(src, /fixed inset-0/);
+    const form = renderToStaticMarkup(React.createElement(page.ComposerForm, { mode: 'reply', email: detail(), send, onCancel() {}, onSent() {} }));
+    assert.match(form, /<button type="button" class="[^"]*\bh-11 w-11\b[^"]*" aria-label="Fechar">/);
 });
 
 // ---------------------------------------------------------------- fonte
