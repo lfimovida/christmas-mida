@@ -74,6 +74,10 @@ function DataTable({
     const selectable = Boolean(selection && typeof selection.onChange === "function");
     const selected = selectable ? selection.selected ?? [] : [];
     const visibleKeys = list.map((r) => keyOf(r, rowKey));
+    if (import.meta.env?.DEV && list.length > 0 && visibleKeys.some((k) => k === undefined || k === null)) {
+        // sem chave, todas as linhas ficam «undefined»: uma caixa seleciona tudo
+        console.warn(`DataTable: rowKey «${typeof rowKey === "function" ? "fn" : rowKey}» não existe em todas as linhas.`);
+    }
     const onCount = visibleKeys.filter((k) => selected.includes(k)).length;
     const allOn = list.length > 0 && onCount === list.length;
     const someOn = onCount > 0 && !allOn;
