@@ -413,9 +413,9 @@ class MidaSystemPrompt
         if ($finance !== []) {
             $lines[] = implode('. ', $finance).'.';
         }
-        // AccountingAccess::allows lê hasAnyRole (tabela de papéis); aqui as mesmas
-        // ROLES e a mesma flag por getRoleNames, como o resto do mapa.
-        if (\App\Support\Features::accounting() && $user->getRoleNames()->intersect(\App\Support\AccountingAccess::ROLES)->isNotEmpty()) {
+        // A mesma regra da rota (AccountingAccess, que no caminho das capacidades
+        // deixa de ter ROLES: revisão t41).
+        if (\App\Support\AccountingAccess::allows($user)) {
             $lines[] = 'Contabilidade → /contabilidade.';
         }
 

@@ -69,7 +69,7 @@ class MidaFinanceScreensMapTest extends TestCase
         $this->assertStringContainsString('/financeira/escriturados', $this->map('FinancialDirector'));
     }
 
-    public function test_expenses_and_accounting_follow_their_own_rules(): void
+    public function test_expenses_follow_the_dashboard_rule(): void
     {
         config(['features.accounting' => true]);
         foreach (self::ROLES as $role) {
@@ -77,8 +77,6 @@ class MidaFinanceScreensMapTest extends TestCase
             $user->forceFill(['email_verified_at' => now(), 'can_access_insurance' => true]);
             $map = MidaSystemPrompt::platformMap($user);
             $this->assertSame(in_array($role, DashboardAccess::ROUTE_ROLES['dashboard.expenses'], true), str_contains($map, '/painel/despesas'), "$role despesas");
-            $expected = \App\Support\Features::accounting() && in_array($role, AccountingAccess::ROLES, true);
-            $this->assertSame($expected, str_contains($map, '/contabilidade'), "$role contabilidade");
         }
         $this->assertStringContainsString('/painel/despesas', $this->map('FinancialDirector'));
     }
@@ -87,14 +85,18 @@ class MidaFinanceScreensMapTest extends TestCase
     public function test_accounting_line_matches_the_access_class_on_a_persisted_user(): void
     {
         config(['features.accounting' => true]);
-        foreach (['FinancialDirector', 'Consultant'] as $role) {
+        foreach (['FinancialDirector', 'CEO', 'Consultant', 'TeamDirector'] as $role) {
             \Spatie\Permission\Models\Role::findOrCreate($role, 'web');
             $user = \App\Models\User::factory()->create(['email_verified_at' => now()]);
             $user->assignRole($role);
-            $this->assertSame(AccountingAccess::allows($user), str_contains(MidaSystemPrompt::platformMap($user->fresh()), '/contabilidade'), $role);
+            $shown = str_contains(MidaSystemPrompt::platformMap($user->fresh()), '/contabilidade');
+            $this->assertSame(AccountingAccess::allows($user), $shown, $role);
+            $this->assertSame(in_array($role, ['FinancialDirector', 'CEO'], true), $shown, "$role (the card's audience on main)");
         }
-        $this->assertStringContainsString('/contabilidade', $this->map('FinancialDirector'));
+        $director = \App\Models\User::factory()->create(['email_verified_at' => now()]);
+        $director->assignRole('FinancialDirector');
+        $this->assertStringContainsString('/contabilidade', MidaSystemPrompt::platformMap($director->fresh()));
         config(['features.accounting' => false]);
-        $this->assertStringNotContainsString('/contabilidade', $this->map('FinancialDirector'), 'flag off: no line');
+        $this->assertStringNotContainsString('/contabilidade', MidaSystemPrompt::platformMap($director->fresh()), 'flag off: no line');
     }
 }
