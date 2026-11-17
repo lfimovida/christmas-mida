@@ -9,6 +9,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { loadPage } from "./renderPage.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const src = readFileSync(join(ROOT, "resources/js/Pages/Profile/Partials/UpdateProfileInformationForm.jsx"), "utf8");
@@ -27,4 +30,25 @@ test("pedido de email novo: botão para cancelar, que manda os valores atuais da
     assert.ok(src.includes("Cancelar a mudança de email"));
     assert.match(src, /router\.patch\(route\('profile\.update'\), \{\s*name: user\.name,\s*email: user\.email,[\s\S]*?cancel_pending_email: true,/);
     assert.ok(src.includes("status === 'pending-email-cancelled'"));
+});
+
+test("depois de pedir um novo email, o perfil mostra um só aviso de envio", async () => {
+    const UpdateProfileInformation = await loadPage("Profile/Partials/UpdateProfileInformationForm.jsx", {
+        inertiaStub: `
+            export const router = {};
+            export const usePage = () => ({ props: { auth: { user: {
+                name: "Utilizador", email: "atual@example.test", email_verified_at: "2026-11-13",
+            } } } });
+            export const useForm = (data) => ({ data, errors: {} });
+            export const Link = ({ children }) => children;
+        `,
+    });
+    const html = renderToStaticMarkup(React.createElement(UpdateProfileInformation, {
+        mustVerifyEmail: true,
+        status: "pending-email-sent",
+        pendingEmail: "novo@example.test",
+    }));
+
+    assert.match(html, /Enviámos um link para <strong>novo@example\.test<\/strong>/);
+    assert.equal([...html.matchAll(/Enviámos um link/g)].length, 1);
 });

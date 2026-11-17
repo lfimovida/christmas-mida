@@ -27,6 +27,11 @@ export default function UpdateProfileInformation({ mustVerifyEmail, status, pend
             cancel_pending_email: true,
         }, {
             preserveScroll: true,
+            onSuccess: (page) => {
+                if (page.props.status === 'pending-email-cancelled') {
+                    setData('email', page.props.auth.user.email);
+                }
+            },
             onStart: () => setCancelling(true),
             onFinish: () => setCancelling(false),
         });
@@ -142,11 +147,14 @@ export default function UpdateProfileInformation({ mustVerifyEmail, status, pend
                                         type="button"
                                         onClick={cancelPendingEmail}
                                         disabled={cancelling}
-                                        className="underline text-sm text-neutral-700 hover:text-neutral-900 rounded-lg focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500"
+                                        className="group/cancel-email inline-flex min-h-[44px] items-center text-sm text-neutral-700 hover:text-neutral-900 focus-visible:outline-none"
                                     >
-                                        Cancelar a mudança de email
+                                        <span className="rounded-lg underline group-focus-visible/cancel-email:ring-2 group-focus-visible/cancel-email:ring-offset-1 group-focus-visible/cancel-email:ring-accent">
+                                            Cancelar a mudança de email
+                                        </span>
+                                        <span aria-hidden="true">·</span>
                                     </button>
-                                    {" · "}
+                                    {" "}
                                 </>
                             )}
                             <Link
@@ -164,11 +172,6 @@ export default function UpdateProfileInformation({ mustVerifyEmail, status, pend
                 {status === 'verification-link-sent' && (
                     <div className="mt-2 font-medium text-sm text-green-600">
                         Enviámos um novo link de verificação.
-                    </div>
-                )}
-                {status === 'pending-email-sent' && (
-                    <div className="mt-2 font-medium text-sm text-green-600">
-                        Enviámos um link de confirmação para o email novo. O email da conta muda quando clicar nele.
                     </div>
                 )}
                 {status === 'verification-link-failed' && (
