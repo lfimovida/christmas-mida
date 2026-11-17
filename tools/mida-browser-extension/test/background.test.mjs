@@ -867,6 +867,20 @@ test('#1176 (Vitor 17/11): back after a followed link reopens the page the run l
   assert.equal((await w.send('back', { hosts: H })).error, 'no_history');
 });
 
+test('#1176: a remembered page the tab is already on (the person went back by hand) is skipped, not reloaded', async () => {
+  const DOC = `https://${RV}/Agentes/Apolice.aspx?n=1`;
+  let w;
+  w = boot({ noHistory: true, driver: { onClick: () => setTimeout(() => {
+    w.tabs.get(10).url = DOC; w.chrome.tabs.onUpdated.fire(10, { status: 'loading' }); w.chrome.tabs.onUpdated.fire(10, { status: 'complete' });
+  }, 5) } });
+  await w.send('start', SITE_START);
+  assert.equal((await w.send('click', { n: 1, hosts: H })).result.url, DOC);
+  w.tabs.get(10).url = PAGE; // the person's own «back»
+  const updates = w.calls.updated.length;
+  assert.equal((await w.send('back', { hosts: H })).error, 'no_history', 'falls to the tab history');
+  assert.equal(w.calls.updated.length, updates, 'PAGE is not reloaded on itself');
+});
+
 test('#1176: back never reopens a remembered page the command does not allow', async () => {
   const WWW = 'www.realvidaseguros.pt';
   const OTHER = `https://${WWW}/x`;
