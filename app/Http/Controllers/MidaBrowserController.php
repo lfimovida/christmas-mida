@@ -25,6 +25,8 @@ class MidaBrowserController extends Controller
             'observation.links' => 'nullable|array|max:300',
             'observation.error' => 'nullable|string|max:60',
             'observation.download' => 'nullable|array',
+            // LF-100716: a extensão diz se está na web inteira (opção ligada); sem isso, regras da lista.
+            'observation.web' => 'nullable|boolean',
         ])['observation'];
 
         return response()->json($browser->step($state, $observation));

@@ -39,6 +39,7 @@
 | visitante → Gestora de Crédito | `/financiamento` → lead; simulador de crédito → «quero que um gestor me contacte» → lead (saltado se o simulador estiver desligado) | `write/escritorio/public-leads.spec.ts` |
 | Consultor | Centro de Leads: criar → recarregar → detalhe → apagar → 404 (+ E2E-2/LF-100378: o SuperAdmin é recusado, decisão LF-100491) | `write/rede/leads-centre.spec.ts` |
 | Consultor, Formando | processo de crédito pelo assistente com CC carregado; persistência (Consultor); modo de simulação (Formando) | `write/rede/credit-process.spec.ts` |
+| Consultor, Formando | proposta de seguro (acidentes pessoais) pelo assistente: aterra em «Rever Propostas» com o toast de sucesso (Formando: «Modo de Treino»), nunca «sessão expirou» (LF-1756) | `write/rede/insurance-emit.spec.ts` |
 | Gestora de Crédito / Super Gestora | cria processo em nome do Consultor; portão RGPD recusa avançar; atribuição a GC; GC abre o processo; descontinuar com motivo | `write/escritorio/credit-manager.spec.ts` |
 | Coordenadora Administrativa → Consultor | biblioteca: carrega PDF atribuído ao Consultor → ele vê-o → apaga → desaparece para os dois | `write/escritorio/documents-library.spec.ts` |
 | Agente / Gestor Imobiliário | o Agente cria uma casa (pendente); a Gestão vê-a; casa de OUTRO agente não aparece ao Agente; a Gestão apaga | `write/imobiliario/houses.spec.ts` |
@@ -155,6 +156,6 @@ o login recusado (`write/auth/login.spec.ts`).
   aceita na página pública com o token que vai no email ao cliente (a UI do
   processo não o mostra); o registo manual de RGPD (PR #94) não está em main.
   Coberto: o portão RGPD recusa avançar, e fechar (Descontinuado) grava.
-- Emissão de propostas de seguros (assistente `/proposta/seguros/*`).
+- Emissão de seguros além de acidentes pessoais (saúde, vida habitação, vida pleno) e a persistência da proposta emitida.
 - Comissões: geração e publicação (escrevem dados financeiros).
 - Mida (assistente) e voz.

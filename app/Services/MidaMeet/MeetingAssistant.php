@@ -11,6 +11,7 @@ use App\Services\Mida\MidaConfirmation;
 use App\Services\Mida\MidaFragmentStore;
 use App\Services\Mida\MidaWriteGate;
 use App\Support\MidaAccess;
+use App\Support\MidaLinkPolicy;
 use App\Support\MidaDailyLimit;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
@@ -264,7 +265,10 @@ final class MeetingAssistant
         $links = [];
         if (preg_match_all('/\[([^\]]{1,120})\]\(((?:https?:\/\/|\/)[^)\s]{1,500})\)/u', $rendered, $matches, PREG_SET_ORDER)) {
             foreach ($matches as $m) {
-                $links[] = ['label' => $m[1], 'url' => $m[2]];
+                // LF-100882 — the worker shows these links in the meeting: only the allowed destinations.
+                if (MidaLinkPolicy::allows($m[2])) {
+                    $links[] = ['label' => $m[1], 'url' => $m[2]];
+                }
             }
         }
         $navigation = $message->navigation ?? null;

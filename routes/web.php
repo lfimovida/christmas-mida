@@ -1723,6 +1723,34 @@ Route::middleware('auth')->group(function () {
             ->name('mida-meetings.artifact');
     });
 
+    // LF-1558 — Marketing → Estúdio (imagens por IA). Quem entra decide
+    // MarketingStudioAccess (MARKETING_STUDIO_ENABLED + Configurações Gerais →
+    // marketing_studio_roles), chamada em cada método por authorizeStudio().
+    Route::middleware('verified')->prefix('marketing/estudio')->group(function () {
+        Route::get('/', [\App\Http\Controllers\MarketingStudioController::class, 'index'])
+            ->middleware('authz:authorizeStudio')
+            ->name('marketing-studio.index');
+        Route::post('/', [\App\Http\Controllers\MarketingStudioController::class, 'store'])
+            ->middleware(['authz:authorizeStudio', 'throttle:marketing-studio-generate'])
+            ->name('marketing-studio.store');
+        Route::get('/{generation}', [\App\Http\Controllers\MarketingStudioController::class, 'show'])
+            ->whereNumber('generation')
+            ->middleware('authz:authorizeStudio')
+            ->name('marketing-studio.show');
+        Route::post('/{generation}/regenerar', [\App\Http\Controllers\MarketingStudioController::class, 'regenerate'])
+            ->whereNumber('generation')
+            ->middleware(['authz:authorizeStudio', 'throttle:marketing-studio-generate'])
+            ->name('marketing-studio.regenerate');
+        Route::get('/{generation}/imagens/{index}', [\App\Http\Controllers\MarketingStudioController::class, 'file'])
+            ->whereNumber('generation')->whereNumber('index')
+            ->middleware('authz:authorizeStudio')
+            ->name('marketing-studio.file');
+        Route::delete('/{generation}', [\App\Http\Controllers\MarketingStudioController::class, 'destroy'])
+            ->whereNumber('generation')
+            ->middleware('authz:authorizeStudio')
+            ->name('marketing-studio.destroy');
+    });
+
     // LF-264 — simulador de crédito interno: todos os perfis autenticados
     // (como o manual), sem captura de lead.
     Route::middleware('verified')->group(function () {
