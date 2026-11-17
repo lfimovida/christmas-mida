@@ -150,6 +150,30 @@ o login recusado (`write/auth/login.spec.ts`).
 | Gestor(a) Imobiliário | · | · | · | · | · | · | · | · | · | · | · | ✓ | ✓ | · | · |
 
 
+### Ecrãs de morada fixa corrigidos a 14-15/11/2026 (LF-100898, parte A)
+
+Medidos a 15/11/2026 na staging `lf-staging-authz` (main `a824dfb6b`), um GET por
+papel; entram na matriz acima (`WEEKEND_PAGES` em `e2e/smoke/access.ts`). Os
+outros papéis são recusados com redirect para `/pagina-inicial`, excepto onde se diz.
+
+| Caminho | Abre (smoke) | Recusa |
+|---|---|---|
+| `/academia/{turmas,documentos,quizzes,rascunhos,calendario}/criar` | CEO, SuperAdmin, Diretor(a) da Academia | todos os outros |
+| `/academia/formador/{turmas,documentos,calendario}/criar` | Diretor(a) da Academia, Formador(a) | todos os outros |
+| `/academia/formador/{quizzes,rascunhos}/criar` | CEO, SuperAdmin, Diretor(a) da Academia, Formador(a) | todos os outros |
+| `/admin/manual/criar`, `/admin/noticias/criar` | CEO, SuperAdmin, Diretor(a) de Operações, Diretor(a) de Marketing | todos os outros |
+| `/admin/tickets` | CEO, SuperAdmin | todos os outros |
+| `/comissoes/a-guardar` | CEO, Diretora Financeira | todos os outros |
+| `/comissoes/painel` | CEO, Coordenador(a) Nacional, Coordenador(a), Norte, Sul, Diretora Financeira | todos os outros |
+| `/whatsapp/por-associar` | CEO, Gestor(a) de Crédito | todos os outros |
+| `/equipa/criar` | CEO, Diretor(a) de Operações, Coordenador(a) Nacional, Diretora Financeira, Coordenadora Administrativa | não medido aqui (a forma varia: 403 ou `/painel`); Gestor de Equipa de Crédito, DE e DDJ já em `refused` |
+| `/pagamentos/meus-recibos`, `/tickets` | todos os papéis com sessão | — |
+
+Já cobertos antes (ficam como estão): `/admin/manual` (`SETTINGS_OPEN`),
+`/academia/formacao` (Formando, `allowed`), `/academia/contrato` (Formando,
+`HOMEPAGE_EXTRA`). Deixado de fora: `/proposta/rascunhos` (redirecciona para
+`/proposta/sector-de-negocio` em todos os papéis) e `/comissoes/ultima` (muda no #1146).
+
 ## Não coberto (ainda)
 
 - Validação de documentos e avanço normal de etapa num processo: o RGPD só se
