@@ -2,7 +2,9 @@
 
 namespace Tests\Feature;
 
+use App\Models\Commission;
 use App\Models\CommissionSetting;
+use App\Models\CommissionStatus;
 use App\Models\User;
 use App\Services\Mida\MidaToolRegistry;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -54,13 +56,22 @@ class MidaRetentionRulesTest extends TestCase
         $this->setting('percentage', '0.07');
         $this->setting('accumulated_cap', '1500');
         $this->agent->forceFill(['opening_retention_fund' => 400])->save();
+        // The total is the opening balance plus what earlier commissions withheld,
+        // as BaseCommissionCalculator counts it (review t43: opening alone stayed green).
+        $status = CommissionStatus::firstWhere('slug', 'paid')
+            ?? CommissionStatus::forceCreate(['name' => 'Paid', 'slug' => 'paid']);
+        Commission::create([
+            'year' => 2026, 'month' => 10, 'user_id' => $this->agent->id, 'commission_status_id' => $status->id,
+            'total_api' => 1000, 'gross_commission' => 300, 'retention_fund' => 200, 'net_amount' => 100,
+            'commission_refund_total' => 0, 'total_charged' => 0, 'cancellation_debt_created' => 0, 'cancellation_debt_deducted' => 0,
+        ]);
 
         $data = $this->rules();
 
-        $this->assertSame(400, (int) $data['retention_fund_total']);
+        $this->assertSame(600, (int) $data['retention_fund_total']);
         $this->assertEquals(7, $data['retention_rules']['percentage_of_gross']);
         $this->assertEquals(1500, $data['retention_rules']['cap']);
-        $this->assertEquals(1100, $data['retention_rules']['remaining_to_cap']);
+        $this->assertEquals(900, $data['retention_rules']['remaining_to_cap']);
         $this->assertFalse($data['retention_rules']['withholding_stopped']);
     }
 
