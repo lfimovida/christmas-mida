@@ -31,6 +31,19 @@ platform tab (the old bridge loses its connection when the extension reloads).
   «A Mida está a controlar este separador» with a «Parar» button, and a cursor dot
   that moves to the link ~600 ms before each click and highlights it.
 
+- Keep the run tab in its own tab group «Mida» (only that tab; your other tabs and
+  groups are never touched).
+- Pause when **you** use the run tab (LF-100714): a real click or key on the page
+  (`isTrusted`; Mida itself never fires events) switches the banner to «A Mida está em
+  pausa» with «Continuar» and «Parar». A command waits up to 25 s for «Continuar»;
+  without it the task ends (`paused_by_user`).
+- Limit every task to 10 minutes and 30 actions (start, open, click, fetch; reading a
+  page is free), whatever the platform asks (`run_limit`). «Parar» in the conversation
+  answers at once, even while a command waits on a pause.
+  An action already under way (a click or page open) may still finish after «Parar»;
+  the next command then fails with `stopped_by_user`. If the person's click opens
+  another page in the Mida tab, the banner comes back on that page, still paused.
+
 ## What it cannot do (by design)
 
 - Type into fields, focus inputs, submit forms, click `<button>`, `<input>`,
