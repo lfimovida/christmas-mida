@@ -457,6 +457,58 @@ class AppServiceProvider extends ServiceProvider
             Limit::perMinute(30)->by('client-reply-ip:'.$request->ip()),
         ]);
 
+        // LF-100876 — as outras escritas por link com token (documentos do
+        // processo, documentos do imóvel, contrato de angariação, RGPD, escolha
+        // do banco/proposta) não tinham tecto: quem tivesse o link podia encher
+        // o disco ou remexer uploads sem limite. Mesma forma da proposta e do
+        // CPCV: um balde por LINK (um NAT partilhado não bloqueia um cliente
+        // genuíno) e um tecto por IP (variar o token abriria baldes novos).
+        //
+        // Uploads e remoções: o cliente carrega muitos documentos seguidos
+        // (o pedido de documentos tem 10+ linhas por titular), por isso 30 por
+        // minuto no mesmo link, 120 no IP.
+        // A chave do balde leva um hash do token, nunca o token: as chaves de
+        // cache podem acabar em logs, e o token é a única credencial da página.
+        $tokenKey = fn (Request $request) => ($t = $request->route('token')) ? hash('sha256', (string) $t) : $request->ip();
+        // The upload pages send one request per file, so picking more than 30
+        // files at once trips the limit mid-batch. An Inertia request gets the
+        // same field error the page already shows (instead of one raw 429 modal
+        // per extra file); anything else keeps the plain 429.
+        $tooManyUploads = function (Request $request, array $headers) {
+            if (! $request->header('X-Inertia')) {
+                throw new \Illuminate\Http\Exceptions\ThrottleRequestsException('Too Many Attempts.', null, $headers);
+            }
+
+            // LF-1835 — no pedido de documentos, volta à página do pedido e não
+            // ao `back()`: sem Referer, o «anterior» pode ser o PDF aberto
+            // noutro separador, e o aviso perdia-se a caminho do ficheiro.
+            $to = str_starts_with((string) $request->route()?->getName(), 'public.docs.')
+                ? redirect()->route('public.docs.show', ['token' => $request->route('token')])
+                : back();
+
+            return $to->withErrors([
+                'file' => 'Está a enviar muitos ficheiros seguidos. Aguarde um minuto e carregue os restantes.',
+            ]);
+        };
+        RateLimiter::for('public-token-upload', fn (Request $request) => [
+            Limit::perMinute(30)->by('token-upload:'.$tokenKey($request))->response($tooManyUploads),
+            Limit::perMinute(120)->by('token-upload-ip:'.$request->ip())->response($tooManyUploads),
+        ]);
+        // Ações de um clique (aceitar/recusar RGPD, submeter, escolher): uma
+        // pessoa faz uma ou duas; 10 por minuto no link, 60 no IP.
+        RateLimiter::for('public-token-action', fn (Request $request) => [
+            Limit::perMinute(10)->by('token-action:'.$tokenKey($request)),
+            Limit::perMinute(60)->by('token-action-ip:'.$request->ip()),
+        ]);
+        // Leituras: tecto por IP em qualquer GET/HEAD de /publico/ com {token}
+        // (tentar adivinhar links). Posto no grupo /publico inteiro; tudo o
+        // resto do grupo (simuladores, escritas, que têm o seu limitador) fica
+        // sem limite AQUI. 120/min chega para a página de documentos com o
+        // robô a consultar o estado de poucos em poucos segundos.
+        RateLimiter::for('public-token-view', fn (Request $request) => in_array($request->method(), ['GET', 'HEAD'], true) && $request->route('token') !== null
+            ? Limit::perMinute(120)->by('token-view-ip:'.$request->ip())
+            : Limit::none());
+
         RateLimiter::for('public-real-estate-lead', fn (Request $request) => [
             Limit::perMinute(10)->by($clientBucket($request, 'lead')),
             Limit::perMinute(60)->by('lead-ip:'.$request->ip()),
@@ -560,6 +612,10 @@ class AppServiceProvider extends ServiceProvider
             // LF-324 — gravar e importar os rascunhos da emissão na conta.
             'proposal-drafts-store' => 30,
             'proposal-drafts-import' => 60,
+            // LF-100389 — escrever na conversa WhatsApp das equipas (os 60/minuto do throttle:60,1).
+            'team-whatsapp' => 60,
+            // LF-1772 fatia 2 — o cliente dá / retira o consentimento de gravação (página pública).
+            'team-recording-consent' => 20,
         ] as $name => $perMinute) {
             RateLimiter::for($name, fn (Request $request) => Limit::perMinute($perMinute)
                 ->by($request->user()?->id ?: $request->ip()));

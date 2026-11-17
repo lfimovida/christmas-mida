@@ -6,6 +6,7 @@ use App\Models\House;
 use App\Models\MarketingStudioGeneration;
 use App\Models\User;
 use App\Services\MarketingStudio\Contracts\ImageGenerator;
+use App\Support\ExecutionTime;
 use App\Support\HouseMediaAccess;
 use App\Support\MarketingStudioAccess;
 use Illuminate\Contracts\Cache\LockTimeoutException;
@@ -166,9 +167,7 @@ TXT;
 
         // Só alarga um limite que já existe (pedido web). Sem limite (CLI, testes, worker)
         // não se impõe um: 300 s depois o processo inteiro morreria a meio de outra coisa.
-        if ((int) ini_get('max_execution_time') > 0) {
-            @set_time_limit(max(300, (int) config('services.marketing_studio.image.timeout') + 60));
-        }
+        ExecutionTime::extendExisting(max(300, (int) config('services.marketing_studio.image.timeout') + 60));
 
         $row = MarketingStudioGeneration::with('house.images')->find($id);
         if (! $row) {
