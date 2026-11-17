@@ -189,3 +189,9 @@ test('DetailRow: NaN é vazio («—» em fg-secondary), 0 continua a ser um val
     assert.match(nan, /<dd class="[^"]*text-fg-secondary[^"]*">—<\/dd>/);
     assert.match(html(h(ui.DetailList, null, h(ui.DetailRow, { label: 'Taxa', value: 0 }))), /text-fg-primary[^"]*">0<\/dd>/);
 });
+
+test('ui/v2 não usa Object.hasOwn (rebenta o render no iOS < 15.4)', async () => {
+    const { readdirSync, readFileSync } = await import('node:fs');
+    const dir = join(root, 'resources/js/Components/ui/v2');
+    for (const f of readdirSync(dir)) assert.doesNotMatch(readFileSync(join(dir, f), 'utf8'), /Object\.hasOwn\s*\(/, f);
+});

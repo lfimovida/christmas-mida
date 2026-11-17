@@ -38,8 +38,9 @@ const hasContent = (v) => v != null && v !== false && v !== "";
 
 const Banner = React.forwardRef(
     ({ tone = "info", title, children, actionLabel, href, onAction, actionAriaLabel, live, icon, className, ...props }, ref) => {
-        // Object.hasOwn: «constructor»/«toString» não são tons (caem em info)
-        const t = Object.hasOwn(BANNER_TONES, tone) ? BANNER_TONES[tone] : BANNER_TONES.info;
+        // «constructor»/«toString» não são tons (caem em info); hasOwnProperty.call
+        // e não Object.hasOwn, que rebenta o render no iOS < 15.4
+        const t = Object.prototype.hasOwnProperty.call(BANNER_TONES, tone) ? BANNER_TONES[tone] : BANNER_TONES.info;
         if (!hasContent(title) && !hasContent(children) && !actionLabel) {
             // vazio: só a região viva fica no DOM (sem caixa nem ícone), para o
             // texto que chegar depois ser anunciado
