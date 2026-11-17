@@ -459,9 +459,22 @@ class AppServiceProvider extends ServiceProvider
         // A chave do balde leva um hash do token, nunca o token: as chaves de
         // cache podem acabar em logs, e o token é a única credencial da página.
         $tokenKey = fn (Request $request) => ($t = $request->route('token')) ? hash('sha256', (string) $t) : $request->ip();
+        // The upload pages send one request per file, so picking more than 30
+        // files at once trips the limit mid-batch. An Inertia request gets the
+        // same field error the page already shows (instead of one raw 429 modal
+        // per extra file); anything else keeps the plain 429.
+        $tooManyUploads = function (Request $request, array $headers) {
+            if (! $request->header('X-Inertia')) {
+                throw new \Illuminate\Http\Exceptions\ThrottleRequestsException('Too Many Attempts.', null, $headers);
+            }
+
+            return back()->withErrors([
+                'file' => 'Estás a enviar muitos ficheiros seguidos. Espera um minuto e carrega os restantes.',
+            ]);
+        };
         RateLimiter::for('public-token-upload', fn (Request $request) => [
-            Limit::perMinute(30)->by('token-upload:'.$tokenKey($request)),
-            Limit::perMinute(120)->by('token-upload-ip:'.$request->ip()),
+            Limit::perMinute(30)->by('token-upload:'.$tokenKey($request))->response($tooManyUploads),
+            Limit::perMinute(120)->by('token-upload-ip:'.$request->ip())->response($tooManyUploads),
         ]);
         // Ações de um clique (aceitar/recusar RGPD, submeter, escolher): uma
         // pessoa faz uma ou duas; 10 por minuto no link, 60 no IP.

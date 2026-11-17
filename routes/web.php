@@ -259,7 +259,7 @@ Route::middleware(['auth', 'verified'])->prefix('dev/popups')->group(function ()
 // Public simulator routes (no auth required)
 // LF-100876: as páginas com {token} deste grupo levam um tecto de leituras por
 // IP (o limitador não conta mais nada) e Referrer-Policy: no-referrer.
-Route::group(['prefix' => 'publico', 'middleware' => ['throttle:public-token-view', \App\Http\Middleware\NoReferrerOnTokenRoutes::class]], function () {
+Route::group(['prefix' => 'publico', 'middleware' => [\App\Http\Middleware\NoReferrerOnTokenRoutes::class, 'throttle:public-token-view']], function () {
     Route::get('/simular/vida-pleno', [SimulateController::class, 'vpPublic'])->name('simulate.vp.public');
     Route::get('/simular/vida-habitacao', [SimulateController::class, 'vhPublic'])->name('simulate.vh.public');
     Route::get('/simular/saude', [SimulateController::class, 'healthPublic'])->name('simulate.health.public');

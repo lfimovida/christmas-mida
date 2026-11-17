@@ -128,6 +128,48 @@ class PublicTokenWriteThrottleTest extends TestCase
     }
 
     /**
+     * The 429 page is a full HTML page with a «home» link: it must carry the
+     * no-referrer header too, or that click hands the token URL to the next
+     * page (and its marketing tags) as referrer.
+     */
+    public function test_a_429_on_a_token_route_still_sends_no_referrer(): void
+    {
+        for ($i = 0; $i < 120; $i++) {
+            $this->get('/publico/rgpd/'.Str::random(64))->assertNotFound();
+        }
+        $this->get('/publico/rgpd/'.Str::random(64))
+            ->assertStatus(429)
+            ->assertHeader('Referrer-Policy', 'no-referrer');
+
+        $url = '/publico/docs/'.Str::random(64).'/upload';
+        for ($i = 0; $i < 30; $i++) {
+            $this->post($url);
+        }
+        $this->post($url)
+            ->assertStatus(429)
+            ->assertHeader('Referrer-Policy', 'no-referrer');
+    }
+
+    /**
+     * A client picking more than 30 files: the page uploads one by one through
+     * Inertia, and the extra ones get the field error the page already shows,
+     * not a raw 429 page in a modal each.
+     */
+    public function test_an_inertia_upload_over_the_limit_gets_a_field_error(): void
+    {
+        $url = '/publico/docs/'.Str::random(64).'/upload';
+        for ($i = 0; $i < 30; $i++) {
+            $this->post($url)->assertNotFound();
+        }
+
+        $this->from('/publico/docs/x')
+            ->withHeaders(['X-Inertia' => 'true', 'X-Requested-With' => 'XMLHttpRequest'])
+            ->post($url)
+            ->assertRedirect()
+            ->assertSessionHasErrors(['file' => 'Estás a enviar muitos ficheiros seguidos. Espera um minuto e carrega os restantes.']);
+    }
+
+    /**
      * A chave do balde leva um hash do token, nunca o token em claro. Desligamos
      * o md5 do Laravel (shouldHashKeys) para ver a chave como ela é guardada.
      */
