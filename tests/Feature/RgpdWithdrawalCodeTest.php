@@ -79,11 +79,15 @@ class RgpdWithdrawalCodeTest extends TestCase
 
     public function test_a_refused_or_funded_page_carries_no_client_data(): void
     {
-        [, $refused] = $this->creditProcess(number: '9402');
+        // LF-1731: assinado e depois recusado é uma retirada (`withdrawn`); a
+        // recusa antes de assinar continua em `expired`. Os dois sem dados.
+        [, $withdrawn] = $this->creditProcess(number: '9402');
+        $withdrawn->forceFill(['rejected_at' => now()])->save();
+        [, $refused] = $this->creditProcess(signed: false, number: '9404');
         $refused->forceFill(['rejected_at' => now()])->save();
         [, $funded] = $this->creditProcess(number: '9403', funded: true);
 
-        foreach ([[$refused, 'expired'], [$funded, 'withdrawal_blocked']] as [$consent, $state]) {
+        foreach ([[$withdrawn, 'withdrawn'], [$refused, 'expired'], [$funded, 'withdrawal_blocked']] as [$consent, $state]) {
             $response = $this->get(route('public.rgpd.show', $consent->token));
             $this->assertStringNotContainsString(self::NIF, $response->getContent());
             $response->assertInertia(fn (Assert $page) => $page
