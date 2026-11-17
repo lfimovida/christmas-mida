@@ -428,6 +428,30 @@ class PortalRobotImportTest extends TestCase
         $this->assertNotContains('Certidão de Não Dívida – AT e Segurança Social', $missing);
     }
 
+    public function test_a_robot_only_at_half_does_not_block_the_teams_stage_advance(): void
+    {
+        Notification::fake();
+        $proposal = $this->docsPhaseProcess();
+        $this->robotOutput(['at_nao_divida' => 'ok']);
+        $this->import($proposal)->assertExitCode(0);
+        // every other slot filled by hand: only the robot's half-full shared slot is left
+        foreach ($proposal->fresh()->fundingMissingDocumentSlots(false) as $slot) {
+            if (empty($slot['half'])) {
+                $this->handUpload($proposal, trim((string) $slot['title']));
+            }
+        }
+        $proposal = $proposal->fresh();
+        // the client-facing list still names the Social Security declaration ...
+        $this->assertContains('Declaração de não dívida (Segurança Social)',
+            array_column($proposal->fundingMissingDocumentSlots(false), 'title'));
+
+        // ... but the team's advance counts whole slots, as before LF-1816
+        $state = \App\Services\FundingDocumentRequestService::staffAdvanceState($proposal);
+        $this->assertNotNull($state, 'the advance is on offer in «Documentos requisitados»');
+        $this->assertArrayNotHasKey('missing', $state, 'no missing-document blocker');
+        $this->assertDoesNotMatchRegularExpression('/documentos? obrigatórios? para avançar/', (string) $state['blocker']);
+    }
+
     public function test_the_notification_obeys_the_email_settings_switch(): void
     {
         Notification::fake();

@@ -1479,19 +1479,22 @@ class Proposal extends Model
      * `half` set, exactly like the team's «Ainda em falta» line (LF-100660,
      * PortalRobotImportService::missingSharedHalves). The counter is unchanged
      * (the slot does hold a file); only what the client is asked for grows.
+     * $withHalves false leaves those rows out: the team's stage-advance gate
+     * (FundingDocumentRequestService::staffAdvanceState) keeps counting whole
+     * slots, so a robot-only half never blocks the advance (#1409 review).
      */
-    public function fundingMissingDocumentSlots(bool $submittedOnly = true): array
+    public function fundingMissingDocumentSlots(bool $submittedOnly = true, bool $withHalves = true): array
     {
         $slots = $this->fundingDocumentSlotStates($submittedOnly);
         $multiHolder = collect($slots)->pluck('account_holder_id')->filter()->unique()->count() > 1;
         $sharedTitles = \App\Services\PortalRobot\PortalRobotImportService::sharedSlotTitles();
 
         return collect($slots)
-            ->flatMap(function ($slot) use ($submittedOnly, $sharedTitles) {
+            ->flatMap(function ($slot) use ($submittedOnly, $sharedTitles, $withHalves) {
                 if (! $slot['filled']) {
                     return [$slot];
                 }
-                if (! in_array(trim((string) $slot['title']), $sharedTitles, true)) {
+                if (! $withHalves || ! in_array(trim((string) $slot['title']), $sharedTitles, true)) {
                     return [];
                 }
 
