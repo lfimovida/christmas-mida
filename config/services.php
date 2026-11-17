@@ -645,6 +645,17 @@ return [
         'emission_enabled' => EnvDefault::get('CC_EXTRACTION_EMISSION_ENABLED', false),
     ],
 
+    // LF-1113 fase 1b — consentimento RGPD por pessoa nas propostas de seguro e
+    // correção de nome / data de nascimento depois de submetida. Desligados por
+    // omissão: desligado = o comportamento de antes, sem linhas nem emails.
+    'insurance_rgpd' => [
+        // Passo no assistente, cartão no detalhe, página pública, emails e o
+        // leitor do CC no detalhe do seguro.
+        'consent_enabled' => EnvDefault::get('INSURANCE_RGPD_CONSENT_ENABLED', false),
+        // Edição manual do nome / data de nascimento (a edição via CC exige as duas).
+        'person_edit_enabled' => EnvDefault::get('INSURANCE_PERSON_EDIT_ENABLED', false),
+    ],
+
     // FINE (Ficha de Informação Normalizada Europeia) auto-analysis. Reuses the
     // Mida Azure OpenAI deployment for extraction — no separate AI stack. Inert
     // until FINE_EXTRACTION_ENABLED is on AND Mida's Azure endpoint/key are set.

@@ -1,0 +1,336 @@
+<?php
+
+namespace App\Models;
+
+use App\Services\EmailNotificationService;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
+
+/**
+ * LF-1113 fase 1b — consentimento RGPD de UMA pessoa (tomador ou pessoa segura)
+ * numa proposta de SEGURO. O mesmo mecanismo do crédito (ProposalRgpdConsent) e
+ * do imobiliário (RealEstateRgpdConsent): token de 64 caracteres, página
+ * pública, assinatura com IP / user-agent como prova.
+ *
+ * Tabela irmã, não a do crédito: aquela tem FK para account_holders e tudo o
+ * que a lê (expiração, expurgo, lembretes) assume crédito. Aqui a recusa ou a
+ * retirada só bloqueia a leitura automática do CC e avisa (P3); não muda o
+ * estado da proposta nem apaga dados.
+ *
+ * Quando o tomador é a 1.ª pessoa segura há UM consentimento, no
+ * `policyholder_id`, que cobre as duas linhas (policyholder + insured_people[0]).
+ */
+class InsuranceRgpdConsent extends Model
+{
+    protected $guarded = [];
+
+    public const PERSON_POLICYHOLDER = 'policyholder';
+
+    public const PERSON_INSURED = 'insured_person';
+
+    /** Prova de auditoria: fica na base de dados, não sai para o browser (como ProposalRgpdConsent). */
+    protected $hidden = [
+        'signed_ip',
+        'signed_user_agent',
+        'rejected_ip',
+        'rejected_user_agent',
+    ];
+
+    protected $casts = [
+        'sent_at' => 'datetime',
+        'signed_at' => 'datetime',
+        'rejected_at' => 'datetime',
+        'superseded_at' => 'datetime',
+    ];
+
+    protected static function booted(): void
+    {
+        static::creating(function (self $consent) {
+            if (empty($consent->token)) {
+                $consent->token = self::generateUniqueToken();
+            }
+        });
+    }
+
+    public static function generateUniqueToken(): string
+    {
+        do {
+            $token = Str::random(64);
+        } while (self::where('token', $token)->exists());
+
+        return $token;
+    }
+
+    /** Interruptor INSURANCE_RGPD_CONSENT_ENABLED: desligado = o comportamento de antes. */
+    public static function enabled(): bool
+    {
+        return filter_var(config('services.insurance_rgpd.consent_enabled', false), FILTER_VALIDATE_BOOLEAN);
+    }
+
+    public function proposal(): BelongsTo
+    {
+        return $this->belongsTo(Proposal::class);
+    }
+
+    public function publicUrl(): string
+    {
+        return route('public.insurance-rgpd.show', ['token' => $this->token]);
+    }
+
+    public function isSigned(): bool
+    {
+        return $this->signed_at !== null && $this->rejected_at === null;
+    }
+
+    public function isRejected(): bool
+    {
+        return $this->rejected_at !== null;
+    }
+
+    /** Assinou e depois retirou. */
+    public function isWithdrawn(): bool
+    {
+        return $this->signed_at !== null && $this->rejected_at !== null;
+    }
+
+    public function isPending(): bool
+    {
+        return $this->signed_at === null && $this->rejected_at === null;
+    }
+
+    /** Estado para o detalhe: pending | sent | signed | rejected | withdrawn | email_invalid. */
+    public function state(): string
+    {
+        return match (true) {
+            $this->isWithdrawn() => 'withdrawn',
+            $this->isRejected() => 'rejected',
+            $this->isSigned() => 'signed',
+            $this->sent_at !== null => 'sent',
+            default => 'pending',
+        };
+    }
+
+    /** Os detalhes de seguro da proposta (carrega-os uma vez). */
+    private static function details(Proposal $proposal): ?InsuranceProposal
+    {
+        if (! $proposal->relationLoaded('proposalDetails')) {
+            $proposal->loadProposalDetails();
+        }
+
+        return $proposal->relationLoaded('proposalDetails') ? $proposal->getRelation('proposalDetails') : null;
+    }
+
+    /**
+     * As pessoas DISTINTAS da proposta que consentem, uma linha por pessoa: o
+     * tomador que é a 1.ª pessoa segura aparece uma vez (e cobre as duas
+     * linhas); um tomador empresa não tem CC nem consentimento pessoal.
+     *
+     * @return Collection<int, array{key: string, type: string, id: int, name: ?string, email: ?string, role: string, covers_insured_id: ?int}>
+     */
+    public static function peopleFor(Proposal $proposal): Collection
+    {
+        $details = self::details($proposal);
+        if (! $details instanceof InsuranceProposal) {
+            return collect();
+        }
+
+        $holder = $details->policyHolder;
+        $insured = $details->insuredPeople()->orderBy('id')->get();
+        $holderIsFirstInsured = (bool) ($details->policyholder_first_insured ?? false) && $holder !== null;
+        $people = collect();
+
+        if ($holder && $holder->entity_type !== 'company') {
+            $people->push([
+                'key' => self::PERSON_POLICYHOLDER.':'.$holder->id,
+                'type' => self::PERSON_POLICYHOLDER,
+                'id' => (int) $holder->id,
+                'name' => $holder->name,
+                'email' => $holder->email,
+                'role' => $holderIsFirstInsured ? 'Tomador e 1.ª pessoa segura' : 'Tomador',
+                'covers_insured_id' => $holderIsFirstInsured ? (int) ($insured->first()?->id ?? 0) ?: null : null,
+            ]);
+        }
+
+        foreach ($insured as $index => $person) {
+            if ($holderIsFirstInsured && $index === 0) {
+                continue;
+            }
+            $people->push([
+                'key' => self::PERSON_INSURED.':'.$person->id,
+                'type' => self::PERSON_INSURED,
+                'id' => (int) $person->id,
+                'name' => $person->name,
+                'email' => $person->email,
+                'role' => ($index + 1).'.ª pessoa segura',
+                'covers_insured_id' => null,
+            ]);
+        }
+
+        return $people;
+    }
+
+    /**
+     * A linha de consentimento que cobre uma pessoa: a 1.ª pessoa segura que é
+     * também o tomador usa a do tomador. Devolve [tipo, id] canónicos, ou null
+     * quando a pessoa não pertence a esta proposta.
+     *
+     * @return array{0: string, 1: int}|null
+     */
+    public static function canonicalPerson(Proposal $proposal, string $type, int $personId): ?array
+    {
+        $person = self::peopleFor($proposal)->first(
+            fn ($p) => ($p['type'] === $type && $p['id'] === $personId)
+                || ($type === self::PERSON_INSURED && (int) $p['covers_insured_id'] === $personId)
+        );
+
+        return $person ? [$person['type'], $person['id']] : null;
+    }
+
+    /** O consentimento ativo (não substituído) de uma pessoa canónica, ou null. */
+    public static function activeFor(Proposal $proposal, string $type, int $personId): ?self
+    {
+        return self::where('proposal_id', $proposal->id)
+            ->whereNull('superseded_at')
+            ->where($type === self::PERSON_POLICYHOLDER ? 'policyholder_id' : 'insured_person_id', $personId)
+            ->latest('id')
+            ->first();
+    }
+
+    /**
+     * A política única do leitor do CC no seguro — a mesma de
+     * Proposal::citizenCardOcrConsentRefusal() (crédito): positiva, falha
+     * fechada. Só passa com o consentimento mais recente DESSA pessoa assinado
+     * e não retirado; qualquer recusa ou retirada de qualquer pessoa da
+     * proposta recusa a leitura a todas (P3). Devolve a frase fixa (sem dados)
+     * ou null quando a leitura é permitida.
+     *
+     * Com $lock (os endpoints de leitura, dentro da transação) é uma leitura
+     * corrente com lock: uma retirada confirmada depois de a transação abrir é
+     * vista, ou o MariaDB recusa com 1020, que o endpoint responde como 409.
+     */
+    public static function ocrRefusal(Proposal $proposal, string $personType, int $personId, bool $lock = false): ?string
+    {
+        $live = self::where('proposal_id', $proposal->id)
+            ->whereNull('superseded_at')
+            ->when($lock, fn ($query) => $query->lockForUpdate())
+            ->orderByDesc('id')
+            ->get();
+
+        if ($live->contains(fn (self $c) => $c->rejected_at !== null)) {
+            return 'O consentimento RGPD foi recusado ou retirado nesta proposta: a leitura automática do CC não está disponível.';
+        }
+
+        $canonical = self::canonicalPerson($proposal, $personType, $personId);
+        if ($canonical === null) {
+            return 'Esta pessoa ainda não assinou o consentimento RGPD: a leitura automática do CC só fica disponível depois da assinatura.';
+        }
+
+        $column = $canonical[0] === self::PERSON_POLICYHOLDER ? 'policyholder_id' : 'insured_person_id';
+        $consent = $live->first(fn (self $c) => (int) $c->{$column} === $canonical[1]);
+
+        if ($consent === null || $consent->signed_at === null) {
+            return 'Esta pessoa ainda não assinou o consentimento RGPD: a leitura automática do CC só fica disponível depois da assinatura.';
+        }
+
+        return null;
+    }
+
+    /**
+     * Cria (ou atualiza) o consentimento ativo de UMA pessoa e põe o pedido na
+     * caixa do cliente, só pelo EmailNotificationService (Admin → Definições de
+     * Email). Quem já assinou ou recusou não é perguntado outra vez: a linha é
+     * devolvida intacta e nada é enviado (a mesma regra de
+     * ProposalRgpdConsent::dispatchForHolder). `sent_at` fica nulo quando o
+     * email não saiu (endereço inválido, tipo desligado, sem destinatário).
+     *
+     * @param  array{type: string, id: int, name: ?string, email: ?string}  $person
+     */
+    public static function dispatchForPerson(Proposal $proposal, array $person, ?int $consultantId = null): self
+    {
+        $column = $person['type'] === self::PERSON_POLICYHOLDER ? 'policyholder_id' : 'insured_person_id';
+
+        $active = self::where('proposal_id', $proposal->id)
+            ->whereNull('superseded_at')
+            ->where($column, $person['id'])
+            ->latest('id')
+            ->first();
+
+        if ($active && ($active->signed_at !== null || $active->rejected_at !== null)) {
+            return $active;
+        }
+
+        $email = trim((string) ($person['email'] ?? ''));
+
+        if ($active) {
+            $active->update([
+                'sent_at' => now(),
+                'client_email' => $email,
+                'client_name' => $person['name'],
+            ]);
+            $consent = $active->fresh();
+        } else {
+            $consent = self::create([
+                'proposal_id' => $proposal->id,
+                $column => $person['id'],
+                'consultant_id' => $consultantId ?? $proposal->creator_id,
+                'client_email' => $email,
+                'client_name' => $person['name'],
+                'sent_at' => now(),
+            ]);
+        }
+
+        if (! filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            $consent->update(['sent_at' => null]);
+            Log::warning('RGPD seguro NÃO enviado — email inválido', ['proposal_id' => $proposal->id, 'consent_id' => $consent->id]);
+            ProposalEmailLog::recordClientFailure(
+                $proposal,
+                'insurance_rgpd_consent_request',
+                $email,
+                $person['name'],
+                ProposalEmailLog::invalidAddressReason($email)
+            );
+
+            return $consent->fresh();
+        }
+
+        $proposal->loadMissing('creator');
+        $details = self::details($proposal);
+        $sent = false;
+        try {
+            $sent = EmailNotificationService::send(
+                'insurance_rgpd_consent_request',
+                [
+                    'client_name' => $consent->client_name,
+                    'client_email' => $consent->client_email,
+                    'consultant_name' => $proposal->creator?->name,
+                    'insurance_type' => $details?->insuranceType?->name,
+                    'proposal_id' => $proposal->id,
+                    'signing_url' => $consent->publicUrl(),
+                ],
+                $proposal,
+                $consent->client_email
+            );
+        } catch (\Throwable $e) {
+            Log::warning('RGPD seguro: falha ao enviar o pedido', ['consent_id' => $consent->id, 'error' => $e->getMessage()]);
+        }
+
+        if (! $sent) {
+            $consent->update(['sent_at' => null]);
+            Log::warning('RGPD seguro: o email do pedido não saiu', ['proposal_id' => $proposal->id, 'consent_id' => $consent->id]);
+            // Tipo desligado nas Definições de Email ou sem destinatário: o
+            // processo lê «o cliente foi avisado» se isto ficar em silêncio.
+            ProposalEmailLog::recordClientFailure(
+                $proposal,
+                'insurance_rgpd_consent_request',
+                $consent->client_email,
+                $consent->client_name,
+                'O pedido de consentimento RGPD não saiu: o tipo de email está desligado ou sem destinatário nas Definições de Email.'
+            );
+        }
+
+        return $consent->fresh();
+    }
+}
