@@ -75,6 +75,7 @@ class MidaProcessByPositionTest extends TestCase
         $this->process('2025-01-10 09:00:00', 'Escriturado');
         $this->process('2025-02-10 09:00:00', 'Cancelado');
         $this->process('2025-03-10 09:00:00', 'Recusado RGPD');
+        $this->process('2025-04-10 09:00:00', 'Descontinuado');
         $oldestOpen = $this->process('2025-06-10 09:00:00', 'Simulação banco');
         $this->process('2025-09-10 09:00:00');
 
@@ -82,6 +83,24 @@ class MidaProcessByPositionTest extends TestCase
 
         $this->assertTrue($result['ok'], $result['content']);
         $this->assertSame($oldestOpen->id, $data['process_id']);
+    }
+
+    /** Review t43/t34: a process withdrawn from Mida (RGPD) is never «o mais recente». */
+    public function test_most_recent_never_picks_a_process_withdrawn_from_mida(): void
+    {
+        $older = $this->process('2026-01-10 09:00:00');
+        $withdrawn = $this->process('2026-03-10 09:00:00');
+        \Illuminate\Support\Facades\DB::table('mida_process_lifecycles')->insert([
+            'proposal_id' => $withdrawn->id, 'version' => 2, 'revoked' => true,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $this->assertSame([$withdrawn->id], app(\App\Services\Mida\MidaFragmentStore::class)->withdrawnProcessIds([$withdrawn->id]), 'fixture: really withdrawn');
+
+        [$result, $data] = $this->getProcess(['which' => 'mais_recente']);
+
+        $this->assertTrue($result['ok'], $result['content']);
+        $this->assertSame($older->id, $data['process_id']);
+        $this->assertNotContains($withdrawn->id, MidaToolRegistry::proposalsTouched('get_process', ['which' => 'mais_recente'], $result));
     }
 
     public function test_an_explicit_number_wins_over_the_position_and_id_zero_does_not(): void
