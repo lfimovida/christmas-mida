@@ -55,4 +55,23 @@ final class HouseMediaAccess
             ->where('house_id', $house->id)
             ->exists();
     }
+
+    /**
+     * LF-1558 — as casas que mayView() deixa ver a este utilizador, em SQL
+     * (o seletor de casas do Estúdio de Marketing).
+     */
+    public static function visibleHouses(User $user): \Illuminate\Database\Eloquent\Builder
+    {
+        $query = House::query();
+
+        if ($user->hasAnyRole(self::HOUSING_ROLES)) {
+            return $query;
+        }
+
+        return $query->where(function (\Illuminate\Database\Eloquent\Builder $q) use ($user) {
+            $q->where(fn (\Illuminate\Database\Eloquent\Builder $p) => $p->publiclyAdvertised())
+                ->orWhere('agent_id', $user->id)
+                ->orWhereIn('id', RealEstateProcess::query()->visibleTo($user)->whereNotNull('house_id')->select('house_id'));
+        });
+    }
 }

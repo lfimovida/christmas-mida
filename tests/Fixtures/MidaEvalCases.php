@@ -393,6 +393,18 @@ class MidaEvalCases
                     . 'the agent\'s own leads + the pool.',
             ],
             [
+                // LF-100889 (DEV 15/11): «tem 2 leads novas» counted a 05/11 pool lead.
+                'id' => 'leads.this_week',
+                'domain' => 'leads',
+                'role' => 'Consultant',
+                'prompt' => 'quantas leads novas tenho esta semana e de onde vieram?',
+                'expect' => 'tool',
+                'tool' => 'list_leads',
+                'required_args' => ['created_from'],
+                'why' => 'A period question passes the window to the server instead of '
+                    . 'filtering dates by hand; the answer then says «tem» only for whose=sua.',
+            ],
+            [
                 'id' => 'leads.pipeline_counts',
                 'domain' => 'leads',
                 'role' => 'Consultant',

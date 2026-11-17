@@ -8,7 +8,7 @@ import { formatTicketDate, formatTicketFileSize } from "@/lib/tickets";
 import { Head, Link, router, useForm } from "@inertiajs/react";
 import { useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import remarkGfm from "remark-gfm"; import { midaLinkHref } from "@/lib/midaLinks";
 
 const markdownComponents = {
     a: ({ href, children }) => {
@@ -153,7 +153,7 @@ export default function TicketShow({ auth, ticket, comments = [], canManage = fa
                                                         </p>
                                                     )}
                                                     {c.body && <div className="break-words text-neutral-900">
-                                                        <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={markdownComponents}>{c.body}</ReactMarkdown>
+                                                        <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={c.is_mida ? midaMarkdownComponents : markdownComponents}>{c.body}</ReactMarkdown>
                                                     </div>}
                                                     {["partial", "none"].includes(c.manual_coverage) && <p className="mt-2 text-sm"><span className="rounded-lg bg-amber-100 px-1.5 py-0.5 text-xs font-semibold text-amber-900">{c.manual_coverage === "partial" ? "Parte desta resposta não vem do manual; baseia-se no conhecimento geral." : "Esta resposta não vem do manual; baseia-se no conhecimento geral."}</span></p>}
                                                     {c.sources?.length > 0 && <p className="mt-2 text-sm text-neutral-600">Fontes consultadas: {c.sources.map((source, index) => <span key={`${source.url}-${index}`}>{index > 0 && ", "}<Link href={source.url} className="font-semibold text-accent hover:underline">Manual — {source.title}</Link></span>)}</p>}
@@ -285,3 +285,17 @@ export default function TicketShow({ auth, ticket, comments = [], canManage = fa
         </>
     );
 }
+
+/**
+ * LF-100882 (t3z on #1221) — a MIDA comment is model text built from the ticket (third-party text):
+ * a link planted there stays clickable for whoever reads the ticket. Only the destinations of
+ * midaLinkHref keep a link; people's comments keep the rule above.
+ */
+const midaMarkdownComponents = {
+    ...markdownComponents,
+    a: ({ href, children }) => {
+        const safe = midaLinkHref(href, typeof window !== "undefined" ? window.location.origin : null);
+        if (!safe) return <span>{children}</span>;
+        return <a href={safe} className="text-accent underline underline-offset-2" {...(/^https?:\/\//i.test(safe) ? { target: "_blank", rel: "noopener noreferrer" } : {})}>{children}</a>;
+    },
+};

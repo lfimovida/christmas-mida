@@ -81,12 +81,18 @@
     return el.getClientRects().length > 0;
   }
 
-  function collectText() {
+  // LF-100716 (TOConline): the document plus its OPEN shadow roots (L.openRoots; closed ones stay invisible).
+  function roots() {
+    return L.openRoots(document).roots;
+  }
+
+  function collectText(rootList) {
     var parts = [];
     var total = 0;
     if (!document.body) return parts;
-    var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     var seen = new WeakMap();
+    for (var r = 0; r < rootList.length && total < L.LIMITS.textChars * 2; r++) {
+    var walker = document.createTreeWalker(rootList[r] === document ? document.body : rootList[r], NodeFilter.SHOW_TEXT);
     for (var node = walker.nextNode(); node && total < L.LIMITS.textChars * 2; node = walker.nextNode()) {
       var t = node.nodeValue;
       if (!t || !t.trim()) continue;
@@ -101,14 +107,21 @@
       parts.push(t);
       total += t.length;
     }
+    }
     return parts;
   }
 
   function snapshot() {
-    document.querySelectorAll('[data-mida-n]').forEach(function (el) { el.removeAttribute('data-mida-n'); });
+    var rootList = roots();
+    rootList.forEach(function (r) {
+      r.querySelectorAll('[data-mida-n]').forEach(function (el) { el.removeAttribute('data-mida-n'); });
+    });
     lastLinks = new Map();
-    var anchors = Array.prototype.filter.call(document.querySelectorAll('a[href]'), function (a) {
-      return !L.isExcludedTextContainer(a.parentElement) && visible(a);
+    var anchors = [];
+    rootList.forEach(function (r) {
+      Array.prototype.forEach.call(r.querySelectorAll('a[href]'), function (a) {
+        if (!L.isExcludedTextContainer(L.parentOf(a)) && visible(a)) anchors.push(a);
+      });
     });
     var candidates = anchors.map(function (a) {
       return { text: a.innerText || a.getAttribute('title') || a.getAttribute('aria-label') || '', rawHref: a.getAttribute('href') };
@@ -116,7 +129,7 @@
     var res = L.assembleSnapshot({
       url: location.href,
       title: document.title,
-      textParts: collectText(),
+      textParts: collectText(rootList),
       candidates: candidates,
     });
     res.tagged.forEach(function (t) {
@@ -145,7 +158,7 @@
   async function click(n, cmd, ctx) {
     var el = linkFor(n);
     if (!el) return { ok: false, error: 'element_not_found' };
-    var g = L.clickGuard(el, cmd, { pageUrl: location.href, builtIn: ctx.builtIn, hosts: ctx.hosts });
+    var g = L.clickGuard(el, cmd, { pageUrl: location.href, builtIn: ctx.builtIn, hosts: ctx.hosts, web: ctx.web === true, allow: ctx.allow });
     if (!g.ok) { log(g.error); return g; }
     await pointAt(el);
     if (g.kind === 'href') {
@@ -167,9 +180,9 @@
   async function resolveDownload(n, cmd, ctx) {
     var el = linkFor(n);
     if (!el) return { ok: false, error: 'element_not_found' };
-    var g = L.clickGuard(el, cmd, { pageUrl: location.href, builtIn: ctx.builtIn, hosts: ctx.hosts });
+    var g = L.clickGuard(el, cmd, { pageUrl: location.href, builtIn: ctx.builtIn, hosts: ctx.hosts, web: ctx.web === true, allow: ctx.allow });
     if (!g.ok) { log(g.error); return g; }
-    if (g.kind === 'href' && !L.fetchAllowed(g.href, location.href, ctx.builtIn, ctx.hosts)) {
+    if (g.kind === 'href' && !L.fetchAllowed(g.href, location.href, ctx.builtIn, ctx.hosts, ctx.web === true, ctx.allow)) {
       return { ok: false, error: 'host_not_allowed' };
     }
     await pointAt(el);

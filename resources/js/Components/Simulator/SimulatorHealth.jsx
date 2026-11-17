@@ -20,6 +20,7 @@ import { fetchWithCsrfRetry } from "@/lib/fetchWithCsrfRetry";
 import { validateHealthForm, householdWithoutRow, clearedHousehold } from "@/lib/healthFormRules";
 import { simulatorFailureContact } from "@/lib/simulatorFailureContact";
 import { withHoneypot } from "@/lib/publicHoneypot";
+import { pushUrlKeepingPage } from "@/lib/historyGuard";
 
 export default function SimulatorHealth({ familyRelationships, isPublic = false, consultor = null }) {
     const [loading, setLoading] = useState(false);
@@ -356,7 +357,7 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false,
 
                                         // Update URL for Google Analytics tracking (public simulator only)
                                         if (isPublic) {
-                                            window.history.pushState({}, '', '/simulacao-concluida-saude');
+                                            pushUrlKeepingPage('/simulacao-concluida-saude');
                                         }
 
                                         // Track conversion for public simulator
@@ -391,7 +392,7 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false,
                 {resultsSlot === "results" && <SimulatorHealthResult data={resultData} simulationToken={resultData.simulation_token} isPublic={isPublic} onNewSimulation={() => {
                     // Restore original URL for Google Analytics tracking (public simulator only)
                     if (isPublic) {
-                        window.history.pushState({}, '', '/publico/simular/saude');
+                        pushUrlKeepingPage('/publico/simular/saude');
                     }
                 }} />}
                 </div>
