@@ -1,0 +1,90 @@
+<?php
+
+namespace App\Services\TeamWhatsApp;
+
+/**
+ * LF-1772 — modelos de WhatsApp das equipas, escritos a partir dos emails que
+ * já enviamos ao cliente (o mesmo pedido, em poucas linhas).
+ *
+ * Fora da janela de 24 h a Meta só deixa enviar um modelo aprovado. Estes
+ * textos ainda NÃO estão aprovados: quem os submete à Meta é o Ricardo
+ * (decisão do André, 15/11). Até lá o painel diz «por aprovar na Meta» e,
+ * como na fase 1 do LF-100389, nada sai: a mensagem grava-se como simulação.
+ *
+ * {nome} = primeiro nome do cliente (sem nome: «Olá!»); {consultor} = nome de quem envia.
+ */
+final class TeamWhatsAppTemplates
+{
+    public const TEMPLATES = [
+        'imobiliario' => [
+            // real_estate_property_documents_request
+            'documentos_imovel' => [
+                'label' => 'Pedido de documentos do imóvel',
+                'from_email' => 'Documentos do imóvel',
+                'text' => 'Olá {nome}! Para podermos promover o seu imóvel precisamos de alguns documentos. Enviámos-lhe por email o link para os enviar, um a um, em PDF ou numa fotografia legível. Qualquer dúvida, estou disponível. {consultor}, Grupo L&F',
+            ],
+            // real_estate_owner_reminder
+            'lembrete_acao' => [
+                'label' => 'Lembrete: o processo aguarda a sua ação',
+                'from_email' => 'Lembrete ao proprietário',
+                'text' => 'Olá {nome}! O processo de mediação do seu imóvel aguarda um passo da sua parte para continuar. Enviámos-lhe os detalhes por email. Se precisar de ajuda, responda a esta mensagem. {consultor}, Grupo L&F',
+            ],
+            // real_estate_cpcv_signature_request
+            'cpcv_assinado' => [
+                'label' => 'Falta o CPCV assinado',
+                'from_email' => 'CPCV assinado',
+                'text' => 'Olá {nome}! Para avançarmos com o negócio falta-nos o contrato-promessa (CPCV) assinado. Pode enviá-lo pelo link que seguiu por email: basta o PDF ou uma fotografia legível de todas as páginas. {consultor}, Grupo L&F',
+            ],
+        ],
+        'seguros' => [
+            // policy_created_client
+            'apolice_emitida' => [
+                'label' => 'Apólice emitida',
+                'from_email' => 'Apólice emitida (pedido de feedback)',
+                'text' => 'Olá {nome}! A sua apólice foi emitida. Obrigado pela confiança no Grupo L&F. Se tiver alguma dúvida sobre a apólice, responda a esta mensagem. {consultor}, Grupo L&F',
+            ],
+        ],
+    ];
+
+    /** Os modelos de uma equipa, já preenchidos para o painel. */
+    public static function forTeam(string $team, ?string $clientName, ?string $consultantName): array
+    {
+        $out = [];
+        foreach (self::TEMPLATES[$team] ?? [] as $key => $tpl) {
+            $out[] = [
+                'key' => $key,
+                'label' => $tpl['label'],
+                'from_email' => $tpl['from_email'],
+                'text' => self::fill($tpl['text'], $clientName, $consultantName),
+                'meta_approved' => false,
+            ];
+        }
+
+        return $out;
+    }
+
+    /** O texto final de um modelo; null quando a chave não é desta equipa. */
+    public static function render(string $team, string $key, ?string $clientName, ?string $consultantName): ?string
+    {
+        $tpl = self::TEMPLATES[$team][$key] ?? null;
+
+        return $tpl === null ? null : self::fill($tpl['text'], $clientName, $consultantName);
+    }
+
+    private static function fill(string $text, ?string $clientName, ?string $consultantName): string
+    {
+        $first = trim((string) strtok(trim((string) $clientName), ' '));
+        // The RVS holder name comes in capitals («MARIA»): greet «Maria». A name
+        // already in mixed or lower case is the client's own spelling: keep it.
+        if ($first !== '' && mb_strtoupper($first, 'UTF-8') === $first && mb_strtolower($first, 'UTF-8') !== $first) {
+            $first = mb_convert_case(mb_strtolower($first, 'UTF-8'), MB_CASE_TITLE, 'UTF-8');
+        }
+        // No known name: greet without one («Olá!»), never with a role or «cliente».
+        $text = $first !== '' ? str_replace('{nome}', $first, $text) : str_replace(' {nome}', '', $text);
+        $consultant = trim((string) $consultantName);
+
+        return $consultant !== ''
+            ? str_replace('{consultor}', $consultant, $text)
+            : str_replace('{consultor}, ', '', $text);
+    }
+}

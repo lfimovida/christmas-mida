@@ -6,6 +6,7 @@ use App\Http\Controllers\ProposalsController;
 use App\Models\GeneralSetting;
 use App\Models\Policy;
 use App\Models\RealEstateProcess;
+use App\Models\RealEstateReminderLog;
 use App\Models\TeamWhatsAppMessage;
 use App\Models\User;
 use App\Services\Reminders\ClientContactResolver;
@@ -43,6 +44,9 @@ final class TeamWhatsApp
 
     /** Mensagens mostradas no painel (as mais recentes). */
     public const PANEL_LIMIT = 200;
+
+    /** LF-1772: a janela de serviço da Meta (texto livre) dura 24 h depois da última mensagem do cliente. */
+    public const WINDOW_HOURS = 24;
 
     /** @return array{phone: ?string, active: bool} */
     public static function teamNumber(string $team): array
@@ -127,6 +131,26 @@ final class TeamWhatsApp
 
     // ------------------------------------------------------------- painéis
 
+    /**
+     * The client's real name, or null when none is known. The templates are
+     * filled with this one value both in the panel preview and when sending,
+     * so what the team reads is what is recorded (and, in phase 2, sent).
+     * A role label («Tomador», «Proprietário») is only a display fallback.
+     */
+    public static function policyClientName(?array $contact, Policy $policy): ?string
+    {
+        $name = trim((string) (($contact['name'] ?? null) ?: $policy->holder_name));
+
+        return $name !== '' ? $name : null;
+    }
+
+    public static function realEstateClientName(RealEstateProcess $process): ?string
+    {
+        $name = trim((string) $process->owner_name);
+
+        return $name !== '' ? $name : null;
+    }
+
     public static function panelForPolicy(?User $user, Policy $policy): ?array
     {
         if (! Features::whatsappTeams() || ! self::policyVisibleTo($user, $policy)) {
@@ -141,8 +165,9 @@ final class TeamWhatsApp
             team: 'seguros',
             subjectType: self::SUBJECT_POLICY,
             subjectId: (int) $policy->id,
-            clientName: $contact['name'] ?: ($policy->holder_name ?: 'Tomador'),
+            clientName: self::policyClientName($contact, $policy) ?? 'Tomador',
             clientRole: 'Tomador',
+            greetName: self::policyClientName($contact, $policy),
             // LF-100239: a página só mostra o contacto quando há razão para
             // ligar; o painel nunca mostra o número inteiro, para não ser o
             // atalho que essa regra fecha.
@@ -150,6 +175,10 @@ final class TeamWhatsApp
             phoneUsable: $e164 !== null,
             consent: ['ok' => false, 'label' => 'Consentimento WhatsApp por registar (os seguros ainda não o recolhem)'],
             canWrite: self::policyWritableBy($user, $policy),
+            senderName: $user->name,
+            // Os seguros ainda não registam, por apólice, os emails ao cliente:
+            // a linha do tempo mostra só o WhatsApp (LF-1772, fatia 1).
+            emails: [],
             sendRoute: route('team-whatsapp.send', ['subject' => 'apolice', 'id' => $policy->id]),
             injectRoute: route('team-whatsapp.simulate-inbound', ['subject' => 'apolice', 'id' => $policy->id]),
         );
@@ -168,8 +197,9 @@ final class TeamWhatsApp
             team: 'imobiliario',
             subjectType: self::SUBJECT_REAL_ESTATE,
             subjectId: (int) $process->id,
-            clientName: $process->owner_name ?: 'Proprietário',
+            clientName: self::realEstateClientName($process) ?? 'Proprietário',
             clientRole: 'Proprietário',
+            greetName: self::realEstateClientName($process),
             // O número do proprietário já está na própria página.
             clientPhoneLabel: $e164,
             phoneUsable: $e164 !== null,
@@ -177,15 +207,17 @@ final class TeamWhatsApp
                 ? ['ok' => true, 'label' => 'RGPD do proprietário assinado · consentimento WhatsApp por registar']
                 : ['ok' => false, 'label' => 'RGPD do proprietário por assinar · consentimento WhatsApp por registar'],
             canWrite: $canWrite,
+            senderName: $user->name,
+            emails: self::realEstateEmails($process),
             sendRoute: route('team-whatsapp.send', ['subject' => 'imobiliario', 'id' => $process->id]),
             injectRoute: route('team-whatsapp.simulate-inbound', ['subject' => 'imobiliario', 'id' => $process->id]),
         );
     }
 
     private static function panel(
-        string $team, string $subjectType, int $subjectId, string $clientName, string $clientRole,
+        string $team, string $subjectType, int $subjectId, string $clientName, string $clientRole, ?string $greetName,
         ?string $clientPhoneLabel, bool $phoneUsable, array $consent, bool $canWrite,
-        string $sendRoute, string $injectRoute,
+        ?string $senderName, array $emails, string $sendRoute, string $injectRoute,
     ): array {
         $number = self::teamNumber($team);
         $messages = TeamWhatsAppMessage::query()
@@ -226,8 +258,87 @@ final class TeamWhatsApp
             'simulation' => true,
             'max_body' => self::MAX_BODY,
             'messages' => $messages,
+            // LF-1772: Comunicações = WhatsApp + emails ao cliente, mais recente em cima.
+            'timeline' => self::timeline($messages, $emails),
+            'window' => self::window($subjectType, $subjectId),
+            'templates' => TeamWhatsAppTemplates::forTeam($team, $greetName, $senderName),
             'routes' => ['send' => $sendRoute, 'simulate_inbound' => $injectRoute],
         ];
+    }
+
+    /**
+     * LF-1772: a janela de 24 h. Aberta até 24 h depois da última mensagem
+     * recebida do cliente; sem nenhuma, fechada (só modelo). Fase 1: as
+     * recebidas são simuladas, e contam na mesma, para a demonstração.
+     *
+     * @return array{open: bool, until: ?string, until_formatted: ?string}
+     */
+    public static function window(string $subjectType, int $subjectId, ?\Carbon\CarbonInterface $now = null): array
+    {
+        $last = TeamWhatsAppMessage::query()
+            ->where('subject_type', $subjectType)
+            ->where('subject_id', $subjectId)
+            ->where('direction', 'inbound')
+            ->max('created_at');
+        if ($last === null) {
+            return ['open' => false, 'until' => null, 'until_formatted' => null];
+        }
+        $until = \Illuminate\Support\Carbon::parse($last)->addHours(self::WINDOW_HOURS);
+        $now ??= now();
+
+        return [
+            'open' => $now->lt($until),
+            'until' => $until->toIso8601String(),
+            'until_formatted' => $until->copy()->timezone('Europe/Lisbon')->format('d/m/Y H:i'),
+        ];
+    }
+
+    /**
+     * Emails ao proprietário que a plataforma regista por processo: os
+     * lembretes (automáticos e manuais). O endereço já está na página.
+     */
+    public static function realEstateEmails(RealEstateProcess $process): array
+    {
+        return RealEstateReminderLog::query()
+            ->where('real_estate_process_id', $process->id)
+            ->with('sender:id,name')
+            ->orderByDesc('sent_at')
+            ->orderByDesc('id')
+            ->limit(self::PANEL_LIMIT)
+            ->get()
+            ->map(fn (RealEstateReminderLog $l) => [
+                'key' => 'email-' . $l->id,
+                'channel' => 'email',
+                'direction' => 'outbound',
+                'author' => $l->kind === RealEstateReminderLog::KIND_AUTO ? 'Envio automático' : ($l->sender?->name ?? 'Equipa'),
+                'body' => 'Assunto: ' . ($l->subject ?: 'Lembrete'),
+                'status_label' => $l->kind === RealEstateReminderLog::KIND_AUTO ? 'Lembrete automático' : 'Lembrete enviado',
+                'at' => $l->sent_at?->toIso8601String(),
+                'at_formatted' => $l->sent_at?->timezone('Europe/Lisbon')->format('d/m/Y H:i'),
+            ])
+            ->all();
+    }
+
+    /** Uma lista só, mais recente em cima. */
+    private static function timeline(array $messages, array $emails): array
+    {
+        $items = array_map(fn (array $m) => [
+            'key' => 'wa-' . $m['id'],
+            'channel' => 'whatsapp',
+            'direction' => $m['direction'],
+            'author' => $m['author'],
+            'body' => $m['body'],
+            'status_label' => $m['status_label'],
+            'at' => $m['at'],
+            'at_formatted' => $m['at_formatted'],
+        ], $messages);
+        $items = array_merge($items, $emails);
+        // Por instante (não por texto: os ISO podem vir com fusos diferentes);
+        // empate: a ordem em que foram gravadas (id), para ser estável.
+        usort($items, fn ($a, $b) => [strtotime((string) $b['at']), $b['channel'], (int) substr($b['key'], strrpos($b['key'], '-') + 1)]
+            <=> [strtotime((string) $a['at']), $a['channel'], (int) substr($a['key'], strrpos($a['key'], '-') + 1)]);
+
+        return $items;
     }
 
     /**
