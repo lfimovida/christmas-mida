@@ -352,6 +352,9 @@ class RgpdErasureCopiesTest extends TestCase
             'nome completado, o mesmo email e telefone' => [['name' => 'Pessoa Sintética Silva'], true],
             'nome abreviado, o mesmo email e telefone' => [['name' => 'Pessoa'], true],
             'nome completado, só o telefone' => [['email' => null, 'name' => 'Pessoa Sintética Silva'], false],
+            // t3y: palavras parecidas não são o mesmo nome («Ana» / «Anabela»): fica para confirmar.
+            'nome parecido mas outro (Pessoa/Pessoal), o mesmo email e telefone' => [['name' => 'Pessoal'], false],
+            'nome parecido mas outro (Pessoal Sintética), o mesmo email e telefone' => [['name' => 'Pessoal Sintética'], false],
         ];
     }
 
