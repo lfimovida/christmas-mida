@@ -140,7 +140,9 @@ class PublicTokenBackRedirectTest extends TestCase
         }
         $this->inertiaNoReferer()->post("{$page}/upload", $this->uploadPayload($p))
             ->assertRedirect($page)
-            ->assertSessionHasErrors(['file' => 'Estás a enviar muitos ficheiros seguidos. Espera um minuto e carrega os restantes.']);
+            ->assertSessionHasErrors('file');
+        // The limiter's own message (its wording is LF-101052's), not a plain validation error.
+        $this->assertStringContainsString('muitos ficheiros seguidos', session('errors')->first('file'));
     }
 
     public function test_a_removal_after_opening_a_file_returns_to_the_link_page(): void
