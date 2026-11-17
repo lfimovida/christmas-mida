@@ -52,6 +52,40 @@ const DOC_INSTRUCTIONS = {
 };
 const HOWTO_STEPS = [1, 2, 3];
 
+// Os erros locais podem ser traduzidos a cada render. As mensagens do
+// servidor já vêm traduzidas no idioma que estava ativo ao enviar o pedido.
+function useDocumentError() {
+    const { t, lang } = useT(dict);
+    const [error, setError] = useState(null);
+    const currentLang = useRef(lang);
+
+    useEffect(() => {
+        currentLang.current = lang;
+        setError((previous) => (previous?.lang && previous.lang !== lang ? null : previous));
+    }, [lang]);
+
+    const onRequestError = (field, fallbackKey) => {
+        const requestLang = currentLang.current;
+        return (errors) => {
+            const message = errors?.[field];
+        if (!message || requestLang !== currentLang.current) {
+            setError({ key: fallbackKey });
+            return;
+        }
+
+        setError({ message, lang: requestLang });
+    };
+
+    };
+
+    return {
+        message: error?.key ? t(error.key) : error?.lang === lang ? error.message : null,
+        clear: () => setError(null),
+        show: (key) => setError({ key }),
+        onRequestError,
+    };
+}
+
 // LF-1814: o que a equipa escreveu à mão (nota da devolução, nota de um
 // ficheiro) fica em português; noutra língua diz-se que não foi traduzido.
 function TeamWritten({ children, className, as: Tag = "p" }) {
@@ -69,7 +103,7 @@ function DocumentUploadSlot({ token, requiredDocId, holderId, holderLabel, holde
     const [isUploading, setIsUploading] = useState(false);
     const [removingId, setRemovingId] = useState(null);
     const [confirmId, setConfirmId] = useState(null);
-    const [errorMessage, setErrorMessage] = useState(null);
+    const { message: errorMessage, clear, show, onRequestError } = useDocumentError();
     const { t, rich } = useT(dict);
     const b = { b: (c) => <strong>{c}</strong> };
 
@@ -81,7 +115,7 @@ function DocumentUploadSlot({ token, requiredDocId, holderId, holderLabel, holde
     const uploadFiles = async (fileList) => {
         const files = Array.from(fileList || []);
         if (!files.length || disabled) return;
-        setErrorMessage(null);
+        clear();
         setIsUploading(true);
         for (const original of files) {
             let file = original;
@@ -91,14 +125,14 @@ function DocumentUploadSlot({ token, requiredDocId, holderId, holderLabel, holde
                     file = await maybeCompressImage(file);
                 } catch (err) {
                     if (err?.imageTooLarge) {
-                        setErrorMessage(t("upload.size_error"));
+                        show("upload.size_error");
                         continue;
                     }
                     // Other compression errors fall through — maybeCompressImage
                     // already returns the original file in that case.
                 }
             } else if (file.size > MAX_UPLOAD_BYTES) {
-                setErrorMessage(t("upload.size_error"));
+                show("upload.size_error");
                 continue;
             }
 
@@ -111,7 +145,7 @@ function DocumentUploadSlot({ token, requiredDocId, holderId, holderLabel, holde
                 router.post(route("public.docs.upload", { token }), formData, {
                     forceFormData: true,
                     preserveScroll: true,
-                    onError: (errors) => setErrorMessage(errors?.file || t("upload.failed")),
+                    onError: onRequestError("file", "upload.failed"),
                     onFinish: resolve,
                 });
             });
@@ -122,12 +156,12 @@ function DocumentUploadSlot({ token, requiredDocId, holderId, holderLabel, holde
 
     const removeFile = (documentId) => {
         if (disabled) return;
-        setErrorMessage(null);
+        clear();
         setRemovingId(documentId);
         router.delete(route("public.docs.delete", { token }), {
             data: { document_id: documentId },
             preserveScroll: true,
-            onError: (errors) => setErrorMessage(errors?.file || t("remove.failed")),
+            onError: onRequestError("file", "remove.failed"),
             onFinish: () => setRemovingId(null),
         });
     };
@@ -336,7 +370,7 @@ function DocumentUploadSlot({ token, requiredDocId, holderId, holderLabel, holde
  */
 function PropertyDocumentsSection({ token, propertyRequest }) {
     const [sending, setSending] = useState(false);
-    const [error, setError] = useState(null);
+    const { message: error, clear, onRequestError } = useDocumentError();
     const { t, rich } = useT(dict);
     const b = { b: (c) => <strong>{c}</strong> };
     const slots = propertyRequest.slots || [];
@@ -348,10 +382,10 @@ function PropertyDocumentsSection({ token, propertyRequest }) {
     const send = () => {
         if (sending || !anyFile) return;
         setSending(true);
-        setError(null);
+        clear();
         router.post(route("public.docs.property-submit", { token }), {}, {
             preserveScroll: true,
-            onError: (errors) => setError(errors?.property_submit || t("property.send_failed")),
+            onError: onRequestError("property_submit", "property.send_failed"),
             onFinish: () => setSending(false),
         });
     };
@@ -477,7 +511,7 @@ function DocumentsRequestPage({
     const [showInfo, setShowInfo] = useState(false);
     // Recusa do servidor ao submeter (ex.: pedido já encerrado): sem isto o botão
     // parava de rodar e o cliente não via nada (LF-100470).
-    const [submitError, setSubmitError] = useState(null);
+    const { message: submitError, clear: clearSubmitError, onRequestError } = useDocumentError();
     const { t, rich } = useT(dict);
     const b = { b: (c) => <strong>{c}</strong> };
     // «titular» / «sócio-gerente» vêm do servidor em português.
@@ -492,10 +526,10 @@ function DocumentsRequestPage({
         setShowConfirm(false);
         if (!canSubmit || isSubmitting) return;
         setIsSubmitting(true);
-        setSubmitError(null);
+        clearSubmitError();
         router.post(route('public.docs.submit', { token }), {}, {
             preserveScroll: true,
-            onError: (errors) => setSubmitError(errors?.submit || t("submit.failed")),
+            onError: onRequestError("submit", "submit.failed"),
             onFinish: () => setIsSubmitting(false),
         });
     };

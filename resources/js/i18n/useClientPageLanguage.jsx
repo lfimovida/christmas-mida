@@ -23,19 +23,17 @@ export function ClientPageLanguageProvider({ children }) {
     const [chosen, setChosen] = useState(() => (typeof window === "undefined" ? null : readStored()));
     const lang = pickLanguage(chosen, enabled);
 
-    // The server answers in the same language (validation errors, refusals:
-    // lang/en.json via the ClientPageLocale middleware). Inertia visits go
-    // through this axios, so the header rides on every post/delete of the page.
-    // <html lang> follows the language actually shown, also on a reload with
-    // «en» stored (setLanguage alone only covered a click; revisão t40).
+    // <html lang> follows the page, including reloads with English stored.
+    // Inertia keeps the same document when navigating to other pages.
     useEffect(() => {
-        try {
-            document.documentElement.lang = lang === "pt" ? "pt-PT" : lang;
-        } catch {
-            /* sem documento */
-        }
+        const root = typeof document === "undefined" ? null : document.documentElement;
+        if (!root) return undefined;
+        const previous = root.lang;
+        root.lang = lang === "pt" ? "pt-PT" : lang;
+        return () => { root.lang = previous; };
     }, [lang]);
 
+    // The same axios instance carries the language on Inertia requests.
     useEffect(() => {
         applyLanguageHeader(axios.defaults.headers.common, lang);
         return () => {

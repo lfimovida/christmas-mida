@@ -15,6 +15,8 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
+import React from 'react';
+import { act, render as renderInteractive } from './reactHarness.mjs';
 import { loadPage, renderPage, plain } from './renderPage.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -123,7 +125,7 @@ for (const f of MIGRATED) {
 
 // ── 4. a página de documentos, renderizada ───────────────────────────────────
 const stub = `
-export const router = { post() {}, get() {}, visit() {}, delete() {}, on() { return () => {}; } };
+export const router = { post(...args) { globalThis.__documentPost?.(...args); }, get() {}, visit() {}, delete() {}, on() { return () => {}; } };
 export const usePage = () => ({ props: { errors: {}, auth: { user: null }, creditIntermediary: { entity: 'LIBERDADE FINANCEIRA, LDA', nif: '517750201', group: 'G', bdpRegistrationNumber: '1', address: 'a', addressFull: 'a', lenders: [], lendersSentence: '' }, features: globalThis.__features ?? {} } });
 export const Link = ({ children }) => children ?? null;
 export const Head = () => null;
@@ -165,6 +167,9 @@ test('flag com en e inglês escolhido: inglês, aviso, nota da equipa marcada', 
     assert.ok(text.includes('Documents required for'), text.slice(0, 300));
     assert.ok(text.includes('This link is personal and must not be shared.'));
     assert.ok(text.includes('The Portuguese text is the one that applies.'), 'o aviso');
+    const backButton = html.match(/<button\b[^>]*>View in Portuguese<\/button>/)?.[0];
+    assert.ok(backButton, 'o aviso tem um botão para voltar à versão portuguesa');
+    assert.doesNotMatch(backButton, /\blang="pt-PT"/, 'o rótulo inglês deve ser lido em inglês');
     assert.ok(html.includes('<span lang="pt-PT">Falta a página 2 do recibo.</span>'), 'a nota da gestora fica em português, marcada');
     assert.ok(text.includes('Written in Portuguese by your credit manager; not translated.'));
     assert.ok(text.includes('Front of ID card') && text.includes('Upload front'));
@@ -225,8 +230,87 @@ test('translateRich: «<b>» num nome (variável) fica texto; a marcação do di
     assert.doesNotMatch(hook, /parseRich\(t\(/, 'o rich() voltava a ler a marcação depois das variáveis');
 });
 
-test('<html lang> segue a língua mostrada também ao recarregar (efeito no provider, não só no clique)', () => {
-    const hook = readFileSync(join(root, 'resources/js/i18n/useClientPageLanguage.jsx'), 'utf8');
-    assert.match(hook, /useEffect\(\(\) => \{\s*try \{\s*document\.documentElement\.lang = lang === "pt" \? "pt-PT" : lang;[\s\S]*?\}, \[lang\]\);/);
-    assert.match(readFileSync(join(root, 'resources/views/app.blade.php'), 'utf8'), /<html lang="pt-PT">/, 'premissa: em português o valor é o de hoje');
+const InteractiveDocumentsRequest = await loadPage('Public/DocumentsRequest.jsx', { inertiaStub: stub });
+const textOf = (node) => node.text ?? (node.children ?? []).map(textOf).join('');
+function findElement(node, predicate) {
+    if (predicate(node)) return node;
+    for (const child of node.children ?? []) {
+        const match = findElement(child, predicate);
+        if (match) return match;
+    }
+    return null;
+}
+
+function mountEnglishDocuments(t) {
+    const rootElement = { lang: 'pt-PT' };
+    globalThis.__features = { clientPageLanguages: ['en'] };
+    globalThis.window = {
+        location: { origin: 'https://lf.test', href: 'https://lf.test/docs/tok', search: '' },
+        localStorage: { getItem: () => 'en', setItem() {} },
+    };
+    globalThis.document = { querySelector: () => null, getElementById: () => null, documentElement: rootElement };
+    let tree;
+    const unmount = () => {
+        tree?.unmount();
+        tree = null;
+    };
+    t.after(() => {
+        unmount();
+        delete globalThis.__features;
+        delete globalThis.__documentPost;
+        delete globalThis.window;
+        delete globalThis.document;
+    });
+    tree = renderInteractive(React.createElement(InteractiveDocumentsRequest, props));
+    return { tree, rootElement, unmount };
+}
+
+test('<html lang> segue o inglês guardado e volta a português quando se sai da página', (t) => {
+    const { rootElement, unmount } = mountEnglishDocuments(t);
+    assert.equal(rootElement.lang, 'en');
+    unmount();
+    assert.equal(rootElement.lang, 'pt-PT');
+});
+
+test('o aviso de ficheiro acima de 16 MB acompanha a mudança de idioma sem recarregar', async (t) => {
+    const { tree } = mountEnglishDocuments(t);
+    const upload = findElement(tree, (node) => node.type === 'input' && node.props.type === 'file');
+    const file = { name: 'teste.pdf', type: 'application/pdf', size: 17 * 1024 * 1024 };
+    await act(() => upload.props.onChange({ target: { files: [file] } }));
+    assert.match(textOf(tree), /The file was not uploaded correctly/);
+
+    const back = findElement(tree, (node) => node.type === 'button' && textOf(node) === 'View in Portuguese');
+    act(() => back.props.onClick());
+    assert.match(textOf(tree), /O ficheiro não foi carregado corretamente/);
+    assert.doesNotMatch(textOf(tree), /The file was not uploaded correctly/);
+});
+
+test('se o idioma mudar durante o pedido, a falha mostra o aviso na língua atual', async (t) => {
+    const { tree } = mountEnglishDocuments(t);
+    const upload = findElement(tree, (node) => node.type === 'input' && node.props.type === 'file');
+    const secondUpload = findElement(tree, (node) => node !== upload && node.type === 'input' && node.props.type === 'file');
+    const file = { name: 'teste.pdf', type: 'application/pdf', size: 100 };
+    const selectFile = (input) => input.props.onChange({ target: { files: [file] } });
+
+    globalThis.__documentPost = (_url, _data, visit) => {
+        visit.onError({ file: 'The document could not be saved.' });
+        visit.onFinish();
+    };
+    await act(() => selectFile(upload));
+    assert.match(textOf(tree), /The document could not be saved/);
+
+    let pending;
+    globalThis.__documentPost = (_url, _data, visit) => { pending = visit; };
+    let uploading;
+    act(() => { uploading = selectFile(secondUpload); });
+    assert.ok(pending, 'o pedido foi enviado antes de mudar de idioma');
+    const back = findElement(tree, (node) => node.type === 'button' && textOf(node) === 'View in Portuguese');
+    act(() => back.props.onClick());
+    await act(async () => {
+        pending.onError({ file: 'This document is not part of the request.' });
+        pending.onFinish();
+        await uploading;
+    });
+    assert.doesNotMatch(textOf(tree), /The document could not be saved|This document is not part of the request/);
+    assert.match(textOf(tree), /Falha ao enviar\./);
 });

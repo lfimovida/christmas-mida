@@ -20,7 +20,6 @@ export default function TranslationNotice({ className = "" }) {
                 <button
                     type="button"
                     onClick={() => setLanguage("pt")}
-                    lang="pt-PT"
                     className="inline-flex min-h-11 items-center font-bold underline sm:min-h-0"
                 >
                     {TEXT[lang].back}
