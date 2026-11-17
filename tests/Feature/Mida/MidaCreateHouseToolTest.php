@@ -116,6 +116,71 @@ class MidaCreateHouseToolTest extends TestCase
         $this->assertFalse((bool) $house->is_active);
     }
 
+    public function test_the_draft_holds_even_when_the_house_could_be_published(): void
+    {
+        // The screen publishes on create when is_active is absent and the house
+        // may be published (certificate or the management exception, LF-1502).
+        // Grant the exception the moment the row is born: only the tool's own
+        // is_active=false keeps Mida's house off the public site.
+        House::created(function (House $house) {
+            $house->forceFill(['energy_certificate_override_at' => now()])->saveQuietly();
+        });
+
+        [$ok, $data] = $this->tool($this->userWithRole('RealEstateManager'), self::FIELDS + ['dry_run' => false]);
+
+        $this->assertTrue($ok, json_encode($data));
+        $house = House::findOrFail($data['house_id']);
+        $this->assertTrue($house->mayBePublished(), 'precondition: the screen would publish this house');
+        $this->assertFalse((bool) $house->is_active, 'Mida never publishes');
+        $this->assertFalse($data['published']);
+    }
+
+    public function test_fields_outside_the_form_are_dropped(): void
+    {
+        $other = $this->userWithRole('RealEstateAgent');
+        $manager = $this->userWithRole('RealEstateManager');
+
+        [$ok, $data] = $this->tool($manager, self::FIELDS + [
+            'is_active' => true,
+            'energy_certificate_override' => true,
+            'agent_id' => $other->id,
+            'agent_name' => 'SMUGGLED',
+            'status' => 'approved',
+            'dry_run' => false,
+        ]);
+
+        $this->assertTrue($ok, json_encode($data));
+        $house = House::findOrFail($data['house_id']);
+        $this->assertFalse((bool) $house->is_active);
+        $this->assertNull($house->energy_certificate_override_at);
+        $this->assertNotSame($other->id, (int) $house->agent_id);
+        $this->assertNotSame('SMUGGLED', $house->agent_name);
+        $this->assertNotSame('approved', $house->status);
+    }
+
+    public function test_the_result_names_the_house_this_call_created(): void
+    {
+        // Someone else saves a house at the same address right after ours
+        // (higher id, same location/city): the result must still name ours.
+        $this->app->bind(\App\Http\Controllers\Admin\HouseController::class, fn () => new class extends \App\Http\Controllers\Admin\HouseController
+        {
+            public function store(\Illuminate\Http\Request $request)
+            {
+                $response = parent::store($request);
+                House::create(['location' => 'Rua MIDA_SINTETICA 1', 'city' => 'Vila Real', 'listing_type' => 'buy',
+                    'property_type' => 'Apartamento ALHEIO', 'price' => 1, 'bedrooms' => 1, 'bathrooms' => 1, 'area' => 1, 'is_active' => false]);
+
+                return $response;
+            }
+        });
+
+        [$ok, $data] = $this->tool($this->userWithRole('RealEstateManager'), self::FIELDS + ['dry_run' => false]);
+
+        $this->assertTrue($ok, json_encode($data));
+        $this->assertSame(2, House::count());
+        $this->assertSame('Moradia T3', House::findOrFail($data['house_id'])->property_type);
+    }
+
     public function test_the_screens_validation_still_applies(): void
     {
         [$ok] = $this->tool($this->userWithRole('RealEstateManager'), ['price' => 9999999999] + self::FIELDS + ['dry_run' => false]);

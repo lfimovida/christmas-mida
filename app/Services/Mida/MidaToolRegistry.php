@@ -2920,25 +2920,37 @@ class MidaToolRegistry
             ], fn ($v) => $v !== null));
         }
 
-        $before = (int) \App\Models\House::max('id');
-
-        return $this->invokeController(
-            fn () => app(\App\Http\Controllers\Admin\HouseController::class)->store($this->makeRequest($payload, $user)),
-            $user,
-            function () use ($before, $payload) {
-                // store() redirects to the list; the new row is the one after $before with these fields.
-                $house = \App\Models\House::where('id', '>', $before)
-                    ->where('location', $payload['location'])->where('city', $payload['city'])
-                    ->orderByDesc('id')->first();
-                if (! $house) {
-                    return $this->fail('O imóvel não parece ter sido criado.');
+        // store() redirects to the list without the id: the row is the one this
+        // call created (its own created event), never «the newest house with
+        // this address», which a parallel save by someone else could be.
+        $createdId = null;
+        $capturing = true;
+        \Illuminate\Support\Facades\Event::listen('eloquent.created: '.\App\Models\House::class,
+            function ($house) use (&$createdId, &$capturing) {
+                if ($capturing && $createdId === null) {
+                    $createdId = (int) $house->id;
                 }
+            });
 
-                return $this->ok(['success' => true, 'house_id' => $house->id, 'published' => false,
-                    'url' => '/admin/imoveis/'.$house->id.'/editar',
-                    'next' => 'Rascunho criado. Fotografias, documentos e publicação fazem-se no ecrã do imóvel.']);
-            }
-        );
+        try {
+            return $this->invokeController(
+                fn () => app(\App\Http\Controllers\Admin\HouseController::class)->store($this->makeRequest($payload, $user)),
+                $user,
+                function () use (&$createdId, &$capturing) {
+                    $capturing = false;
+                    $house = $createdId === null ? null : \App\Models\House::find($createdId);
+                    if (! $house) {
+                        return $this->fail('O imóvel não parece ter sido criado.');
+                    }
+
+                    return $this->ok(['success' => true, 'house_id' => $house->id, 'published' => (bool) $house->is_active,
+                        'url' => '/admin/imoveis/'.$house->id.'/editar',
+                        'next' => 'Rascunho criado. Fotografias, documentos e publicação fazem-se no ecrã do imóvel.']);
+                }
+            );
+        } finally {
+            $capturing = false;
+        }
     }
 
     private function createdLeadFromRedirect($response): array
