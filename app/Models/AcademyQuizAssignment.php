@@ -78,11 +78,18 @@ class AcademyQuizAssignment extends Model
      */
     public function getTargetTrainees()
     {
+        // LF-1852 — preventLazyLoading está ligado fora de produção: com duas ou
+        // mais inscrições, ler $e->trainee (e depois $trainee->user no envio do
+        // aviso) rebentava com LazyLoadingViolationException. Carregar tudo aqui.
         if ($this->trainee_id) {
+            $this->loadMissing('trainee.user');
+
             return collect([$this->trainee]);
         }
-        
+
         if ($this->class_id) {
+            $this->loadMissing('academyClass.enrollments.trainee.user');
+
             return $this->academyClass->enrollments->where('status', '!=', AcademyClassEnrollment::STATUS_DROPPED)->map(fn($e) => $e->trainee);
         }
         
