@@ -187,6 +187,7 @@ class MidaToolRegistry
         'get_academy_progress' => 'A ver o teu progresso na Academia…',
         'list_my_trainees' => 'A consultar os teus formandos…',
         'list_upcoming_trainings' => 'A consultar as próximas formações…',
+        'list_news' => 'A consultar as novidades…',
         'add_lead_note' => 'A registar a nota na lead…',
         'mark_notification_read' => 'A marcar a notificação como lida…',
         'add_process_note' => 'A registar a nota no processo…',
@@ -514,6 +515,11 @@ class MidaToolRegistry
             // The authenticated header offers the bell to every active profile
             // except VisualDesignerAccess, already checked above. Reads stay self-scoped.
             in_array($name, ['list_notifications', 'mark_notification_read'], true) => ! VisualDesignerAccess::restricts($user),
+            // LF-101042 — a banda «Novidades» e /noticias/{slug}: a mesma regra que
+            // NewsController (apiIndex/show recusam o Formando) e o layout (sem o
+            // 3D Designer). Pelo nome do papel, como o resto da Mida.
+            $name === 'list_news' => ! VisualDesignerAccess::restricts($user)
+                && ! in_array('Trainee', $user->getRoleNames()->all(), true),
             // These are general sources or the caller's own assistant/profile.
             // MidaController enforces MidaAccess; no private business page is needed.
             // LF-1559 — atrás da flag; cada destino de open_page verifica o
@@ -1079,6 +1085,7 @@ class MidaToolRegistry
                 'get_academy_progress' => $this->getAcademyProgress($args, $user),
                 'list_my_trainees' => $this->listMyTrainees($args, $user),
                 'list_upcoming_trainings' => $this->listUpcomingTrainings($args, $user),
+                'list_news' => $this->listNews($args),
                 'add_lead_note' => $this->addLeadNote($args, $user),
                 'mark_notification_read' => $this->markNotificationRead($args, $user),
                 'add_process_note' => $this->addProcessNote($args, $user),
@@ -2681,6 +2688,34 @@ class MidaToolRegistry
      * as trainer (sessions he leads). Nothing for anyone else: the academy
      * management calendars have their own role gate we do not reproduce here.
      */
+    /**
+     * LF-101042 — as novidades publicadas (campanhas, avisos da L&F), as mesmas
+     * que a banda «Novidades» da página inicial lê (NewsController::apiIndex:
+     * published, as mais recentes primeiro). Só leitura: ao contrário do
+     * apiIndex, nunca grava um slug em falta (a linha fica sem ligação).
+     */
+    private function listNews(array $args): array
+    {
+        $limit = min(max((int) ($args['limit'] ?? 5), 1), 10);
+        $rows = \App\Models\News::with('category:id,name')
+            ->where('published', true)
+            ->orderByDesc('published_at')
+            ->limit($limit)
+            ->get(['id', 'title', 'excerpt', 'slug', 'category_id', 'published_at']);
+
+        return $this->ok([
+            'returned' => $rows->count(),
+            'news' => $rows->map(fn ($n) => array_filter([
+                'title' => $n->title,
+                'category' => $n->category?->name,
+                'published_at' => optional($n->published_at)->toDateString(),
+                'excerpt' => $n->excerpt ? \Illuminate\Support\Str::limit(strip_tags((string) $n->excerpt), 240) : null,
+                'url' => $n->slug ? '/noticias/'.$n->slug : null,
+            ], fn ($v) => $v !== null && $v !== ''))->values()->all(),
+            'note' => 'Novidades publicadas na plataforma (banda «Novidades» da página inicial). Não são as notificações do sino.',
+        ]);
+    }
+
     private function listUpcomingTrainings(array $args, User $user): array
     {
         $limit = min(max((int) ($args['limit'] ?? 10), 1), 20);
@@ -4986,6 +5021,19 @@ class MidaToolRegistry
                         'type' => 'object',
                         'properties' => [
                             'search' => ['type' => 'string', 'description' => 'Filtrar por nome (opcional).'],
+                        ],
+                    ],
+                ],
+            ],
+            'list_news' => [
+                'roles' => '*',
+                'def' => [
+                    'name' => 'list_news',
+                    'description' => 'Lista as novidades publicadas pela L&F na plataforma (campanhas, avisos; a banda «Novidades» da página inicial), as mais recentes primeiro: título, categoria, data, resumo e ligação. Use para «notícias», «novidades», «campanhas». Não são as notificações do sino (list_notifications).',
+                    'parameters' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'limit' => ['type' => 'integer', 'description' => 'Máx. de novidades (1-10, por omissão 5).'],
                         ],
                     ],
                 ],
