@@ -714,6 +714,79 @@ class ClientLinksLifetimeTest extends TestCase
         $this->post($upload, [])->assertStatus(429);
     }
 
+    // LF-100646 × LF-100876: a rota do contrato leva os dois limitadores — o da
+    // main (public-token-upload, 30/120) e o do contrato (5 no link, 30 no IP).
+
+    public function test_the_contract_route_runs_both_limiters_with_hashed_keys(): void
+    {
+        $route = collect(app('router')->getRoutes())->first(fn ($r) => $r->getName() === 'public.real-estate-listing-contract.upload');
+        $this->assertContains('throttle:public-token-upload', $route->gatherMiddleware());
+        $this->assertContains('throttle:public-real-estate-listing-contract', $route->gatherMiddleware());
+
+        $request = $this->openContract($this->ownerProcess());
+        \Illuminate\Routing\Middleware\ThrottleRequests::shouldHashKeys(false);
+        try {
+            $this->post(route('public.real-estate-listing-contract.upload', ['token' => $request->token]), []);
+
+            $hash = hash('sha256', $request->token);
+            $ip = '127.0.0.1';
+            // Um pedido conta nos quatro baldes: os dois limitadores correram.
+            foreach (['public-token-upload:token-upload:'.$hash, 'public-token-upload:token-upload-ip:'.$ip,
+                'public-real-estate-listing-contract:re-contract-token:'.$hash, 'public-real-estate-listing-contract:re-contract-ip:'.$ip] as $key) {
+                $this->assertSame(1, \Illuminate\Support\Facades\RateLimiter::attempts($key), $key);
+            }
+            // E nenhum guarda o token em claro.
+            foreach (['public-token-upload:token-upload:', 'public-real-estate-listing-contract:re-contract-token:'] as $prefix) {
+                $this->assertSame(0, \Illuminate\Support\Facades\RateLimiter::attempts($prefix.$request->token), $prefix);
+            }
+        } finally {
+            \Illuminate\Routing\Middleware\ThrottleRequests::shouldHashKeys(true);
+        }
+    }
+
+    public function test_another_contract_link_keeps_its_own_count(): void
+    {
+        $first = $this->openContract($this->ownerProcess());
+        $second = $this->openContract($this->ownerProcess());
+        $uploadFirst = route('public.real-estate-listing-contract.upload', ['token' => $first->token]);
+
+        foreach (range(1, 5) as $ignored) {
+            $this->post($uploadFirst, [])->assertSessionHasErrors('file');
+        }
+        $this->post($uploadFirst, [])->assertStatus(429);
+
+        // Mesmo IP, outro link: o balde do link é outro (e o IP vai em 6 de 30).
+        $this->post(route('public.real-estate-listing-contract.upload', ['token' => $second->token]), [])
+            ->assertSessionHasErrors('file');
+    }
+
+    public function test_the_contract_upload_has_an_ip_ceiling_across_links(): void
+    {
+        // Variar o token não abre baldes sem fim: 30 por minuto no IP (tokens
+        // desconhecidos dão 404, mas contam), o 31.º é 429.
+        foreach (range(1, 30) as $ignored) {
+            $this->post(route('public.real-estate-listing-contract.upload', ['token' => \Illuminate\Support\Str::random(64)]), [])
+                ->assertNotFound();
+        }
+
+        $this->post(route('public.real-estate-listing-contract.upload', ['token' => \Illuminate\Support\Str::random(64)]), [])
+            ->assertStatus(429);
+    }
+
+    public function test_the_page_gets_the_field_error_instead_of_a_raw_429(): void
+    {
+        $request = $this->openContract($this->ownerProcess());
+        $upload = route('public.real-estate-listing-contract.upload', ['token' => $request->token]);
+
+        foreach (range(1, 5) as $ignored) {
+            $this->post($upload, [], ['X-Inertia' => 'true'])->assertSessionHasErrors('file');
+        }
+
+        $this->post($upload, [], ['X-Inertia' => 'true'])
+            ->assertRedirect()
+            ->assertSessionHasErrors(['file' => 'Está a enviar muitos ficheiros seguidos. Aguarde um minuto e carregue os restantes.']);
+    }
+
     // LF-100646 (adv-2 t41, MED): uma recusa/expiração ou uma retirada não é
     // rodada quando o email muda; o link antigo abre a página do estado, mas as
     // props não podem levar os dados do titular nem o endereço corrigido.
