@@ -3541,7 +3541,7 @@ class MidaToolRegistry
             return $this->fail('Os documentos só se pedem ao proprietário na etapa «' . $stage . '».');
         }
         if (! filter_var($process->owner_email, FILTER_VALIDATE_EMAIL)) {
-            return $this->fail('Indica um email válido do proprietário antes de pedir os documentos do imóvel.');
+            return $this->fail('Indique um email válido do proprietário antes de pedir os documentos do imóvel.');
         }
         $owed = array_column($process->propertyDocumentsOwedByOwner(), 'title');
         if ($owed === []) {
@@ -3623,25 +3623,18 @@ class MidaToolRegistry
             $house = \App\Models\House::find($houseId);
         }
 
-        // Só números com uma leitura: «250.000» é 250 mil para quem lê e 250
-        // para `numeric`; sem MidaEuroAmount neste ramo, recusa-se em vez de adivinhar.
-        $number = function ($value): ?float {
-            if (is_int($value) || is_float($value)) {
-                return (float) $value;
-            }
-            $value = trim((string) $value);
-
-            return preg_match('/^\d+$/', $value) === 1 ? (float) $value : null;
-        };
+        // Só números com uma leitura (MidaEuroAmount, LF-1830): «250.000» é 250
+        // mil, «92,5» é 92,5; «250,000» ou «1e5» recusam-se em vez de adivinhar.
+        $number = fn ($value): ?float => MidaEuroAmount::parse($value);
         $houseFields = [];
         if (! $existing) {
             $price = $number($args['house_price']);
             $area = $number($args['house_area']);
             if ($price === null || $price <= 0) {
-                return $this->fail('Preço do imóvel inválido: indique só o número em euros, sem pontos nem vírgulas (por exemplo 250000).');
+                return $this->fail('Preço do imóvel inválido: indique só o valor em euros, por exemplo 250000 ou 250.000.');
             }
             if ($area === null || $area <= 0) {
-                return $this->fail('Área bruta inválida: indique só o número de m², sem pontos nem vírgulas (por exemplo 108).');
+                return $this->fail('Área bruta inválida: indique só o número de m², por exemplo 108 ou 92,5.');
             }
             $houseFields = array_filter([
                 'location' => trim((string) $args['house_location']),
@@ -3684,6 +3677,8 @@ class MidaToolRegistry
                     : 'NOVO (fica pendente e fora do site até ao «Anúncio do Imóvel»): '.$houseFields['property_type'].', '.$houseFields['location'].', '.$houseFields['city'],
                 'preço pedido' => $house ? null : $fmt($houseFields['price']).' €',
                 'área bruta' => $house ? null : $fmt($houseFields['area']).' m²',
+                // t40 (LOW): venda ou arrendamento muda o que o preço quer dizer.
+                'negócio' => $house ? null : (($houseFields['listing_type'] ?? 'buy') === 'rent' ? 'arrendamento' : 'venda'),
                 'prioridade' => \App\Models\RealEstateProcess::PRIORITY_LABELS[$payload['priority'] ?? 'media'] ?? null,
                 'nota' => $payload['notes'] ?? null,
                 'depois' => 'o pedido RGPD ao proprietário envia-se a seguir, no processo',

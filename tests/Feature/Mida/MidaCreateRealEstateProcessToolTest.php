@@ -151,13 +151,32 @@ class MidaCreateRealEstateProcessToolTest extends TestCase
 
     public function test_a_price_or_area_with_more_than_one_reading_is_refused_before_the_preview(): void
     {
-        foreach (['house_price' => ['250.000', '250,000', '1e5', 'duzentos mil', 0, -5], 'house_area' => ['92,5', '1.200', 0]] as $field => $values) {
+        foreach (['house_price' => ['250,000', '1e5', '250000.555', 'duzentos mil', 0, -5], 'house_area' => ['92,555', '1e2', 0]] as $field => $values) {
             foreach ($values as $value) {
                 [$ok, $data] = $this->tool($this->consultant, $this->newHouse([$field => $value, 'dry_run' => true]));
                 $this->assertFalse($ok, "{$field} {$value}");
             }
         }
         [$ok, $data] = $this->tool($this->consultant, $this->newHouse(['house_price' => '250000', 'house_area' => 92.5, 'dry_run' => false]));
+        $this->assertTrue($ok, json_encode($data));
+        $this->assertEquals(250000, (float) House::sole()->price);
+        $this->assertEquals(92.5, (float) House::sole()->area);
+    }
+
+    /** t3z/t40 (LOW) — com MidaEuroAmount, «250.000» é 250 mil e «92,5» m² é 92,5: lido, mostrado e gravado assim. */
+    public function test_a_pt_pt_price_and_area_are_read_once_and_the_preview_names_the_deal(): void
+    {
+        [$ok, $data] = $this->tool($this->consultant, $this->newHouse(['house_price' => '250.000', 'house_area' => '92,5', 'dry_run' => true]));
+        $this->assertTrue($ok, json_encode($data));
+        $this->assertSame('250 000,00 €', $data['preview']['preço pedido']);
+        $this->assertSame('92,50 m²', $data['preview']['área bruta']);
+        $this->assertSame('venda', $data['preview']['negócio']);
+
+        [$ok, $data] = $this->tool($this->consultant, $this->newHouse(['house_listing_type' => 'rent', 'house_price' => 950, 'dry_run' => true]));
+        $this->assertTrue($ok, json_encode($data));
+        $this->assertSame('arrendamento', $data['preview']['negócio']);
+
+        [$ok, $data] = $this->tool($this->consultant, $this->newHouse(['house_price' => '250.000', 'house_area' => '92,5', 'dry_run' => false]));
         $this->assertTrue($ok, json_encode($data));
         $this->assertEquals(250000, (float) House::sole()->price);
         $this->assertEquals(92.5, (float) House::sole()->area);
