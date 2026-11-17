@@ -164,7 +164,11 @@ class FineAbandonedExtractionTest extends TestCase
         $this->age($recent, 2);
         $oldPath = $old->stored_path;
 
-        $this->artisan('fines:purge-abandoned')->assertSuccessful();
+        // The applied row never enters the query (NOT EXISTS on bank_fines),
+        // so the in-loop isApplied() race guard counts nothing.
+        $this->artisan('fines:purge-abandoned')
+            ->expectsOutputToContain('kept (applied): 0; failed: 0')
+            ->assertSuccessful();
 
         Storage::disk('private')->assertMissing($oldPath);
         $this->assertSame('abandoned', $old->refresh()->status);
