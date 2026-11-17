@@ -395,6 +395,29 @@ class MidaSystemPrompt
         if ($dashboard('dashboard.payments')) {
             $lines[] = 'Pagamentos → /painel/pagamentos.';
         }
+        // LF-101047 — os ecrãs da direção financeira na página inicial; cada
+        // linha pela regra da própria rota (role: da rota, DashboardAccess, AccountingAccess).
+        if ($dashboard('dashboard.expenses')) {
+            $lines[] = 'Despesas → /painel/despesas.';
+        }
+        $finance = array_filter([
+            'financial.escriturados' => 'Financiamentos escriturados → /financeira/escriturados (a lista dos financiamentos já escriturados; não é o funil de /processos)',
+            'payments.consultant' => 'Pagamentos aos consultores → /pagamentos/consultor',
+            'payments.internal' => 'Pagamentos internos → /pagamentos/interno',
+            'consultant-contracts.index' => 'Contratos dos consultores → /painel/consulta-contratos',
+            'commissions.generate' => 'Gerar comissões → /comissoes/gerar',
+            'admin.commission-settings.index' => 'Configurações de comissões → /admin/definicoes-comissoes',
+            'pdeads.eligible' => 'Elegíveis PDEADS → /financeira/pdeads-elegiveis',
+            'rvs.sync' => 'Sincronização RVS → /rvs/sincronizacao',
+        ], fn (string $line, string $route) => $routeRoles($route), ARRAY_FILTER_USE_BOTH);
+        if ($finance !== []) {
+            $lines[] = implode('. ', $finance).'.';
+        }
+        // AccountingAccess::allows lê hasAnyRole (tabela de papéis); aqui as mesmas
+        // ROLES e a mesma flag por getRoleNames, como o resto do mapa.
+        if (\App\Support\Features::accounting() && $user->getRoleNames()->intersect(\App\Support\AccountingAccess::ROLES)->isNotEmpty()) {
+            $lines[] = 'Contabilidade → /contabilidade.';
+        }
 
         return 'MAPA DA PLATAFORMA (os ecrãs que este perfil tem; para encaminhar quando não tiver ferramenta; use search_user_manual para os passos): '
             .implode(' ', $lines).' '
