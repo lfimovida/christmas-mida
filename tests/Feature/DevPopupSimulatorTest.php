@@ -31,7 +31,7 @@ class DevPopupSimulatorTest extends TestCase
     {
         parent::setUp();
 
-        foreach (['CEO', 'Consultant'] as $role) {
+        foreach (['CEO', 'Consultant', 'SuperAdmin'] as $role) {
             Role::findOrCreate($role, 'web');
         }
 
@@ -293,5 +293,51 @@ class DevPopupSimulatorTest extends TestCase
             'policies' => DB::table('policies')->count(),
             'holders'  => DB::table('policyholders')->count(),
         ]);
+    }
+
+    /**
+     * LF-101038 — DEV runs on a prod dump with APP_ENV=staging: «not production»
+     * alone let ANY logged-in account read another consultant's real clients.
+     */
+    public function test_a_consultant_cannot_use_any_simulator_route(): void
+    {
+        $other = User::factory()->create(['email_verified_at' => now()]);
+        $other->assignRole('Consultant');
+        $this->seedClientWithBirthday($other, '1980-03-15', 'Cliente Do Outro', '222222222');
+
+        $this->actingAs($this->consultant)
+            ->post(route('dev.popups.apply'), ['viewer_user_id' => $other->id])
+            ->assertNotFound();
+        $this->actingAs($this->consultant)->delete(route('dev.popups.clear'))->assertNotFound();
+        $this->actingAs($this->consultant)->get(route('dev.popups.help'))->assertNotFound();
+
+        $this->assertNull(session(DevPopupSimulatorController::SESSION_KEY), 'a refused apply stores nothing');
+    }
+
+    public function test_a_planted_session_key_never_impersonates_for_a_consultant(): void
+    {
+        $other = User::factory()->create(['email_verified_at' => now()]);
+        $other->assignRole('Consultant');
+        $this->seedAtRisk($other, 'cancelled', 70, 'POL-DO-OUTRO');
+
+        $props = $this->actingAs($this->consultant)
+            ->withSession([DevPopupSimulatorController::SESSION_KEY => ['viewer_user_id' => $other->id, 'date' => null]])
+            ->get(route('homepage'))
+            ->assertOk()
+            ->viewData('page')['props'];
+
+        $this->assertNotContains('POL-DO-OUTRO', collect($props['atRiskPolicies'] ?? [])->pluck('number')->all());
+        $this->assertFalse($props['devPopupSim']['enabled'], 'the DEV card is hidden from a consultant');
+    }
+
+    public function test_a_superadmin_may_use_the_simulator(): void
+    {
+        $admin = User::factory()->create(['email_verified_at' => now()]);
+        $admin->assignRole('SuperAdmin');
+
+        $this->actingAs($admin)->get(route('dev.popups.help'))->assertOk();
+        $this->actingAs($admin)
+            ->post(route('dev.popups.apply'), ['viewer_user_id' => $this->consultant->id])
+            ->assertRedirect();
     }
 }
