@@ -1368,6 +1368,8 @@ class ProposalsController extends Controller
             // LF-249 — mesma regra de privacidade que os cartões de cidadão:
             // escondido do Coordenador.
             'importantDocuments' => $isCoordinator ? [] : $importantDocuments,
+            // LF-1113 fase 1b — consentimento RGPD por pessoa + correção de nome / data (null com as flags desligadas).
+            'insuranceRgpd' => \App\Http\Controllers\InsuranceRgpdController::detailPayload($proposal, $user, $isCoordinator, (bool) $policy),
         ]);
     }
 
@@ -2232,6 +2234,11 @@ class ProposalsController extends Controller
                 // Delete insurance proposal
                 $insuranceProposal->delete();
             }
+
+            // LF-1113 fase 1b — consentimentos por pessoa e auditoria das correções.
+            // Explícito: a dev tem tabelas MyISAM, onde o cascade é um no-op.
+            DB::table('insurance_rgpd_consents')->where('proposal_id', $proposal->id)->delete();
+            DB::table('insurance_person_edits')->where('proposal_id', $proposal->id)->delete();
 
             // Delete proposal status history
             ProposalStatusHistory::where('proposal_id', $proposal->id)->delete();

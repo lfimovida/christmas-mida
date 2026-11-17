@@ -10,8 +10,15 @@ import { handleToast } from "@/Components/toast";
 import { saveDraftFromSession } from "@/Utils/draftStorage";
 import { queueVisit, isSkippedVisit, notifyDroppedAction, dismissDroppedAction } from "@/lib/emissionVisitQueue";
 
-export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadMandatory = true, importantDocument = null, discardedIdentityDocuments = [], discardedImportantDocument = false }) {
+export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadMandatory = true, importantDocument = null, discardedIdentityDocuments = [], discardedImportantDocument = false, rgpdConsent = null }) {
     const [uploadedFiles, setUploadedFiles] = useState({});
+    // LF-1113 fase 1b — por pessoa: enviar o pedido de consentimento ao submeter (omissão: sim) ou não, com motivo.
+    const [rgpd, setRgpd] = useState({});
+    const rgpdPeople = rgpdConsent?.people ?? [];
+    const rgpdEntry = (index) => rgpd[index] ?? { send: true, reason: '' };
+    const setRgpdEntry = (index, patch) => setRgpd((prev) => ({ ...prev, [index]: { ...rgpdEntry(index), ...patch } }));
+    const rgpdMissingReason = rgpdPeople.some((person) => !rgpdEntry(person.index).send && !rgpdEntry(person.index).reason.trim());
+    const rgpdRequests = rgpdPeople.filter((person) => rgpdEntry(person.index).send).length;
     const [isSubmitting, setIsSubmitting] = useState(false);
     // LF-100561 — the «Ação interrompida» notice belongs to this page.
     useEffect(() => dismissDroppedAction, []);
@@ -74,6 +81,11 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
             // We can add a more sophisticated check here if needed
         }
         
+        if (rgpdMissingReason) {
+            handleToast({ message: 'Indique o motivo para não enviar o pedido de consentimento RGPD.', type: 'error' });
+            return;
+        }
+
         setIsSubmitting(true);
         
         // Submit proposal (CC documents are already in session)
@@ -81,7 +93,7 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
         // so the user does not lose the visual state of files they already
         // uploaded (the files themselves stay in the session either way).
         // LF-100561 — after the uploads still in the queue, never cancelling one.
-        queueVisit(() => new Promise((settled) => router.post(route("proposal.insurance-submit"), { is_draft: false }, {
+        queueVisit(() => new Promise((settled) => router.post(route("proposal.insurance-submit"), { is_draft: false, ...(rgpdConsent ? { rgpd: Object.fromEntries(rgpdPeople.map((person) => [person.index, { send: rgpdEntry(person.index).send, reason: rgpdEntry(person.index).reason }])) } : {}) }, {
             preserveState: true,
             preserveScroll: true,
             onSuccess: () => {
@@ -172,6 +184,51 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
 
                     {/* LF-249 — secção exclusiva para anexar um documento importante. */}
                     <ImportantDocumentUploader existingDocument={importantDocument} />
+
+                    {/* LF-1113 fase 1b — o pedido de consentimento RGPD de cada pessoa sai ao submeter. */}
+                    {rgpdConsent && rgpdPeople.length > 0 && (
+                        <section className="rounded-2xl border border-neutral-200 bg-white p-5" aria-labelledby="rgpd-consent-heading">
+                            <h2 id="rgpd-consent-heading" className="text-base font-bold text-black">Consentimento RGPD</h2>
+                            <p className="mt-1 text-sm text-neutral-600">
+                                Cada pessoa recebe um pedido no seu email quando submeter a proposta. Sem o consentimento assinado, a leitura automática do CC fica indisponível depois de submetida.
+                            </p>
+                            <div className="mt-3 divide-y divide-neutral-200">
+                                {rgpdPeople.map((person) => {
+                                    const entry = rgpdEntry(person.index);
+                                    const inputId = `rgpd-send-${person.index}`;
+                                    return (
+                                        <div key={person.index} className="py-3">
+                                            <div className="flex flex-wrap items-start justify-between gap-3">
+                                                <div className="min-w-0">
+                                                    <div className="font-bold text-black">{person.name || 'Pessoa sem nome'}</div>
+                                                    <div className="text-xs text-neutral-600">{person.role}{person.role.startsWith('Tomador e') ? ' · um só pedido' : ''}</div>
+                                                    <div className="break-all text-sm text-neutral-600">{person.email || 'Sem email'}</div>
+                                                    {!person.email_valid && (
+                                                        <div role="alert" className="mt-1 text-xs font-bold text-warning">Corrija o email no passo da pessoa.</div>
+                                                    )}
+                                                </div>
+                                                <label htmlFor={inputId} className="flex cursor-pointer items-start gap-2 text-sm text-black">
+                                                    <input id={inputId} type="checkbox" checked={entry.send} onChange={(e) => setRgpdEntry(person.index, { send: e.target.checked })} className="mt-0.5 h-4 w-4 accent-accent" />
+                                                    Enviar o pedido ao submeter
+                                                </label>
+                                            </div>
+                                            {!entry.send && (
+                                                <div className="mt-2">
+                                                    <label htmlFor={`rgpd-reason-${person.index}`} className="text-xs font-bold text-neutral-600">
+                                                        Motivo para não enviar a {person.name || 'esta pessoa'} (fica no histórico)
+                                                    </label>
+                                                    <input id={`rgpd-reason-${person.index}`} type="text" maxLength={255} value={entry.reason} onChange={(e) => setRgpdEntry(person.index, { reason: e.target.value })} placeholder="Ex.: o cliente assina na loja na próxima visita" className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm" />
+                                                </div>
+                                            )}
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                            <p className="mt-3 rounded-lg bg-neutral-100 px-3 py-2 text-xs text-neutral-700">
+                                {rgpdRequests} {rgpdRequests === 1 ? 'pedido sai' : 'pedidos saem'} ao submeter, pelo modelo «Pedido de consentimento RGPD (seguro)» das Definições de Email.
+                            </p>
+                        </section>
+                    )}
                 </div>
 
                 <div className="flex flex-wrap mt-8 gap-2">

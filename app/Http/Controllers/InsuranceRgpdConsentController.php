@@ -3,8 +3,8 @@
 namespace App\Http\Controllers;
 
 use App\Models\InsuranceRgpdConsent;
-use App\Models\Policyholder;
 use App\Models\InsuredPerson;
+use App\Models\Policyholder;
 use App\Models\Proposal;
 use App\Services\EmailNotificationService;
 use Illuminate\Http\Request;

@@ -9,8 +9,8 @@ class InsuranceRgpdConsentRejectedNotification extends BaseNotification
     {
         $verb = ! empty($this->data['withdrawn']) ? 'retirou' : 'recusou';
 
-        return 'Seguros: ' . ($this->data['client_name'] ?? 'a pessoa') . ' ' . $verb
-            . ' o consentimento RGPD — Proposta ' . ($this->data['proposal_number'] ?? '');
+        return 'Seguros: '.($this->data['client_name'] ?? 'a pessoa').' '.$verb
+            .' o consentimento RGPD — Proposta '.($this->data['proposal_number'] ?? '');
     }
 
     protected function getView(): string
