@@ -2033,8 +2033,35 @@ class MidaToolRegistry
             'user' => $target->name,
             'cancellation_debt_balance' => round(CancellationDebtBalance::latestBalanceFor($target->id), 2),
             'retention_fund_total' => round($retention, 2),
+            'retention_rules' => $this->retentionRules($retention),
             'recent_entries' => $ledger,
         ]);
+    }
+
+    /**
+     * The retention rule the platform actually applies
+     * (BaseCommissionCalculator::computeRetentionFund): a percentage of the gross
+     * commission every month until the accumulated total reaches the cap, then
+     * nothing. There is no release mechanism anywhere in the platform, so Mida
+     * must say so instead of inventing one (LF-101032: 5/8 roles made up a
+     * release date/condition in the 16/11 evaluation).
+     */
+    private function retentionRules(float $accumulated): array
+    {
+        $percentage = CommissionSetting::getRetentionPercentage();
+        $cap = CommissionSetting::getRetentionFundCap();
+        $hasCap = $cap > 0;
+
+        return [
+            'percentage_of_gross' => round($percentage * 100, 2),
+            'cap' => $hasCap ? round($cap, 2) : null,
+            'remaining_to_cap' => $hasCap ? round(max(0.0, $cap - $accumulated), 2) : null,
+            'withholding_stopped' => $hasCap && $accumulated >= $cap,
+            'rule' => $hasCap
+                ? 'Em cada mês é retida esta percentagem da comissão bruta até o total acumulado chegar ao teto; a partir daí deixa de ser retido.'
+                : 'Em cada mês é retida esta percentagem da comissão bruta (sem teto definido).',
+            'release' => 'A plataforma não regista libertações nem devoluções do fundo de retenção. Quando e como é devolvido é decidido pela LF: não indique datas nem condições; sugira falar com o Diretor Financeiro.',
+        ];
     }
 
     // ------------------------------------------------- READ: CARTEIRA / RVS --
@@ -4832,7 +4859,7 @@ class MidaToolRegistry
                 'roles' => '*',
                 'def' => [
                     'name' => 'get_debt_and_retention',
-                    'description' => 'Saldo da dívida de cancelados e total acumulado do fundo de retenção, com os últimos movimentos do razão.',
+                    'description' => 'Saldo da dívida de cancelados e total acumulado do fundo de retenção, com os últimos movimentos do razão e a regra de retenção em vigor (percentagem, teto, quanto falta). A plataforma não tem regra de libertação do fundo: nunca invente quando ou como é libertado; diga que isso é decidido pela LF (Diretor Financeiro).',
                     'parameters' => [
                         'type' => 'object',
                         'properties' => [
