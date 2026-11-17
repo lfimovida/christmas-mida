@@ -1469,15 +1469,18 @@ class LeadController extends Controller
             });
         }
 
-        return response()->streamDownload(function () use ($query, $columns, $withSimulation) {
+        return response()->streamDownload(function () use ($query, $columns, $withSimulation, $user) {
             $handle = fopen('php://output', 'w');
             // BOM: o Excel em PT abre o ficheiro em UTF-8 e não parte os acentos.
             fwrite($handle, "\xEF\xBB\xBF");
             fputcsv($handle, CsvValue::row($columns), ';');
 
-            $query->orderByDesc('created_at')->orderByDesc('id')->chunk(500, function ($leads) use ($handle, $withSimulation) {
+            $query->orderByDesc('created_at')->orderByDesc('id')->chunk(500, function ($leads) use ($handle, $withSimulation, $user) {
                 // LF-100569: the deciding consent rows of the chunk in one query, not one per lead.
-                $consents = $withSimulation ? MarketingConsent::decidingForEmails($leads->pluck('email')) : collect();
+                // LF-100890: the SAME rule as the list's «Marketing» column (marketingStates): only the
+                // register roles read by email; everyone else only the rows linked to the lead, or a
+                // planted email would reveal another form (recruitment, another consultant's process).
+                $states = $withSimulation ? LeadConsentController::marketingStates($user, $leads) : [];
                 foreach ($leads as $lead) {
                     $row = [
                         $lead->id,
@@ -1498,7 +1501,7 @@ class LeadController extends Controller
                             $sim?->birth_date_2?->format('Y-m-d'),
                             $sim?->data_consent ? 'Sim' : 'Não',
                             $sim?->privacy_consent ? 'Sim' : 'Não',
-                            Lead::marketingStateLabel($lead->marketingStateUsing($consents)),
+                            Lead::marketingStateLabel($states[$lead->id]),
                             $sim?->requestLabel() ?? '',
                         ]);
                     } else {
