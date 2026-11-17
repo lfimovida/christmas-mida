@@ -240,6 +240,30 @@ final class MidaWriteGate
     }
 
     /**
+     * LF-100947 — the model's own text without imitations of the lines only
+     * the server writes: an action block («**Ação por confirmar (M-XXXX): …**»
+     * with its «- …» lines and «Nada foi alterado…») and an executed notice
+     * («Ação M-XXXX executada: …»). Injected text (a lead name, a process
+     * note) could otherwise make Mida print a fake block next to the real
+     * one, and the widget makes a «Confirmar» button from every block header.
+     * Matched anywhere in a line, any case, «c»/«a» for «ç»/«ã»; the real
+     * blocks are appended after this runs (MidaChatService), as Mida Meet
+     * already strips them before speaking (MeetingAssistant).
+     */
+    public static function withoutLookalikes(string $text): string
+    {
+        $stripped = preg_replace([
+            '/[*_]*A[çc][ãa]o\h+por\h+confirmar\h*\(\h*M-[A-Z0-9]{4}\h*\)\h*:[^\n]*(?:\n\h*[-*•][^\n]*)*(?:\n\h*Nada\h+foi\h+alterado\b[^\n]*)?/iu',
+            '/[*_]*A[çc][ãa]o\h+M-[A-Z0-9]{4}\h+executada\b[^\n]*/iu',
+        ], '', $text);
+        if ($stripped === null || $stripped === $text) {
+            return $text;
+        }
+
+        return trim(preg_replace("/\n{3,}/", "\n\n", $stripped) ?? $stripped);
+    }
+
+    /**
      * The preview reached the user: the persisted, visible answer contains its
      * server-rendered block byte for byte. An omitted, truncated or altered
      * block presents nothing. A newly presented action supersedes the older
