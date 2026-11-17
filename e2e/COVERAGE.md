@@ -38,6 +38,7 @@
 | visitante → Consultor | microsite → lead no cesto do Consultor («Leads da Microsite»); Gestora de Crédito apaga-a → 404 | `write/rede/microsite-lead.spec.ts` |
 | visitante → Gestora de Crédito | `/financiamento` → lead; simulador de crédito → «quero que um gestor me contacte» → lead (saltado se o simulador estiver desligado) | `write/escritorio/public-leads.spec.ts` |
 | Consultor | Centro de Leads: criar → recarregar → detalhe → apagar → 404 (+ E2E-2/LF-100378: o SuperAdmin é recusado, decisão LF-100491) | `write/rede/leads-centre.spec.ts` |
+| Gestora de Crédito, CEO | CSV de leads (origem simulador): a coluna «Marketing» de cada lead = a da lista para o mesmo utilizador, e o CSV não traz leads que a lista esconde (LF-100890 / LF-101050; só leitura) | `rede/leads-export-marketing.spec.ts` |
 | Consultor, Formando | processo de crédito pelo assistente com CC carregado; persistência (Consultor); modo de simulação (Formando) | `write/rede/credit-process.spec.ts` |
 | Consultor, Formando | proposta de seguro (acidentes pessoais) pelo assistente: aterra em «Rever Propostas» com o toast de sucesso (Formando: «Modo de Treino»), nunca «sessão expirou» (LF-1756) | `write/rede/insurance-emit.spec.ts` |
 | Gestora de Crédito / Super Gestora | cria processo em nome do Consultor; portão RGPD recusa avançar; atribuição a GC; GC abre o processo; descontinuar com motivo | `write/escritorio/credit-manager.spec.ts` |
