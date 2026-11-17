@@ -25,6 +25,10 @@
             @if ($clientName)
                 <p style="margin: 10px 0 0; color: #000000; font-size: 13px;">Cliente: <strong>{{ $clientName }}</strong></p>
             @endif
+            {{-- LF-1755: o número da L&F neste banco, que cada operação tem de citar. --}}
+            @if (!empty($bankInternalNumber))
+                <p style="margin: 6px 0 0; color: #000000; font-size: 13px;">Nº interno L&amp;F neste banco: <strong>{{ $bankInternalNumber }}</strong></p>
+            @endif
         </td>
     </tr>
 

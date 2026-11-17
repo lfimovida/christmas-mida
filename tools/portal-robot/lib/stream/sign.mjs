@@ -19,6 +19,15 @@ function safeEqualHex(a, b) {
     return crypto.timingSafeEqual(Buffer.from(a, 'hex'), Buffer.from(b, 'hex'));
 }
 
+/**
+ * LF-100699: the key portal-stream and portal-launcher sign their requests with.
+ * Derived from the shared secret, so nothing new has to be configured, and a
+ * signature for the launcher is never valid against Laravel or the stream API.
+ */
+export function launcherKey(secret) {
+    return hmac(secret, 'portal-launcher.v1');
+}
+
 export function signRequest(secret, method, path, body, now = Date.now()) {
     const t = Math.floor(now / 1000);
     return `t=${t},v1=${hmac(secret, `${t}.${method.toUpperCase()}.${path}.${body}`)}`;
@@ -42,7 +51,10 @@ export function mintTicket(secret, sid, ttlSeconds = 60, now = Date.now(), tab =
 
 /** {sid, exp, n} or null. Does not check single use: the server keeps the used nonces. */
 export function verifyTicket(secret, ticket, now = Date.now()) {
-    const parts = String(ticket || '').split('.');
+    // LF-100690: the ticket comes from untrusted JSON; String() on an object such as
+    // {"toString":1} throws, so anything but a string is refused before touching it
+    if (typeof ticket !== 'string') return null;
+    const parts = ticket.split('.');
     if (parts.length !== 2 || parts[0].length > 400) return null;
     const [payload, sig] = parts;
     if (!safeEqualHex(sig, hmac(secret, `ticket.${payload}`))) return null;

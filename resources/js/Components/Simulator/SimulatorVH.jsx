@@ -23,6 +23,8 @@ import { useReactToPrint } from "react-to-print";
 import PrintableVHResult from "./PrintableVHResult";
 import { validateVhForm } from "@/lib/vhFormRules";
 import { simulatorFailureContact } from "@/lib/simulatorFailureContact";
+import { withHoneypot } from "@/lib/publicHoneypot";
+import { pushUrlKeepingPage } from "@/lib/historyGuard";
 
 export default function SimulatorVH({ paymentSplittings, coverages, isPublic = false, defaultEuribor = "2.217", consultor = null }) {
     const [numPessoas, setNumPessoas] = useState(1);
@@ -535,7 +537,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                             headers: {
                                                 "Content-Type": "application/json",
                                             },
-                                            body: JSON.stringify(submitData),
+                                            body: JSON.stringify(withHoneypot(submitData, isPublic)),
                                         },
                                         {
                                             onRetry: () => {
@@ -557,6 +559,11 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                     );
 
                                     const result = await response.json();
+
+                                    if (isPublic && response.ok && result.success === true && result.data === null) {
+                                        setLoading(false);
+                                        return;
+                                    }
 
                                     if (!response.ok || !result.success) {
                                         setLoading(false);
@@ -610,7 +617,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
 
                                     // Update URL for Google Analytics tracking (public simulator only)
                                     if (isPublic) {
-                                        window.history.pushState({}, '', '/simulacao-concluida-vida-habitacao');
+                                        pushUrlKeepingPage('/simulacao-concluida-vida-habitacao');
                                     }
 
                                     // Track conversion for public simulator
@@ -656,7 +663,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                             setResultData(null);
                             // Restore original URL for Google Analytics tracking (public simulator only)
                             if (isPublic) {
-                                window.history.pushState({}, '', '/publico/simular/vida-habitacao');
+                                pushUrlKeepingPage('/publico/simular/vida-habitacao');
                             }
                         }}
                     />

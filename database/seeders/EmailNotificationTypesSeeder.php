@@ -262,8 +262,8 @@ class EmailNotificationTypesSeeder extends Seeder
             ],
             [
                 'key' => 'rgpd_consent_rejected',
-                'name' => 'Proposta Recusada (RGPD não aceite)',
-                'description' => 'Email enviado ao cliente quando 7 dias passam sem aceitação do RGPD.',
+                'name' => 'Consentimento RGPD Recusado ou Retirado (cliente)',
+                'description' => 'Email enviado ao cliente quando o consentimento RGPD é recusado, não é aceite em 7 dias ou é retirado depois de assinado.',
                 'category' => 'financing',
                 'is_active' => true,
                 'default_setting' => [
@@ -276,8 +276,8 @@ class EmailNotificationTypesSeeder extends Seeder
             ],
             [
                 'key' => 'rgpd_consent_expired',
-                'name' => 'Consentimento RGPD Expirado',
-                'description' => 'Dispara quando o consentimento RGPD expira sem aceitação (após 7 dias sem resposta do cliente).',
+                'name' => 'Consentimento RGPD Recusado, Expirado ou Retirado (equipa)',
+                'description' => 'Dispara quando o consentimento RGPD é recusado, expira sem aceitação (após 7 dias sem resposta do cliente) ou é retirado pelo cliente.',
                 'category' => 'financing',
                 'is_active' => true,
                 'default_setting' => [
@@ -462,10 +462,11 @@ class EmailNotificationTypesSeeder extends Seeder
                 ],
             ],
             [
-                // LF-1560 (fatia 2) — a mesma linha vive na migração 2026_10_30_210000.
+                // LF-1560 (fatia 2) — a mesma linha vive na migração 2026_10_30_210000;
+                // a descrição, na 2026_11_06_140000 (LF-1628).
                 'key' => 'funding_portal_documents_client',
                 'name' => 'Documentos Obtidos Automaticamente do Portal (Notificação ao Cliente)',
-                'description' => 'Email ao titular depois de o robô dos portais (AT / Segurança Social) recolher os documentos que ele pediu na página do pedido de documentos: o que foi obtido e o que tem de carregar à mão.',
+                'description' => 'Email ao titular quando termina uma sessão do robô dos portais (AT / Segurança Social) aberta na página do pedido de documentos: o que foi obtido, o que tem de carregar à mão, as horas de entrada e saída e a confirmação de que o acesso ao portal foi encerrado. Também quando a sessão é cancelada, expira ou é recusada.',
                 'category' => 'financing',
                 'is_active' => true,
                 'default_setting' => [
@@ -499,15 +500,16 @@ class EmailNotificationTypesSeeder extends Seeder
                 // este tipo estiver desligado.
                 'key' => 'client_report_sent',
                 'name' => 'Relatório enviado ao cliente',
-                'description' => 'Relatório do processo de crédito enviado ao cliente (com o mapa de simulações e as FINEs em anexo). Esta configuração define quem recebe CÓPIA além do cliente (ex.: CEO e responsável hierárquico) e desligá-la impede o envio ao cliente.',
+                'description' => 'Relatório do processo de crédito enviado ao cliente (com o mapa de simulações e as FINEs em anexo). Esta configuração define quem recebe CÓPIA além do cliente (ex.: CEO e responsável hierárquico; o consultor responsável só com a opção própria, desligada por omissão) e desligá-la impede o envio ao cliente.',
                 'category' => 'financing',
                 'is_active' => true,
+                // LF-1526: sem consultor por omissão (a opção é include_assigned).
                 'default_setting' => [
                     'is_enabled' => true,
                     'recipient_type' => 'mixed',
                     'recipient_roles' => ['CEO'],
                     'recipient_emails' => [],
-                    'user_related_field' => 'creator_id',
+                    'user_related_field' => null,
                 ],
             ],
             [
@@ -1266,6 +1268,21 @@ class EmailNotificationTypesSeeder extends Seeder
                     'user_related_field' => 'form_email', // Dynamic email passed by MarketingConsent
                 ],
             ],
+            [
+                // LF-100637 — also registered by migration 2026_11_05_130000.
+                'key' => 'public_simulation_access_link',
+                'name' => 'Acesso às Simulações (link de uso único)',
+                'description' => 'Link de uso único enviado a quem pede, em «Consultar Simulações», para ver as simulações feitas no site com o seu email.',
+                'category' => 'system',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email', // The address typed in the lookup
+                ],
+            ],
 
             // Academy
             [
@@ -1654,6 +1671,21 @@ class EmailNotificationTypesSeeder extends Seeder
                 'name' => 'Imobiliário — Lembrete Diário ao Proprietário',
                 'description' => 'Lembrete automático diário ao proprietário enquanto a pendência do processo estiver do seu lado (RGPD, contrato de angariação, documentos, propostas). Também usado pelo disparo manual «Dispara o email agora».',
                 'category' => 'real_estate',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email',
+                ],
+            ],
+            // LF-1772 (fatia 2) — convite para reunião marcada nas Comunicações.
+            [
+                'key' => 'team_meeting_invite',
+                'name' => 'Comunicações — Convite para Reunião ao Cliente',
+                'description' => 'Convite enviado ao cliente quando a equipa marca uma reunião (Zoom, Teams ou Google Meet) no separador Comunicações de uma apólice ou de um processo de imobiliário (LF-1772). Leva a ligação e, se a Mida fizer a ata, o pedido de consentimento para gravar.',
+                'category' => 'system',
                 'is_active' => true,
                 'default_setting' => [
                     'is_enabled' => true,

@@ -45,6 +45,9 @@ class WhatsAppUnmatchedController extends Controller
         'unsupported_type' => 'Anexo de número sem titular',
         'unreadable_phone' => 'Número ilegível',
         'holder_without_process' => 'Titular sem processo',
+        // LF-100656
+        'ambiguous_phone' => 'Número em vários processos',
+        'rgpd_refused' => 'Processo recusado (RGPD)',
     ];
 
     public function index()
@@ -142,8 +145,9 @@ class WhatsAppUnmatchedController extends Controller
         if ($refusal = $proposal->rgpdRefusedWriteRefusal()) {
             abort(403, $refusal, ['X-Refusal-Reason' => '1']);
         }
+        // rgpdWithdrawn() também apanha uma retirada com a etapa ainda por mudar.
         if ($proposal->rgpdWithdrawn()) {
-            abort(403, ProcessManagementController::RGPD_WITHDRAWN_REFUSAL, ['X-Refusal-Reason' => '1']);
+            abort(403, Proposal::rgpdClosedRefusalFor((int) $proposal->id), ['X-Refusal-Reason' => '1']);
         }
 
         $updatePhone = (bool) ($data['update_phone'] ?? false);
@@ -158,7 +162,7 @@ class WhatsAppUnmatchedController extends Controller
             // sido recusado entre a verificação acima e aqui.
             $locked = Proposal::whereKey($proposal->id)->lockForUpdate()->first();
             if ($locked === null || $locked->rgpdRefusedWriteRefusal() !== null || $locked->rgpdWithdrawn()) {
-                abort(403, ProcessManagementController::RGPD_WITHDRAWN_REFUSAL, ['X-Refusal-Reason' => '1']);
+                abort(403, Proposal::rgpdClosedRefusalFor((int) $proposal->id), ['X-Refusal-Reason' => '1']);
             }
 
             // Apagar primeiro: se outra pessoa já tratou esta linha, apaga 0 e

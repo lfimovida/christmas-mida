@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\CancellationDebtBalance;
 use App\Models\Commission;
 use App\Models\User;
+use App\Support\RetentionFund;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -75,7 +76,7 @@ class CancellationDebtController extends Controller
     {
         $debtBalance = CancellationDebtBalance::latestBalanceFor($user->id);
         $openingRetention = (float) ($user->opening_retention_fund ?? 0);
-        $retentionFund = $openingRetention + (float) Commission::where('user_id', $user->id)->sum('retention_fund');
+        $retentionFund = RetentionFund::forUser($user);
         $ledger = CancellationDebtBalance::where('user_id', $user->id)
             ->with('performedBy:id,name')
             ->orderByDesc('id')
@@ -83,10 +84,7 @@ class CancellationDebtController extends Controller
             ->get();
 
         // Opening debt is the latest `imported` entry amount (if any)
-        $openingDebt = (float) (CancellationDebtBalance::where('user_id', $user->id)
-            ->where('entry_type', 'imported')
-            ->orderByDesc('id')
-            ->value('amount') ?? 0);
+        $openingDebt = self::openingDebtFor($user->id);
 
         [$commissionHistory, $totalReceivable] = $this->commissionHistoryFor($user);
 
@@ -96,6 +94,7 @@ class CancellationDebtController extends Controller
             'debt_balance' => round((float) $debtBalance, 2),
             'retention_fund' => round((float) $retentionFund, 2),
             'opening_debt' => round($openingDebt, 2),
+            'opening_credit' => self::openingCreditFor($user->id),
             'opening_retention_fund' => round($openingRetention, 2),
             'total_receivable' => $totalReceivable,
             'commission_history' => $commissionHistory,
@@ -190,8 +189,12 @@ class CancellationDebtController extends Controller
 
             // --- DÍVIDA opening ---
             if ($newOpeningDebt !== null) {
+                // LF-100722 — só a DÍVIDA (imported > 0). Um imported negativo é
+                // o crédito do consultor (LF-1651, «Comissões a guardar»): este
+                // editor nunca o apaga nem o reescreve como dívida.
                 $importedEntry = CancellationDebtBalance::where('user_id', $user->id)
                     ->where('entry_type', 'imported')
+                    ->where('amount', '>', 0)
                     ->orderByDesc('id')
                     ->lockForUpdate()
                     ->first();
@@ -241,22 +244,42 @@ class CancellationDebtController extends Controller
 
             // Return fresh state so the UI can update without a full reload.
             $debtBalance = CancellationDebtBalance::latestBalanceFor($user->id);
-            $retentionTotal = (float) $user->fresh()->opening_retention_fund
-                + (float) Commission::where('user_id', $user->id)->sum('retention_fund');
-            $openingDebt = (float) (CancellationDebtBalance::where('user_id', $user->id)
-                ->where('entry_type', 'imported')
-                ->orderByDesc('id')
-                ->value('amount') ?? 0);
+            $retentionTotal = RetentionFund::forUser($user->fresh());
+            $openingDebt = self::openingDebtFor($user->id);
 
             return response()->json([
                 'success' => true,
                 'message' => 'Saldos iniciais atualizados com sucesso.',
                 'opening_debt' => round($openingDebt, 2),
+                'opening_credit' => self::openingCreditFor($user->id),
                 'opening_retention_fund' => round((float) $user->opening_retention_fund, 2),
                 'debt_balance' => round((float) $debtBalance, 2),
                 'retention_fund' => round($retentionTotal, 2),
             ]);
         });
+    }
+
+    /**
+     * LF-100722 — the opening DEBT is the latest `imported` entry with a positive
+     * amount. A negative `imported` entry is an opening CREDIT (the company owes
+     * the consultant, LF-1651) and is reported apart, read-only.
+     */
+    private static function openingDebtFor(int $userId): float
+    {
+        return (float) (CancellationDebtBalance::where('user_id', $userId)
+            ->where('entry_type', 'imported')
+            ->where('amount', '>', 0)
+            ->orderByDesc('id')
+            ->value('amount') ?? 0);
+    }
+
+    /** The opening credit, as a positive amount owed to the consultant. */
+    private static function openingCreditFor(int $userId): float
+    {
+        return round(-(float) CancellationDebtBalance::where('user_id', $userId)
+            ->where('entry_type', 'imported')
+            ->where('amount', '<', 0)
+            ->sum('amount'), 2);
     }
 
     /**
@@ -266,17 +289,14 @@ class CancellationDebtController extends Controller
     {
         $debtBalance = CancellationDebtBalance::latestBalanceFor($user->id);
         $openingRetention = (float) ($user->opening_retention_fund ?? 0);
-        $retentionFund = $openingRetention + (float) Commission::where('user_id', $user->id)->sum('retention_fund');
+        $retentionFund = RetentionFund::forUser($user);
         $ledger = CancellationDebtBalance::where('user_id', $user->id)
             ->with('performedBy:id,name')
             ->orderByDesc('id')
             ->limit(50)
             ->get();
 
-        $openingDebt = (float) (CancellationDebtBalance::where('user_id', $user->id)
-            ->where('entry_type', 'imported')
-            ->orderByDesc('id')
-            ->value('amount') ?? 0);
+        $openingDebt = self::openingDebtFor($user->id);
 
         [$commissionHistory, $totalReceivable] = $this->commissionHistoryFor($user);
 
@@ -285,6 +305,7 @@ class CancellationDebtController extends Controller
             'debt_balance' => round((float) $debtBalance, 2),
             'retention_fund' => round((float) $retentionFund, 2),
             'opening_debt' => round($openingDebt, 2),
+            'opening_credit' => self::openingCreditFor($user->id),
             'opening_retention_fund' => round($openingRetention, 2),
             'total_receivable' => $totalReceivable,
             'commission_history' => $commissionHistory,

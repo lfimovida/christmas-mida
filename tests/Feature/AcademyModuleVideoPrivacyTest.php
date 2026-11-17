@@ -154,6 +154,39 @@ class AcademyModuleVideoPrivacyTest extends TestCase
         $this->assertSame($content, $this->bodyOf($response));
     }
 
+    public function test_html_declared_as_video_is_not_served_inline_as_html(): void
+    {
+        // LF-100654: o tipo declarado no upload (video/mp4) não manda; o ficheiro é HTML.
+        $content = '<html><script>alert(1)</script></html>';
+        $video = $this->makeVideoRow($content);
+        Storage::disk('private')->put($video->path, $content);
+
+        $response = $this->actingAs($this->trainee)
+            ->get(route('academy.modules.videos.stream', $video->id));
+
+        $response->assertOk();
+        $this->assertStringNotContainsString('text/html', (string) $response->headers->get('Content-Type'));
+        $this->assertStringNotContainsString('video/', (string) $response->headers->get('Content-Type'));
+        $this->assertStringStartsWith('attachment', (string) $response->headers->get('Content-Disposition'));
+        $response->assertHeader('X-Content-Type-Options', 'nosniff');
+    }
+
+    public function test_a_real_mp4_still_streams_inline_as_video_mp4_with_ranges(): void
+    {
+        $content = "\0\0\0\x20ftypisom\0\0\x02\0isomiso2avc1mp41" . str_repeat('x', 970);
+        $video = $this->makeVideoRow($content);
+        Storage::disk('private')->put($video->path, $content);
+
+        $response = $this->actingAs($this->trainee)
+            ->get(route('academy.modules.videos.stream', $video->id), ['Range' => 'bytes=0-99']);
+
+        $response->assertStatus(206);
+        $response->assertHeader('Content-Type', 'video/mp4');
+        $this->assertStringStartsWith('inline', (string) $response->headers->get('Content-Disposition'));
+        $response->assertHeader('X-Content-Type-Options', 'nosniff');
+        $response->assertHeader('Content-Range', 'bytes 0-99/' . strlen($content));
+    }
+
     public function test_stream_honours_range_requests_for_seeking(): void
     {
         $content = str_repeat('A', 500) . str_repeat('B', 500); // 1000 bytes

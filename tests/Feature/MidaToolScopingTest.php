@@ -293,6 +293,60 @@ class MidaToolScopingTest extends TestCase
         $this->assertSame('Lead do Centro', $data['leads'][0]['name']);
     }
 
+    /**
+     * LF-100889 (DEV 15/11): a Consultor with no lead of his own heard «tem 2
+     * leads novas» for a rescued pool lead owned by someone else and an
+     * unassigned one. Each row now says whose it is.
+     */
+    public function test_each_lead_row_says_whose_it_is(): void
+    {
+        $this->leadFor($this->agent, 'Minha por dono');
+        $this->leadFor(null, 'Minha atribuída', ['assigned_consultant_id' => $this->agent->id]);
+        $this->leadFor($this->otherAgent, 'Resgatada no centro', ['pool_state' => 'resgatada']);
+        // Rescued from the caller: back in the centre, no longer his (pool checked first).
+        $this->leadFor($this->agent, 'Minha resgatada', ['pool_state' => 'resgatada']);
+        $this->leadFor(null, 'Do centro', ['source' => 'centro_lf', 'pool_state' => 'pool']);
+        $this->leadFor(null, 'Sem dono');
+
+        [$ok, $data] = $this->runTool('list_leads', [], $this->agent);
+        $this->assertTrue($ok);
+        $whose = collect($data['leads'])->pluck('whose', 'name')->sortKeys()->all();
+        $this->assertSame([
+            'Do centro' => 'centro_de_leads',
+            'Minha atribuída' => 'sua',
+            'Minha por dono' => 'sua',
+            'Minha resgatada' => 'centro_de_leads',
+            'Resgatada no centro' => 'centro_de_leads',
+            'Sem dono' => 'por_atribuir',
+        ], $whose);
+
+        // The director sees the same consultant's lead as his structure's.
+        [$ok, $data] = $this->runTool('list_leads', ['search' => 'Minha por dono'], $this->director);
+        $this->assertTrue($ok);
+        $this->assertSame('estrutura', $data['leads'][0]['whose']);
+    }
+
+    /** LF-100889: the week window is applied by the server, inclusive on both ends. */
+    public function test_list_leads_filters_by_creation_date(): void
+    {
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2026-11-15 12:00:00'));
+        foreach (['Antes' => '2026-11-05 10:00:00', 'Primeiro dia' => '2026-11-09 00:00:01',
+            'Meio' => '2026-11-12 18:00:00', 'Último dia' => '2026-11-15 23:59:00', 'Depois' => '2026-11-16 08:00:00'] as $name => $at) {
+            $lead = $this->leadFor($this->agent, $name);
+            $lead->forceFill(['created_at' => $at])->saveQuietly();
+        }
+
+        [$ok, $data] = $this->runTool('list_leads', ['created_from' => '2026-11-09', 'created_to' => '2026-11-15'], $this->agent);
+        $this->assertTrue($ok);
+        $this->assertSame(3, $data['total_matching']);
+        $this->assertEqualsCanonicalizing(['Primeiro dia', 'Meio', 'Último dia'], collect($data['leads'])->pluck('name')->all());
+
+        // A malformed date is ignored, never turned into an empty or wrong window.
+        [$ok, $data] = $this->runTool('list_leads', ['created_from' => '2026-02-30', 'created_to' => 'ontem'], $this->agent);
+        $this->assertTrue($ok);
+        $this->assertSame(5, $data['total_matching']);
+    }
+
     public function test_lead_pipeline_counts_respect_the_same_scope(): void
     {
         $this->leadFor($this->agent, 'Meu 1');
@@ -943,6 +997,27 @@ class MidaToolScopingTest extends TestCase
 
         $this->assertTrue($ok);
         $this->assertGreaterThan(0, LeadActivity::where('lead_id', $lead->id)->count());
+    }
+
+    public function test_record_lead_contact_attempt_refuses_an_unclaimed_pool_lead_before_the_preview(): void
+    {
+        // LF-100657 (#48): a plataforma recusa (findOwnedLead); a Mida não pode
+        // mostrar a pré-visualização e falhar só na confirmação.
+        $this->actingAs($this->agent);
+        $lead = $this->leadFor(null, 'Lead do Centro', ['source' => 'centro_lf', 'pool_state' => 'pool']);
+
+        foreach ([true, false] as $dryRun) {
+            [$ok, $data] = $this->runTool(
+                'record_lead_contact_attempt',
+                ['lead_id' => $lead->id, 'outcome' => 'atendeu', 'dry_run' => $dryRun],
+                $this->agent
+            );
+            $this->assertFalse($ok);
+            $this->assertArrayNotHasKey('dry_run', (array) $data);
+        }
+
+        $this->assertSame(0, LeadActivity::where('lead_id', $lead->id)->count());
+        $this->assertSame(0, (int) $lead->fresh()->attempt_count);
     }
 
     public function test_convert_lead_refuses_a_lead_outside_the_callers_structure(): void

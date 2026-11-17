@@ -217,22 +217,28 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                     <span className="text-sm font-bold text-primary">
                       Valor Bruto: {formatarCurrency(commissionSummary?.gross_commission || 0)}
                     </span>
+                    {/* LF-1599: o Valor Bruto é o gravado, já sem as devoluções de canceladas. */}
+                    {commissionSummary?.commission_refund_total > 0 && (
+                      <span className="text-xs text-neutral-600">
+                        Já descontada a comissão a devolver: {formatarCurrency(commissionSummary.commission_refund_total)}
+                      </span>
+                    )}
                     <span className="text-sm font-bold text-green-700">
                       Valor Líquido: {formatarCurrency(commissionSummary?.net_amount || 0)}
                     </span>
                   </div>
                 </div>
 
-                {/* LF-100574: excluding/restoring a line only moves the stored net at the next generation. */}
+                {/* LF-100574: excluding/restoring a line only moves the stored gross and net at the next generation (LF-1599: the gross shown is the stored one). */}
                 {commissionSummary?.exclusions_pending && (
                   <p className="mx-4 mt-3 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 text-xs text-amber-800">
                     {commissionSummary?.month_locked
                       ? (canManageExclusions
-                        ? 'Este mês já fechou (recibos carregados ou comissões pagas) antes de as linhas excluídas ou restauradas serem aplicadas: o Valor Líquido não as inclui e já não pode ser recalculado. Para corrigir, use «Adicionar Ajuste».'
-                        : 'Foram alteradas linhas desta comissão depois de o mês fechar; o Valor Líquido não inclui essas alterações.')
+                        ? 'Este mês já fechou (recibos carregados ou comissões pagas) antes de as linhas excluídas ou restauradas serem aplicadas: o Valor Bruto e o Valor Líquido não as incluem e já não podem ser recalculados. Para corrigir, use «Adicionar Ajuste».'
+                        : 'Foram alteradas linhas desta comissão depois de o mês fechar; o Valor Bruto e o Valor Líquido não incluem essas alterações.')
                       : (canManageExclusions
-                        ? 'Há linhas excluídas ou restauradas desde a última geração. O Valor Líquido só é recalculado quando voltar a gerar as comissões deste mês em «Gerar comissões».'
-                        : 'Foram alteradas linhas desta comissão. O Valor Líquido ainda vai ser atualizado.')}
+                        ? 'Há linhas excluídas ou restauradas desde a última geração. O Valor Bruto e o Valor Líquido só são recalculados quando voltar a gerar as comissões deste mês em «Gerar comissões».'
+                        : 'Foram alteradas linhas desta comissão. O Valor Bruto e o Valor Líquido ainda vão ser atualizados.')}
                   </p>
                 )}
 
@@ -405,7 +411,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                                             await window.axios.post(`/web-api/commission-policy/${policy.id}/restore`);
                                             handleToast({ message: 'Linha restaurada', type: 'success' });
                                             queryClient.invalidateQueries(['commission-summary', commissionId]);
-                                            // LF-100574: the gross on the list behind the sheet moves too.
+                                            // LF-100574: refresh the list behind the sheet (its pending state).
                                             router.reload({ only: ['monthlySummaries', 'commissions'], preserveScroll: true });
                                           } catch (e) {
                                             // LF-100434 — a recusa de mês fechado vem com a razão em pt-PT.
@@ -420,12 +426,12 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                                       <button
                                         title="Excluir esta linha do recibo"
                                         onClick={async () => {
-                                          if (!confirm(`Excluir a linha ${policy.policy_number}? Não vai aparecer no PDF nem contar para os totais (o Valor Líquido é recalculado quando voltar a gerar as comissões do mês).`)) return;
+                                          if (!confirm(`Excluir a linha ${policy.policy_number}? Não vai aparecer nas linhas do PDF (o Valor Bruto e o Valor Líquido são recalculados quando voltar a gerar as comissões do mês).`)) return;
                                           try {
                                             await window.axios.post(`/web-api/commission-policy/${policy.id}/exclude`, { reason: '' });
                                             handleToast({ message: 'Linha excluída', type: 'success' });
                                             queryClient.invalidateQueries(['commission-summary', commissionId]);
-                                            // LF-100574: the gross on the list behind the sheet moves too.
+                                            // LF-100574: refresh the list behind the sheet (its pending state).
                                             router.reload({ only: ['monthlySummaries', 'commissions'], preserveScroll: true });
                                           } catch (e) {
                                             handleToast({ message: e?.response?.data?.error || 'Erro ao excluir', type: 'error' });
@@ -723,7 +729,8 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                                 throw new Error(response.data.message);
                               }
                             } catch (error) {
-                              handleToast({ message: error.message || 'Erro ao eliminar recibo', type: 'error' });
+                              // LF-100724: a refused delete answers 500 with a pt-PT message; show it, not axios's text
+                              handleToast({ message: error.response?.data?.message || error.message || 'Erro ao eliminar recibo', type: 'error' });
                             }
                           }}
                         >

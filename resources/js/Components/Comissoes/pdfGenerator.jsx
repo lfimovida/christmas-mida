@@ -346,9 +346,27 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
     ? (teamOverrideRatePct ? `PROCESSOS ATRIBUÍDOS (${teamOverrideRatePct}%)` : 'PROCESSOS ATRIBUÍDOS')
     : (teamOverrideRatePct ? `OVERRIDE DE EQUIPA (${teamOverrideRatePct}%)` : 'OVERRIDE DE EQUIPA');
 
-  // Total de comissão bruta apenas com apólices ativas (sem canceladas)
-  // For CreditTeamManager, teamOverrideTotal is > 0 and adds her management override.
-  const activeOnlyGrossCommission = personalTotalCommission + teamTotalCommission + walletTotalCommission + personalFundingCommission + teamFundingCommission + personalRoyal + teamRoyal + (bonusReceivable || 0) + teamOverrideTotal;
+  // Subtotal das linhas ativas (sem canceladas), cada uma já arredondada ao
+  // cêntimo. For CreditTeamManager, teamOverrideTotal is > 0 and adds her
+  // management override. É só o detalhe da tabela: NÃO é a comissão bruta.
+  const activeLinesSubtotal = personalTotalCommission + teamTotalCommission + walletTotalCommission + personalFundingCommission + teamFundingCommission + personalRoyal + teamRoyal + (bonusReceivable || 0) + teamOverrideTotal;
+
+  // LF-1599 — «Total de comissão bruta» é a bruta GRAVADA na geração, a mesma
+  // do ecrã e da Mida, de onde sai o líquido (bruta − retenção − desconto da
+  // dívida + ajustes). Já vem com as devoluções de canceladas e o rappel a
+  // devolver descontados, por isso essas linhas aparecem como informação e
+  // não se subtraem outra vez. A soma das linhas ficava abaixo do líquido
+  // (arredondamentos) e deixava as devoluções de fora.
+  const displayedGross = groupData?.gross_commission ?? activeLinesSubtotal;
+
+  // LF-1599 (validation) — the stored gross comes from unrounded amounts, the
+  // table subtotal from lines rounded to the cent, so they can differ by a few
+  // cents. Show that gap as its own line so the totals close on the page
+  // (subtotal − refunds − rappel to return + rounding = gross). Only a gap
+  // under 1 € is rounding; anything larger is not labelled as such.
+  const refundShown = groupData?.commission_refund_total ?? nonWalletRefundTotal;
+  const roundingGap = Math.round((displayedGross - (activeLinesSubtotal - refundShown - (bonusRefund || 0))) * 100) / 100;
+  const showRoundingGap = Math.abs(roundingGap) >= 0.01 && Math.abs(roundingGap) < 1;
 
   // Get user role label
   const userRole = groupData?.user?.role;
@@ -1011,10 +1029,10 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
 
             {/* TOTAL COMISSÃO BRUTA */}
             <View style={{ flexDirection: 'row', paddingVertical: 6, paddingHorizontal: 8, backgroundColor: '#333' }}>
-              <Text style={[styles.tableRowText, { width: '40%', fontWeight: 'bold', fontSize: 11 }]}>TOTAL COMISSÃO BRUTA</Text>
+              <Text style={[styles.tableRowText, { width: '40%', fontWeight: 'bold', fontSize: 11 }]}>SUBTOTAL DAS LINHAS ATIVAS</Text>
               <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right', fontWeight: 'bold' }]}>{formatarCurrency(personalTotalCharged + teamTotalCharged + walletTotalCharged)}</Text>
               <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right', fontWeight: 'bold' }]}>{formatarCurrency(grandTotalApi)}</Text>
-              <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right', fontWeight: 'bold', fontSize: 11 }]}>{formatarCurrency(activeOnlyGrossCommission)}</Text>
+              <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right', fontWeight: 'bold', fontSize: 11 }]}>{formatarCurrency(activeLinesSubtotal)}</Text>
             </View>
           </View>
 
@@ -1054,19 +1072,26 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
               </View>
               <View style={{ flexDirection: 'row', marginBottom: 3 }}>
                 <Text style={[styles.totalLabel, { width: '65%' }]}>Total de comissão bruta:</Text>
-                <Text style={[styles.totalValue, { width: '35%' }]}>{formatarCurrency(activeOnlyGrossCommission)}</Text>
+                <Text style={[styles.totalValue, { width: '35%' }]}>{formatarCurrency(displayedGross)}</Text>
               </View>
+              {showRoundingGap && (
+                <View style={{ flexDirection: 'row', marginBottom: 3 }}>
+                  <Text style={[styles.totalLabel, { width: '65%' }]}>Arredondamentos (já incluídos na bruta):</Text>
+                  <Text style={[styles.totalValue, { width: '35%' }]}>{roundingGap > 0 ? '+' : ''}{formatarCurrency(roundingGap)}</Text>
+                </View>
+              )}
               <View style={{ flexDirection: 'row', marginBottom: 3 }}>
-                <Text style={[styles.totalLabel, { width: '65%' }]}>Comissão a devolver:</Text>
-                {/* Show the full commission_refund_total (includes wallet
-                   cancellations) so the displayed math approximately reaches
-                   the Total Líquido below. Falls back to nonWalletRefundTotal
+                <Text style={[styles.totalLabel, { width: '65%' }]}>Comissão a devolver (já descontada na bruta):</Text>
+                {/* The full commission_refund_total (includes wallet
+                   cancellations). LF-1599: the gross above is the stored one,
+                   which already has it subtracted — shown for information,
+                   not to subtract again. Falls back to nonWalletRefundTotal
                    if the API didn't include the field. */}
                 <Text style={[styles.totalValue, { width: '35%' }]}>{formatarCurrency(groupData?.commission_refund_total ?? nonWalletRefundTotal)}</Text>
               </View>
               {bonusRefund > 0 && (
                 <View style={{ flexDirection: 'row', marginBottom: 3 }}>
-                  <Text style={[styles.totalLabel, { width: '65%' }]}>Rappel a devolver:</Text>
+                  <Text style={[styles.totalLabel, { width: '65%' }]}>Rappel a devolver (já descontado na bruta):</Text>
                   <Text style={[styles.totalValue, { width: '35%', color: '#FF6B6B' }]}>{formatarCurrency(bonusRefund)}</Text>
                 </View>
               )}

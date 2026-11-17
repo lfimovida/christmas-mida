@@ -35,7 +35,7 @@ export default function SimularCredito({ creditDisclosure = {}, limits = {} }) {
     return (
         <>
             <SeoHead
-                title="Simulador de Crédito"
+                title="Simulador de crédito"
                 description="Simule o seu crédito habitação com a L&F: prestação, impostos de escritura e seguro de vida, em cenários de taxa variável, mista e fixa."
                 canonical="/simular-credito"
             />

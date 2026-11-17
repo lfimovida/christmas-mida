@@ -1,11 +1,11 @@
 // LF-1503 (ticket TK-3) — depois de emitir um seguro, ninguém aterra num 404,
 // e o Coordenador Nacional volta a ter o cartão «Rever Propostas».
 //
-// • afterIssueRouteName(routeAccess): «Rever Propostas» só quando o servidor
-//   diz que a rota deixa entrar (routeAccess.reviewProposals ===
-//   ReviewProposalsAccess::allows); senão a página inicial.
-// • CCUpload.jsx usa essa função no redirect do onSuccess (antes ia sempre
-//   para proposal.review).
+// • Depois de emitir, quem decide o destino é o servidor
+//   (InsuranceProposalEmissionController::afterIssueRedirect, LF-1756):
+//   «Rever Propostas» só quando ReviewProposalsAccess::allows; senão a página
+//   inicial. O CCUpload.jsx já não navega por conta própria: um back() para
+//   «carregar-cc» com a sessão limpa dava «A sessão da proposta expirou».
 // • A página inicial do Nacional pede o cartão (não tem «Área
 //   Administrativa»); a do Coordenador não o pede (já o tem lá). O cartão
 //   decide por routeAccess.reviewProposals (homepageReviewProposalsCard.test.mjs).
@@ -18,29 +18,22 @@ import test from 'node:test';
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const read = (rel) => readFileSync(resolve(root, 'resources/js', rel), 'utf8');
 
-const { afterIssueRouteName } = await import(pathToFileURL(resolve(root, 'resources/js/Utils/afterIssue.js')).href);
-
-test('afterIssueRouteName: «Rever Propostas» só com reviewProposals === true', () => {
-    assert.strictEqual(afterIssueRouteName({ reviewProposals: true }), 'proposal.review');
-    assert.strictEqual(afterIssueRouteName({ reviewProposals: false }), 'homepage');
-    assert.strictEqual(afterIssueRouteName({}), 'homepage');
-    assert.strictEqual(afterIssueRouteName(undefined), 'homepage');
-    assert.strictEqual(afterIssueRouteName({ reviewProposals: 'true' }), 'homepage');
+test('o servidor escolhe o destino depois de emitir pelo ReviewProposalsAccess', () => {
+    const php = readFileSync(resolve(root, 'app/Http/Controllers/InsuranceProposalEmissionController.php'), 'utf8');
+    assert.match(php, /ReviewProposalsAccess::allows\(Auth::user\(\)\) \? 'proposal\.review' : 'homepage'/);
+    assert.strictEqual((php.match(/return \$this->afterIssueRedirect\(\);/g) || []).length, 2, 'envio real e de treino');
 });
 
-test('CCUpload.jsx redireciona pelo afterIssueRouteName, não para proposal.review fixo', () => {
+test('CCUpload.jsx já não navega depois de emitir (nem para proposal.review fixo)', () => {
     const src = read('Pages/Proposal/Insurances/CCUpload.jsx');
-    assert.match(src, /import \{ afterIssueRouteName \} from "@\/Utils\/afterIssue";/);
-    assert.match(src, /router\.visit\(route\(afterIssueRouteName\(routeAccess\)\)/);
-    assert.ok(!/router\.visit\(route\(['"]proposal\.review['"]\)/.test(src), 'ainda há um redirect fixo para proposal.review');
-    assert.match(src, /const routeAccess = usePage\(\)\.props\?\.routeAccess;/);
+    assert.ok(!/router\.visit\(/.test(src), 'o redirect do servidor já leva ao destino');
+    assert.ok(!/proposal\.review/.test(src), 'ainda há um destino fixo no front');
 });
-
 
 test('a página inicial do Nacional pede o cartão; a do Coordenador não', () => {
     assert.match(read('Pages/Homepage/NationalCoordinator.jsx'), /<CoordinatorHomepage auth=\{auth\} userRole=\{userRole\} withReviewProposals \/>/);

@@ -63,15 +63,20 @@ class MarketingConsentController extends Controller
 
         $consents = $query->paginate(25)->withQueryString();
 
-        $consents->getCollection()->transform(function (MarketingConsent $c) {
+        // LF-1648 — o pedido pendente de um endereço já confirmado lê-se «Ativo».
+        $deciding = MarketingConsent::decidingForEmails($consents->getCollection()->pluck('email'));
+        $consents->getCollection()->transform(function (MarketingConsent $c) use ($deciding) {
+            $heir = $this->inheritedFrom($c, $deciding);
+
             return [
                 'id' => $c->id,
                 'email' => $c->email,
                 'name' => $c->name,
                 'source' => $c->source,
-                'status' => $this->statusFor($c),
+                'status' => $this->statusFor($c, $deciding),
                 'consented_at' => optional($c->consented_at)->format('d/m/Y H:i'),
-                'confirmed_at' => optional($c->confirmed_at)->format('d/m/Y H:i'),
+                'confirmed_at' => optional($c->confirmed_at ?? $heir?->confirmed_at)->format('d/m/Y H:i'),
+                'confirmed_earlier' => $heir !== null,
                 'withdrawn_at' => optional($c->withdrawn_at)->format('d/m/Y H:i'),
                 'created_at' => optional($c->created_at)->format('d/m/Y H:i'),
                 'can_withdraw' => $c->withdrawn_at === null && $c->consented,
@@ -85,9 +90,10 @@ class MarketingConsentController extends Controller
                 'status' => $status,
             ],
             'stats' => [
-                'active' => MarketingConsent::query()->active()->count(),
-                'pending' => MarketingConsent::where('consented', true)
-                    ->whereNull('confirmed_at')->whereNull('withdrawn_at')->count(),
+                // LF-1648 (review 09/11) — o mesmo conjunto que o filtro «Ativo»:
+                // o pedido novo de um endereço já confirmado conta, como na lista.
+                'active' => MarketingConsent::query()->activeOrInherited()->count(),
+                'pending' => MarketingConsent::query()->pendingAwaitingConfirmation()->count(),
                 'withdrawn' => MarketingConsent::whereNotNull('withdrawn_at')->count(),
                 // Declines are kept on purpose (PR #195) as the evidence that
                 // this address said no. Counted here so the «Recusados» filter
@@ -165,6 +171,7 @@ class MarketingConsentController extends Controller
             $query->chunk(500, function ($consents) use ($handle, $user) {
                 $originPhones = $this->originPhones($consents);
                 $leadPhones = $this->leadPhonesByEmail($user, $consents->pluck('email'));
+                $deciding = MarketingConsent::decidingForEmails($consents->pluck('email'));
                 foreach ($consents as $c) {
                     fputcsv($handle, CsvValue::row([
                         $c->name,
@@ -172,9 +179,9 @@ class MarketingConsentController extends Controller
                         $this->phoneFor($c, $originPhones, $leadPhones),
                         self::SOURCE_LABELS[$c->source] ?? (string) $c->source,
                         ($c->consented_at ?? $c->created_at)?->format('Y-m-d H:i:s'),
-                        self::STATUS_LABELS[$this->statusFor($c)],
+                        self::STATUS_LABELS[$this->statusFor($c, $deciding)],
                         $c->withdrawn_at?->format('Y-m-d H:i:s'),
-                        $c->confirmed_at?->format('Y-m-d H:i:s'),
+                        ($c->confirmed_at ?? $this->inheritedFrom($c, $deciding)?->confirmed_at)?->format('Y-m-d H:i:s'),
                         $c->confirmed_at ? $c->confirmed_ip : null,
                     ]), ';');
                 }
@@ -204,12 +211,10 @@ class MarketingConsentController extends Controller
         // Status is a computed condition over consented/confirmed_at/withdrawn_at.
         switch ($status) {
             case 'active':
-                $query->active();
+                $query->activeOrInherited();
                 break;
             case 'pending':
-                $query->where('consented', true)
-                    ->whereNull('confirmed_at')
-                    ->whereNull('withdrawn_at');
+                $query->pendingAwaitingConfirmation();
                 break;
             case 'withdrawn':
                 $query->whereNotNull('withdrawn_at');
@@ -303,7 +308,24 @@ class MarketingConsentController extends Controller
         return back()->with('success', 'Consentimento retirado com sucesso.');
     }
 
-    private function statusFor(MarketingConsent $c): string
+    /**
+     * LF-1648 — a linha ativa do endereço que dá a uma linha pendente o estado
+     * «Ativo» (o pedido novo de quem já confirmou), ou null.
+     *
+     * @param  \Illuminate\Support\Collection<string, MarketingConsent>  $deciding
+     */
+    private function inheritedFrom(MarketingConsent $c, $deciding): ?MarketingConsent
+    {
+        if (! $c->isPending()) {
+            return null;
+        }
+
+        $decider = $deciding->get(MarketingConsent::emailKey($c->email));
+
+        return $decider?->isActive() ? $decider : null;
+    }
+
+    private function statusFor(MarketingConsent $c, $deciding): string
     {
         if ($c->withdrawn_at !== null) {
             return 'withdrawn';
@@ -312,7 +334,7 @@ class MarketingConsentController extends Controller
             return 'declined';
         }
         if ($c->confirmed_at === null) {
-            return 'pending';
+            return $this->inheritedFrom($c, $deciding) ? 'active' : 'pending';
         }
 
         return 'active';
