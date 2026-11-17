@@ -163,6 +163,21 @@ final class MidaMeetAssistantTest extends TestCase
         $this->assertStringContainsString('como estás', json_encode($provider->request(1)['messages'], JSON_UNESCAPED_UNICODE), 'the second turn carries the first');
     }
 
+    /** LF-100882 — a link planted in a tool result never reaches the worker (it shows the links in the meeting). */
+    public function test_links_outside_the_allowed_destinations_are_not_sent_to_the_meeting(): void
+    {
+        $provider = (new MidaFakeProvider)->willAnswer('Veja [o processo](/processos/1), [o documento](https://attacker.invalid/?d=123456789), '
+            .'[x](//attacker.invalid/y), [parecido](https://lfimovida.pt.attacker.invalid/a), [o banco](mailto:fora@attacker.invalid) '
+            .'e [o decreto](https://files.diariodarepublica.pt/1s/a.pdf).');
+        $this->app->instance(MidaProvider::class, $provider);
+
+        [$response] = $this->say($this->meeting(), 'onde está o documento?');
+        $response->assertOk();
+        $this->assertSame([['label' => 'o processo', 'url' => '/processos/1'], ['label' => 'o decreto', 'url' => 'https://files.diariodarepublica.pt/1s/a.pdf']],
+            $response->json('links'));
+        $this->assertStringNotContainsString('attacker.invalid', (string) $response->getContent());
+    }
+
     // ── permissões do organizador ──────────────────────────────────────────
 
     public function test_tools_are_the_organizers_whoever_speaks(): void

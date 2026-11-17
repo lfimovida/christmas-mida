@@ -19,6 +19,8 @@ final class MidaToolEvidence
         'list_at_risk_policies', 'search_policy_holder', 'get_process_pipeline_counts',
         'get_leads_pipeline_counts', 'list_team_members', 'get_production_summary',
         'get_academy_progress', 'list_upcoming_trainings',
+        // LF-100886
+        'list_my_trainees',
         // LF-1559
         'get_house',
     ];

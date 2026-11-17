@@ -31,6 +31,12 @@ export default function FlyerPrint({ flyer, process }) {
                     html, body { background: #fff; }
                     .flyer-page { width: 100%; max-width: none; padding: 0; }
                     .flyer-sheet { width: 100%; box-shadow: none !important; border: 0 !important; }
+                    /* O texto branco do Moderno depende do gradiente sobre a foto ou do fundo azul. */
+                    .flyer-sheet[data-flyer-template=moderno],
+                    .flyer-sheet[data-flyer-template=moderno] * {
+                        -webkit-print-color-adjust: exact;
+                        print-color-adjust: exact;
+                    }
                 }
             `}</style>
 

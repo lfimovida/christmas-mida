@@ -76,3 +76,20 @@ if [[ "$DRY" != 1 ]]; then
   [[ -s "$DETAILS_FILE" ]] || { echo "RECUSADO: o seed das páginas de detalhe não devolveu ids" >&2; exit 2; }
   echo "[seed-e2e-detalhes] ids e tokens em $DETAILS_FILE — E2E_DETAIL_PAGES_FILE=$DETAILS_FILE"
 fi
+
+# LF-100873: depois dos utilizadores, os processos sintéticos por trás dos links
+# públicos do cliente (docs, escolha do banco, CPCV) que a spec
+# write/publico/links-cliente.spec.ts abre. O seed repõe-nos no estado inicial
+# (a spec consome dois) e imprime os tokens na última linha; guardam-se em
+# e2e/.auth/client-links.json — E2E_CLIENT_LINKS_FILE aponta para lá.
+LINKS_FILE="$HERE/../.auth/client-links.json"
+mkdir -p "$(dirname "$LINKS_FILE")"
+SEED_OUT="$(docker exec -i \
+  -e E2E_SEED_DRY_RUN \
+  -w /var/www/html "$APP" php < "$HERE/seed-staging-client-links.php")"
+printf '%s\n' "$SEED_OUT" | /usr/bin/grep -v '^E2E_CLIENT_LINKS_JSON=' || true
+if [[ "$DRY" != 1 ]]; then
+  printf '%s\n' "$SEED_OUT" | sed -n 's/^E2E_CLIENT_LINKS_JSON=//p' > "$LINKS_FILE"
+  [[ -s "$LINKS_FILE" ]] || { echo "RECUSADO: o seed dos links não devolveu tokens" >&2; exit 2; }
+  echo "[seed-e2e-links] tokens em $LINKS_FILE — E2E_CLIENT_LINKS_FILE=$LINKS_FILE"
+fi
