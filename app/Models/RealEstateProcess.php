@@ -275,6 +275,12 @@ class RealEstateProcess extends Model
 
     protected static function booted(): void
     {
+        // LF-100389 — a conversa WhatsApp da equipa vai com o processo (sem FK:
+        // a tabela é polimórfica).
+        static::deleted(function (RealEstateProcess $process) {
+            \App\Services\TeamWhatsApp\TeamWhatsApp::forgetSubject(\App\Services\TeamWhatsApp\TeamWhatsApp::SUBJECT_REAL_ESTATE, (int) $process->id);
+        });
+
         static::saving(function (RealEstateProcess $process) {
             // Mesma regra do crédito: a etapa arrasta o lado da pendência,
             // excepto quando alguém o fixou à mão.

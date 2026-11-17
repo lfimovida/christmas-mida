@@ -42,6 +42,7 @@
 | Consultor, Formando | proposta de seguro (acidentes pessoais) pelo assistente: aterra em «Rever Propostas» com o toast de sucesso (Formando: «Modo de Treino»), nunca «sessão expirou» (LF-1756) | `write/rede/insurance-emit.spec.ts` |
 | Gestora de Crédito / Super Gestora | cria processo em nome do Consultor; portão RGPD recusa avançar; atribuição a GC; GC abre o processo; descontinuar com motivo | `write/escritorio/credit-manager.spec.ts` |
 | Coordenadora Administrativa → Consultor | biblioteca: carrega PDF atribuído ao Consultor → ele vê-o → apaga → desaparece para os dois | `write/escritorio/documents-library.spec.ts` |
+| CEO / Consultor / Diretora de Marketing / SuperAdmin | WhatsApp das equipas (flag, fase 1): CEO vê o painel na apólice e no processo de imobiliário e uma mensagem fica «Simulação — não enviado»; Consultor sem acesso não tem painel e o POST dá 404; bloco das Definições de Email só CEO/SuperAdmin (Marketing abre a página sem ele; Consultor é redirecionado). Saltado sem E2E_WRITE_WA_* | `write/escritorio/team-whatsapp.spec.ts` |
 | Agente / Gestor Imobiliário | o Agente cria uma casa (pendente); a Gestão vê-a; casa de OUTRO agente não aparece ao Agente; a Gestão apaga | `write/imobiliario/houses.spec.ts` |
 | Consultor, conta inactiva | login, password errada, conta inactiva recusada, teclado, logout, recuperação de password; arquivo a meio da sessão (`write/auth/deactivation.spec.ts`: a sessão aberta acaba e o login seguinte é recusado; com SESSION_DRIVER=database quem a termina é `User::syncRoles` → `endAllSessions`, por isso o middleware EnsureUserIsActive em si só é provado pelo teste PHP `tests/Feature/InactiveUserSessionTest.php`) (+ B1/B2/C1/C3/G9, corrigidos no LF-100369) | `write/auth/login.spec.ts` |
 
@@ -149,6 +150,30 @@ o login recusado (`write/auth/login.spec.ts`).
 | Agente Imobiliário | · | · | · | · | · | · | · | · | · | · | · | ✓ | ✓ | · | · |
 | Gestor(a) Imobiliário | · | · | · | · | · | · | · | · | · | · | · | ✓ | ✓ | · | · |
 
+
+### Ecrãs de morada fixa corrigidos a 14-15/11/2026 (LF-100898, parte A)
+
+Medidos a 15/11/2026 na staging `lf-staging-authz` (main `a824dfb6b`), um GET por
+papel; entram na matriz acima (`WEEKEND_PAGES` em `e2e/smoke/access.ts`). Os
+outros papéis são recusados com redirect para `/pagina-inicial`, excepto onde se diz.
+
+| Caminho | Abre (smoke) | Recusa |
+|---|---|---|
+| `/academia/{turmas,documentos,quizzes,rascunhos,calendario}/criar` | CEO, SuperAdmin, Diretor(a) da Academia | todos os outros |
+| `/academia/formador/{turmas,documentos,calendario}/criar` | Diretor(a) da Academia, Formador(a) | todos os outros |
+| `/academia/formador/{quizzes,rascunhos}/criar` | CEO, SuperAdmin, Diretor(a) da Academia, Formador(a) | todos os outros |
+| `/admin/manual/criar`, `/admin/noticias/criar` | CEO, SuperAdmin, Diretor(a) de Operações, Diretor(a) de Marketing | todos os outros |
+| `/admin/tickets` | CEO, SuperAdmin | todos os outros |
+| `/comissoes/a-guardar` | CEO, Diretora Financeira | todos os outros |
+| `/comissoes/painel` | CEO, Coordenador(a) Nacional, Coordenador(a), Norte, Sul, Diretora Financeira | todos os outros |
+| `/whatsapp/por-associar` | CEO, Gestor(a) de Crédito | todos os outros |
+| `/equipa/criar` | CEO, Diretor(a) de Operações, Coordenador(a) Nacional, Diretora Financeira, Coordenadora Administrativa | não medido aqui (a forma varia: 403 ou `/painel`); Gestor de Equipa de Crédito, DE e DDJ já em `refused` |
+| `/pagamentos/meus-recibos`, `/tickets` | todos os papéis com sessão | — |
+
+Já cobertos antes (ficam como estão): `/admin/manual` (`SETTINGS_OPEN`),
+`/academia/formacao` (Formando, `allowed`), `/academia/contrato` (Formando,
+`HOMEPAGE_EXTRA`). Deixado de fora: `/proposta/rascunhos` (redirecciona para
+`/proposta/sector-de-negocio` em todos os papéis) e `/comissoes/ultima` (muda no #1146).
 
 ## Não coberto (ainda)
 

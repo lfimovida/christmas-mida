@@ -111,6 +111,10 @@ return [
         // Local pilot: expose callbacks only, while the platform UI stays private.
         'callback_origin' => EnvDefault::get('MIDA_MEET_CALLBACK_ORIGIN', ''),
         'timeout' => (int) EnvDefault::get('MIDA_MEET_WORKER_TIMEOUT', 15),
+        // Pilot safety (Francisco 17/11): in a meeting Mida only reads unless
+        // this is on. Off = no write tool is offered or executed in a meeting
+        // turn, and a spoken «sim» confirms nothing (MeetingAssistant).
+        'voice_writes' => EnvDefault::get('MIDA_MEET_VOICE_WRITES', false),
         // O POST de criação: o worker responde 202 enquanto a Recall cria o bot
         // (até ~5 min) e a plataforma repete; corre fora do pedido do ecrã.
         // Desistir ao fim de `create_give_up_minutes` sem bot.
@@ -255,6 +259,14 @@ return [
             // newer voice families do, the plain pt-PT neural voices do not, and sending a style
             // a voice does not know makes Azure fall back to neutral rather than fail.
             'style' => env('MIDA_SPEECH_STYLE') ?: null,
+
+            // LF-1465 — transcrição a pedido das notas de voz do WhatsApp. Usa a
+            // MESMA chave e região acima (um só recurso Azure Speech); só o
+            // idioma e os tempos são próprios. Nada disto é segredo.
+            'stt' => [
+                'locale' => EnvDefault::get('MIDA_SPEECH_STT_LOCALE', 'pt-PT'),
+                'timeout' => (int) EnvDefault::get('MIDA_SPEECH_STT_TIMEOUT', 60),
+            ],
 
             // Voices offered in Definições Gerais, keyed by option id — two options can share the
             // same Azure voice with different prosody, which is the only expressive control the
