@@ -468,7 +468,14 @@ class AppServiceProvider extends ServiceProvider
                 throw new \Illuminate\Http\Exceptions\ThrottleRequestsException('Too Many Attempts.', null, $headers);
             }
 
-            return back()->withErrors([
+            // LF-1835 — no pedido de documentos, volta à página do pedido e não
+            // ao `back()`: sem Referer, o «anterior» pode ser o PDF aberto
+            // noutro separador, e o aviso perdia-se a caminho do ficheiro.
+            $to = str_starts_with((string) $request->route()?->getName(), 'public.docs.')
+                ? redirect()->route('public.docs.show', ['token' => $request->route('token')])
+                : back();
+
+            return $to->withErrors([
                 'file' => 'Estás a enviar muitos ficheiros seguidos. Espera um minuto e carrega os restantes.',
             ]);
         };
