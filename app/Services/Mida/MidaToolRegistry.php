@@ -190,6 +190,7 @@ class MidaToolRegistry
         'add_lead_note' => 'A registar a nota na lead…',
         'mark_notification_read' => 'A marcar a notificação como lida…',
         'add_process_note' => 'A registar a nota no processo…',
+        'add_real_estate_offer' => 'A registar a proposta de compra…',
         'update_process_priority' => 'A alterar a prioridade do processo…',
         'update_process_stage' => 'A mover a etapa do processo…',
         'assign_process' => 'A atribuir o processo…',
@@ -471,6 +472,8 @@ class MidaToolRegistry
         'update_process_credit_manager', 'create_lead', 'update_lead_status',
         'record_lead_contact_attempt', 'claim_lead', 'convert_lead',
         'start_insurance_proposal',
+        // LF-1830 (LF-1825, imobiliário)
+        'add_real_estate_offer',
     ];
 
     /**
@@ -527,6 +530,9 @@ class MidaToolRegistry
             $name === \App\Services\Mida\Browser\MidaBrowser::SITE_TOOL => \App\Services\Mida\Browser\MidaBrowser::allows($user)
                 && (\App\Services\Mida\Browser\MidaBrowser::webMode() || \App\Services\Mida\Browser\MidaBrowser::siteHosts() !== []),
             $name === 'get_house' => MidaPageContext::enabled() && \App\Support\HousingManagementAccess::allows($user),
+            // LF-1830 — quem abre os Processos de Imobiliário (o checkAccess da rota);
+            // o processo, a regra das propostas e o bloqueio da etapa são verificados na execução.
+            $name === 'add_real_estate_offer' => \App\Http\Controllers\RealEstateProcessController::canOpen($user),
             in_array($name, ['navigate_platform', 'get_current_user', 'remember', 'forget', 'search_user_manual',
                 'search_product_docs', 'search_internal_docs', 'search_dre', 'search_asf', 'search_bdp', 'search_impic'], true) => true,
             // LF-1163: the public credit simulator's own IMT + Selo formula (open to
@@ -1082,6 +1088,7 @@ class MidaToolRegistry
                 'add_lead_note' => $this->addLeadNote($args, $user),
                 'mark_notification_read' => $this->markNotificationRead($args, $user),
                 'add_process_note' => $this->addProcessNote($args, $user),
+                'add_real_estate_offer' => $this->addRealEstateOffer($args, $user),
                 'update_process_priority' => $this->updateProcessPriority($args, $user),
                 'update_process_stage' => $this->updateProcessStage($args, $user),
                 'assign_process' => $this->assignProcess($args, $user),
@@ -3158,6 +3165,86 @@ class MidaToolRegistry
         );
     }
 
+    /**
+     * LF-1830 (LF-1825, imobiliário) — «Registar proposta» de um comprador no
+     * processo de Imobiliário. O processo procura-se no âmbito da página
+     * (visibleTo); um que a pessoa não vê nunca é nomeado. As regras do ecrã
+     * vêm antes da pré-visualização: canEdit 'offers' (quem só lê é recusado)
+     * e offersBlockReason() (antes do «Anúncio do Imóvel» ou com o portão por
+     * passar, a frase do próprio ecrã). A escrita é a ação real
+     * (RealEstateProcessController::storeOffer): mesma validação, e a proposta
+     * nasce registada pela pessoa, origem «consultor».
+     */
+    private function addRealEstateOffer(array $args, User $user): array
+    {
+        $ref = trim((string) ($args['process'] ?? ''));
+        $visible = \App\Models\RealEstateProcess::query()->visibleTo($user);
+        $process = $ref === '' ? null : (ctype_digit($ref)
+            ? (clone $visible)->whereKey((int) $ref)->first() ?? (clone $visible)->where('number', $ref)->first()
+            : (clone $visible)->where('number', $ref)->first());
+        if (! $process) {
+            return $this->fail('Processo de Imobiliário não encontrado ou sem acesso.');
+        }
+        if (! app(\App\Http\Controllers\RealEstateProcessController::class)->canManageOffers($process)) {
+            return $this->fail('Não tem permissão para registar propostas de compra neste processo de Imobiliário.');
+        }
+        if ($reason = $process->offersBlockReason()) {
+            return $this->fail($reason);
+        }
+
+        if ($form = $this->collectFields('add_real_estate_offer', [
+            'buyer_name' => ['label' => 'Nome do comprador', 'required' => true],
+            'amount' => ['label' => 'Valor da proposta (€)', 'required' => true, 'type' => 'number'],
+            'buyer_email' => ['label' => 'Email do comprador'],
+            'buyer_phone' => ['label' => 'Telefone do comprador'],
+            'buyer_nif' => ['label' => 'NIF do comprador'],
+            'wants_our_credit' => ['label' => 'Quer crédito pela L&F', 'type' => 'boolean'],
+            'message' => ['label' => 'Mensagem do comprador'],
+            'consultant_notes' => ['label' => 'Notas internas'],
+            'received_at' => ['label' => 'Recebida em', 'example' => '2026-11-17'],
+        ], $args)) {
+            return $form;
+        }
+
+        $payload = array_filter([
+            'buyer_name' => trim((string) $args['buyer_name']),
+            'amount' => $args['amount'],
+            'buyer_email' => isset($args['buyer_email']) ? trim((string) $args['buyer_email']) : null,
+            'buyer_phone' => isset($args['buyer_phone']) ? trim((string) $args['buyer_phone']) : null,
+            'buyer_nif' => isset($args['buyer_nif']) ? trim((string) $args['buyer_nif']) : null,
+            'wants_our_credit' => isset($args['wants_our_credit']) ? (bool) $args['wants_our_credit'] : null,
+            'message' => $args['message'] ?? null,
+            'consultant_notes' => $args['consultant_notes'] ?? null,
+            'received_at' => $args['received_at'] ?? null,
+        ], fn ($v) => $v !== null && $v !== '');
+
+        if ($this->isDryRun($args)) {
+            $house = $process->resolvedHouse();
+
+            return $this->preview('add_real_estate_offer', array_filter([
+                'ação' => 'REGISTAR uma proposta de compra (fica registada em seu nome)',
+                'processo' => $process->number ?? $process->id,
+                'comprador' => $payload['buyer_name'],
+                'valor (€)' => $payload['amount'],
+                'preço pedido (€)' => $house?->askingPrice(),
+                'email' => $payload['buyer_email'] ?? null,
+                'telefone' => $payload['buyer_phone'] ?? null,
+                'NIF' => $payload['buyer_nif'] ?? null,
+                'quer crédito L&F' => array_key_exists('wants_our_credit', $payload) ? ($payload['wants_our_credit'] ? 'sim' : 'não') : null,
+                'recebida em' => $payload['received_at'] ?? null,
+                'mensagem' => $payload['message'] ?? null,
+                'notas internas' => $payload['consultant_notes'] ?? null,
+                'depois' => 'aceitar, recusar ou enviar ao proprietário faz-se no ecrã do processo',
+            ], fn ($v) => $v !== null));
+        }
+
+        return $this->invokeController(
+            fn () => app(\App\Http\Controllers\RealEstateProcessController::class)
+                ->storeOffer($this->makeRequest($payload, $user), $process->id),
+            $user
+        );
+    }
+
     private function updateProcessPriority(array $args, User $user): array
     {
         $proposal = $this->actionableProposalsQuery($user)->find((int) ($args['process_id'] ?? 0));
@@ -5049,6 +5136,30 @@ class MidaToolRegistry
                         'properties' => [
                             'process_id' => ['type' => 'integer', 'description' => 'ID do processo.'],
                             'note' => ['type' => 'string', 'description' => 'Texto da nota.'],
+                            'dry_run' => ['type' => 'boolean', 'description' => 'true = pré-visualizar (obrigatório na 1ª chamada); false = gravar.'],
+                        ],
+                    ],
+                ],
+            ],
+            'add_real_estate_offer' => [
+                'roles' => '*',
+                'def' => [
+                    'name' => 'add_real_estate_offer',
+                    'description' => 'Regista uma proposta de compra de um comprador num processo de IMOBILIÁRIO (fica registada em nome do utilizador, como «Registar proposta» no ecrã). Não aceita nem recusa propostas. Só funciona a partir da etapa «Anúncio do Imóvel». ESCRITA: chame primeiro com dry_run=true para pré-visualizar; só após confirmação do utilizador chame com dry_run=false. Nunca invente nome nem valor: pergunte.',
+                    'parameters' => [
+                        'type' => 'object',
+                        'required' => ['process', 'dry_run'],
+                        'properties' => [
+                            'process' => ['type' => 'string', 'description' => 'Número do processo de Imobiliário (como aparece no ecrã) ou o seu id.'],
+                            'buyer_name' => ['type' => 'string', 'description' => 'Nome do comprador.'],
+                            'amount' => ['type' => 'number', 'description' => 'Valor da proposta em euros.'],
+                            'buyer_email' => ['type' => 'string'],
+                            'buyer_phone' => ['type' => 'string'],
+                            'buyer_nif' => ['type' => 'string'],
+                            'wants_our_credit' => ['type' => 'boolean', 'description' => 'O comprador quer crédito pela L&F.'],
+                            'message' => ['type' => 'string', 'description' => 'Mensagem do comprador (até 2000 caracteres).'],
+                            'consultant_notes' => ['type' => 'string', 'description' => 'Notas internas (até 2000 caracteres).'],
+                            'received_at' => ['type' => 'string', 'description' => 'Data em que a proposta chegou (AAAA-MM-DD); por omissão, agora.'],
                             'dry_run' => ['type' => 'boolean', 'description' => 'true = pré-visualizar (obrigatório na 1ª chamada); false = gravar.'],
                         ],
                     ],

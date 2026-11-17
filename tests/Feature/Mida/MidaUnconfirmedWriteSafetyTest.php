@@ -40,7 +40,7 @@ class MidaUnconfirmedWriteSafetyTest extends TestCase
             'create_credit_process', 'update_process_funding_details', 'update_process_pending_side',
             'add_process_account_holder', 'update_process_credit_manager', 'create_lead',
             'update_lead_status', 'record_lead_contact_attempt', 'claim_lead', 'convert_lead',
-            'start_insurance_proposal',
+            'start_insurance_proposal', 'add_real_estate_offer',
         ];
         $declared = (new \ReflectionClassConstant(MidaToolRegistry::class, 'WRITE_TOOLS'))->getValue();
         sort($declared);
