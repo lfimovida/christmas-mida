@@ -149,11 +149,11 @@ export function VoiceTranscription({ transcribeUrl = null, transcriptionStatusUr
 
     if (text) {
         return (
-            <div className="rounded-lg border border-gray-200 bg-white px-2 py-1.5 text-xs" data-testid="whatsapp-transcription">
-                <p className="mb-0.5 text-[11px] font-bold text-gray-500">
+            <div className="rounded-lg border border-neutral-200 bg-white px-2 py-1.5 text-xs" data-testid="whatsapp-transcription">
+                <p className="mb-0.5 text-[11px] font-bold text-neutral-500">
                     Transcrição{at ? ` · ${at}` : ''}
                 </p>
-                <p className="whitespace-pre-wrap break-words text-gray-800">{text}</p>
+                <p className="whitespace-pre-wrap break-words text-neutral-800">{text}</p>
             </div>
         );
     }
@@ -162,7 +162,7 @@ export function VoiceTranscription({ transcribeUrl = null, transcriptionStatusUr
 
     return (
         <div className="space-y-1">
-            {empty && <p className="text-[11px] text-gray-500" data-testid="whatsapp-no-speech">Sem fala detetada</p>}
+            {empty && <p className="text-[11px] text-neutral-500" data-testid="whatsapp-no-speech">Sem fala detetada</p>}
             <button
                 type="button"
                 onClick={run}
