@@ -336,6 +336,42 @@ class WhatsAppTranscriptionTest extends TestCase
         $this->assertStringNotContainsString('recibo de vencimento', json_encode($logged), 'o texto nunca vai para o registo');
     }
 
+    /**
+     * #1430 validation: Azure bills the audio even when it hears no speech or
+     * the call fails, so those calls log their HTTP status, time and size too
+     * (never the text or the exception message).
+     */
+    public function test_billed_calls_without_text_still_log_status_time_and_size(): void
+    {
+        [$proposal, $holder] = $this->makeWaProcess();
+        $logged = [];
+        Log::shouldReceive('info')->andReturnUsing(function ($msg, $ctx = []) use (&$logged) {
+            $logged[] = [$msg, $ctx];
+        });
+        Log::shouldReceive('warning')->andReturnUsing(function ($msg, $ctx = []) use (&$logged) {
+            $logged[] = [$msg, $ctx];
+        });
+        Log::shouldReceive('debug')->andReturnNull();
+        $cm = $this->makeWaUser('CreditManager');
+
+        $silent = $this->voice($proposal, $holder);
+        $this->speech->failure = new SpeechTranscriptionException('no_speech', 200, 90);
+        $this->click($cm, $proposal, $silent)->assertOk()->assertJson(['no_speech' => true]);
+        $done = collect($logged)->last(fn ($e) => str_contains($e[0], 'transcrição: concluída'));
+        $this->assertSame([200, 90, (int) $silent->media_size, true],
+            [$done[1]['http_status'], $done[1]['elapsed_ms'], $done[1]['bytes'], $done[1]['no_speech']]);
+
+        $refused = $this->voice($proposal, $holder);
+        $this->speech->failure = new SpeechTranscriptionException('unauthorized', 401, 40);
+        $this->click($cm, $proposal, $refused)->assertOk()->assertJsonPath('status', 'failed');
+        $failed = collect($logged)->first(fn ($e) => str_contains($e[0], 'não concluída')
+            && ($e[1]['message_id'] ?? null) === $refused->id && ($e[1]['reason'] ?? null) === 'unauthorized');
+        $this->assertNotNull($failed, 'the refused call is logged');
+        $this->assertSame(['unauthorized', 401, 40, (int) $refused->media_size],
+            [$failed[1]['reason'], $failed[1]['http_status'], $failed[1]['elapsed_ms'], $failed[1]['bytes']]);
+        $this->assertStringNotContainsString('recusou as credenciais', json_encode($logged), 'never the exception message');
+    }
+
     // ------------------------------------------------------------------
     // Quem pode
     // ------------------------------------------------------------------

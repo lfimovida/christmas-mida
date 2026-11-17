@@ -167,6 +167,7 @@ class WhatsAppTranscriptionService
             if ($fresh->only(self::IDENTITY) !== $m->only(self::IDENTITY) || $consents !== $snapshot['consents']) {
                 throw new TranscriptionRefused('A mensagem mudou entretanto.', 409);
             }
+            $noSpeech = null;
             try {
                 $result = $this->speech->transcribe($path, $m->media_mime, $m->media_sha256);
                 $text = $result->text;
@@ -174,7 +175,10 @@ class WhatsAppTranscriptionService
                 if (! in_array($e->reason, ['no_speech', 'empty'], true)) {
                     throw $e;
                 }
+                // Azure answered (and billed the audio) without speech: keep
+                // its status and time for the cost log (#1430 validation).
                 $result = null;
+                $noSpeech = $e;
                 $text = '';
             }
             DB::transaction(function () use ($userId, $snapshot, $attempt, $lock, $text) {
@@ -194,8 +198,9 @@ class WhatsAppTranscriptionService
             });
             Log::info('WhatsApp transcrição: concluída', [
                 'message_id' => $snapshot['id'], 'endpoint' => 'fast',
-                'audio_seconds' => $result?->audioSeconds, 'bytes' => $result?->bytes,
-                'elapsed_ms' => $result?->elapsedMs, 'http_status' => $result?->httpStatus,
+                'audio_seconds' => $result?->audioSeconds, 'bytes' => $result?->bytes ?? (int) $snapshot['media_size'],
+                'elapsed_ms' => $result?->elapsedMs ?? $noSpeech?->elapsedMs, 'http_status' => $result?->httpStatus ?? $noSpeech?->httpStatus,
+                'no_speech' => $noSpeech !== null,
             ]);
         } catch (Throwable $e) {
             // SQL/erros remotos podem conter bindings/payload/chave. Nunca
@@ -209,7 +214,12 @@ class WhatsAppTranscriptionService
             } catch (Throwable) {
                 // Lease expira e permite retry; não lançar bindings ao handler.
             }
-            Log::warning('WhatsApp transcrição: tentativa não concluída', ['message_id' => $snapshot['id'], 'reason' => $reason]);
+            // A failed call to Azure may still be billed: log its status and
+            // time, never its message (#1430 validation).
+            Log::warning('WhatsApp transcrição: tentativa não concluída', ['message_id' => $snapshot['id'], 'reason' => $reason]
+                + ($e instanceof SpeechTranscriptionException
+                    ? ['http_status' => $e->httpStatus, 'elapsed_ms' => $e->elapsedMs, 'bytes' => (int) $snapshot['media_size']]
+                    : []));
         } finally {
             // Uma callback repetida não liberta o lock da execução em curso.
             if ($claimed || ! $lock->isOwnedByCurrentProcess()) {
