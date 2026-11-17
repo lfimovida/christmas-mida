@@ -96,6 +96,16 @@ class RealEstateProcessController extends Controller
     }
 
     /**
+     * LF-1833 — o imóvel pode ser ligado a um processo novo por quem está
+     * autenticado (a regra de store: attachableHousesQuery), para a Mida
+     * recusar antes de pré-visualizar e sem descrever o imóvel.
+     */
+    public function canAttachHouse(int $houseId): bool
+    {
+        return $this->attachableHousesQuery()->whereKey($houseId)->exists();
+    }
+
+    /**
      * Quem pode fazer o quê num processo. Mesma forma do crédito, com uma
      * diferença deliberada: aqui o consultor trabalha o processo sozinho (não
      * há Gestor(a) de Crédito a meio), por isso pode mudar etapa, prioridade e

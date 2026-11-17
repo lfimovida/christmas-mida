@@ -190,6 +190,7 @@ class MidaToolRegistry
         'add_lead_note' => 'A registar a nota na lead…',
         'mark_notification_read' => 'A marcar a notificação como lida…',
         'add_process_note' => 'A registar a nota no processo…',
+        'create_real_estate_process' => 'A criar o processo de Imobiliário…',
         'update_process_priority' => 'A alterar a prioridade do processo…',
         'update_process_stage' => 'A mover a etapa do processo…',
         'assign_process' => 'A atribuir o processo…',
@@ -471,6 +472,8 @@ class MidaToolRegistry
         'update_process_credit_manager', 'create_lead', 'update_lead_status',
         'record_lead_contact_attempt', 'claim_lead', 'convert_lead',
         'start_insurance_proposal',
+        // LF-1833 (LF-1825, imobiliário)
+        'create_real_estate_process',
     ];
 
     /**
@@ -527,6 +530,8 @@ class MidaToolRegistry
             $name === \App\Services\Mida\Browser\MidaBrowser::SITE_TOOL => \App\Services\Mida\Browser\MidaBrowser::allows($user)
                 && (\App\Services\Mida\Browser\MidaBrowser::webMode() || \App\Services\Mida\Browser\MidaBrowser::siteHosts() !== []),
             $name === 'get_house' => MidaPageContext::enabled() && \App\Support\HousingManagementAccess::allows($user),
+            // LF-1833 — quem abre os Processos de Imobiliário (o checkAccess de store).
+            $name === 'create_real_estate_process' => \App\Http\Controllers\RealEstateProcessController::canOpen($user),
             in_array($name, ['navigate_platform', 'get_current_user', 'remember', 'forget', 'search_user_manual',
                 'search_product_docs', 'search_internal_docs', 'search_dre', 'search_asf', 'search_bdp', 'search_impic'], true) => true,
             // LF-1163: the public credit simulator's own IMT + Selo formula (open to
@@ -1082,6 +1087,7 @@ class MidaToolRegistry
                 'add_lead_note' => $this->addLeadNote($args, $user),
                 'mark_notification_read' => $this->markNotificationRead($args, $user),
                 'add_process_note' => $this->addProcessNote($args, $user),
+                'create_real_estate_process' => $this->createRealEstateProcess($args, $user),
                 'update_process_priority' => $this->updateProcessPriority($args, $user),
                 'update_process_stage' => $this->updateProcessStage($args, $user),
                 'assign_process' => $this->assignProcess($args, $user),
@@ -3158,6 +3164,138 @@ class MidaToolRegistry
         );
     }
 
+    /**
+     * LF-1833 (LF-1825, imobiliário) — «Criar processo» de Imobiliário: o
+     * proprietário e um imóvel novo ou um existente. Um imóvel existente só
+     * se o ecrã o deixasse ligar (attachableHousesQuery: sem processo ativo e
+     * da pessoa / da sua estrutura / sem dono e por publicar), verificado antes
+     * da pré-visualização e sem o descrever quando não pode. O que falta
+     * pergunta-se; preço e área só com uma leitura. Sempre em nome de quem
+     * pede (o «em nome de» do ecrã fica de fora). A escrita é a ação real
+     * (RealEstateProcessController::store): a mesma validação, o imóvel novo
+     * nasce pendente e inativo, etapa «Novo».
+     */
+    private function createRealEstateProcess(array $args, User $user): array
+    {
+        $existing = isset($args['house_id']) && $args['house_id'] !== '' && $args['house_id'] !== null;
+        $isNew = fn (array $a) => ! (isset($a['house_id']) && $a['house_id'] !== '' && $a['house_id'] !== null);
+
+        if ($form = $this->collectFields('create_real_estate_process', [
+            'owner_name' => ['label' => 'Nome do proprietário', 'required' => true],
+            'house_id' => ['label' => 'Imóvel existente (id)', 'hint' => 'em alternativa aos dados de um imóvel novo'],
+            'house_location' => ['label' => 'Morada do imóvel', 'required' => $isNew],
+            'house_city' => ['label' => 'Localidade', 'required' => $isNew],
+            'house_property_type' => ['label' => 'Tipologia', 'required' => $isNew, 'example' => 'Apartamento T2'],
+            'house_price' => ['label' => 'Preço pedido (€)', 'required' => $isNew, 'type' => 'number'],
+            'house_area' => ['label' => 'Área bruta (m²)', 'required' => $isNew, 'type' => 'number'],
+            'owner_email' => ['label' => 'Email do proprietário'],
+            'owner_phone' => ['label' => 'Telefone do proprietário'],
+            'owner_nif' => ['label' => 'NIF do proprietário'],
+            'priority' => ['label' => 'Prioridade', 'allowed' => \App\Models\RealEstateProcess::PRIORITIES],
+        ], $args)) {
+            return $form;
+        }
+
+        $controller = app(\App\Http\Controllers\RealEstateProcessController::class);
+        $house = null;
+        if ($existing) {
+            $houseId = ctype_digit((string) $args['house_id']) ? (int) $args['house_id'] : 0;
+            if ($houseId === 0 || ! $controller->canAttachHouse($houseId)) {
+                return $this->fail('Este imóvel não pode ser ligado a um processo novo: já tem um processo ativo ou não é seu (nem da sua estrutura).');
+            }
+            $house = \App\Models\House::find($houseId);
+        }
+
+        // Só números com uma leitura: «250.000» é 250 mil para quem lê e 250
+        // para `numeric`; sem MidaEuroAmount neste ramo, recusa-se em vez de adivinhar.
+        $number = function ($value): ?float {
+            if (is_int($value) || is_float($value)) {
+                return (float) $value;
+            }
+            $value = trim((string) $value);
+
+            return preg_match('/^\d+$/', $value) === 1 ? (float) $value : null;
+        };
+        $houseFields = [];
+        if (! $existing) {
+            $price = $number($args['house_price']);
+            $area = $number($args['house_area']);
+            if ($price === null || $price <= 0) {
+                return $this->fail('Preço do imóvel inválido: indique só o número em euros, sem pontos nem vírgulas (por exemplo 250000).');
+            }
+            if ($area === null || $area <= 0) {
+                return $this->fail('Área bruta inválida: indique só o número de m², sem pontos nem vírgulas (por exemplo 108).');
+            }
+            $houseFields = array_filter([
+                'location' => trim((string) $args['house_location']),
+                'city' => trim((string) $args['house_city']),
+                'district' => isset($args['house_district']) ? trim((string) $args['house_district']) : null,
+                'postal_code' => isset($args['house_postal_code']) ? trim((string) $args['house_postal_code']) : null,
+                'property_type' => trim((string) $args['house_property_type']),
+                'price' => $price,
+                'area' => $area,
+                'bedrooms' => $args['house_bedrooms'] ?? null,
+                'bathrooms' => $args['house_bathrooms'] ?? null,
+                'listing_type' => $args['house_listing_type'] ?? null,
+                'description' => $args['house_description'] ?? null,
+            ], fn ($v) => $v !== null && $v !== '');
+        }
+
+        $payload = array_filter([
+            'owner_name' => trim((string) $args['owner_name']),
+            'owner_email' => isset($args['owner_email']) ? trim((string) $args['owner_email']) : null,
+            'owner_phone' => isset($args['owner_phone']) ? trim((string) $args['owner_phone']) : null,
+            'owner_nif' => isset($args['owner_nif']) ? trim((string) $args['owner_nif']) : null,
+            'priority' => $args['priority'] ?? null,
+            'notes' => $args['notes'] ?? null,
+            'house_mode' => $existing ? 'existing' : 'new',
+            'house_id' => $house?->id,
+            'house' => $houseFields ?: null,
+        ], fn ($v) => $v !== null && $v !== '');
+
+        if ($this->isDryRun($args)) {
+            $fmt = fn (float $v, int $dec = 2) => number_format($v, $dec, ',', ' ');
+
+            return $this->preview('create_real_estate_process', array_filter([
+                'ação' => 'CRIAR um processo de Imobiliário em seu nome (etapa «Novo»)',
+                'proprietário' => $payload['owner_name'],
+                'email' => $payload['owner_email'] ?? null,
+                'telefone' => $payload['owner_phone'] ?? null,
+                'NIF' => $payload['owner_nif'] ?? null,
+                'imóvel' => $house
+                    ? 'existente: '.trim(($house->property_type ? $house->property_type.', ' : '').(string) $house->location)
+                    : 'NOVO (fica pendente e fora do site até ao «Anúncio do Imóvel»): '.$houseFields['property_type'].', '.$houseFields['location'].', '.$houseFields['city'],
+                'preço pedido' => $house ? null : $fmt($houseFields['price']).' €',
+                'área bruta' => $house ? null : $fmt($houseFields['area']).' m²',
+                'prioridade' => \App\Models\RealEstateProcess::PRIORITY_LABELS[$payload['priority'] ?? 'media'] ?? null,
+                'nota' => $payload['notes'] ?? null,
+                'depois' => 'o pedido RGPD ao proprietário envia-se a seguir, no processo',
+            ], fn ($v) => $v !== null && $v !== ''));
+        }
+
+        return $this->invokeController(
+            fn () => $controller->store($this->makeRequest($payload, $user)),
+            $user,
+            function ($response) use ($user) {
+                $url = method_exists($response, 'getTargetUrl') ? (string) $response->getTargetUrl() : '';
+                $process = preg_match('#/imobiliario/processos/detalhe/(\d+)#', $url, $m)
+                    ? \App\Models\RealEstateProcess::query()->visibleTo($user)->find((int) $m[1])
+                    : null;
+                if (! $process) {
+                    return $this->fail('O processo não parece ter sido criado — a aplicação não devolveu a página de detalhe.');
+                }
+
+                return $this->ok([
+                    'success' => true,
+                    'process_id' => $process->id,
+                    'process_number' => $process->number,
+                    'stage' => $process->stage,
+                    'url' => '/imobiliario/processos/detalhe/'.$process->id,
+                ]);
+            }
+        );
+    }
+
     private function updateProcessPriority(array $args, User $user): array
     {
         $proposal = $this->actionableProposalsQuery($user)->find((int) ($args['process_id'] ?? 0));
@@ -5050,6 +5188,38 @@ class MidaToolRegistry
                             'process_id' => ['type' => 'integer', 'description' => 'ID do processo.'],
                             'note' => ['type' => 'string', 'description' => 'Texto da nota.'],
                             'dry_run' => ['type' => 'boolean', 'description' => 'true = pré-visualizar (obrigatório na 1ª chamada); false = gravar.'],
+                        ],
+                    ],
+                ],
+            ],
+            'create_real_estate_process' => [
+                'roles' => '*',
+                'def' => [
+                    'name' => 'create_real_estate_process',
+                    'description' => 'Cria um processo de IMOBILIÁRIO (angariação) em nome do utilizador, como «Criar processo» no ecrã: o proprietário e um imóvel NOVO (morada, localidade, tipologia, preço, área bruta) ou um imóvel EXISTENTE (house_id) que ainda não tenha processo ativo. Não envia o RGPD. ESCRITA: chame primeiro com dry_run=true para pré-visualizar; só após confirmação do utilizador chame com dry_run=false. Nunca invente dados do proprietário nem do imóvel: pergunte.',
+                    'parameters' => [
+                        'type' => 'object',
+                        'required' => ['dry_run'],
+                        'properties' => [
+                            'owner_name' => ['type' => 'string', 'description' => 'Nome do proprietário.'],
+                            'owner_email' => ['type' => 'string'],
+                            'owner_phone' => ['type' => 'string'],
+                            'owner_nif' => ['type' => 'string', 'description' => '9 dígitos.'],
+                            'priority' => ['type' => 'string', 'enum' => \App\Models\RealEstateProcess::PRIORITIES],
+                            'notes' => ['type' => 'string', 'description' => 'Nota inicial (até 5000 caracteres).'],
+                            'house_id' => ['type' => 'integer', 'description' => 'Id de um imóvel EXISTENTE a ligar (em vez dos campos house_*).'],
+                            'house_location' => ['type' => 'string', 'description' => 'Morada do imóvel novo.'],
+                            'house_city' => ['type' => 'string', 'description' => 'Localidade.'],
+                            'house_district' => ['type' => 'string', 'description' => 'Freguesia/zona.'],
+                            'house_postal_code' => ['type' => 'string'],
+                            'house_property_type' => ['type' => 'string', 'description' => 'Tipologia, ex.: Apartamento T2, Moradia T3.'],
+                            'house_price' => ['type' => 'number', 'description' => 'Preço pedido em euros, só o número (ex.: 250000).'],
+                            'house_area' => ['type' => 'number', 'description' => 'Área bruta em m², só o número.'],
+                            'house_bedrooms' => ['type' => 'integer'],
+                            'house_bathrooms' => ['type' => 'integer'],
+                            'house_listing_type' => ['type' => 'string', 'enum' => ['buy', 'rent'], 'description' => 'buy = venda (omissão), rent = arrendamento.'],
+                            'house_description' => ['type' => 'string'],
+                            'dry_run' => ['type' => 'boolean', 'description' => 'true = pré-visualizar (obrigatório na 1ª chamada); false = criar.'],
                         ],
                     ],
                 ],
