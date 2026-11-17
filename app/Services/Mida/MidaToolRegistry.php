@@ -190,6 +190,7 @@ class MidaToolRegistry
         'add_lead_note' => 'A registar a nota na lead…',
         'mark_notification_read' => 'A marcar a notificação como lida…',
         'add_process_note' => 'A registar a nota no processo…',
+        'add_real_estate_note' => 'A registar a nota no processo de Imobiliário…',
         'update_process_priority' => 'A alterar a prioridade do processo…',
         'update_process_stage' => 'A mover a etapa do processo…',
         'assign_process' => 'A atribuir o processo…',
@@ -471,6 +472,8 @@ class MidaToolRegistry
         'update_process_credit_manager', 'create_lead', 'update_lead_status',
         'record_lead_contact_attempt', 'claim_lead', 'convert_lead',
         'start_insurance_proposal',
+        // LF-1828 (LF-1825 #26)
+        'add_real_estate_note',
     ];
 
     /**
@@ -527,6 +530,9 @@ class MidaToolRegistry
             $name === \App\Services\Mida\Browser\MidaBrowser::SITE_TOOL => \App\Services\Mida\Browser\MidaBrowser::allows($user)
                 && (\App\Services\Mida\Browser\MidaBrowser::webMode() || \App\Services\Mida\Browser\MidaBrowser::siteHosts() !== []),
             $name === 'get_house' => MidaPageContext::enabled() && \App\Support\HousingManagementAccess::allows($user),
+            // LF-1828 — quem abre os Processos de Imobiliário (o checkAccess da rota);
+            // o processo e a regra da nota são verificados na execução.
+            $name === 'add_real_estate_note' => \App\Http\Controllers\RealEstateProcessController::canOpen($user),
             in_array($name, ['navigate_platform', 'get_current_user', 'remember', 'forget', 'search_user_manual',
                 'search_product_docs', 'search_internal_docs', 'search_dre', 'search_asf', 'search_bdp', 'search_impic'], true) => true,
             // LF-1163: the public credit simulator's own IMT + Selo formula (open to
@@ -1082,6 +1088,7 @@ class MidaToolRegistry
                 'add_lead_note' => $this->addLeadNote($args, $user),
                 'mark_notification_read' => $this->markNotificationRead($args, $user),
                 'add_process_note' => $this->addProcessNote($args, $user),
+                'add_real_estate_note' => $this->addRealEstateNote($args, $user),
                 'update_process_priority' => $this->updateProcessPriority($args, $user),
                 'update_process_stage' => $this->updateProcessStage($args, $user),
                 'assign_process' => $this->assignProcess($args, $user),
@@ -3158,6 +3165,50 @@ class MidaToolRegistry
         );
     }
 
+    /**
+     * LF-1828 (LF-1825 #26) — «Adicionar nota» no processo de Imobiliário.
+     * O processo procura-se no âmbito da própria página (visibleTo); um que a
+     * pessoa não vê nunca é nomeado. A escrita é a ação real
+     * (RealEstateProcessController::addNote): mesma validação e mesma regra
+     * (canEdit 'add_note', verificada já antes da pré-visualização), por isso
+     * quem só lê (Direção Financeira, Coordenação Administrativa) é recusado
+     * como no ecrã.
+     */
+    private function addRealEstateNote(array $args, User $user): array
+    {
+        $ref = trim((string) ($args['process'] ?? ''));
+        $visible = \App\Models\RealEstateProcess::query()->visibleTo($user);
+        $process = $ref === '' ? null : (ctype_digit($ref)
+            ? (clone $visible)->whereKey((int) $ref)->first() ?? (clone $visible)->where('number', $ref)->first()
+            : (clone $visible)->where('number', $ref)->first());
+        if (! $process) {
+            return $this->fail('Processo de Imobiliário não encontrado ou sem acesso.');
+        }
+        if (! app(\App\Http\Controllers\RealEstateProcessController::class)->canAddNote($process)) {
+            return $this->fail('Não tem permissão para adicionar notas a este processo de Imobiliário.');
+        }
+        $note = trim((string) ($args['note'] ?? ''));
+        if ($note === '') {
+            return $this->fail('O texto da nota é obrigatório.');
+        }
+        if (mb_strlen($note) > 5000) {
+            return $this->fail('A nota tem mais de 5000 caracteres.');
+        }
+
+        if ($this->isDryRun($args)) {
+            return $this->preview('add_real_estate_note', [
+                'process' => $process->number ?? $process->id,
+                'note' => $note,
+            ]);
+        }
+
+        return $this->invokeController(
+            fn () => app(\App\Http\Controllers\RealEstateProcessController::class)
+                ->addNote($this->makeRequest(['note' => $note], $user), $process->id),
+            $user
+        );
+    }
+
     private function updateProcessPriority(array $args, User $user): array
     {
         $proposal = $this->actionableProposalsQuery($user)->find((int) ($args['process_id'] ?? 0));
@@ -5049,6 +5100,22 @@ class MidaToolRegistry
                         'properties' => [
                             'process_id' => ['type' => 'integer', 'description' => 'ID do processo.'],
                             'note' => ['type' => 'string', 'description' => 'Texto da nota.'],
+                            'dry_run' => ['type' => 'boolean', 'description' => 'true = pré-visualizar (obrigatório na 1ª chamada); false = gravar.'],
+                        ],
+                    ],
+                ],
+            ],
+            'add_real_estate_note' => [
+                'roles' => '*',
+                'def' => [
+                    'name' => 'add_real_estate_note',
+                    'description' => 'Adiciona uma nota a um processo de IMOBILIÁRIO (não de crédito: para esses use add_process_note). ESCRITA: chame primeiro com dry_run=true para pré-visualizar; só após confirmação do utilizador chame com dry_run=false.',
+                    'parameters' => [
+                        'type' => 'object',
+                        'required' => ['process', 'note', 'dry_run'],
+                        'properties' => [
+                            'process' => ['type' => 'string', 'description' => 'Número do processo de Imobiliário (como aparece no ecrã) ou o seu id.'],
+                            'note' => ['type' => 'string', 'description' => 'Texto da nota (até 5000 caracteres).'],
                             'dry_run' => ['type' => 'boolean', 'description' => 'true = pré-visualizar (obrigatório na 1ª chamada); false = gravar.'],
                         ],
                     ],
