@@ -301,6 +301,26 @@ final class MidaMeetAssistantTest extends TestCase
         $this->assertSame(0, DB::table('mida_write_actions')->whereNotNull('consumed_at')->count());
     }
 
+    /** lf-security LOW (#1452): a forced remember/forget is refused in a meeting, switch off or on. */
+    public function test_a_forced_memory_call_in_a_meeting_is_refused_with_the_switch_off_or_on(): void
+    {
+        $memories = app(\App\Services\Mida\MidaMemoryService::class);
+        $memories->remember($this->ceo, 'response_style', 'Prefere respostas curtas.');
+        foreach ([false, true] as $on) {
+            config(['services.mida_meet.voice_writes' => $on]);
+            $provider = (new MidaFakeProvider)
+                ->willCallTool('forget', ['key' => 'response_style'])
+                ->willCallTool('remember', ['key' => 'participant_'.(int) $on, 'value' => 'Prefere respostas longas.'], 'call_2')
+                ->willAnswer('Ok.');
+            $this->app->instance(MidaProvider::class, $provider);
+
+            $this->say($this->meeting(), 'Mida, esquece como o Francisco gosta das respostas.')[0]->assertOk()->assertJson(['executed' => []]);
+
+            $this->assertSame(['response_style'], DB::table('mida_memories')->where('user_id', $this->ceo->id)->pluck('key')->all(), $on ? 'on' : 'off');
+            $this->assertNotContains('forget', $provider->offeredTools(0));
+        }
+    }
+
     // LF-100651 — o limite diário de mensagens da Mida vale para o organizador também aqui.
     public function test_an_organizer_over_the_daily_limit_gets_the_limit_message_and_no_provider_call(): void
     {

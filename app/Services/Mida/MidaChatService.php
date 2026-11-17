@@ -501,7 +501,10 @@ class MidaChatService
                 // facto (o id herdado da página incluído): a proveniência e as
                 // ligações RGPD abaixo seguem estes, como o recibo.
                 $args = $this->tools->effectiveArgs($tc['name'], is_array($args) ? $args : []);
-                if ($meetingReadOnly && $this->tools->isWriteTool($tc['name'])) {
+                // A meeting never offers remember/forget/navigate_platform: a forced call is refused
+                // whatever the switch (lf-security LOW on #1452: a participant could make Mida forget).
+                if (($this->meetingTurn && in_array($tc['name'], self::MEETING_EXCLUDED_TOOLS, true))
+                    || ($meetingReadOnly && $this->tools->isWriteTool($tc['name']))) {
                     $messages[] = ['role' => 'tool', 'tool_call_id' => $tc['id'], 'content' => json_encode(['error' => self::MEETING_READ_ONLY], JSON_UNESCAPED_UNICODE)];
 
                     continue;
