@@ -138,9 +138,43 @@ class PublicTokenBackRedirectTest extends TestCase
         for ($i = 0; $i < 30; $i++) {
             $this->post("{$page}/upload");
         }
-        $this->inertiaNoReferer()->post("{$page}/upload")
+        $this->inertiaNoReferer()->post("{$page}/upload", $this->uploadPayload($p))
             ->assertRedirect($page)
-            ->assertSessionHasErrors('file');
+            ->assertSessionHasErrors(['file' => 'Estás a enviar muitos ficheiros seguidos. Espera um minuto e carrega os restantes.']);
+    }
+
+    public function test_a_removal_after_opening_a_file_returns_to_the_link_page(): void
+    {
+        $p = $this->process();
+        $page = "/publico/docs/{$p->docs_request_token}";
+        $this->get($page)->assertOk();
+        $this->inertiaNoReferer()->post("{$page}/upload", $this->uploadPayload($p))->assertRedirect($page);
+        $doc = Document::where('proposal_id', $p->id)->latest('id')->firstOrFail();
+        $this->flushHeaders()->get("{$page}/ver/{$doc->id}")->assertOk();
+
+        $this->inertiaNoReferer()->delete("{$page}/upload", ['document_id' => $doc->id])
+            ->assertRedirect($page)
+            ->assertSessionHasNoErrors();
+        $this->assertNull(Document::find($doc->id), 'the file was really removed');
+    }
+
+    /**
+     * Every write on a client link (POST/PUT/PATCH/DELETE with {token}) has a
+     * GET page at the URI cut after {token}, so the fallback always has a page
+     * to return to. A new token write route without one turns this red.
+     */
+    public function test_every_token_write_route_has_its_link_page(): void
+    {
+        $missing = collect(app('router')->getRoutes())
+            ->filter(fn ($r) => str_contains($r->uri(), '{token}')
+                && in_array(\App\Http\Middleware\NoReferrerOnTokenRoutes::class, $r->gatherMiddleware(), true)
+                && array_intersect($r->methods(), ['POST', 'PUT', 'PATCH', 'DELETE']))
+            ->reject(fn ($r) => \App\Http\Middleware\NoReferrerOnTokenRoutes::linkPageUri($r) !== null)
+            ->map(fn ($r) => implode('|', $r->methods()).' '.$r->uri())
+            ->values()
+            ->all();
+
+        $this->assertSame([], $missing);
     }
 
     /** A real Referer (a browser that still sends one) is left alone. */

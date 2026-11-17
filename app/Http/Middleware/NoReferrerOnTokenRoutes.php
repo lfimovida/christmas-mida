@@ -45,10 +45,11 @@ class NoReferrerOnTokenRoutes
 
     /**
      * The link's own page: the route's URI cut right after `{token}`
-     * (`publico/docs/{token}/upload` → `/publico/docs/<token>`), only when that
-     * page is a GET route of this app.
+     * (`publico/docs/{token}/upload` → `/publico/docs/<token>`), only when a GET
+     * route with exactly that URI exists. Compared by URI pattern, so nothing is
+     * matched or bound on the shared route objects.
      */
-    private function linkPage(Route $route, string $token): ?string
+    public static function linkPageUri(Route $route): ?string
     {
         $uri = $route->uri();
         $cut = strpos($uri, '{token}');
@@ -56,14 +57,16 @@ class NoReferrerOnTokenRoutes
             return null;
         }
 
-        $path = '/'.ltrim(str_replace('{token}', rawurlencode($token), substr($uri, 0, $cut + strlen('{token}'))), '/');
+        $page = substr($uri, 0, $cut + strlen('{token}'));
+        $gets = app('router')->getRoutes()->getRoutesByMethod()['GET'] ?? [];
 
-        try {
-            app('router')->getRoutes()->match(Request::create($path, 'GET'));
-        } catch (\Throwable) {
-            return null;
-        }
+        return isset($gets[$page]) ? $page : null;
+    }
 
-        return url($path);
+    private function linkPage(Route $route, string $token): ?string
+    {
+        $page = self::linkPageUri($route);
+
+        return $page === null ? null : url(str_replace('{token}', rawurlencode($token), $page));
     }
 }
