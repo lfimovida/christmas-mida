@@ -136,7 +136,7 @@ export function CompactTabs({ banks, active, selectedBankName, highlighted, onSe
                             : bi === active
                                 ? "bg-black text-white"
                                 : highlighted === b
-                                    ? "bg-[#E2A90C] text-black"
+                                    ? "bg-accent text-black"
                                     : "bg-neutral-100 text-neutral-700"
                     } ${bi === active ? "ring-2 ring-black ring-offset-2" : ""}`}
                 >
@@ -154,7 +154,7 @@ export function CompactBankCard({ bank, index, rows, fineHref, isPseudo, locked,
             id={panelId}
             role="tabpanel"
             aria-labelledby={tabId}
-            className={`rounded-2xl p-4 ${highlighted === bank ? (selectedBankName ? "bg-green-100" : "bg-[#E2A90C]/25") : "bg-neutral-50"}`}
+            className={`rounded-2xl p-4 ${highlighted === bank ? (selectedBankName ? "bg-green-100" : "bg-accent/25") : "bg-neutral-50"}`}
         >
             <p className="text-base font-black text-black mb-2">{displayBank(bank)}</p>
             <dl>
@@ -176,7 +176,7 @@ export function CompactBankCard({ bank, index, rows, fineHref, isPseudo, locked,
                         href={fineHref}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="min-h-[44px] inline-flex items-center justify-center rounded-full border-2 border-[#7A5B00] text-[#7A5B00] text-sm font-black"
+                        className="min-h-[44px] inline-flex items-center justify-center rounded-full border-2 border-accent-ink text-accent-ink text-sm font-black"
                     >
                         Ver FINE
                     </a>
@@ -189,7 +189,7 @@ export function CompactBankCard({ bank, index, rows, fineHref, isPseudo, locked,
                         onClick={() => onPick(bank)}
                         aria-label={`Selecionar ${displayBank(bank)}`}
                         aria-pressed={picked === bank}
-                        className={`min-h-[44px] rounded-full text-sm font-black ${picked === bank ? "bg-[#E2A90C] text-black" : "bg-black text-white"}`}
+                        className={`min-h-[44px] rounded-full text-sm font-black ${picked === bank ? "bg-accent text-black" : "bg-black text-white"}`}
                     >
                         {picked === bank ? "Escolhido" : "Escolher"}
                     </button>

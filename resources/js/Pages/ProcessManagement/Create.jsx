@@ -117,7 +117,7 @@ export default function Create({ auth, users = [], canCreateProcesso = false, pa
     // Sub-blocks as JSX values (not inline components), so the inputs keep
     // their focus on every keystroke.
     const partnerBlock = (index, values, onChange, errorKey, onRemove) => (
-        <div key={index} className="rounded-xl border border-neutral-200 p-4 sm:p-5 space-y-4">
+        <div key={index} className="rounded-lg border border-neutral-200 p-4 sm:p-5 space-y-4">
             <div className="flex items-center justify-between gap-4">
                 <h4 className="font-bold text-neutral-800">Sócio-gerente {index + 1}</h4>
                 {onRemove && (

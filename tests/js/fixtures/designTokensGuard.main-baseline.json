@@ -1,16 +1,8 @@
 {
  "_comment": "LF-100369 merge com main 7bf07ce00 (19/10): violações da paleta/formas em código que entrou no main DEPOIS de 07/10 (reuniões Mida, email da gestora, crédito empresa LF-1494, timeline LF-1469, BankChoice, ...). Decisão do merge: o código novo do main não foi re-estilizado neste PR. Cada linha existe tal e qual em origin/main. A guarda falha com uma violação NOVA e também quando uma destas desaparece (para a lista só encolher): ao re-estilizar, apaga a linha daqui.",
  "entries": [
-  "resources/js/Components/Mida/MeetingCosts.jsx [raio-fora-dos-4] \"rounded border p-4 mt-3 text-sm\"",
-  "resources/js/Components/Mida/MeetingCosts.jsx [raio-fora-dos-4] \"rounded border p-4 mt-4 text-sm\"",
-  "resources/js/Components/Mida/MeetingCosts.jsx [raio-fora-dos-4] \"text-sm text-amber-800 rounded bg-amber-50 p-3 mt-5\"",
   "resources/js/Components/Mida/MeetingMinutes.jsx [cinzento-fora-da-escala] \"border p-2 bg-gray-50 text-left\"",
   "resources/js/Components/Mida/MeetingMinutes.jsx [cinzento-fora-da-escala] \"text-sm text-gray-800 break-words\"",
-  "resources/js/Components/ProcessManagement/ClientEmailPanel.jsx [raio-fora-dos-4] \"mt-0.5 w-5 h-5 rounded-md border-neutral-300 text-accent focus:ring-accent\"",
-  "resources/js/Components/ProcessManagement/ProcessTimeline.jsx [raio-fora-dos-4] \"basis-full rounded-xl border border-neutral-200 bg-neutral-50 p-3 text-sm\"",
-  "resources/js/Components/ProcessManagement/ProcessTimeline.jsx [raio-fora-dos-4] \"mb-2 flex items-center justify-between gap-2 rounded-xl bg-emerald-50 px-3 py-2\"",
-  "resources/js/Components/Proposals/CCUploader.jsx [raio-fora-dos-4] \"flex items-center gap-1 text-xs text-primary hover:text-primary-dark px-2 py-1 rounded hover:bg-primary-light transitio",
-  "resources/js/Components/Proposals/CCUploader.jsx [raio-fora-dos-4] \"flex items-center gap-1 text-xs text-primary hover:text-primary-dark px-2 py-1 rounded hover:bg-primary-light transitio",
   "resources/js/Pages/Admin/GeneralSettings.jsx [cinzento-fora-da-escala] \"border border-gray-200 rounded-lg p-4\"",
   "resources/js/Pages/Admin/GeneralSettings.jsx [cinzento-fora-da-escala] \"border border-gray-200 rounded-lg p-4\"",
   "resources/js/Pages/Admin/GeneralSettings.jsx [cinzento-fora-da-escala] \"text-xs text-gray-500 mb-4\"",
@@ -21,7 +13,6 @@
   "resources/js/Pages/Admin/RequiredDocuments.jsx [cinzento-fora-da-escala] \"rounded-lg border-gray-300 text-sm focus:ring-accent focus:border-accent disabled:opacity-60\"",
   "resources/js/Pages/Admin/RequiredDocuments.jsx [cinzento-fora-da-escala] \"text-sm font-bold text-gray-700\"",
   "resources/js/Pages/Admin/RequiredDocuments.jsx [raio-fora-dos-4] \"mb-4 rounded-xl border border-gray-200 bg-gray-50 px-4 py-3\"",
-  "resources/js/Pages/Mida/Financeiro/Index.jsx [raio-fora-dos-4] \"ml-3 rounded-md border-neutral-300 text-sm\"",
   "resources/js/Pages/Mida/Reunioes/Index.jsx [cinzento-fora-da-escala] \"bg-white rounded-lg shadow-sm divide-y divide-gray-100\"",
   "resources/js/Pages/Mida/Reunioes/Index.jsx [cinzento-fora-da-escala] \"bg-white rounded-lg shadow-sm p-6 text-center text-gray-600\"",
   "resources/js/Pages/Mida/Reunioes/Index.jsx [cinzento-fora-da-escala] \"block font-semibold text-gray-900 truncate\"",
@@ -72,13 +63,6 @@
   "resources/js/Pages/Mida/Reunioes/Show.jsx [raio-fora-dos-4] \"flex-1 rounded-md border-gray-300 text-sm\"",
   "resources/js/Pages/Mida/Reunioes/Show.jsx [raio-fora-dos-4] \"mb-4 rounded-md bg-amber-50 border border-amber-200 px-3 py-2 text-sm text-amber-800\"",
   "resources/js/Pages/ProcessEmail/Inbox.jsx [overlay-feito-a-mao] \"fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/40 p-0 sm:p-4\"",
-  "resources/js/Pages/ProcessEmail/Inbox.jsx [raio-fora-dos-4] \"mt-2 rounded-xl border border-neutral-200 p-3\"",
-  "resources/js/Pages/ProcessEmail/Inbox.jsx [sombra-fora-das-2] \"bg-white rounded-2xl p-4 sm:p-5 shadow-below\"",
-  "resources/js/Pages/ProcessEmail/Inbox.jsx [sombra-fora-das-2] \"bg-white rounded-2xl p-6 shadow-below text-sm text-neutral-500\"",
-  "resources/js/Pages/ProcessEmail/Inbox.jsx [sombra-fora-das-2] \"bg-white rounded-2xl p-6 shadow-below text-sm text-neutral-500\"",
-  "resources/js/Pages/ProcessEmail/Inbox.jsx [sombra-fora-das-2] \"bg-white rounded-2xl shadow-below overflow-hidden\"",
-  "resources/js/Pages/ProcessEmail/Inbox.jsx [sombra-fora-das-2] \"w-full sm:max-w-2xl max-h-[95vh] overflow-y-auto bg-white rounded-t-2xl sm:rounded-2xl p-4 sm:p-5 shadow-xl\"",
-  "resources/js/Pages/ProcessManagement/Create.jsx [raio-fora-dos-4] \"rounded-xl border border-neutral-200 p-4 sm:p-5 space-y-4\"",
   "resources/js/Pages/ProcessManagement/Detail.jsx [cinzento-fora-da-escala] \"block text-sm font-bold text-gray-700 mb-2\"",
   "resources/js/Pages/ProcessManagement/Detail.jsx [cinzento-fora-da-escala] \"ml-2 text-xs font-normal text-gray-500\"",
   "resources/js/Pages/ProcessManagement/Detail.jsx [cinzento-fora-da-escala] \"mt-2 text-xs text-gray-600\"",
@@ -93,13 +77,6 @@
   "resources/js/Pages/ProcessManagement/Detail.jsx [raio-fora-dos-4] \"mb-6 rounded-xl border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800\"",
   "resources/js/Pages/ProcessManagement/Detail.jsx [raio-fora-dos-4] \"mb-6 rounded-xl border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800\"",
   "resources/js/Pages/ProcessManagement/Detail.jsx [raio-fora-dos-4] \"mt-3 rounded-xl border border-gray-100 shadow-sm overflow-hidden\"",
-  "resources/js/Pages/ProcessManagement/Detail.jsx [raio-fora-dos-4] \"mt-3 rounded-xl border border-gray-100 shadow-sm overflow-hidden\"",
-  "resources/js/Pages/Proposal/ReviewProposals.jsx [raio-fora-dos-4] \"mt-6 bg-blue-50 border border-blue-200 rounded-xl p-4 flex items-center justify-between\"",
-  "resources/js/Pages/Public/BankChoice.jsx [hexadecimal-em-classe] \"bg-[#E2A90C] text-black\"",
-  "resources/js/Pages/Public/BankChoice.jsx [hexadecimal-em-classe] \"bg-[#E2A90C] text-black\"",
-  "resources/js/Pages/Public/BankChoice.jsx [hexadecimal-em-classe] \"bg-[#E2A90C]/25\"",
-  "resources/js/Pages/Public/BankChoice.jsx [hexadecimal-em-classe] \"min-h-[44px] inline-flex items-center justify-center rounded-full border-2 border-[#7A5B00] text-[#7A5B00] text-sm font",
-  "resources/js/Pages/Public/RgpdConsent.jsx [hexadecimal-em-classe] \"flex items-center justify-between gap-4 border-b border-white bg-[#E6E6E6] px-5 py-3 last:border-0\"",
-  "resources/js/Pages/Public/RgpdConsent.jsx [raio-fora-dos-4] \"mt-3 overflow-hidden rounded-xl\""
+  "resources/js/Pages/ProcessManagement/Detail.jsx [raio-fora-dos-4] \"mt-3 rounded-xl border border-gray-100 shadow-sm overflow-hidden\""
  ]
 }

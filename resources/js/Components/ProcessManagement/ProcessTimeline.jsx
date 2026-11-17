@@ -122,7 +122,7 @@ function WhatsAppRun({ items, userId, highlight, renderEntry }) {
     const last = items[0];
     return (
         <li className="relative pb-4 last:pb-0" data-testid="timeline-whatsapp-run">
-            <div className="mb-2 flex items-center justify-between gap-2 rounded-xl bg-emerald-50 px-3 py-2">
+            <div className="mb-2 flex items-center justify-between gap-2 rounded-lg bg-emerald-50 px-3 py-2">
                 <p className="text-sm font-bold text-emerald-800">
                     Conversa WhatsApp · {items.length} mensagens
                     {shut && last.at_formatted && <span className="ml-2 text-xs font-normal text-emerald-700">{last.at_formatted}</span>}
@@ -336,7 +336,7 @@ export function ComposerButtons({ canWrite, canEmailClient, active = null, whats
                 </>
             )}
             {canEmailClient && zoomAsk && (
-                <div className="basis-full rounded-xl border border-neutral-200 bg-neutral-50 p-3 text-sm" role="alertdialog" aria-label="Zoom" data-testid="tl-zoom-confirm">
+                <div className="basis-full rounded-lg border border-neutral-200 bg-neutral-50 p-3 text-sm" role="alertdialog" aria-label="Zoom" data-testid="tl-zoom-confirm">
                     <p className="mb-2 text-neutral-700">Funcionalidade em preparação. Registar o pedido na timeline?</p>
                     <div className="flex gap-2">
                         <button type="button" onClick={onZoomConfirm} disabled={zoomBusy} className="min-h-[36px] rounded-full bg-primary px-4 py-1.5 text-sm font-bold text-white disabled:opacity-50">Registar</button>
