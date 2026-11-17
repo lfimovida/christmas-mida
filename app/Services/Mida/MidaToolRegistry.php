@@ -196,6 +196,7 @@ class MidaToolRegistry
         'remind_real_estate_owner' => 'A enviar o lembrete ao proprietário…',
         'update_real_estate_priority' => 'A mudar a prioridade do processo de Imobiliário…',
         'update_real_estate_pending_side' => 'A mudar a pendência do processo de Imobiliário…',
+        'send_real_estate_offers_to_owner' => 'A enviar as propostas ao proprietário…',
         'send_real_estate_rgpd' => 'A enviar o pedido RGPD ao proprietário…',
         'add_real_estate_offer' => 'A registar a proposta de compra…',
         'create_house' => 'A criar o imóvel (rascunho)…',
@@ -493,6 +494,8 @@ class MidaToolRegistry
         'remind_real_estate_owner',
         // LF-1839 (LF-1825, imobiliário)
         'update_real_estate_priority', 'update_real_estate_pending_side',
+        // LF-1840 (LF-1825, imobiliário)
+        'send_real_estate_offers_to_owner',
         // LF-1830 (LF-1825, imobiliário)
         'add_real_estate_offer',
         // LF-1829 (LF-1825 #23)
@@ -571,6 +574,8 @@ class MidaToolRegistry
             $name === 'remind_real_estate_owner' => \App\Http\Controllers\RealEstateProcessController::canOpen($user),
             // LF-1839 — quem abre os Processos de Imobiliário; o processo e a regra canEdit na execução.
             $name === 'update_real_estate_priority', $name === 'update_real_estate_pending_side' => \App\Http\Controllers\RealEstateProcessController::canOpen($user),
+            // LF-1840 — quem abre os Processos de Imobiliário; o processo, canEdit 'offers' e o bloqueio na execução.
+            $name === 'send_real_estate_offers_to_owner' => \App\Http\Controllers\RealEstateProcessController::canOpen($user),
             // LF-1830 — quem abre os Processos de Imobiliário (o checkAccess da rota);
             // o processo, a regra das propostas e o bloqueio da etapa são verificados na execução.
             $name === 'add_real_estate_offer' => \App\Http\Controllers\RealEstateProcessController::canOpen($user),
@@ -1143,6 +1148,7 @@ class MidaToolRegistry
                 'remind_real_estate_owner' => $this->remindRealEstateOwner($args, $user),
                 'update_real_estate_priority' => $this->updateRealEstatePriority($args, $user),
                 'update_real_estate_pending_side' => $this->updateRealEstatePendingSide($args, $user),
+                'send_real_estate_offers_to_owner' => $this->sendRealEstateOffersToOwner($args, $user),
                 'add_real_estate_offer' => $this->addRealEstateOffer($args, $user),
                 'create_house' => $this->createHouse($args, $user),
                 'add_real_estate_note' => $this->addRealEstateNote($args, $user),
@@ -3461,6 +3467,95 @@ class MidaToolRegistry
             fn () => app(\App\Http\Controllers\RealEstateProcessController::class)
                 ->storeOffer($this->makeRequest($payload, $user), $process->id),
             $user
+        );
+    }
+
+    /**
+     * LF-1840 (LF-1825, imobiliário) — «Enviar ao proprietário» no separador
+     * Propostas: o email com o link para o proprietário escolher entre as
+     * propostas registadas e em vigor indicadas. Uma lista nova substitui a
+     * anterior (e uma escolha já feita deixa de valer), por isso a
+     * pré-visualização diz o que é substituído. A Mida nunca escolhe as
+     * propostas: sem offer_ids lista as que estão em vigor e pergunta. As
+     * regras do ecrã vêm antes da pré-visualização (canEdit 'offers',
+     * propostas desbloqueadas, email válido do proprietário, só propostas em
+     * vigor deste processo) e o tipo de email tem de estar ativo: com ele
+     * desligado o envio falharia DEPOIS de substituir a lista anterior. A
+     * escrita é a ação real (RealEstateProcessController::sendOfferChoice).
+     */
+    private function sendRealEstateOffersToOwner(array $args, User $user): array
+    {
+        $process = $this->visibleRealEstateProcess($args, $user);
+        if (! $process) {
+            return $this->fail('Processo de Imobiliário não encontrado ou sem acesso.');
+        }
+        if (! app(\App\Http\Controllers\RealEstateProcessController::class)->canManageOffers($process)) {
+            return $this->fail('Não tem permissão para gerir propostas de compra neste processo de Imobiliário.');
+        }
+        if ($block = $process->offersBlockReason()) {
+            return $this->fail($block);
+        }
+        if (! filter_var($process->owner_email, FILTER_VALIDATE_EMAIL)) {
+            return $this->fail('O proprietário não tem um email válido — preenche-o nos Detalhes do Proprietário antes de lhe enviar as propostas.');
+        }
+
+        $live = $process->offers()->live()->reorder('received_at')->orderBy('id')->get();
+        if ($live->isEmpty()) {
+            return $this->fail('Este processo não tem nenhuma proposta registada e em vigor para enviar.');
+        }
+        $describe = fn (\App\Models\RealEstateOffer $o) => [
+            'id' => $o->id,
+            'comprador' => $o->buyer_name,
+            'valor' => number_format((float) $o->amount, 2, ',', ' ').' €',
+            'recebida em' => $o->received_at?->format('Y-m-d'),
+        ];
+
+        $raw = $args['offer_ids'] ?? [];
+        $ids = is_array($raw) ? array_values(array_unique(array_map('intval', array_filter($raw, fn ($v) => is_int($v) || (is_string($v) && ctype_digit($v)))))) : [];
+        if ($ids === [] || (is_array($raw) && count($ids) !== count(array_unique($raw)))) {
+            if (! $this->isDryRun($args)) {
+                return $this->fail('Para enviar, indique os ids das propostas mostrados na pré-visualização (chame primeiro com dry_run=true).');
+            }
+            // Sem propostas indicadas a Mida lista sempre, mesmo havendo uma só: nunca escolhe.
+            return $this->ok([
+                'status' => 'choose_offers',
+                'message' => 'Pergunte ao utilizador que propostas enviar ao proprietário (uma, várias ou todas) e indique os ids na próxima chamada.',
+                'offers' => $live->map($describe)->all(),
+            ]);
+        }
+        $chosen = $live->whereIn('id', $ids)->values();
+        if ($chosen->count() !== count($ids)) {
+            return $this->fail('Só se enviam propostas registadas e em vigor deste processo. Em vigor: '
+                .$live->map(fn ($o) => '#'.$o->id.' '.$o->buyer_name)->implode(', ').'.');
+        }
+
+        if (! \App\Services\EmailNotificationService::isEnabled('real_estate_offer_choice_request')) {
+            return $this->fail('O email das propostas ao proprietário está desligado em Definições de Email; nada foi enviado.');
+        }
+
+        if ($this->isDryRun($args)) {
+            $previous = $process->activeOfferChoiceRequest();
+
+            return $this->preview('send_real_estate_offers_to_owner', array_filter([
+                'ação' => 'ENVIAR por email ao proprietário o link para escolher entre '.$chosen->count().' proposta(s)',
+                'processo' => $process->number ?? $process->id,
+                'proprietário' => $process->owner_name,
+                'email' => $process->owner_email,
+                'propostas' => $chosen->map(fn ($o) => '#'.$o->id.' '.$o->buyer_name.' — '.number_format((float) $o->amount, 2, ',', ' ').' €')->implode('; '),
+                'substitui' => $previous
+                    ? 'a lista enviada em '.($previous->sent_at?->copy()->setTimezone(\App\Models\RealEstateProcess::OFFICE_TIMEZONE)->format('d/m/Y H:i') ?? '—')
+                        .' (o link antigo deixa de abrir'.($previous->chosen_at ? '; a escolha que o proprietário já fez deixa de valer' : '').')'
+                    : null,
+            ], fn ($v) => $v !== null && $v !== ''));
+        }
+
+        return $this->invokeController(
+            fn () => app(\App\Http\Controllers\RealEstateProcessController::class)
+                ->sendOfferChoice($this->makeRequest(['offer_ids' => $chosen->pluck('id')->all()], $user), $process->id),
+            $user,
+            fn () => session()->get('error')
+                ? $this->fail((string) session()->get('error'))
+                : $this->ok(['success' => true, 'message' => session()->get('success')])
         );
     }
 
@@ -5987,6 +6082,22 @@ class MidaToolRegistry
                         'properties' => [
                             'process' => ['type' => 'string', 'description' => 'Número do processo de Imobiliário (como aparece no ecrã) ou o seu id.'],
                             'dry_run' => ['type' => 'boolean', 'description' => 'true = pré-visualizar (obrigatório na 1ª chamada); false = enviar.'],
+                        ],
+                    ],
+                ],
+            ],
+            'send_real_estate_offers_to_owner' => [
+                'roles' => '*',
+                'def' => [
+                    'name' => 'send_real_estate_offers_to_owner',
+                    'description' => 'Envia por email ao PROPRIETÁRIO de um processo de IMOBILIÁRIO o link para ESCOLHER entre propostas de compra registadas e em vigor, como «Enviar ao proprietário» no separador Propostas. Uma lista nova substitui a anterior. Sem offer_ids devolve as propostas em vigor para perguntar ao utilizador quais enviar: nunca escolha por ele. ESCRITA: chame primeiro com dry_run=true para pré-visualizar; só após confirmação do utilizador chame com dry_run=false e os mesmos ids.',
+                    'parameters' => [
+                        'type' => 'object',
+                        'required' => ['process', 'dry_run'],
+                        'properties' => [
+                            'process' => ['type' => 'string', 'description' => 'Número do processo de Imobiliário (como aparece no ecrã) ou o seu id.'],
+                            'offer_ids' => ['type' => 'array', 'items' => ['type' => 'integer'], 'description' => 'Ids das propostas a enviar (os da lista devolvida). Omitir para listar.'],
+                            'dry_run' => ['type' => 'boolean', 'description' => 'true = pré-visualizar ou listar; false = enviar.'],
                         ],
                     ],
                 ],

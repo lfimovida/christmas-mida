@@ -90,6 +90,7 @@ final class MidaWriteGate
         'remind_real_estate_owner' => 'Enviar agora o lembrete ao proprietário (Imobiliário)',
         'update_real_estate_priority' => 'Mudar a prioridade do processo de Imobiliário',
         'update_real_estate_pending_side' => 'Mudar a pendência do processo de Imobiliário',
+        'send_real_estate_offers_to_owner' => 'Enviar as propostas ao proprietário para escolher (Imobiliário)',
         'send_real_estate_rgpd' => 'Enviar o pedido RGPD ao proprietário (Imobiliário)',
         'add_real_estate_offer' => 'Registar proposta de compra no processo de Imobiliário',
         'create_house' => 'Criar imóvel (rascunho)',
