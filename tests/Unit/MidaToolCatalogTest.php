@@ -39,6 +39,20 @@ class MidaToolCatalogTest extends TestCase
             {
                 return collect(array_filter([$this->fakeRole]));
             }
+
+            // The same answer as getRoleNames(), so a gate written with
+            // hasRole()/hasAnyRole() is tested without the roles tables.
+            public function hasRole($roles, ?string $guard = null): bool
+            {
+                return $this->hasAnyRole($roles);
+            }
+
+            public function hasAnyRole(...$roles): bool
+            {
+                $wanted = collect($roles)->flatten()->map(fn ($r) => is_string($r) ? $r : ($r->name ?? null));
+
+                return $this->fakeRole !== null && $wanted->contains($this->fakeRole);
+            }
         };
 
         // Role catalogue cases assume that the corresponding insurance page
@@ -399,11 +413,16 @@ class MidaToolCatalogTest extends TestCase
                 $this->assertNotContains($tool, $this->toolNames($role), "{$role} {$tool}");
             }
         }
-        // Who was a trainee and was converted keeps reading the contract, nothing else of the trainee area.
+        // Who was a trainee and was converted keeps reading the contract (the menu's
+        // rule, ConsultantContractAccess::allows: a contract on the account), nothing
+        // else of the trainee area; the same role never converted gets no contract.
         foreach (\App\Models\AcademyTrainee::POST_TRAINEE_ROLES as $role) {
-            $this->assertContains('get_my_consultant_contract', $this->toolNames($role), $role);
-            $this->assertNotContains('list_my_quizzes', $this->toolNames($role), $role);
-            $this->assertNotContains('list_my_academy_documents', $this->toolNames($role), $role);
+            $converted = array_map(fn (array $d) => $d['function']['name'],
+                $this->registry()->definitionsForUser($this->fakeUser($role, ['academy_contract_id' => 1])));
+            $this->assertContains('get_my_consultant_contract', $converted, "converted {$role}");
+            $this->assertNotContains('list_my_quizzes', $converted, $role);
+            $this->assertNotContains('list_my_academy_documents', $converted, $role);
+            $this->assertNotContains('get_my_consultant_contract', $this->toolNames($role), "{$role} never converted");
         }
     }
 

@@ -169,12 +169,12 @@ class MidaAcademyTraineeReadsTest extends TestCase
     {
         $user = User::factory()->create(['email_verified_at' => now()]);
         $user->assignRole('Trainer');
-        $trainer = AcademyTrainer::create(['user_id' => $user->id, 'is_active' => true]);
+        $trainer = AcademyTrainer::updateOrCreate(['user_id' => $user->id], ['is_active' => true]);
         $class = AcademyClass::create(['nome' => 'Turma Novembro', 'tipo' => 'consultor', 'formador_id' => $trainer->id, 'status' => 'in_progress', 'start_date' => now()->subWeek()->toDateString()]);
         AcademyClassEnrollment::create(['class_id' => $class->id, 'trainee_id' => $this->trainee->id, 'enrollment_date' => now(),
             'attendance_count' => 0, 'absences_count' => 0, 'status' => 'enrolled']);
         AcademyClass::create(['nome' => 'Turma de outro', 'tipo' => 'consultor',
-            'formador_id' => AcademyTrainer::create(['user_id' => User::factory()->create()->id, 'is_active' => true])->id, 'status' => 'in_progress']);
+            'formador_id' => AcademyTrainer::updateOrCreate(['user_id' => User::factory()->create()->id], ['is_active' => true])->id, 'status' => 'in_progress']);
 
         [$ok, $data, $raw] = $this->runTool('get_trainer_dashboard', $user);
 
@@ -224,7 +224,7 @@ class MidaAcademyTraineeReadsTest extends TestCase
         $director->assignRole('AcademyDirector');
         $trainerUser = User::factory()->create(['name' => 'Formadora Ana']);
         $trainerUser->assignRole('Trainer');
-        $trainer = AcademyTrainer::create(['user_id' => $trainerUser->id, 'is_active' => true]);
+        $trainer = AcademyTrainer::updateOrCreate(['user_id' => $trainerUser->id], ['is_active' => true]);
         AcademyClass::create(['nome' => 'Turma Novembro', 'tipo' => 'consultor', 'formador_id' => $trainer->id, 'status' => 'in_progress', 'start_date' => now()->subWeek()->toDateString()]);
         AcademyClass::create(['nome' => 'Turma Antiga', 'tipo' => 'consultor', 'formador_id' => $trainer->id, 'status' => 'completed', 'start_date' => now()->subYear()->toDateString()]);
         [, $done] = $this->makeTrainee('Rita Concluída', 'Trainee', 'completed');
