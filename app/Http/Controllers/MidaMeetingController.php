@@ -325,10 +325,10 @@ class MidaMeetingController extends Controller
 
         if ($kind === 'minutes' && $meeting->minutes !== null) {
             if ($request->boolean('pdf')) {
-                return response($pdf->render($meeting, 'minutes', $meeting->minutes), 200, [
+                return \App\Support\NoStore::apply(response($pdf->render($meeting, 'minutes', $meeting->minutes), 200, [
                     'Content-Type' => 'application/pdf',
                     'Content-Disposition' => 'attachment; filename="'.$base.'-ata.pdf"',
-                ]);
+                ]));
             }
 
             return \App\Support\NoStore::apply(response()->streamDownload(fn () => print ($meeting->minutes), "{$base}-ata.txt", [
@@ -340,10 +340,10 @@ class MidaMeetingController extends Controller
         $disk = Storage::disk(MeetingArtifacts::DISK);
         if ($column && $meeting->{$column} && $disk->exists($meeting->{$column})) {
             if ($request->boolean('pdf') && $kind === 'transcript') {
-                return response($pdf->render($meeting, 'transcript', $disk->get($meeting->{$column})), 200, [
+                return \App\Support\NoStore::apply(response($pdf->render($meeting, 'transcript', $disk->get($meeting->{$column})), 200, [
                     'Content-Type' => 'application/pdf',
                     'Content-Disposition' => 'attachment; filename="'.$base.'-transcricao.pdf"',
-                ]);
+                ]));
             }
             $ext = pathinfo($meeting->{$column}, PATHINFO_EXTENSION);
 
@@ -369,10 +369,10 @@ class MidaMeetingController extends Controller
         if ($request->boolean('pdf') && in_array($kind, ['minutes', 'transcript'], true)) {
             $suffix = $kind === 'minutes' ? 'ata' : 'transcricao';
 
-            return response($pdf->render($meeting, $kind, $body->getContents()), 200, [
+            return \App\Support\NoStore::apply(response($pdf->render($meeting, $kind, $body->getContents()), 200, [
                 'Content-Type' => 'application/pdf',
                 'Content-Disposition' => 'attachment; filename="'.$base.'-'.$suffix.'.pdf"',
-            ]);
+            ]));
         }
 
         return \App\Support\NoStore::apply(response()->streamDownload(function () use ($body) {

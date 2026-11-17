@@ -311,9 +311,9 @@ class SalaryPaymentController extends Controller
             // Sem aspas nem quebras de linha no cabeçalho.
             $fileName = str_replace(['"', "\r", "\n"], '', $salaryPayment->receiptDocument->name ?? '') ?: 'recibo.pdf';
 
-            return response($fileData['contents'], 200)
+            return \App\Support\NoStore::apply(response($fileData['contents'], 200)
                 ->header('Content-Type', $fileData['mime_type'])
-                ->header('Content-Disposition', 'attachment; filename="' . $fileName . '"');
+                ->header('Content-Disposition', 'attachment; filename="' . $fileName . '"'));
         } catch (\Exception $e) {
             Log::error('Error downloading own salary receipt: ' . $e->getMessage());
             abort(500, 'Error downloading receipt');
@@ -345,9 +345,9 @@ class SalaryPaymentController extends Controller
             $fileData = DocumentStorageService::getFileStream($salaryPayment->receiptDocument);
             $fileName = $salaryPayment->receiptDocument->name ?? 'receipt.pdf';
             
-            return response($fileData['contents'], 200)
+            return \App\Support\NoStore::apply(response($fileData['contents'], 200)
                 ->header('Content-Type', $fileData['mime_type'])
-                ->header('Content-Disposition', 'inline; filename="' . $fileName . '"');
+                ->header('Content-Disposition', 'inline; filename="' . $fileName . '"'));
         } catch (\Exception $e) {
             Log::error('Error viewing salary receipt: ' . $e->getMessage());
             abort(500, 'Error loading receipt');
@@ -379,9 +379,9 @@ class SalaryPaymentController extends Controller
             $fileData = DocumentStorageService::getFileStream($salaryPayment->receiptDocument);
             $fileName = $salaryPayment->receiptDocument->name ?? 'receipt.pdf';
             
-            return response($fileData['contents'], 200)
+            return \App\Support\NoStore::apply(response($fileData['contents'], 200)
                 ->header('Content-Type', $fileData['mime_type'])
-                ->header('Content-Disposition', 'attachment; filename="' . $fileName . '"');
+                ->header('Content-Disposition', 'attachment; filename="' . $fileName . '"'));
         } catch (\Exception $e) {
             Log::error('Error downloading salary receipt: ' . $e->getMessage());
             abort(500, 'Error downloading receipt');

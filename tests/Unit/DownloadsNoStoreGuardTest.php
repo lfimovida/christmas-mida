@@ -44,7 +44,7 @@ class DownloadsNoStoreGuardTest extends TestCase
                     $offset = $at + strlen($call);
                     $lineStart = strrpos(substr($src, 0, $at), "\n") + 1;
                     $line = substr($src, $lineStart, $at - $lineStart);
-                    if (str_contains($line, '//') || str_contains($line, '*')) {
+                    if ($this->isComment($line)) {
                         continue; // a comment that names the call
                     }
                     // ReceiptZip::download() applies NoStore itself (app/Support/ReceiptZip.php).
@@ -65,6 +65,52 @@ class DownloadsNoStoreGuardTest extends TestCase
 
         $this->assertGreaterThan(15, $checked, 'the scan must actually find the downloads');
         $this->assertSame([], $offenders, 'download without no-store: wrap it in NoStore::apply() (LF-101035)');
+    }
+
+    /**
+     * The third shape (#1422 review, t42): a plain response() carrying a
+     * Content-Disposition. NoStoreForPages skips it (attachment, or a non-HTML
+     * type), so it left as `no-cache, private`. The statement that sets the
+     * header must also go through NoStore::apply() or say no-store itself.
+     */
+    public function test_every_response_with_a_content_disposition_is_no_store(): void
+    {
+        $offenders = [];
+        $checked = 0;
+        foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator(dirname(__DIR__, 2).'/app/Http/Controllers')) as $file) {
+            if (! $file->isFile() || $file->getExtension() !== 'php' || isset(self::EXEMPT[$file->getFilename()])) {
+                continue;
+            }
+            $src = file_get_contents($file->getPathname());
+            $offset = 0;
+            while (($at = strpos($src, "'Content-Disposition'", $offset)) !== false) {
+                $offset = $at + 1;
+                $lineStart = strrpos(substr($src, 0, $at), "\n") + 1;
+                if ($this->isComment(substr($src, $lineStart, $at - $lineStart))) {
+                    continue;
+                }
+                $checked++;
+                // The statement around it: from the previous line-ending «;» to the next one
+                // (a disposition value holds «attachment; filename», so mid-line «;» is not an end).
+                $start = strrpos(substr($src, 0, $at), ";\n") ?: 0;
+                $end = strpos($src, ";\n", $at) ?: strlen($src);
+                $statement = substr($src, $start, $end - $start);
+                if (str_contains($statement, 'NoStore::apply(') || str_contains($statement, 'no-store')) {
+                    continue;
+                }
+                $offenders[] = $file->getFilename().':'.(substr_count($src, "\n", 0, $at) + 1);
+            }
+        }
+
+        $this->assertGreaterThan(10, $checked, 'the scan must actually find the dispositions');
+        $this->assertSame([], $offenders, 'Content-Disposition without no-store: wrap the response in NoStore::apply() (LF-101035)');
+    }
+
+    private function isComment(string $linePrefix): bool
+    {
+        $trimmed = ltrim($linePrefix);
+
+        return str_starts_with($trimmed, '//') || str_starts_with($trimmed, '*') || str_starts_with($trimmed, '/*') || str_starts_with($trimmed, '#');
     }
 
     public function test_no_store_survives_the_public_flag_of_a_file_response(): void
