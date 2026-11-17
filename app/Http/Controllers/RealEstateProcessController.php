@@ -106,6 +106,47 @@ class RealEstateProcessController extends Controller
     }
 
     /**
+     * LF-1833 — o imóvel pode ser ligado a um processo novo por quem está
+     * autenticado (a regra de store: attachableHousesQuery), para a Mida
+     * recusar antes de pré-visualizar e sem descrever o imóvel.
+     */
+    public function canAttachHouse(int $houseId): bool
+    {
+        return $this->attachableHousesQuery()->whereKey($houseId)->exists();
+    }
+
+    /**
+     * LF-1832 — quem pode pedir os documentos do imóvel ao proprietário (a
+     * regra de requestPropertyDocuments: canEdit 'property_documents'), para a
+     * Mida recusar antes de pré-visualizar. O chamador já verificou canOpen()
+     * e visibleTo().
+     */
+    public function canRequestPropertyDocuments(RealEstateProcess $process): bool
+    {
+        return $this->canEdit($process, 'property_documents');
+    }
+
+    /**
+     * LF-1831 — quem pode enviar o pedido RGPD neste processo (a regra de
+     * sendRgpd: canEdit 'rgpd'), para a Mida recusar antes de pré-visualizar.
+     * O chamador já verificou canOpen() e visibleTo().
+     */
+    public function canSendRgpd(RealEstateProcess $process): bool
+    {
+        return $this->canEdit($process, 'rgpd');
+    }
+
+    /**
+     * LF-1828 — quem pode pôr uma nota no processo (a regra do botão e de
+     * addNote), para a Mida recusar antes de pré-visualizar. O chamador já
+     * verificou canOpen() e visibleTo().
+     */
+    public function canAddNote(RealEstateProcess $process): bool
+    {
+        return $this->canEdit($process, 'add_note');
+    }
+
+    /**
      * Quem pode fazer o quê num processo. Mesma forma do crédito, com uma
      * diferença deliberada: aqui o consultor trabalha o processo sozinho (não
      * há Gestor(a) de Crédito a meio), por isso pode mudar etapa, prioridade e
