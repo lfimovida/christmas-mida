@@ -209,6 +209,13 @@ test('Reunião: consentimento retirado desliga «A Mida entra»', () => {
     assert.ok(!/id="team-meet-mida-imobiliario" type="checkbox" disabled=""/.test(ok), ok);
 });
 
+// #1247 validation: a refusal is its own state, and blocks the Mida the same way.
+test('Reunião: consentimento recusado também desliga «A Mida entra»', () => {
+    const html = renderPage(MeetingForm, { meeting: { ...meeting, consent: { state: 'refused', label: 'O cliente recusou a gravação: a Mida não entra.', at_formatted: null } }, team: 'imobiliario' });
+    assert.ok(/id="team-meet-mida-imobiliario" type="checkbox" disabled=""/.test(html), html);
+    assert.ok(html.includes('text-danger') && html.includes('recusou a gravação'), html);
+});
+
 test('Linha do tempo: reuniões com selo próprio, filtro «Reuniões» e «Abrir ligação»', () => {
     const timeline = [
         { key: 'meet-3', channel: 'meeting', direction: 'outbound', author: 'Ana Consultora', body: 'Reunião Zoom marcada para 03/07/2026 15:30 · convite por email e WhatsApp (simulação)', status_label: 'A Mida faz a ata', join_url: 'https://zoom.us/j/1', at_formatted: '01/07/2026 09:00' },

@@ -208,7 +208,12 @@ class TeamMeetingsTest extends TestCase
         $this->assertSame(['A Mida faz a ata', 'A Mida faz a ata'], collect($panel['timeline'])->where('channel', 'meeting')->pluck('status_label')->values()->all());
     }
 
-    public function test_a_withdrawn_consent_is_never_asked_again_and_shows_on_the_panel(): void
+    /**
+     * #1247 validation: «Não autorizo» before ever saying yes is a refusal, and
+     * the team reads it as one, never as «retirou». Either way it is never
+     * asked again.
+     */
+    public function test_a_refused_consent_is_never_asked_again_and_shows_as_refused(): void
     {
         $consultant = $this->userWithRole('Consultant');
         $process = $this->makeProcess($consultant);
@@ -221,7 +226,22 @@ class TeamMeetingsTest extends TestCase
         $this->schedule($consultant, $process->id, ['with_mida' => true, 'authority_confirmed' => true, 'starts_at' => '2026-07-10T10:00'])->assertSessionHasNoErrors();
         $this->assertStringNotContainsString('/publico/gravacao/', TeamWhatsAppMessage::latest('id')->first()->body);
         $panel = $this->panel($consultant, $process->id);
-        $this->assertSame('withdrawn', $panel['meeting']['consent']['state']);
+        $this->assertSame(['refused', 'O cliente recusou a gravação: a Mida não entra.'], [$panel['meeting']['consent']['state'], $panel['meeting']['consent']['label']]);
+        $this->assertSame(['Mida: o cliente recusou', 'Mida: o cliente recusou'], collect($panel['timeline'])->where('channel', 'meeting')->pluck('status_label')->values()->all());
+    }
+
+    public function test_a_consent_given_then_withdrawn_shows_as_withdrawn(): void
+    {
+        $consultant = $this->userWithRole('Consultant');
+        $process = $this->makeProcess($consultant);
+        $this->schedule($consultant, $process->id, ['with_mida' => true, 'authority_confirmed' => true])->assertSessionHasNoErrors();
+        $token = TeamRecordingConsent::sole()->token;
+
+        $this->post(route('public.team-recording-consent.accept', ['token' => $token]), ['confirmed' => true])->assertRedirect();
+        $this->post(route('public.team-recording-consent.withdraw', ['token' => $token]))->assertRedirect();
+
+        $panel = $this->panel($consultant, $process->id);
+        $this->assertSame(['withdrawn', 'O cliente retirou o consentimento para gravar: a Mida não entra.'], [$panel['meeting']['consent']['state'], $panel['meeting']['consent']['label']]);
         $this->assertSame('Mida: consentimento retirado', collect($panel['timeline'])->firstWhere('channel', 'meeting')['status_label']);
     }
 
@@ -237,6 +257,8 @@ class TeamMeetingsTest extends TestCase
         $page = $show();
         $this->assertSame('Public/TeamRecordingConsent', $page['component']);
         $this->assertSame('pending', $page['props']['state']);
+        // The text names the scope (this record), never the record itself.
+        $this->assertSame('este processo', $page['props']['subjectLabel']);
         // Only the decision travels: no name, no record, no meeting.
         $this->assertSame(['acceptedAt', 'state', 'token', 'withdrawnAt'], collect(array_keys($page['props']))->intersect(['token', 'state', 'acceptedAt', 'withdrawnAt', 'clientName', 'process', 'meetings'])->sort()->values()->all());
         $this->assertStringNotContainsString('Maria', json_encode($page['props']));
@@ -252,7 +274,8 @@ class TeamMeetingsTest extends TestCase
         $this->assertSame(TeamRecordingConsent::TEXT_VERSION, $c->accepted_text_version);
         $this->assertSame('given', $show()['props']['state']);
 
-        // Withdraw, then give again: a new decision counts.
+        // Withdraw, then give again: a new decision counts. Having said yes
+        // first, this is a withdrawal, not a refusal (#1247 validation).
         $this->post(route('public.team-recording-consent.withdraw', ['token' => $token]))->assertRedirect();
         $this->assertSame('withdrawn', $show()['props']['state']);
         $this->post(route('public.team-recording-consent.accept', ['token' => $token]), ['confirmed' => true])->assertRedirect();
@@ -281,6 +304,14 @@ class TeamMeetingsTest extends TestCase
         $this->assertSame(TeamMeeting::EMAIL_DISABLED, TeamMeeting::sole()->invite_email_status);
         Notification::assertNothingSent();
         $this->assertSame(1, TeamWhatsAppMessage::count());
+
+        // #1247 validation: with the email off, a Mida invite asked nobody, so
+        // the team must not read «pedido, à espera do cliente».
+        $this->schedule($consultant, $process->id, ['with_mida' => true, 'authority_confirmed' => true, 'starts_at' => '2026-07-10T10:00'])->assertSessionHasNoErrors();
+        $this->assertNull(TeamRecordingConsent::sole()->requested_at);
+        $panel = $this->panel($consultant, $process->id);
+        $this->assertSame('none', $panel['meeting']['consent']['state']);
+        $this->assertSame('Mida: consentimento por pedir', collect($panel['timeline'])->firstWhere('channel', 'meeting')['status_label']);
 
         EmailNotificationSetting::where('email_notification_type_id', $typeId)->update(['is_enabled' => true]);
         $noMail = $this->makeProcess($consultant, ['owner_email' => 'sem email']);
@@ -383,6 +414,20 @@ class TeamMeetingsTest extends TestCase
         $this->assertSame(['seguros', 'policy', $policy->id, TeamMeeting::EMAIL_NO_ADDRESS], [$m->team, $m->subject_type, $m->subject_id, $m->invite_email_status]);
         $this->assertStringStartsWith('Olá Joana! Marcámos uma reunião consigo por Google Meet', TeamWhatsAppMessage::sole()->body);
         Notification::assertNothingSent();
+
+        // #1247 validation: with the Mida, nothing reaches the client of a
+        // policy yet (no email, WhatsApp simulated): consent is not «pedido».
+        $this->actingAs($owner)->post(route('team-whatsapp.meeting', ['subject' => 'apolice', 'id' => $policy->id]), [
+            'platform' => 'meet', 'join_url' => 'https://meet.google.com/abc-defg-hij', 'starts_at' => '2026-07-10T10:00',
+            'with_mida' => true, 'authority_confirmed' => true,
+        ])->assertSessionHasNoErrors();
+        $this->assertNull(TeamRecordingConsent::sole()->requested_at);
+        $panel = \App\Services\TeamWhatsApp\TeamWhatsApp::panelForPolicy($owner, $policy);
+        $this->assertSame('none', $panel['meeting']['consent']['state']);
+        $this->assertStringContainsString('sem email do cliente', $panel['meeting']['consent']['label']);
+        $this->assertSame('Mida: consentimento por pedir', collect($panel['timeline'])->firstWhere('channel', 'meeting')['status_label']);
+        $this->get(route('public.team-recording-consent.show', ['token' => TeamRecordingConsent::sole()->token]))
+            ->assertOk()->assertInertia(fn ($p) => $p->where('subjectLabel', 'esta apólice'));
     }
 
     public function test_meetings_and_consent_go_with_their_record(): void

@@ -26,10 +26,15 @@ class TeamRecordingConsentController extends Controller
         return Inertia::render('Public/TeamRecordingConsent', [
             'token' => $consent->token,
             'state' => match (true) {
+                // Said no without ever saying yes: a refusal, not a withdrawal (#1247 validation).
+                $consent->withdrawn_at !== null && $consent->accepted_at === null => 'refused',
                 $consent->withdrawn_at !== null => 'withdrawn',
                 $consent->accepted_at !== null => 'given',
                 default => 'pending',
             },
+            // Only the kind of record, so the text says what the consent covers
+            // (one record, not every meeting) without naming the record.
+            'subjectLabel' => $consent->subject_type === \App\Services\TeamWhatsApp\TeamWhatsApp::SUBJECT_POLICY ? 'esta apólice' : 'este processo',
             'acceptedAt' => $consent->accepted_at?->toIso8601String(),
             'withdrawnAt' => $consent->withdrawn_at?->toIso8601String(),
         ]);

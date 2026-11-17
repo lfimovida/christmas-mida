@@ -41,14 +41,27 @@ final class TeamMeetings
         return TeamRecordingConsent::where('subject_type', $subjectType)->where('subject_id', $subjectId)->first();
     }
 
-    /** @return array{state: string, label: string, at_formatted: ?string} */
-    public static function consentState(?TeamRecordingConsent $c): array
+    /**
+     * The record's consent, for the team. «Refused» (answered no without ever
+     * saying yes) and «withdrawn» (said yes, then took it back) are different
+     * answers and are shown as such (#1247 validation). «Requested» only once
+     * the invite email with the link actually went out: a policy (no client
+     * email, WhatsApp still simulated) or an email that was off or failed
+     * asked nobody.
+     *
+     * @return array{state: string, label: string, at_formatted: ?string}
+     */
+    public static function consentState(?TeamRecordingConsent $c, bool $hasEmail = true): array
     {
         $fmt = fn (?CarbonInterface $t) => $t?->copy()->timezone('Europe/Lisbon')->format('d/m/Y H:i');
+        $notAsked = $hasEmail
+            ? 'Consentimento para gravar ainda não pedido ao cliente: pede-se no primeiro convite por email em que a Mida faz a ata.'
+            : 'Consentimento para gravar ainda não pedido ao cliente: sem email do cliente, só poderá ser pedido por WhatsApp quando o envio real estiver ligado.';
 
         return match (true) {
-            $c === null || $c->requested_at === null && $c->accepted_at === null => ['state' => 'none', 'label' => 'Consentimento para gravar ainda não pedido: pede-se com o primeiro convite em que a Mida faz a ata.', 'at_formatted' => null],
-            $c->withdrawn_at !== null => ['state' => 'withdrawn', 'label' => 'O cliente retirou o consentimento para gravar: a Mida não entra.', 'at_formatted' => $fmt($c->withdrawn_at)],
+            $c !== null && $c->withdrawn_at !== null && $c->accepted_at === null => ['state' => 'refused', 'label' => 'O cliente recusou a gravação: a Mida não entra.', 'at_formatted' => $fmt($c->withdrawn_at)],
+            $c !== null && $c->withdrawn_at !== null => ['state' => 'withdrawn', 'label' => 'O cliente retirou o consentimento para gravar: a Mida não entra.', 'at_formatted' => $fmt($c->withdrawn_at)],
+            $c === null || $c->requested_at === null && $c->accepted_at === null => ['state' => 'none', 'label' => $notAsked, 'at_formatted' => null],
             $c->accepted_at !== null => ['state' => 'given', 'label' => 'O cliente autorizou a Mida a gravar e fazer a ata.', 'at_formatted' => $fmt($c->accepted_at)],
             default => ['state' => 'pending', 'label' => 'Consentimento para gravar pedido, à espera do cliente: sem ele a Mida não entra.', 'at_formatted' => $fmt($c->requested_at)],
         };
@@ -73,7 +86,8 @@ final class TeamMeetings
                         'subject_type' => $subject['subject_type'],
                         'subject_id' => $subject['subject_id'],
                         'token' => Str::random(64),
-                        'requested_at' => now(),
+                        // Set by sendEmail() once the link really went out.
+                        'requested_at' => null,
                     ]);
                 }
                 if ($consent->accepted_at === null && $consent->withdrawn_at === null) {
@@ -141,6 +155,13 @@ final class TeamMeetings
         }
 
         $meeting->forceFill(['invite_email' => $email, 'invite_email_status' => $ok ? TeamMeeting::EMAIL_SENT : TeamMeeting::EMAIL_FAILED])->save();
+
+        // The consent counts as asked only when the client's email carrying
+        // the link went out (#1247 validation).
+        if ($ok && $consentUrl !== null) {
+            TeamRecordingConsent::where('subject_type', $meeting->subject_type)->where('subject_id', $meeting->subject_id)
+                ->whereNull('requested_at')->update(['requested_at' => now()]);
+        }
     }
 
     /** O separador «Reunião»: plataformas, consentimento e as reuniões do registo. */
@@ -148,7 +169,7 @@ final class TeamMeetings
     {
         return [
             'platforms' => collect(MidaMeeting::PLATFORMS)->map(fn ($label, $key) => ['key' => $key, 'label' => $label])->values()->all(),
-            'consent' => self::consentState(self::consentFor($subjectType, $subjectId)),
+            'consent' => self::consentState(self::consentFor($subjectType, $subjectId), $hasEmail),
             'has_email' => $hasEmail,
             'authority_text' => \App\Services\MidaMeet\MeetingAuthority::TEXT,
             'route' => $scheduleRoute,
@@ -185,6 +206,8 @@ final class TeamMeetings
                     'status_label' => ! $m->with_mida ? 'Sem a Mida' : match ($consent) {
                         'given' => 'A Mida faz a ata',
                         'withdrawn' => 'Mida: consentimento retirado',
+                        'refused' => 'Mida: o cliente recusou',
+                        'none' => 'Mida: consentimento por pedir',
                         default => 'Mida: à espera do consentimento',
                     },
                     'join_url' => $m->join_url,

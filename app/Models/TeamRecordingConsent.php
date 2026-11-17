@@ -17,7 +17,7 @@ class TeamRecordingConsent extends Model
      * acceptance so we can show what the client agreed to. Bump it whenever
      * that text changes.
      */
-    public const TEXT_VERSION = 'gravacao-2026-11-16';
+    public const TEXT_VERSION = 'gravacao-2026-11-17';
 
     protected $fillable = [
         'subject_type', 'subject_id', 'token', 'requested_at', 'accepted_at',

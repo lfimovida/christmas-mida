@@ -330,7 +330,7 @@ function WindowBanner({ window: w }) {
 
 // LF-1772 (fatia 2) — marcar uma reunião. O servidor valida tudo (ligação da
 // plataforma, data no futuro, declaração do organizador com a Mida).
-const CONSENT_TONE = { given: "text-emerald-700", withdrawn: "text-danger", pending: "text-amber-800", none: "text-neutral-600" };
+const CONSENT_TONE = { given: "text-emerald-700", withdrawn: "text-danger", refused: "text-danger", pending: "text-amber-800", none: "text-neutral-600" };
 
 export function MeetingForm({ meeting, team }) {
     const [platform, setPlatform] = useState(meeting.platforms[0]?.key ?? "zoom");
@@ -340,7 +340,8 @@ export function MeetingForm({ meeting, team }) {
     const [authority, setAuthority] = useState(false);
     const [busy, setBusy] = useState(false);
     const [errors, setErrors] = useState({});
-    const consentWithdrawn = meeting.consent?.state === "withdrawn";
+    // Refused or withdrawn: the client said no, the Mida cannot be booked (#1247 validation).
+    const consentWithdrawn = ["withdrawn", "refused"].includes(meeting.consent?.state);
 
     const submit = (e) => {
         e.preventDefault();
