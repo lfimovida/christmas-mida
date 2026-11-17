@@ -1184,17 +1184,13 @@ class InsuranceProposalEmissionController extends Controller
             // Clear session after successful submission
             session()->forget('proposal');
 
-            // For Inertia requests, return back() with flash data
-            // Frontend uses only: [] to prevent navigation, so popup stays visible
             if ($request->header('X-Inertia')) {
                 // Store flash data in session
                 session()->flash('proposal_submitted', true);
                 session()->flash('proposal_id', $proposalDB->id);
                 session()->flash('success', 'Proposta de seguro emitida com sucesso!');
 
-                // Return back() - frontend uses only: [] to prevent navigation
-                // This keeps all existing props intact
-                return back();
+                return $this->afterIssueRedirect();
             }
 
             // For non-Inertia requests, redirect normally
@@ -1210,6 +1206,19 @@ class InsuranceProposalEmissionController extends Controller
 
             throw $e;
         }
+    }
+
+    /**
+     * LF-1756 — where a sent insurance proposal lands. Not back(): that is
+     * «carregar-cc», whose wizard session was just cleared, so the `proposal`
+     * middleware answered «A sessão da proposta expirou» and LF-1622's global
+     * toast showed it instead of the success. Same rule the page used to
+     * apply on its own (LF-1503): «Rever Propostas» when the role may open
+     * it, else the home page — never a 404 after issuing.
+     */
+    private function afterIssueRedirect(): \Illuminate\Http\RedirectResponse
+    {
+        return redirect()->route(\App\Support\ReviewProposalsAccess::allows(Auth::user()) ? 'proposal.review' : 'homepage');
     }
 
     /**
@@ -1238,14 +1247,13 @@ class InsuranceProposalEmissionController extends Controller
         // Clear session proposal data
         session()->forget('proposal');
 
-        // For Inertia requests, return back() with flash data
         if ($request->header('X-Inertia')) {
             session()->flash('proposal_submitted', true);
             session()->flash('proposal_id', $mockId);
             session()->flash('success', 'Proposta de seguro (Modo de Treino) emitida com sucesso!');
             session()->flash('is_mock', true);
 
-            return back();
+            return $this->afterIssueRedirect();
         }
 
         // For non-Inertia requests, redirect normally

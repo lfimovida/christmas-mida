@@ -173,7 +173,8 @@ class RealEstateAgentController extends Controller
 
         // Reconcile into the general CRM pipeline (de-duped by the real-estate
         // link, then phone/email). Best-effort — never block the agent flow.
-        \App\Services\LeadCaptureService::captureFromRealEstate($realEstateLead);
+        // LF-100637 — typed by the logged-in agent, not an anonymous visitor.
+        \App\Services\LeadCaptureService::captureFromRealEstate($realEstateLead, null, true);
 
         return redirect()->back()->with('success', 'Lead criado com sucesso.');
     }

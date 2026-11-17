@@ -36,6 +36,7 @@ use App\Policies\MidaMeetingPolicy;
 use App\Services\Commissions\GenericCommissionMethods;
 use App\Services\Reminders\AtRiskPolicyService;
 use App\Services\Reminders\ClientContactVisibility;
+use App\Support\AcademyRecordScope;
 use App\Support\Capabilities\CapabilityCatalogue;
 use App\Support\Capabilities\RouteCapabilities;
 use App\Support\HomepageNavigationAccess;
@@ -132,6 +133,8 @@ class CapabilityParityTest extends TestCase
         // formando = academia.formando; a do convertido não é de papel e os
         // utilizadores deste teste não têm contrato.
         'myContract' => 'academia.formando',
+        // LF-1558 — Marketing → Estúdio (Configurações Gerais).
+        'marketingStudio' => 'marketing.estudio',
         // LF-1656 — AccountingAccess (com a flag ligada no setUp).
         'accounting' => 'contabilidade.pacote',
     ];
@@ -168,7 +171,7 @@ class CapabilityParityTest extends TestCase
 
         // As guardas que dependem de uma flag de instalação respondem pelo
         // papel quando a flag está ligada.
-        config(['process_email.enabled' => true, 'services.mida.enabled' => true, 'features.accounting' => true]);
+        config(['process_email.enabled' => true, 'services.mida.enabled' => true, 'services.marketing_studio.enabled' => true, 'features.accounting' => true]);
 
         foreach ($this->roleNames() as $role) {
             $user = User::factory()->create();
@@ -220,6 +223,7 @@ class CapabilityParityTest extends TestCase
         $this->assertEqualsCanonicalizing(['CEO', 'SuperAdmin'], CapabilitiesSeeder::GRANTS['mida.reunioes_financeiro']);
         $this->assertEqualsCanonicalizing(['CEO', 'SuperAdmin'], MidaMeetingAccess::roles());
         $this->assertEqualsCanonicalizing(ProcessEmailAccess::DEFAULT_ROLES, CapabilitiesSeeder::GRANTS['email_processos.usar']);
+        $this->assertEqualsCanonicalizing(\App\Support\MarketingStudioAccess::DEFAULT_ROLES, CapabilitiesSeeder::GRANTS['marketing.estudio']);
         GeneralSetting::updateOrCreate(['key' => MidaMeetingAccess::SETTING_KEY], ['value' => json_encode(['Consultant']), 'type' => 'json']);
         $this->assertSame(['Consultant'], MidaMeetingAccess::roles());
 
@@ -260,6 +264,22 @@ class CapabilityParityTest extends TestCase
     }
 
     /**
+     * LF-1558: quem entra no Estúdio é a definição marketing_studio_roles; a
+     * capacidade marketing.estudio é uma cópia dela, como a email_processos.usar.
+     */
+    public function test_marketing_studio_capability_copies_the_studio_setting(): void
+    {
+        GeneralSetting::updateOrCreate(['key' => \App\Support\MarketingStudioAccess::ROLES_KEY], ['value' => json_encode(['Consultant']), 'type' => 'json']);
+        $this->seed(CapabilitiesSeeder::class);
+
+        foreach ($this->users as $role => $user) {
+            $user = $user->fresh();
+            $this->assertSame($role === 'Consultant', \App\Support\MarketingStudioAccess::allows($user), "{$role} hoje");
+            $this->assertSame(\App\Support\MarketingStudioAccess::allows($user), $this->capabilityAnswer($user, 'marketing.estudio'), $role);
+        }
+    }
+
+    /**
      * mida.usar, email_processos.usar, mida.reunioes e roles.visibility_scope
      * são cópias de definições que continuam editáveis em Definições Gerais
      * (mida_visible_roles, process_email_access_roles,
@@ -272,6 +292,8 @@ class CapabilityParityTest extends TestCase
         $patterns = [
             '/[\'"]mida\.usar[\'"]/',
             '/[\'"]email_processos\.usar[\'"]/',
+            // LF-1558 — cópia de marketing_studio_roles (Configurações Gerais).
+            '/[\'"]marketing\.estudio[\'"]/',
             '/->visibility_scope\b/',
             '/roles\.visibility_scope/',
             '/(pluck|value|where|whereIn|select|orderBy|get|getAttribute|getRawOriginal|only)\(\s*[\'"]visibility_scope[\'"]/',
@@ -798,9 +820,12 @@ class CapabilityParityTest extends TestCase
             'tickets.gerir' => $any(SupportTicket::MANAGER_ROLES),
             'pos_formacao.administrar' => $any(self::constant(PostTrainingFollowupController::class, 'ADMIN_ROLES')),
             'academia.formador' => $any(AcademyTraineeFormacaoController::REPLY_ROLES),
+            // LF-100495 (auditoria #13 #41 #42): quem passa por cima do âmbito do formador.
+            'academia.gerir' => $any(AcademyRecordScope::MANAGER_ROLES),
             'mida.usar' => fn (User $u) => MidaAccess::allowsUser($u),
             'mida.modo_deus' => $any(MidaAccess::GOD_MODE_ROLES),
             'mida.reunioes' => fn (User $u) => app(MidaMeetingPolicy::class)->viewAny($u)->allowed(),
+            'marketing.estudio' => fn (User $u) => \App\Support\MarketingStudioAccess::allows($u),
             'mida.reunioes_financeiro' => fn (User $u) => app(MidaMeetingFinancePolicy::class)->viewAny($u)->allowed(),
         ];
     }

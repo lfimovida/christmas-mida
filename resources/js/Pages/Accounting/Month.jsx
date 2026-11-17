@@ -7,6 +7,8 @@ import { Head, Link, router, useForm } from "@inertiajs/react";
 import { formatMoneyPt } from "@/lib/formatPt";
 import {
     EDITABLE_FIELDS,
+    zipSummary,
+    zipSummaryText,
     createAutoReload,
     retryable,
     changedFields,
@@ -157,6 +159,17 @@ export default function AccountingMonth({
     const [target, setTarget] = useState(monthInputValue(period.year, period.month));
     const [editing, setEditing] = useState(null);
     const toRetry = retryable(documents);
+    // LF-1781 — o que o ZIP leva, dito debaixo do botão; e um sinal ao clicar,
+    // porque o servidor monta o ZIP antes de o descarregar começar.
+    const zip = zipSummaryText(zipSummary(documents));
+    const [zipPreparing, setZipPreparing] = useState(false);
+    const zipTimer = useRef(null);
+    useEffect(() => () => clearTimeout(zipTimer.current), []);
+    const onZipClick = () => {
+        setZipPreparing(true);
+        clearTimeout(zipTimer.current);
+        zipTimer.current = setTimeout(() => setZipPreparing(false), 8000);
+    };
 
     // Enquanto houver documentos a avançar na fila, a página atualiza-se
     // sozinha: 15 s com progresso, depois cada vez mais devagar (até 2 min);
@@ -230,13 +243,20 @@ export default function AccountingMonth({
                                     </Link>
                                 </div>
                             </div>
-                            <div className="flex gap-2">
-                                <a href={route("accounting.export.zip", [period.year, period.month])} className="px-4 py-2 rounded-lg bg-primary text-white text-sm font-medium">
-                                    Descarregar ZIP
-                                </a>
-                                <a href={route("accounting.export.xlsx", [period.year, period.month])} className="px-4 py-2 rounded-lg border border-neutral-300 text-sm font-medium text-neutral-800">
-                                    Só o Excel
-                                </a>
+                            <div className="flex flex-col gap-2 sm:items-end max-w-md">
+                                <div className="flex gap-2">
+                                    <a href={route("accounting.export.zip", [period.year, period.month])} onClick={onZipClick} className="px-4 py-2 rounded-lg bg-primary text-white text-sm font-medium">
+                                        Descarregar ZIP
+                                    </a>
+                                    <a href={route("accounting.export.xlsx", [period.year, period.month])} className="px-4 py-2 rounded-lg border border-neutral-300 text-sm font-medium text-neutral-800">
+                                        Só o Excel
+                                    </a>
+                                </div>
+                                <p className="text-xs text-neutral-600 sm:text-right" data-testid="zip-summary">{zip.contents}</p>
+                                {zip.warning && <p className="text-xs text-amber-800 sm:text-right" data-testid="zip-warning">{zip.warning}</p>}
+                                <p className="text-xs text-neutral-700 sm:text-right" role="status" aria-live="polite">
+                                    {zipPreparing ? "A preparar o ZIP… a descarga começa sozinha (veja a barra de transferências do navegador)." : ""}
+                                </p>
                             </div>
                         </div>
 

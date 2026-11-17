@@ -95,17 +95,19 @@ for (const [role, persists] of [
       await form.getByRole('button', { name: 'Enviar Proposta' }).click();
       expect((await emit).status()).toBeLessThan(400);
       await page.waitForURL((u) => u.pathname === STAGE_RGPD);
-      await expect(toasts.getByText('Proposta de financiamento emitida com sucesso!')).toBeVisible();
+      // LF-1756: o toast é o do servidor; o formando vê a variante de treino.
+      const success = persists
+        ? 'Proposta de financiamento emitida com sucesso!'
+        : 'Proposta de financiamento (Modo de Treino) emitida com sucesso!';
+      await expect(toasts.getByText(success)).toBeVisible();
       // A etapa lista os processos mais antigos primeiro e só uma página deles
       // (as corridas anteriores deixam lá os seus): pesquisa-se pelo nome.
       await page.getByPlaceholder('Nome do cliente ou GC...').locator('visible=true').fill(client);
       const card = page.getByRole('heading', { name: client, level: 3 }).locator('visible=true');
-      if (persists) {
-        await expect(card).toBeVisible();
-      } else {
-        // Âncora: a pesquisa correu e não encontrou nada; o hub avisa o modo.
-        await expect(page.getByRole('heading', { name: 'Sem resultados', level: 3 })).toBeVisible();
-        await expect(card).toHaveCount(0);
+      // LF-1756: o formando também vê o seu processo (fictício) na etapa.
+      await expect(card).toBeVisible();
+      if (!persists) {
+        // O hub avisa o modo de treino.
         await gotoReady(page, '/processos');
         await expect(page.getByText('Dados não são reais.')).toBeVisible();
       }

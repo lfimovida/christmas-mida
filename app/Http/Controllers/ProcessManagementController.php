@@ -3613,6 +3613,15 @@ class ProcessManagementController extends Controller
             return response()->json(['revision' => 'mock', 'stage' => null]);
         }
 
+        // Em modo formação só existem processos de exercício: um id real é 404,
+        // como no detalhe (e não o 500 do fail-safe). LF-1583: acontece a um
+        // separador antigo que continua a sondar depois de o browser entrar como
+        // Formando ou de o cargo passar a Formando; a página aberta cala o erro
+        // e tenta à próxima.
+        if (MockModeService::isMockModeEnabled()) {
+            abort(404);
+        }
+
         MockModeService::ensureNotMockMode();
 
         $scopeQuery = $this->getFilteredProposalsQuery();
@@ -4053,7 +4062,13 @@ class ProcessManagementController extends Controller
 
                 return [
                     'required_document_id' => $req->id,
-                    'title'        => $req->title,
+                    // LF-1650: o pedido do CC (kind 'cc') é o do documento de
+                    // identificação do titular; na lista de validação da equipa a
+                    // categoria diz o tipo dele (um passaporte não está sob
+                    // «Cartão de Cidadão»). Titular CC (ou sem tipo) mantém o título.
+                    'title'        => ($req->isCcSlot() && $holderId && ! \App\Support\HolderIdentity::isCc($slotHolderTypes[$holderId] ?? null))
+                        ? \App\Support\HolderIdentity::label($slotHolderTypes[$holderId])
+                        : $req->title,
                     // O slot do CC reconhece-se pela chave, não pelo título
                     // (editável em admin): a UI desenha-o por lados.
                     'is_cc_slot'   => $req->isCcSlot(),
@@ -5714,8 +5729,10 @@ class ProcessManagementController extends Controller
             // empresa), contacto inteiro — BankContactLayers/BankManagerPrecedence.
             'processBankManagers' => (function () use ($proposal) {
                 $layers = \App\Support\BankContactLayers::forProposal($proposal);
-                return $this->bankContactsFor($proposal, ['id', 'bank_name', 'gestor_nome', 'email', 'gestor_contacto', 'horario'])
-                    ->map(fn ($bc) => $layers->resolve($bc))
+                // LF-1755: resolve() returns only the contact fields, so L&F's own
+                // number at the bank is carried over from the registry row.
+                return $this->bankContactsFor($proposal, ['id', 'bank_name', 'gestor_nome', 'email', 'gestor_contacto', 'horario', 'lf_internal_number'])
+                    ->map(fn ($bc) => $layers->resolve($bc) + ['lf_internal_number' => $bc->lf_internal_number])
                     ->values();
             })(),
             // LF-100232 — each bank's DPA parts, shown under its DPA cell.
@@ -8971,10 +8988,13 @@ class ProcessManagementController extends Controller
         // and puts the token back in front of anything the GC typed that lost
         // it, because a reply with no token is a reply nothing can match to a
         // process later (LF-1094/LF-1095/LF-100095).
-        $subject = \App\Services\BankEmailCorrelation::subject(
+        // LF-1755: one subject per bank, because each carries L&F's own number
+        // at that bank (BankInternalNumber) right after the token.
+        $subjectFor = fn (?string $bankInternalNumber) => \App\Services\BankEmailCorrelation::subject(
             $proposal,
             $zip ? 'Documentação do processo' : 'Processo de crédito',
-            $subjectOverride
+            $subjectOverride,
+            $bankInternalNumber
         );
 
         // Sender: the process's credit manager (user decision 18/08), so the
@@ -8988,6 +9008,12 @@ class ProcessManagementController extends Controller
         $failed = [];
         $failureReasons = [];
         foreach ($recipients as $r) {
+            $bankInternalNumber = \App\Support\BankInternalNumber::for(
+                isset($r['bank_contact_id']) ? (int) $r['bank_contact_id'] : null,
+                $r['bank_name'] ?? null,
+                $proposal->id
+            );
+            $subject = $subjectFor($bankInternalNumber);
             // LF-1100: the CC this process set for this bank (none = TO only).
             $cc = \App\Support\BankProcessCc::for($proposal->id, [$r['bank_name'] ?? null], $r['email'] ?? null, isset($r['bank_contact_id']) ? (int) $r['bank_contact_id'] : null);
             try {
@@ -9002,7 +9028,7 @@ class ProcessManagementController extends Controller
                 // more from the financing mailbox (and logs whose mailbox to
                 // fix) — a sent Mailable keeps the first attempt's recipients
                 // and Message-ID callback, so it cannot be reused.
-                $buildMail = function (?array $from, ?string $messageId) use ($r, $note, $processNumber, $clientName, $zip, $alreadySentDocuments, $bankIdentity, $resolvedAttachments, $subject) {
+                $buildMail = function (?array $from, ?string $messageId) use ($r, $note, $processNumber, $clientName, $zip, $alreadySentDocuments, $bankIdentity, $resolvedAttachments, $subject, $bankInternalNumber) {
                     $mail = new \App\Mail\ProcessDocumentsToBanksMail(
                         bankName: $r['bank_name'],
                         noteText: $note,
@@ -9019,6 +9045,7 @@ class ProcessManagementController extends Controller
                         subjectOverride: $subject,
                         outgoingMessageId: $messageId,
                         keepSubjectNotice: true,
+                        bankInternalNumber: $bankInternalNumber,
                     );
                     if ($from) {
                         $mail->from($from['address'], $from['name'])->replyTo($from['address'], $from['name']);
@@ -10521,7 +10548,7 @@ class ProcessManagementController extends Controller
      * canonically, because the registry spells it "NOVOBANCO" while the rule is
      * written "Novo Banco".
      */
-    private function bankContactsFor(Proposal $proposal, array $columns = ['id', 'bank_name', 'email', 'gestor_nome', 'gestor_contacto', 'horario', 'canal_preferencial', 'logo'])
+    private function bankContactsFor(Proposal $proposal, array $columns = ['id', 'bank_name', 'email', 'gestor_nome', 'gestor_contacto', 'horario', 'canal_preferencial', 'logo', 'lf_internal_number'])
     {
         $contacts = \App\Models\BankContact::orderBy('bank_name')->get($columns);
 

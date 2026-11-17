@@ -33,18 +33,34 @@ function useReducedMotion() {
     return reduced;
 }
 
+/**
+ * A loader error, safe to show in the admin preview: any word with a slash (URL, route, file
+ * path, query string) and any long token-like run (release file hashes, keys) is cut, so no
+ * route, token or storage path reaches the page.
+ */
+export function safeAvatarError(error) {
+    const message = typeof error?.message === "string" ? error.message : "";
+    const safe = message
+        .replace(/\S*[\\/]\S*/g, "[ficheiro]")
+        .replace(/[A-Za-z0-9_+=.-]{24,}/g, "[…]")
+        .replace(/[0-9a-f]{16,}/gi, "[…]")
+        .trim();
+    return safe ? safe.slice(0, 160) : "Erro desconhecido.";
+}
+
 // Class component only because React error boundaries still require one
 // (no hook equivalent). Catches any failure loading/rendering the 3D scene
 // (bad GLB, WebGL context loss, ...) and swaps in the 2D fallback instead of
-// taking down the whole Mida panel.
-class AvatarErrorBoundary extends Component {
+// taking down the whole Mida panel. With `showLoadError` (admin preview only)
+// it also says that the 3D model did not load, and why.
+export class AvatarErrorBoundary extends Component {
     constructor(props) {
         super(props);
-        this.state = { hasError: false };
+        this.state = { hasError: false, error: null };
     }
 
-    static getDerivedStateFromError() {
-        return { hasError: true };
+    static getDerivedStateFromError(error) {
+        return { hasError: true, error };
     }
 
     componentDidCatch(error) {
@@ -52,8 +68,14 @@ class AvatarErrorBoundary extends Component {
     }
 
     render() {
-        if (this.state.hasError) return this.props.fallback;
-        return this.props.children;
+        if (!this.state.hasError) return this.props.children;
+        if (!this.props.showLoadError) return this.props.fallback;
+        return <div className="flex h-full w-full flex-col items-center gap-2">
+            <p role="alert" className="max-w-full rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
+                <strong className="font-semibold">O modelo 3D não foi carregado.</strong> A mostrar a imagem estática. Motivo: {safeAvatarError(this.state.error)}
+            </p>
+            <div className="min-h-0 flex-1">{this.props.fallback}</div>
+        </div>;
     }
 }
 
@@ -72,8 +94,10 @@ class AvatarErrorBoundary extends Component {
  * `static` forces the 2D portrait: the role has no avatar (MIDA_AVATAR_ROLES).
  * The lazy scene element is never rendered, so the three.js chunk and the
  * GLB are never fetched — not "loaded and hidden", simply absent.
+ *
+ * `showLoadError` (admin preview only): when the scene fails, say so and why above the fallback.
  */
-const MidaAvatar = forwardRef(function MidaAvatar({ state = "idle", className = "", height = 220, lipSync = false, variant = "bust", static: staticOnly = false, assetUrls = null, sceneConfig = null }, ref) {
+const MidaAvatar = forwardRef(function MidaAvatar({ state = "idle", className = "", height = 220, lipSync = false, variant = "bust", static: staticOnly = false, assetUrls = null, sceneConfig = null, showLoadError = false }, ref) {
     const [webglOk] = useState(supportsWebGL);
     const reducedMotion = useReducedMotion();
 
@@ -92,7 +116,7 @@ const MidaAvatar = forwardRef(function MidaAvatar({ state = "idle", className = 
             style={{ height }}
         >
             {webglOk && !staticOnly ? (
-                <AvatarErrorBoundary key={assetUrls?.[variant] ?? variant} fallback={fallback}>
+                <AvatarErrorBoundary key={assetUrls?.[variant] ?? variant} fallback={fallback} showLoadError={showLoadError}>
                     <Suspense fallback={fallback}>
                         <MidaAvatarScene ref={ref} state={state} reducedMotion={reducedMotion} lipSync={lipSync} variant={variant} assetUrls={assetUrls} sceneConfig={sceneConfig} />
                     </Suspense>

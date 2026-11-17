@@ -968,6 +968,8 @@ class DashboardController extends Controller
 
         $scopeLabel = match (true) {
             $scopeIds === null       => 'Todas as leads da L&F',
+            // LF-100640 — the trainee's scope is empty (training mode, no real lead).
+            $scopeIds === []         => 'Sem leads reais (modo de treino)',
             count($scopeIds) === 1   => 'Apenas as tuas leads',
             default                  => 'Tu e a tua equipa (' . count($scopeIds) . ' pessoas)',
         };
