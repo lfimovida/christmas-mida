@@ -1816,9 +1816,10 @@ class LeadController extends Controller
         return Lead::sourceLabel($source);
     }
 
-    private function interestLabel(string $interest): string
+    /** pt-PT do interesse da lead; estática para o motor «Precisa de ti» (LF-1710). */
+    public static function interestLabel(?string $interest): string
     {
-        return match ($interest) {
+        return match ((string) $interest) {
             'seguro' => 'Seguro',
             'financiamento' => 'Financiamento',
             'imobiliario' => 'Imobiliário',

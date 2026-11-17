@@ -103,6 +103,16 @@ final class OrganogramaAccess
             && ! VisibilityScope::restrictsToOwnStructure($user, self::roles());
     }
 
+    /**
+     * Quem o organograma desenha: toda a gente menos o papel «Inativo»
+     * (OrganogramaController::activeUsers). O fornecedor «pessoas sem
+     * supervisor» do motor «Precisa de ti» conta sobre o MESMO conjunto.
+     */
+    public static function activeUsersQuery(): \Illuminate\Database\Eloquent\Builder
+    {
+        return User::query()->whereDoesntHave('roles', fn ($q) => $q->where('name', 'Inactive'));
+    }
+
     /** @return list<string> STAFF_ROLES ∪ os papéis da definição de âmbito. */
     public static function roles(): array
     {
