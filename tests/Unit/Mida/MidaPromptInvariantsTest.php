@@ -100,6 +100,26 @@ class MidaPromptInvariantsTest extends TestCase
      * é a única defesa que existe. Uma defesa que é só prompt tem de ser, no
      * mínimo, verificável — é o que esta asserção faz.
      */
+    /**
+     * LF-101015 eval: «quanto ganhei em fevereiro de 2019?» — 11 de 16 turnos
+     * responderam sem ferramenta, com um limite inventado («só os meses mais
+     * recentes»). A lista de meses só cobre os últimos 24: o mês concreto pede
+     * o resumo desse mês.
+     */
+    public function test_a_missing_period_is_checked_with_the_tool_before_being_called_missing(): void
+    {
+        $prompt = $this->promptFor('Consultant');
+        $this->assertStringContainsString('consulte a ferramenta que o devolveria', $prompt);
+        $this->assertStringContainsString('get_commission_summary com year e month', $prompt);
+        $this->assertStringContainsString('Nunca afirme limites que nenhuma ferramenta indicou', $prompt);
+
+        $defs = collect(app(MidaToolRegistry::class)->definitionsForUser(MidaEvalGrader::fakeUser('Consultant', 'Ana Ferreira')))
+            ->keyBy('function.name');
+        $months = $defs['list_commission_months']['function']['description'];
+        $this->assertStringContainsString('no máximo 24', $months);
+        $this->assertStringContainsString('Para um mês concreto', $months);
+    }
+
     public function test_prompt_forbids_saying_she_navigated_without_running_the_tool(): void
     {
         $prompt = $this->promptFor('Consultant');

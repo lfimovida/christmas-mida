@@ -4814,7 +4814,7 @@ class MidaToolRegistry
                 'roles' => '*',
                 'def' => [
                     'name' => 'list_commission_months',
-                    'description' => 'Lista os meses de comissão visíveis (mais recentes primeiro) com o valor líquido de cada um. Use para responder a "quanto ganhei nos últimos meses" ou para descobrir que meses existem antes de pedir o detalhe.',
+                    'description' => 'Lista os últimos meses de comissão visíveis (mais recentes primeiro, no máximo 24) com o valor líquido de cada um. Use para responder a "quanto ganhei nos últimos meses" ou para descobrir que meses existem antes de pedir o detalhe. Para um mês concreto (ex.: fevereiro de 2019) use get_commission_summary com year e month: um mês fora desta lista pode existir.',
                     'parameters' => [
                         'type' => 'object',
                         'properties' => [
