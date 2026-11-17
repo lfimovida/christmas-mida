@@ -435,6 +435,30 @@ class MidaNoRepeatActionTest extends TestCase
         $this->assertArrayNotHasKey('args_hash', $meta['action_done'] ?? []);
     }
 
+    /**
+     * L1 (revisão t44, corrigido 17/11): a retirada que tira os recibos de uma
+     * lead de uma resposta em fragmentos tira também a impressão da ação dessa
+     * resposta (o HMAC do prefill pode levar o nome e o telefone da lead). A
+     * marca fica, sem valores.
+     */
+    public function test_a_lead_purge_removes_the_fingerprint_of_a_fragment_answer(): void
+    {
+        $ceo = $this->staff('CEO', 'norepeat-l1@synthetic.test');
+        $conversation = $this->conversation($ceo);
+        $receipt = \Illuminate\Support\Facades\Crypt::encryptString(json_encode(['lead_ids' => [4242]]));
+        $done = ['tool' => 'open_page', 'target' => 'form:lead_create', 'label' => 'o formulário «Nova lead»', 'confirmation' => true, 'args_hash' => str_repeat('a', 64)];
+        $id = DB::table('mida_messages')->insertGetId(['conversation_id' => $conversation->id, 'role' => 'assistant', 'content' => null,
+            'content_format' => 'fragments', 'tokens_used' => 0, 'created_at' => now(), 'updated_at' => now(),
+            'tool_calls' => json_encode(['tool_evidence' => [$receipt], 'tool_lead_ids' => [4242], 'action_done' => $done])]);
+
+        app(\App\Services\Mida\MidaFragmentStore::class)->purgeLeadEvidence([$id], [4242]);
+
+        $meta = json_decode((string) DB::table('mida_messages')->where('id', $id)->value('tool_calls'), true);
+        $this->assertSame([], $meta['tool_evidence']);
+        unset($done['args_hash']);
+        $this->assertSame($done, $meta['action_done']);
+    }
+
     // ------------------------- o alvo ainda está à frente da pessoa? (round 4)
 
     public function test_going_back_to_a_page_the_user_left_is_allowed_and_staying_is_refused(): void

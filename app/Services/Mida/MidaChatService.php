@@ -653,7 +653,7 @@ class MidaChatService
                 }
                 if (in_array($tc['name'], ['navigate_platform', 'open_page', \App\Services\Mida\Browser\MidaBrowser::TOOL, \App\Services\Mida\Browser\MidaBrowser::SITE_TOOL], true) && $result['ok'] && isset($result['navigation'])) {
                     $navigation = $result['navigation'];
-                    $actionDone = self::actionDone($tc['name'], is_array($args) ? $args : [], true);
+                    $actionDone = self::actionDone($tc['name'], is_array($args) ? $args : [], true, (string) ($navigation['label'] ?? ''));
                     $final = ['content' => 'A abrir '.$navigation['label'].'…'];
                     if ($emit) {
                         if ($processIds === [] && $carried === [] && $memoryVersions === []) {
@@ -932,12 +932,19 @@ class MidaChatService
      * histórico: «A abrir o portal da Real Vida (apólice …)…» é o contexto de
      * que o modelo precisa nos turnos seguintes.
      *
+     * F5 (revisão 17/11): a ida a um site público (SITE_TOOL) tem a mesma marca,
+     * com o site que o servidor validou («o site www…», o rótulo da navegação),
+     * nunca o texto do pedido.
+     *
      * @return array{tool: string, target: string, label: string, confirmation: bool, args_hash?: string}
      */
-    private static function actionDone(string $tool, array $args, bool $serverConfirmation): array
+    private static function actionDone(string $tool, array $args, bool $serverConfirmation, string $navigationLabel = ''): array
     {
         if ($tool === \App\Services\Mida\Browser\MidaBrowser::TOOL) {
             return ['tool' => $tool, 'target' => 'browser:real_vida', 'label' => 'o portal da Real Vida', 'confirmation' => false];
+        }
+        if ($tool === \App\Services\Mida\Browser\MidaBrowser::SITE_TOOL) {
+            return ['tool' => $tool, 'target' => 'browser:site', 'label' => $navigationLabel !== '' ? $navigationLabel : 'o site pedido', 'confirmation' => false];
         }
         $tool = $tool === 'open_page' ? 'open_page' : 'navigate_platform';
         $label = null;

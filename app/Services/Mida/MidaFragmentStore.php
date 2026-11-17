@@ -1065,6 +1065,11 @@ final class MidaFragmentStore
                         ->update(['content' => null, 'state' => 'purged', 'updated_at' => now()]);
                     $meta['tool_evidence'] = $kept;
                     $meta['tool_lead_ids'] = $evidence->leadIds($kept);
+                    // LF-100712 (L1) — a impressão da ação (HMAC que pode incluir o
+                    // nome e o telefone da lead no prefill) sai com ela; fica só a marca.
+                    if (is_array($meta['action_done'] ?? null)) {
+                        unset($meta['action_done']['args_hash']);
+                    }
                     DB::table('mida_messages')->where('id', $message->id)->update(['tool_calls' => json_encode($meta, JSON_THROW_ON_ERROR)]);
                 }
                 DB::table('mida_conversations')->where('id', $message->conversation_id)->update(['title' => 'Removido']);
