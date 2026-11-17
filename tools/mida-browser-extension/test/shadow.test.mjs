@@ -167,3 +167,171 @@ test('driver click on a hash route: location.assign of the absolute same-host UR
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.deepEqual(assigned, [`${TOC}#/faturas`]);
 });
+
+// ------------------------------------------------------------- the person takes the tab back
+
+test('pause watch: listens on WINDOW in the capture phase, so a page stopPropagation on document cannot hide a real input', () => {
+  const { doc, location } = fakeDocument([{ tag: 'p', text: 'x' }]);
+  const onWindow = [];
+  const onDocument = [];
+  const sent = [];
+  doc.addEventListener = (type, fn, capture) => onDocument.push({ type, fn, capture });
+  const ctx = { document: doc, location, URL, console: { log() {} }, NodeFilter: { SHOW_TEXT: 4 }, WeakMap, Map, setTimeout, Promise,
+    window: { addEventListener: (type, fn, capture) => onWindow.push({ type, fn, capture }) },
+    chrome: { runtime: { sendMessage: (m) => sent.push(m) } } };
+  ctx.globalThis = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(src('lib.js'), ctx);
+  vm.runInContext(src('driver.js'), ctx);
+  ctx.__midaDriver.showOverlay();
+
+  assert.deepEqual(onWindow.map((l) => [l.type, l.capture]), [['pointerdown', true], ['keydown', true]]);
+  assert.deepEqual(onDocument, [], 'nothing on document: a page capture listener on window/document would run first there');
+
+  const down = onWindow[0].fn;
+  down({ isTrusted: false, composedPath: () => [] });
+  assert.deepEqual(sent, [], 'a synthetic event never pauses');
+  down({ isTrusted: true, composedPath: () => [] });
+  assert.deepEqual(sent.map((m) => m.kind), ['driver-pause']);
+  assert.equal(typeof sent[0].pause, 'string', 'the notice carries the pause id');
+});
+
+test('pause watch (t3z M4): a real click on the banner\'s own buttons is not «the person» and never pauses; setPaused toggles «Continuar»', () => {
+  const { doc, location } = fakeDocument([{ tag: 'p', text: 'x' }]);
+  const onWindow = [];
+  const sent = [];
+  const parts = {};
+  let host = null;
+  const make = doc.createElement;
+  doc.createElement = () => {
+    host = make();
+    host.attachShadow = () => ({ set innerHTML(v) {}, querySelector: (sel) => (parts[sel] = parts[sel] || { addEventListener() {}, style: {}, hidden: true, textContent: '' }) });
+    return host;
+  };
+  const ctx = { document: doc, location, URL, console: { log() {} }, NodeFilter: { SHOW_TEXT: 4 }, WeakMap, Map, setTimeout, Promise,
+    window: { addEventListener: (type, fn, capture) => onWindow.push({ type, fn, capture }) },
+    chrome: { runtime: { sendMessage: (m) => sent.push(m) } } };
+  ctx.globalThis = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(src('lib.js'), ctx);
+  vm.runInContext(src('driver.js'), ctx);
+  ctx.__midaDriver.showOverlay();
+  const [down, key] = onWindow.map((l) => l.fn);
+
+  down({ isTrusted: true, composedPath: () => [{}, host, doc.body] });
+  key({ isTrusted: true, composedPath: () => [host] });
+  assert.deepEqual(sent, [], 'a click or key inside the banner (e.g. «Continuar») does not pause again');
+  assert.equal(parts['.resume'].hidden, true);
+
+  down({ isTrusted: true, composedPath: () => [doc.body] });
+  assert.deepEqual(sent.map((m) => m.kind), ['driver-pause'], 'a real click on the page pauses');
+  assert.equal(parts['.resume'].hidden, false, '«Continuar» shows while paused');
+  assert.match(parts['.msg'].textContent, /em pausa/);
+
+  ctx.__midaDriver.setPaused(false);
+  assert.equal(parts['.resume'].hidden, true, '«Continuar» hides again when Mida resumes');
+  assert.match(parts['.msg'].textContent, /a controlar/);
+});
+
+test('LF-100714 (Vitor 1): a real input during the cursor animation stops the click and the download; after «Continuar» they work again', async () => {
+  const { doc, location } = fakeDocument(APP);
+  const onWindow = [];
+  const ctx = { document: doc, location, URL, console: { log() {} }, NodeFilter: { SHOW_TEXT: 4 }, WeakMap, Map, setTimeout, Promise,
+    window: { addEventListener: (type, fn, capture) => onWindow.push({ type, fn, capture }) },
+    chrome: { runtime: { sendMessage() {} } } };
+  ctx.globalThis = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(src('lib.js'), ctx);
+  ctx.MidaLib.LIMITS.cursorMs = 60;
+  vm.runInContext(src('driver.js'), ctx);
+  const driver = ctx.__midaDriver;
+  const n = JSON.parse(JSON.stringify(driver.snapshot())).links.find((l) => l.text === 'Faturas').n;
+  const personClicks = () => setTimeout(() => onWindow[0].fn({ isTrusted: true, composedPath: () => [doc.body] }), 15);
+  const opts = { web: true, allow: ['app.toconline.pt'] };
+
+  assigned.length = 0;
+  personClicks();
+  const refused = await driver.click(n, {}, opts);
+  assert.equal(refused.error, 'paused');
+  assert.equal(typeof refused.pause, 'string', 'the refusal names its pause');
+  assert.deepEqual(assigned, [], 'location.assign never ran');
+
+  driver.setPaused(false);
+  personClicks();
+  assert.equal((await driver.resolveDownload(n, {}, opts)).error, 'paused', 'download prepared during a pause is refused');
+
+  driver.setPaused(false);
+  const r = await driver.click(n, {}, opts);
+  assert.equal(r.ok, true, 'after «Continuar» the click works');
+  assert.deepEqual(assigned, [`${TOC}#/faturas`]);
+});
+
+test('LF-100714 (Vitor re-test 1): «Continuar» BEFORE the cursor animation ends still cancels the prepared click and download', async () => {
+  const { doc, location } = fakeDocument(APP);
+  const onWindow = [];
+  const ctx = { document: doc, location, URL, console: { log() {} }, NodeFilter: { SHOW_TEXT: 4 }, WeakMap, Map, setTimeout, Promise,
+    window: { addEventListener: (type, fn, capture) => onWindow.push({ type, fn, capture }) },
+    chrome: { runtime: { sendMessage() {} } } };
+  ctx.globalThis = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(src('lib.js'), ctx);
+  ctx.MidaLib.LIMITS.cursorMs = 80;
+  vm.runInContext(src('driver.js'), ctx);
+  const driver = ctx.__midaDriver;
+  driver.showOverlay();
+  const n = JSON.parse(JSON.stringify(driver.snapshot())).links.find((l) => l.text === 'Faturas').n;
+  const opts = { web: true, allow: ['app.toconline.pt'] };
+  // Vitor's sequence: Mida starts the action; the person clicks the page; then presses «Continuar»; the animation ends.
+  const pauseThenResume = () => {
+    setTimeout(() => onWindow.find((l) => l.type === 'pointerdown').fn({ isTrusted: true, composedPath: () => [doc.body] }), 15);
+    setTimeout(() => driver.setPaused(false), 35);
+  };
+  assigned.length = 0;
+  pauseThenResume();
+  assert.equal((await driver.click(n, {}, opts)).error, 'paused');
+  assert.deepEqual(assigned, [], 'the click prepared before the pause was not made');
+  pauseThenResume();
+  assert.equal((await driver.resolveDownload(n, {}, opts)).error, 'paused', 'nor the download');
+  const r = await driver.click(n, {}, opts);
+  assert.equal(r.ok, true, 'a NEW action after «Continuar» works');
+  assert.deepEqual(assigned, [`${TOC}#/faturas`]);
+});
+
+test('LF-100714 (Vitor 2nd re-test 1): the refusal and the «Continuar» message carry the SAME pause id as the notice; a new pause gets a new id', async () => {
+  const { doc, location } = fakeDocument(APP);
+  const onWindow = [];
+  const sent = [];
+  const parts = {};
+  const make = doc.createElement;
+  doc.createElement = () => {
+    const host = make();
+    host.attachShadow = () => ({ set innerHTML(v) {}, querySelector: (sel) => (parts[sel] = parts[sel] || { addEventListener(t, f) { this.fn = f; }, style: {}, hidden: true, textContent: '' }) });
+    return host;
+  };
+  const ctx = { document: doc, location, URL, console: { log() {} }, NodeFilter: { SHOW_TEXT: 4 }, WeakMap, Map, setTimeout, Promise,
+    window: { addEventListener: (type, fn, capture) => onWindow.push({ type, fn, capture }) },
+    chrome: { runtime: { sendMessage: (m) => sent.push(JSON.parse(JSON.stringify(m))) } } };
+  ctx.globalThis = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(src('lib.js'), ctx);
+  ctx.MidaLib.LIMITS.cursorMs = 60;
+  vm.runInContext(src('driver.js'), ctx);
+  const driver = ctx.__midaDriver;
+  driver.showOverlay();
+  const n = JSON.parse(JSON.stringify(driver.snapshot())).links.find((l) => l.text === 'Faturas').n;
+  const opts = { web: true, allow: ['app.toconline.pt'] };
+  const clicking = driver.click(n, {}, opts);
+  setTimeout(() => onWindow.find((l) => l.type === 'pointerdown').fn({ isTrusted: true, composedPath: () => [doc.body] }), 15);
+  const refused = await clicking;
+  parts['.resume'].fn({ isTrusted: true });
+  assert.deepEqual(sent.map((m) => m.kind), ['driver-pause', 'driver-resume']);
+  assert.equal(refused.pause, sent[0].pause, 'reply id = notice id');
+  assert.equal(sent[1].pause, sent[0].pause, '«Continuar» id = notice id');
+  onWindow.find((l) => l.type === 'pointerdown').fn({ isTrusted: true, composedPath: () => [doc.body] });
+  assert.notEqual(sent[2].pause, sent[0].pause, 'a new pause, a new id');
+  // The worker re-showing a pause on a new page passes its id: «Continuar» there resolves the same pause.
+  driver.setPaused(false);
+  driver.setPaused(true, 'p-from-worker');
+  parts['.resume'].fn({ isTrusted: true });
+  assert.equal(sent.at(-1).pause, 'p-from-worker');
+});

@@ -548,6 +548,12 @@ class MidaBrowser
         return is_array($run) && (int) ($run['user_id'] ?? 0) === (int) $user->id ? $run : null;
     }
 
+    /** LF-100714 — the person clicked or typed in the Mida tab and did not press «Continuar». */
+    public const PAUSED_MESSAGE = 'Pausei porque mexeu no separador da Mida e não carregou em «Continuar». Peça de novo quando quiser.';
+
+    /** LF-100714 — the extension's per-task limits (10 minutes, 30 actions). */
+    public const RUN_LIMIT_MESSAGE = 'Cheguei ao limite da tarefa na extensão (10 minutos ou 30 ações) sem terminar. Pode continuar à mão.';
+
     /**
      * Um passo: o que a extensão viu (ou o erro que deu) → a ação seguinte.
      *
@@ -562,6 +568,14 @@ class MidaBrowser
         $error = is_string($observation['error'] ?? null) ? substr($observation['error'], 0, 40) : null;
         if ($error === 'stopped_by_user') {
             return $this->stop($run, 'Parou o controlo do browser.');
+        }
+        // LF-100714 — the extension's own rules: the person used the run tab and did
+        // not press «Continuar»; the task reached 10 minutes or 30 actions.
+        if ($error === 'paused_by_user') {
+            return $this->stop($run, self::PAUSED_MESSAGE);
+        }
+        if ($error === 'run_limit') {
+            return $this->finish($run, self::RUN_LIMIT_MESSAGE, 'limit');
         }
         $url = is_string($observation['url'] ?? null) ? $observation['url'] : null;
         if (($run['web'] ?? false) === true && $error === null && ($observation['web'] ?? null) !== true) {
