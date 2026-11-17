@@ -336,6 +336,17 @@ Route::group(['prefix' => 'publico', 'middleware' => [\App\Http\Middleware\NoRef
         ->middleware('throttle:rgpd-withdrawal')
         ->name('public.real-estate-rgpd.withdraw');
 
+    // LF-1772 (fatia 2): o cliente autoriza (ou recusa / retira) que a Mida
+    // grave as reuniões do seu registo e faça a ata. Token de 64 caracteres,
+    // sem autenticação; pedido uma vez por registo.
+    Route::get('/gravacao/{token}', [\App\Http\Controllers\TeamRecordingConsentController::class, 'show'])->name('public.team-recording-consent.show');
+    Route::post('/gravacao/{token}/aceitar', [\App\Http\Controllers\TeamRecordingConsentController::class, 'accept'])
+        ->middleware('throttle:team-recording-consent')
+        ->name('public.team-recording-consent.accept');
+    Route::post('/gravacao/{token}/retirar', [\App\Http\Controllers\TeamRecordingConsentController::class, 'withdraw'])
+        ->middleware('throttle:team-recording-consent')
+        ->name('public.team-recording-consent.withdraw');
+
     // O proprietário revê as condições e envia-nos o contrato de angariação
     // assinado (LF-1166 / decisão do Ricardo 22/09). Mesma mecânica do RGPD
     // acima: token de 64 caracteres, sem autenticação, sem sessão.
@@ -1360,6 +1371,8 @@ Route::middleware('auth')->group(function () {
         Route::post('/mensagens', [\App\Http\Controllers\TeamWhatsAppController::class, 'send'])->whereIn('subject', ['apolice', 'imobiliario'])->whereNumber('id')->name('team-whatsapp.send');
         // Só fora de produção: uma mensagem «do cliente» para a demonstração.
         Route::post('/simular-recebida', [\App\Http\Controllers\TeamWhatsAppController::class, 'simulateInbound'])->whereIn('subject', ['apolice', 'imobiliario'])->whereNumber('id')->name('team-whatsapp.simulate-inbound');
+        // LF-1772 (fatia 2): marcar uma reunião no registo e enviar o convite.
+        Route::post('/reunioes', [\App\Http\Controllers\TeamWhatsAppController::class, 'scheduleMeeting'])->whereIn('subject', ['apolice', 'imobiliario'])->whereNumber('id')->name('team-whatsapp.meeting');
     });
 
     Route::group(['prefix' => 'analise-performance'], function () {

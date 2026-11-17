@@ -2,16 +2,20 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\MidaMeeting;
 use App\Models\Policy;
 use App\Models\RealEstateProcess;
 use App\Services\Reminders\ClientContactResolver;
+use App\Services\TeamWhatsApp\TeamMeetings;
 use App\Services\TeamWhatsApp\TeamWhatsApp;
 use App\Services\TeamWhatsApp\TeamWhatsAppTemplates;
 use App\Support\Features;
 use App\Support\PhoneNumber;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Validation\Rule;
 
 /**
  * LF-100389 (fase 1) — escrever na conversa WhatsApp de uma equipa.
@@ -61,6 +65,64 @@ class TeamWhatsAppController extends Controller
         return back()->with('success', 'Mensagem registada como simulação — não foi enviada ao cliente.');
     }
 
+    /**
+     * LF-1772 (fatia 2) — marcar uma reunião no registo e enviar o convite
+     * (email pelas Definições de Email; WhatsApp em simulação). Mesmo acesso
+     * que escrever ao cliente.
+     */
+    public function scheduleMeeting(Request $request, string $subject, int $id): RedirectResponse
+    {
+        abort_unless(Features::whatsappTeams(), 404);
+
+        $validated = $request->validate([
+            'platform' => ['required', Rule::in(array_keys(MidaMeeting::PLATFORMS))],
+            'join_url' => 'required|string|max:2000|url:https',
+            'starts_at' => 'required|date_format:Y-m-d\TH:i',
+            'with_mida' => 'boolean',
+            'authority_confirmed' => 'boolean',
+        ], [], [
+            'platform' => 'plataforma',
+            'join_url' => 'ligação da reunião',
+            'starts_at' => 'data e hora',
+            'authority_confirmed' => 'declaração do organizador',
+        ]);
+
+        [$team, $type, $subjectId, $phone, $clientName, $email, $related] = $this->resolveWritable($subject, $id, true);
+
+        $withMida = (bool) ($validated['with_mida'] ?? false);
+        // A declaração do organizador da Mida Meet (André 29/10), só com a Mida.
+        if ($withMida && ! ($validated['authority_confirmed'] ?? false)) {
+            return back()->withErrors(['authority_confirmed' => 'Para a Mida entrar, confirme a declaração do organizador.']);
+        }
+
+        if (! MidaMeetingController::hostMatchesPlatform($validated['join_url'], $validated['platform'])) {
+            return back()->withErrors(['join_url' => 'A ligação não é de uma reunião ' . MidaMeeting::PLATFORMS[$validated['platform']] . '.']);
+        }
+        // A hora escrita é a de Lisboa (APP_TIMEZONE="" = Lisboa; aqui explícito).
+        $startsAt = Carbon::createFromFormat('!Y-m-d\TH:i', $validated['starts_at'], 'Europe/Lisbon');
+        // Eloquent grava a hora como vem, sem converter: passa para o fuso da
+        // app antes de gravar (senão uma reunião às 15:30 de Lisboa ficava
+        // uma hora fora quando a app não corre em Lisboa).
+        $startsAt = $startsAt->copy()->setTimezone(config('app.timezone') ?: 'Europe/Lisbon');
+        if ($startsAt->lte(now()) || $startsAt->gt(now()->addDays(TeamMeetings::MAX_AHEAD_DAYS))) {
+            return back()->withErrors(['starts_at' => 'Escolha uma data e hora no futuro (até um ano).']);
+        }
+
+        $meeting = TeamMeetings::schedule(Auth::user(), [
+            'team' => $team, 'subject_type' => $type, 'subject_id' => $subjectId,
+            'client_name' => $clientName, 'phone' => $phone, 'email' => $email, 'related' => $related,
+        ], $validated['platform'], $validated['join_url'], $startsAt, $withMida);
+
+        $email = match ($meeting->invite_email_status) {
+            \App\Models\TeamMeeting::EMAIL_SENT => 'convite enviado por email',
+            \App\Models\TeamMeeting::EMAIL_FAILED => 'o email do convite falhou',
+            \App\Models\TeamMeeting::EMAIL_DISABLED => 'o email de convite está desligado nas Definições de Email',
+            default => 'sem email do cliente',
+        };
+
+        return back()->with('success', "Reunião marcada: {$email}; WhatsApp registado como simulação.");
+    }
+
     public function simulateInbound(Request $request, string $subject, int $id): RedirectResponse
     {
         abort_unless(TeamWhatsApp::inboundSimulatorAvailable(), 404);
@@ -86,9 +148,12 @@ class TeamWhatsAppController extends Controller
      * 404 when the user may not see it (as the page), 403 when they see it but
      * may not write. The number is null when there is no usable one.
      *
-     * @return array{0:string,1:string,2:int,3:?string,4:?string}
+     * With $withContact (LF-1772 fatia 2) also the client's email (policies
+     * have none) and the record itself, for the invite email.
+     *
+     * @return array{0:string,1:string,2:int,3:?string,4:?string,5?:?string,6?:\Illuminate\Database\Eloquent\Model}
      */
-    private function resolveWritable(string $subject, int $id): array
+    private function resolveWritable(string $subject, int $id, bool $withContact = false): array
     {
         $user = Auth::user();
 
@@ -104,7 +169,7 @@ class TeamWhatsAppController extends Controller
                 ->contact($policy->taxpayer_number, $policy->id, $policy->holder_name);
 
             return ['seguros', TeamWhatsApp::SUBJECT_POLICY, (int) $policy->id, $this->usablePhone($contact['phone'] ?? null),
-                TeamWhatsApp::policyClientName($contact, $policy)];
+                TeamWhatsApp::policyClientName($contact, $policy), null, $policy];
         }
 
         if ($subject === 'imobiliario') {
@@ -116,7 +181,8 @@ class TeamWhatsAppController extends Controller
                 abort(403, 'Sem permissão para escrever ao cliente deste processo.');
             }
 
-            return ['imobiliario', TeamWhatsApp::SUBJECT_REAL_ESTATE, (int) $process->id, $this->usablePhone($process->owner_phone), TeamWhatsApp::realEstateClientName($process)];
+            return ['imobiliario', TeamWhatsApp::SUBJECT_REAL_ESTATE, (int) $process->id, $this->usablePhone($process->owner_phone), TeamWhatsApp::realEstateClientName($process),
+                $process->owner_email, $process];
         }
 
         abort(404);

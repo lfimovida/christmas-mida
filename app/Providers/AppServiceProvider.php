@@ -603,6 +603,8 @@ class AppServiceProvider extends ServiceProvider
             'proposal-drafts-import' => 60,
             // LF-100389 — escrever na conversa WhatsApp das equipas (os 60/minuto do throttle:60,1).
             'team-whatsapp' => 60,
+            // LF-1772 fatia 2 — o cliente dá / retira o consentimento de gravação (página pública).
+            'team-recording-consent' => 20,
         ] as $name => $perMinute) {
             RateLimiter::for($name, fn (Request $request) => Limit::perMinute($perMinute)
                 ->by($request->user()?->id ?: $request->ip()));

@@ -71,6 +71,38 @@ final class TeamWhatsAppTemplates
         return $tpl === null ? null : self::fill($tpl['text'], $clientName, $consultantName);
     }
 
+    /**
+     * LF-1772 (fatia 2) — o convite para uma reunião marcada nas Comunicações.
+     * Não está em TEMPLATES (não aparece no seletor do WhatsApp: precisa da
+     * data e da ligação). Também precisa de aprovação da Meta (Ricardo).
+     */
+    public const MEETING_INVITE = 'Olá {nome}! Marcámos uma reunião consigo por {plataforma} para {quando} (hora de Portugal continental). Ligação: {ligacao}{gravacao} {consultor}, Grupo L&F';
+
+    public const MEETING_CONSENT = ' A Mida, a assistente da L&F, gostaria de gravar a reunião e fazer a ata: só o fará com a sua autorização, que pode dar ou recusar aqui: {consentimento}';
+
+    /**
+     * #1247 review (t3y MED-1): what the STORED invite shows where the client's
+     * consent link goes. The stored body is shown to every colleague on the
+     * record, and the link lets whoever holds it decide for the client. A real
+     * send (phase 2) builds the link from the consent token at send time and
+     * puts it in place of this text, in the message that leaves only.
+     */
+    public const CONSENT_LINK_PLACEHOLDER = '[ligação pessoal do cliente]';
+
+    public static function meetingInvite(?string $clientName, ?string $consultantName, string $platformLabel, string $when, string $joinUrl, ?string $consentUrl): string
+    {
+        $text = strtr(self::MEETING_INVITE, [
+            '{gravacao}' => $consentUrl !== null ? self::MEETING_CONSENT : '',
+        ]);
+        // Nome e consultor primeiro: uma ligação com «{nome}» lá dentro fica intacta.
+        return strtr(self::fill($text, $clientName, $consultantName), [
+            '{plataforma}' => $platformLabel,
+            '{quando}' => $when,
+            '{ligacao}' => $joinUrl,
+            '{consentimento}' => (string) $consentUrl,
+        ]);
+    }
+
     private static function fill(string $text, ?string $clientName, ?string $consultantName): string
     {
         $first = trim((string) strtok(trim((string) $clientName), ' '));
