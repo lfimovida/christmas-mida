@@ -142,17 +142,14 @@ export default function SimulationsIndex({ auth, simulations, activeTab = 'my', 
                         </>
                     )}
                 </div>
-                {(currentTab !== 'public' || simulation.public_token) && (
-                    <Link
-                        href={currentTab === 'public'
-                            ? route("simulation.view.public", simulation.public_token)
-                            : route("simulation.view", simulation.id)
-                        }
-                        className="bg-primary hover:bg-primary-hover text-white px-6 py-2 rounded-full font-bold transition-colors text-center whitespace-nowrap"
-                    >
-                        VER DETALHES
-                    </Link>
-                )}
+                {/* LF-100637 — sempre a página interna: a pública já não mostra os
+                    dados do formulário. */}
+                <Link
+                    href={route("simulation.view", simulation.id)}
+                    className="bg-primary hover:bg-primary-hover text-white px-6 py-2 rounded-full font-bold transition-colors text-center whitespace-nowrap"
+                >
+                    VER DETALHES
+                </Link>
             </div>
         </div>
     );
@@ -187,9 +184,18 @@ export default function SimulationsIndex({ auth, simulations, activeTab = 'my', 
                         
                         <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg">
                             <div className="p-6 text-neutral-900">
-                                <h1 className="text-3xl font-bold text-primary mb-8">
-                                    Simulações
-                                </h1>
+                                <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-2 mb-8">
+                                    <h1 className="text-3xl font-bold text-primary">
+                                        Simulações
+                                    </h1>
+                                    {/* LF-1404 — seguros e crédito, do próprio e da equipa. */}
+                                    <Link
+                                        href={route("simulations.history")}
+                                        className="text-sm font-bold text-primary hover:underline"
+                                    >
+                                        Histórico de simulações (seguros e crédito)
+                                    </Link>
+                                </div>
 
                                 {/* Tabs */}
                                 <div className="mb-6 border-b border-neutral-100">

@@ -10,12 +10,12 @@ import DocumentsCard from "../ResponsibilityCards/Documents";
 import CalendarCard from "../ResponsibilityCards/Calendar";
 import PerformanceEvaluationCard from "../ResponsibilityCards/PerformanceEvaluation";
 import CreditCard from "../ResponsibilityCards/Credit";
-import ProcessManagementCard from "../ResponsibilityCards/ProcessManagement";
 import RealEstateProcessesCard from "../ResponsibilityCards/RealEstateProcesses";
 import MyPostTrainingFollowupCard from "../ResponsibilityCards/MyPostTrainingFollowup";
 import ClientAnniversariesCard from "../ResponsibilityCards/ClientAnniversaries";
 import PoliciesAtRiskCard from "../ResponsibilityCards/PoliciesAtRisk";
 import NationalRankingCard from "../ResponsibilityCards/NationalRanking";
+import OrganizationalChartCard from "../ResponsibilityCards/OrganizationalChart";
 
 export default function ConsultantResponsibilities() {
 
@@ -31,14 +31,17 @@ export default function ConsultantResponsibilities() {
             <SimulationsCard invertColors />
             <LeadCenterCard invertColors />
             <EmitProposalsCard invertColors />
-            <ReviewProposalsCard invertColors />
-            <ProcessManagementCard invertColors />
+            {/* LF-1403 — um só «Rever» (seguros + crédito); a quem só entra em
+                /processos continua a mostrar «Processos de Crédito». */}
+            <ReviewProposalsCard invertColors withCredit />
             <RealEstateProcessesCard invertColors />
             <PerformanceEvaluationCard invertColors />
             <DocumentsCard invertColors />
             {<CalendarCard invertColors />}
             <CreditCard invertColors />
             <NationalRankingCard invertColors />
+            {/* LF-100195 — guarda-se sozinho (routeAccess.organograma). */}
+            <OrganizationalChartCard invertColors />
             <ClientAnniversariesCard invertColors />
             {/* Beside Aniversários: the two /lembretes lists, both scoped to the
                 viewer's own book by AtRiskPolicyService::scopeFor(). */}

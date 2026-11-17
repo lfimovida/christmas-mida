@@ -29,6 +29,8 @@ import { Button } from '@/Components/ui/button';
 import { fieldClass } from '@/lib/fieldStyles';
 import { cn } from '@/lib/utils';
 import { useHolderNouns } from "@/lib/holderNouns";
+import CitizenCardSuggestions, { CitizenCardExtractionAction, CitizenCardExtractionCheckbox, CitizenCardOcrUnavailable, useCitizenCardOcr } from './CitizenCardSuggestions';
+import { citizenCardOcrAccess, citizenCardOcrNeedsReview } from '@/lib/citizenCardOcr';
 
 // On a type whose documents are paused (Documentos Exigidos) no documents
 // request goes out, so the client has no documents page: nothing the team
@@ -172,8 +174,10 @@ function deleteDocumentDescription(name, { clientVisible = true, canReject = tru
 // A titular's identification before the client submits: Cartão de Cidadão has two
 // sides (front and back), every other type is a single document. Each slot shows
 // the file or, when missing, the control to upload it.
-function IdentitySlots({ files = [], proposalId, holderId, identityType, canUpload, canDelete, onDelete }) {
+export function IdentitySlots({ files = [], proposalId, holderId, identityType, canUpload, canDelete, onDelete, canExtractCitizenCard = false, citizenCardOcrReason = null, offerCitizenCardExtraction = true }) {
     const [uploading, setUploading] = useState(null);
+    const [extractData, setExtractData] = useState(true);
+    const ocr = useCitizenCardOcr(proposalId, holderId, `${identityType}:${canExtractCitizenCard}`);
     const inputRefs = useRef({});
 
     // The type is persisted on the titular, so it survives the files being
@@ -197,6 +201,8 @@ function IdentitySlots({ files = [], proposalId, holderId, identityType, canUplo
 
     const upload = async (file, side) => {
         if (!file || !proposalId || !holderId) return;
+        const token = ocr.begin();
+        const shouldExtract = isTwoSided && extractData && canExtractCitizenCard;
         setUploading(side);
         try {
             const formData = new FormData();
@@ -205,16 +211,17 @@ function IdentitySlots({ files = [], proposalId, holderId, identityType, canUplo
             formData.append('titular_id', holderId);
             formData.append('document_type', idType);
             formData.append('side', side);
-            router.post(route('proposals.cc-documents.upload', { proposalId }), formData, {
-                preserveScroll: true,
-                forceFormData: true,
-                onSuccess: () => handleToast({ message: 'Documento carregado', type: 'success' }),
-                onError: () => handleToast({ message: 'Não foi possível carregar o documento', type: 'error' }),
-                onFinish: () => setUploading(null),
+            const { data } = await axios.post(route('proposals.cc-documents.upload', { proposalId }), formData, {
+                headers: { Accept: 'application/json' },
             });
-        } catch {
+            handleToast({ message: 'Documento carregado', type: 'success' });
+            router.reload({ preserveScroll: true, preserveState: true });
             setUploading(null);
+            if (shouldExtract) void ocr.extract(data.document?.id, token);
+        } catch {
             handleToast({ message: 'Não foi possível carregar o documento', type: 'error' });
+        } finally {
+            setUploading(null);
         }
     };
 
@@ -235,10 +242,11 @@ function IdentitySlots({ files = [], proposalId, holderId, identityType, canUplo
                         >
                             <FaEye className="text-accent-ink" /> Visualizar
                         </a>
+                        {isTwoSided && canExtractCitizenCard && offerCitizenCardExtraction && <CitizenCardExtractionAction proposalId={proposalId} holderId={holderId} documentId={file.id} />}
                         {canDelete && (
                             <Button variant="dark" size="sm" className="gap-1.5 shrink-0"
                                 type="button"
-                                onClick={() => onDelete(file)}
+                                onClick={() => { ocr.begin(); onDelete(file); }}
                             >
                                 <Trash2 size={13} className="text-accent-ink" /> Eliminar
                             </Button>
@@ -249,7 +257,7 @@ function IdentitySlots({ files = [], proposalId, holderId, identityType, canUplo
                         <input
                             ref={(el) => { inputRefs.current[key] = el; }}
                             type="file"
-                            accept="image/*,.pdf"
+                            accept={isTwoSided ? '.jpg,.jpeg,.png,.pdf' : 'image/*,.pdf'}
                             className="hidden"
                             onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; upload(f, key); }}
                         />
@@ -274,9 +282,12 @@ function IdentitySlots({ files = [], proposalId, holderId, identityType, canUplo
                 </span>
             </div>
             <div className="divide-y divide-neutral-50 bg-white">
+                {isTwoSided && canUpload && canExtractCitizenCard && <CitizenCardExtractionCheckbox checked={extractData} onChange={setExtractData} disabled={!!uploading} />}
+                {isTwoSided && !canExtractCitizenCard && <CitizenCardOcrUnavailable reason={citizenCardOcrReason} />}
                 {slots.map((s) => row(s.side, s.label, fileFor(s.side)))}
                 {extras.map((f) => row(`extra-${f.id}`, 'Enviado pelo cliente', f))}
             </div>
+            {canExtractCitizenCard && <CitizenCardSuggestions state={ocr.state} onConfirm={ocr.confirm} />}
         </div>
     );
 }
@@ -403,6 +414,10 @@ export default function ClientSubmittedDocsCard({
     showSubmissionChrome = true,
     // Restore identification deleted by mistake: only before the client submits.
     canManageIdentity = false,
+    // The page's permission check; the effective state per titular also needs
+    // citizenCardOcr (backend: feature flag + RGPD consent, #691 F3).
+    canExtractCitizenCard = false,
+    citizenCardOcr = null,
     // Read-only outcome of the whole-documentation verdict.
     approvedAt = null,
     rejectionHistory = [],
@@ -963,22 +978,64 @@ export default function ClientSubmittedDocsCard({
     // LF-100442 — tudo carregado pela equipa: a gestora pode fechar a fase
     // documental sem esperar pelo cliente. Rendido antes da primeira submissão
     // e também com a documentação devolvida (reject() limpa a submissão), por
-    // isso é definido uma vez, como o atalho do Hapi.
+    // isso é definido uma vez, como o atalho do Hapi. LF-1516: com documentos
+    // em falta fica à vista, desativado, e a nota diz quais.
     const staffAdvanceButton = staffAdvance && (
         <button
             type="button"
             onClick={() => setAdvanceOpen(true)}
             disabled={!!staffAdvance.blocker}
-            className="rounded-full bg-green-600 px-4 py-2 text-xs font-bold text-white hover:bg-green-700 disabled:bg-neutral-200 disabled:cursor-not-allowed transition-colors"
+            className="rounded-full bg-green-600 px-4 py-2 text-xs font-bold text-white hover:bg-green-700 disabled:bg-neutral-200 disabled:text-neutral-500 disabled:cursor-not-allowed transition-colors"
         >
             ✓ Avançar para Documentos Aprovados
         </button>
     );
-    const staffAdvanceNote = staffAdvance && (
+    // LF-1516 — o que falta para avançar, agrupado por titular/sócio-gerente
+    // (e os documentos partilhados no fim). Antes da submissão as categorias
+    // vazias não aparecem no painel, por isso esta caixa é o único sítio que
+    // as nomeia. Com um só titular o cabeçalho seria ruído; com vários fica
+    // sempre, mesmo que só um deva documentos. Com muitos documentos
+    // (processo acabado de pedir) começa fechada.
+    const staffAdvanceMissing = staffAdvance?.missing || [];
+    const staffAdvanceMissingCount = staffAdvanceMissing.reduce((n, g) => n + g.documents.length, 0);
+    const staffAdvanceGroupTitles = !!staffAdvance?.multi_holder || staffAdvanceMissing.some((g) => !g.holder);
+    const staffAdvanceMissingBox = staffAdvanceMissingCount > 0 && (
+        <details
+            open={staffAdvanceMissingCount <= 6}
+            className="group mt-3 w-full rounded-lg border border-amber-200 bg-amber-50 p-3 text-left text-xs sm:w-[30rem] sm:ml-auto"
+        >
+            <summary className="flex cursor-pointer list-none items-center gap-2 font-bold text-amber-800 [&::-webkit-details-marker]:hidden">
+                <FaExclamationTriangle className="shrink-0 text-amber-500" aria-hidden="true" />
+                <span className="flex-1">{staffAdvance.blocker}</span>
+                <FaChevronDown className="shrink-0 text-amber-600 transition-transform group-open:rotate-180" aria-hidden="true" />
+            </summary>
+            <div className="mt-3 space-y-3">
+                {staffAdvanceMissing.map((group, i) => (
+                    <div key={i}>
+                        {staffAdvanceGroupTitles && (
+                            <p className="mb-1.5 font-semibold text-neutral-800">
+                                {group.holder || 'Documentos do processo'}
+                                {group.holder && group.name && <span className="font-normal text-neutral-600"> · {group.name}</span>}
+                            </p>
+                        )}
+                        <ul className="flex flex-wrap gap-1.5">
+                            {group.documents.map((doc, j) => (
+                                <li key={j} className="rounded-full border border-amber-200 bg-white px-2.5 py-1 text-neutral-800">{doc}</li>
+                            ))}
+                        </ul>
+                    </div>
+                ))}
+            </div>
+            <p className="mt-3 border-t border-amber-200 pt-2 text-neutral-600">
+                {staffAdvanceMissingCount === 1 ? 'Carrega-o' : 'Carrega-os'} em «Outros Documentos» com a categoria certa: sem categoria, o ficheiro não conta.
+            </p>
+        </details>
+    );
+    const staffAdvanceNote = staffAdvance && (staffAdvanceMissingBox || (
         <p className={`mt-2 text-xs text-right ${staffAdvance.blocker ? 'text-amber-700' : 'text-neutral-600'}`}>
             {staffAdvance.blocker || 'Todos os documentos obrigatórios estão carregados — não é preciso esperar pela submissão do cliente.'}
         </p>
-    );
+    ));
 
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-sm">
@@ -1118,8 +1175,9 @@ export default function ClientSubmittedDocsCard({
                                 sinal nenhum dele. Sem seleção envia o conjunto
                                 todo; marcar documentos restringe o envio a
                                 esses. */}
-                            {/* LF-100442 — devolvida ao cliente, mas a equipa já
-                                substituiu o que ele tinha de corrigir. */}
+                            {/* LF-100442 — devolvida ao cliente: a equipa pode
+                                substituir o que ele tinha de corrigir e avançar.
+                                LF-1516: até lá fica desativado, com o motivo. */}
                             {staffAdvance && staffAdvanceButton}
                             {canSendToBanks && (
                                 <button
@@ -1358,6 +1416,9 @@ export default function ClientSubmittedDocsCard({
                                 holderId={group.holderId}
                                 identityType={group.identityType}
                                 canUpload={canManageIdentity}
+                                canExtractCitizenCard={citizenCardOcrAccess(citizenCardOcr, group.holderId, canExtractCitizenCard).allowed}
+                                citizenCardOcrReason={citizenCardOcrAccess(citizenCardOcr, group.holderId, canExtractCitizenCard).reason}
+                                offerCitizenCardExtraction={citizenCardOcrNeedsReview(citizenCardOcr, group.holderId)}
                                 canDelete={canDelete}
                                 onDelete={(f) => setDeleteTarget({
                                     id: f.id,
@@ -1441,6 +1502,11 @@ export default function ClientSubmittedDocsCard({
                                                 </div>
                                             )}
                                             <div className="w-[216px] shrink-0 flex flex-wrap items-center gap-2 justify-center">
+                                                {cat.is_cc_slot && (!f.identity_document_type || f.identity_document_type === 'cc') && (() => {
+                                                    const access = citizenCardOcrAccess(citizenCardOcr, group.holderId, canExtractCitizenCard);
+                                                    if (access.allowed) return !citizenCardOcrNeedsReview(citizenCardOcr, group.holderId) ? null : <CitizenCardExtractionAction key={`${proposalId}:${group.holderId}:${f.id}`} proposalId={proposalId} holderId={group.holderId} documentId={f.id} />;
+                                                    return access.visible ? <span className="text-xs text-neutral-600" title={access.reason}>Extração do CC indisponível</span> : null;
+                                                })()}
                                                 <a
                                                     href={route('documents.view', f.id)}
                                                     target="_blank"
@@ -2037,6 +2103,8 @@ export default function ClientSubmittedDocsCard({
 // ---------------------------------------------------------------------------
 export function OtherDocumentsCard({
     proposalId,
+    canExtractCitizenCard: canExtractCitizenCardOnPage = false,
+    citizenCardOcr = null,
     categoryOptions = [],
     holderOptions = [],
     existingDocuments = [],
@@ -2090,6 +2158,10 @@ export function OtherDocumentsCard({
     const isIdentity = identityCategoryId !== null && categoryId === identityCategoryId;
     const identity = identitySlotsByHolder[holderId] || { type: 'cc', sides: {} };
     const identityTwoSided = identity.type === 'cc';
+    const [extractData, setExtractData] = useState(true);
+    const ccAccess = citizenCardOcrAccess(citizenCardOcr, holderId, canExtractCitizenCardOnPage);
+    const canExtractCitizenCard = ccAccess.allowed;
+    const ocr = useCitizenCardOcr(proposalId, holderId, `${categoryId}:${identity.type}:${canExtractCitizenCard}`);
     const identitySides = identityTwoSided
         ? [{ side: 'front', label: 'Frente do CC' }, { side: 'back', label: 'Verso do CC' }]
         : [{ side: 'single', label: IDENTITY_TYPE_LABELS[identity.type] || 'Documento de Identificação' }];
@@ -2178,6 +2250,9 @@ export function OtherDocumentsCard({
 
     const doUpload = async (files, side = null) => {
         if (!files.length) return;
+        const token = ocr.begin();
+        const shouldExtract = !!side && identityTwoSided && extractData && canExtractCitizenCard;
+        let uploadedDocumentId = null;
         setUploading(true);
         try {
             for (const file of files) {
@@ -2191,7 +2266,10 @@ export function OtherDocumentsCard({
                     fd.append('document_type', identity.type);
                     fd.append('side', side);
                     // eslint-disable-next-line no-await-in-loop
-                    await axios.post(route('proposals.cc-documents.upload', { proposalId }), fd);
+                    const { data } = await axios.post(route('proposals.cc-documents.upload', { proposalId }), fd, {
+                        headers: { Accept: 'application/json' },
+                    });
+                    uploadedDocumentId = data.document?.id;
                 } else {
                     if (uploadHolderId) fd.append('holder_id', uploadHolderId);
                     if (categoryId) fd.append('funding_required_document_id', categoryId);
@@ -2207,7 +2285,10 @@ export function OtherDocumentsCard({
                 }
             }
             handleToast({ message: files.length > 1 ? 'Documentos carregados' : 'Documento carregado', type: 'success' });
-            router.reload({ preserveScroll: true });
+            router.reload({ preserveScroll: true, preserveState: true });
+            setUploading(false);
+            setPending(null);
+            if (shouldExtract) void ocr.extract(uploadedDocumentId, token);
         } catch (e) {
             const errors = e?.response?.data?.errors;
             handleToast({
@@ -2359,6 +2440,9 @@ export function OtherDocumentsCard({
                         )}
                     </div>
                     )}
+                    {canUpload && isIdentity && identityTwoSided && canExtractCitizenCard && <CitizenCardExtractionCheckbox checked={extractData} onChange={setExtractData} disabled={uploading} />}
+                    {canUpload && isIdentity && identityTwoSided && !canExtractCitizenCard && <CitizenCardOcrUnavailable reason={ccAccess.reason} />}
+                    {canExtractCitizenCard && <CitizenCardSuggestions state={ocr.state} onConfirm={ocr.confirm} />}
 
                     {/* Zona de drag-drop — desativada quando não é possível carregar
                         (ex.: documentos já aprovados). */}

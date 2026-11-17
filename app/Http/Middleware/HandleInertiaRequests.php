@@ -8,7 +8,11 @@ use App\Support\MidaVisualAssets;
 use App\Support\RouteRoleGate;
 use App\Support\VisualDesignerAccess;
 use Illuminate\Http\Request;
+use Inertia\Inertia;
 use Inertia\Middleware;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class HandleInertiaRequests extends Middleware
 {
@@ -57,6 +61,9 @@ class HandleInertiaRequests extends Middleware
                     // Modify only the roles and permissions
                     'roles' => $user->roles->pluck('name')->toArray(),
                     'permissions' => $user->getAllPermissions()->pluck('name')->toArray(),
+                    // LF-1393 — o valor deste mês (com o histórico), não a
+                    // coluna: uma mudança agendada não mexe no menu antes do tempo.
+                    'receives_salary' => \App\Support\PayFlags::receivesSalary($user, (int) now()->year, (int) now()->month),
                 ] : null,
             ],
             // LF-100272 — o que a página inicial pode oferecer, decidido pela
@@ -87,6 +94,8 @@ class HandleInertiaRequests extends Middleware
                 // (as três rotas têm o mesmo middleware; os três cartões leem esta).
                 'housingManagement' => \App\Support\HousingManagementAccess::allows($user),
                 'processes' => \App\Support\ProcessManagementAccess::allows($user),
+                // LF-100195 — o cartão «Organograma»: a mesma guarda do controlador.
+                'organograma' => \App\Support\OrganogramaAccess::allows($user),
                 // LF-1166 — Processos de Imobiliário (the route's own guard).
                 'realEstateProcesses' => \App\Http\Controllers\RealEstateProcessController::canOpen($user),
                 'commissionsFinancial' => \App\Http\Controllers\ComissoesController::canOpenFinancial($user),
@@ -98,9 +107,17 @@ class HandleInertiaRequests extends Middleware
                 // LF-100197 — Pagamentos Internos / Consultores (o `role:` das rotas).
                 'paymentsInternal' => RouteRoleGate::allows($user, 'payments.internal'),
                 'paymentsConsultant' => RouteRoleGate::allows($user, 'payments.consultant'),
+                // LF-1653 — «Consulta de Contratos» (o `role:` do grupo
+                // painel/consulta-contratos): o cartão da página inicial e o
+                // atalho no separador Contratos da Diretora Financeira.
+                'consultantContracts' => RouteRoleGate::allows($user, 'consultant-contracts.index'),
+                // LF-1656 — «Contabilidade» (flag + CEO/DF, a guarda das rotas).
+                'accounting' => \App\Support\AccountingAccess::allows($user),
                 // LF-100372 — o envelope do topo (caixa inteligente): a mesma
                 // guarda da rota process-email.inbox.
                 'processEmail' => \App\Support\ProcessEmailAccess::canUseMailbox($user),
+                // LF-1558 — Marketing → Estúdio (flag + Configurações Gerais).
+                'marketingStudio' => \App\Support\MarketingStudioAccess::allows($user),
                 // LF-100512 — «Reuniões da Mida» no menu: a mesma regra da
                 // MidaMeetingPolicy::viewAny (Definições Gerais, só CEO por omissão).
                 'midaMeetings' => \App\Support\MidaMeetingAccess::allows($user),
@@ -127,6 +144,11 @@ class HandleInertiaRequests extends Middleware
             // user». A MESMA função que guarda /equipa/criar, para o botão nunca
             // aparecer a quem a rota recusa. Fora de `auth` porque há páginas
             // que substituem esse prop.
+            // LF-1132 — o contador «WhatsApp por associar» do menu da conta:
+            // null para quem não tem a página (a entrada não se desenha), o
+            // número de mensagens à espera para a gestão de crédito. É o sinal
+            // de que existem — sem ele a página nascia esquecida.
+            'whatsappUnmatchedCount' => \App\Support\WhatsAppUnmatchedAccess::pendingCount($user),
             'canRegisterStaff' => StaffManagementAccess::canRegister($user),
             'unreadNotificationsCount' => $user ? $user->unreadNotifications->count() : 0,
             // LF-1437 — o 3D Designer só chega às rotas de VisualDesignerAccess;
@@ -153,12 +175,18 @@ class HandleInertiaRequests extends Middleware
             // uma identidade inferida das capacidades não distingue duas pessoas
             // com o mesmo papel.
             'authUserId' => $user?->id,
+            // LF-1553 — as visitas guiadas desta pessoa e o que ela já viu
+            // (null com GUIDED_TOURS_ENABLED desligado, para o formando e
+            // para quem não tem sessão). Ver App\Support\GuidedTours.
+            'guidedTours' => fn () => \App\Support\GuidedTours::forUser($user),
             // Mida AI agent — see $midaEnabled above.
             'midaEnabled' => $midaEnabled,
             // This user's role gets the 3D avatar (otherwise the widget shows the static portrait
             // and never fetches the three.js chunk).
             'midaAvatar' => $midaAvatar,
             'midaVisualAssetsEnabled' => (bool) config('services.mida.visual_assets_enabled'),
+            // LF-1559 — o widget só manda o contexto da página com a flag ligada.
+            'midaPlatformActions' => $midaEnabled && (bool) config('services.mida.platform_actions_enabled'),
             'suppressMidaMount' => $request->routeIs('admin.mida-assets.preview'),
             'midaVisualAssets' => fn () => $midaAvatar && ! $request->routeIs('admin.mida-assets.preview')
                 ? MidaVisualAssets::activeUrls() : null,
@@ -204,13 +232,15 @@ class HandleInertiaRequests extends Middleware
             // read from DashboardAccess's own route→roles map so a homepage
             // card and the gate can never disagree. DashboardCard and
             // ContractsCard render nothing for a denied target instead of
-            // leading to "Acesso Negado". Homepage only — the only page that
-            // draws those cards; null everywhere else.
+            // leading to "Acesso Negado". Homepage and the /painel routes
+            // (CEODashboard hides denied tabs, LF-1795); null everywhere else.
             // Route::has(): o mapa pode classificar uma rota antes de ela
             // existir (uma rota que chega noutro PR em voo — ver o comentário
             // de 'dashboard.close'). Nomear ao cliente uma rota que não existe
             // não esconde cartão nenhum e rebenta em quem tente route($nome).
-            'deniedDashboardPanels' => $user && $request->routeIs('homepage')
+            // LF-1795: também nas rotas do painel, onde o CEODashboard (que serve
+            // o CEO e o SuperAdmin) esconde os separadores recusados.
+            'deniedDashboardPanels' => $user && $request->routeIs('homepage', 'dashboard*')
                 ? array_keys(array_filter(
                     DashboardAccess::ROUTE_ROLES,
                     fn (array $roles, string $name) => \Illuminate\Support\Facades\Route::has($name)
@@ -240,7 +270,27 @@ class HandleInertiaRequests extends Middleware
             // resposta nos dois lados, por construção.
             'features' => [
                 'experimental' => Features::experimental(),
+                // LF-1683 — banda escura da Plataforma 2.0 (desligada por omissão).
+                'platformV2Shell' => Features::platformV2Shell(),
             ],
         ];
+    }
+
+    /**
+     * LF-1835 — uma visita Inertia que acaba num ficheiro (PDF/imagem servido
+     * em stream ou como download) tem `getContent()` vazio, e o Inertia
+     * responde-lhe com `back()`. Quando o «anterior» da sessão é esse mesmo
+     * ficheiro (aberto noutro separador; o site não manda Referer), o 302
+     * aponta para si próprio e o browser desiste ao fim de 20 voltas com
+     * status 0 — o «Pedido sem resposta (Network Error)». Um ficheiro não é
+     * uma página Inertia: abre-se com uma visita normal do browser.
+     */
+    public function onEmptyResponse(Request $request, Response $response): Response
+    {
+        if ($response instanceof StreamedResponse || $response instanceof BinaryFileResponse) {
+            return Inertia::location($request->fullUrl());
+        }
+
+        return parent::onEmptyResponse($request, $response);
     }
 }

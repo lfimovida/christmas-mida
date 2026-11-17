@@ -301,13 +301,31 @@ class FineExtractionJsonShapesTest extends TestCase
     public function test_an_unrelated_400_is_not_retried(): void
     {
         $this->azure();
-        \Illuminate\Support\Facades\Http::fake(['example.openai.azure.com/*' => \Illuminate\Support\Facades\Http::response(['error' => ['code' => 'context_length_exceeded', 'message' => 'This model maximum context length is 128000 tokens.']], 400)]);
+        \Illuminate\Support\Facades\Http::fake(['example.openai.azure.com/*' => \Illuminate\Support\Facades\Http::response(['error' => ['code' => 'BadRequest', 'message' => "Invalid value for 'temperature': must be between 0 and 2."]], 400)]);
 
         try {
             $this->bindingProvider()->chat([['role' => 'system', 'content' => 'Devolve JSON.']]);
             $this->fail('um 400 que não é do response_format tem de falhar');
         } catch (RuntimeException $e) {
             $this->assertStringContainsString('HTTP 400', $e->getMessage());
+        }
+        \Illuminate\Support\Facades\Http::assertSentCount(1);
+    }
+
+    /**
+     * LF-100363 — o 400 de janela de contexto também não se repete (repetir dá o
+     * mesmo 400) e diz ao utilizador o que resolve, não um «HTTP 400» genérico.
+     */
+    public function test_a_context_length_400_is_not_retried_and_says_so(): void
+    {
+        $this->azure();
+        \Illuminate\Support\Facades\Http::fake(['example.openai.azure.com/*' => \Illuminate\Support\Facades\Http::response(['error' => ['code' => 'context_length_exceeded', 'message' => 'This model maximum context length is 128000 tokens.']], 400)]);
+
+        try {
+            $this->bindingProvider()->chat([['role' => 'system', 'content' => 'Devolve JSON.']]);
+            $this->fail('um 400 de janela de contexto tem de falhar');
+        } catch (RuntimeException $e) {
+            $this->assertSame(\App\Services\Mida\AzureOpenAIProvider::CONTEXT_EXCEEDED_MESSAGE, $e->getMessage());
         }
         \Illuminate\Support\Facades\Http::assertSentCount(1);
     }

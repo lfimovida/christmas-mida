@@ -119,7 +119,7 @@ class MeetingArtifacts
             throw new RuntimeException('Invalid artifact manifest');
         }
         $type = strtolower(trim(explode(';', $entry['content_type'])[0]));
-        $allowed = $kind === 'recording' ? ['video/mp4', 'video/webm']
+        $allowed = $kind === 'recording' ? ['video/mp4', 'video/webm', 'audio/mpeg']
             : ($kind === 'minutes' ? ['text/markdown', 'text/plain'] : ['text/plain', 'application/json']);
         if (! in_array($type, $allowed, true)) {
             throw new RuntimeException('Invalid artifact content type');
@@ -200,9 +200,11 @@ class MeetingArtifacts
             $input = fopen($path, 'rb');
             $head = fread($input, 16);
             fclose($input);
-            $valid = str_contains($type, 'webm') ? str_starts_with($head, "\x1a\x45\xdf\xa3") : substr($head, 4, 4) === 'ftyp';
+            $valid = str_contains($type, 'mpeg')
+                ? $this->isMp3($path)
+                : (str_contains($type, 'webm') ? str_starts_with($head, "\x1a\x45\xdf\xa3") : substr($head, 4, 4) === 'ftyp');
             if (! $valid) {
-                throw new RuntimeException('Artifact video container invalid');
+                throw new RuntimeException('Artifact media container invalid');
             }
 
             return;
@@ -213,6 +215,38 @@ class MeetingArtifacts
         }
         if (str_contains($type, 'json')) {
             json_decode($text, true, 512, JSON_THROW_ON_ERROR);
+        }
+    }
+
+    private function isMp3(string $path): bool
+    {
+        $input = fopen($path, 'rb');
+        try {
+            $head = fread($input, 10);
+            $offset = 0;
+            if (str_starts_with($head, 'ID3')) {
+                if (strlen($head) < 10 || ! in_array(ord($head[3]), [2, 3, 4], true)) {
+                    return false;
+                }
+                $size = 0;
+                for ($i = 6; $i < 10; $i++) {
+                    if (ord($head[$i]) >= 128) {
+                        return false;
+                    }
+                    $size = ($size << 7) | ord($head[$i]);
+                }
+                $offset = 10 + $size + (ord($head[3]) === 4 && (ord($head[5]) & 0x10) ? 10 : 0);
+            }
+            if ($offset + 4 >= filesize($path) || fseek($input, $offset) !== 0) {
+                return false;
+            }
+            $frame = fread($input, 4);
+
+            return strlen($frame) === 4 && ord($frame[0]) === 0xFF && (ord($frame[1]) & 0xE0) === 0xE0
+                && (ord($frame[1]) & 0x18) !== 0x08 && (ord($frame[1]) & 0x06) === 0x02
+                && ! in_array(ord($frame[2]) >> 4, [0, 15], true) && (ord($frame[2]) & 0x0C) !== 0x0C;
+        } finally {
+            fclose($input);
         }
     }
 
@@ -255,7 +289,7 @@ class MeetingArtifacts
         foreach (Storage::disk(self::DISK)->allFiles($meeting->storageDir()) as $path) {
             $name = basename($path);
             $pattern = $kind === 'recording'
-                ? '/^recording(?:-[a-f0-9]{64})?\.(?:mp4|webm)(?:\.[a-f0-9-]{36}\.part|\.part)?$/D'
+                ? '/^recording(?:-[a-f0-9]{64})?\.(?:mp4|webm|mp3)(?:\.[a-f0-9-]{36}\.part|\.part)?$/D'
                 : '/^transcript(?:-[a-f0-9]{64})?\.(?:txt|json)(?:\.[a-f0-9-]{36}\.part|\.part)?$/D';
             if (preg_match($pattern, $name) && ! $this->deleteFile($path)) {
                 $deleted = false;
@@ -267,7 +301,7 @@ class MeetingArtifacts
 
     private function extension(string $kind, string $type): string
     {
-        return $kind === 'recording' ? (str_contains($type, 'webm') ? '.webm' : '.mp4')
+        return $kind === 'recording' ? (str_contains($type, 'mpeg') ? '.mp3' : (str_contains($type, 'webm') ? '.webm' : '.mp4'))
             : ($kind === 'minutes' ? '.md' : (str_contains($type, 'json') ? '.json' : '.txt'));
     }
 }

@@ -26,6 +26,9 @@ export default function CreditIntermediationDisclosure({
     // fallback.
     const ci = usePage().props.creditIntermediary;
 
+    // LF-1432: sem a prop o bloco desaparece (visivelmente), não rebenta a página.
+    if (!ci) return null;
+
     return (
         <div className="mt-10 sm:mt-12 space-y-8">
             <section className="bg-white border border-neutral-200 rounded-2xl p-6 sm:p-8 shadow-sm text-neutral-700 text-sm sm:text-[15px] leading-relaxed">

@@ -44,6 +44,14 @@ class ProposalEmailLog extends Model
 
     protected $guarded = [];
 
+    protected static function booted(): void
+    {
+        static::updating(fn (self $email) => app(\App\Services\Mida\MidaEmailLifecycle::class)->invalidate('proposal_email_log', (int) $email->id));
+        static::updated(fn (self $email) => app(\App\Services\Mida\MidaEmailLifecycle::class)->invalidate('proposal_email_log', (int) $email->id));
+        static::deleting(fn (self $email) => app(\App\Services\Mida\MidaEmailLifecycle::class)->invalidate('proposal_email_log', (int) $email->id));
+        static::deleted(fn (self $email) => app(\App\Services\Mida\MidaEmailLifecycle::class)->invalidate('proposal_email_log', (int) $email->id));
+    }
+
     protected $casts = [
         'context' => 'array',
         'sent_at' => 'datetime',

@@ -101,6 +101,34 @@ class SimulationMapChosenScenarioTest extends TestCase
         return $response->viewData('page')['props']['bankChoice'];
     }
 
+    public function test_the_detail_payload_carries_each_scenarios_fingerprint(): void
+    {
+        // LF-100522: the map compares these, it never hashes in the browser.
+        $proposal = $this->makeProcess([]);
+        FundingSimulationMap::where('proposal_id', $proposal->id)->where('scenario_index', 1)->update(['scenario_key' => 'x1']);
+        foreach (['CGD', 'BPI'] as $bank) {
+            FundingSimulationMap::create([
+                'proposal_id'    => $proposal->id,
+                'scenario_index' => 2,
+                'scenario_type'  => null,
+                'scenario_name'  => 'Joana Martins',
+                'bank_name'      => $bank,
+                'prestacao'      => '450,00€',
+            ]);
+        }
+
+        $response = $this->actingAs($this->creditManager)->get("/processos/detalhe/{$proposal->id}");
+        $response->assertOk();
+        $scenarios = collect($response->viewData('page')['props']['proposal']['simulationScenarios'])->keyBy('index');
+
+        $this->assertSame('type:fixa', $scenarios[0]['fingerprint']);
+        $this->assertSame('type:variavel_6m#x1', $scenarios[1]['fingerprint']);
+        $this->assertSame('name#' . hash('sha256', 'Joana Martins'), $scenarios[2]['fingerprint']);
+        foreach ($scenarios as $scenario) {
+            $this->assertSame(\App\Services\SimulationMapService::scenarioFingerprint($scenario), $scenario['fingerprint']);
+        }
+    }
+
     public function test_the_chosen_scenario_reaches_the_map(): void
     {
         $proposal = $this->makeProcess([

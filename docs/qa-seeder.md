@@ -7,6 +7,8 @@ produção no mês corrente que as torna verificáveis.
 php artisan db:seed --class='Database\Seeders\QaAccountsSeeder'
 ```
 
+Em dev corre-se como o utilizador da app (`docker exec -u www-data …`), nunca como root, senão os ficheiros do disco privado ficam de root.
+
 **Correr isto como ÚLTIMO passo de cada refresh do dump de produção para dev.**
 É a única parte que interessa: o seeder em si não protege de nada se não for
 chamado. As contas já existiram uma vez em dev e um refresh comeu-as — o que
@@ -25,6 +27,7 @@ não está no procedimento decai sempre para zero.
 | `qa+consultor2@invalid.example` | Consultant | DE |
 | `qa+consultor3@invalid.example` | Consultant | Consultor 1 |
 | `qa+consultor4@invalid.example` | Consultant | DDJ |
+| `qa+formando@invalid.example` | Trainee | — |
 
 Password (todas): `QaLf2026!seed`.
 
@@ -46,6 +49,22 @@ vendem — as dashboards deles lêem a rede inteira ou a empresa inteira):
 - para três delas, 4 processos de crédito — 1 agendado, 1 escriturado **com**
   escritura registada, 1 escriturado **sem** (o cartão «Por registar» é
   precisamente a ausência da linha em `fundings`), 1 em curso.
+
+Dados de validação (LF-100611), todos do `Consultor 2`. Os processos e a lead
+têm datas de há dois meses (não mexem nos cartões do mês); as linhas da
+Academia (formando, turma, inscrição) têm a data do dia em que o seeder corre,
+por isso a dashboard da Academia conta mais 1 turma e 1 formando (aceite):
+
+- turma `[QA] Turma de Formação` com o formando `qa+formando` inscrito (abre «A
+  Minha Formação»; o currículo vem dos módulos activos do dump);
+- processo `QA-CR-…` em «Recusado RGPD» e a lead `qa+lead-recusado-rgpd` ligada
+  a ele (`leads.proposal_id`);
+- processo `QA-CD-…` em «Documentos em validação» com 4 documentos: 2 por
+  validar, 1 aprovado e 1 por validar **sem ficheiro** (a linha tem `path`, o
+  disco não) — serve «Aprovar Seleção» com seleção mista. **Cada corrida repõe
+  este cenário**: se alguém aprovou, rejeitou ou devolveu os documentos, o
+  processo volta a «Documentos em validação» e os 4 documentos ao estado
+  inicial (só estas linhas `[QA]`; outros ficheiros carregados ficam).
 
 As datas são todas relativas a `now()`. Um seeder com datas fixas é exactamente o
 que tornou o `TestDataSeeder2025` inútil: está preso a 2025-11-28 e os cartões

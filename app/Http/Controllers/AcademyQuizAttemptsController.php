@@ -11,6 +11,7 @@ use App\Models\AcademyClassEnrollment;
 use App\Models\AcademyModuleEvaluation;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 
 class AcademyQuizAttemptsController extends Controller
@@ -26,6 +27,9 @@ class AcademyQuizAttemptsController extends Controller
 
         $hide = function ($questions) {
             foreach ($questions as $question) {
+                // LF-100225 — o formando não vê a chave, mas tem de saber se a
+                // pergunta pede várias respostas (caixas) ou uma só (rádio).
+                $question->setAttribute('allows_multiple', $question->allowsMultipleAnswers());
                 $question->options->each->makeHidden('is_correct');
             }
         };
@@ -84,6 +88,27 @@ class AcademyQuizAttemptsController extends Controller
                 ->with('error', 'Tens de concluir todos os vídeos do módulo antes de iniciar este teste.');
         }
 
+        // LF-100400 — dois pedidos a /iniciar ao mesmo tempo (duplo clique, dois
+        // separadores) passavam ambos a verificação da tentativa a meio e criavam
+        // DUAS. A que sobrava ficava «em curso» e, depois da entrega, a retoma
+        // reabria-a: uma segunda tentativa sem a reatribuição que a guarda
+        // LF-100237 exige. A decisão (retomar, recusar ou criar) corre agora numa
+        // transação com a linha do formando bloqueada: o segundo pedido espera
+        // pelo primeiro e já encontra a tentativa dele, que retoma.
+        return DB::transaction(function () use ($quiz, $trainee, $assignments, $enrolledClassIds) {
+            AcademyTrainee::whereKey($trainee->id)->lockForUpdate()->first();
+
+            return $this->resumeOrCreateAttempt($quiz, $trainee, $assignments, $enrolledClassIds);
+        });
+    }
+
+    /**
+     * Retoma a tentativa a meio, recusa um teste já entregue ou cria a nova
+     * tentativa. Só se chama dentro da transação de start(), com a linha do
+     * formando bloqueada (LF-100400).
+     */
+    private function resumeOrCreateAttempt(AcademyQuiz $quiz, AcademyTrainee $trainee, $assignments, array $enrolledClassIds)
+    {
         // Uma tentativa ainda por entregar retoma-se sempre (antes da guarda
         // abaixo: quem tem uma entregue E uma a meio, de antes da guarda, não
         // pode ficar impedido de acabar a que começou).
@@ -231,73 +256,146 @@ class AcademyQuizAttemptsController extends Controller
             'answers' => 'required|array',
             'answers.*.question_id' => 'required|exists:academy_quiz_questions,id',
             'answers.*.selected_option_id' => 'nullable|exists:academy_quiz_question_options,id',
+            // LF-100225 — perguntas com várias respostas certas enviam o conjunto.
+            'answers.*.selected_option_ids' => 'nullable|array',
+            'answers.*.selected_option_ids.*' => 'integer|exists:academy_quiz_question_options,id',
             'answers.*.text_answer' => 'nullable|string',
         ]);
 
-        $totalScore = 0;
-        $maxScore = 0;
-        // LF-16 (correção do fluxo de testes) — um teste em que TODAS as perguntas
-        // são de correção automática (escolha múltipla / verdadeiro-falso, sem a
-        // opção "Outra") não tem nada para o formador avaliar à mão. Sem esta
-        // distinção a tentativa ficava presa em "Submetido" à espera de uma
-        // avaliação que nunca podia acontecer (o formulário de avaliação só
-        // aparece quando há perguntas manuais), e o formando nunca via a nota —
-        // que, no entanto, já estava calculada. Correção manual = pergunta de
-        // texto OU opção "Outra" escolhida (a regra do formulário de avaliação).
-        // As perguntas de texto contam-se no TESTE, não nas respostas enviadas:
-        // um pedido que omita uma resposta aberta não pode transformar o teste
-        // em correção automática e saltar o formador.
-        $needsManualGrading = $attempt->quiz->questions->contains(fn ($q) => $q->tipo === 'text');
+        // LF-100564 — duas entregas simultâneas da mesma tentativa (duplo clique,
+        // dois separadores) passavam ambas a verificação «ainda em curso» acima:
+        // a tentativa era corrigida duas vezes (respostas duplicadas, nota e aviso
+        // de reprovação repetidos). A correção e a gravação correm agora numa
+        // transação que começa por bloquear a linha do formando (como o start(),
+        // LF-100400) e volta a ler o estado da tentativa já com o bloqueio: a
+        // segunda entrega encontra-a entregue e não faz nada, devolvendo o
+        // resultado da primeira. Os avisos saem depois do commit, nunca dentro.
+        $graded = DB::transaction(function () use ($attempt, $trainee, $validated) {
+            AcademyTrainee::whereKey($trainee->id)->lockForUpdate()->first();
 
-        // Process each answer
-        foreach ($validated['answers'] as $answerData) {
-            $question = $attempt->quiz->questions->find($answerData['question_id']);
-            if (!$question) continue;
-
-            $maxScore += $question->pontuacao;
-
-            $isCorrect = null;
-            $pointsObtained = 0;
-
-            // Auto-validate option-based questions
-            if (in_array($question->tipo, ['multiple_choice', 'true_false']) && $answerData['selected_option_id']) {
-                $selectedOption = $question->options->find($answerData['selected_option_id']);
-
-                // If "Other" option is selected, mark for manual grading
-                if ($selectedOption && $selectedOption->is_other_option) {
-                    $isCorrect = null; // Requires manual grading
-                    $pointsObtained = 0; // No points until trainer grades
-                    $needsManualGrading = true;
-                } else {
-                    $isCorrect = $selectedOption ? $selectedOption->is_correct : false;
-                    $pointsObtained = $isCorrect ? $question->pontuacao : 0;
-                    $totalScore += $pointsObtained;
-                }
-            } elseif ($question->tipo === 'text') {
-                // Resposta aberta: só o formador a pode pontuar.
-                $needsManualGrading = true;
+            $currentStatus = AcademyQuizAttempt::whereKey($attempt->id)->lockForUpdate()->value('status');
+            if ($currentStatus !== 'in_progress') {
+                return null;
             }
 
-            // Create answer record
-            $attempt->answers()->create([
-                'question_id' => $answerData['question_id'],
-                'selected_option_id' => $answerData['selected_option_id'] ?? null,
-                'text_answer' => $answerData['text_answer'] ?? null,
-                'is_correct' => $isCorrect,
-                'pontuacao_obtida' => $pointsObtained,
+            $totalScore = 0;
+            $maxScore = 0;
+            // LF-16 (correção do fluxo de testes) — um teste em que TODAS as perguntas
+            // são de correção automática (escolha múltipla / verdadeiro-falso, sem a
+            // opção "Outra") não tem nada para o formador avaliar à mão. Sem esta
+            // distinção a tentativa ficava presa em "Submetido" à espera de uma
+            // avaliação que nunca podia acontecer (o formulário de avaliação só
+            // aparece quando há perguntas manuais), e o formando nunca via a nota —
+            // que, no entanto, já estava calculada. Correção manual = pergunta de
+            // texto OU opção "Outra" escolhida (a regra do formulário de avaliação).
+            // As perguntas de texto contam-se no TESTE, não nas respostas enviadas:
+            // um pedido que omita uma resposta aberta não pode transformar o teste
+            // em correção automática e saltar o formador.
+            $needsManualGrading = $attempt->quiz->questions->contains(fn ($q) => $q->tipo === 'text');
+
+            // Process each answer
+            foreach ($validated['answers'] as $answerData) {
+                $question = $attempt->quiz->questions->find($answerData['question_id']);
+                if (!$question) continue;
+
+                $maxScore += $question->pontuacao;
+
+                $isCorrect = null;
+                $pointsObtained = 0;
+
+                $selectedOptionId = $answerData['selected_option_id'] ?? null;
+                $selectedOptionIds = null;
+
+                // LF-100225 — pergunta com várias respostas certas: tudo ou nada.
+                // Vale os pontos só se o conjunto escolhido for exatamente o das
+                // opções certas; a opção «Outra» continua a ir para o formador.
+                if ($question->tipo === 'multiple_choice' && $question->allowsMultipleAnswers()) {
+                    $validIds = $question->options->pluck('id')->map(fn ($id) => (int) $id)->all();
+                    // Um separador antigo (aberto antes desta mudança) envia só
+                    // `selected_option_id`: vale como conjunto de um elemento.
+                    $rawIds = $answerData['selected_option_ids'] ?? [];
+                    if (! $rawIds && $selectedOptionId) {
+                        $rawIds = [$selectedOptionId];
+                    }
+                    $selectedOptionIds = collect($rawIds)
+                        ->map(fn ($id) => (int) $id)
+                        ->unique()
+                        ->filter(fn ($id) => in_array($id, $validIds, true))
+                        ->sort()
+                        ->values()
+                        ->all();
+                    // `selected_option_id` guarda a opção «Outra» quando está marcada:
+                    // é por ela que o ecrã do formador e o grade() reconhecem uma
+                    // resposta que precisa de correção manual.
+                    $otherId = $question->options->whereIn('id', $selectedOptionIds)->firstWhere('is_other_option', true)?->id;
+                    $selectedOptionId = $otherId ?? ($selectedOptionIds[0] ?? null);
+
+                    if ($selectedOptionIds) {
+                        $selectedOptions = $question->options->whereIn('id', $selectedOptionIds);
+
+                        if ($selectedOptions->contains(fn ($o) => $o->is_other_option)) {
+                            $isCorrect = null; // Requires manual grading
+                            $pointsObtained = 0;
+                            $needsManualGrading = true;
+                        } else {
+                            $correctIds = $question->options->where('is_correct', true)->pluck('id')->map(fn ($id) => (int) $id)->sort()->values()->all();
+                            $isCorrect = $selectedOptionIds === $correctIds;
+                            $pointsObtained = $isCorrect ? $question->pontuacao : 0;
+                            $totalScore += $pointsObtained;
+                        }
+                    } else {
+                        $isCorrect = false;
+                    }
+                } elseif (in_array($question->tipo, ['multiple_choice', 'true_false']) && $selectedOptionId) {
+                    // Auto-validate option-based questions
+                    $selectedOption = $question->options->find($selectedOptionId);
+
+                    // If "Other" option is selected, mark for manual grading
+                    if ($selectedOption && $selectedOption->is_other_option) {
+                        $isCorrect = null; // Requires manual grading
+                        $pointsObtained = 0; // No points until trainer grades
+                        $needsManualGrading = true;
+                    } else {
+                        $isCorrect = $selectedOption ? $selectedOption->is_correct : false;
+                        $pointsObtained = $isCorrect ? $question->pontuacao : 0;
+                        $totalScore += $pointsObtained;
+                    }
+                } elseif ($question->tipo === 'text') {
+                    // Resposta aberta: só o formador a pode pontuar.
+                    $needsManualGrading = true;
+                }
+
+                // Create answer record
+                $attempt->answers()->create([
+                    'question_id' => $answerData['question_id'],
+                    'selected_option_id' => $selectedOptionId,
+                    'selected_option_ids' => $selectedOptionIds,
+                    'text_answer' => $answerData['text_answer'] ?? null,
+                    'is_correct' => $isCorrect,
+                    'pontuacao_obtida' => $pointsObtained,
+                ]);
+            }
+
+            // Update attempt. Sem perguntas de correção manual, a tentativa é
+            // finalizada já como "Avaliado" (nota automática) e o formando vê o
+            // resultado na hora; com perguntas manuais, fica "Submetido" à espera do
+            // formador.
+            $attempt->update([
+                'completed_at' => now(),
+                'score' => $totalScore,
+                'status' => $needsManualGrading ? 'completed' : 'graded',
+                'evaluated_at' => $needsManualGrading ? null : now(),
             ]);
+
+            return [$totalScore, $needsManualGrading];
+        });
+
+        if ($graded === null) {
+            // Quem chega aqui é sempre o formando (firstOrFail acima).
+            return redirect()->route('academy.trainee.quiz-attempts.show', $attempt->id);
         }
 
-        // Update attempt. Sem perguntas de correção manual, a tentativa é
-        // finalizada já como "Avaliado" (nota automática) e o formando vê o
-        // resultado na hora; com perguntas manuais, fica "Submetido" à espera do
-        // formador.
-        $attempt->update([
-            'completed_at' => now(),
-            'score' => $totalScore,
-            'status' => $needsManualGrading ? 'completed' : 'graded',
-            'evaluated_at' => $needsManualGrading ? null : now(),
-        ]);
+        [$totalScore, $needsManualGrading] = $graded;
 
         // A nota automática é a final: se reprova, o aviso do LF-072 tem de sair
         // aqui, porque esta tentativa nunca vai passar pela avaliação do formador.
@@ -321,7 +419,7 @@ class AcademyQuizAttemptsController extends Controller
                     'module_name' => $attempt->quiz->module?->nome ?? 'N/A',
                     // The management "show" URI is shadowed by the trainee route of the
                     // same path; the DA reaches the attempt through the formador route.
-                    'attempt_url' => route('academy.trainer.quiz-attempts.show', $attempt->id),
+                    'attempt_url' => \App\Support\AppUrl::route('academy.trainer.quiz-attempts.show', $attempt->id),
                     'date' => now()->format('d/m/Y'),
                 ], $attempt);
             } catch (\Throwable $e) {
@@ -423,7 +521,7 @@ class AcademyQuizAttemptsController extends Controller
             return false;
         }
 
-        return AcademyClassEnrollment::where('trainee_id', $attempt->trainee_id)
+        return AcademyClassEnrollment::active()->where('trainee_id', $attempt->trainee_id)
             ->whereIn('class_id', AcademyClass::forTrainer($trainer->id)->select('id'))
             ->exists();
     }
@@ -445,7 +543,7 @@ class AcademyQuizAttemptsController extends Controller
 
             // Verify this trainer is affiliated with the trainee's class
             $trainerClassIds = AcademyClass::forTrainer($trainer->id)->pluck('id');
-            $isAffiliated = AcademyClassEnrollment::where('trainee_id', $attempt->trainee_id)
+            $isAffiliated = AcademyClassEnrollment::active()->where('trainee_id', $attempt->trainee_id)
                 ->whereIn('class_id', $trainerClassIds)
                 ->exists();
 
@@ -491,13 +589,26 @@ class AcademyQuizAttemptsController extends Controller
             }
         }
 
-        // Update final score
-        $attempt->update([
-            'score' => $validated['final_score'],
-            'status' => 'graded',
-            'evaluated_by' => $user->id,
-            'evaluated_at' => now(),
-        ]);
+        // LF-1147 — a avaliação pode ser gravada outra vez (duplo clique, correção
+        // da nota): o aviso de reprovação só sai na passagem para «reprovado», não
+        // em cada gravação. Duas gravações em paralelo leriam ambas o estado
+        // antigo, por isso o estado anterior é lido com a linha bloqueada e a
+        // gravação é feita na mesma transação: a segunda espera e já vê a nota
+        // da primeira.
+        $wasReproved = \Illuminate\Support\Facades\DB::transaction(function () use ($attempt, $validated, $user) {
+            $locked = AcademyQuizAttempt::whereKey($attempt->id)->lockForUpdate()->first();
+            $was = $locked->status === 'graded'
+                && $this->isReproved($attempt, (float) $locked->score);
+
+            $attempt->update([
+                'score' => $validated['final_score'],
+                'status' => 'graded',
+                'evaluated_by' => $user->id,
+                'evaluated_at' => now(),
+            ]);
+
+            return $was;
+        });
 
         // Create module evaluation if not exists (only if trainee has an enrollment)
         if ($attempt->enrollment_id) {
@@ -517,7 +628,9 @@ class AcademyQuizAttemptsController extends Controller
         }
 
         // Notify FinancialDirector if trainee scored below passing threshold (LF-072)
-        $this->notifyIfReproved($attempt, (float) $validated['final_score']);
+        if (!$wasReproved) {
+            $this->notifyIfReproved($attempt, (float) $validated['final_score']);
+        }
 
         // LF-100170 — a correção manual também pode fechar a Academia com
         // aproveitamento (perguntas de texto / opção "Outra").
@@ -537,16 +650,23 @@ class AcademyQuizAttemptsController extends Controller
      * sem perguntas manuais — que nunca passa pela avaliação do formador e, sem
      * isto, reprovava em silêncio. Best effort: nunca parte a avaliação.
      */
+    private function isReproved(AcademyQuizAttempt $attempt, float $finalScore): bool
+    {
+        $attempt->loadMissing('quiz');
+        $maxScore = $attempt->quiz->pontuacao_maxima ?? 0;
+        $passingThreshold = $attempt->quiz->passing_percentage ?? 0.5;
+
+        return $maxScore > 0 && $finalScore < ($maxScore * $passingThreshold);
+    }
+
     private function notifyIfReproved(AcademyQuizAttempt $attempt, float $finalScore): void
     {
         $attempt->loadMissing(['quiz', 'trainee.user']);
 
         try {
             $maxScore = $attempt->quiz->pontuacao_maxima ?? 0;
-            $passingThreshold = $attempt->quiz->passing_percentage ?? 0.5;
-            $isReproved = $maxScore > 0 && $finalScore < ($maxScore * $passingThreshold);
 
-            if ($isReproved) {
+            if ($this->isReproved($attempt, $finalScore)) {
                 $traineeName = $attempt->trainee->user->name ?? 'Formando desconhecido';
                 \App\Services\EmailNotificationService::send('trainee_reproved', [
                     'attempt_id' => $attempt->id,

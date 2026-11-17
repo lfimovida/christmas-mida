@@ -27,8 +27,7 @@ class MidaManualService
     public function __construct(
         private readonly MidaEmbedder $embedder,
         private readonly MidaDocumentChunker $chunker,
-    ) {
-    }
+    ) {}
 
     /**
      * (Re)build the retrieval chunks for a single article.
@@ -80,7 +79,7 @@ class MidaManualService
         } catch (Throwable $e) {
             Log::warning('MidaManualService::reindexArticle failed', [
                 'article_id' => $article->id,
-                'error' => $e->getMessage(),
+                'error_class' => $e::class,
             ]);
         }
     }
@@ -93,7 +92,7 @@ class MidaManualService
         } catch (Throwable $e) {
             Log::warning('MidaManualService::removeArticle failed', [
                 'article_id' => $articleId,
-                'error' => $e->getMessage(),
+                'error_class' => $e::class,
             ]);
         }
     }
@@ -133,11 +132,12 @@ class MidaManualService
     /**
      * Return the top-k most relevant manual passages for a query, restricted to
      * articles the user may see (general, or sharing one of $userRoleNames).
+     * Tickets opt into exceptions to distinguish an outage from missing documentation.
      *
      * @param  list<string>  $userRoleNames  Spatie role names of the asking user.
-     * @return list<array{title: string, slug: string, content: string, score: float, citation: string}>
+     * @return list<array{title: string, slug: string, seed_slug: ?string, content: string, score: float, citation: string}>
      */
-    public function search(string $query, array $userRoleNames = [], ?int $topK = null, ?float $minScore = null): array
+    public function search(string $query, array $userRoleNames = [], ?int $topK = null, ?float $minScore = null, bool $throwOnFailure = false): array
     {
         $query = trim($query);
         if ($query === '' || ! $this->enabled()) {
@@ -146,24 +146,8 @@ class MidaManualService
 
         $topK = $topK ?? (int) config('services.mida.manual.top_k', 4);
         $minScore = $minScore ?? (float) config('services.mida.manual.min_score', 0.25);
-
-        try {
-            $queryVector = $this->embedder->embedOne($query);
-        } catch (Throwable $e) {
-            return [];
-        }
-
-        if ($queryVector === []) {
-            return [];
-        }
-        $queryNorm = $this->norm($queryVector);
-        if ($queryNorm == 0.0) {
-            return [];
-        }
-
         $roleNames = array_values(array_filter($userRoleNames));
-
-        return ManualArticleChunk::with('article.roles')
+        $chunks = ManualArticleChunk::with('article.roles')
             ->whereNotNull('embedding')
             // Defence in depth: never surface a chunk whose article has since
             // been unpublished or excluded (stale rows from before Mida off).
@@ -176,12 +160,35 @@ class MidaManualService
                 if (! $article) {
                     return false;
                 }
-                if ($article->is_general) {
+                if ($article->is_general || array_intersect(ManualArticle::PRIVILEGED_ROLES, $roleNames) !== []) {
                     return true;
                 }
 
                 return array_intersect($article->roles->pluck('name')->all(), $roleNames) !== [];
-            })
+            });
+        if ($chunks->isEmpty()) {
+            return [];
+        }
+
+        try {
+            $queryVector = $this->embedder->embedOne($query);
+        } catch (Throwable $e) {
+            if ($throwOnFailure) {
+                throw $e;
+            }
+
+            return [];
+        }
+
+        if ($queryVector === []) {
+            return [];
+        }
+        $queryNorm = $this->norm($queryVector);
+        if ($queryNorm == 0.0) {
+            return [];
+        }
+
+        return $chunks
             ->map(function (ManualArticleChunk $chunk) use ($queryVector, $queryNorm) {
                 $article = $chunk->article;
                 $score = $this->cosine($queryVector, $queryNorm, $chunk->embedding ?? []);
@@ -189,9 +196,11 @@ class MidaManualService
                 return [
                     'title' => $article->title,
                     'slug' => $article->slug,
+                    // LF-1553 — a chave estável do artigo (o admin pode mudar o slug).
+                    'seed_slug' => $article->seed_slug,
                     'content' => $chunk->content,
                     'score' => $score,
-                    'citation' => 'Manual: ' . $article->title,
+                    'citation' => 'Manual: '.$article->title,
                 ];
             })
             ->filter(fn (array $r) => $r['score'] >= $minScore)
@@ -217,7 +226,7 @@ class MidaManualService
         $summary = trim((string) ($article->summary ?? ''));
         $body = trim((string) ($article->body ?? ''));
 
-        $context = trim($title . ($summary !== '' ? "\n" . $summary : ''));
+        $context = trim($title.($summary !== '' ? "\n".$summary : ''));
 
         // No body: index the title + summary as a single chunk.
         if ($body === '') {
@@ -232,7 +241,13 @@ class MidaManualService
             ]];
         }
 
-        $raw = $this->chunker->chunk($body);
+        // LF-100457: the PDF chunker does not know markdown headings, so the manual
+        // went in as blind 1400-char windows. Behind MIDA_MANUAL_MARKDOWN_SECTIONS
+        // (off by default; re-index with `php artisan mida:ingest-manual` after
+        // switching it either way) each heading section is its own passage.
+        $raw = config('services.mida.manual.markdown_sections')
+            ? (new MidaManualMarkdownSplitter)->split($body)
+            : $this->chunker->chunk($body);
 
         // The chunker drops passages under its 40-char floor; a short manual
         // body would otherwise vanish. Fall back to a single raw chunk.
@@ -243,9 +258,9 @@ class MidaManualService
         return array_map(function (array $c) use ($context) {
             $heading = $c['heading'] ?? null;
             $embed = trim(
-                $context . "\n"
-                . ($heading ? $heading . "\n" : '')
-                . $c['content']
+                $context."\n"
+                .($heading ? $heading."\n" : '')
+                .$c['content']
             );
 
             return [

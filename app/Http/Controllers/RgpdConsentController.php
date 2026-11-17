@@ -55,9 +55,24 @@ class RgpdConsentController extends Controller
         $wiped = $consent->isSigned() && !$consent->isRejected()
             && RgpdConsentWithdrawalService::isAnonymised($consent);
 
+        // LF-252: on a funded process the withdrawal is partial (marketing,
+        // WhatsApp and Mida stop; the data stays by law). Once recorded the
+        // page says so instead of offering it again.
+        $partialWithdrawnAt = $isBlockedByFunding ? RgpdConsentWithdrawalService::partialWithdrawnAt($consent) : null;
+
+        // LF-1731: assinado e depois retirado pelo próprio titular é uma
+        // RETIRADA, não uma recusa. Ia para `expired` e a página dizia
+        // «Consentimento recusado — A tua recusa… foi registada» (validação do
+        // cliente de 10/11). A recusa antes de assinar e a expiração (signed_at
+        // nulo) continuam em `expired`.
+        $withdrewAfterSigning = $consent->isSigned() && $consent->isRejected();
+
         $state = match (true) {
+            RgpdConsentWithdrawalService::hasPendingErasure((int) $consent->proposal_id) => 'withdrawal_pending',
             $wiped                  => 'withdrawn',
+            $partialWithdrawnAt !== null => 'withdrawal_partial',
             $isBlockedByFunding     => 'withdrawal_blocked',
+            $withdrewAfterSigning   => 'withdrawn',
             $consent->isRejected()  => 'expired',
             $consent->isSigned()    => 'accepted',
             default                 => 'pending',
@@ -80,7 +95,8 @@ class RgpdConsentController extends Controller
             ],
             'signedAt' => $consent->signed_at?->toIso8601String(),
             'rejectedAt' => $consent->rejected_at?->toIso8601String(),
-            'withdrawnAt' => $wiped ? RgpdConsentWithdrawalService::withdrawnAt($consent)?->toIso8601String() : null,
+            'withdrawnAt' => ($wiped || $withdrewAfterSigning) ? RgpdConsentWithdrawalService::withdrawnAt($consent)?->toIso8601String() : null,
+            'partialWithdrawnAt' => $partialWithdrawnAt?->toIso8601String(),
             // True when the client actively pressed "Recusar" (ip captured).
             // False when the cron timeout set rejected_at automatically.
             'rejectedExplicit' => $consent->rejected_ip !== null,
@@ -406,7 +422,7 @@ class RgpdConsentController extends Controller
                                     ? \App\Support\FinancingType::label($details?->financing_type)
                                     : $details?->financing_type,
                                 'signed_at_formatted' => now()->format('d-m-Y H:i'),
-                                'proposal_detail_url' => url("/processos/detalhe/{$proposal->id}"),
+                                'proposal_detail_url' => url("/processos/detalhe/{$proposal->detailKey()}"),
                                 // LF-1494: a company process names its company and,
                                 // with documents paused, did not move on by itself.
                                 'company_name'        => \App\Support\FinancingType::isCompany($details?->financing_type) ? $details?->company_name : null,
@@ -444,6 +460,7 @@ class RgpdConsentController extends Controller
             $result = RgpdConsentWithdrawalService::withdraw($consent, $validated['nif'], $request);
 
             return match ($result) {
+                RgpdConsentWithdrawalService::RESULT_PENDING_ERASURE,
                 RgpdConsentWithdrawalService::RESULT_OK =>
                     redirect()->route('public.rgpd.show', ['token' => $consent->token]),
                 RgpdConsentWithdrawalService::RESULT_ALREADY_WITHDRAWN =>
@@ -452,8 +469,9 @@ class RgpdConsentController extends Controller
                         : back()->withErrors(['rgpd_withdraw' => 'O consentimento já foi retirado'.(($at = RgpdConsentWithdrawalService::withdrawnAt($consent)) ? ' em '.$at->format('d/m/Y') : '').' e os dados deste processo já foram apagados. Não é preciso fazer mais nada.']),
                 RgpdConsentWithdrawalService::RESULT_NIF_MISMATCH =>
                     back()->withErrors(['nif' => 'NIF não confere com o titular deste consentimento.']),
-                RgpdConsentWithdrawalService::RESULT_BLOCKED_FUNDING =>
-                    back()->withErrors(['rgpd_withdraw' => 'Este processo já foi escriturado. Por obrigações legais (anti-branqueamento 7 anos, contabilidade 10 anos) não é possível apagar os dados. Contacta o consultor para outras questões.']),
+                // LF-252: funded — data kept by law, consent-only processing stopped.
+                RgpdConsentWithdrawalService::RESULT_PARTIAL =>
+                    redirect()->route('public.rgpd.show', ['token' => $consent->token]),
             };
         }
 
@@ -658,22 +676,58 @@ class RgpdConsentController extends Controller
             abort(404);
         }
 
-        $holder = $consent->accountHolder;
-        if ($holder) {
-            // recordWhatsAppOptIn owns the transition: it stamps the evidence on
-            // a grant and clears all five columns on a withdrawal, so a retired
-            // permission leaves nothing behind that still reads as one.
-            $holder->recordWhatsAppOptIn(
-                (bool) $validated['whatsapp_opt_in'],
-                AccountHolder::WHATSAPP_SOURCE_RGPD_PAGE,
-                AccountHolder::WHATSAPP_CONSENT_TEXT,
-                null,
-                $request->ip(),
-            );
-            // recordWhatsAppOptIn only assigns — every caller saves. accept()
-            // does it as part of saving the holder's corrected contact details;
-            // here there is nothing else to write, so it has to be explicit.
-            $holder->save();
+        if ($consent->accountHolder) {
+            // One transaction with the holder row locked: a double click (two
+            // requests with the same value) reads the second before-value after
+            // the first has committed, so it writes no second line.
+            DB::transaction(function () use ($consent, $validated, $request) {
+                // LF-100724 — a linha do PROCESSO primeiro, como a retirada
+                // (RgpdConsentWithdrawalService). A verificação lá de cima corre
+                // fora de qualquer bloqueio: uma retirada que acabasse entre ela e
+                // esta escrita via o opt-in e o IP voltarem depois do expurgo.
+                $proposal = $consent->proposal_id
+                    ? \App\Models\Proposal::whereKey($consent->proposal_id)->lockForUpdate()->first()
+                    : null;
+                if ($validated['whatsapp_opt_in'] && $proposal?->rgpdWithdrawn()) {
+                    abort(404);
+                }
+                $holder = AccountHolder::whereKey($consent->account_holder_id)->lockForUpdate()->first();
+                if (! $holder) {
+                    return;
+                }
+                $before = (bool) $holder->whatsapp_opt_in;
+                // recordWhatsAppOptIn owns the transition: it stamps the evidence on
+                // a grant and clears all five columns on a withdrawal, so a retired
+                // permission leaves nothing behind that still reads as one.
+                $holder->recordWhatsAppOptIn(
+                    (bool) $validated['whatsapp_opt_in'],
+                    AccountHolder::WHATSAPP_SOURCE_RGPD_PAGE,
+                    AccountHolder::WHATSAPP_CONSENT_TEXT,
+                    null,
+                    $request->ip(),
+                );
+                // recordWhatsAppOptIn only assigns — every caller saves. accept()
+                // does it as part of saving the holder's corrected contact details;
+                // here there is nothing else to write, so it has to be explicit.
+                $holder->save();
+
+                // LF-1646: a permission given or withdrawn is evidence (Art. 7), so
+                // it leaves a line on the process in any stage — withdrawPartially
+                // only covers funded processes. Written only when the value really
+                // moved: the same value twice, or a refused grant (2nd titular),
+                // is no event. The text names the holder by position only, never
+                // name, contact or IP (LF-100375).
+                $after = (bool) $holder->whatsapp_opt_in;
+                if ($after !== $before && $consent->proposal_id) {
+                    \App\Services\WhatsAppConsentHistory::byClient(
+                        (int) $consent->proposal_id,
+                        $consent->proposal?->proposal_status_id,
+                        $consent->consultant_id,
+                        (bool) $holder->first_holder,
+                        $after,
+                    );
+                }
+            });
         }
 
         return redirect()->route('public.rgpd.show', ['token' => $consent->token]);

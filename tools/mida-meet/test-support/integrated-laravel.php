@@ -4,7 +4,7 @@
  * Offline Laravel harness for the MIDA HTTP qualification run.
  *
  * This file is deliberately inert unless LF_MIDA_INTEGRATED_OFFLINE=1.  It
- * never loads .env files and refuses non-loopback worker/database settings.
+ * never loads workspace .env files and refuses non-loopback worker/database settings.
  * CLI commands provision synthetic fixtures, run allowlisted jobs or inspect the private test data.
  */
 
@@ -20,7 +20,7 @@ if (getenv('LF_MIDA_INTEGRATED_OFFLINE') !== '1') {
     integrated_fail('set LF_MIDA_INTEGRATED_OFFLINE=1 explicitly');
 }
 
-foreach (['.env', '.env.testing', 'bootstrap/cache/config.php'] as $forbidden) {
+foreach (['bootstrap/cache/config.php'] as $forbidden) {
     if (is_file($root.'/'.$forbidden)) {
         integrated_fail("refusing environment/config file: {$forbidden}");
     }
@@ -80,9 +80,18 @@ spl_autoload_register(static function (string $class) use ($root): void {
     }
 }, true, true);
 $app = require $root.'/bootstrap/app.php';
+// A real local Recall key may now exist in the worktree. Do not move/read it:
+// give Laravel an explicitly empty environment directory before bootstrapping.
+$offlineEnv = $run.'/empty-environment';
+if (! is_dir($offlineEnv)) mkdir($offlineEnv, 0700, true);
+foreach (['.env', '.env.testing'] as $forbidden) {
+    if (is_file($offlineEnv.'/'.$forbidden)) integrated_fail('offline environment directory must be empty');
+}
+$app->useEnvironmentPath($offlineEnv);
 $app->useStoragePath($run.'/storage');
 $app->instance('request', PHP_SAPI === 'cli-server' ? Illuminate\Http\Request::capture() : Illuminate\Http\Request::create($defaults['APP_URL']));
 $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+if (getenv('RECALL_API_KEY') !== '' || $app->environmentPath() !== $offlineEnv) integrated_fail('real environment must not enter the offline harness');
 
 // Confirm the effective connection, after Laravel has resolved configuration,
 // before any command capable of writing schema or data is allowed.
@@ -107,7 +116,7 @@ Illuminate\Support\Facades\Http::globalRequestMiddleware(static function ($reque
 // The harness must never deliver mail while still exercising Laravel's real
 // notification code and route stack.
 Illuminate\Support\Facades\Mail::fake();
-Illuminate\Support\Facades\Notification::fake();
+\Tests\Fixtures\MidaMeetingNotificationFake::install();
 
 use App\Models\MidaMeeting;
 use App\Models\User;

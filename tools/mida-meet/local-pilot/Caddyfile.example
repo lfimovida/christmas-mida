@@ -1,0 +1,51 @@
+# REVIEW TEMPLATE ONLY. Offline qualified; no public hostname provisioned.
+# Replace the .invalid hostname only after the operator approves the ingress plan.
+# Do not enable request/access logs: avatar URLs contain per-meeting tokens.
+{
+	admin off
+	auto_https off
+	persist_config off
+	# Proxy error logs can contain request URIs (including avatar tokens).
+	log default {
+		exclude http.log.error
+	}
+}
+
+http://:8443 {
+	# A site hostname is a Host matcher, not a network bind restriction.
+	bind 127.0.0.1
+	@callbacks {
+		host mida-pilot.example.invalid
+		method POST
+		path_regexp callback ^/api/mida-meet/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/(events|state|minutes)$
+	}
+	handle @callbacks {
+		reverse_proxy 127.0.0.1:8444 {
+			header_up X-Forwarded-Proto https
+			header_up X-Forwarded-Port 443
+		}
+	}
+
+	@recall {
+		host mida-pilot.example.invalid
+		method POST
+		path /webhook/recall
+	}
+	handle @recall {
+		reverse_proxy 127.0.0.1:8442
+	}
+
+	@worker_public {
+		host mida-pilot.example.invalid
+		method GET
+		path /avatar /ws/recall /ws/avatar /static/avatar.js /assets/mida.glb /assets/mida-fallback.png /vendor/three/build/three.module.js /vendor/three/build/three.core.js /vendor/three/examples/jsm/loaders/GLTFLoader.js /vendor/three/examples/jsm/utils/BufferGeometryUtils.js /vendor/three/examples/jsm/utils/SkeletonUtils.js
+	}
+	handle @worker_public {
+		reverse_proxy 127.0.0.1:8442
+	}
+
+	# Platform UI/login, worker /api/*, healthz, files and every other method/path stay private.
+	handle {
+		respond 404
+	}
+}

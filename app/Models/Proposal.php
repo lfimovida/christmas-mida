@@ -7,6 +7,7 @@ use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
 class Proposal extends Model
@@ -31,6 +32,7 @@ class Proposal extends Model
         'escriturado_at' => 'datetime',
         'banks_responded_at' => 'datetime',
         'banks_daily_reminder_last_sent_on' => 'date',
+        'banks_reminder_interval_business_days' => 'integer',
         'banks_auto_reminders_enabled' => 'boolean',
         'banks_first_sent_at' => 'datetime',
         'bank_choice_sent_at' => 'datetime',
@@ -258,6 +260,50 @@ class Proposal extends Model
                 $proposal->number = self::generateNumber();
             }
         });
+
+        // LF-100571: a deleted process keeps its number forever. Without this,
+        // deleting the highest-numbered process handed its number to the next
+        // one, and every link issued by number for the deleted process (emails,
+        // notifications) opened somebody else's.
+        static::deleting(function (Proposal $proposal) {
+            $number = (string) $proposal->number;
+            if ((int) $proposal->business_sector_id === ProcessAssignmentService::SECTOR_CREDIT
+                && ctype_digit($number)
+            ) {
+                self::raiseNumberHighWater((int) $number);
+            }
+        });
+    }
+
+    /** Scope of the credit row in process_number_sequences. */
+    private const NUMBER_SEQUENCE_SCOPE = 'credit';
+
+    /**
+     * LF-100571. Records $number as given, so generateNumber() never hands it
+     * out again even once no row carries it.
+     */
+    private static function raiseNumberHighWater(int $number): void
+    {
+        if (! Schema::hasTable('process_number_sequences')) {
+            return;
+        }
+
+        // The migration seeds the row; insertOrIgnore only covers a table
+        // restored without it. Then a single UPDATE: it takes the row lock
+        // that generateNumber() also takes first, so a create overlapping
+        // this delete waits for it and sees the raised value.
+        DB::table('process_number_sequences')->insertOrIgnore([
+            'scope'       => self::NUMBER_SEQUENCE_SCOPE,
+            'last_number' => 0,
+            'created_at'  => now(),
+            'updated_at'  => now(),
+        ]);
+        DB::table('process_number_sequences')
+            ->where('scope', self::NUMBER_SEQUENCE_SCOPE)
+            ->update([
+                'last_number' => DB::raw('GREATEST(last_number, ' . $number . ')'),
+                'updated_at'  => now(),
+            ]);
     }
 
     /**
@@ -267,6 +313,36 @@ class Proposal extends Model
      * so the two ranges cannot collide.
      */
     private const NUMBER_SEQUENCE_FLOOR = 5000;
+
+    /**
+     * LF-100373. The one identifier a process carries in its detail URL
+     * (/processos/detalhe/{key}): the number, which is what the lists and the
+     * emails quote, and the id only for a process that has no number yet.
+     */
+    public function detailKey(): string
+    {
+        return (string) ($this->number !== null && $this->number !== '' ? $this->number : $this->id);
+    }
+
+    /**
+     * Resolve a detail URL key inside $scope. The number wins; the id is only
+     * a fallback for links issued before LF-100373 (emails, notifications),
+     * and those ids are all far below the first number (5001), so a fallback
+     * hit can never be a different process than the link meant. A key that is
+     * also somebody's id therefore never overrides that somebody's number.
+     */
+    public static function findByDetailKey($scope, $key): ?self
+    {
+        $key = (string) $key;
+
+        // A number that exists but is outside $scope is a 404, never a fall
+        // through to the process whose id happens to equal it.
+        if (self::where('number', $key)->exists()) {
+            return (clone $scope)->where('number', $key)->first();
+        }
+
+        return ctype_digit($key) ? (clone $scope)->where('id', (int) $key)->first() : null;
+    }
 
     /**
      * Next process number: a bare sequence number ("5001", "5002", …).
@@ -301,6 +377,22 @@ class Proposal extends Model
      */
     public static function generateNumber(): string
     {
+        // LF-100571: numbers of deleted processes still count as given. The
+        // sequence row is locked BEFORE the proposals scan, in the same order
+        // as a delete (deleting hook, then the row), so a create overlapping
+        // the deletion of the highest process waits and reads the raised
+        // value instead of an older snapshot. The table may not exist yet
+        // while older migrations (the LF-349 backfill) number processes.
+        $deletedHigh = 0;
+        if (Schema::hasTable('process_number_sequences')) {
+            $sequence = DB::table('process_number_sequences')
+                ->where('scope', self::NUMBER_SEQUENCE_SCOPE);
+            if (DB::transactionLevel() > 0) {
+                $sequence->lockForUpdate();
+            }
+            $deletedHigh = (int) $sequence->value('last_number');
+        }
+
         $query = self::whereNotNull('number')
             ->where('number', '!=', '')
             ->orderByRaw("CAST(SUBSTRING_INDEX(number, '.', -1) AS UNSIGNED) DESC");
@@ -313,7 +405,7 @@ class Proposal extends Model
 
         $lastSeq = $last ? (int) Str::afterLast($last->number, '.') : 0;
 
-        return (string) (max($lastSeq, self::NUMBER_SEQUENCE_FLOOR) + 1);
+        return (string) (max($lastSeq, $deletedHigh, self::NUMBER_SEQUENCE_FLOOR) + 1);
     }
 
     /**
@@ -889,6 +981,26 @@ class Proposal extends Model
      * `withdraw()` responde `already_withdrawn` a uma segunda passagem, por isso
      * um ficheiro que entrasse agora não teria expurgo nenhum à frente.
      */
+    public const RGPD_WRITE_REFUSAL_WITHDRAWN = 'O titular retirou o consentimento RGPD (Recusado RGPD): o processo está fechado e já não aceita alterações nem notas.';
+    public const RGPD_WRITE_REFUSAL_NOT_GIVEN = 'O consentimento RGPD deste processo expirou ou não foi dado (Recusado RGPD): o processo está fechado e já não aceita alterações nem notas.';
+    public const RGPD_CLOSED_REFUSAL_WITHDRAWN = 'O titular retirou o consentimento RGPD: este processo já não aceita dados novos do cliente.';
+    public const RGPD_CLOSED_REFUSAL_NOT_GIVEN = 'O consentimento RGPD deste processo expirou ou não foi dado: este processo já não aceita dados novos do cliente.';
+
+    /**
+     * LF-100600: o texto de um processo fechado pelo RGPD. «Retirou» só quando
+     * o titular assinou e depois saiu (assinada + rejeitada); uma recusa ou
+     * expiração nunca teve assinatura.
+     */
+    public static function rgpdClosedRefusalFor(int $proposalId): string
+    {
+        $withdrawn = ProposalRgpdConsent::where('proposal_id', $proposalId)
+            ->whereNotNull('signed_at')
+            ->whereNotNull('rejected_at')
+            ->exists();
+
+        return $withdrawn ? self::RGPD_CLOSED_REFUSAL_WITHDRAWN : self::RGPD_CLOSED_REFUSAL_NOT_GIVEN;
+    }
+
     public function rgpdWithdrawn(): bool
     {
         if ($this->stage === 'Recusado RGPD') {
@@ -924,9 +1036,69 @@ class Proposal extends Model
      */
     public function rgpdRefusedWriteRefusal(): ?string
     {
-        return in_array($this->stage, self::WRITE_LOCKED_STAGES, true)
-            ? 'O titular recusou o consentimento RGPD (Recusado RGPD): o processo está fechado e já não aceita alterações nem notas.'
-            : null;
+        if (! in_array($this->stage, self::WRITE_LOCKED_STAGES, true)) {
+            return null;
+        }
+
+        // LF-100600: «retirou» só se assinou e saiu; senão expirou ou não foi dado.
+        return self::rgpdClosedRefusalFor((int) $this->id) === self::RGPD_CLOSED_REFUSAL_WITHDRAWN
+            ? self::RGPD_WRITE_REFUSAL_WITHDRAWN
+            : self::RGPD_WRITE_REFUSAL_NOT_GIVEN;
+    }
+
+    /**
+     * #691 F4: the ONE rule that decides whether staff may run (and confirm)
+     * the OCR of a titular's Cartão de Cidadão. null = allowed; otherwise the
+     * pt-PT reason shown to the user. Change the policy here and nowhere else:
+     * the extract/confirm endpoints (ExtractsCitizenCard, before AND after the
+     * provider call) and the detail page's «Extrair dados do CC» controls all
+     * read this method.
+     *
+     * Positive gate, fail closed: THAT titular must have a live consent on this
+     * process — his most recent non-superseded row, signed and neither refused
+     * nor withdrawn. Pending, missing (no row ever, including pre-flow legacy
+     * processes and the pre-22/05/2026 single-consent shape), superseded,
+     * refused or withdrawn all refuse. A withdrawal by any titular of the
+     * process also refuses (the process is being purged), and so does the
+     * terminal «Recusado RGPD» stage. Manual entry of the same fields is not
+     * affected: only the automated processing of the document is.
+     */
+    public function citizenCardOcrConsentRefusal(int $accountHolderId, bool $lock = false): ?string
+    {
+        // One read of the live consents for both questions below. With $lock
+        // (the OCR endpoints, inside their transaction) it is a locking, current
+        // read: a supersede/withdrawal committed after the transaction's read
+        // view opened is seen, or MariaDB's snapshot isolation refuses it with
+        // 1020, which the endpoint answers as 409 — never a stale "signed".
+        $live = $this->proposalRgpdConsents()
+            ->whereNull('superseded_at')
+            ->when($lock, fn ($query) => $query->lockForUpdate())
+            ->orderByDesc('id')
+            ->get();
+
+        // rgpdWithdrawn(), from the same rows: the terminal stage, or a titular
+        // who signed and then left.
+        $withdrawn = $this->stage === 'Recusado RGPD'
+            || $live->contains(fn ($c) => $c->signed_at !== null && $c->rejected_at !== null);
+        if ($this->rgpdRefusedWriteRefusal() !== null || $withdrawn) {
+            return 'O consentimento RGPD foi recusado ou retirado neste processo: a leitura automática do CC não está disponível.';
+        }
+
+        $consent = $live->first(fn ($c) => (int) $c->account_holder_id === $accountHolderId);
+
+        if ($consent === null || $consent->signed_at === null) {
+            if ($consent?->rejected_at !== null) {
+                return 'Este titular recusou o consentimento RGPD: a leitura automática do CC não está disponível.';
+            }
+
+            return 'Este titular ainda não assinou o consentimento RGPD: a leitura automática do CC só fica disponível depois da assinatura.';
+        }
+
+        if ($consent->rejected_at !== null) {
+            return 'Este titular retirou o consentimento RGPD: a leitura automática do CC não está disponível.';
+        }
+
+        return null;
     }
 
     public function outgoingSendRefusal(): ?string
@@ -1116,7 +1288,15 @@ class Proposal extends Model
      * The Cartão de Cidadão is the one mandatory identity document on the public
      * docs link: every holder must have a CC, either provided at creation or
      * uploaded into the CC slot (pending counts — the client is about to submit
-     * it). Passport / título de residência do NOT satisfy this. Blocks submission.
+     * it). Blocks submission.
+     *
+     * LF-1104: the document comes from the holder (identity_document_type,
+     * null = Cartão de Cidadão, see HolderIdentity). A holder registered with
+     * a passport / título de residência / other meets it with one file of
+     * that type; a CC holder still needs the frente and the verso. A complete
+     * CC meets it for every holder (it was the only way before LF-1104, and a
+     * process that passed then must not block now). A document of another
+     * type than the holder's does not count.
      */
     public function ccRequirementMet(): bool
     {
@@ -1131,27 +1311,32 @@ class Proposal extends Model
             return true; // financing type doesn't request a CC — nothing to enforce
         }
 
-        $holderIds = $details->accountHolders()->pluck('id');
+        $holders = $details->accountHolders()->get(['id', 'identity_document_type']);
+        $holderIds = $holders->pluck('id');
         if ($holderIds->isEmpty()) {
             return false;
         }
 
-        // Every Cartão de Cidadão document for these holders, with its side —
-        // both the identity CC given at creation (cc_side) and the CC uploaded
-        // into the slot, pending or submitted (document_side). Each holder must
-        // have BOTH the frente (front) and the verso (back).
+        // Every identity document for these holders, with its side and type —
+        // both the identity document given at creation (cc_side) and the one
+        // uploaded into the slot, pending or submitted (document_side). A slot
+        // upload without a type is a CC (every upload before LF-1104).
         $ccDocs = Document::whereIn('account_holder_id', $holderIds)
             ->where('is_sensitive', true)
             ->where(function ($q) use ($ccReq) {
-                $q->where(function ($i) {
-                    $i->where('document_type', 'cc')
-                      ->where(fn ($s) => $s->where('identity_document_type', 'cc')->orWhereNull('identity_document_type'));
-                })->orWhere('funding_required_document_id', $ccReq->id);
+                $q->where('document_type', 'cc')
+                  ->orWhere('funding_required_document_id', $ccReq->id);
             })
-            ->get(['account_holder_id', 'document_side', 'cc_side']);
+            ->get(['account_holder_id', 'document_side', 'cc_side', 'identity_document_type']);
 
-        foreach ($holderIds as $hid) {
-            $sides = $ccDocs->where('account_holder_id', $hid)
+        foreach ($holders as $holder) {
+            $docs = $ccDocs->where('account_holder_id', $holder->id);
+            $type = \App\Support\HolderIdentity::type($holder->identity_document_type);
+            if (!\App\Support\HolderIdentity::isCc($type)
+                && $docs->contains(fn ($d) => \App\Support\HolderIdentity::documentType($d) === $type)) {
+                continue;
+            }
+            $sides = $docs->filter(fn ($d) => \App\Support\HolderIdentity::isCc($d->identity_document_type))
                 ->map(fn ($d) => $d->document_side ?? $d->cc_side)
                 ->filter()
                 ->unique();
@@ -1196,7 +1381,7 @@ class Proposal extends Model
         if (!($details instanceof FundingProposal)) {
             return ['checklist' => [], 'other_documents_count' => 0];
         }
-        $requirements = \App\Support\FundingDocumentsMode::rows($details->financing_type);
+        $requirements = \App\Support\FundingDocumentsMode::rowsForProposal($details->financing_type, $this->id);
         $holders = $details->accountHolders()->orderByDesc('first_holder')->orderBy('id')->get();
         $holderIds = $holders->pluck('id');
         // One batch also covers legacy holder-bound attachments/identification.
@@ -1206,9 +1391,11 @@ class Proposal extends Model
         $slots = $documents->filter(fn ($doc) => (int) $doc->proposal_id === (int) $this->id
             && $doc->funding_required_document_id !== null && $doc->submitted_at !== null)
             ->groupBy(fn ($doc) => $doc->funding_required_document_id . ':' . ($doc->account_holder_id ?? 'null'));
+        // LF-1104: the identity document of each holder's own type.
+        $holderTypes = $holders->mapWithKeys(fn ($h) => [$h->id => \App\Support\HolderIdentity::type($h->identity_document_type)]);
         $identities = $documents->filter(fn ($doc) => $holderIds->contains($doc->account_holder_id)
             && $doc->document_type === 'cc' && $doc->is_sensitive
-            && (!$doc->identity_document_type || $doc->identity_document_type === 'cc'))->groupBy('account_holder_id');
+            && \App\Support\HolderIdentity::documentType($doc) === $holderTypes[$doc->account_holder_id])->groupBy('account_holder_id');
         $rows = [];
         $staffIds = [];
         foreach ($requirements as $req) {
@@ -1335,9 +1522,10 @@ class Proposal extends Model
         $holders = $details->accountHolders()
             ->orderByDesc('first_holder')
             ->orderBy('id')
-            ->get(['id', 'name', 'first_holder']);
+            ->get(['id', 'name', 'first_holder', 'identity_document_type']);
         $holderIds = $holders->pluck('id');
         $holderLabels = $this->fundingHolderLabels($holders);
+        $holderTypes = $holders->mapWithKeys(fn ($h) => [$h->id => \App\Support\HolderIdentity::type($h->identity_document_type)]);
 
         // All funding-required uploads for this proposal (a slot may now hold
         // several files), grouped by required-doc id. Includes shared docs,
@@ -1349,16 +1537,12 @@ class Proposal extends Model
             ->get()
             ->groupBy('funding_required_document_id');
 
-        // Holders that already provided a Cartão de Cidadão at creation satisfy
-        // the CC requirement without a second upload. Other identity documents
-        // (passport, título de residência, etc.) do NOT count — the CC is still
-        // required. (Legacy docs predate identity_document_type → null = cc.)
-        $identityHolderIds = Document::whereIn('account_holder_id', $holderIds)
-            ->where('document_type', 'cc')
-            ->where('is_sensitive', true)
-            ->where(function ($q) {
-                $q->where('identity_document_type', 'cc')->orWhereNull('identity_document_type');
-            })
+        // Holders that already provided their identity document at creation
+        // satisfy the identity requirement without a second upload. LF-1104:
+        // the document of the holder's own type (passport for a passport
+        // holder); one of another type does NOT count. (Legacy docs predate
+        // identity_document_type → null = cc.)
+        $identityHolderIds = \App\Support\HolderIdentity::onFileQuery($holders)
             ->pluck('account_holder_id')
             ->unique();
 
@@ -1382,7 +1566,10 @@ class Proposal extends Model
                 foreach ($holderIds as $hid) {
                     $slots[] = [
                         'required_document_id' => $req->id,
-                        'title'                => $req->title,
+                        // LF-1104: the reminder asks for the holder's own document.
+                        'title'                => $isCC && !\App\Support\HolderIdentity::isCc($holderTypes[$hid] ?? null)
+                            ? \App\Support\HolderIdentity::label($holderTypes[$hid])
+                            : $req->title,
                         'account_holder_id'    => $hid,
                         'holder_name'          => $holderLabels[$hid] ?? null,
                         'filled'               => $uploadedForReq->contains('account_holder_id', $hid)
@@ -1481,7 +1668,8 @@ class Proposal extends Model
             return $empty;
         }
 
-        $requiredDocs = \App\Support\FundingDocumentsMode::rows($details->financing_type);
+        // LF-1101: os pedidos «Outros documentos» entram no ciclo de validação.
+        $requiredDocs = \App\Support\FundingDocumentsMode::rowsForProposal($details->financing_type, $this->id);
         if ($requiredDocs->isEmpty()) {
             return $empty;
         }
@@ -1493,7 +1681,7 @@ class Proposal extends Model
         $holders = $details->accountHolders()
             ->orderByDesc('first_holder')
             ->orderBy('id')
-            ->get(['id', 'name', 'first_holder']);
+            ->get(['id', 'name', 'first_holder', 'identity_document_type']);
         $holderIds = $holders->pluck('id');
         $holderLabels = $this->fundingHolderLabels($holders);
         $holderOrder = $holderIds->values()->flip()->all();
@@ -1532,8 +1720,11 @@ class Proposal extends Model
                 continue;
             }
             $files[$doc->id] = [
+                // LF-1104: a passport in the identity slot is named «Passaporte».
                 'label'  => self::composeDocumentLabel(
-                    $titleById[$doc->funding_required_document_id] ?? 'Documento',
+                    $doc->identity_document_type && !\App\Support\HolderIdentity::isCc($doc->identity_document_type)
+                        ? \App\Support\HolderIdentity::label($doc->identity_document_type)
+                        : ($titleById[$doc->funding_required_document_id] ?? 'Documento'),
                     $doc->fieldLabel() ?: $doc->name
                 ),
                 'holder' => $multiHolder ? ($holderLabels[$doc->account_holder_id] ?? null) : null,
@@ -1543,20 +1734,21 @@ class Proposal extends Model
             ];
         }
 
-        // Identity CC given at creation shows in the CC slot, so it is validated
-        // there too. Same condition as the checklist: a per-holder CC slot.
+        // Identity document given at creation shows in the CC slot, so it is
+        // validated there too. Same condition as the checklist: a per-holder CC
+        // slot, and (LF-1104) the document of the holder's own type.
         $ccReq = $requiredDocs->first(fn ($r) => $r->isCcSlot());
         if ($ccReq && $ccReq->is_per_holder && $holderIds->isNotEmpty()) {
-            foreach (Document::whereIn('account_holder_id', $holderIds)
-                ->where('document_type', 'cc')
-                ->where('is_sensitive', true)
-                ->where(function ($q) {
-                    $q->where('identity_document_type', 'cc')->orWhereNull('identity_document_type');
-                })
+            foreach (\App\Support\HolderIdentity::onFileQuery($holders)
                 ->whereNull('purged_at')
                 ->get() as $doc) {
                 $files[$doc->id] = [
-                    'label'  => self::composeDocumentLabel($ccReq->title, $doc->identityLabel()),
+                    'label'  => self::composeDocumentLabel(
+                        \App\Support\HolderIdentity::isCc($doc->identity_document_type)
+                            ? $ccReq->title
+                            : \App\Support\HolderIdentity::label($doc->identity_document_type),
+                        $doc->identityLabel()
+                    ),
                     'holder' => $multiHolder ? ($holderLabels[$doc->account_holder_id] ?? null) : null,
                     'holder_order' => $holderOrder[$doc->account_holder_id] ?? PHP_INT_MAX,
                     'status' => $doc->review_status ?: 'pending',

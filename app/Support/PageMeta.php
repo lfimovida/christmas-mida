@@ -47,6 +47,7 @@ final class PageMeta
         'favorites' => ['Favoritos', 'Os imóveis que guardou como favoritos no site do Grupo L&F.'],
         'login' => ['Iniciar sessão', 'Área reservada aos membros do Grupo L&F.'],
         'password.request' => ['Recuperar palavra-passe', 'Recupere o acesso à área reservada do Grupo L&F.'],
+        'cofinanced-projects' => ['Projetos cofinanciados','Projeto FMB Connect.AI, cofinanciado pelo Plano de Recuperação e Resiliência e pela União Europeia — NextGenerationEU (Linha IA nas PME).',],
     ];
 
     /** Rotas públicas com token no URL: nunca indexar, nunca canonical. */

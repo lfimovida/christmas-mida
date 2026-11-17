@@ -9,7 +9,9 @@ use App\Models\User;
 use App\Models\UserMailbox;
 use App\Services\EmailNotificationService;
 use App\Services\MockModeService;
+use App\Models\ProcessEmailSuggestion;
 use App\Services\ProcessEmail\AttachmentStore;
+use App\Services\ProcessEmail\EmailTriage;
 use App\Services\ProcessEmail\MailboxEmailSender;
 use App\Services\ProcessEmail\MailboxLinker;
 use App\Services\ProcessEmail\MailboxLiveReader;
@@ -133,8 +135,11 @@ class MailboxController extends Controller
 
             $processes = $this->processesFor($user, $page->getCollection()->pluck('proposal_id')->filter()->unique()->all());
 
+            // LF-100456 — os emails com uma sugestão da triagem à espera dela.
+            $suggested = EmailTriage::pendingFor($user, $page->getCollection()->whereNull('proposal_id')->pluck('id')->all());
+
             $emails = [
-                'data'         => $page->getCollection()->map(fn (ProcessEmail $e) => $this->listPayload($e, $processes))->values()->all(),
+                'data'         => $page->getCollection()->map(fn (ProcessEmail $e) => $this->listPayload($e, $processes) + ['suggested' => $suggested->has($e->id)])->values()->all(),
                 'current_page' => $page->currentPage(),
                 'last_page'    => $page->lastPage(),
                 'total'        => $page->total(),
@@ -150,6 +155,13 @@ class MailboxController extends Controller
             'filters'  => ['pasta' => $folder, 'q' => $search, 'desde' => $since?->toDateString(), 'ate' => $until?->toDateString()],
             'unread'   => ProcessEmailController::unreadCount($user),
             'send'     => self::sendState($mailbox),
+            'aiEnabled' => ProcessEmailSummarizer::enabled(),
+            'aiNotice' => EmailAiSummaryController::AI_NOTICE,
+            // #787 review MED-4 — the summaries read the synced index only: since when.
+            'indexSince' => ProcessEmailSummarizer::enabled() ? \App\Services\ProcessEmail\EmailAiSummarizer::indexedSince($user) : null,
+            'summaryPeriod' => ProcessEmailSummarizer::enabled() || config('services.mida.email_context_enabled', false)
+                ? EmailAiSummaryController::visit((int) $user->id, $request->query('summary_visit'))
+                : null,
         ]);
     }
 
@@ -181,7 +193,7 @@ class MailboxController extends Controller
         $proposal = self::processRoute($user, $original);
         if ($proposal) {
             if ($proposal->stage === 'Recusado RGPD') {
-                abort(403, 'O titular retirou o consentimento RGPD: este processo já não aceita dados novos do cliente.', ['X-Refusal-Reason' => '1']);
+                abort(403, \App\Models\Proposal::rgpdClosedRefusalFor((int) $proposal->id), ['X-Refusal-Reason' => '1']);
             }
             $email = $processSender->send(
                 $user,
@@ -264,6 +276,78 @@ class MailboxController extends Controller
         $linker->link($user, $email, $proposal);
 
         return redirect()->back()->with('success', 'Email ligado ao processo ' . self::processLabel($proposal) . '.');
+    }
+
+    /**
+     * LF-100456 — «É deste processo»: a sugestão da triagem confirmada. Liga
+     * o email como o «Ligar a um processo» (MailboxLinker: lê o texto e os
+     * anexos do servidor agora, relê o processo e a etapa) e só depois marca a
+     * sugestão como confirmada.
+     */
+    public function confirmSuggestion(Request $request, MailboxLinker $linker, $emailId)
+    {
+        $user = $this->assertCanUseMailbox();
+        $email = $this->ownEmail($user, $emailId);
+        $suggestion = EmailTriage::pendingFor($user, [(int) $email->id])->get($email->id);
+        $proposal = $suggestion
+            ? ProcessEmailAccess::scopeProposals(Proposal::query(), $user)->find((int) $suggestion->proposal_id)
+            : null;
+        if (! $suggestion || ! $proposal) {
+            throw ValidationException::withMessages(['suggestion' => 'Esta sugestão já não está disponível.']);
+        }
+
+        $linker->link($user, $email, $proposal);
+        ProcessEmailSuggestion::whereKey($suggestion->id)->update(['status' => ProcessEmailSuggestion::STATUS_CONFIRMED, 'decided_at' => now(), 'updated_at' => now()]);
+
+        $message = 'Email ligado ao processo ' . self::processLabel($proposal) . '.';
+
+        return $request->wantsJson()
+            ? response()->json(['message' => $message])
+            : redirect()->back()->with('success', $message);
+    }
+
+    /** LF-100456 — «Não é»: a sugestão sai; o email fica na caixa, sem processo. */
+    public function rejectSuggestion(Request $request, $emailId)
+    {
+        $user = $this->assertCanUseMailbox();
+        $email = $this->ownEmail($user, $emailId);
+        $updated = ProcessEmailSuggestion::where('process_email_id', $email->id)
+            ->where('user_id', $user->id)
+            ->where('status', ProcessEmailSuggestion::STATUS_PENDING)
+            ->update(['status' => ProcessEmailSuggestion::STATUS_REJECTED, 'decided_at' => now(), 'updated_at' => now()]);
+        if (! $updated) {
+            throw ValidationException::withMessages(['suggestion' => 'Esta sugestão já não está disponível.']);
+        }
+
+        $message = 'Sugestão rejeitada: o email fica só na tua caixa.';
+
+        return $request->wantsJson()
+            ? response()->json(['message' => $message])
+            : redirect()->back()->with('success', $message);
+    }
+
+    /**
+     * LF-100456 — o que a página mostra de uma sugestão (só a dona a vê).
+     *
+     * @return array{proposal_id: int, number: string, holder: ?string, confidence: ?int, reason: string}|null
+     */
+    public static function suggestionPayload(?ProcessEmailSuggestion $s, array $holders = []): ?array
+    {
+        if (! $s) {
+            return null;
+        }
+        $proposal = Proposal::find($s->proposal_id);
+        if (! $proposal) {
+            return null;
+        }
+
+        return [
+            'proposal_id' => $proposal->id,
+            'number'      => self::processLabel($proposal),
+            'holder'      => $holders[$proposal->id] ?? (self::firstHolders([$proposal->id])[$proposal->id] ?? null),
+            'confidence'  => $s->confidence,
+            'reason'      => ProcessEmailSuggestion::reasonLabel($s->reason),
+        ];
     }
 
     /** O seletor de «Ligar a um processo»: os processos dela, por número ou titular. */
@@ -414,7 +498,7 @@ class MailboxController extends Controller
             ->mapWithKeys(fn (Proposal $p) => [$p->id => [
                 'id'     => $p->id,
                 'number' => self::processLabel($p),
-                'url'    => route('process.detail', ['processId' => $p->id]) . '#email-do-processo',
+                'url'    => route('process.detail', ['processId' => $p->detailKey()]) . '#email-do-processo',
             ]])
             ->all();
     }
@@ -487,6 +571,13 @@ class MailboxController extends Controller
             'truncated'  => (bool) $e->truncated,
             'date_label' => $e->sent_at?->format('d-m-Y H:i'),
             'can_reply'  => ! $withdrawn,
+            // LF-1551 — também um email do índice (sem processo), com o texto
+            // que o servidor acabou de dar (lê-se outra vez, na hora, ao
+            // resumir). Um email ligado segue a regra do processo.
+            'can_summarize' => ProcessEmailSummarizer::enabled() && ! $withdrawn && $e->purged_at === null
+                && ($e->proposal_id === null
+                    ? $live !== null && trim((string) $live->text) !== ''
+                    : trim((string) $e->body_text) !== '' && ProcessEmailAccess::allows($user, $proposal)),
             // O estado de envio DESTE email (o interruptor do caminho por onde
             // a resposta sai), o mesmo que o send() aplica.
             'send'       => self::sendState(
@@ -494,6 +585,10 @@ class MailboxController extends Controller
                 self::processRoute($user, $e) ? 'process_email_reply' : 'mailbox_email_send',
             ),
             'can_link'   => $e->proposal_id === null && $liveError === null,
+            // LF-100456 — «parece do processo X»: ela confirma ou rejeita.
+            'suggestion' => $e->proposal_id === null
+                ? self::suggestionPayload(EmailTriage::pendingFor($user, [(int) $e->id])->get($e->id))
+                : null,
             'attachments' => $attachments ?? $e->attachments->map(function (ProcessEmailAttachment $a) {
                 $stored = $a->status === ProcessEmailAttachment::STATUS_STORED;
                 $url = $stored ? route('process-email.attachment', ['attachmentId' => $a->id]) : null;

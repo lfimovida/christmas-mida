@@ -25,6 +25,10 @@ use Tests\TestCase;
  * dois abaixo: o Coordenador (regional) continua a ter a página, o Nacional
  * não, e a Mida diz o mesmo que a rota nos dois.
  *
+ * LF-1503 (André 22/10): o Nacional volta a ter «Rever Propostas», com a rede
+ * toda. A Mida, pela mesma regra, volta a servi-lo; a recusa fica provada com
+ * o Diretor de Operações.
+ *
  * NOTA: precisa de MySQL (as migrações são MySQL-only).
  */
 class MidaReviewProposalsDestinationTest extends TestCase
@@ -73,26 +77,22 @@ class MidaReviewProposalsDestinationTest extends TestCase
     }
 
     /**
-     * PR #412 — o Coordenador Nacional deixou de rever propostas. A âncora
-     * positiva é o Coordenador regional, com o MESMO pedido e o mesmo
-     * caminho: sem ela, uma Mida que recusasse toda a gente passava aqui.
+     * LF-1503 — o Coordenador Nacional volta a rever propostas (a recusa do
+     * PR #412 foi revertida pelo André a 22/10). A Mida diz o mesmo que a
+     * rota e o cartão.
      */
-    public function test_the_national_coordinator_is_refused_like_the_route_since_412(): void
+    public function test_the_national_coordinator_is_offered_the_page_again_since_lf_1503(): void
     {
-        $regional = $this->userWithRole('Coordinator');
-        $this->assertTrue($this->ask($regional)['ok']);
-
         $user = $this->userWithRole('NationalCoordinator');
-        $this->assertFalse(ReviewProposalsAccess::allows($user));
-        $this->actingAs($user)->get(route('proposal.review'))->assertNotFound();
+        $this->assertTrue(ReviewProposalsAccess::allows($user));
+        $this->actingAs($user)->get(route('proposal.review'))->assertOk();
         $this->actingAs($user)->get(route('homepage'))
-            ->assertInertia(fn ($page) => $page->where('routeAccess.reviewProposals', false));
+            ->assertInertia(fn ($page) => $page->where('routeAccess.reviewProposals', true));
 
         $result = $this->ask($user);
 
-        $this->assertFalse($result['ok']);
-        $this->assertArrayNotHasKey('navigation', $result);
-        $this->assertStringContainsString('Não tem acesso', $result['content']);
+        $this->assertTrue($result['ok']);
+        $this->assertArrayHasKey('navigation', $result);
     }
 
     public function test_a_role_the_route_refuses_is_refused_by_the_mida_too(): void

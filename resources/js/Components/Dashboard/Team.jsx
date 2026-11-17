@@ -295,8 +295,8 @@ export default function TeamDashboard({ resultados }) {
         ? (selectedMember ? { user_id: selectedMember } : networkParam)
         : branchParam;
 
-    // No link where «Rever Propostas» refuses the viewer (the Coordenador
-    // Nacional — NationalCoordinatorBlockedRoutes): the counter stays, unlinked.
+    // No link where «Rever Propostas» refuses the viewer (ReviewProposalsAccess;
+    // the Coordenador Nacional is served again since LF-1503): the counter stays, unlinked.
     const canReview = usePage().props?.routeAccess?.reviewProposals !== false;
 
     const policiesLink = (policyStatusId = null) => canReview && route('proposal.review', {

@@ -68,7 +68,7 @@ class TeamDashboardPendingDrilldownTest extends TestCase
     {
         parent::setUp();
 
-        foreach (['Consultant', 'JuniorDistrictDirector'] as $role) {
+        foreach (['Consultant', 'JuniorDistrictDirector', 'TeamDirector'] as $role) {
             Role::findOrCreate($role, 'web');
         }
 
@@ -256,6 +256,49 @@ class TeamDashboardPendingDrilldownTest extends TestCase
             $counted,
             $listed,
             'o «Mais >>» de «Pendentes» não abre o conjunto que o cartão contou'
+        );
+    }
+
+    /**
+     * LF-100264 — a âncora para o Diretor de Equipa: o número do cartão é o
+     * número da lista do «Mais >>».
+     *
+     * Um DE com C1 abaixo e C2 abaixo de C1. O contador sempre contou a
+     * subárvore; a lista intersectava com getTeamMembers(), que para um DE são
+     * só os diretos, e o C2 caía fora (56 contra 27 na validação em browser).
+     * Decisão do André (20/10): para VER, a equipa do DE é a estrutura toda.
+     * Comparam-se ids, não só contagens, e com ruído (aprovada, alheio) para a
+     * igualdade não ser a de dois conjuntos vazios.
+     */
+    public function test_a_team_directors_card_and_its_list_count_the_same_two_levels(): void
+    {
+        $de = $this->person('DE da âncora', 'TeamDirector');
+        $c1 = $this->person('C1 da âncora', 'Consultant', $de);
+        $c2 = $this->person('C2 da âncora', 'Consultant', $c1);
+
+        $pendingC1 = $this->proposal($c1, $this->pending['insurance-pending-validation']);
+        $pendingC2 = $this->proposal($c2, $this->pending['insurance-pending-payment']);
+        $this->proposal($c2, $this->approved);
+        $this->proposal($this->stranger, $this->pending['insurance-pending-validation']);
+
+        $resultados = $this->teamPayload($de);
+
+        $counted = [$pendingC1->id, $pendingC2->id];
+        sort($counted);
+
+        $this->assertContains($c2->id, $resultados['team']['scope_ids'], 'o cartão já não chega ao C2');
+        $this->assertSame(2, $resultados['proposals_insurance']['pendentes']);
+        $this->assertFalse($resultados['team']['drilldown_limited'], 'o separador ainda avisa que a lista vem mais curta');
+
+        $listed = $this->listedProposalIds(
+            $de,
+            $this->drilldownParams($resultados, $this->pendingArgumentShippedBy('Team'))
+        );
+
+        $this->assertSame(
+            $counted,
+            $listed,
+            'o «Mais >>» do DE não abre o que o cartão contou (o C2 de 2.º nível cai fora?)'
         );
     }
 

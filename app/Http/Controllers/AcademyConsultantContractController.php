@@ -6,6 +6,7 @@ use App\Models\AcademyConsultantContract;
 use App\Models\AcademyTrainee;
 use App\Services\Academy\AcademyConsultantContractService;
 use App\Support\ConsultantContractAccess;
+use App\Support\PortugueseIds;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\Rule;
@@ -90,7 +91,17 @@ class AcademyConsultantContractController extends Controller
             $contract->loadMissing(['validator:id,name', 'rejecter:id,name']);
         }
 
+        // LF-1509 — antes da minuta, o formando confirma os dados quando falta
+        // algum ou algum foi lido do Cartão de Cidadão. A leitura do CC (se
+        // ligada) corre aqui, uma vez por contrato, e só preenche o que falta.
+        $confirmation = null;
+        if (!$readOnly && $this->service->needsConfirmation($contract, $trainee)) {
+            $this->service->prefillFromCitizenCard($trainee, $contract);
+            $confirmation = $this->service->confirmationForm($trainee, $contract);
+        }
+
         return Inertia::render('Academy/Trainee/Contract', [
+            'confirmation' => $confirmation,
             'trainee' => $trainee ? [
                 'id' => $trainee->id,
                 'status' => $trainee->status,
@@ -122,7 +133,97 @@ class AcademyConsultantContractController extends Controller
             abort(404);
         }
 
+        // LF-1509 — a minuta só sai depois de o formando confirmar os dados.
+        if ($kind === AcademyConsultantContractService::KIND_MINUTA && !$readOnly
+            && $this->service->needsConfirmation($contract, $access[0])) {
+            return redirect()->route('academy.trainee.contract')
+                ->withErrors(['error' => 'Antes de descarregar a minuta, confirme os seus dados no formulário desta página.']);
+        }
+
         return $this->service->fileResponse($contract, $kind);
+    }
+
+    /**
+     * LF-1509 — o formando confirma ou completa os dados da minuta. Só os SEUS:
+     * o formando e o contrato vêm da sessão (ownContract), nunca do pedido.
+     */
+    public function confirmData(Request $request)
+    {
+        [$trainee, $contract] = $this->ownContract();
+        if (!$contract || !$trainee) {
+            abort(404, 'Ainda não há contrato disponível.');
+        }
+
+        // Sem candidatura não há onde gravar (needsConfirmation já não mostra o formulário).
+        if (!$trainee->candidate) {
+            return redirect()->route('academy.trainee.contract')
+                ->withErrors(['error' => 'Não foi possível guardar os dados: a sua inscrição na Academia não foi encontrada. Fale com a Academia.']);
+        }
+
+        if (!$this->service->needsConfirmation($contract, $trainee)) {
+            return redirect()->route('academy.trainee.contract')
+                ->withErrors(['error' => 'Os dados deste contrato já não podem ser alterados aqui. Fale com a Academia se algum estiver errado.']);
+        }
+
+        $trainee->loadMissing('user');
+        $ibanEditable = trim((string) $trainee->user?->iban) === '';
+
+        $request->merge([
+            'nif' => preg_replace('/\s+/', '', (string) $request->input('nif')),
+            'iban' => strtoupper(preg_replace('/\s+/', '', (string) $request->input('iban'))),
+        ]);
+
+        $validated = $request->validate([
+            'nome_completo' => 'required|string|max:150',
+            'data_nascimento' => 'required|date_format:Y-m-d|before:today',
+            'nif' => ['required', 'string', function ($attribute, $value, $fail) {
+                if (PortugueseIds::nif($value) === null) {
+                    $fail('O NIF não é válido. Confirme os 9 algarismos.');
+                }
+            }],
+            'numero_cc' => ['required', 'string', 'max:20', 'regex:/^[0-9A-Za-z][0-9A-Za-z \-]{5,19}$/'],
+            'validade_cc' => 'required|date_format:Y-m-d|after:today',
+            'morada' => 'required|string|max:255',
+            'codigo_postal' => ['required', 'regex:/^\d{4}-\d{3}$/'],
+            'localidade' => 'required|string|max:100',
+            'telemovel' => ['required', 'string', 'max:20', 'regex:/^\+?[0-9 ]{9,19}$/'],
+            'iban' => $ibanEditable ? ['required', 'regex:/^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$/'] : ['nullable'],
+        ], [
+            'nome_completo.required' => 'Indique o nome completo.',
+            'data_nascimento.required' => 'Indique a data de nascimento.',
+            'data_nascimento.before' => 'A data de nascimento tem de ser anterior a hoje.',
+            'data_nascimento.date_format' => 'Indique a data de nascimento.',
+            'nif.required' => 'Indique o NIF.',
+            'numero_cc.required' => 'Indique o n.º do Cartão de Cidadão.',
+            'numero_cc.regex' => 'O n.º do Cartão de Cidadão tem um formato inválido.',
+            'numero_cc.max' => 'O n.º do Cartão de Cidadão tem um formato inválido.',
+            'validade_cc.required' => 'Indique a validade do Cartão de Cidadão.',
+            'validade_cc.date_format' => 'Indique a validade do Cartão de Cidadão.',
+            'validade_cc.after' => 'O Cartão de Cidadão tem de estar dentro da validade.',
+            'morada.required' => 'Indique a morada.',
+            'codigo_postal.required' => 'Indique o código postal.',
+            'codigo_postal.regex' => 'O código postal tem de ter o formato 0000-000.',
+            'localidade.required' => 'Indique a localidade.',
+            'telemovel.required' => 'Indique o telemóvel.',
+            'telemovel.regex' => 'O telemóvel não é válido.',
+            'iban.required' => 'Indique o IBAN.',
+            'iban.regex' => 'O IBAN não é válido.',
+        ]);
+
+        // LF-1509 — o email não entra: liga a candidatura ao utilizador
+        // (READ_ONLY_FIELDS) e um email enviado no pedido é ignorado.
+        $validated['nif'] = PortugueseIds::nif($validated['nif']);
+        // Um n.º de CC com o formato e o dígito de controlo certos fica como vem impresso.
+        $validated['numero_cc'] = PortugueseIds::citizenCardNumber($validated['numero_cc']) ?? trim($validated['numero_cc']);
+        $validated = array_map(fn ($v) => is_string($v) ? trim($v) : $v, $validated);
+        if (!$ibanEditable) {
+            unset($validated['iban']);
+        }
+
+        $this->service->confirmData($trainee, $contract, $validated);
+
+        return redirect()->route('academy.trainee.contract')
+            ->with('success', 'Dados confirmados. A minuta foi atualizada e já a pode descarregar.');
     }
 
     public function submit(Request $request)
@@ -178,9 +279,18 @@ class AcademyConsultantContractController extends Controller
         return AcademyConsultantContract::where('trainee_id', $trainee->id)->firstOrFail();
     }
 
-    public function managementFile(int $id, string $kind)
+    public function managementFile(Request $request, int $id, string $kind)
     {
-        return $this->service->fileResponse($this->contractForTrainee($id), $kind);
+        $contract = $this->contractForTrainee($id);
+
+        // LF-100652 — o link da página de revisão leva o token: se a entrega
+        // mudou entretanto, não se abre outro ficheiro em nome da revisão.
+        $token = $request->query('review_token');
+        if (is_string($token) && $contract->awaitsDecision() && !hash_equals($contract->reviewToken(), $token)) {
+            abort(409, 'Os ficheiros do contrato mudaram depois da revisão; reveja de novo.');
+        }
+
+        return $this->service->fileResponse($contract, $kind);
     }
 
     public function validateContract(Request $request, int $id)
@@ -195,7 +305,9 @@ class AcademyConsultantContractController extends Controller
         $validated = $request->validate([
             'target_role' => ['required', Rule::in(AcademyTrainee::POST_TRAINEE_ROLES)],
             'agent_code'  => ['required', 'string', 'max:50', Rule::unique('users', 'agent_code')->ignore($contract->trainee->user_id)],
+            'review_token' => ['required', 'string'],
         ], [
+            'review_token.required' => 'Os ficheiros do contrato mudaram depois da revisão; reveja de novo.',
             'target_role.required' => 'Indique o cargo de destino.',
             'target_role.in' => 'Cargo de destino inválido.',
             'agent_code.required' => 'O código de agente é obrigatório.',
@@ -204,7 +316,7 @@ class AcademyConsultantContractController extends Controller
         ]);
 
         try {
-            $this->service->validateSignature($contract, $request->user(), $validated['target_role'], $validated['agent_code']);
+            $this->service->validateSignature($contract, $request->user(), $validated['target_role'], $validated['agent_code'], $validated['review_token']);
         } catch (\RuntimeException $e) {
             return redirect()->back()->withErrors(['error' => $e->getMessage()]);
         }
@@ -222,12 +334,18 @@ class AcademyConsultantContractController extends Controller
 
         $validated = $request->validate([
             'reason' => 'required|string|min:5|max:2000',
+            'review_token' => ['required', 'string'],
         ], [
+            'review_token.required' => 'Os ficheiros do contrato mudaram depois da revisão; reveja de novo.',
             'reason.required' => 'Indique o motivo da rejeição.',
             'reason.min' => 'Descreva o motivo da rejeição.',
         ]);
 
-        $this->service->reject($contract, $request->user(), $validated['reason']);
+        try {
+            $this->service->reject($contract, $request->user(), $validated['reason'], $validated['review_token']);
+        } catch (\RuntimeException $e) {
+            return redirect()->back()->withErrors(['error' => $e->getMessage()]);
+        }
 
         return redirect()->back()->with('success', 'Entrega rejeitada. O formando foi avisado e pode voltar a submeter.');
     }

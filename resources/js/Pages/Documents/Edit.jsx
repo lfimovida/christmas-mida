@@ -14,6 +14,9 @@ import Modal from "@/Components/Modal";
 
 export default function DocumentsEdit({ auth, document, users, roles = [] }) {
     const [showPreview, setShowPreview] = useState(false);
+    // LF-100575: an <img> cannot show the server's sentence for a missing or
+    // unreadable file, so a failed image preview says it here instead.
+    const [previewFailed, setPreviewFailed] = useState(false);
 
     const { data, setData, processing, errors } = useForm({
         name: document.name || "",
@@ -120,7 +123,7 @@ export default function DocumentsEdit({ auth, document, users, roles = [] }) {
                                     <div className="mb-2">
                                         <button
                                             type="button"
-                                            onClick={() => setShowPreview(true)}
+                                            onClick={() => { setPreviewFailed(false); setShowPreview(true); }}
                                             className="bg-neutral-500 hover:bg-neutral-700 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
                                         >
                                             Pré-visualizar ficheiro atual
@@ -243,10 +246,15 @@ export default function DocumentsEdit({ auth, document, users, roles = [] }) {
                                     className="w-full h-[70vh] border rounded-lg"
                                     title={document.name}
                                 />
+                            ) : previewFailed ? (
+                                <p className="py-12 text-center text-sm text-neutral-600">
+                                    Não foi possível mostrar este ficheiro. Contacte o suporte.
+                                </p>
                             ) : (
                                 <img
                                     src={route('documents.view', document.id)}
                                     alt={document.name}
+                                    onError={() => setPreviewFailed(true)}
                                     className="max-w-full max-h-[70vh] object-contain rounded-lg"
                                 />
                             )}

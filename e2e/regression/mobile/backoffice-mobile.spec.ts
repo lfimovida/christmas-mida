@@ -4,8 +4,12 @@ import { backofficeUrl } from '../../helpers/env';
 import { expectNoPageErrors } from '../../helpers/page-errors.helper';
 import { dismissHomepagePopups } from '../../helpers/homepage.helper';
 import { expectNoHorizontalScroll, fontSizePx, tapMobileAccountMenu } from '../../helpers/mobile.helper';
+import { accountMenuTrigger } from '../../fixtures/pages/account-menu.page';
 
 // Backoffice num telemóvel, como Consultor (staging).
+
+/** Nome da pesquisa das Comissões (Components/Comissoes/ComissaoMonth.jsx). */
+const COMMISSIONS_SEARCH = 'Procurar comissões por mês, ano ou estado';
 test.describe('telemóvel — backoffice do Consultor', () => {
   test.use({ role: 'consultant' });
 
@@ -41,17 +45,20 @@ test.describe('telemóvel — backoffice do Consultor', () => {
     expect(await fontSizePx(page, 'input[placeholder="Procurar nome/contacto"]')).toBeGreaterThanOrEqual(16);
   });
 
-  test.fail('E3 — a pesquisa das Comissões tem ≥16 px em ecrãs de toque', async ({ page }) => {
-    // Hoje: 14 px — o iOS faz zoom ao tocar no campo.
+  test('E3 — a pesquisa das Comissões tem ≥16 px em ecrãs de toque', async ({ page }) => {
+    // A pesquisa mudou no LF-100369 D3 (filtra os resumos por mês/ano/estado):
+    // o placeholder antigo «Procura um título de recibo...» já não existe.
     await gotoReady(page, backofficeUrl('/comissoes'));
-    const search = page.getByPlaceholder('Procura um título de recibo...');
+    const search = page.getByRole('searchbox', { name: COMMISSIONS_SEARCH });
     await expect(search).toBeVisible();
-    expect(await fontSizePx(page, 'input[placeholder="Procura um título de recibo..."]')).toBeGreaterThanOrEqual(16);
+    expect(await fontSizePx(page, `input[aria-label="${COMMISSIONS_SEARCH}"]`)).toBeGreaterThanOrEqual(16);
   });
 
-  test.fail('E4 — o gatilho do menu da conta tem pelo menos 44×44 px', async ({ page }) => {
+  test('E4 — o gatilho do menu da conta tem pelo menos 44×44 px', async ({ page }) => {
     await gotoReady(page, backofficeUrl('/pagina-inicial'));
-    const box = await page.locator('header a[href$="/notificacoes"] + div').locator('visible=true').boundingBox();
+    // Com um pop-up aberto (aria-modal) o gatilho sai da árvore de acessibilidade.
+    await dismissHomepagePopups(page);
+    const box = await accountMenuTrigger(page).boundingBox();
     expect(box!.width).toBeGreaterThanOrEqual(44);
     expect(box!.height).toBeGreaterThanOrEqual(44);
   });

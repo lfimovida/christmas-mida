@@ -132,6 +132,7 @@ export default function CreditSimulatorSettings({
     meta = {},
     version = "",
     previewValues = [],
+    dynamicSettingsEnabled = false,
 }) {
     const { flash } = usePage().props;
 
@@ -152,6 +153,8 @@ export default function CreditSimulatorSettings({
             credito_pct_ate_5_anos: settings.selo?.credito_pct_ate_5_anos ?? "",
             credito_pct_5_ou_mais_anos: settings.selo?.credito_pct_5_ou_mais_anos ?? "",
         },
+        euribor_6m: settings["rates.euribor_6m"] ?? "",
+        euribor_12m: settings["rates.euribor_12m"] ?? "",
         taeg_enabled: !!settings.taeg_enabled,
         taeg_charges: { ...(settings.taeg_charges || {}) },
         taeg_exemplo_representativo: settings.taeg_exemplo_representativo ?? "",
@@ -160,11 +163,6 @@ export default function CreditSimulatorSettings({
         // LF-100232 — edited as "part + part" text per bank; split on submit.
         dpa_composicao: dpaRowsToForm(settings.dpa_composicao),
     });
-
-    useEffect(() => {
-        if (flash?.success) handleToast({ message: flash.success, type: "success" });
-        if (flash?.error) handleToast({ message: flash.error, type: "error" });
-    }, [flash]);
 
     // ------------------------------------------------------------------- H-A
     // A confirmação da L&F está presa aos valores confirmados. Enquanto o
@@ -336,12 +334,10 @@ export default function CreditSimulatorSettings({
                         <div className="bg-white rounded-lg shadow-sm p-6">
                             <div className="flex flex-wrap items-start justify-between gap-3 mb-2">
                                 <h2 className="text-2xl font-bold text-primary">Simulador de Crédito — Valores</h2>
-                                <Link
-                                    href={route("admin.credit-simulator-settings.history")}
-                                    className="shrink-0 text-sm text-primary font-semibold underline underline-offset-2 hover:opacity-70"
-                                >
-                                    Ver Histórico
-                                </Link>
+                                <div className="flex gap-4 shrink-0 text-sm text-primary font-semibold underline underline-offset-2">
+                                    {dynamicSettingsEnabled && <Link href={route("admin.dynamic-settings.index")}>Propostas</Link>}
+                                    <Link href={route("admin.credit-simulator-settings.history")}>Ver Histórico</Link>
+                                </div>
                             </div>
                             <p className="text-sm text-neutral-700 mb-2">
                                 Os valores usados pelo simulador público e pelo simulador interno. Alterar aqui muda o
@@ -625,6 +621,24 @@ export default function CreditSimulatorSettings({
                                                     }
                                                 />
                                                 <InputError message={errors[`selo.${key}`]} className="mt-1" />
+                                            </div>
+                                        ))}
+                                    </div>
+                                </section>
+
+                                {/* -------------------------------------- Referência */}
+                                <section className="border-b border-neutral-200 pb-8">
+                                    <h3 className="text-lg font-semibold text-primary mb-1">Taxas de referência</h3>
+                                    <p className="text-sm text-neutral-600 mb-4">
+                                        Valores Euribor usados como referência nas simulações. Introduza a taxa em percentagem.
+                                    </p>
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                        {[["euribor_6m", "Euribor 6 meses"], ["euribor_12m", "Euribor 12 meses"]].map(([key, label]) => (
+                                            <div key={key}>
+                                                <label htmlFor={key} className="block text-xs uppercase font-bold text-primary mb-1">{label} (%)</label>
+                                                <input id={key} type="number" step="0.0001" min="-2" max="15" className={INPUT}
+                                                    value={data[key]} onChange={(e) => setData(key, e.target.value)} />
+                                                <InputError message={errors[key]} className="mt-1" />
                                             </div>
                                         ))}
                                     </div>

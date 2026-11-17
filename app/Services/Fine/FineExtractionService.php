@@ -2,9 +2,12 @@
 
 namespace App\Services\Fine;
 
+use App\Services\Mida\Contracts\MidaDeadlineProvider;
 use App\Services\Mida\Contracts\MidaProvider;
 use App\Services\Mida\MidaProviderException;
 use App\Support\BankNameMatcher;
+use Closure;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
 use Symfony\Component\Process\Exception\ProcessFailedException;
@@ -34,6 +37,9 @@ class FineExtractionService
     /** O modelo não devolveu JSON que se leia. */
     public const INVALID_RESPONSE_MESSAGE = 'O serviço de IA não devolveu um resultado válido para a FINE.';
 
+    /** LF-1165 — o modelo esgotou o limite de resposta (finish_reason=length). */
+    public const TRUNCATED_MESSAGE = 'A resposta do serviço de IA foi cortada antes do fim (a FINE tem mais cenários do que o limite de resposta permite). Avisa a equipa técnica — limite FINE_MAX_TOKENS.';
+
     /**
      * LF-100447 — nem o texto nem as imagens das páginas deram uma FINE: o que
      * a GC pode fazer a seguir.
@@ -62,18 +68,130 @@ class FineExtractionService
     private const OCR_ANCHORS_TO_RETRY = 3;
 
 
+    /**
+     * LF-100212 — o que o processo diz, só durante uma extração: o tipo de
+     * crédito (intervalos plausíveis) e o montante pedido (nota).
+     */
+    private array $process = [];
+
+    /**
+     * LF-1524 — até quando (microtime) pode correr esta extração: o pedido web
+     * tem 300 s (Apache) e não há fila de trabalhos em produção. Uma parte nova
+     * (texto, OCR ou imagens) só começa se couber; senão a extração acaba com o
+     * que leu e diz que páginas ficaram por ler.
+     */
+    private float $deadline = INF;
+
+    /** @var Closure(float): void */
+    private readonly Closure $sleeper;
+
+    /**
+     * LF-100612 — quem lê agora: $provider até ele falhar, depois
+     * $fallbackProvider até ao fim desta extração (as partes seguintes já não
+     * voltam ao primeiro: uma FINE lida por dois modelos às fatias seria
+     * pior do que uma lida por um).
+     */
+    private MidaProvider $reader;
+
+    /** LF-100612 — o $provider falhou nesta extração e o $fallbackProvider leu o resto. */
+    private bool $fellBack = false;
+
+    /** LF-100612 — esta extração chegou a chamar um modelo (antes disso, ninguém leu). */
+    private bool $called = false;
+
+    /**
+     * LF-100612 (revisão #879) — segundos gastos na tentativa falhada do
+     * $provider: não contam como tempo de leitura (duração das partes, janela
+     * das imagens depois do OCR), só o prazo total da extração os vê.
+     */
+    private float $wastedSeconds = 0.0;
+
+    /** Segundos da última chamada que DEU resposta (sem a tentativa falhada). */
+    private float $lastCallSeconds = 0.0;
+
+    /**
+     * @param  Closure(float): void|null  $sleeper  Espera em segundos entre partes
+     *   (FINE_TOKENS_PER_MINUTE); os testes injetam um que só regista.
+     * @param  MidaProvider|null  $fallbackProvider  LF-100612 — quem repete a
+     *   leitura quando o $provider falha (resposta cortada, erro HTTP ou de
+     *   ligação, tempo esgotado, JSON inválido). null = sem recurso, como antes.
+     */
     public function __construct(
         private readonly MidaProvider $provider,
         private readonly FineFieldMapper $mapper,
+        ?Closure $sleeper = null,
+        private readonly ?MidaProvider $fallbackProvider = null,
     ) {
+        $this->sleeper = $sleeper ?? static function (float $seconds): void {
+            usleep((int) round(max(0.0, $seconds) * 1_000_000));
+        };
+        $this->reader = $provider;
     }
 
     /**
+     * LF-100612 — quem leu a última extração (também depois de uma falha):
+     * o nome do provider (`fireworks`, `azure`), ou `<recurso>_fallback`
+     * (`azure_fallback`) quando o primeiro falhou e o recurso leu. Fica em
+     * fine_extractions.ai_provider.
+     */
+    public function providerUsed(): ?string
+    {
+        if (! $this->called) {
+            // Falhou antes de qualquer chamada (PDF ilegível, OCR…): ninguém leu.
+            return null;
+        }
+
+        return $this->fellBack ? $this->reader->name() . '_fallback' : $this->reader->name();
+    }
+
+    /**
+     * @param  array  $process  ['loan_amount' => float|null, 'financing_type' => ?string]
+     *                          — o pedido e o tipo de crédito do processo (LF-100212).
      * @return array{extracted: array, confidence: array, mapped: array, scenarios: array, raw_response: string}
      *
      * @throws RuntimeException on any unrecoverable failure (caller surfaces it).
      */
-    public function extractFromPdf(string $absolutePath): array
+    public function extractFromPdf(string $absolutePath, array $process = []): array
+    {
+        $this->process = $process;
+        $this->reader = $this->provider;
+        $this->fellBack = false;
+        $this->called = false;
+        $this->wastedSeconds = 0.0;
+        $this->lastCallSeconds = 0.0;
+        $budget = (int) config('services.fine.total_budget_seconds', 240);
+        $this->deadline = $budget > 0 ? microtime(true) + $budget : INF;
+        // Revisão #762 (MED) — o prazo vale também DENTRO de cada pedido: o
+        // provider limita o tempo limite HTTP e as esperas de 429 ao que falta.
+        foreach ($this->providers() as $provider) {
+            if ($provider instanceof MidaDeadlineProvider) {
+                $provider->setDeadline(is_finite($this->deadline) ? $this->deadline : null);
+            }
+        }
+        try {
+            $result = $this->read($absolutePath);
+            $result['ai_provider'] = $this->providerUsed();
+
+            return $result;
+        } finally {
+            $this->process = [];
+            $this->deadline = INF;
+            foreach ($this->providers() as $provider) {
+                if ($provider instanceof MidaDeadlineProvider) {
+                    $provider->setDeadline(null);
+                }
+            }
+        }
+    }
+
+    /** @return list<MidaProvider> */
+    private function providers(): array
+    {
+        return array_values(array_filter([$this->provider, $this->fallbackProvider]));
+    }
+
+    /** O caminho de leitura (texto, OCR ou imagens) de extractFromPdf. */
+    private function read(string $absolutePath): array
     {
         if (! is_readable($absolutePath)) {
             throw new RuntimeException('Ficheiro FINE não encontrado ou ilegível.');
@@ -91,6 +209,8 @@ class FineExtractionService
         // leem-se como imagem: vão ao mesmo modelo, com o mesmo contrato JSON.
         $layer = FineTextLayer::assess($text);
         $path = 'text';
+        // Páginas do PDF quando o texto (do OCR) não as tem todas; null = as do texto.
+        $pagesTotal = null;
         if (! $layer['usable']) {
             Log::warning('FINE extraction: unreadable text layer — trying local OCR', [
                 'text_chars' => mb_strlen($text),
@@ -98,8 +218,10 @@ class FineExtractionService
 
             // Primeiro o OCR local (rápido, um só pedido ao modelo); só se não
             // der texto que se leia é que as páginas vão como imagens.
-            $ocrText = (new FineOcr())->searchableText($absolutePath, fn (string $ocrPdf) => $this->pdfToText($ocrPdf));
+            $ocr = new FineOcr();
+            $ocrText = $ocr->searchableText($absolutePath, fn (string $ocrPdf) => $this->pdfToText($ocrPdf), $this->ocrDeadline($started));
             $ocrLayer = $ocrText === null ? null : FineTextLayer::assess($ocrText);
+            $pagesTotal = $ocr->pagesTotal();
             if ($ocrLayer === null || ! $ocrLayer['usable']) {
                 Log::warning('FINE extraction: OCR gave no usable text — reading the pages as images', [
                     'ocr' => $ocrLayer === null ? 'failed' : $ocrLayer['reason'],
@@ -115,25 +237,8 @@ class FineExtractionService
             $path = 'ocr';
         }
 
-        // Real bank FINEs are 18–29 pages / ~50k–125k chars and the offer table,
-        // seguros (Secção 8) and reembolso antecipado (Secção 9) sit deep in the
-        // document, so send the whole thing — a hard cap only guards against
-        // pathological uploads. gpt-4o's 128k-token window swallows this easily
-        // (~50k tokens at the 200k-char default). Tunable via FINE_MAX_CHARS.
-        $maxChars = (int) config('services.fine.max_chars', 200000);
-        if ($maxChars > 0) {
-            $text = mb_substr($text, 0, $maxChars);
-        }
-
-        Log::info('FINE extraction: ' . $path . ' path', ['text_chars' => mb_strlen($text)] + $layer);
-
-        $messages = [
-            ['role' => 'system', 'content' => $this->systemPrompt()],
-            ['role' => 'user', 'content' => $this->userPrompt($text)],
-        ];
-
         if ($path === 'text') {
-            return $this->extract($messages, ['path' => 'text', 'text_chars' => strlen($text)]);
+            return $this->extractText($text, $layer, 'text', null);
         }
 
         // O OCR pode ter lido mal uma FINE verdadeira: se o modelo não devolveu
@@ -142,7 +247,7 @@ class FineExtractionService
         // sem palavras de FINE é outro documento: NOT_A_FINE, sem gastar uma
         // segunda leitura (e sem a mensagem de «ilegível», que seria falsa).
         try {
-            return $this->extract($messages, ['path' => 'ocr', 'text_chars' => strlen($text)]);
+            return $this->extractText($text, $layer, 'ocr', $pagesTotal, $ocr->pagesRead());
         } catch (RuntimeException $e) {
             $retry = $e->getMessage() === self::INVALID_RESPONSE_MESSAGE
                 || ($e->getMessage() === self::NOT_A_FINE_MESSAGE && $layer['anchors'] >= self::OCR_ANCHORS_TO_RETRY);
@@ -163,12 +268,510 @@ class FineExtractionService
      */
     private function assertTimeForImages(float $started): void
     {
-        $elapsed = microtime(true) - $started;
+        // LF-100612 — a tentativa falhada do Fireworks não conta: a janela é a
+        // do tempo de leitura; o prazo total da extração continua a valer.
+        $elapsed = microtime(true) - $started - $this->wastedSeconds;
         if ($elapsed > (int) config('services.fine.vision_after_ocr_seconds', 90)) {
             Log::warning('FINE extraction: no time left for the images', ['seconds' => round($elapsed, 1)]);
 
             throw new RuntimeException(self::UNREADABLE_PDF_MESSAGE);
         }
+    }
+
+    /**
+     * LF-1524 — até quando pode correr o OCR: FINE_OCR_TOTAL_BUDGET_SECONDS
+     * desde o início da extração, e nunca para lá do prazo da extração (o
+     * modelo ainda tem de ler o texto a seguir).
+     */
+    private function ocrDeadline(float $started): float
+    {
+        $budget = max(1, (int) config('services.fine.ocr_total_budget_seconds', 150));
+
+        return min($started + $budget, $this->deadline);
+    }
+
+    /**
+     * O caminho do texto (camada de texto do PDF ou OCR).
+     *
+     * Um texto que cabe num pedido (FINE_CHUNK_MAX_CHARS) vai como sempre: um
+     * pedido, o mesmo prompt, o texto tal e qual. LF-1524 — um texto maior lê-se
+     * TODO, por partes (FineTextChunker), uma a seguir à outra e ao mesmo ritmo
+     * da quota por minuto; as respostas juntam-se em mergeChunks. Antes ia só
+     * o princípio (FINE_MAX_CHARS, 200 000 caracteres) e o resto perdia-se sem
+     * aviso. Agora o que não se ler (o limite de segurança FINE_MAX_CHARS, o
+     * prazo do pedido web) fica em `coverage` e o ecrã de revisão diz-o.
+     *
+     * @param  int|null  $pagesTotal  páginas do PDF quando o texto (do OCR) não as tem todas
+     * @param  int|null  $pagesRead  páginas 1..N que o OCR leu (null = as do texto)
+     */
+    private function extractText(string $text, array $layer, string $path, ?int $pagesTotal, ?int $pagesRead = null): array
+    {
+        $pages = FineTextChunker::pages($text);
+        $allRead = $pagesRead ?? count($pages);
+        $total = max($pagesTotal ?? 0, $allRead);
+        $chunkChars = max(1000, (int) config('services.fine.chunk_max_chars', 150000));
+        $maxChars = (int) config('services.fine.max_chars', 1500000);
+        $length = mb_strlen($text);
+
+        if ($length <= $chunkChars && ($maxChars <= 0 || $length <= $maxChars)) {
+            Log::info('FINE extraction: ' . $path . ' path', ['text_chars' => $length] + $layer);
+
+            return $this->extract([
+                ['role' => 'system', 'content' => $this->systemPrompt()],
+                ['role' => 'user', 'content' => $this->userPrompt($text)],
+            ], ['path' => $path, 'text_chars' => strlen($text)], self::coverage($allRead, $total));
+        }
+
+        // As páginas só de plano financeiro (quadros de amortização) não vão ao
+        // modelo: não têm ofertas e o prompt manda ignorar projeções. Só num texto
+        // que não cabe num pedido — uma FINE normal fica exatamente como estava.
+        $kept = [];
+        $skipped = [];
+        $skipTables = (bool) config('services.fine.skip_repayment_tables', true);
+        foreach ($pages as $index => $page) {
+            if ($skipTables && FineTextChunker::isRepaymentTablePage($page)) {
+                $skipped[] = $index + 1;
+
+                continue;
+            }
+            $kept[$index] = $page;
+        }
+        if ($kept === []) {
+            // Só quadros? Então não se omite nada: na dúvida a página vai.
+            $kept = $pages;
+            $skipped = [];
+        }
+
+        // FINE_MAX_CHARS passa a ser só um limite de segurança do total: o que
+        // passar dele não se lê, e diz-se.
+        $read = $allRead;
+        if ($maxChars > 0) {
+            $sum = 0;
+            foreach ($kept as $index => $page) {
+                $size = mb_strlen($page) + 1;
+                if ($sum + $size <= $maxChars) {
+                    $sum += $size;
+
+                    continue;
+                }
+                $read = min($read, $index);
+                $kept = array_filter($kept, fn (int $i) => $i < $index, ARRAY_FILTER_USE_KEY);
+                if ($sum === 0) {
+                    // Nem a primeira página cabe: vai o princípio dela, como antes.
+                    $kept[$index] = mb_substr($page, 0, $maxChars);
+                }
+                Log::warning('FINE extraction: FINE_MAX_CHARS reached — later pages not read', [
+                    'max_chars' => $maxChars, 'pages_read' => $read, 'pages_total' => $total,
+                ]);
+                break;
+            }
+        }
+
+        $chunks = FineTextChunker::chunks($kept, $chunkChars);
+        Log::info('FINE extraction: ' . $path . ' path', [
+            'text_chars' => $length,
+            'sent_chars' => array_sum(array_map(fn (array $c) => mb_strlen($c['text']), $chunks)),
+            'parts' => count($chunks),
+            'skipped_table_pages' => count($skipped),
+        ] + $layer);
+
+        if (count($chunks) === 1) {
+            return $this->extract([
+                ['role' => 'system', 'content' => $this->systemPrompt()],
+                ['role' => 'user', 'content' => $this->userPrompt($chunks[0]['text'])],
+            ], ['path' => $path, 'text_chars' => strlen($chunks[0]['text'])], self::coverage($read, $total, 1, 1, $skipped));
+        }
+
+        $documents = [];
+        $raws = [];
+        $tokens = ['prompt_tokens' => 0, 'completion_tokens' => 0];
+        $durations = [];
+        $notBefore = 0.0;
+        $charsPerToken = max(0.5, (float) config('services.fine.chars_per_token', 3.0));
+        $done = 0;
+        foreach ($chunks as $n => $chunk) {
+            $messages = [
+                ['role' => 'system', 'content' => $this->systemPrompt()],
+                ['role' => 'user', 'content' => $this->chunkPrompt($chunk, $n, count($chunks), $total, $skipped)],
+            ];
+            $estimate = (int) ceil(mb_strlen($messages[0]['content'] . $messages[1]['content']) / $charsPerToken)
+                + max(0, (int) config('services.fine.max_tokens', 4000));
+
+            if ($n > 0 && ! $this->timeForAnotherPart($durations)) {
+                break;
+            }
+            // A 1.ª parte começa mesmo sem lugar na quota (o 429 trata-se no provider).
+            if (! $this->pace($estimate, $this->partSeconds($durations), $notBefore) && $n > 0) {
+                break;
+            }
+
+            $call = $this->callPart($messages, ['path' => $path, 'part' => $n + 1, 'parts' => count($chunks), 'pages' => $chunk['from'] . '-' . $chunk['to']], $n, $estimate, $notBefore);
+            if ($call === null) {
+                break;
+            }
+            // LF-100612 — só a chamada que respondeu (sem uma tentativa falhada do Fireworks).
+            $durations[] = $this->lastCallSeconds;
+
+            $prompt = (int) ($call['response']['prompt_tokens'] ?? 0);
+            if ($prompt > 0) {
+                // A próxima estimativa usa o rácio real deste texto (2,8–4,8 caracteres por token).
+                $charsPerToken = max(0.5, mb_strlen($messages[0]['content'] . $messages[1]['content']) / $prompt);
+            }
+            $tokens['prompt_tokens'] += $prompt;
+            $tokens['completion_tokens'] += (int) ($call['response']['completion_tokens'] ?? 0);
+
+            $documents[] = self::withPages(self::unifyScenariosKey($call['fields']), $chunk);
+            $raws[] = $call['raw'];
+            $done = $n + 1;
+        }
+
+        if ($done < count($chunks)) {
+            $next = $chunks[$done];
+            // A parte seguinte pode ser o resto de uma página enorme já começada.
+            $read = min($read, $next['from'] - 1);
+            Log::warning('FINE extraction: time budget reached — later pages not read', [
+                'parts_read' => $done, 'parts' => count($chunks), 'pages_read' => $read, 'pages_total' => $total,
+                'seconds_left' => is_finite($this->deadline) ? round($this->deadline - microtime(true), 1) : null,
+            ]);
+        }
+
+        $merged = $this->mergeChunks($documents);
+
+        return $this->finish(
+            $merged,
+            json_encode(['fields' => $merged, 'parts' => $raws], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+            $tokens,
+            ['path' => $path, 'parts' => count($chunks), 'parts_read' => $done, 'text_chars' => $length],
+            self::coverage($read, $total, $done, count($chunks), $skipped),
+        );
+    }
+
+    /** A mensagem de utilizador de uma parte do texto: que páginas são e o que fazer com elas. */
+    private function chunkPrompt(array $chunk, int $index, int $count, int $total, array $skipped): string
+    {
+        $omitted = array_values(array_filter($skipped, fn (int $p) => $p >= $chunk['from'] && $p <= $chunk['to']));
+
+        return 'Este PDF tem ' . $total . ' páginas e é lido por partes, porque não cabe num só pedido. '
+            . 'Segue o texto das páginas ' . $chunk['from'] . ' a ' . $chunk['to'] . ' (parte ' . ($index + 1) . ' de ' . $count . ')'
+            . ($omitted !== [] ? '; as páginas ' . implode(', ', $omitted) . ' foram omitidas porque só têm o plano financeiro (quadros de amortização)' : '')
+            . ".\nEstas páginas podem ter só parte de uma FINE, várias FINEs, ou nenhuma oferta. "
+            . 'Extrai apenas o que ESTAS páginas mostram: um campo que aqui não aparece fica a null com confidence 0, '
+            . 'e não inventes cenários. As partes juntam-se depois, pelo banco e pela oferta.'
+            . "\n\nTexto destas páginas da FINE:\n\n" . $chunk['text'] . self::outorgaNote($chunk['text'])
+            . "\n\nDevolve o JSON com os campos extraídos.";
+    }
+
+    /**
+     * Os cenários de uma parte, cada um com as páginas de onde veio
+     * (`_pages`, só para o ecrã de revisão; o mapper não o lê como campo). Um
+     * documento sem lista de cenários é, como no mapper, um único cenário.
+     */
+    private static function withPages(array $document, array $chunk): array
+    {
+        $scenarios = $document['cenarios'] ?? null;
+        if (! is_array($scenarios) || ! array_is_list($scenarios)) {
+            $scenarios = [array_diff_key($document, FineFieldMapper::DOCUMENT_FIELDS + ['cenarios' => true])];
+            $document = array_intersect_key($document, FineFieldMapper::DOCUMENT_FIELDS);
+        }
+        $range = $chunk['from'] === $chunk['to'] ? (string) $chunk['from'] : $chunk['from'] . '–' . $chunk['to'];
+        $document['cenarios'] = array_values(array_map(
+            fn ($scenario) => is_array($scenario) ? $scenario + ['_pages' => [$range]] : $scenario,
+            array_filter($scenarios, 'is_array'),
+        ));
+
+        return $document;
+    }
+
+    /**
+     * As respostas das partes num só documento, sempre da mesma maneira:
+     *  - bancos: a regra de um PDF = um banco é a mesma de uma resposta só
+     *    (bankCheck); uma parte sem mutuante junta-se, mas vai para «Rever»;
+     *  - campos do documento: o primeiro valor encontrado, pela ordem das partes;
+     *  - cenários: mergeSameOffers.
+     */
+    private function mergeChunks(array $documents): array
+    {
+        [$banks, $looseMerge] = self::bankCheck($documents);
+
+        $merged = [];
+        $scenarios = [];
+        foreach ($documents as $document) {
+            $own = $document['cenarios'] ?? [];
+            unset($document['cenarios'], $document['scenarios']);
+
+            $unnamed = BankNameMatcher::canonical(self::scalarValue($document['mutuante_nome'] ?? null)) === '';
+            if ($looseMerge || ($banks !== [] && $unnamed)) {
+                $document = self::capConfidence($document);
+                $own = array_map(fn ($scenario) => is_array($scenario) ? self::capConfidence($scenario) : $scenario, $own);
+            }
+            foreach ($own as $scenario) {
+                if (is_array($scenario)) {
+                    $scenarios[] = $scenario;
+                }
+            }
+            foreach ($document as $key => $entry) {
+                if (! array_key_exists($key, $merged) || self::scalarValue($merged[$key]) === null) {
+                    $merged[$key] = $entry;
+                }
+            }
+        }
+
+        $merged['cenarios'] = $this->mergeSameOffers($scenarios);
+
+        return $merged;
+    }
+
+    /** Campos numéricos que distinguem duas ofertas (os de KEY_FIELDS e a duração da taxa fixa). */
+    private const OFFER_IDENTITY_FIELDS = [
+        'montante_credito' => 'money', 'prazo_meses' => 'months', 'tan' => 'percent', 'taxa_fixa_taxa' => 'percent',
+        'spread' => 'percent', 'prestacao' => 'money', 'taxa_fixa_meses' => 'months',
+    ];
+
+    /**
+     * A mesma oferta vista em duas partes (uma FINE partida entre partes, ou a
+     * mesma FINE repetida no PDF) fica uma só: o mesmo tipo de cenário e
+     * nenhum número que as distinga (montante, prazo, TAN, taxa fixa, spread,
+     * prestação, meses de taxa fixa — quando os dois os têm, são iguais). Os
+     * valores juntam-se como nas partes da leitura por imagem (keepFound: o
+     * primeiro encontrado fica) e as páginas somam-se. Duas ofertas com um
+     * número diferente ficam as duas.
+     *
+     * Primeiro as que têm algum número de oferta, pela ordem; depois os
+     * pedaços sem nenhum (só seguro, só despesas…): juntam-se à ÚNICA oferta
+     * compatível, ou saem (não são uma oferta). Nada é escolhido ao acaso.
+     *
+     * Revisão #762 (MED) — «compatível» não chega para juntar: é preciso uma
+     * TAXA em comum (TAN, taxa fixa, spread, prestação ou meses de taxa fixa —
+     * o montante e o prazo são iguais em todas as ofertas de uma FINE) e uma só
+     * oferta que a tenha. Sem isso (duas ofertas candidatas, ou nenhuma taxa
+     * que as ligue) o cenário fica à parte e vai para «Rever» (confiança ≤ 0,5):
+     * duas ofertas de taxa fixa com o mesmo montante nunca se fundem só porque
+     * a uma falta a TAN, e uma prestação solta não vai para a 1.ª de duas.
+     */
+    private function mergeSameOffers(array $scenarios): array
+    {
+        $offers = [];
+        $fragments = [];
+        $ambiguous = 0;
+        foreach ($scenarios as $scenario) {
+            if (! self::hasOfferNumber($scenario)) {
+                $fragments[] = $scenario;
+
+                continue;
+            }
+            $candidates = array_keys(array_filter($offers, fn (array $offer) => $this->sameOffer($offer, $scenario)));
+            $identified = array_values(array_filter($candidates, fn (int $k) => $this->sharesRate($offers[$k], $scenario)));
+            if (count($identified) === 1) {
+                $offers[$identified[0]] = self::joinOffer($offers[$identified[0]], $scenario);
+
+                continue;
+            }
+            if ($candidates !== []) {
+                $ambiguous++;
+                $scenario = self::capConfidence($scenario);
+            }
+            $offers[] = $scenario;
+        }
+        if ($ambiguous > 0) {
+            Log::warning('FINE extraction: offers of the same type that could not be told apart kept separate for review', ['offers' => $ambiguous]);
+        }
+
+        $dropped = 0;
+        foreach ($fragments as $fragment) {
+            $matches = array_keys(array_filter($offers, fn (array $offer) => $this->sameOffer($offer, $fragment)));
+            if (count($matches) === 1) {
+                $offers[$matches[0]] = self::joinOffer($offers[$matches[0]], $fragment);
+            } elseif (self::hasAnyValue($fragment)) {
+                $dropped++;
+            }
+        }
+        if ($dropped > 0) {
+            Log::info('FINE extraction: scenario fragments without an offer number left out', ['fragments' => $dropped]);
+        }
+
+        // Sem nenhuma oferta, o mapper (e o NOT_A_FINE) decidem como numa resposta só.
+        return $offers === [] ? array_values(array_filter($fragments, [self::class, 'hasAnyValue'])) : $offers;
+    }
+
+    private function sameOffer(array $a, array $b): bool
+    {
+        $type = static function (array $s): ?string {
+            $value = self::scalarValue($s['tipo_cenario'] ?? null);
+
+            return $value === null ? null : mb_strtolower($value);
+        };
+        if ($type($a) !== $type($b) && $type($a) !== null && $type($b) !== null) {
+            return false;
+        }
+        if (($type($a) === null) !== ($type($b) === null) && self::hasOfferNumber($a) && self::hasOfferNumber($b)) {
+            return false;
+        }
+
+        foreach (self::OFFER_IDENTITY_FIELDS as $field => $kind) {
+            $va = $this->mapper->normalizeValue(is_array($a[$field] ?? null) ? ($a[$field]['value'] ?? null) : ($a[$field] ?? null), $kind);
+            $vb = $this->mapper->normalizeValue(is_array($b[$field] ?? null) ? ($b[$field]['value'] ?? null) : ($b[$field] ?? null), $kind);
+            if ($va !== null && $vb !== null && abs((float) $va - (float) $vb) > 0.000001) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /** Campos de taxa que identificam uma oferta dentro de uma FINE. */
+    private const OFFER_RATE_FIELDS = ['tan', 'taxa_fixa_taxa', 'spread', 'prestacao', 'taxa_fixa_meses'];
+
+    /** As duas têm pelo menos uma taxa igual (sameOffer já garantiu que nenhuma é diferente). */
+    private function sharesRate(array $a, array $b): bool
+    {
+        foreach (self::OFFER_RATE_FIELDS as $field) {
+            $kind = self::OFFER_IDENTITY_FIELDS[$field];
+            $va = $this->mapper->normalizeValue(is_array($a[$field] ?? null) ? ($a[$field]['value'] ?? null) : ($a[$field] ?? null), $kind);
+            $vb = $this->mapper->normalizeValue(is_array($b[$field] ?? null) ? ($b[$field]['value'] ?? null) : ($b[$field] ?? null), $kind);
+            if ($va !== null && $vb !== null && abs((float) $va - (float) $vb) <= 0.000001) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** $offer completado com $more (o que $offer já tem fica), com as páginas das duas. */
+    private static function joinOffer(array $offer, array $more): array
+    {
+        $pages = array_values(array_unique(array_merge($offer['_pages'] ?? [], $more['_pages'] ?? [])));
+        unset($offer['_pages'], $more['_pages']);
+        $joined = self::keepFound($offer, $more);
+        $joined['_pages'] = $pages;
+
+        return $joined;
+    }
+
+    /** Algum número de oferta (KEY_FIELDS) com um algarismo diferente de zero, como hasKeyFineField. */
+    private static function hasOfferNumber(array $scenario): bool
+    {
+        foreach (self::KEY_FIELDS as $field) {
+            $raw = is_array($scenario[$field] ?? null) ? ($scenario[$field]['value'] ?? null) : ($scenario[$field] ?? null);
+            if (is_scalar($raw) && preg_match('/[1-9]/', (string) $raw)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static function hasAnyValue(array $scenario): bool
+    {
+        foreach (FineFieldMapper::SCENARIO_FIELDS as $field => $_) {
+            if ($field !== 'tipo_cenario' && self::scalarValue($scenario[$field] ?? null) !== null) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Cabe outra parte no prazo da extração? A estimativa é a parte mais lenta
+     * até agora (no mínimo FINE_PART_MIN_SECONDS): uma parte que começasse sem
+     * tempo para acabar seria cortada pelo pedido web, e perdia-se tudo.
+     */
+    private function timeForAnotherPart(array $durations): bool
+    {
+        return ! is_finite($this->deadline) || microtime(true) + $this->partSeconds($durations) <= $this->deadline;
+    }
+
+    /** Quanto se conta que demore a próxima parte: a mais lenta até agora, no mínimo FINE_PART_MIN_SECONDS. */
+    private function partSeconds(array $durations): float
+    {
+        return max((float) config('services.fine.part_min_seconds', 30), $durations === [] ? 0.0 : max($durations));
+    }
+
+    /** Chave de cache da janela de tokens partilhada por todas as análises (revisão #762). */
+    private const QUOTA_WINDOW_KEY = 'fine:tokens-per-minute-window';
+
+    /**
+     * LF-1524 — o ritmo das partes. Com FINE_TOKENS_PER_MINUTE (a fatia da
+     * quota por minuto do deployment que as FINEs podem usar; 0 = desligado),
+     * antes de cada parte espera-se até os tokens reservados no último minuto
+     * mais os desta parte caberem nela, em vez de bater num 429.
+     *
+     * Revisão #762 (MED) — a janela é PARTILHADA entre pedidos (cache, com um
+     * lock): duas FINEs ao mesmo tempo dividem a mesma fatia, em vez de cada
+     * uma contar a quota toda. Em prod o `thecalendar-openai` é partilhado com o
+     * TheCalendar, por isso a omissão (100 000) fica abaixo dos 150 000.
+     * A reserva faz-se ANTES do pedido, com a estimativa (prompt + resposta máxima).
+     * O 429 continua tratado no provider (Retry-After / x-ratelimit-reset-*).
+     *
+     * false = a espera e a parte a seguir ($partSeconds) já não cabiam no prazo
+     * da extração (live run de 26/10: sem contar a parte, a 3.ª começou aos
+     * 233 s e acabou aos 255 s, depois dos 240).
+     *
+     * @param  float  $notBefore  relógio virtual (com um sleeper de teste o microtime não anda)
+     */
+    private function pace(int $estimate, float $partSeconds, float &$notBefore): bool
+    {
+        $tpm = (int) config('services.fine.tokens_per_minute', 0);
+        // LF-100612 — a fatia é da quota do deployment do AZURE: com o
+        // Fireworks a ler só acrescentava esperas (fine-benchmark de 04/11).
+        if ($tpm <= 0 || $this->reader->name() === 'fireworks') {
+            return true;
+        }
+
+        while (true) {
+            try {
+                $step = Cache::lock(self::QUOTA_WINDOW_KEY . ':lock', 10)->block(5, function () use ($tpm, $estimate, $notBefore) {
+                    $now = max(microtime(true), $notBefore);
+                    $window = array_values(array_filter((array) Cache::get(self::QUOTA_WINDOW_KEY, []), fn ($entry) => is_array($entry) && $entry[0] > $now - 60));
+                    $used = array_sum(array_column($window, 1));
+                    if ($window === [] || $used + $estimate <= $tpm) {
+                        $window[] = [$now, $estimate];
+                        Cache::put(self::QUOTA_WINDOW_KEY, $window, 120);
+
+                        return ['go' => true];
+                    }
+
+                    return ['go' => false, 'now' => $now, 'wait' => $window[0][0] + 60 - $now + 1, 'used' => $used];
+                });
+            } catch (\Throwable $e) {
+                // Sem cache/lock, não se trava a análise: fica o 429 do provider.
+                Log::warning('FINE extraction: the shared quota window is unavailable — not pacing', ['error' => $e::class]);
+
+                return true;
+            }
+            if ($step['go']) {
+                return true;
+            }
+
+            $wait = $step['wait'];
+            if (max(microtime(true), $notBefore) + $wait + $partSeconds > $this->deadline) {
+                return false;
+            }
+            Log::info('FINE extraction: waiting for the per-minute quota before the next part', [
+                'wait_s' => round($wait, 1), 'reserved_tokens' => $step['used'], 'next_tokens' => $estimate, 'tokens_per_minute' => $tpm,
+            ]);
+            ($this->sleeper)($wait);
+            $notBefore = $step['now'] + $wait;
+        }
+    }
+
+    /**
+     * O que se leu do PDF. pages_read = as páginas 1..N lidas (ou julgadas só
+     * plano financeiro); o ecrã de revisão avisa quando é menos do que pages_total.
+     *
+     * @return array{pages_read: int, pages_total: int, parts_read: int, parts: int, skipped_table_pages: list<int>}
+     */
+    private static function coverage(int $read, int $total, int $partsRead = 1, int $parts = 1, array $skipped = []): array
+    {
+        $total = max(1, $total);
+
+        return [
+            'pages_read' => max(0, min($read, $total)),
+            'pages_total' => $total,
+            'parts_read' => $partsRead,
+            'parts' => $parts,
+            'skipped_table_pages' => array_values(array_filter($skipped, fn (int $p) => $p <= $read)),
+        ];
     }
 
     /**
@@ -182,16 +785,23 @@ class FineExtractionService
     {
         $images = $this->pdfToImages($absolutePath);
         $parts = $this->visionParts(count($images));
+        // LF-1524 — páginas do PDF, para dizer quantas ficaram por ler. Só o
+        // limite FINE_VISION_MAX_PAGES deixa páginas por converter; abaixo dele o
+        // pdftoppm deu-as todas e não é preciso perguntar ao pdfinfo.
+        $total = count($images) >= max(1, (int) config('services.fine.vision_max_pages', 200))
+            ? max(count($images), FineOcr::pdfPages($absolutePath))
+            : count($images);
 
         try {
             if (count($parts) === 1) {
                 return $this->extract([
                     ['role' => 'system', 'content' => $this->systemPrompt()],
                     ['role' => 'user', 'content' => $this->imageContent($images, 0, count($images))],
-                ], ['path' => 'vision', 'pages' => count($images), 'parts' => 1, 'image_bytes' => array_sum(array_map('strlen', $images))]);
+                ], ['path' => 'vision', 'pages' => count($images), 'parts' => 1, 'image_bytes' => array_sum(array_map('strlen', $images))],
+                    self::coverage(count($images), $total));
             }
 
-            return $this->extractInParts($images, $parts);
+            return $this->extractInParts($images, $parts, $total);
         } catch (MidaProviderException $e) {
             // Cada página conta ~1250 tokens na quota por minuto do deployment:
             // uma FINE longa pode não caber nela de todo, e «tenta dentro de um
@@ -290,17 +900,42 @@ class FineExtractionService
      * espera no provider). Qualquer parte que falhe falha a extração toda:
      * nunca uma FINE meio preenchida.
      */
-    private function extractInParts(array $images, array $parts): array
+    private function extractInParts(array $images, array $parts, int $total): array
     {
         $previous = null;
         $last = null;
         $tokens = ['prompt_tokens' => 0, 'completion_tokens' => 0];
+        // LF-1524 — as partes leem-se todas enquanto houver tempo no pedido web:
+        // uma parte que não cabe já não começa, e a revisão diz até que página se leu.
+        $durations = [];
+        $notBefore = 0.0;
+        $read = 0;
+        $done = 0;
+        $perPage = max(1, (int) config('services.fine.vision_tokens_per_page', 1250));
+        $fixed = (int) ceil(strlen($this->systemPrompt()) / 3) + 400 + 2 * max(0, (int) config('services.fine.max_tokens', 4000));
 
         foreach ($parts as $index => [$from, $to]) {
-            $last = $this->callModel([
-                ['role' => 'system', 'content' => $this->systemPrompt()],
-                ['role' => 'user', 'content' => $this->imageContent($images, $from, $to, $previous)],
-            ], ['path' => 'vision', 'part' => $index + 1, 'parts' => count($parts), 'pages' => $to - $from]);
+            $estimate = ($to - $from) * $perPage + $fixed;
+            $call = null;
+            if ($index === 0 || ($this->timeForAnotherPart($durations) && $this->pace($estimate, $this->partSeconds($durations), $notBefore))) {
+                if ($index === 0) {
+                    $this->pace($estimate, 0.0, $notBefore);
+                }
+                $call = $this->callPart([
+                    ['role' => 'system', 'content' => $this->systemPrompt()],
+                    ['role' => 'user', 'content' => $this->imageContent($images, $from, $to, $previous)],
+                ], ['path' => 'vision', 'part' => $index + 1, 'parts' => count($parts), 'pages' => $to - $from], $index, $estimate, $notBefore);
+            }
+            if ($call === null) {
+                Log::warning('FINE vision: time budget reached — later pages not read', [
+                    'parts_read' => $done, 'parts' => count($parts), 'pages_read' => $read, 'pages_total' => $total,
+                ]);
+                break;
+            }
+            $last = $call;
+            $durations[] = $this->lastCallSeconds;
+            $read = $to;
+            $done = $index + 1;
 
             $fields = self::unifyScenariosKey($last['fields']);
             if ($previous !== null) {
@@ -313,9 +948,9 @@ class FineExtractionService
         }
 
         return $this->finish($previous, json_encode(['fields' => $previous], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), $tokens, [
-            'path' => 'vision', 'pages' => count($images), 'parts' => count($parts),
+            'path' => 'vision', 'pages' => count($images), 'parts' => count($parts), 'parts_read' => $done,
             'image_bytes' => array_sum(array_map('strlen', $images)),
-        ]);
+        ], self::coverage($read, $total, $done, count($parts)));
     }
 
     /** O mapper aceita `scenarios` como `cenarios`; entre partes tem de ser uma só chave. */
@@ -401,24 +1036,103 @@ class FineExtractionService
      * Uma chamada ao modelo e tudo o que vem depois, igual para o texto e para
      * as imagens. $context vai para o log (contagens, nunca conteúdo).
      */
-    private function extract(array $messages, array $context): array
+    private function extract(array $messages, array $context, ?array $coverage = null): array
     {
         $call = $this->callModel($messages, $context);
 
         return $this->finish($call['fields'], $call['raw'], [
             'prompt_tokens' => $call['response']['prompt_tokens'] ?? null,
             'completion_tokens' => $call['response']['completion_tokens'] ?? null,
-        ], $context);
+        ], $context, $coverage);
+    }
+
+    /**
+     * Revisão #762 — uma parte de uma leitura por partes. Na 1.ª parte qualquer
+     * falha é a da extração, como sempre. Numa parte seguinte, o prazo esgotado
+     * (408 do provider: o pedido não cabia, foi cortado pelo prazo, ou o 429
+     * pedia uma espera que já não cabia) acaba a leitura AQUI: fica o que se
+     * leu, e o resultado diz até que página (null). Qualquer outra falha —
+     * incluindo um 429 com tempo, já esperado no provider — falha tudo, como antes.
+     */
+    private function callPart(array $messages, array $context, int $index, ?int $estimate = null, ?float &$notBefore = null): ?array
+    {
+        try {
+            return $this->callModel($messages, $context, $estimate, $notBefore);
+        } catch (MidaProviderException $e) {
+            if ($index === 0 || $e->status !== 408) {
+                throw $e;
+            }
+            Log::warning('FINE extraction: a later part stopped by the deadline or the quota — later pages not read', $context + ['status' => $e->status]);
+
+            return null;
+        }
     }
 
     /**
      * Uma chamada ao modelo: a resposta, cortada ou não, e o JSON descodificado.
      *
+     * @param  int|null  $estimate  tokens da parte, quando quem chama a mede na
+     *   quota por minuto (leitura por partes): o recurso (Azure) reserva-os antes
+     *   de ler — com o Fireworks a ler, pace() não reservou nada.
      * @return array{fields: array, raw: string, response: array}
      */
-    private function callModel(array $messages, array $context): array
+    private function callModel(array $messages, array $context, ?int $estimate = null, ?float &$notBefore = null): array
     {
-        $response = $this->provider->chat($messages);
+        $this->called = true;
+        $startedAt = microtime(true);
+        try {
+            $call = $this->callModelOn($this->reader, $messages, $context);
+            $this->lastCallSeconds = microtime(true) - $startedAt;
+
+            return $call;
+        } catch (\Throwable $e) {
+            // LF-100612 (decisão André, 04/11) — o primeiro falhou (resposta
+            // cortada, erro HTTP ou de ligação, 429, tempo esgotado, JSON
+            // inválido, sem chave): a MESMA leitura repete-se no recurso, que
+            // fica até ao fim desta extração. Nada aqui depende do conteúdo da
+            // FINE («não é uma FINE», bancos diferentes): isso decide-se depois.
+            // O prazo da extração esgotado (408) vale para os dois: o recurso
+            // também não teria tempo, e uma parte seguinte acaba aqui (callPart).
+            if ($this->fallbackProvider === null || $this->fellBack || self::isDeadline($e)) {
+                throw $e;
+            }
+            Log::warning('FINE extraction: provider failed — reading again with the fallback', $context + [
+                'from_provider' => $this->reader->name(),
+                'to_provider' => $this->fallbackProvider->name(),
+                'error' => $e::class,
+                'status' => $e instanceof MidaProviderException ? $e->status : null,
+                'truncated' => $e->getMessage() === self::TRUNCATED_MESSAGE,
+                'invalid_json' => $e->getMessage() === self::INVALID_RESPONSE_MESSAGE,
+            ]);
+            $this->wastedSeconds += microtime(true) - $startedAt;
+            $this->reader = $this->fallbackProvider;
+            $this->fellBack = true;
+
+            // Revisão #879 — o deployment do Azure é partilhado: esta parte entra
+            // na janela de FINE_TOKENS_PER_MINUTE como qualquer outra parte do Azure.
+            if ($estimate !== null) {
+                $clock = $notBefore ?? 0.0;
+                $this->pace($estimate, 0.0, $clock);
+                $notBefore = $clock;
+            }
+            $startedAt = microtime(true);
+            $call = $this->callModelOn($this->reader, $messages, $context);
+            $this->lastCallSeconds = microtime(true) - $startedAt;
+
+            return $call;
+        }
+    }
+
+    private static function isDeadline(\Throwable $e): bool
+    {
+        return $e instanceof MidaProviderException && $e->status === 408
+            && $e->getMessage() === \App\Services\Mida\AzureOpenAIProvider::DEADLINE_MESSAGE;
+    }
+
+    /** @return array{fields: array, raw: string, response: array} */
+    private function callModelOn(MidaProvider $provider, array $messages, array $context): array
+    {
+        $response = $provider->chat($messages);
 
         $raw = (string) ($response['content'] ?? '');
 
@@ -429,17 +1143,20 @@ class FineExtractionService
             Log::error('FINE extraction truncated by the model output limit', [
                 'completion_tokens' => $response['completion_tokens'] ?? null,
                 'raw_chars' => strlen($raw),
+                'provider' => $provider->name(),
             ] + $context);
-            throw new RuntimeException('A resposta do serviço de IA foi cortada antes do fim (a FINE tem mais cenários do que o limite de resposta permite). Avisa a equipa técnica — limite FINE_MAX_TOKENS.');
+            throw new RuntimeException(self::TRUNCATED_MESSAGE);
         }
 
         return ['fields' => $this->decodeStrictJson($raw), 'raw' => $raw, 'response' => $response];
     }
 
     /** Tudo o que vem depois do modelo: normalizar, exigir uma FINE, registar. */
-    private function finish(array $fields, string $raw, array $tokens, array $context): array
+    private function finish(array $fields, string $raw, array $tokens, array $context, ?array $coverage = null): array
     {
-        $normalized = $this->mapper->normalize($fields);
+        // LF-1524 — o que se leu do PDF vai sempre no resultado (e no log).
+        $coverage ??= self::coverage(1, 1);
+        $normalized = $this->mapper->normalize($fields, $this->process);
 
         // LF-100211 (S1): um PDF que não é uma FINE (processo 215, stress test
         // de 10/09) voltava como SUCESSO com todos os campos vazios, e o diálogo
@@ -449,13 +1166,18 @@ class FineExtractionService
             throw new RuntimeException(self::NOT_A_FINE_MESSAGE);
         }
 
-        Log::info('FINE extraction completed', $context + $tokens);
+        Log::info('FINE extraction completed', $context + $tokens + [
+            'pages_read' => $coverage['pages_read'], 'pages_total' => $coverage['pages_total'],
+            'provider' => $this->providerUsed(),
+        ]);
 
         $normalized['raw_response'] = $raw;
         // De onde veio o texto que o modelo leu: text (camada de texto do PDF),
         // ocr (reconhecimento de texto local) ou vision (páginas como imagem).
         // Só para o ecrã de revisão avisar a GC; não entra no prompt nem no mapper.
         $normalized['source'] = $context['path'] ?? 'text';
+        // LF-1524 — páginas lidas / total: «Só foram lidas as páginas 1–N de M».
+        $normalized['coverage'] = $coverage;
 
         return $normalized;
     }
@@ -522,8 +1244,15 @@ class FineExtractionService
         $maxPages = max(1, (int) config('services.fine.vision_max_pages', 30));
         $scaleTo = max(256, (int) config('services.fine.vision_scale_to', 1024));
 
-        $dir = sys_get_temp_dir() . '/fine_vision_' . bin2hex(random_bytes(8));
-        if (! mkdir($dir, 0700)) {
+        // #691 F5: the shared OCR temp dir, which the hourly sweep can reach.
+        // No usable shared temp dir: the page images are not written anywhere.
+        try {
+            $base = FineOcr::tmpDir();
+        } catch (RuntimeException) {
+            throw new RuntimeException(self::UNREADABLE_PDF_MESSAGE);
+        }
+        $dir = $base . '/fine_vision_' . bin2hex(random_bytes(8));
+        if (! @mkdir($dir, 0700)) {
             throw new RuntimeException(self::UNREADABLE_PDF_MESSAGE);
         }
 
@@ -661,36 +1390,7 @@ class FineExtractionService
             return $documents[0] ?? [];
         }
 
-        // Revisão L-4: o mesmo banco escrito de duas maneiras que não estão na
-        // tabela de aliases («Banco Exemplo» / «Banco Exemplo Atlântico, S.A.»)
-        // dava «mais do que um banco». Ver sameBank().
-        $banks = [];
-        // Revisão P-3: um banco juntado por um nome contido no outro («Banco
-        // Atlântico» / «Banco Exemplo Atlântico»), ou por um nome ambíguo
-        // («Caixa»), pode ser outro banco — junta-se, mas vai tudo para «Rever».
-        // Só o mesmo código (o nome exato ou um alias) mantém a confiança.
-        $looseMerge = false;
-        foreach ($documents as $document) {
-            $name = self::scalarValue($document['mutuante_nome'] ?? null);
-            $code = BankNameMatcher::canonical($name);
-            if ($code === '') {
-                continue;
-            }
-            $normalized = BankNameMatcher::normalize($name);
-            foreach ($banks as [$otherCode, $otherNormalized]) {
-                if (self::sameBank($code, $normalized, $otherCode, $otherNormalized)) {
-                    if ($code !== $otherCode || array_intersect([$normalized, $otherNormalized], self::AMBIGUOUS_BANK_NAMES) !== []) {
-                        $looseMerge = true;
-                    }
-                    continue 2;
-                }
-            }
-            $banks[] = [$code, $normalized];
-        }
-        if (count($banks) > 1) {
-            Log::warning('FINE extraction: FINEs from more than one bank in one PDF', ['banks' => count($banks)]);
-            throw new RuntimeException(self::MULTIPLE_BANKS_MESSAGE);
-        }
+        [$banks, $looseMerge] = self::bankCheck($documents);
 
         $merged = [];
         $scenarios = [];
@@ -733,6 +1433,50 @@ class FineExtractionService
         $merged['cenarios'] = $scenarios;
 
         return $merged;
+    }
+
+    /**
+     * A regra de um PDF = um banco, para os documentos de uma resposta e (LF-1524)
+     * para as respostas das partes de um PDF longo: bancos diferentes →
+     * MULTIPLE_BANKS_MESSAGE. Devolve os bancos com nome e se algum foi juntado
+     * por um nome parcial ou ambíguo (aí tudo vai para «Rever»).
+     *
+     * @return array{0: list<array{0: string, 1: string}>, 1: bool}
+     */
+    private static function bankCheck(array $documents): array
+    {
+        // Revisão L-4: o mesmo banco escrito de duas maneiras que não estão na
+        // tabela de aliases («Banco Exemplo» / «Banco Exemplo Atlântico, S.A.»)
+        // dava «mais do que um banco». Ver sameBank().
+        $banks = [];
+        // Revisão P-3: um banco juntado por um nome contido no outro («Banco
+        // Atlântico» / «Banco Exemplo Atlântico»), ou por um nome ambíguo
+        // («Caixa»), pode ser outro banco — junta-se, mas vai tudo para «Rever».
+        // Só o mesmo código (o nome exato ou um alias) mantém a confiança.
+        $looseMerge = false;
+        foreach ($documents as $document) {
+            $name = self::scalarValue($document['mutuante_nome'] ?? null);
+            $code = BankNameMatcher::canonical($name);
+            if ($code === '') {
+                continue;
+            }
+            $normalized = BankNameMatcher::normalize($name);
+            foreach ($banks as [$otherCode, $otherNormalized]) {
+                if (self::sameBank($code, $normalized, $otherCode, $otherNormalized)) {
+                    if ($code !== $otherCode || array_intersect([$normalized, $otherNormalized], self::AMBIGUOUS_BANK_NAMES) !== []) {
+                        $looseMerge = true;
+                    }
+                    continue 2;
+                }
+            }
+            $banks[] = [$code, $normalized];
+        }
+        if (count($banks) > 1) {
+            Log::warning('FINE extraction: FINEs from more than one bank in one PDF', ['banks' => count($banks)]);
+            throw new RuntimeException(self::MULTIPLE_BANKS_MESSAGE);
+        }
+
+        return [$banks, $looseMerge];
     }
 
     /**
@@ -1096,6 +1840,12 @@ Campos de CADA cenário (usa exatamente estas chaves):
 - indexante: identificação do indexante (ex.: "Euribor a 6 meses")
 - tan: TAN do período INICIAL em percentagem (Secção 4) — a CONTRATADA
 - prestacao: montante da prestação do período INICIAL (Secção 6), valor numérico
+  — a prestação de capital e juros COM o Imposto do Selo sobre os juros, mas SEM
+  seguros nem comissões. Quando a FINE mostra duas colunas («Prestação» /
+  «Prestação inicial» e «Prestação total» / «com Imposto do Selo»),
+  usa a segunda (a com imposto); se só mostra a prestação sem imposto e o imposto à
+  parte, não somes tu — usa a que o documento apresenta. Os seguros e as
+  comissões têm campos próprios
 - seguro_multirriscos: prémio do seguro multirriscos exigido (Secção 8), TAL
   COMO está no documento, sempre com a chave "basis" — ver "Seguro multirriscos"
 - despesas_escritura: despesas da escritura/registo suportadas pelo cliente (o

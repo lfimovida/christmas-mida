@@ -34,6 +34,13 @@ use Illuminate\Database\Eloquent\Model;
 class EmailNotificationService
 {
     /**
+     * LF-1772 (#1247 review): $data keys only the dynamic (client) recipient
+     * gets; every other recipient (copies by role, address or related user)
+     * gets the email without them.
+     */
+    public const CLIENT_ONLY_KEYS = ['consent_url'];
+
+    /**
      * Send email notification for a given type
      * 
      * This method is designed to be non-blocking. It catches all exceptions internally
@@ -135,6 +142,14 @@ class EmailNotificationService
                 return false;
             }
 
+            // LF-252: every email to the client of a credit or real-estate
+            // process carries his withdrawal link. Added here, for the client's
+            // own copy only, so a sender that forgot it is still covered and
+            // staff copies never get the client's link.
+            $clientWithdrawUrl = $dynamicAddress !== null && empty($data['rgpd_withdraw_url'])
+                ? self::clientWithdrawUrl($typeKey, $relatedModel, $dynamicAddress)
+                : null;
+
             // Send notifications
             $delivered = 0;
             $failed = 0;
@@ -151,14 +166,24 @@ class EmailNotificationService
                     && mb_strtolower(trim($address)) === $dynamicAddress;
                 $dynamicAddressed = $dynamicAddressed || $isDynamic;
 
+                $payload = ($isDynamic && $clientWithdrawUrl !== null)
+                    ? $data + ['rgpd_withdraw_url' => $clientWithdrawUrl]
+                    : $data;
+                // LF-1772 (#1247 review): links that let the CLIENT decide
+                // (the recording consent) go in the client's own copy only;
+                // a staff copy would let someone else decide for them.
+                if (! $isDynamic) {
+                    $payload = array_diff_key($payload, array_flip(self::CLIENT_ONLY_KEYS));
+                }
+
                 try {
                     if ($recipient instanceof User) {
                         // Send to User model (supports both email and in-app)
-                        $recipient->notify(new $notificationClass($data, $relatedModel));
+                        $recipient->notify(new $notificationClass($payload, $relatedModel));
                     } elseif (is_string($recipient) && filter_var($recipient, FILTER_VALIDATE_EMAIL)) {
                         // Send to email address directly (email only)
                         Notification::route('mail', $recipient)
-                            ->notify(new $notificationClass($data, $relatedModel));
+                            ->notify(new $notificationClass($payload, $relatedModel));
                     } else {
                         // Não é um destinatário endereçável — não conta como entregue.
                         $failed++;
@@ -445,6 +470,16 @@ class EmailNotificationService
                     && !($relatedModel instanceof User && $relatedModel->is($recipient))) {
                     continue;
                 }
+                // LF-100653 — quem foi arquivado (papel Inactive) deixa de receber
+                // dados de clientes por email, venha como cargo, campo do registo,
+                // responsável hierárquico, atribuído ou gestora de crédito. Mesma
+                // regra da plataforma (EnsureUserIsActive::isInactive). Os emails
+                // escritos à mão (strings) não passam por aqui; só os emails sobre
+                // a própria pessoa (o modelo relacionado é ela) lhe chegam.
+                if (\App\Http\Middleware\EnsureUserIsActive::isInactive($recipient)
+                    && !($relatedModel instanceof User && $relatedModel->is($recipient))) {
+                    continue;
+                }
                 if (!in_array($recipient->email, $seenEmails)) {
                     $uniqueRecipients[] = $recipient;
                     $seenEmails[] = $recipient->email;
@@ -487,6 +522,75 @@ class EmailNotificationService
             Log::warning("Could not resolve recipients of '{$typeKey}': " . $e->getMessage());
 
             return [];
+        }
+    }
+
+    /**
+     * LF-100188 — quem recebe CÓPIA de um tipo cujo destinatário principal é
+     * escolhido pelo próprio envio (EmailNotificationType::FIXED_PRIMARY_RECIPIENT_KEYS):
+     * os bancos de um processo, o cliente. É a configuração da página, lida
+     * como em qualquer outro tipo (funções, emails, utilizador relacionado,
+     * responsável, Gestora de Crédito), sem o endereço dinâmico — esse é o
+     * principal e o envio trata dele. Vazio quando o tipo está desligado, não
+     * admite cópias, ou a resolução falha (as cópias nunca bloqueiam o envio).
+     *
+     * @param  array<int,string>  $exclude  endereços que já recebem (o principal)
+     * @return array<int, array{email: string, name: string}>
+     */
+    public static function copyRecipients(string $typeKey, ?Model $relatedModel = null, array $exclude = []): array
+    {
+        try {
+            $type = EmailNotificationType::where('key', $typeKey)->where('is_active', true)->first();
+            $setting = $type?->setting;
+            if (! $type || ! $type->allowsCopies() || ! $setting || ! $setting->is_enabled) {
+                return [];
+            }
+
+            $seen = array_map(fn ($e) => mb_strtolower(trim((string) $e)), $exclude);
+            $copies = [];
+            foreach (self::getRecipients($setting->loadMissing('notificationType'), $relatedModel) as $recipient) {
+                $email = $recipient instanceof User ? $recipient->email : (is_string($recipient) ? $recipient : null);
+                $key = $email ? mb_strtolower(trim($email)) : null;
+                if (! $key || ! filter_var($email, FILTER_VALIDATE_EMAIL) || in_array($key, $seen, true)) {
+                    continue;
+                }
+                $seen[] = $key;
+                $copies[] = ['email' => $email, 'name' => $recipient instanceof User ? $recipient->name : $email];
+            }
+
+            return $copies;
+        } catch (\Throwable $e) {
+            Log::warning("Could not resolve copy recipients of '{$typeKey}': " . $e->getMessage());
+
+            return [];
+        }
+    }
+
+    /**
+     * LF-252 — the withdrawal link for a client-facing email of a credit or
+     * real-estate process, resolved by the RECIPIENT's address: the consent of
+     * the titular/owner the email goes to, and nobody else's (#819 review — a
+     * co-holder used to get the 1st titular's page, with his NIF, email and
+     * phone). No exact match, or an address shared by two titulares: no link.
+     * Null for any other type or model; the confirmation of a
+     * refusal/withdrawal (rgpd_consent_rejected) does not get one.
+     */
+    private static function clientWithdrawUrl(string $typeKey, ?Model $relatedModel, string $recipient): ?string
+    {
+        if (! EmailNotificationType::isClientFacingKey($typeKey) || $typeKey === 'rgpd_consent_rejected') {
+            return null;
+        }
+
+        try {
+            return match (true) {
+                $relatedModel instanceof \App\Models\Proposal => \App\Models\ProposalRgpdConsent::withdrawUrlForRecipient($relatedModel, $recipient),
+                $relatedModel instanceof \App\Models\RealEstateProcess => \App\Models\RealEstateRgpdConsent::withdrawUrlForProcess($relatedModel, $recipient),
+                default => null,
+            };
+        } catch (\Throwable $e) {
+            Log::warning("Could not resolve the RGPD withdrawal link of '{$typeKey}': " . $e::class);
+
+            return null;
         }
     }
 

@@ -7,7 +7,7 @@
 // Correr: `node --test tests/js/simChosenBankColumn.test.mjs`.
 import assert from 'node:assert';
 import test from 'node:test';
-import { simChosenBankColumn, simScenarioFingerprint } from '../../resources/js/lib/simulationMap.js';
+import { simChosenBankColumn, simFingerprintMatches, simScenarioFingerprint, simScenarioFromBackend } from '../../resources/js/lib/simulationMap.js';
 
 const scenario = (...banks) => ({ banks });
 const choice = (overrides = {}) => ({
@@ -69,4 +69,32 @@ test('a column renamed to an alias of the chosen bank is still found', () => {
 
 test('the current-loan column never answers for the chosen bank', () => {
     assert.strictEqual(simChosenBankColumn(scenario('BCP ATUAL', 'BPI'), 0, choice({ selected_bank_name: 'BCP' })), -1);
+});
+
+// LF-100522 — o servidor guarda `name#sha256` para um cenário sem tipo; o
+// navegador não o recalcula, usa a impressão que o servidor mandou no cenário.
+const HASH = 'name#' + 'a'.repeat(64);
+const untyped = () => ({ ...simScenarioFromBackend({ name: 'Opção B', type: null, banks: [{ bank_name: 'BPI' }, { bank_name: 'CGD' }], fingerprint: HASH }, '') });
+
+test('an untyped scenario is highlighted for the new hashed fingerprint', () => {
+    const sc = untyped();
+    assert.strictEqual(simChosenBankColumn(sc, 0, choice({ selected_scenario_fingerprint: HASH })), 1);
+});
+
+test('an untyped scenario is still highlighted for the legacy name: fingerprint', () => {
+    const sc = untyped();
+    assert.strictEqual(simChosenBankColumn(sc, 0, choice({ selected_scenario_fingerprint: 'name:Opção B' })), 1);
+    assert.strictEqual(simFingerprintMatches('name:Outra', sc), false);
+});
+
+test('a different untyped scenario at the same index is not highlighted', () => {
+    const sc = untyped();
+    assert.strictEqual(simChosenBankColumn(sc, 0, choice({ selected_scenario_fingerprint: 'name#' + 'b'.repeat(64) })), -1);
+});
+
+test('the LF-1467 key suffix is part of the typed fingerprint', () => {
+    assert.strictEqual(simScenarioFingerprint({ type: 'fixa', key: 'x1' }), 'type:fixa#x1');
+    const second = { type: 'fixa', key: 'x1', banks: ['CGD'] };
+    assert.strictEqual(simChosenBankColumn(second, 0, choice({ selected_scenario_fingerprint: 'type:fixa' })), -1);
+    assert.strictEqual(simChosenBankColumn(second, 0, choice({ selected_scenario_fingerprint: 'type:fixa#x1' })), 0);
 });

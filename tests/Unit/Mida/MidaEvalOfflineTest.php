@@ -7,12 +7,13 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Fixtures\MidaEvalCases;
 use Tests\Fixtures\MidaEvalGrader;
 use Tests\TestCase;
+use Tests\Concerns\MidaSettingsMemoryDatabase;
 
 /**
  * The always-on half of the Mida eval suite.
  *
  * Runs every dataset case through the offline grader: no network, no API key,
- * no database. What it proves is narrow but absolute — for each real user turn,
+ * no external database. What it proves is narrow but absolute — for each real user turn,
  * the tool that must answer it is in that role's catalogue, declares the
  * arguments the answer depends on, is registered as a write when it writes, and
  * is missing from every role that must not have it. A model cannot pick a tool
@@ -23,6 +24,8 @@ use Tests\TestCase;
  */
 class MidaEvalOfflineTest extends TestCase
 {
+    use MidaSettingsMemoryDatabase;
+
     private function grader(): MidaEvalGrader
     {
         return new MidaEvalGrader(app(MidaToolRegistry::class));

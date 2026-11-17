@@ -277,7 +277,10 @@ export default function Show({ auth, lead, statuses, sources, interests, outcome
     };
 
     const convert = () => {
-        if (confirm("Converter esta lead em proposta? A lead passa ao estado 'Proposta' e será encaminhado para o simulador.")) {
+        const outcome = lead.interest === "seguro"
+            ? "abre-se a emissão da proposta de seguro com os dados da lead"
+            : "é criado o processo de crédito";
+        if (confirm(`Converter esta lead em proposta? A lead passa ao estado «Proposta» e ${outcome}.`)) {
             router.post(route("leads.convert", lead.id));
         }
     };

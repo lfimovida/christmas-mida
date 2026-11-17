@@ -58,6 +58,17 @@ class AcademyCandidate extends Model
                 ->get()
                 ->each
                 ->delete();
+
+            // LF-319 — os documentos do candidato (currículo do formulário
+            // público, CC, certidões) também pelo modelo: a cascata da base de
+            // dados apagava só as linhas e deixava os ficheiros no disco privado,
+            // sem nada que os encontrasse depois. Em dev (MyISAM) nem as linhas.
+            Document::where('candidate_id', $candidate->id)
+                ->get()
+                ->each(function (Document $document) {
+                    \App\Services\DocumentStorageService::deleteFile($document->path);
+                    $document->delete();
+                });
         });
     }
 

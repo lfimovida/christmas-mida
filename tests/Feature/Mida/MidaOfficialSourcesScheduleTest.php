@@ -3,6 +3,7 @@
 namespace Tests\Feature\Mida;
 
 use App\Models\MidaDreDocument;
+use App\Models\MidaDataSource;
 use App\Models\MidaExternalDocument;
 use App\Services\Mida\External\MidaExternalPdfExtractor;
 use App\Services\Mida\External\MidaExternalSource;
@@ -50,6 +51,15 @@ class MidaOfficialSourcesScheduleTest extends TestCase
         $this->assertFalse($event->filtersPass($this->app));
     }
 
+    public function test_dre_schedule_is_skipped_when_the_source_is_disabled(): void
+    {
+        $event = $this->scheduledEvent('mida:sync-dre');
+        config(['services.mida.enabled' => true]);
+        MidaDataSource::where('key', 'dre')->update(['enabled' => false]);
+
+        $this->assertFalse($event->filtersPass($this->app));
+    }
+
     public function test_impic_sync_is_scheduled_weekly_off_hours_in_lisbon_and_only_with_mida_enabled(): void
     {
         $event = $this->scheduledEvent('mida:sync-impic');
@@ -66,6 +76,15 @@ class MidaOfficialSourcesScheduleTest extends TestCase
         config(['services.mida.enabled' => true]);
         $this->assertTrue($event->filtersPass($this->app));
         config(['services.mida.enabled' => false]);
+        $this->assertFalse($event->filtersPass($this->app));
+    }
+
+    public function test_impic_schedule_is_skipped_when_the_source_is_disabled(): void
+    {
+        $event = $this->scheduledEvent('mida:sync-impic');
+        config(['services.mida.enabled' => true]);
+        MidaDataSource::where('key', 'impic')->update(['enabled' => false]);
+
         $this->assertFalse($event->filtersPass($this->app));
     }
 

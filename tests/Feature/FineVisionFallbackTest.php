@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Services\Fine\FineExtractionService;
 use App\Services\Fine\FineFieldMapper;
+use App\Services\Fine\FineOcr;
 use App\Services\Mida\AzureOpenAIProvider;
 use App\Services\Mida\Contracts\MidaProvider;
 use App\Services\Mida\MidaProviderException;
@@ -316,7 +317,7 @@ class FineVisionFallbackTest extends TestCase
             }
         }
         config(['services.fine.pdftotext_bin' => 'pdftotext', 'services.fine.pdftoppm_bin' => 'pdftoppm']);
-        $tempBefore = glob(sys_get_temp_dir() . '/fine_vision_*') ?: [];
+        $tempBefore = glob(FineOcr::tmpDir() . '/fine_vision_*') ?: [];
         $provider = $this->provider();
 
         (new FineExtractionService($provider, new FineFieldMapper()))->extractFromPdf(base_path('tests/fixtures/fine/type3-no-tounicode.pdf'));
@@ -328,7 +329,7 @@ class FineVisionFallbackTest extends TestCase
         [$width, $height] = getimagesizefromstring($jpeg);
         $this->assertSame(1024, max($width, $height), 'o lado maior é o -scale-to');
         // Os ficheiros temporários das páginas foram apagados (só os desta chamada).
-        $this->assertSame([], array_values(array_diff(glob(sys_get_temp_dir() . '/fine_vision_*') ?: [], $tempBefore)));
+        $this->assertSame([], array_values(array_diff(glob(FineOcr::tmpDir() . '/fine_vision_*') ?: [], $tempBefore)));
     }
 
     // ---- LF-100447: a FINE que não cabe num só pedido lê-se em partes ----
@@ -567,6 +568,31 @@ class FineVisionFallbackTest extends TestCase
         $this->assertSame([1, 2, 3, 4], self::pageNumbers($provider->calls[0]));
         $this->assertSame([4, 5, 6, 7], self::pageNumbers($provider->calls[1]));
         $this->assertSame([7, 8, 9, 10], self::pageNumbers($provider->calls[2]));
+    }
+
+    /**
+     * LF-1524 — as partes leem-se todas enquanto houver tempo; a que já não cabe
+     * no pedido web não começa, e o resultado diz até que página se leu (o ecrã
+     * de revisão avisa). Com tempo, todas as páginas: coverage 10 de 10.
+     */
+    public function test_parts_stop_when_the_time_runs_out_and_the_result_says_how_far_it_read(): void
+    {
+        $provider = $this->sequence([self::reply(self::FIELDS), self::reply(self::FIELDS), self::reply(self::FIELDS)]);
+        $pdf = $this->stubPdftotext(FineSyntheticText::scrambled(20));
+        $this->stubPdftoppm(10);
+        $this->fitPages(10);
+        config(['services.fine.vision_max_pages_per_part' => 4, 'services.fine.total_budget_seconds' => 5, 'services.fine.part_min_seconds' => 60]);
+
+        $result = (new FineExtractionService($provider, new FineFieldMapper()))->extractFromPdf($pdf);
+
+        $this->assertCount(1, $provider->calls);
+        $this->assertSame(['pages_read' => 4, 'pages_total' => 10, 'parts_read' => 1, 'parts' => 3, 'skipped_table_pages' => []], $result['coverage']);
+
+        config(['services.fine.total_budget_seconds' => 240, 'services.fine.part_min_seconds' => 30]);
+        $provider = $this->sequence([self::reply(self::FIELDS), self::reply(self::FIELDS), self::reply(self::FIELDS)]);
+        $result = (new FineExtractionService($provider, new FineFieldMapper()))->extractFromPdf($pdf);
+        $this->assertCount(3, $provider->calls);
+        $this->assertSame(10, $result['coverage']['pages_read']);
     }
 
     public function test_a_later_part_never_overwrites_a_value_already_found(): void

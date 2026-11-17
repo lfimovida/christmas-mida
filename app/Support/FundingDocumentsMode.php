@@ -118,4 +118,23 @@ class FundingDocumentsMode
     {
         return self::rowsQuery($type)->get();
     }
+
+    /**
+     * LF-1101 — a lista do tipo e, a seguir, os pedidos «Outros documentos»
+     * deste processo (opcionais, partilhados). Só para as leituras que mostram
+     * ou recebem ficheiros: a página do cliente, o upload, o painel da gestora
+     * e o ciclo de validação. Os lembretes e a submissão contam só as linhas
+     * obrigatórias.
+     *
+     * @return Collection<int, FundingRequiredDocument>
+     */
+    public static function rowsForProposal(?string $type, ?int $proposalId): Collection
+    {
+        $rows = self::rows($type);
+        if (! $proposalId) {
+            return $rows;
+        }
+
+        return $rows->concat(FundingRequiredDocument::query()->extrasFor($proposalId)->get())->values();
+    }
 }

@@ -7,6 +7,13 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
+    "start:local": "node scripts/start-local.mjs",
+    "check:local": "node scripts/start-local.mjs --check",
+    "check:platform": "node scripts/start-local-platform.mjs --check",
+    "start:platform": "node scripts/start-local-platform.mjs --ui",
+    "start:ui-private": "node scripts/start-local-platform.mjs --ui-private",
+    "start:callbacks": "node scripts/start-local-platform.mjs --callbacks",
+    "check:recall": "node scripts/check-local-recall.mjs",
     "test": "node scripts/test-runner.mjs"
   },
   "engines": {

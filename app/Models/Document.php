@@ -63,6 +63,35 @@ class Document extends Model
     }
 
     /**
+     * LF-100657 (auditoria #66) — todos os documentos de um processo, para o
+     * apagar ou expurgar: os do proposal_id e os ligados SÓ a um titular dele
+     * (proposal_id nulo, account_holder_id de um titular deste processo —
+     * linhas de código antigo; a leitura em Proposal já as trata como do
+     * titular). Selecionar só pelo proposal_id deixava esses ficheiros no
+     * disco depois de uma retirada do RGPD ou de «Eliminar Processo».
+     *
+     * Um documento com o proposal_id de OUTRO processo nunca entra, mesmo que
+     * aponte para um titular deste.
+     */
+    public function scopeOfProcess($query, Proposal $proposal)
+    {
+        $proposalId = (int) $proposal->id;
+        $holderIds = (int) $proposal->business_sector_id === 2
+            ? AccountHolder::whereIn(
+                'funding_proposal_id',
+                FundingProposal::where('proposal_id', $proposalId)->select('id')
+            )->pluck('id')->all()
+            : [];
+
+        return $query->where(function ($q) use ($proposalId, $holderIds) {
+            $q->where('proposal_id', $proposalId);
+            if ($holderIds !== []) {
+                $q->orWhere(fn ($h) => $h->whereNull('proposal_id')->whereIn('account_holder_id', $holderIds));
+            }
+        });
+    }
+
+    /**
      * The funding required-document slot this file fills (for client uploads).
      */
     /**
@@ -78,6 +107,22 @@ class Document extends Model
         return $query->where(fn ($q) => $q->whereNull('funding_required_document_id')
             ->orWhereNotIn('funding_required_document_id', FundingRequiredDocument::query()
                 ->where('kind', FundingRequiredDocument::KIND_PROPERTY)
+                ->select('id')));
+    }
+
+    /**
+     * LF-1101 — tira os ficheiros dos pedidos «Outros documentos» de uma
+     * leitura que compara os slots com a lista do TIPO do processo (o aviso de
+     * reparação, a re-ligação de uma mudança de tipo). Esses pedidos são do
+     * processo, não do tipo: um tipo novo não os torna «de outra lista», e
+     * uma mudança de tipo não os desliga nem os apaga. Continuam no ciclo da
+     * análise (submeter, validar), por isso só estas leituras os excluem.
+     */
+    public function scopeOutsideExtraSlots($query)
+    {
+        return $query->where(fn ($q) => $q->whereNull('funding_required_document_id')
+            ->orWhereNotIn('funding_required_document_id', FundingRequiredDocument::query()
+                ->where('kind', FundingRequiredDocument::KIND_EXTRA)
                 ->select('id')));
     }
 
@@ -102,6 +147,12 @@ class Document extends Model
     {
         if (!$this->funding_required_document_id) {
             return null;
+        }
+        // LF-1104: a passport / título de residência uploaded into the identity
+        // slot is named after its own type, not after the slot («Cartão de
+        // Cidadão»). Only that slot stores a type on an upload.
+        if ($this->identity_document_type && !\App\Support\HolderIdentity::isCc($this->identity_document_type)) {
+            return \App\Support\HolderIdentity::label($this->identity_document_type);
         }
         // Lazy loading is disabled app-wide (strict mode), so only touch the
         // relation when it was eager-loaded; otherwise read the title with an

@@ -36,7 +36,7 @@ const origin = (value) => { try { return new URL(value).origin; } catch { return
 export function destinationAllowed(value) {
     try {
         const u = new URL(value);
-        if (u.username || u.password) return false;
+        if (u.username || u.password || u.hash) return false;
         if (localHttp(u)) return true;
         if (u.protocol !== 'https:' || (u.port && u.port !== '443')) return false;
         return config.callbackOrigins.includes(u.origin) || config.mediaHosts.includes(u.hostname.toLowerCase())
@@ -56,6 +56,8 @@ export async function pinnedFetch(value, options = {}, { lookup = dns.lookup, re
             protocol: u.protocol, hostname: u.hostname.replace(/^\[|\]$/g, ''), port: u.port || (u.protocol === 'https:' ? 443 : 80),
             path: u.pathname + u.search, method: options.method || 'GET', headers: options.headers,
             servername: net.isIP(u.hostname.replace(/^\[|\]$/g, '')) ? undefined : u.hostname,
+            // Do not inherit an insecure TLS default from the parent process.
+            rejectUnauthorized: true,
             agent: false, signal: options.signal,
             lookup: (_host, lookupOptions, callback) => {
                 const rows = addresses.map((address) => ({ address, family: net.isIP(address) }));
@@ -116,7 +118,7 @@ export async function request(fetchImpl, url, options = {}, { timeoutMs = 15000,
 export function mediaUrlAllowed(value) {
     try {
         const u = new URL(value);
-        return u.protocol === 'https:' && !u.username && !u.password && (!u.port || u.port === '443')
+        return u.protocol === 'https:' && !u.username && !u.password && !u.hash && (!u.port || u.port === '443')
             && !/^(localhost|metadata)/i.test(u.hostname)
             && (!net.isIP(u.hostname.replace(/^\[|\]$/g, '')) || isPublicAddress(u.hostname.replace(/^\[|\]$/g, '')));
     } catch { return false; }

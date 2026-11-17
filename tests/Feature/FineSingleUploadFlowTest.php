@@ -213,11 +213,17 @@ class FineSingleUploadFlowTest extends TestCase
         $this->assertStringContainsString('let col = fineTargetColumnIndex(clone, bankName, columnTarget);', $src);
         // Revisão L-17: a coluna criada leva os valores do processo; continua a ser UMA.
         $this->assertStringContainsString('if (col < 0) col = simAppendBankColumn(clone, columnName, fineColumnSeeds);', $src);
+        // LF-1163: a escrita passou para simFineApplyCell (que limpa a
+        // proveniência do imposto de escritura); continua a ser UMA chamada, na
+        // coluna escolhida, e nenhuma escrita direta numa célula sobra no loop.
+        // Que o helper só escreve a coluna `col`: tests/js/simMapDeedTaxes.test.mjs.
         $this->assertSame(
             1,
-            substr_count($src, 'clone[f.bucket][f.col][col] = f.proposed;'),
+            preg_match_all('/simFineApplyCell\(\s*clone\s*,\s*f\.bucket\s*,\s*f\.col\s*,\s*col\s*,\s*f\.proposed\s*\)/', $src),
             'the FINE apply loop must have exactly one cell write, into the chosen bank column'
         );
+        $this->assertSame(1, substr_count($src, 'simFineApplyCell('), 'a second FINE cell write appeared in Detail.jsx');
+        $this->assertSame(0, preg_match_all('/clone\[f\.bucket\]\[f\.col\]\[/', $src), 'a direct cell write bypasses simFineApplyCell');
     }
 
     /** LF-1127 (aprovado): aviso informativo quando o separador já tinha valores. */
@@ -252,8 +258,19 @@ class FineSingleUploadFlowTest extends TestCase
         $this->assertStringContainsString('data-testid="fine-analyze-error"', $src);
         $this->assertStringContainsString('Tentar de novo', $src);
         $this->assertStringContainsString('retry: () => analyzeFineFile(lastFineFileRef.current)', $src);
-        // Um novo carregamento limpa o erro anterior.
-        $this->assertMatchesRegularExpression('/lastFineFileRef\.current = file;\s*setFineError\(null\);/', $src);
+        // Um novo carregamento limpa o erro anterior: depois de guardar o
+        // ficheiro (para o «Tentar de novo») e antes de começar a análise. A
+        // LF-1405 r2 guarda ali também o separador ativo, por isso a ordem é o
+        // que se fixa, não a adjacência.
+        $analyze = $this->slice('const analyzeFineFile = async (file) => {', 1200);
+        $remember = strpos($analyze, 'lastFineFileRef.current = file;');
+        $clear = strpos($analyze, 'setFineError(null);');
+        $start = strpos($analyze, 'setFineAnalyzing(true);');
+        $this->assertNotFalse($remember);
+        $this->assertNotFalse($clear, 'a new upload must clear the previous inline error');
+        $this->assertNotFalse($start);
+        $this->assertLessThan($clear, $remember, 'the file is kept for the retry before the error is cleared');
+        $this->assertLessThan($start, $clear, 'the error is cleared before the new analysis starts');
     }
 
     /**
@@ -295,10 +312,17 @@ class FineSingleUploadFlowTest extends TestCase
      */
     public function test_a_fine_created_tab_only_keeps_the_current_loan_column(): void
     {
-        $this->assertStringContainsString(
-            'fineNewScenario(next[activeIdx] || next[0], group.type, { isTransfer, seeds: fineColumnSeeds, scenarios: next, ...scenarioExtra })',
-            $this->detailSource()
+        $src = $this->detailSource();
+
+        // O separador de partida é o que estava ativo QUANDO a FINE foi
+        // analisada (LF-1405 r2: targetIdx, o mesmo da pré-visualização).
+        $this->assertMatchesRegularExpression(
+            '/fineNewScenario\(\s*next\[targetIdx\]\s*\|\|\s*next\[0\]\s*,\s*group\.type\s*,\s*\{\s*isTransfer\s*,\s*seeds:\s*fineColumnSeeds\s*,\s*scenarios:\s*next\s*,\s*\.\.\.scenarioExtra\s*\}\s*\)/',
+            $src
         );
+        $this->assertMatchesRegularExpression('/const targetIdx = fineClampActiveIdx\(fineReview\.activeIdx \?\? activeIdx, next\.length\);/', $src);
+        // Nenhum separador novo copia o anterior à mão (sem passar pela regra B1).
+        $this->assertDoesNotMatchRegularExpression('/next = \[\.\.\.next, (JSON\.parse|structuredClone|\{\s*\.\.\.next)/', $src);
     }
 
     /**

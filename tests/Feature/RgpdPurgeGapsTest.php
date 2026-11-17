@@ -96,6 +96,25 @@ class RgpdPurgeGapsTest extends TestCase
         $this->assertNull($untouched->fresh()->purged_at);
     }
 
+    public function test_withdrawal_erases_free_form_scenario_fingerprints_only_for_its_process(): void
+    {
+        [$proposal, $consent] = $this->makeConsentedProcess();
+        [$neighbour] = $this->makeConsentedProcess('LFS.09.902');
+        foreach ([$proposal, $neighbour] as $process) {
+            DB::table('proposals')->where('id', $process->id)->update([
+                'bank_choice_scenario_fingerprint' => 'name:Joana Martins - casa',
+                'bank_selected_scenario_fingerprint' => 'name:Joana Martins - obras',
+            ]);
+        }
+        $this->withdraw($consent);
+        $row = DB::table('proposals')->find($proposal->id);
+        $this->assertNull($row->bank_choice_scenario_fingerprint);
+        $this->assertNull($row->bank_selected_scenario_fingerprint);
+        $other = DB::table('proposals')->find($neighbour->id);
+        $this->assertSame('name:Joana Martins - casa', $other->bank_choice_scenario_fingerprint);
+        $this->assertSame('name:Joana Martins - obras', $other->bank_selected_scenario_fingerprint);
+    }
+
     /** O 2.º titular a retirar depois do 1.º não volta a carimbar o expurgo do relatório. */
     public function test_a_second_pass_does_not_restamp_the_purged_report(): void
     {
@@ -326,6 +345,28 @@ class RgpdPurgeGapsTest extends TestCase
      * completo do titular sai nas memórias de quem teve conversas do processo;
      * a de um homónimo noutro utilizador fica.
      */
+    /** LF-100637 — a simulation left off the lead by an unproven contact goes too. */
+    public function test_withdrawal_reaches_the_simulations_left_off_the_originating_lead(): void
+    {
+        [$proposal, $consent] = $this->makeConsentedProcess();
+        $lead = Lead::create([
+            'source' => 'centro_lf', 'name' => 'Cliente', 'email' => 'cliente-lf100637@invalid.example',
+            'phone' => '911111112', 'interest' => 'financiamento', 'status' => 'ganho', 'proposal_id' => $proposal->id,
+        ]);
+        $insert = fn (array $attributes) => DB::table('simulations')->insertGetId($attributes + [
+            'simulation_type' => 'health', 'is_public' => true, 'form_data' => json_encode(['nif' => '245678913']), 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $unconfirmed = $insert(['email' => 'outro-lf100637@invalid.example', 'unconfirmed_lead_id' => $lead->id]);
+        // Same contacts, nothing ties it to her lead.
+        $untied = $insert(['email' => 'cliente-lf100637@invalid.example', 'phone' => '911111112']);
+
+        $this->withdraw($consent);
+
+        $this->assertNull(DB::table('simulations')->find($unconfirmed));
+        $this->assertNotNull(DB::table('simulations')->find($untied));
+        $this->assertNull($lead->fresh()->email);
+    }
+
     public function test_withdrawal_deletes_the_mida_memories_about_the_process(): void
     {
         [$proposal, $consent] = $this->makeConsentedProcess();
@@ -363,6 +404,7 @@ class RgpdPurgeGapsTest extends TestCase
         [$proposal, $consent] = $this->makeConsentedProcess();
         [$neighbour] = $this->makeConsentedProcess('LFS.09.902');
         $staff = User::factory()->create();
+        $staff->assignRole('CEO'); // The unaffected history must be read by an authorized owner.
 
         $question = 'Porque é que o processo da cliente está parado?';
         $conversation = MidaConversation::create([
@@ -389,9 +431,10 @@ class RgpdPurgeGapsTest extends TestCase
         $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $asked->fresh()->content);
         $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $answered->fresh()->content);
         $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $conversation->fresh()->title);
-        $this->assertSame('E quantos processos tenho em aberto?', $unrelated->fresh()->content);
+        $this->assertSame('E quantos processos tenho em aberto?', $unrelated->fresh()->getRawOriginal('content'));
+        $this->assertSame('Removido', $unrelated->fresh()->content, 'Retained opaque bytes remain quarantined.');
         $this->assertSame('Nota do outro processo.', $otherMessage->fresh()->content);
-        $this->assertSame('Outro processo', $otherConversation->fresh()->title);
+        $this->assertSame('Outro processo', $otherConversation->fresh()->getRawOriginal('title'));
     }
 
     /**
@@ -425,8 +468,10 @@ class RgpdPurgeGapsTest extends TestCase
         $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $byNumber->fresh()->content);
         $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $byName->fresh()->content);
         $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $conversation->fresh()->title);
-        $this->assertSame('A Joana da contabilidade ligou.', $firstNameOnly->fresh()->content);
-        $this->assertSame('O processo LFS.09.9010 não existe.', $otherNumber->fresh()->content);
+        $this->assertSame('A Joana da contabilidade ligou.', $firstNameOnly->fresh()->getRawOriginal('content'));
+        $this->assertSame('O processo LFS.09.9010 não existe.', $otherNumber->fresh()->getRawOriginal('content'));
+        $this->assertSame('Removido', $firstNameOnly->fresh()->content);
+        $this->assertSame('Removido', $otherNumber->fresh()->content);
     }
 
     /**
@@ -444,7 +489,8 @@ class RgpdPurgeGapsTest extends TestCase
 
         $this->withdraw($consent);
 
-        $this->assertSame('A comissão de agosto foi 9001 €.', $amount->fresh()->content);
+        $this->assertSame('A comissão de agosto foi 9001 €.', $amount->fresh()->getRawOriginal('content'));
+        $this->assertSame('Removido', $amount->fresh()->content);
     }
 
     /**
@@ -500,9 +546,12 @@ class RgpdPurgeGapsTest extends TestCase
         $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $inScope->fresh()->content);
         $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $nameInScope->fresh()->content);
 
-        $this->assertSame('A Joana Martins da academia entregou o contrato?', $trainee->fresh()->content);
-        $this->assertSame('A consultora Joana Martins tem 4 apólices este mês.', $consultant->fresh()->content);
-        $this->assertSame('Recrutamento Joana Martins', $theirs->fresh()->title, 'o título de uma conversa alheia fica');
+        $this->assertSame('A Joana Martins da academia entregou o contrato?', $trainee->fresh()->getRawOriginal('content'));
+        $this->assertSame('A consultora Joana Martins tem 4 apólices este mês.', $consultant->fresh()->getRawOriginal('content'));
+        $this->assertSame('Recrutamento Joana Martins', $theirs->fresh()->getRawOriginal('title'), 'o título de uma conversa alheia fica na DB');
+        $this->assertSame('Removido', $trainee->fresh()->content);
+        $this->assertSame('Removido', $consultant->fresh()->content);
+        $this->assertSame('Conversa MIDA', $theirs->fresh()->title);
     }
 
     /**

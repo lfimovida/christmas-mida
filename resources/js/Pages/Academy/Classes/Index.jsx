@@ -1,10 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Head, Link, router, usePage } from '@inertiajs/react';
+import { Head, Link, router } from '@inertiajs/react';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 import TextInput from '@/Components/TextInput';
-import { handleToast } from '@/Components/toast';
 import { fieldClass } from "@/lib/fieldStyles";
 import { cn } from "@/lib/utils";
 
@@ -13,15 +12,6 @@ export default function Index({ auth, classes, isTrainer = false, isAcademyDirec
     const [status, setStatus] = useState(filters?.status || '');
     const isFirstRender = useRef(true);
 
-    const { flash } = usePage().props;
-    useEffect(() => {
-        if (flash?.success) {
-            handleToast({ type: 'success', message: flash.success });
-        }
-        if (flash?.error) {
-            handleToast({ type: 'error', message: flash.error });
-        }
-    }, [flash]);
 
     useEffect(() => {
         if (isFirstRender.current) {

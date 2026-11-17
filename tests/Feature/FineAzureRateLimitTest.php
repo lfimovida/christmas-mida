@@ -415,9 +415,14 @@ class FineAzureRateLimitTest extends TestCase
 
         $dir = sys_get_temp_dir() . '/fine-429-' . uniqid();
         mkdir($dir, 0700, true);
-        $stub = $dir . '/pdftotext';
-        file_put_contents($stub, "#!/bin/bash\necho 'FINE Banco Exemplo — Montante do empréstimo 150 000,00 EUR'\n");
-        chmod($stub, 0755);
+        $stub = $dir . (PHP_OS_FAMILY === 'Windows' ? '/pdftotext.bat' : '/pdftotext');
+        $stubContents = PHP_OS_FAMILY === 'Windows'
+            ? "@echo off\r\necho FINE Banco Exemplo - Montante do emprestimo 150 000,00 EUR\r\n"
+            : "#!/bin/bash\necho 'FINE Banco Exemplo — Montante do empréstimo 150 000,00 EUR'\n";
+        file_put_contents($stub, $stubContents);
+        if (PHP_OS_FAMILY !== 'Windows') {
+            chmod($stub, 0755);
+        }
         config(['services.fine.pdftotext_bin' => $stub]);
 
         $status = new ProposalStatus();

@@ -3,6 +3,7 @@
 import sdk from 'microsoft-cognitiveservices-speech-sdk';
 import { config } from './config.js';
 import { request } from './http.js';
+import { configureRecognition, addRecognitionPhrases } from './speech-profile.js';
 
 // onUsage(tokens) receives Azure's own usage.total_tokens for each call (counted per meeting for costs).
 export async function chat(messages, { json = false, maxTokens = 400, temperature = 0.4, onUsage = null, operation = 'answer' } = {}) {
@@ -11,7 +12,7 @@ export async function chat(messages, { json = false, maxTokens = 400, temperatur
     const body = { messages, max_tokens: maxTokens, temperature };
     if (json) body.response_format = { type: 'json_object' };
     const res = await request(fetch, url, { method: 'POST', headers: { 'api-key': a.key, 'content-type': 'application/json' }, body: JSON.stringify(body) }, { timeoutMs: 30000, maxBytes: 4 * 1024 * 1024 });
-    if (!res.ok) throw new Error(`Azure chat ${res.status}: ${(await res.text()).slice(0, 300)}`);
+    if (!res.ok) throw new Error(`Azure chat ${res.status}`);
     const out = await res.json();
     if (onUsage && typeof out.usage?.total_tokens === 'number') onUsage(out.usage.total_tokens, { operation, input_tokens: out.usage.prompt_tokens, output_tokens: out.usage.completion_tokens, total_tokens: out.usage.total_tokens, provider: 'azure_openai', service: 'chat', model: out.model, deployment: a.deployment, unit: 'token' });
     const text = out.choices?.[0]?.message?.content ?? '';
@@ -100,21 +101,16 @@ export function tts(text, { signal = null, timeoutMs = config.speech.ttsTimeoutM
 export function createRecognizer({ onFinal, onError, language = config.speech.sttLanguage }) {
     const format = sdk.AudioStreamFormat.getWaveFormatPCM(16000, 16, 1);
     const stream = sdk.AudioInputStream.createPushStream(format);
-    const cfg = sdk.SpeechConfig.fromSubscription(config.speech.key, config.speech.region);
-    cfg.speechRecognitionLanguage = language;
-    // Shorter end-of-phrase silence → snappier finals (default ~500-800 ms is fine, keep explicit).
-    cfg.setProperty(sdk.PropertyId.Speech_SegmentationSilenceTimeoutMs, '700');
-    cfg.setProfanity(sdk.ProfanityOption.Raw);
+    const cfg = configureRecognition(sdk, { ...config.speech, language });
     const rec = new sdk.SpeechRecognizer(cfg, sdk.AudioConfig.fromStreamInput(stream));
-    const phrases = sdk.PhraseListGrammar.fromRecognizer(rec);
-    ['Mida', 'Mida,', 'LF', 'L&F', 'Real Vida', 'apólice', 'Vida Habitação', 'Vida Pleno'].forEach((p) => phrases.addPhrase(p));
+    addRecognitionPhrases(sdk, rec);
     rec.recognized = (_s, e) => {
         if (e.result.reason === sdk.ResultReason.RecognizedSpeech && e.result.text) {
             onFinal({ text: e.result.text, offsetSec: e.result.offset / 1e7, durationSec: e.result.duration / 1e7 });
         }
     };
-    rec.canceled = (_s, e) => onError?.(new Error(`STT canceled: ${e.reason} ${e.errorDetails || ''}`));
-    rec.startContinuousRecognitionAsync(() => {}, (err) => onError?.(new Error('STT start: ' + err)));
+    rec.canceled = () => onError?.(new Error('STT canceled'));
+    rec.startContinuousRecognitionAsync(() => {}, () => onError?.(new Error('STT start failed')));
     return {
         push: (buf) => stream.write(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength)),
         close: () => {

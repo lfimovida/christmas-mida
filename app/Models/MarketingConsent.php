@@ -36,6 +36,8 @@ class MarketingConsent extends Model
     public const SOURCE_RECRUITMENT = 'recruitment';
     public const SOURCE_FINANCING = 'financing';
     public const SOURCE_SIMULATOR = 'simulator';
+    /** LF-100054 — the marketing checkbox of a Meta lead ad form (custom_disclaimer_responses). */
+    public const SOURCE_META_LEAD_ADS = 'meta_lead_ads';
 
     /**
      * The optional marketing box on the credit process's RGPD signing page
@@ -127,6 +129,9 @@ class MarketingConsent extends Model
                 && $consent->confirmed_at === null
                 && $consent->withdrawn_at === null
                 && !empty($consent->token)) {
+                // LF-1648 — sendConfirmationEmail() não envia a quem já tem um
+                // consentimento confirmado e em vigor: o novo pedido fica
+                // registado (é a prova do pedido), sem pedir outra confirmação.
                 $consent->sendConfirmationEmail();
             }
         });
@@ -192,6 +197,177 @@ class MarketingConsent extends Model
             ->first();
     }
 
+    /**
+     * LF-100569 — the row that decides an address's state in the Lead Centre:
+     * the most recent active row (confirmed, not withdrawn) if there is one,
+     * otherwise the most recent answer. Mirrors hasActiveConsent(): a newer
+     * opt-in still awaiting confirmation, or a newer «no» on another form, does
+     * not undo a confirmed consent — only a withdrawal does, and withdrawAll()
+     * stamps every row of the address.
+     */
+    public static function decidingFor(string $email): ?self
+    {
+        $email = Str::lower(trim($email));
+
+        return $email === '' ? null : static::decidingForEmails([$email])->get($email);
+    }
+
+    /**
+     * LF-100569 — whether $row replaces $current as the deciding row, reading
+     * rows by ascending id: an active row is never replaced by a newer
+     * inactive one. With $email, only an active row OF THAT ADDRESS has that
+     * priority: a withdrawal stamps only the rows of the address that
+     * withdrew, so another address's active row must not outrank it.
+     */
+    private static function decidesOver(?self $current, self $row, ?string $email = null): bool
+    {
+        $wins = fn (self $r) => $r->isActive() && ($email === null || $r->email === $email);
+
+        return $current === null || $wins($row) || ! $wins($current);
+    }
+
+    /**
+     * LF-1402 — a linha que decide cada email, de uma só vez (o critério do
+     * decidingFor(), sem uma consulta por lead). Chave: o email em minúsculas.
+     *
+     * @param  iterable<string|null>  $emails
+     * @return \Illuminate\Support\Collection<string, self>
+     */
+    public static function decidingForEmails(iterable $emails): \Illuminate\Support\Collection
+    {
+        $emails = collect($emails)
+            ->map(fn ($e) => Str::lower(trim((string) $e)))
+            ->filter(fn ($e) => $e !== '')
+            ->unique()
+            ->values();
+
+        if ($emails->isEmpty()) {
+            return collect();
+        }
+
+        return $emails->chunk(500)->flatMap(function ($chunk) {
+            $latestIds = static::query()
+                ->whereIn('email', $chunk->all())
+                ->groupBy('email')
+                ->selectRaw('MAX(id) as id');
+            $latestActiveIds = static::query()
+                ->whereIn('email', $chunk->all())
+                ->active()
+                ->groupBy('email')
+                ->selectRaw('MAX(id) as id');
+
+            $deciding = collect();
+            static::query()
+                ->whereIn('id', $latestIds)
+                ->orWhereIn('id', $latestActiveIds)
+                ->orderBy('id')
+                ->get()
+                ->each(function (self $row) use ($deciding) {
+                    // LF-1648 (revisão): a chave é o email normalizado, como o
+                    // whereIn acima (a colação ignora maiúsculas): uma linha
+                    // antiga «Mix@Example.test» decide por «mix@example.test».
+                    $key = self::emailKey($row->email);
+                    if (self::decidesOver($deciding->get($key), $row)) {
+                        $deciding->put($key, $row);
+                    }
+                });
+
+            return $deciding->values();
+        })->keyBy(fn (self $row) => self::emailKey($row->email));
+    }
+
+    /** LF-1648 — a chave de decidingForEmails(): email em minúsculas, sem espaços. */
+    public static function emailKey(?string $email): string
+    {
+        return Str::lower(trim((string) $email));
+    }
+
+    /**
+     * LF-1402 — a linha que decide cada lead, lida só entre as linhas LIGADAS
+     * à lead (não ao email): as que a própria lead gerou — a lead em si
+     * (financiamento, simulador de crédito), as suas simulações, a sua
+     * LeadCreditSimulation, e o consentimento RGPD do processo dessa lead.
+     * Uma linha de outro formulário com o mesmo email (ex.: recrutamento)
+     * nunca conta: um email plantado numa lead não pode revelar o que essa
+     * pessoa fez noutro sítio. LF-100569: the decidingFor() rule, where only
+     * an active row of the lead's own address outranks a newer row (the second
+     * holder's RGPD row, or a row recorded before the lead's email was edited,
+     * is another address, and a withdrawal only stamps the rows of the address
+     * that withdrew).
+     *
+     * @param  \Illuminate\Support\Collection<int, Lead>  $leads
+     * @return \Illuminate\Support\Collection<int, self>  chave: id da lead
+     */
+    public static function decidingLinkedToLeads(\Illuminate\Support\Collection $leads): \Illuminate\Support\Collection
+    {
+        if ($leads->isEmpty()) {
+            return collect();
+        }
+
+        $leadIds = $leads->pluck('id')->all();
+        // [morph class => [consentable id => [lead ids]]]
+        $owners = [(new Lead)->getMorphClass() => collect($leadIds)->mapWithKeys(fn ($id) => [$id => [$id]])->all()];
+
+        $byLeadColumn = [Simulation::class, LeadCreditSimulation::class];
+        foreach ($byLeadColumn as $class) {
+            $owners[(new $class)->getMorphClass()] = $class::query()
+                ->whereIn('lead_id', $leadIds)
+                ->get(['id', 'lead_id'])
+                ->groupBy('id')
+                ->map(fn ($rows) => $rows->pluck('lead_id')->all())
+                ->all();
+        }
+
+        $leadsByProposal = $leads->filter(fn ($l) => $l->proposal_id)->groupBy('proposal_id')->map(fn ($ls) => $ls->pluck('id')->all());
+        $owners[(new ProposalRgpdConsent)->getMorphClass()] = $leadsByProposal->isEmpty() ? [] : ProposalRgpdConsent::query()
+            ->whereIn('proposal_id', $leadsByProposal->keys()->all())
+            ->get(['id', 'proposal_id'])
+            ->mapWithKeys(fn ($c) => [$c->id => $leadsByProposal[$c->proposal_id] ?? []])
+            ->all();
+
+        $rows = static::query()
+            ->where(function ($q) use ($owners) {
+                foreach ($owners as $type => $ids) {
+                    if ($ids !== []) {
+                        $q->orWhere(fn ($w) => $w->where('consentable_type', $type)->whereIn('consentable_id', array_keys($ids)));
+                    }
+                }
+            })
+            ->orderBy('id')
+            ->get();
+
+        $emails = $leads->mapWithKeys(fn ($l) => [$l->id => Str::lower(trim((string) $l->email))]);
+        $deciding = collect();
+        foreach ($rows as $row) {
+            foreach ($owners[$row->consentable_type][$row->consentable_id] ?? [] as $leadId) {
+                // By ascending id: the most recent row, unless an active row of the lead's address came before it.
+                if (self::decidesOver($deciding->get($leadId), $row, $emails[$leadId])) {
+                    $deciding->put($leadId, $row);
+                }
+            }
+        }
+
+        return $deciding;
+    }
+
+    /**
+     * LF-1402 — o estado desta linha no vocabulário do Centro de Leads
+     * (Lead::marketingState / Lead::marketingStateLabel). A ordem dos testes
+     * é a do marketingState(): uma recusa nunca passa a «Retirado».
+     */
+    public function leadCentreState(): string
+    {
+        if (! $this->consented) {
+            return 'declined';
+        }
+
+        if ($this->withdrawn_at !== null) {
+            return 'withdrawn';
+        }
+
+        return $this->confirmed_at !== null ? 'confirmed' : 'pending';
+    }
+
     // -----------------------------------------------------------------------
     // Package FF — double opt-in, withdrawal, and the read side that decides
     // whether an address may be marketed to. This is the gate the first send
@@ -247,6 +423,69 @@ class MarketingConsent extends Model
             ->exists();
     }
 
+    /** LF-1648 — linhas pendentes (por confirmar, não retiradas). */
+    public function scopePending(Builder $query): Builder
+    {
+        return $query->where('consented', true)
+            ->whereNull('confirmed_at')
+            ->whereNull('withdrawn_at');
+    }
+
+    /** LF-1648 — existe outra linha ativa com o mesmo email que a linha de $table. */
+    private static function addressActiveExists($q, string $table): void
+    {
+        $q->select(\Illuminate\Support\Facades\DB::raw(1))
+            ->from('marketing_consents as active_mc')
+            ->whereColumn('active_mc.email', $table . '.email')
+            ->where('active_mc.consented', true)
+            ->whereNotNull('active_mc.confirmed_at')
+            ->whereNull('active_mc.withdrawn_at');
+    }
+
+    /**
+     * LF-1648 — linhas pendentes de um endereço que JÁ tem consentimento ativo:
+     * lêem-se como confirmadas (o pedido fica como prova, sem confirmed_at).
+     */
+    public function scopePendingOfConfirmedAddress(Builder $query): Builder
+    {
+        return $query->pending()->whereExists(fn ($q) => self::addressActiveExists($q, $this->getTable()));
+    }
+
+    /** LF-1648 — pendentes de verdade: o endereço ainda não confirmou. */
+    public function scopePendingAwaitingConfirmation(Builder $query): Builder
+    {
+        return $query->pending()->whereNotExists(fn ($q) => self::addressActiveExists($q, $this->getTable()));
+    }
+
+    /** LF-1648 — ativas, ou pendentes de um endereço já ativo («Confirmado»). */
+    public function scopeActiveOrInherited(Builder $query): Builder
+    {
+        return $query->where(fn ($q) => $q->active()->orWhere(fn ($p) => $p->pendingOfConfirmedAddress()));
+    }
+
+    /**
+     * LF-1648 — o consentimento ativo que fazia de escudo desapareceu (processo
+     * apagado, retirada com apagamento): para cada email sem linha ativa que
+     * ainda tenha um pedido pendente com token, envia agora a confirmação que
+     * esse pedido nunca recebeu.
+     *
+     * @param  iterable<string|null>  $emails
+     */
+    public static function sendHeldConfirmations(iterable $emails): void
+    {
+        foreach (collect($emails)->map(fn ($e) => Str::lower(trim((string) $e)))->filter()->unique() as $email) {
+            if (self::hasActiveConsent($email)) {
+                continue;
+            }
+
+            $row = static::query()->where('email', $email)->pending()
+                ->whereNotNull('token')->whereNull('confirmation_sent_at')
+                ->latest('id')->first();
+
+            $row?->sendConfirmationEmail();
+        }
+    }
+
     /** Whether this address has been suppressed by a recent withdrawal. */
     public static function isSuppressed(string $email): bool
     {
@@ -266,7 +505,10 @@ class MarketingConsent extends Model
     /** The confirmation token has aged out and can no longer be used. */
     public function confirmTokenExpired(): bool
     {
-        $anchor = $this->consented_at ?? $this->created_at;
+        // LF-1648 — o prazo conta desde o último envio, quando o houve: uma
+        // confirmação enviada só mais tarde (o endereço já estava confirmado
+        // quando o pedido chegou) não nasce caducada.
+        $anchor = $this->confirmation_sent_at ?? $this->consented_at ?? $this->created_at;
 
         return $anchor !== null
             && $anchor->copy()->addDays(self::CONFIRM_TOKEN_TTL_DAYS)->isPast();
@@ -394,6 +636,12 @@ class MarketingConsent extends Model
         }
 
         if (self::isSuppressed($this->email)) {
+            return;
+        }
+
+        // LF-1648 — quem já confirmou não recebe outra confirmação (vale também
+        // para o marketing:backfill-consent-tokens --send e outros chamadores).
+        if (self::hasActiveConsent($this->email)) {
             return;
         }
 

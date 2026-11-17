@@ -62,6 +62,11 @@ class EmailSettingsController extends Controller
                     // LF-100152: o ecrã bloqueia o destinatário «form_email»
                     // nos tipos que servem o cliente.
                     'is_client_facing' => $type->isClientFacing(),
+                    // LF-100188: destinatário principal escolhido pelo envio
+                    // (banco, cliente, o próprio utilizador). A configuração
+                    // define só as cópias — ou nada, quando não as admite.
+                    'fixed_primary_recipient' => $type->fixedPrimaryRecipient(),
+                    'allows_copies' => $type->allowsCopies(),
                     // Whether a WhatsApp template is actually mapped for this
                     // type (LF-152). Without it the page offered "Canal de
                     // Envio" on all 61 enabled types while only two can ever
@@ -109,9 +114,17 @@ class EmailSettingsController extends Controller
             // LF-100383: accessor on RealEstateProcess — the consultant the card
             // shows (assigned, else creator), else the CEO.
             'responsible_consultant_id' => 'Consultor Responsável (atribuído → criador → CEO)',
-            // LF-100512: a ata da reunião vai a quem enviou a Mida (MidaMeeting).
-            // Sem a entrada, editar o tipo no backoffice deixava cair o destinatário.
-            'requested_by' => 'Quem enviou a Mida à reunião',
+            // LF-100445 + LF-100512: both AcademyVideoGeneration (video asked of Mida)
+            // and MidaMeeting (Mida sent to a meeting) keep the requester in
+            // `requested_by`; the key is the model column the recipient is read
+            // from, so it cannot be renamed. One key, one label naming both —
+            // a duplicate array key silently kept only the last one. Without the
+            // entry the page shows the stored field as "no field chosen" and an
+            // edit silently drops the recipient (same trap as LF-148).
+            'requested_by' => 'Quem pediu (vídeo da Mida / Mida à reunião)',
+            // LF-1138: o diretor dono do candidato (AcademyCandidate) — a
+            // candidatura feita no microsite dele.
+            'owner_id' => 'Diretor Dono do Candidato',
             'form_email' => 'Email do Formulário (dinâmico)', // Only shown for recruitment_candidate_confirmation in frontend
         ];
 
@@ -121,6 +134,10 @@ class EmailSettingsController extends Controller
             'userRelatedFields' => $userRelatedFields,
             'categories' => EmailNotificationType::distinct()->pluck('category')->sort()->values(),
             'whatsapp' => $this->whatsAppSwitchState(),
+            // LF-100389 — números de WhatsApp das equipas (null com a flag desligada).
+            'whatsappTeams' => \App\Support\Features::whatsappTeams() && \App\Services\TeamWhatsApp\TeamWhatsApp::canManageSettings(auth()->user())
+                ? \App\Services\TeamWhatsApp\TeamWhatsApp::settings()
+                : null,
         ]);
     }
 
@@ -140,6 +157,55 @@ class EmailSettingsController extends Controller
             'changed_by_name' => $changedByName,
             'changed_at' => $changedBy && $row?->updated_at ? $row->updated_at->format('d-m-Y H:i') : null,
         ];
+    }
+
+    /**
+     * LF-100389 — o número de WhatsApp de cada equipa (Seguros, Imobiliário).
+     * Fase 1: só o número apresentado e «ativo»; nada é enviado. O
+     * phone_number_id da Meta é da fase 2. Só CEO e SuperAdmin
+     * (TeamWhatsApp::canManageSettings), não todo o acesso desta página.
+     */
+    public function updateWhatsAppTeams(Request $request)
+    {
+        $this->checkAccess();
+        abort_unless(\App\Support\Features::whatsappTeams(), 404);
+        abort_unless(\App\Services\TeamWhatsApp\TeamWhatsApp::canManageSettings($request->user()), 403);
+
+        $rules = ['teams' => ['required', 'array']];
+        foreach (array_keys(\App\Services\TeamWhatsApp\TeamWhatsApp::TEAMS) as $team) {
+            $rules["teams.{$team}"] = ['sometimes', 'array'];
+            $rules["teams.{$team}.phone"] = ['nullable', 'string', 'max:20'];
+            $rules["teams.{$team}.active"] = ["required_with:teams.{$team}", 'boolean'];
+        }
+        $validated = $request->validate($rules);
+
+        $teams = [];
+        $errors = [];
+        foreach (array_keys(\App\Services\TeamWhatsApp\TeamWhatsApp::TEAMS) as $team) {
+            // Só as equipas conhecidas; uma chave inventada (ex.: «credito») é ignorada.
+            if (empty($validated['teams'][$team]) || ! is_array($validated['teams'][$team])) {
+                continue;
+            }
+            $row = $validated['teams'][$team];
+            $raw = trim((string) ($row['phone'] ?? ''));
+            $e164 = $raw === '' ? null : \App\Support\PhoneNumber::toE164($raw);
+            if ($raw !== '' && $e164 === null) {
+                $errors["teams.{$team}.phone"] = 'Número inválido.';
+            }
+            $active = (bool) ($row['active'] ?? false);
+            // Only an empty field is «missing»; a mistyped one keeps «Número inválido».
+            if ($active && $raw === '') {
+                $errors["teams.{$team}.phone"] = 'Indique o número antes de ativar.';
+            }
+            $teams[$team] = ['phone' => $e164, 'active' => $active];
+        }
+        if ($errors !== []) {
+            return back()->withErrors($errors);
+        }
+
+        DB::transaction(fn () => \App\Services\TeamWhatsApp\TeamWhatsApp::saveSettings($teams, auth()->id()));
+
+        return back()->with('success', 'Números de WhatsApp das equipas guardados.');
     }
 
     /**
@@ -277,6 +343,8 @@ class EmailSettingsController extends Controller
             $setting = new EmailNotificationSetting();
             $setting->email_notification_type_id = $notificationType->id;
         }
+
+        $validated = self::withoutWhatTheSendIgnores($notificationType, $validated);
 
         $setting->is_enabled = $validated['is_enabled'];
         $setting->channel = $validated['channel'] ?? 'email';
@@ -568,6 +636,7 @@ class EmailSettingsController extends Controller
         DB::transaction(function () use ($validated) {
             foreach ($validated['settings'] as $settingData) {
                 $notificationType = EmailNotificationType::findOrFail($settingData['id']);
+                $settingData = self::withoutWhatTheSendIgnores($notificationType, $settingData);
                 $setting = $notificationType->setting;
 
                 if (!$setting) {
@@ -604,6 +673,45 @@ class EmailSettingsController extends Controller
      * contactado. Devolve a mensagem a mostrar ao admin, ou null se está tudo
      * bem. Tipos só de staff passam sempre.
      */
+    /**
+     * LF-100188 — o email de definir password leva um link pessoal: nunca há
+     * cópias, venha o pedido de onde vier (a página nem mostra os campos).
+     * Grava-se o que o envio faz — só o próprio utilizador.
+     * Fixed-recipient types also never store a push switch (see below).
+     */
+    private static function withoutWhatTheSendIgnores(EmailNotificationType $type, array $data): array
+    {
+        // These types are sent directly, never through BaseNotification, so a
+        // push switch saved here would never fire.
+        if ($type->fixedPrimaryRecipient()) {
+            $data['push_enabled'] = false;
+        }
+
+        // LF-1526: no relatório ao cliente o consultor é a opção
+        // include_assigned; o campo do utilizador relacionado não é lido nem
+        // mostrado, por isso não se grava.
+        if ($type->key === 'client_report_sent') {
+            $data['user_related_field'] = null;
+            if (($data['recipient_type'] ?? null) === 'user_related') {
+                $data['recipient_type'] = 'emails';
+            }
+        }
+
+        if ($type->allowsCopies()) {
+            return $data;
+        }
+
+        return array_merge($data, [
+            'recipient_type' => 'user_related',
+            'user_related_field' => 'form_email',
+            'recipient_roles' => null,
+            'recipient_emails' => [],
+            'include_supervisor' => false,
+            'include_assigned' => false,
+            'include_credit_manager' => false,
+        ]);
+    }
+
     private function clientRecipientError(EmailNotificationType $type, array $data): ?string
     {
         if (!$type->isClientFacing()) {

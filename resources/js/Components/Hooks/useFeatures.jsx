@@ -16,5 +16,7 @@ export const useFeatures = () => {
 
   return {
     experimental: features?.experimental === true,
+    // LF-1683 — banda escura da Plataforma 2.0 (PLATFORM_V2_SHELL_ENABLED).
+    platformV2Shell: features?.platformV2Shell === true,
   };
 };

@@ -2,11 +2,25 @@ import ComissoesLayout from "@/Layouts/ComissoesLayout";
 import ComissaoMonth from "@/Components/Comissoes/ComissaoMonth";
 import { Link } from "@inertiajs/react";
 
-export default function ComissoesConsultor({ auth, role, reference, resultados, commissionPolicies, pendingReceipt, pendingPayment, paid, monthlySummaries, period = null, unpublishedNotice = null, debtBalance = 0, retentionFundTotal = 0 }) {
+export default function ComissoesConsultor({ auth, role, reference, resultados, commissionPolicies, pendingReceipt, pendingPayment, paid, monthlySummaries, period = null, unpublishedNotice = null, debtBalance = 0, retentionFundTotal = 0, canOpenCommissionsDashboard = false, canOpenCommissionSavings = false }) {
     const isMockMode = auth?.user?.roles?.includes('Trainee') || false;
     
     return (
         <ComissoesLayout auth={auth} news={true}>
+            {canOpenCommissionsDashboard && (
+                <div className="mb-4">
+                    <Link href={route("commissions.dashboard")} className="text-primary underline font-semibold">
+                        Painel de comissões: pagas e por pagar
+                    </Link>
+                </div>
+            )}
+            {canOpenCommissionSavings && (
+                <div className="mb-4">
+                    <Link href={route("commissions.savings")} className="text-primary underline font-semibold">
+                        Comissões a guardar: em atraso e cancelados
+                    </Link>
+                </div>
+            )}
             {period && (
                 <div className="mb-4 flex flex-wrap items-center gap-3" role="status">
                     <span>Filtro dos recibos: {String(period.month).padStart(2, '0')}/{period.year} (os restantes separadores mantêm os filtros habituais)</span>

@@ -25,19 +25,25 @@ use App\Http\Middleware\NewsManagementAccess;
 use App\Http\Middleware\RequiredDocumentsSettingsAccess;
 use App\Http\Middleware\RoleMiddleware;
 use App\Http\Middleware\StaffManagementAccess;
+use App\Models\GeneralSetting;
 use App\Models\Lead;
 use App\Models\RealEstateProcess;
 use App\Models\Role;
 use App\Models\SupportTicket;
 use App\Models\User;
+use App\Policies\MidaMeetingFinancePolicy;
+use App\Policies\MidaMeetingPolicy;
 use App\Services\Commissions\GenericCommissionMethods;
 use App\Services\Reminders\AtRiskPolicyService;
 use App\Services\Reminders\ClientContactVisibility;
+use App\Support\AcademyRecordScope;
 use App\Support\Capabilities\CapabilityCatalogue;
 use App\Support\Capabilities\RouteCapabilities;
 use App\Support\HomepageNavigationAccess;
 use App\Support\IdentityDocumentAccess;
 use App\Support\MidaAccess;
+use App\Support\MidaMeetingAccess;
+use App\Support\OrganogramaAccess;
 use App\Support\ProcessEmailAccess;
 use App\Support\ProcessManagementAccess;
 use App\Support\ReviewProposalsAccess;
@@ -48,13 +54,13 @@ use Database\Seeders\RolesSeeder;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Auth\Middleware\Authorize;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\Gate;
-use Inertia\Testing\AssertableInertia;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Route;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Route as RouteFacade;
 use Illuminate\Support\Str;
+use Inertia\Testing\AssertableInertia;
 use Spatie\Permission\Models\Permission;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Tests\TestCase;
@@ -108,6 +114,7 @@ class CapabilityParityTest extends TestCase
         'dashboardLeads' => 'leads.painel',
         'housingManagement' => 'imobiliario.gerir',
         'processes' => 'processos.ver',
+        'organograma' => 'organograma.ver',
         'realEstateProcesses' => 'imobiliario.processos',
         'commissionsFinancial' => 'comissoes.ver_financeiro',
         'dashboardTeam' => 'paineis.equipa',
@@ -117,7 +124,19 @@ class CapabilityParityTest extends TestCase
         'rvsSync' => 'rvs.sincronizar',
         'paymentsInternal' => 'pagamentos.internos',
         'paymentsConsultant' => 'pagamentos.consultores',
+        'consultantContracts' => 'contratos_consultores.gerir',
         'processEmail' => 'email_processos.usar',
+        'midaMeetings' => 'mida.reunioes',
+        'midaMeetingFinance' => 'mida.reunioes_financeiro',
+        // LF-1161: o formando, ou quem foi convertido e tem contrato assinado
+        // (users.academy_contract_id, qualquer cargo). A parte por PAPEL é o
+        // formando = academia.formando; a do convertido não é de papel e os
+        // utilizadores deste teste não têm contrato.
+        'myContract' => 'academia.formando',
+        // LF-1558 — Marketing → Estúdio (Configurações Gerais).
+        'marketingStudio' => 'marketing.estudio',
+        // LF-1656 — AccountingAccess (com a flag ligada no setUp).
+        'accounting' => 'contabilidade.pacote',
     ];
 
     /** permissions.js => capacidade (isCEO é identidade do papel, não capacidade). */
@@ -152,7 +171,7 @@ class CapabilityParityTest extends TestCase
 
         // As guardas que dependem de uma flag de instalação respondem pelo
         // papel quando a flag está ligada.
-        config(['process_email.enabled' => true, 'services.mida.enabled' => true]);
+        config(['process_email.enabled' => true, 'services.mida.enabled' => true, 'services.marketing_studio.enabled' => true, 'features.accounting' => true]);
 
         foreach ($this->roleNames() as $role) {
             $user = User::factory()->create();
@@ -200,22 +219,81 @@ class CapabilityParityTest extends TestCase
     public function test_the_literals_that_run_overrides_equal_the_code_defaults(): void
     {
         $this->assertEqualsCanonicalizing(MidaAccess::DEFAULT_ROLES, CapabilitiesSeeder::GRANTS['mida.usar']);
+        $this->assertEqualsCanonicalizing(['CEO', 'SuperAdmin'], CapabilitiesSeeder::GRANTS['mida.reunioes']);
+        $this->assertEqualsCanonicalizing(['CEO', 'SuperAdmin'], CapabilitiesSeeder::GRANTS['mida.reunioes_financeiro']);
+        $this->assertEqualsCanonicalizing(['CEO', 'SuperAdmin'], MidaMeetingAccess::roles());
+        $this->assertEqualsCanonicalizing(ProcessEmailAccess::DEFAULT_ROLES, CapabilitiesSeeder::GRANTS['email_processos.usar']);
+        $this->assertEqualsCanonicalizing(\App\Support\MarketingStudioAccess::DEFAULT_ROLES, CapabilitiesSeeder::GRANTS['marketing.estudio']);
+        GeneralSetting::updateOrCreate(['key' => MidaMeetingAccess::SETTING_KEY], ['value' => json_encode(['Consultant']), 'type' => 'json']);
+        $this->assertSame(['Consultant'], MidaMeetingAccess::roles());
 
         foreach (CapabilitiesSeeder::ATTRIBUTES as $role => $attributes) {
             $this->assertSame(VisibilityScope::DEFAULTS[$role] ?? null, $attributes['visibility_scope'], "{$role}.visibility_scope");
         }
     }
 
+    public function test_meeting_capability_copies_follow_existing_role_settings_and_policies(): void
+    {
+        foreach ($this->users as $user) {
+            $this->assertSame(app(MidaMeetingPolicy::class)->viewAny($user)->allowed(), $this->capabilityAnswer($user, 'mida.reunioes'));
+            $this->assertSame(app(MidaMeetingFinancePolicy::class)->viewAny($user)->allowed(), $this->capabilityAnswer($user, 'mida.reunioes_financeiro'));
+        }
+        GeneralSetting::updateOrCreate(['key' => MidaMeetingAccess::SETTING_KEY], ['value' => json_encode(['Consultant']), 'type' => 'json']);
+        $this->seed(CapabilitiesSeeder::class);
+        foreach ($this->users as $role => $user) {
+            $this->assertSame($role === 'Consultant', $this->capabilityAnswer($user->fresh(), 'mida.reunioes'));
+            $this->assertSame($role === 'Consultant', app(MidaMeetingPolicy::class)->viewAny($user)->allowed());
+        }
+    }
+
     /**
-     * mida.usar e roles.visibility_scope são cópias de duas definições que
-     * continuam editáveis em Definições Gerais (mida_visible_roles,
-     * visibility_scope_by_role). Até a fase 2 substituir as definições, a
-     * fonte de verdade é a página e ninguém pode ler as cópias.
+     * LF-100454: quem vê a caixa de email é a definição «Quem vê a caixa de
+     * email» (por omissão CEO e SuperAdmin). A capacidade é uma cópia dela,
+     * como a mida.reunioes: gravar a definição e correr o seeder muda as duas.
+     */
+    public function test_process_email_capability_copies_the_mailbox_setting(): void
+    {
+        GeneralSetting::updateOrCreate(['key' => ProcessEmailAccess::SETTING_KEY], ['value' => json_encode(['CreditTeamManager', 'CreditManager']), 'type' => 'json']);
+        $this->seed(CapabilitiesSeeder::class);
+
+        foreach ($this->users as $role => $user) {
+            $user = $user->fresh();
+            $this->assertSame(in_array($role, ['CreditTeamManager', 'CreditManager'], true), ProcessEmailAccess::canUseMailbox($user), "{$role} hoje");
+            $this->assertSame(ProcessEmailAccess::canUseMailbox($user), $this->capabilityAnswer($user, 'email_processos.usar'), $role);
+        }
+    }
+
+    /**
+     * LF-1558: quem entra no Estúdio é a definição marketing_studio_roles; a
+     * capacidade marketing.estudio é uma cópia dela, como a email_processos.usar.
+     */
+    public function test_marketing_studio_capability_copies_the_studio_setting(): void
+    {
+        GeneralSetting::updateOrCreate(['key' => \App\Support\MarketingStudioAccess::ROLES_KEY], ['value' => json_encode(['Consultant']), 'type' => 'json']);
+        $this->seed(CapabilitiesSeeder::class);
+
+        foreach ($this->users as $role => $user) {
+            $user = $user->fresh();
+            $this->assertSame($role === 'Consultant', \App\Support\MarketingStudioAccess::allows($user), "{$role} hoje");
+            $this->assertSame(\App\Support\MarketingStudioAccess::allows($user), $this->capabilityAnswer($user, 'marketing.estudio'), $role);
+        }
+    }
+
+    /**
+     * mida.usar, email_processos.usar, mida.reunioes e roles.visibility_scope
+     * são cópias de definições que continuam editáveis em Definições Gerais
+     * (mida_visible_roles, process_email_access_roles,
+     * mida_meetings_access_roles, visibility_scope_by_role). Até a fase 2
+     * substituir as definições, a fonte de verdade é a página e ninguém pode
+     * ler as cópias.
      */
     public function test_nothing_reads_the_setting_backed_copies_before_phase_2(): void
     {
         $patterns = [
             '/[\'"]mida\.usar[\'"]/',
+            '/[\'"]email_processos\.usar[\'"]/',
+            // LF-1558 — cópia de marketing_studio_roles (Configurações Gerais).
+            '/[\'"]marketing\.estudio[\'"]/',
             '/->visibility_scope\b/',
             '/roles\.visibility_scope/',
             '/(pluck|value|where|whereIn|select|orderBy|get|getAttribute|getRawOriginal|only)\(\s*[\'"]visibility_scope[\'"]/',
@@ -442,6 +520,11 @@ class CapabilityParityTest extends TestCase
 
             foreach (self::ROUTE_ACCESS as $key => $capability) {
                 $new = $this->capabilityAnswer($user, $capability) && ! VisualDesignerAccess::restricts($user);
+                // LF-100694: o cartão também pede a condição de equipa, que é por
+                // pessoa e não de papel (estes utilizadores não têm equipa).
+                if ($key === 'organograma') {
+                    $new = $new && OrganogramaAccess::passesTeamCondition($user);
+                }
                 if ((bool) $shared[$key] !== $new) {
                     $mismatches[] = "{$role} × routeAccess.{$key} ({$capability})";
                 }
@@ -727,14 +810,23 @@ class CapabilityParityTest extends TestCase
             'leads.ver_todas' => $any(Lead::COMPANY_WIDE_ROLES),
             'leads.distribuir' => $any(self::constant(LeadController::class, 'DISTRIBUTOR_ROLES')),
             'leads.administrar' => $any(self::constant(LeadController::class, 'LEAD_ADMIN_ROLES')),
+            // LF-100694: a parte por papel; a condição de equipa é por pessoa
+            // (OrganogramaReadAccessTest).
+            'organograma.ver' => fn (User $u) => OrganogramaAccess::roleAllows($u),
+            'contabilidade.pacote' => fn (User $u) => \App\Support\AccountingAccess::allows($u),
             'organograma.mudar_supervisor' => $any(self::constant(OrganogramaController::class, 'EDIT_ROLES')),
             'staff.ver' => $any(StaffManagementAccess::ROLES),
             'staff.registar' => fn (User $u) => StaffManagementAccess::canRegister($u),
             'tickets.gerir' => $any(SupportTicket::MANAGER_ROLES),
             'pos_formacao.administrar' => $any(self::constant(PostTrainingFollowupController::class, 'ADMIN_ROLES')),
             'academia.formador' => $any(AcademyTraineeFormacaoController::REPLY_ROLES),
+            // LF-100495 (auditoria #13 #41 #42): quem passa por cima do âmbito do formador.
+            'academia.gerir' => $any(AcademyRecordScope::MANAGER_ROLES),
             'mida.usar' => fn (User $u) => MidaAccess::allowsUser($u),
             'mida.modo_deus' => $any(MidaAccess::GOD_MODE_ROLES),
+            'mida.reunioes' => fn (User $u) => app(MidaMeetingPolicy::class)->viewAny($u)->allowed(),
+            'marketing.estudio' => fn (User $u) => \App\Support\MarketingStudioAccess::allows($u),
+            'mida.reunioes_financeiro' => fn (User $u) => app(MidaMeetingFinancePolicy::class)->viewAny($u)->allowed(),
         ];
     }
 

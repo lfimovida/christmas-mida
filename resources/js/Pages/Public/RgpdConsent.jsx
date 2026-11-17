@@ -18,7 +18,7 @@ const DATA_FIELDS = [
     { key: "phone", label: "Contacto telefónico", type: "tel", placeholder: "Preenche o teu contacto" },
 ];
 
-export default function RgpdConsent({ state, token, clientName, clientData, signedAt, rejectedAt, withdrawnAt, rejectedExplicit, isLateAddition, scopeDocuments = [], marketingConsent = null, whatsappOptIn = null, company = null, documentsPaused = false }) {
+export default function RgpdConsent({ state, token, clientName, clientData, signedAt, rejectedAt, withdrawnAt, partialWithdrawnAt = null, rejectedExplicit, isLateAddition, scopeDocuments = [], marketingConsent = null, whatsappOptIn = null, company = null, documentsPaused = false }) {
     const { data, setData, post, processing, errors, setError, clearErrors } = useForm({
         name: clientData?.name || "",
         email: clientData?.email || "",
@@ -536,6 +536,18 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                         </div>
                     )}
 
+                    {state === "withdrawal_pending" && (
+                        <div className="text-center" role="status">
+                            <h1 className="mb-6 text-2xl font-black text-black sm:text-4xl">
+                                Consentimento retirado
+                            </h1>
+                            <p className="text-sm leading-relaxed text-neutral-700">
+                                A retirada foi registada e o tratamento dos dados está bloqueado.
+                                A eliminação dos dados ainda está pendente. Não precisas de repetir o pedido.
+                            </p>
+                        </div>
+                    )}
+
                     {state === "withdrawn" && (
                         <div className="text-center">
                             <h1 className="mb-6 text-2xl font-black text-black sm:text-4xl">
@@ -581,7 +593,7 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                     {state === "withdrawal_blocked" && (
                         <div className="text-center">
                             <h1 className="mb-6 text-2xl font-black text-black sm:text-4xl">
-                                Retirada de consentimento indisponível
+                                Retirar consentimento
                             </h1>
                             <p className="mx-auto mb-4 max-w-lg leading-relaxed text-neutral-700">
                                 Este processo já foi escriturado. Por obrigações legais — em
@@ -589,10 +601,46 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                 a retenção fiscal/contabilística (10 anos) — não nos é possível
                                 apagar os dados deste processo, mesmo a teu pedido.
                             </p>
-                            <p className="mx-auto max-w-lg leading-relaxed text-neutral-700">
+                            <p className="mx-auto mb-4 max-w-lg leading-relaxed text-neutral-700">
+                                Podes, ainda assim, retirar o consentimento para o que dependia
+                                só dele: deixamos de te enviar marketing e mensagens por WhatsApp
+                                e de usar os dados deste processo no assistente Mida.
+                            </p>
+                            <button
+                                type="button"
+                                onClick={() => setWithdrawModalOpen(true)}
+                                className="mt-2 inline-block rounded-full border border-accent px-6 py-2 text-sm font-bold text-accent-ink hover:bg-accent hover:text-black transition-colors"
+                            >
+                                Retirar consentimento
+                            </button>
+                            <p className="mx-auto mt-6 max-w-lg text-sm leading-relaxed text-neutral-600">
                                 Para outras questões relacionadas com os teus dados, escreve-nos
                                 para financiamento@lfimovida.pt.
                             </p>
+                        </div>
+                    )}
+
+                    {/* LF-252: retirada parcial registada (crédito escriturado). */}
+                    {state === "withdrawal_partial" && (
+                        <div className="text-center" role="status">
+                            <h1 className="mb-6 text-2xl font-black text-black sm:text-4xl">
+                                Consentimento retirado
+                            </h1>
+                            <p className="mx-auto mb-4 max-w-lg leading-relaxed text-neutral-700">
+                                A tua retirada ficou registada. Deixámos de te enviar marketing e
+                                mensagens por WhatsApp e de usar os dados deste processo no
+                                assistente Mida.
+                            </p>
+                            <p className="mx-auto max-w-lg leading-relaxed text-neutral-700">
+                                Os dados do processo escriturado ficam guardados só pelo tempo que
+                                a lei obriga (anti-branqueamento 7 anos, fiscal 10 anos). Não
+                                precisas de repetir o pedido.
+                            </p>
+                            {partialWithdrawnAt && (
+                                <p className="mt-6 text-sm text-neutral-600">
+                                    Retirado em {formatDate(partialWithdrawnAt)}
+                                </p>
+                            )}
                         </div>
                     )}
                 </div>
@@ -610,11 +658,19 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                         <h3 id="rgpd-withdraw-title" className="mb-2 text-lg font-black text-neutral-900">
                             Retirar consentimento RGPD
                         </h3>
-                        <p className="mb-4 text-sm leading-relaxed text-neutral-700">
-                            Esta ação é <strong>irreversível</strong>. Ao retirar o consentimento, o
-                            processo de financiamento será cancelado e os teus dados pessoais e
-                            documentos serão apagados ou anonimizados conforme o RGPD Art. 17.
-                        </p>
+                        {state === "withdrawal_blocked" ? (
+                            <p className="mb-4 text-sm leading-relaxed text-neutral-700">
+                                Deixamos de te enviar marketing e mensagens por WhatsApp e de usar
+                                os dados deste processo no assistente Mida. Os dados do processo
+                                escriturado ficam guardados pelo prazo legal.
+                            </p>
+                        ) : (
+                            <p className="mb-4 text-sm leading-relaxed text-neutral-700">
+                                Esta ação é <strong>irreversível</strong>. Ao retirar o consentimento, o
+                                processo de financiamento será cancelado e os teus dados pessoais e
+                                documentos serão apagados ou anonimizados conforme o RGPD Art. 17.
+                            </p>
+                        )}
                         <p id="rgpd-withdraw-nif-hint" className="mb-4 text-xs leading-relaxed text-neutral-600">
                             Para confirmares que és tu, indica o teu NIF (o mesmo que registaste no consentimento).
                         </p>

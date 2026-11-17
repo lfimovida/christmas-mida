@@ -10,8 +10,6 @@ import { expectNoA11yViolations } from '../../helpers/a11y.helper';
 const KNOWN_RULES: Record<string, string> = {
   'color-contrast': 'A1/A2',
   'link-in-text-block': 'A2',
-  'link-name': 'C3',
-  label: 'C1',
 };
 
 const PAGES = ['/inicio', '/simular', '/simular-credito', '/financiamento', '/iniciar-sessao', '/recuperar-password'];
@@ -25,14 +23,14 @@ test.describe('acessibilidade — site público', () => {
     });
   }
 
-  test.fail('C1 — os campos do login e da recuperação têm <label>', async ({ page }) => {
+  test('C1 — os campos do login e da recuperação têm <label>', async ({ page }) => {
     for (const path of ['/iniciar-sessao', '/recuperar-password']) {
       await gotoReady(page, path);
       await expectNoA11yViolations(page, { tags: ['wcag2a'], disabledRules: {} });
     }
   });
 
-  test.fail('C3 — todos os links têm nome (ícone do login)', async ({ page }) => {
+  test('C3 — todos os links têm nome (ícone do login)', async ({ page }) => {
     await gotoReady(page, '/inicio');
     await expect(page.locator('a[href$="/iniciar-sessao"]')).toHaveAccessibleName(/.+/);
   });
@@ -40,13 +38,11 @@ test.describe('acessibilidade — site público', () => {
   test.fail('A1/A2 — contraste suficiente nas páginas públicas', async ({ page }) => {
     for (const path of ['/inicio', '/simular-credito', '/financiamento']) {
       await gotoReady(page, path);
-      await expectNoA11yViolations(page, {
-        disabledRules: { 'link-name': 'C3', label: 'C1' },
-      });
+      await expectNoA11yViolations(page, { disabledRules: {} });
     }
   });
 
-  test.fail('G1 — a página inicial tem um <h1> que diz o que a L&F faz', async ({ page }) => {
+  test('G1 — a página inicial tem um <h1> que diz o que a L&F faz', async ({ page }) => {
     await gotoReady(page, '/inicio');
     await expect(page.getByRole('heading', { level: 1 })).toContainText(/seguros/i);
   });

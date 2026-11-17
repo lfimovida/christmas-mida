@@ -30,7 +30,8 @@ test('CEO gets one standard dark square administrative card opening meetings', (
     assert.doesNotMatch(html, /w-full rounded-(?:xl|2xl) bg-accent/);
 });
 
-test('SuperAdmin sees finance only even though its homepage uses the CEO administrative area', () => {
+test('SuperAdmin gets Meetings when enabled by the server and Costs when operational access is revoked', () => {
+    assert.deepEqual(urls(render('SuperAdmin', { midaMeetings: true, midaMeetingFinance: true })), ['mida-meetings.index']);
     const html = render('SuperAdmin', { midaMeetings: false, midaMeetingFinance: true });
     assert.deepEqual(urls(html), ['mida-meetings.finance']);
     assert.match(html, /Reuniões MIDA/);

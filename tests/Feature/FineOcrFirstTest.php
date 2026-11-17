@@ -27,12 +27,17 @@ class FineOcrFirstTest extends TestCase
     /** O diretório temporário do OCR deste teste (FINE_OCR_TMP_DIR): nenhuma corrida paralela o toca. */
     private string $tmp;
 
+    /** The OCR's own work dir inside FINE_OCR_TMP_DIR (FineOcr::tmpDir()). */
+    private string $ocr;
+
     protected function setUp(): void
     {
         parent::setUp();
         $this->dir = sys_get_temp_dir() . '/fine-ocr-test-' . uniqid();
         $this->tmp = $this->dir . '/tmp';
         mkdir($this->tmp, 0700, true);
+        $this->ocr = $this->tmp . '/lf-ocr';
+        mkdir($this->ocr, 0700);
         config([
             'services.fine.ocr_tmp_dir' => $this->tmp,
             'services.fine.ocr_max_runs' => 2,
@@ -49,6 +54,12 @@ class FineOcrFirstTest extends TestCase
 
     protected function tearDown(): void
     {
+        foreach (glob($this->ocr . '/*') ?: [] as $entry) {
+            foreach (glob($entry . '/*') ?: [] as $file) {
+                @unlink($file);
+            }
+            is_dir($entry) ? @rmdir($entry) : @unlink($entry);
+        }
         foreach (glob($this->tmp . '/*') ?: [] as $entry) {
             foreach (glob($entry . '/*') ?: [] as $file) {
                 @unlink($file);
@@ -185,7 +196,7 @@ class FineOcrFirstTest extends TestCase
     /** @return list<string> os diretórios de OCR que este teste deixou */
     private function ocrDirs(): array
     {
-        return glob($this->tmp . '/fine_ocrrun_*') ?: [];
+        return glob($this->ocr . '/fine_ocrrun_*') ?: [];
     }
 
     public function test_garbage_text_goes_through_ocr_into_one_text_request_without_images(): void
@@ -322,7 +333,7 @@ class FineOcrFirstTest extends TestCase
         $dirs = array_unique(array_map(fn ($l) => substr($l, 4), array_filter(explode("\n", (string) file_get_contents($this->dir . '/dirs.calls')))));
         $this->assertCount(1, $dirs, 'um só diretório único por chamada');
         $this->assertMatchesRegularExpression('#/fine_ocrrun_[0-9a-f]{16}$#', $dirs[0]);
-        $this->assertStringStartsWith($this->tmp . '/', $dirs[0], 'FINE_OCR_TMP_DIR é respeitado');
+        $this->assertStringStartsWith($this->ocr . '/', $dirs[0], 'FINE_OCR_TMP_DIR é respeitado (na subpasta lf-ocr)');
         $this->assertNotEmpty(file_get_contents($this->dir . '/alive.calls'), 'o diretório existia enquanto as ferramentas corriam');
         $this->assertDirectoryDoesNotExist($dirs[0]);
         $this->assertSame([], $this->ocrDirs());
@@ -345,9 +356,9 @@ class FineOcrFirstTest extends TestCase
 
     public function test_stale_ocr_and_vision_dirs_from_a_crash_are_swept_but_fresh_ones_are_not(): void
     {
-        $stale = $this->tmp . '/fine_ocrrun_' . bin2hex(random_bytes(8));
-        $fresh = $this->tmp . '/fine_ocrrun_' . bin2hex(random_bytes(8));
-        $staleVision = sys_get_temp_dir() . '/fine_vision_' . bin2hex(random_bytes(8));
+        $stale = $this->ocr . '/fine_ocrrun_' . bin2hex(random_bytes(8));
+        $fresh = $this->ocr . '/fine_ocrrun_' . bin2hex(random_bytes(8));
+        $staleVision = $this->ocr . '/fine_vision_' . bin2hex(random_bytes(8));
         foreach ([$stale, $fresh, $staleVision] as $d) {
             mkdir($d, 0700);
         }
@@ -426,6 +437,50 @@ class FineOcrFirstTest extends TestCase
 
         $this->assertSame(5, $this->toolCount('pdftoppm'));
         $this->assertSame(5, $this->toolCount('tesseract'));
+    }
+
+    /**
+     * LF-1524 — mais de 30 páginas: o OCR lê-as todas, em lotes de
+     * FINE_OCR_BATCH_PAGES (cada lote o seu pdfunite), e o resultado diz que se
+     * leu tudo. Antes parava na página 30 com uma linha no log.
+     */
+    public function test_a_long_scan_is_ocrd_to_the_last_page_in_batches(): void
+    {
+        config(['services.fine.vision_max_pages' => 200, 'services.fine.ocr_batch_pages' => 30, 'services.fine.ocr_concurrency' => 8]);
+        $pdf = $this->stubTools(FineSyntheticText::scrambled(20), FineSyntheticText::readable(3), [
+            'pages' => 40, 'render' => "sleep 0.01\n", 'tesseract' => "sleep 0.01\n",
+        ]);
+
+        $result = $this->run_($pdf);
+
+        $this->assertSame(40, $this->toolCount('pdftoppm'));
+        $this->assertSame(40, $this->toolCount('tesseract'));
+        $this->assertSame(2, $this->toolCount('pdfunite'), 'um lote de 30 e um de 10');
+        $this->assertSame(40, $result['coverage']['pages_read']);
+        $this->assertSame(40, $result['coverage']['pages_total']);
+        $this->assertSame('ocr', $result['source']);
+    }
+
+    /**
+     * LF-1524 — um lote depois do primeiro que falha não deita fora o que já se
+     * leu: a análise segue com as páginas 1–30 e o resultado di-lo (o ecrã de
+     * revisão avisa a GC). O primeiro lote a falhar continua a ser «o OCR
+     * falhou» (imagens), como antes.
+     */
+    public function test_a_failed_later_batch_keeps_the_pages_read_and_reports_the_rest(): void
+    {
+        config(['services.fine.vision_max_pages' => 200, 'services.fine.ocr_batch_pages' => 30, 'services.fine.ocr_concurrency' => 8]);
+        $pdf = $this->stubTools(FineSyntheticText::scrambled(20), FineSyntheticText::readable(3), [
+            'pages' => 40, 'render' => "sleep 0.01\n",
+            'tesseract' => 'if [[ "$2" == *pg-035 ]]; then exit 1; fi' . "\nsleep 0.01\n",
+        ]);
+        $provider = $this->provider();
+
+        $result = $this->run_($pdf, $provider);
+
+        $this->assertSame(30, $result['coverage']['pages_read']);
+        $this->assertSame(40, $result['coverage']['pages_total']);
+        $this->assertSame([], self::imageParts($provider->calls[0]), 'segue pelo texto do OCR, sem imagens');
     }
 
     public function test_the_pages_are_united_in_order(): void
@@ -582,7 +637,7 @@ class FineOcrFirstTest extends TestCase
     {
         config(['services.fine.ocr_max_runs' => 1]);
         $pdf = $this->stubTools(FineSyntheticText::scrambled(20), FineSyntheticText::readable(3));
-        $held = fopen($this->tmp . '/fine_ocr_slot_0.lock', 'c');
+        $held = fopen($this->ocr . '/fine_ocr_slot_0.lock', 'c');
         $this->assertTrue(flock($held, LOCK_EX | LOCK_NB), 'âncora: o lugar único está ocupado por outro OCR');
         $provider = $this->provider();
 
@@ -754,16 +809,16 @@ class FineOcrFirstTest extends TestCase
     {
         // Um ficheiro de bloqueio de outro utilizador não se abre com 'c'. Aqui um
         // diretório no seu lugar faz o mesmo (a abertura de escrita falha, a de leitura não).
-        mkdir($this->tmp . '/fine_ocr_slot_0.lock');
-        mkdir($this->tmp . '/fine_ocr_slot_1.lock');
+        mkdir($this->ocr . '/fine_ocr_slot_0.lock');
+        mkdir($this->ocr . '/fine_ocr_slot_1.lock');
         $pdf = $this->stubTools(FineSyntheticText::scrambled(20), FineSyntheticText::readable(3));
         $provider = $this->provider();
 
         try {
             $this->run_($pdf, $provider);
         } finally {
-            @rmdir($this->tmp . '/fine_ocr_slot_0.lock');
-            @rmdir($this->tmp . '/fine_ocr_slot_1.lock');
+            @rmdir($this->ocr . '/fine_ocr_slot_0.lock');
+            @rmdir($this->ocr . '/fine_ocr_slot_1.lock');
         }
 
         $this->assertSame(3, $this->toolCount('tesseract'));
@@ -816,7 +871,8 @@ class FineOcrFirstTest extends TestCase
         $this->assertSame(60, $fine['ocr_step_timeout_seconds']);
         $this->assertSame(10, $fine['ocr_nice']);
         $this->assertSame(2400, $fine['ocr_scale_to']);
-        $this->assertSame('', $fine['ocr_tmp_dir']);
+        // #691 F5: on the storage volume the scheduler shares, not a container's /tmp.
+        $this->assertSame(storage_path('app/ocr-tmp'), $fine['ocr_tmp_dir']);
         $this->assertSame(90, $fine['vision_after_ocr_seconds']);
         $this->assertSame(['tesseract', 'pdfinfo', 'pdfunite', 'por'], [$fine['tesseract_bin'], $fine['pdfinfo_bin'], $fine['pdfunite_bin'], $fine['ocr_lang']]);
     }

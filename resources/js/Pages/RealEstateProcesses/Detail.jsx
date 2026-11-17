@@ -10,21 +10,24 @@ import SideMenu from "@/Components/RealEstateProcesses/SideMenu";
 import PriorityIcon from "@/Components/RealEstateProcesses/PriorityIcon";
 import RgpdProofModal from "@/Components/RealEstateProcesses/RgpdProofModal";
 import PropertyDocumentsCard from "@/Components/RealEstateProcesses/PropertyDocumentsCard";
+import ClientDocumentsCard from "@/Components/RealEstateProcesses/ClientDocumentsCard";
 import MarketingCard from "@/Components/RealEstateProcesses/MarketingCard";
 import AdvertisingCard from "@/Components/RealEstateProcesses/AdvertisingCard";
 import CampaignsCard from "@/Components/RealEstateProcesses/CampaignsCard";
 import FlyersCard from "@/Components/RealEstateProcesses/FlyersCard";
+import SocialPostsCard from "@/Components/RealEstateProcesses/SocialPostsCard";
 import OffersCard from "@/Components/RealEstateProcesses/OffersCard";
 import CpcvCard from "@/Components/RealEstateProcesses/CpcvCard";
 import CreditAnalysisCard from "@/Components/RealEstateProcesses/CreditAnalysisCard";
 import { PRIORITY_META, PRIORITY_ORDER, formatPrice, formatArea, stageOptionState, hasReachedStage, formatPercent } from "@/lib/realEstateProcess";
 import { Button } from "@/Components/ui/button";
+import TeamWhatsAppPanel from "@/Components/TeamWhatsApp/TeamWhatsAppPanel";
 
 const toastErrors = (errors, fallback) => handleToast({ message: Object.values(errors || {})[0] || fallback, type: "error" });
 
 
 /** Cartão de contacto (Superior Hierárquico / Consultor) — como o ContactCard do crédito. */
-function ContactCard({ title, person, emptyText }) {
+function ContactCard({ title, person, emptyText, extraPeople = [] }) {
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-sm w-full lg:w-auto lg:min-w-[220px]">
             <h3 className="text-primary font-extrabold text-sm sm:text-base mb-4">{title}</h3>
@@ -39,6 +42,15 @@ function ContactCard({ title, person, emptyText }) {
                     </div>
                 </div>
             ) : <p className="text-neutral-600 text-sm">{emptyText}</p>}
+            {/* LF-289 — DE e DDJ da cadeia do responsável, como no crédito. */}
+            {person && extraPeople.map((extra) => (
+                <div key={extra.label} className="mt-4 pt-3 border-t border-neutral-200" data-testid={`contact-extra-${extra.label}`}>
+                    <p className="text-neutral-600 text-xs font-semibold uppercase">{extra.label}</p>
+                    <p className="text-neutral-900 font-medium text-sm">{extra.name}</p>
+                    {extra.phone && <p className="text-neutral-700 text-xs sm:text-sm">{extra.phone}</p>}
+                    {extra.email && <p className="text-neutral-700 text-xs sm:text-sm break-all">{extra.email}</p>}
+                </div>
+            ))}
         </div>
     );
 }
@@ -778,7 +790,7 @@ function StageHistoryCard({ history }) {
     );
 }
 
-export default function Detail({ auth, process, permissions = {}, sideMenu = {}, constants = {} }) {
+export default function Detail({ auth, process, permissions = {}, sideMenu = {}, constants = {}, teamWhatsApp = null }) {
     const [ask, askDialog] = useAskDialog();
     const { url } = usePage();
     const params = new URLSearchParams(url.split("?")[1] || "");
@@ -808,9 +820,16 @@ export default function Detail({ auth, process, permissions = {}, sideMenu = {},
         const advertised = constants.advertisedStages || [];
         if (advertised.includes(selectedStage) && !advertised.includes(process.stage)) {
             const ad = process.advertising || {};
-            const message = ad.house_vetoed
-                ? `Ao passar para «${selectedStage}», o imóvel NÃO vai aparecer no site: está desativado em Gestão de Imóveis. Podes voltar a publicá-lo depois, no bloco «Anúncio do Imóvel».`
-                : `Ao passar para «${selectedStage}», o imóvel fica visível no site público imediatamente.`;
+            // LF-100650: só se promete «voltar a publicar» quando foi este
+            // processo que suspendeu o anúncio; o que a gestão desligou ou
+            // rejeitou (ou outro processo suspendeu) não volta por aqui. A
+            // frase de quem é vem do servidor, a mesma da recusa do «Voltar a
+            // publicar» (RealEstateProcessController::resumeRefusal).
+            const message = !ad.house_vetoed
+                ? `Ao passar para «${selectedStage}», o imóvel fica visível no site público imediatamente.`
+                : ad.house_veto_resumable
+                    ? `Ao passar para «${selectedStage}», o imóvel NÃO vai aparecer no site: o anúncio foi suspenso neste processo. Podes voltar a publicá-lo depois, no bloco «Anúncio do Imóvel».`
+                    : `Ao passar para «${selectedStage}», o imóvel NÃO vai aparecer no site. ${ad.house_veto_reason || "Só a gestão o pode voltar a ativar, em Gestão de Imóveis."}`;
             const warnings = [];
             if (!ad.house_vetoed && ad.photo_count === 0) warnings.push("• Atenção: o anúncio ainda não tem fotografias.");
             if (!ad.house_vetoed && !ad.has_listing_text) warnings.push("• Atenção: o anúncio ainda não tem texto.");
@@ -909,7 +928,15 @@ export default function Detail({ auth, process, permissions = {}, sideMenu = {},
                         </section>
 
                         <section className="flex flex-col sm:flex-row gap-4">
-                            <ContactCard title="Superior Hierárquico" person={process.supervisor} emptyText="Sem superior hierárquico definido." />
+                            <ContactCard
+                                title="Superior Hierárquico"
+                                person={process.supervisor}
+                                emptyText="Sem superior hierárquico definido."
+                                extraPeople={[
+                                    process.supervisor?.team_director && { label: "DE", ...process.supervisor.team_director },
+                                    process.supervisor?.district_director && { label: "DDJ", ...process.supervisor.district_director },
+                                ].filter(Boolean)}
+                            />
                             <ContactCard title="Consultor Responsável" person={process.consultant} emptyText="Sem consultor associado." />
                         </section>
 
@@ -923,6 +950,10 @@ export default function Detail({ auth, process, permissions = {}, sideMenu = {},
                         <AutoAdvanceBand process={process} canManage={permissions.canManageAutoAdvance} />
 
                         <OwnerCard process={process} permissions={permissions} constants={constants} />
+                        {/* LF-100389 — conversa WhatsApp da equipa de Imobiliário (flag; fase 1 sem envio). */}
+                        <TeamWhatsAppPanel panel={teamWhatsApp} userId={auth?.user?.id} className="" />
+                        {/* LF-1482 — documentos dos intervenientes (CC, Ficha BCFT). */}
+                        <ClientDocumentsCard process={process} canManage={permissions.canManageClientDocuments} />
                         <HouseCard process={process} permissions={permissions} />
                         <PropertyDocumentsCard process={process} canManage={permissions.canManagePropertyDocuments} stages={constants.stages} />
                         <MarketingCard process={process} canManage={permissions.canManageMarketing} stages={constants.stages} />
@@ -930,6 +961,8 @@ export default function Detail({ auth, process, permissions = {}, sideMenu = {},
                         <AdvertisingCard process={process} constants={constants} canManage={permissions.canManageMarketing} />
                         <CampaignsCard process={process} constants={constants} canManage={permissions.canManageCampaigns} />
                         <FlyersCard process={process} constants={constants} canManage={permissions.canManageFlyers} />
+                        {/* LF-100460 — publicações para redes sociais (imagem no tamanho da rede + legenda). */}
+                        <SocialPostsCard process={process} constants={constants} canManage={permissions.canManageSocialPosts} />
                         {/* LF-100244 — propostas, CPCV e a ligação à análise de crédito. */}
                         <OffersCard process={process} constants={constants} canManage={permissions.canManageOffers} />
                         <CpcvCard process={process} constants={constants} canManage={permissions.canManageCpcv} />

@@ -37,7 +37,9 @@ class InsuranceProposal extends Model
 
     public function insuredPeople()
     {
-        return $this->hasMany(InsuredPerson::class);
+        // Insertion order, explicitly: the wizard saves the insured people in
+        // the order they were filled in, and readers list them that way.
+        return $this->hasMany(InsuredPerson::class)->orderBy('id');
     }
 
     public function policyHolder()

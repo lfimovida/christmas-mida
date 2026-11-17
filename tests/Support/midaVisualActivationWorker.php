@@ -1,9 +1,34 @@
 <?php
 
-require getcwd().'/vendor/autoload.php';
+$base = getenv('APP_BASE_PATH');
+if (getenv('APP_ENV') !== 'testing' || getenv('DB_CONNECTION') !== 'mysql'
+    || ! preg_match('/^test_[a-zA-Z0-9_]+$/D', (string) getenv('LF_TEST_DATABASE'))
+    || getenv('DB_DATABASE') !== getenv('LF_TEST_DATABASE')
+    || getenv('LF_LOCAL_SYNTHETIC_ONLY') !== '1' || ! $base) {
+    exit(20);
+}
+$config = json_decode((string) getenv('LF_TEST_DB_CONFIG'), true);
+$identity = json_decode((string) getenv('LF_TEST_DB_IDENTITY'), true);
+if (! is_array($config) || ! is_array($identity)
+    || ($config['driver'] ?? null) !== 'mysql'
+    || ($config['database'] ?? null) !== getenv('LF_TEST_DATABASE')
+    || ($identity['db'] ?? null) !== getenv('LF_TEST_DATABASE')
+    || (string) ($config['host'] ?? '') !== (string) getenv('DB_HOST')
+    || (string) ($config['port'] ?? '') !== (string) getenv('DB_PORT')
+    || (string) ($identity['port'] ?? '') !== (string) getenv('DB_PORT')
+    || getenv('DB_URL') !== '' || (string) getenv('DATABASE_URL') !== '') {
+    exit(20);
+}
+require $base.'/vendor/autoload.php';
 
-$app = require getcwd().'/bootstrap/app.php';
+$app = require $base.'/bootstrap/app.php';
+if ($app->configurationIsCached()) {
+    exit(21);
+}
 $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+require_once __DIR__.'/MidaTestDatabase.php';
+Tests\Support\MidaTestDatabase::configureWorker($app);
+Illuminate\Support\Facades\Http::preventStrayRequests();
 
 use App\Http\Controllers\Admin\MidaVisualAssetsController;
 use App\Models\User;
@@ -17,9 +42,8 @@ if (($argv[1] ?? '') !== 'activate') {
 }
 
 $connection = DB::connection();
-$actual = $connection->selectOne('SELECT DATABASE() AS db');
-if (! app()->environment('testing') || config('database.default') !== 'mysql'
-    || $connection->getConfig('database') !== 'test_lf_seguros' || $actual->db !== 'test_lf_seguros') {
+$actual = (array) $connection->selectOne('SELECT DATABASE() AS db, @@hostname AS host, @@port AS port, @@datadir AS datadir');
+if ($actual !== json_decode((string) getenv('LF_TEST_DB_IDENTITY'), true, flags: JSON_THROW_ON_ERROR)) {
     throw new RuntimeException('Unsafe worker database');
 }
 

@@ -178,17 +178,19 @@ class ProcessEmailRecorder
             // pedido antigo, não ao que está à espera. Os lembretes diários
             // ficam de fora: são o mesmo pedido, e contá-los fazia uma resposta
             // de ontem, lida depois do lembrete desta manhã, não contar.
+            $identity = \App\Support\BankIdentity::forProposal($proposal->id);
             $lastSend = ProposalEmailLog::where('proposal_id', $proposal->id)
                 ->where('email_type_key', 'documents_sent_to_bank')
-                ->where('recipient_name', $bank)
-                ->get(['sent_at', 'context'])
+                ->get()
+                ->filter(fn ($l) => $identity->same($identity->currentName($l->recipient_name, $l->bank_contact_id), $bank))
                 ->reject(fn ($l) => (bool) ($l->context['daily_reminder'] ?? false))
                 ->max('sent_at');
             if ($lastSend && $email->sent_at && $email->sent_at->lte(Carbon::parse($lastSend))) {
                 return;
             }
 
-            $row = ProposalBankResponse::firstOrNew(['proposal_id' => $proposal->id, 'bank_name' => $bank]);
+            $row = $identity->responseRow($proposal->id, $bank)
+                ?? new ProposalBankResponse(['proposal_id' => $proposal->id, 'bank_name' => $bank]);
             if ($row->responded_at === null) {
                 $row->responded_at = $email->sent_at && $email->sent_at->lte(now()) ? $email->sent_at : now();
                 $row->responded_by = null;
@@ -257,9 +259,10 @@ class ProcessEmailRecorder
             DB::transaction(function () use ($email, $proposal, $parsed, $truncated, &$written) {
                 $stage = Proposal::whereKey($proposal->id)->lockForUpdate()->value('stage');
                 if ($stage === null || $stage === 'Recusado RGPD') {
-                    abort(403, 'O titular retirou o consentimento RGPD: este processo já não aceita dados novos do cliente.', ['X-Refusal-Reason' => '1']);
+                    abort(403, \App\Models\Proposal::rgpdClosedRefusalFor((int) $proposal->id), ['X-Refusal-Reason' => '1']);
                 }
 
+                app(\App\Services\Mida\MidaEmailLifecycle::class)->invalidate('process_email', (int) $email->id);
                 $updated = ProcessEmail::whereKey($email->id)
                     ->whereNull('proposal_id')
                     ->whereNull('purged_at')

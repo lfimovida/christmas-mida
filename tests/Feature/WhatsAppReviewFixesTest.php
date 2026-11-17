@@ -538,7 +538,7 @@ class WhatsAppReviewFixesTest extends TestCase
 
         $this->actingAs($creator)->patch(
             route('process.update-holder', ['proposalId' => $proposal->id, 'holderId' => $holder->id]),
-            ['name' => $holder->name, 'email' => $holder->email, 'phone' => '912345678', 'whatsapp_opt_in' => true]
+            ['name' => $holder->name, 'email' => $holder->email, 'phone' => '912345678', 'whatsapp_opt_in' => true, 'whatsapp_opt_in_seen' => false]
         );
 
         $fresh = $holder->fresh();
@@ -570,7 +570,7 @@ class WhatsAppReviewFixesTest extends TestCase
 
         $this->actingAs($creator)->patch(
             route('process.update-holder', ['proposalId' => $proposal->id, 'holderId' => $holder->id]),
-            ['name' => 'Joana M. Martins', 'email' => $holder->email, 'phone' => '912345678', 'whatsapp_opt_in' => true]
+            ['name' => 'Joana M. Martins', 'email' => $holder->email, 'phone' => '912345678', 'whatsapp_opt_in' => true, 'whatsapp_opt_in_seen' => true]
         );
 
         $this->assertEquals(
@@ -603,7 +603,7 @@ class WhatsAppReviewFixesTest extends TestCase
 
         $this->actingAs($creator)->patch(
             route('process.update-holder', ['proposalId' => $proposal->id, 'holderId' => $holder->id]),
-            ['name' => $holder->name, 'email' => $holder->email, 'phone' => '912345678', 'whatsapp_opt_in' => false]
+            ['name' => $holder->name, 'email' => $holder->email, 'phone' => '912345678', 'whatsapp_opt_in' => false, 'whatsapp_opt_in_seen' => true]
         );
 
         $fresh = $holder->fresh();
@@ -613,6 +613,34 @@ class WhatsAppReviewFixesTest extends TestCase
         $this->assertNull($fresh->whatsapp_opt_in_source);
         $this->assertNull($fresh->whatsapp_opt_in_text, 'a frase é a parte que continuaria a afirmar a autorização');
         $this->assertNull($fresh->whatsapp_opt_in_ip);
+    }
+
+    /** LF-1646: the card's toggle leaves a line in the process history, once per real change. */
+    public function test_the_staff_toggle_logs_each_real_change_and_only_those(): void
+    {
+        [$proposal, $holder, $creator] = $this->makeProcess();
+        $holder->forceFill(['whatsapp_opt_in' => false])->save();
+        $send = fn (bool $on) => $this->actingAs($creator)->patch(
+            route('process.update-holder', ['proposalId' => $proposal->id, 'holderId' => $holder->id]),
+            ['name' => $holder->name, 'email' => $holder->email, 'phone' => '912345678', 'whatsapp_opt_in' => $on, 'whatsapp_opt_in_seen' => ! $on] // double click: both requests saw the old value
+        );
+        $lines = fn () => \App\Models\ProposalStatusHistory::where('proposal_id', $proposal->id)->orderBy('id')->get();
+        $prefix = \App\Services\WhatsAppConsentHistory::PREFIX;
+
+        $send(true);
+        $send(true); // same value: no event
+        $this->assertSame([$prefix.'A equipa registou a autorização de contacto por WhatsApp do 1.º titular.'], $lines()->pluck('description')->all());
+        $this->assertSame($creator->id, (int) $lines()->first()->user_id);
+
+        $send(false);
+        $send(false);
+        $this->assertSame(
+            [$prefix.'A equipa registou a autorização de contacto por WhatsApp do 1.º titular.', $prefix.'A equipa retirou a autorização de contacto por WhatsApp do 1.º titular.'],
+            $lines()->pluck('description')->all()
+        );
+        foreach ($lines() as $l) {
+            $this->assertStringNotContainsString($holder->name, $l->description);
+        }
     }
 
     /** An explicit null used to pass validation and be cast to false — a silent withdrawal. */
@@ -704,6 +732,12 @@ class WhatsAppReviewFixesTest extends TestCase
         ]);
 
         $this->assertSame([$other->id], array_column($this->otherProcessesSeenOn($proposal, $creator), 'id'));
+
+        // LF-100373: a ligação usa a chave crua do URL (o número), não a
+        // etiqueta «N° GC …» que se mostra.
+        $seen = $this->otherProcessesSeenOn($proposal, $creator);
+        $this->assertSame($other->fresh()->detailKey(), $seen[0]['key']);
+        $this->assertStringNotContainsString(' ', $seen[0]['key']);
     }
 
     public function test_a_second_titular_sharing_a_number_elsewhere_does_not_raise_the_warning(): void

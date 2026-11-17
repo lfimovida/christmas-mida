@@ -17,6 +17,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
+use Inertia\Testing\AssertableInertia as Assert;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
@@ -157,6 +158,44 @@ class BankChoiceTest extends TestCase
             ->assertOk();
     }
 
+    public function test_an_open_process_shows_the_map(): void
+    {
+        $proposal = $this->makeProcess();
+
+        $this->get(route('public.bank-choice.show', ['token' => $proposal->bank_choice_token]))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Public/BankChoice')
+                ->missing('linkUnavailable')
+                ->where('isClosed', false)
+                ->where('clientName', 'João Silva')
+                ->has('scenarios', 1));
+    }
+
+    /**
+     * LF-100127: o token não expira, por isso um processo fechado tem de fechar
+     * a página — não só a escolha. Nada do processo segue para o cliente: nem
+     * o nome, nem o número, nem o mapa, nem a lista de FINEs.
+     */
+    public function test_a_terminal_process_shows_the_unavailable_page_and_nothing_of_the_process(): void
+    {
+        foreach (['Escriturado', 'Cancelado', 'Descontinuado'] as $stage) {
+            $proposal = $this->makeProcess($stage);
+
+            $this->get(route('public.bank-choice.show', ['token' => $proposal->bank_choice_token]))
+                ->assertOk()
+                ->assertInertia(fn (Assert $page) => $page
+                    ->component('Public/BankChoice')
+                    ->where('linkUnavailable', true)
+                    ->where('isClosed', true)
+                    ->missing('clientName')
+                    ->missing('processNumber')
+                    ->missing('scenarios')
+                    ->missing('scenario')
+                    ->missing('finesByBank'));
+        }
+    }
+
     // -- Choosing -----------------------------------------------------------
 
     public function test_choosing_records_the_bank_and_advances_the_stage(): void
@@ -257,6 +296,26 @@ class BankChoiceTest extends TestCase
 
         $this->get(route('public.bank-choice.fine', ['token' => $other->bank_choice_token, 'fineId' => $fine->id]))
             ->assertNotFound();
+    }
+
+    /** LF-100127: a FINE de um processo fechado não sai, mesmo com o token certo. */
+    public function test_a_terminal_process_no_longer_serves_its_fines(): void
+    {
+        Storage::fake('public');
+        Storage::disk('public')->put('fines/test.pdf', '%PDF-1.4 fine');
+
+        $proposal = $this->makeProcess();
+        $fine = BankFine::where('proposal_id', $proposal->id)->where('bank_name', 'CGD')->firstOrFail();
+        $fine->forceFill(['path' => 'fines/test.pdf'])->save();
+        $url = route('public.bank-choice.fine', ['token' => $proposal->bank_choice_token, 'fineId' => $fine->id]);
+
+        // O controlo: aberto, a mesma FINE serve.
+        $this->get($url)->assertOk()->assertHeader('Content-Type', 'application/pdf');
+
+        foreach (['Escriturado', 'Cancelado', 'Descontinuado'] as $stage) {
+            $proposal->forceFill(['stage' => $stage])->save();
+            $this->get($url)->assertNotFound();
+        }
     }
 
     // -- Reopening (staff) --------------------------------------------------

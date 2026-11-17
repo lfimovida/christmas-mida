@@ -47,18 +47,23 @@ class EmailNotificationType extends Model
         'funding_documents_reminder',
         'funding_property_documents_request',
         'funding_property_documents_reminder',
+        // LF-1101 — documentos adicionais (opcionais) pedidos pela gestora
+        'funding_additional_docs_request',
         'funding_documents_expired',
         'funding_documents_rejected',
         'funding_document_removed_client',
         'funding_documents_approved',
+        'funding_portal_documents_client', // LF-1560 (fatia 2)
         'funding_cancelled_client',
         'funding_approved_client',
         'funding_deeded_client',
+        'funding_deed_scheduled_client', // LF-1112
         // Apólices — o cliente da apólice
         'policy_created_client',
         // Público — quem preencheu o formulário
         'recruitment_candidate_confirmation',
         'marketing_consent_confirmation',
+        'public_simulation_access_link', // LF-100637
         // Academia — o formando
         'trainee_registered',
         'quiz_available',
@@ -85,7 +90,49 @@ class EmailNotificationType extends Model
         'real_estate_cpcv_signature_request',
         // Simulador de crédito — quem pediu a simulação
         'credit_simulation_sent',
+        // LF-1772 (fatia 2) — convite para reunião ao cliente da apólice / do processo
+        'team_meeting_invite',
     ];
+
+    /**
+     * LF-100188 — tipos cujo destinatário PRINCIPAL é escolhido pelo próprio
+     * envio e não pela página: o novo utilizador, os bancos escolhidos no
+     * processo, o 1.º titular. Não passam por send() (não há notificação
+     * genérica que os sirva) e por isso não estão em CLIENT_FACING_KEYS.
+     *
+     * Na página, a configuração de destinatários destes tipos define só quem
+     * recebe CÓPIA; o principal aparece como fixo, com o texto daqui. O
+     * envio lê as cópias com EmailNotificationService::copyRecipients().
+     */
+    public const FIXED_PRIMARY_RECIPIENT_KEYS = [
+        'user_set_password'      => 'O próprio utilizador criado',
+        'trainee_set_password'   => 'O próprio formando criado',
+        'documents_sent_to_bank' => 'Os bancos escolhidos em cada processo',
+        'bank_daily_reminder'    => 'Os bancos que ainda não responderam',
+        // LF-252: os bancos a quem o dossier do processo retirado foi enviado.
+        'rgpd_withdrawal_bank_notice' => 'Os bancos que receberam o dossier do processo',
+        'client_report_sent'     => 'O cliente (1.º titular do processo)',
+    ];
+
+    /**
+     * Dos tipos acima, os que não admitem cópia nenhuma: o email leva um link
+     * pessoal para definir a password, e uma cópia entregava a conta a quem a
+     * recebesse. A página não mostra destinatários e a rota não os grava.
+     */
+    public const NO_COPY_KEYS = [
+        'user_set_password',
+        'trainee_set_password',
+    ];
+
+    public function fixedPrimaryRecipient(): ?string
+    {
+        return self::FIXED_PRIMARY_RECIPIENT_KEYS[$this->key] ?? null;
+    }
+
+    public function allowsCopies(): bool
+    {
+        return ! in_array($this->key, self::NO_COPY_KEYS, true);
+    }
 
     public static function isClientFacingKey(string $key): bool
     {

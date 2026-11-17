@@ -2,6 +2,7 @@
 
 namespace App\Services\Rvs;
 
+use App\Support\SpreadsheetSavedValues;
 use Illuminate\Support\Str;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 use PhpOffice\PhpSpreadsheet\Reader\IReadFilter;
@@ -102,7 +103,9 @@ class RvsFileDetector
                 });
             }
             $sheet = $reader->load($path)->getActiveSheet();
-            $rows  = $sheet->toArray(null, true, false, false);
+            // LF-1140 hardening: calculateFormulas=false — a formula cell in
+            // the probed rows reads as the value the file saved, never run.
+            $rows  = SpreadsheetSavedValues::toArray($sheet);
         } catch (\Throwable) {
             return [[], []];
         } finally {

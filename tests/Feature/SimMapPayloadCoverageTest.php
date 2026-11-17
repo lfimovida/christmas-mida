@@ -63,7 +63,7 @@ class SimMapPayloadCoverageTest extends TestCase
             'prestacao', 'duracao', 'seguro_vida', 'seguro_vida_fonte',
             'multirriscos', 'outras_obrigacoes',
             'custos_operacao', 'impostos_escritura', 'impostos_escritura_comum',
-            'impostos_escritura_proprio', 'despesas_totais', 'spread',
+            'impostos_escritura_proprio', 'impostos_escritura_fonte', 'despesas_totais', 'spread',
             'euribor', 'scenario_type', 'estrutura_taxa', 'scenario_key',
         ];
         sort($expected);
@@ -109,6 +109,8 @@ class SimMapPayloadCoverageTest extends TestCase
             // por segundo e os impostos voltavam a ser de uma só coluna.
             'impostos_escritura_comum' => 'impostos_escritura_comum:',
             'impostos_escritura_proprio' => 'impostosEscrituraProprio:',
+            // LF-1163 — a célula traz o nosso cálculo de IMT + Selo.
+            'impostos_escritura_fonte' => 'impostosEscrituraFonte:',
             'despesas_totais'   => 'despesasTotais:',
             'spread'            => 'spread:',
             'euribor'           => 'euribor:',

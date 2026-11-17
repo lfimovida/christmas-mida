@@ -40,6 +40,17 @@ class FundingRequiredDocument extends Model
 
     public const PROPERTY_LIST_TYPE = '*';
 
+    /**
+     * LF-1101 — «Outros documentos»: um pedido OPCIONAL que a gestora acrescenta
+     * a UM processo (proposal_id), com o título que ela escreve. O
+     * financing_type '#processo' nunca é igual a um tipo real, por isso a lista
+     * do tipo (forType(), FundingDocumentsMode::rows) não os vê; só
+     * FundingDocumentsMode::rowsForProposal() os junta, de propósito.
+     */
+    public const KIND_EXTRA = 'extra';
+
+    public const EXTRA_LIST_TYPE = '#processo';
+
     /** A lista inicial (Liliana, 02/10/2026). O CPCV é opcional: há clientes que o assinam, outros não. */
     public const PROPERTY_INITIAL_LIST = [
         ['title' => 'Plantas do Imóvel',        'subtitle' => 'Planta de arquitetura ou planta cadastral da casa.',             'is_required' => true],
@@ -63,7 +74,7 @@ class FundingRequiredDocument extends Model
             // pedido novo com o título antigo é um pedido comum.
             if ($doc->kind === null && trim((string) $doc->title) === self::CC_TITLE
                 && Schema::hasColumn($doc->getTable(), 'kind')
-                && !static::where('financing_type', $doc->financing_type)->ccSlot()->exists()) {
+                && ! static::where('financing_type', $doc->financing_type)->ccSlot()->exists()) {
                 $doc->kind = self::KIND_CC;
             }
         });
@@ -77,6 +88,20 @@ class FundingRequiredDocument extends Model
     public function scopeCcSlot($query)
     {
         return $query->where('kind', self::KIND_CC);
+    }
+
+    public function isExtraSlot(): bool
+    {
+        return $this->kind === self::KIND_EXTRA;
+    }
+
+    /** LF-1101 — os pedidos «Outros documentos» de um processo, pela ordem em que foram criados. */
+    public function scopeExtrasFor($query, int $proposalId)
+    {
+        return $query->where('kind', self::KIND_EXTRA)
+            ->where('financing_type', self::EXTRA_LIST_TYPE)
+            ->where('proposal_id', $proposalId)
+            ->orderBy('order')->orderBy('id');
     }
 
     public function isPropertySlot(): bool
@@ -97,6 +122,8 @@ class FundingRequiredDocument extends Model
 
     public function scopeForType($query, string $financingType)
     {
-        return $query->where('financing_type', $financingType)->orderBy('order');
+        return $query->where('financing_type', $financingType)
+            ->orderByRaw("CASE WHEN kind = 'cc' THEN 0 ELSE 1 END")
+            ->orderBy('order');
     }
 }

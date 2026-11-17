@@ -7,6 +7,7 @@ import { formatarCurrency } from '@/lib/format-currency';
 import { ArrowLeft, TrendingDown, AlertCircle, Pencil, Wallet } from 'lucide-react';
 import { fieldClass } from "@/lib/fieldStyles";
 import { cn } from "@/lib/utils";
+import MbReceiptsTable from "@/Components/MbReceiptsTable";
 
 const MONTH_NAMES = [
     'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
@@ -32,7 +33,12 @@ const translateEntryType = (type) => {
     }
 };
 
-const isDebitType = (type) => type === 'debt_created' || type === 'imported';
+// LF-100722 — um imported negativo é crédito do consultor (LF-1651), não dívida.
+const isDebitEntry = (entry) => entry.entry_type === 'debt_created'
+    || (entry.entry_type === 'imported' && Number(entry.amount) > 0);
+const entryLabel = (entry) => (entry.entry_type === 'imported' && Number(entry.amount) < 0)
+    ? 'Crédito importado'
+    : translateEntryType(entry.entry_type);
 
 export default function CancellationDebt({
     auth,
@@ -40,10 +46,12 @@ export default function CancellationDebt({
     debt_balance,
     retention_fund,
     opening_debt = 0,
+    opening_credit = 0,
     opening_retention_fund = 0,
     total_receivable = 0,
     commission_history = [],
     ledger,
+    mb_receipts = [],
 }) {
     const [amount, setAmount] = useState('');
     const [description, setDescription] = useState('');
@@ -57,23 +65,37 @@ export default function CancellationDebt({
     const [editRetention, setEditRetention] = useState(String(opening_retention_fund ?? 0));
     const [editSubmitting, setEditSubmitting] = useState(false);
     const [editError, setEditError] = useState('');
+    // LF-1819 — a confirmação aparece no próprio cartão dos saldos iniciais
+    // (antes ia para o cartão «Registar Abate», mais abaixo, e não se via).
+    const [openingMsg, setOpeningMsg] = useState('');
 
     const submitOpeningBalances = async (e) => {
         e.preventDefault();
         setEditSubmitting(true);
         setEditError('');
         setSuccessMsg('');
+        setOpeningMsg('');
 
         try {
-            const res = await window.axios.post(route('cancellation-debt.opening-balances', agent.id), {
-                opening_debt: parseFloat(editDebt) || 0,
-                opening_retention: parseFloat(editRetention) || 0,
-            });
+            // LF-100722 — só o que mudou: guardar o fundo de retenção não pode
+            // reescrever a dívida (nem, antes, o crédito do consultor).
+            const payload = {};
+            const debt = parseFloat(editDebt) || 0;
+            const retention = parseFloat(editRetention) || 0;
+            if (debt !== Number(opening_debt ?? 0)) payload.opening_debt = debt;
+            if (retention !== Number(opening_retention_fund ?? 0)) payload.opening_retention = retention;
+            if (Object.keys(payload).length === 0) {
+                setOpeningMsg('Sem alterações: os saldos iniciais ficam como estavam.');
+                setEditOpening(false);
+                setEditSubmitting(false);
+                return;
+            }
+            const res = await window.axios.post(route('cancellation-debt.opening-balances', agent.id), payload);
             const data = res.data;
             if (data.success) {
-                setSuccessMsg('Saldos iniciais atualizados.');
+                setOpeningMsg('Saldos iniciais guardados.');
                 setEditOpening(false);
-                router.reload({ only: ['debt_balance', 'retention_fund', 'opening_debt', 'opening_retention_fund', 'ledger'] });
+                router.reload({ only: ['debt_balance', 'retention_fund', 'opening_debt', 'opening_credit', 'opening_retention_fund', 'ledger'] });
             } else {
                 setEditError(data.message || 'Erro ao atualizar saldos iniciais.');
             }
@@ -112,7 +134,7 @@ export default function CancellationDebt({
     };
 
     return (
-        <ComissoesLayout auth={auth}>
+        <ComissoesLayout auth={auth} documentTitle={`Gestão de Cancelados — ${agent.name}`}>
             <div className="space-y-6">
                 {/* Header */}
                 <div className="flex items-center gap-4">
@@ -145,6 +167,11 @@ export default function CancellationDebt({
                             <p className="text-xs text-amber-600 mt-1">
                                 Saldo inicial importado: <span className="font-semibold">{formatarCurrency(opening_debt)}</span>
                             </p>
+                            {opening_credit > 0 && (
+                                <p className="text-xs text-amber-700 mt-1">
+                                    Crédito inicial a favor do consultor: <span className="font-semibold">{formatarCurrency(opening_credit)}</span> (em «Comissões a guardar»; não se edita aqui)
+                                </p>
+                            )}
                         </CardContent>
                     </Card>
                     <Card className="border-0 shadow-sm rounded-2xl bg-gradient-to-br from-green-50 to-green-100">
@@ -248,18 +275,23 @@ export default function CancellationDebt({
                     <CardHeader className="flex flex-row items-center justify-between">
                         <CardTitle className="text-base">Saldos Iniciais</CardTitle>
                         {!editOpening && (
-                            <Button variant="secondary" size="sm" onClick={() => setEditOpening(true)}>
+                            <Button variant="secondary" size="sm" onClick={() => { setOpeningMsg(''); setEditOpening(true); }}>
                                 <Pencil size={14} className="mr-1" />
                                 Editar
                             </Button>
                         )}
                     </CardHeader>
                     <CardContent>
+                        {openingMsg && !editOpening && (
+                            <div role="status" className="mb-4 p-3 bg-green-50 border border-green-200 rounded-lg text-green-700 text-sm">
+                                {openingMsg}
+                            </div>
+                        )}
                         {!editOpening ? (
                             <div className="text-sm text-neutral-700">
                                 Os saldos iniciais foram importados dos ficheiros da Liliana
-                                (<code className="text-xs">Comissões em atraso</code> para a dívida e
-                                <code className="text-xs ml-1">Saldos dos Cancelados</code> para o fundo de retenção).
+                                (<code className="text-xs">Comissões em atraso</code> para a dívida e{' '}
+                                <code className="text-xs">Saldos dos Cancelados</code> para o fundo de retenção).
                                 Carrega em <strong>Editar</strong> para ajustar manualmente qualquer um deles.
                             </div>
                         ) : (
@@ -282,7 +314,7 @@ export default function CancellationDebt({
                                             onChange={(e) => setEditDebt(e.target.value)}
                                             className={cn(fieldClass(), "w-full")}
                                         />
-                                        <p className="text-xs text-neutral-600 mt-1">Substitui a entrada `imported` no ledger.</p>
+                                        <p className="text-xs text-neutral-600 mt-1">Substitui o saldo inicial importado do ficheiro «Comissões em atraso».</p>
                                     </div>
                                     <div>
                                         <label className="block text-sm font-medium mb-1">
@@ -296,7 +328,7 @@ export default function CancellationDebt({
                                             onChange={(e) => setEditRetention(e.target.value)}
                                             className={cn(fieldClass(), "w-full")}
                                         />
-                                        <p className="text-xs text-neutral-600 mt-1">Atualiza users.opening_retention_fund.</p>
+                                        <p className="text-xs text-neutral-600 mt-1">Substitui o saldo inicial importado do ficheiro «Saldos dos Cancelados».</p>
                                     </div>
                                 </div>
                                 <div className="flex gap-2">
@@ -371,6 +403,21 @@ export default function CancellationDebt({
                     </CardContent>
                 </Card>
 
+                {/* LF-1140 — the agent's receipts in cancellation, with the
+                    Multibanco reference Real Vida issued for each. */}
+                <Card className="border-0 shadow-sm rounded-2xl">
+                    <CardHeader>
+                        <CardTitle>Recibos em anulação e anulados — referências Multibanco</CardTitle>
+                    </CardHeader>
+                    <CardContent>
+                        <MbReceiptsTable
+                            rows={mb_receipts}
+                            showPolicy
+                            emptyText="Sem recibos em processo de anulação nem anulados na última sincronização da Real Vida."
+                        />
+                    </CardContent>
+                </Card>
+
                 {/* Ledger */}
                 <Card className="border-0 shadow-sm rounded-2xl">
                     <CardHeader>
@@ -400,11 +447,11 @@ export default function CancellationDebt({
                                                 </td>
                                                 <td className="py-2 px-3">
                                                     <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${
-                                                        isDebitType(entry.entry_type)
+                                                        isDebitEntry(entry)
                                                             ? 'bg-red-100 text-red-700'
                                                             : 'bg-green-100 text-green-700'
                                                     }`}>
-                                                        {translateEntryType(entry.entry_type)}
+                                                        {entryLabel(entry)}
                                                     </span>
                                                 </td>
                                                 <td className={`py-2 px-3 text-right font-bold whitespace-nowrap ${entry.amount >= 0 ? 'text-red-600' : 'text-green-600'}`}>

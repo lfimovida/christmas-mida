@@ -134,28 +134,32 @@ class DevReminderDebugController extends Controller
      */
     private function assertCanSimulateFor(Proposal $proposal): void
     {
-        /** @var User|null $user */
-        $user = Auth::user();
-
-        if (!$user || !$user->hasAnyRole(self::ALLOWED_ROLES)) {
+        if (!self::canSimulateFor(Auth::user(), $proposal)) {
             abort(403, 'Não tem permissão para simular lembretes neste processo.');
+        }
+    }
+
+    /**
+     * A regra única de quem pode simular lembretes NESTE processo: é a que a
+     * rota aplica e a que decide se o cartão aparece na página do processo
+     * (ProcessManagementController, `devDebug.remindersEnabled`, LF-100382) —
+     * um botão que a rota recusa não deve ser desenhado.
+     */
+    public static function canSimulateFor(?User $user, Proposal $proposal): bool
+    {
+        if (!$user || !$user->hasAnyRole(self::ALLOWED_ROLES)) {
+            return false;
         }
 
         // A Super Gestor(a) de Crédito e o CEO gerem todos os processos.
         if ($user->hasAnyRole(['CreditManager', 'CEO'])) {
-            return;
+            return true;
         }
 
         // Gestor(a) de Crédito: apenas os processos que são seus — mesmo teste
         // de ProcessManagementController::proposalAssignedToGc().
-        $isHers = (int) $proposal->credit_manager_id === (int) $user->id
+        return (bool) ((int) $proposal->credit_manager_id === (int) $user->id
             || (int) $proposal->creator_id === (int) $user->id
-            || ($proposal->assigned_id && (int) $proposal->assigned_id === (int) $user->id);
-
-        if ($isHers) {
-            return;
-        }
-
-        abort(403, 'Não tem permissão para simular lembretes neste processo.');
+            || ($proposal->assigned_id && (int) $proposal->assigned_id === (int) $user->id));
     }
 }

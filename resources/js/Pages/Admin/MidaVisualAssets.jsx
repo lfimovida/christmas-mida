@@ -18,7 +18,8 @@ const sceneGroups = [
 ];
 
 export default function MidaVisualAssets({ auth, releases = [], releasesPagination = {}, activeReleaseId = null, revision = 0, events = [], eventsPagination = {}, uploadTooLarge = false }) {
-    const { data, setData, post, processing, errors } = useForm({
+    const { data, setData, post, processing, errors, transform } = useForm({
+        model_mode: "split", model_glb: null, model_source_release_id: "",
         bust_glb: null, full_glb: null, bust_source_release_id: "", full_source_release_id: "", note: "",
         environment_mode: "default", environment_glb: null, environment_source_release_id: "",
         scene_mode: "default", scene_source_release_id: "",
@@ -35,7 +36,7 @@ export default function MidaVisualAssets({ auth, releases = [], releasesPaginati
     useEffect(() => {
         const controller = new AbortController();
         let cancelled = false;
-        const selected = [data.bust_source_release_id, data.full_source_release_id, data.environment_source_release_id, data.scene_source_release_id].filter(Boolean).join(",");
+        const selected = [data.model_source_release_id, data.bust_source_release_id, data.full_source_release_id, data.environment_source_release_id, data.scene_source_release_id].filter(Boolean).join(",");
         const timer = window.setTimeout(() => {
             const params = new URLSearchParams({ q: releaseSearch, selected });
             fetch(`${route("admin.mida-assets.release-options")}?${params}`, { signal: controller.signal, headers: { Accept: "application/json" } })
@@ -44,7 +45,7 @@ export default function MidaVisualAssets({ auth, releases = [], releasesPaginati
                 .catch(() => { if (!cancelled) setSourceSearchError(true); });
         }, releaseSearch ? 250 : 0);
         return () => { cancelled = true; window.clearTimeout(timer); controller.abort(); };
-    }, [releaseSearch, data.bust_source_release_id, data.full_source_release_id, data.environment_source_release_id, data.scene_source_release_id]);
+    }, [releaseSearch, data.model_source_release_id, data.bust_source_release_id, data.full_source_release_id, data.environment_source_release_id, data.scene_source_release_id]);
 
     const sourceOptions = releaseOptions;
 
@@ -88,7 +89,15 @@ export default function MidaVisualAssets({ auth, releases = [], releasesPaginati
                 </div>
             </header>
 
-            <form onSubmit={(e) => { e.preventDefault(); post(route("admin.mida-assets.store"), { forceFormData: true }); }} className="rounded-2xl border border-neutral-100 bg-white p-4 shadow-sm sm:p-6 space-y-5">
+            <form onSubmit={(e) => {
+                e.preventDefault();
+                // Only the fields of the chosen model mode are sent: the server refuses a mix.
+                const single = data.model_mode === "single";
+                transform(({ model_mode, ...rest }) => single
+                    ? { ...rest, bust_glb: null, full_glb: null, bust_source_release_id: "", full_source_release_id: "" }
+                    : { ...rest, model_glb: null, model_source_release_id: "" });
+                post(route("admin.mida-assets.store"), { forceFormData: true });
+            }} className="rounded-2xl border border-neutral-100 bg-white p-4 shadow-sm sm:p-6 space-y-5">
                 <div>
                     <h2 className="text-lg font-semibold text-neutral-900">Nova release</h2>
                     <p className="mt-1 text-sm text-neutral-700">Para cada avatar, carregue um GLB ou escolha uma release existente. O escritório 3D é opcional.</p>
@@ -98,7 +107,30 @@ export default function MidaVisualAssets({ auth, releases = [], releasesPaginati
                     <input value={releaseSearch} onChange={(e) => setReleaseSearch(e.target.value)} maxLength={200} placeholder="ID ou nota da release" className="mt-1 block w-full rounded-lg border-neutral-200 text-sm" />
                 </label>
                 {sourceSearchError && <p role="alert" className="text-sm text-red-600">Não foi possível procurar releases. Tente novamente.</p>}
-                {[["bust", "Busto"], ["full", "Corpo inteiro"]].map(([slot, label]) => <fieldset key={slot} className="min-w-0 rounded-lg border border-neutral-100 p-4">
+                <fieldset className="min-w-0 rounded-lg border border-neutral-100 p-4 space-y-3">
+                    <legend className="px-1 font-medium text-neutral-900">Modelo da MIDA</legend>
+                    <label className="block text-sm text-neutral-800">Ficheiros desta release
+                        <select value={data.model_mode} onChange={(e) => setData("model_mode", e.target.value)} className="mt-1 block w-full rounded-lg border-neutral-200 text-sm">
+                            <option value="split">Dois GLB: busto e corpo inteiro</option>
+                            <option value="single">Um só GLB com a personagem completa</option>
+                        </select>
+                    </label>
+                    <p className="text-xs text-neutral-700">Cada GLB pode ter até 32 MB. Com um só GLB, o busto enquadra a cabeça do modelo completo; para a Mida completa o GLB traz as animações «stand» e «talk», um esqueleto e um morph target da boca. Sem eles o GLB é aceite, com avisos (a Mida fica parada ou sem lip-sync).</p>
+                    {data.model_mode === "single" && <div className="grid gap-4 sm:grid-cols-2">
+                        <label className="min-w-0 text-sm text-neutral-800">Novo GLB
+                            <input type="file" accept=".glb,model/gltf-binary" onChange={(e) => setData("model_glb", e.target.files?.[0] ?? null)} className="mt-1 block w-full min-w-0 text-sm" />
+                            {errors.model_glb && <span className="text-red-600 text-xs">{errors.model_glb}</span>}
+                        </label>
+                        <label className="min-w-0 text-sm text-neutral-800">Ou reutilizar da release
+                            <select value={data.model_source_release_id} onChange={(e) => setData("model_source_release_id", e.target.value)} className="mt-1 block w-full rounded-lg border-neutral-200 text-sm">
+                                <option value="">Selecionar release</option>
+                                {sourceOptions.filter((release) => release.combined).map((release) => <option key={release.id} value={release.id}>#{release.id} — {release.note}</option>)}
+                            </select>
+                            {errors.model_source_release_id && <span className="text-red-600 text-xs">{errors.model_source_release_id}</span>}
+                        </label>
+                    </div>}
+                </fieldset>
+                {data.model_mode === "split" && [["bust", "Busto"], ["full", "Corpo inteiro"]].map(([slot, label]) => <fieldset key={slot} className="min-w-0 rounded-lg border border-neutral-100 p-4">
                     <legend className="px-1 font-medium text-neutral-900">{label}</legend>
                     <div className="grid gap-4 sm:grid-cols-2">
                         <label className="min-w-0 text-sm text-neutral-800">Novo GLB
@@ -108,7 +140,8 @@ export default function MidaVisualAssets({ auth, releases = [], releasesPaginati
                         <label className="min-w-0 text-sm text-neutral-800">Ou reutilizar da release
                             <select value={data[`${slot}_source_release_id`]} onChange={(e) => setData(`${slot}_source_release_id`, e.target.value)} className="mt-1 block w-full rounded-lg border-neutral-200 text-sm">
                                 <option value="">Selecionar release</option>
-                                {sourceOptions.map((release) => <option key={release.id} value={release.id}>#{release.id} — {release.note}</option>)}
+                                {/* A single-model file is the whole body: never offered as a plain bust (the server refuses it too). */}
+                                {sourceOptions.filter((release) => slot !== "bust" || !release.combined).map((release) => <option key={release.id} value={release.id}>#{release.id} — {release.note}</option>)}
                             </select>
                             {errors[`${slot}_source_release_id`] && <span className="text-red-600 text-xs">{errors[`${slot}_source_release_id`]}</span>}
                         </label>
@@ -186,17 +219,26 @@ export default function MidaVisualAssets({ auth, releases = [], releasesPaginati
                         <h4 className="text-xs font-semibold uppercase tracking-wide text-neutral-600">Nota</h4>
                         <p className="mt-1 whitespace-pre-wrap break-words text-sm text-neutral-900">{release.note}</p>
                     </div>
+                    {release.warnings?.length > 0 && <div role="note" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                        <p className="font-semibold">Modelo incompleto: a Mida funciona, mas não a 100%</p>
+                        <ul className="mt-1 list-disc pl-5">{release.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>
+                    </div>}
                     <div className="border-t border-neutral-50 pt-3">
                         <h4 className="text-xs font-semibold uppercase tracking-wide text-neutral-600">Assets</h4>
                         <dl className="mt-2 grid gap-2 sm:grid-cols-2">
-                            <div className="min-w-0 rounded-lg bg-neutral-50 p-3">
-                                <dt className="text-xs text-neutral-600">Busto</dt>
+                            {release.combined ? <div className="min-w-0 rounded-lg bg-neutral-50 p-3 sm:col-span-2">
+                                <dt className="text-xs text-neutral-600">Modelo único · busto e corpo inteiro</dt>
                                 <dd className="mt-1 break-all text-sm font-medium text-neutral-900">{release.bust.original_name}</dd>
-                            </div>
-                            <div className="min-w-0 rounded-lg bg-neutral-50 p-3">
-                                <dt className="text-xs text-neutral-600">Corpo inteiro</dt>
-                                <dd className="mt-1 break-all text-sm font-medium text-neutral-900">{release.full.original_name}</dd>
-                            </div>
+                            </div> : <>
+                                <div className="min-w-0 rounded-lg bg-neutral-50 p-3">
+                                    <dt className="text-xs text-neutral-600">Busto</dt>
+                                    <dd className="mt-1 break-all text-sm font-medium text-neutral-900">{release.bust.original_name}</dd>
+                                </div>
+                                <div className="min-w-0 rounded-lg bg-neutral-50 p-3">
+                                    <dt className="text-xs text-neutral-600">Corpo inteiro</dt>
+                                    <dd className="mt-1 break-all text-sm font-medium text-neutral-900">{release.full.original_name}</dd>
+                                </div>
+                            </>}
                             <div className="min-w-0 rounded-lg bg-neutral-50 p-3">
                                 <dt className="text-xs text-neutral-600">Ambiente 3D · escritório</dt>
                                 <dd className="mt-1 break-all text-sm font-medium text-neutral-900">{release.environment?.original_name ?? "Sem escritório 3D"}</dd>

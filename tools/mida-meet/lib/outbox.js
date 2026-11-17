@@ -30,13 +30,14 @@ export class Outbox {
      *                  giveUpMs: number, clientErrorAttempts: number },
      *           fetchImpl?: typeof fetch, onDrop?: (item: object, reason: string) => void }} o
      */
-    constructor({ sid, uuid, generation = null, url, token, cfg, fetchImpl = fetch, onDrop = null }) {
+    constructor({ sid, uuid, generation = null, url, token, cfg, fetchImpl = fetch, onDrop = null, mayDeliver = () => true }) {
         this.sid = sid;
         this.uuid = uuid;
         this.generation = generation;
         this.cfg = cfg;
         this.fetch = fetchImpl;
         this.onDrop = onDrop;
+        this.mayDeliver = mayDeliver;
         this.setTarget(url, token);
         this.path = store.file(sid, 'outbox.json');
         this.state = this.load();
@@ -127,6 +128,14 @@ export class Outbox {
         this.sending = true;
         try {
             while (!this.stopped && this.state.items.length) {
+                // A held content item must not prevent a safe control-state update.
+                // Preserve original IDs/bodies for eventual authorized replay.
+                const allowed = this.state.items.findIndex(item => this.mayDeliver(item));
+                if (allowed < 0) break;
+                if (allowed > 0) {
+                    this.state.items.unshift(...this.state.items.splice(allowed, 1));
+                    this.persist();
+                }
                 const head = this.state.items[0];
                 const now = Date.now();
                 // Let a lone open batch collect more events; anything queued behind it flushes it now.

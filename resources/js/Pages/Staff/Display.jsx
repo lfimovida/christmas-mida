@@ -3,11 +3,14 @@ import { Button } from "@/Components/ui/button";
 import SearchInput from "@/Components/SearchInput";
 import SimpleDropdown from "@/Components/SimpleDropdown";
 import TeamDisplay from "@/Components/Staff/TeamDisplay";
+import StaffBulkChange from "@/Components/Staff/StaffBulkChange";
+import { handleToast } from "@/Components/toast";
 import GenericResponsibilityLayout from "@/Layouts/GenericResponsibilityLayout";
 import { Link, router, usePage } from "@inertiajs/react";
 import { useEffect, useRef, useState } from "react";
 import { paginate, readPageParam, withPageParam } from "@/lib/clientPagination";
 import { replaceUrlKeepingInertia } from "@/lib/inertiaUrl";
+import { useSessionFilter } from "@/Utils/useSessionFilter";
 
 // LF-100369 F6 — 24 pessoas por página (divide as grelhas de 2, 3 e 4 colunas).
 const STAFF_PAGE_SIZE = 24;
@@ -34,6 +37,8 @@ export default function Display({
     trainees,
     trainers,
     designers,
+    canSeeTeamCommissions,
+    bulkChange = null,
 }) {
     // Ensure all arrays are defined
     const safeArray = (arr) => arr || [];
@@ -91,8 +96,13 @@ export default function Display({
         (r) => (typeof r === 'string' ? r : r?.name) === 'CreditTeamManager'
     ) ?? false;
 
-    const [selectedCategoryIndex, setSelectedCategoryIndex] = useState(0);
-    const [searchQuery, setSearchQuery] = useState("");
+    // LF-279 — categoria, pesquisa e filtro PDEADS mantêm-se até o browser
+    // fechar. Guarda-se o texto escrito (não o normalizado), para a caixa de
+    // pesquisa voltar a mostrar o que a pessoa escreveu.
+    const [selectedCategoryIndex, setSelectedCategoryIndex] = useSessionFilter("category", 0);
+    const [searchText, setSearchText] = useSessionFilter("search", "");
+    // LF-1411 — 0 = todos, 1 = já fizeram o curso PDEADS, 2 = ainda não fizeram.
+    const [pdeadsFilter, setPdeadsFilter] = useSessionFilter("pdeads", 0);
     // LF-100369 F6 — página atual, lida da URL (?pagina=N) ao abrir, para o
     // recarregar e o «voltar» manterem a página.
     const [page, setPage] = useState(() =>
@@ -100,11 +110,41 @@ export default function Display({
     );
     const listTopRef = useRef(null);
 
+    // LF-1394 — alteração em massa: só aparece a quem o servidor deixa
+    // (bulkChange). A seleção guarda o nome para o diálogo e sobrevive à
+    // mudança de página e de filtro.
+    const [selecting, setSelecting] = useState(false);
+    const [selected, setSelected] = useState(() => new Map());
+    const [bulkOpen, setBulkOpen] = useState(false);
+    const selection = selecting
+        ? {
+              isSelected: (id) => selected.has(id),
+              toggle: (person) =>
+                  setSelected((prev) => {
+                      const next = new Map(prev);
+                      if (next.has(person.id)) next.delete(person.id);
+                      else next.set(person.id, person.name);
+                      return next;
+                  }),
+          }
+        : null;
+    const stopSelecting = () => {
+        setSelecting(false);
+        setSelected(new Map());
+    };
+
     const normalize = (str) =>
         str?.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "") ?? "";
 
+    const searchQuery = normalize(searchText);
+
     const handleSearch = (query) => {
-        setSearchQuery(normalize(query));
+        setSearchText(query ?? "");
+        setPage(1);
+    };
+
+    const handlePdeadsFilter = (value) => {
+        setPdeadsFilter(value);
         setPage(1);
     };
 
@@ -133,6 +173,9 @@ export default function Display({
         const title = sectionTitles[categoryIndex] ?? category.label;
         return category.members
             .filter((person) => normalize(person.name).includes(searchQuery))
+            .filter((person) =>
+                pdeadsFilter === 0 || (pdeadsFilter === 1) === (person.pdeads_course_done === true)
+            )
             .map((person) => ({ categoryIndex, title, person }));
     });
 
@@ -185,7 +228,33 @@ export default function Display({
                             name: category.label,
                         }))}
                         optionSelectCallback={handleCategorySelect}
+                        selectedValue={selectedCategoryIndex}
                     />
+
+                    <SimpleDropdown
+                        text="Curso PDEADS"
+                        options={[
+                            { id: 0, name: "Curso PDEADS: todos" },
+                            { id: 1, name: "Já fizeram o curso" },
+                            { id: 2, name: "Ainda não fizeram o curso" },
+                        ]}
+                        optionSelectCallback={handlePdeadsFilter}
+                        selectedValue={pdeadsFilter}
+                    />
+
+                    {/* LF-1399 — DE, DDJ e Coordenador Nacional: comissões e carteira da estrutura. */}
+                    {canSeeTeamCommissions === true && (
+                        <Button variant="secondary" className="uppercase" asChild>
+                            <Link href={route("commissions.team")}>Comissões da equipa</Link>
+                        </Button>
+                    )}
+
+                    {bulkChange && (
+                        <Button variant={selecting ? "secondary" : "dark"} className="uppercase" type="button"
+                            onClick={() => (selecting ? stopSelecting() : setSelecting(true))}>
+                            {selecting ? "Cancelar seleção" : "Alteração em massa"}
+                        </Button>
+                    )}
 
                     {/* LF-100308 — só a quem a rota /equipa/criar deixa passar. */}
                     {canRegisterStaff && (
@@ -198,8 +267,31 @@ export default function Display({
                 <SearchInput
                     placeholder="Procura aqui um utilizador..."
                     onSearch={handleSearch}
+                    initialValue={searchText}
                 />
             </div>
+
+            {selecting && (
+                <div className="sticky top-2 z-20 mt-4 flex flex-wrap items-center gap-3 rounded-2xl border border-neutral-100 bg-white p-3 shadow-sm">
+                    <span className="text-sm font-semibold text-neutral-800">
+                        {selected.size === 1 ? "1 pessoa selecionada" : `${selected.size} pessoas selecionadas`}
+                    </span>
+                    <Button variant="secondary" size="sm" type="button"
+                        onClick={() => setSelected((prev) => {
+                            const next = new Map(prev);
+                            pageData.items.forEach(({ person }) => person?.id != null && next.set(person.id, person.name));
+                            return next;
+                        })}>
+                        Selecionar esta página
+                    </Button>
+                    <Button variant="secondary" size="sm" type="button" disabled={selected.size === 0} onClick={() => setSelected(new Map())}>
+                        Limpar
+                    </Button>
+                    <Button variant="primary" size="sm" type="button" disabled={selected.size === 0} onClick={() => setBulkOpen(true)}>
+                        Alterar cargo / supervisor
+                    </Button>
+                </div>
+            )}
 
             <div ref={listTopRef} className="scroll-mt-6 py-8 flex flex-col gap-8">
                 {pageData.total > 0 && (
@@ -214,6 +306,7 @@ export default function Display({
                         title={group.title}
                         people={group.people}
                         currentUser={auth.user}
+                        selection={selection}
                     />
                 ))}
 
@@ -230,6 +323,20 @@ export default function Display({
                     onPageChange={handlePageChange}
                 />
             </div>
+            {bulkChange && (
+                <StaffBulkChange
+                    show={bulkOpen}
+                    onClose={() => setBulkOpen(false)}
+                    ids={[...selected.keys()]}
+                    bulkChange={bulkChange}
+                    onDone={(message) => {
+                        setBulkOpen(false);
+                        stopSelecting();
+                        handleToast({ message, type: "success" });
+                        router.reload({ preserveScroll: true });
+                    }}
+                />
+            )}
         </GenericResponsibilityLayout>
     );
 }

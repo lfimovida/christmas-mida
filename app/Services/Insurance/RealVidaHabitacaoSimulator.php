@@ -38,6 +38,15 @@ class RealVidaHabitacaoSimulator
     public const MAX_TERM_YEARS = 57;
 
     /**
+     * The insurer's ranges for the loan rate it projects the capital with
+     * (LF-1529, measured 28/10/2026): «O valor da taxa Euribor 12 Meses deve
+     * ser maior ou igual a 0 % e menor ou igual que 5 %» and «Valor de Spread
+     * inválido. Por favor insira um valor entre 0 e 2.5%».
+     */
+    public const MAX_EURIBOR = 5.0;
+    public const MAX_SPREAD = 2.5;
+
+    /**
      * Optional covers of the RealHabitação tariff, by the names the VH simulator
      * form already sends in `risks` (config/lf.php `vh_coverages`). The base
      * plan (Morte + Invalidez Absoluta e Definitiva + the two "oferta" covers)
@@ -173,6 +182,45 @@ class RealVidaHabitacaoSimulator
             'doencas_graves' => (bool) ($input['doencas_graves'] ?? true),
             'update_capital' => (bool) ($input['update_capital'] ?? true),
         ];
+    }
+
+    /**
+     * LF-1529 — a loan's TAN as the Euribor + spread pair the insurer accepts.
+     *
+     * The map and the public credit simulator hold the WHOLE rate (TAN). Sent
+     * as <Euribor>, a TAN above 5% was refused (prod proposal 293, a fixed
+     * offer at 5,1%) and a variable TAN carried its spread twice. The
+     * first-year premium, the only figure we show, does not move with the rate
+     * (same premium for Euribor 1–5%); the rate only drives the projection of
+     * later years. So the TAN is kept whole where it fits — Euribor = TAN −
+     * spread — and otherwise pushed inside the insurer's ranges: up to 5% as
+     * Euribor, the rest as spread up to 2,5%. A TAN above 7,5% is quoted at the
+     * limits rather than refused.
+     *
+     * @return array{euribor: float, spread: float}
+     */
+    public static function ratesFor(?float $tan, ?float $spread): array
+    {
+        $spread = min(max((float) $spread, 0.0), self::MAX_SPREAD);
+
+        if ($tan === null) {
+            return ['euribor' => 0.0, 'spread' => round($spread, 4)];
+        }
+
+        $tan = max($tan, 0.0);
+        $euribor = $tan - $spread;
+
+        if ($euribor > self::MAX_EURIBOR) {
+            $euribor = self::MAX_EURIBOR;
+            $spread = min($tan - $euribor, self::MAX_SPREAD);
+        } elseif ($euribor < 0) {
+            // A TAN below its spread (a negative Euribor): the insurer takes no
+            // negative rate, so the whole TAN goes as spread.
+            $euribor = 0.0;
+            $spread = min($tan, self::MAX_SPREAD);
+        }
+
+        return ['euribor' => round($euribor, 4), 'spread' => round($spread, 4)];
     }
 
     /** `risks` entries (VH-form vocabulary) for the optional covers switched on. */

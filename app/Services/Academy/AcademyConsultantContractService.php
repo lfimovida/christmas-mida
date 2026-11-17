@@ -14,6 +14,7 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
@@ -184,7 +185,7 @@ class AcademyConsultantContractService
      * Gera a minuta em PDF (DomPDF) para o disco privado e cria o registo.
      * Idempotente: um formando com registo mantém-no (a minuta é regenerada).
      */
-    public function generateContract(AcademyTrainee $trainee, ?AcademyQuizAttempt $attempt = null): AcademyConsultantContract
+    public function generateContract(AcademyTrainee $trainee, ?AcademyQuizAttempt $attempt = null, bool $notify = true): AcademyConsultantContract
     {
         $trainee->loadMissing(['candidate', 'user']);
 
@@ -237,16 +238,26 @@ class AcademyConsultantContractService
                 'id_document_mime' => null,
                 'id_document_purged_at' => null,
                 'id_document_purge_reason' => null,
+                // LF-1509 — um recomeço volta a pedir a confirmação dos dados.
+                'cc_read_at' => null,
+                'contract_data_sources' => null,
+                'data_confirmed_at' => null,
             ]);
         }
 
         $contract->save();
 
+        // LF-1509 — a minuta regenerada depois de o formando confirmar os dados
+        // não é uma minuta nova: o email de «contrato pronto» já saiu.
+        if (!$notify) {
+            return $contract;
+        }
+
         $this->notify('academy_contract_ready', [
             'trainee_name' => $data['nome'],
             'trainee_user_id' => $trainee->user?->id,
             'cargo' => $data['cargo'],
-            'contract_url' => route('academy.trainee.contract'),
+            'contract_url' => \App\Support\AppUrl::route('academy.trainee.contract'),
             'date' => now()->format('d/m/Y'),
         ], $contract, $trainee->user?->email);
 
@@ -264,7 +275,9 @@ class AcademyConsultantContractService
         $c = $trainee->candidate;
         $u = $trainee->user;
 
-        $birth = $c?->data_nascimento ?? $u?->birth_date;
+        // A candidatura ganha quando tem valor; um valor só com espaços conta
+        // como em falta e cai para o utilizador (só campos que existem nos dois).
+        $birth = $c?->data_nascimento ?: $u?->birth_date;
         if ($birth && !$birth instanceof Carbon) {
             try {
                 $birth = Carbon::parse($birth);
@@ -276,21 +289,317 @@ class AcademyConsultantContractService
         $ccValidity = $c?->validade_cc;
         $codigoPostal = trim((string) ($c?->codigo_postal ?? ''));
         $localidade = trim((string) ($c?->localidade ?? ''));
+        $issued = now()->locale('pt_PT');
 
         return [
-            'nome' => $c?->nome_completo ?: ($u?->name ?? ''),
+            'nome' => $this->firstFilled($c?->nome_completo, $u?->name),
             'data_nascimento' => $birth?->format('d/m/Y') ?? '',
-            'nif' => $c?->nif ?: ($u?->taxpayer_number ?? ''),
-            'numero_cc' => $c?->numero_cc ?? '',
+            'nif' => $this->firstFilled($c?->nif, $u?->taxpayer_number),
+            'numero_cc' => $this->firstFilled($c?->numero_cc),
             'validade_cc' => $ccValidity?->format('d/m/Y') ?? '',
-            'morada' => $c?->morada ?: ($u?->morada ?? ''),
+            'morada' => $this->firstFilled($c?->morada, $u?->morada),
             'codigo_postal_localidade' => trim($codigoPostal . ' ' . $localidade),
-            'email' => $c?->email ?: ($u?->email ?? ''),
-            'telemovel' => $c?->telemovel ?: ($c?->contacto ?: ($u?->phone_number ?? '')),
-            'iban' => $u?->iban ?? '',
-            'cargo' => $c?->cargo_pretendido ?: 'Consultor',
-            'data_emissao' => now()->format('d/m/Y'),
+            'email' => $this->firstFilled($c?->email, $u?->email),
+            'telemovel' => $this->firstFilled($c?->telemovel, $c?->contacto, $u?->phone_number),
+            'iban' => $this->firstFilled($u?->iban),
+            'cargo' => $this->firstFilled($c?->cargo_pretendido) ?: 'Consultor',
+            'data_emissao' => $issued->format('d/m/Y'),
+            'data_emissao_extenso' => $issued->isoFormat('D [de] MMMM [de] YYYY'),
+            'local_celebracao' => trim((string) config('academy.contract_place', '')),
         ];
+    }
+
+    /** O primeiro valor não vazio (depois de aparar), ou '' — nunca null. */
+    private function firstFilled(mixed ...$values): string
+    {
+        foreach ($values as $value) {
+            $value = trim((string) $value);
+            if ($value !== '') {
+                return $value;
+            }
+        }
+
+        return '';
+    }
+
+    // ------------------------------------------------------------------
+    // 1b. Confirmação dos dados antes da minuta (LF-1509, parte 2)
+    // ------------------------------------------------------------------
+
+    /**
+     * Campos do formulário de confirmação: coluna da candidatura (ou `iban`, do
+     * utilizador) => [rótulo, chave em contractData()].
+     */
+    public const CONFIRM_FIELDS = [
+        'nome_completo' => ['Nome completo', 'nome'],
+        'data_nascimento' => ['Data de nascimento', 'data_nascimento'],
+        'nif' => ['NIF', 'nif'],
+        'numero_cc' => ['N.º do Cartão de Cidadão', 'numero_cc'],
+        'validade_cc' => ['Validade do Cartão de Cidadão', 'validade_cc'],
+        'morada' => ['Morada', 'morada'],
+        'codigo_postal' => ['Código postal', null],
+        'localidade' => ['Localidade', null],
+        'email' => ['Email', 'email'],
+        'telemovel' => ['Telemóvel', 'telemovel'],
+        'iban' => ['IBAN', 'iban'],
+    ];
+
+    /**
+     * Campos que o formulário mostra mas não deixa mudar. O email da
+     * candidatura é a chave que liga um utilizador à candidatura
+     * (AcademyTrainee::registerFromUser procura-a por email, e o email não é
+     * único): escrevê-lo aqui deixava um formando apontar a sua candidatura
+     * ao email de outra pessoa, que ao registar-se ficaria ligada a ela (NIF,
+     * n.º do CC, morada). O telemóvel não liga nada a nada e fica editável.
+     */
+    public const READ_ONLY_FIELDS = ['email'];
+
+    /** Origem de um campo preenchido pela leitura do CC e ainda por confirmar. */
+    public const SOURCE_CC = 'cc';
+    /** Lido do CC e confirmado sem alteração pelo formando. */
+    public const SOURCE_CC_CONFIRMED = 'cc_confirmado';
+    /** Escrito ou corrigido pelo formando no formulário. */
+    public const SOURCE_TRAINEE = 'formando';
+
+    /**
+     * Os campos do formulário que sairiam em branco na minuta e que o formando
+     * pode preencher (os de READ_ONLY_FIELDS não contam: o formulário não os muda).
+     */
+    public function missingContractFields(AcademyTrainee $trainee): array
+    {
+        $trainee->loadMissing(['candidate', 'user']);
+        $data = $this->contractData($trainee);
+        $c = $trainee->candidate;
+
+        return array_keys(array_filter(self::CONFIRM_FIELDS, function ($field, $column) use ($data, $c) {
+            if (in_array($column, self::READ_ONLY_FIELDS, true)) {
+                return false;
+            }
+            $value = $field[1] !== null ? $data[$field[1]] : trim((string) ($c?->{$column} ?? ''));
+
+            return $value === '';
+        }, ARRAY_FILTER_USE_BOTH));
+    }
+
+    /**
+     * O formando tem de confirmar os dados antes de descarregar a minuta quando
+     * algum campo sairia em branco ou foi lido do CC. Uma minuta já entregue,
+     * validada ou expurgada não volta atrás; quem já confirmou não confirma de
+     * novo. Sem formulário quando tudo foi escrito por ele.
+     *
+     * Um formando sem candidatura (órfão: o registo desapareceu, possível nas
+     * tabelas MyISAM do dev/prod, sem cascata) não tem onde gravar os dados:
+     * fica sem formulário e a minuta descarrega-se como antes do LF-1509, em
+     * vez de ficar presa atrás de um formulário que não pode gravar.
+     */
+    public function needsConfirmation(?AcademyConsultantContract $contract, ?AcademyTrainee $trainee): bool
+    {
+        if (!$contract || !$trainee || $contract->contractPurged() || $contract->data_confirmed_at
+            || !in_array($contract->status, [AcademyConsultantContract::STATUS_GENERATED, AcademyConsultantContract::STATUS_REJECTED], true)) {
+            return false;
+        }
+
+        $trainee->loadMissing('candidate');
+        if (!$trainee->candidate) {
+            return false;
+        }
+
+        return in_array(self::SOURCE_CC, (array) $contract->contract_data_sources, true)
+            || $this->missingContractFields($trainee) !== [];
+    }
+
+    /** A leitura do CC está ligada (ACADEMY_CONTRACT_CC_READING_ENABLED, desligada por omissão). */
+    public function ccReadingEnabled(): bool
+    {
+        return (bool) config('academy.contract_cc_reading_enabled', false);
+    }
+
+    /**
+     * Antes de mostrar o formulário: lê a cópia do CC da candidatura UMA vez
+     * por contrato (a marca cc_read_at é escrita antes da leitura, numa escrita
+     * condicional: dois pedidos ao mesmo tempo não chamam o Azure os dois, e
+     * uma falha também conta) e preenche só os campos da candidatura que
+     * continuam vazios NA BASE DE DADOS no fim da leitura. A escrita final
+     * corre com o contrato e a candidatura trancados (lockForUpdate, a mesma
+     * ordem de confirmData) e não faz nada se, entretanto, o formando já
+     * confirmou os dados ou o contrato mudou de estado: a leitura demora até
+     * ~20 s e uma confirmação nesse intervalo ganha sempre. Cada campo
+     * preenchido fica marcado com a origem `cc` até o formando o confirmar;
+     * as outras origens já registadas ficam como estavam.
+     */
+    public function prefillFromCitizenCard(AcademyTrainee $trainee, AcademyConsultantContract $contract): void
+    {
+        if (!$this->ccReadingEnabled() || $contract->cc_read_at || !$this->needsConfirmation($contract, $trainee)) {
+            return;
+        }
+
+        $trainee->loadMissing(['candidate', 'user']);
+        $candidate = $trainee->candidate;
+        if (!$candidate) {
+            return;
+        }
+
+        $missing = array_values(array_intersect($this->missingContractFields($trainee), CitizenCardReader::FIELDS));
+        if ($missing === []) {
+            return;
+        }
+
+        // Escrita condicional: dois pedidos ao mesmo tempo não leem o CC duas vezes.
+        $claimed = AcademyConsultantContract::whereKey($contract->id)->whereNull('cc_read_at')->update(['cc_read_at' => now()]);
+        if ($claimed === 0) {
+            return;
+        }
+
+        $read = array_intersect_key(app(CitizenCardReader::class)->read($trainee), array_flip($missing));
+
+        if ($read !== []) {
+            DB::transaction(function () use ($contract, $candidate, $read) {
+                $row = AcademyConsultantContract::whereKey($contract->id)->lockForUpdate()->first();
+                if (!$row || $row->data_confirmed_at || $row->contractPurged()
+                    || !in_array($row->status, [AcademyConsultantContract::STATUS_GENERATED, AcademyConsultantContract::STATUS_REJECTED], true)) {
+                    return;
+                }
+                $fresh = $candidate->newQuery()->whereKey($candidate->getKey())->lockForUpdate()->first();
+                if (!$fresh) {
+                    return;
+                }
+
+                $sources = (array) $row->contract_data_sources;
+                foreach ($read as $column => $value) {
+                    if (trim((string) $fresh->getRawOriginal($column)) === '') {
+                        $fresh->{$column} = $value;
+                        $sources[$column] = self::SOURCE_CC;
+                    }
+                }
+
+                if ($fresh->isDirty()) {
+                    $fresh->save();
+                    $row->forceFill(['contract_data_sources' => $sources])->save();
+                }
+            });
+        }
+
+        $contract->refresh();
+        $trainee->load(['candidate', 'user']);
+    }
+
+    /**
+     * O formulário: cada campo com o valor que a minuta usaria (a candidatura,
+     * ou o utilizador como recurso), a origem e se é editável. O IBAN é o do
+     * utilizador e só se escreve aqui quando ainda não existe: mudar a conta
+     * para onde vão as comissões não é coisa deste formulário. O email só se
+     * mostra (READ_ONLY_FIELDS).
+     */
+    public function confirmationForm(AcademyTrainee $trainee, AcademyConsultantContract $contract): array
+    {
+        $trainee->loadMissing(['candidate', 'user']);
+        $c = $trainee->candidate;
+        $u = $trainee->user;
+        $sources = (array) $contract->contract_data_sources;
+        $missing = $this->missingContractFields($trainee);
+
+        $date = function ($value) {
+            if (!$value) {
+                return '';
+            }
+            try {
+                return ($value instanceof Carbon ? $value : Carbon::parse($value))->toDateString();
+            } catch (\Throwable) {
+                return '';
+            }
+        };
+
+        $values = [
+            'nome_completo' => $this->firstFilled($c?->nome_completo, $u?->name),
+            'data_nascimento' => $date($c?->data_nascimento ?: $u?->birth_date),
+            'nif' => $this->firstFilled($c?->nif, $u?->taxpayer_number),
+            'numero_cc' => $this->firstFilled($c?->numero_cc),
+            'validade_cc' => $date($c?->validade_cc),
+            'morada' => $this->firstFilled($c?->morada, $u?->morada),
+            'codigo_postal' => $this->firstFilled($c?->codigo_postal),
+            'localidade' => $this->firstFilled($c?->localidade),
+            'email' => $this->firstFilled($c?->email, $u?->email),
+            'telemovel' => $this->firstFilled($c?->telemovel, $c?->contacto, $u?->phone_number),
+            'iban' => $this->firstFilled($u?->iban),
+        ];
+
+        $fields = [];
+        foreach (self::CONFIRM_FIELDS as $column => [$label]) {
+            $fields[] = [
+                'key' => $column,
+                'label' => $label,
+                'value' => $values[$column],
+                'from_cc' => ($sources[$column] ?? null) === self::SOURCE_CC,
+                'missing' => in_array($column, $missing, true),
+                'editable' => !in_array($column, self::READ_ONLY_FIELDS, true) && ($column !== 'iban' || $values['iban'] === ''),
+            ];
+        }
+
+        return ['fields' => $fields];
+    }
+
+    /**
+     * Grava na candidatura o que o formando confirmou (a candidatura ganha na
+     * minuta, por isso é lá que os dados ficam), regista a origem de cada campo,
+     * marca a confirmação e regenera a minuta com os dados completos.
+     *
+     * @param  array<string, string>  $values  já validados pelo controller
+     */
+    public function confirmData(AcademyTrainee $trainee, AcademyConsultantContract $contract, array $values): AcademyConsultantContract
+    {
+        $trainee->loadMissing(['candidate', 'user']);
+        $user = $trainee->user;
+        if (!$trainee->candidate) {
+            throw new \RuntimeException('LF-1509: formando sem candidatura, nada onde gravar os dados.');
+        }
+
+        $confirmed = DB::transaction(function () use ($trainee, $user, $contract, $values) {
+            // Contrato primeiro, candidatura depois: a mesma ordem da leitura do CC.
+            $row = AcademyConsultantContract::whereKey($contract->id)->lockForUpdate()->first();
+            if (!$row || $row->data_confirmed_at) {
+                return false;
+            }
+            $candidate = $trainee->candidate->newQuery()->whereKey($trainee->candidate_id)->lockForUpdate()->first();
+            if (!$candidate) {
+                return false;
+            }
+            $sources = (array) $row->contract_data_sources;
+
+            foreach (array_keys(self::CONFIRM_FIELDS) as $column) {
+                // O IBAN é do utilizador (abaixo); o email liga a candidatura ao utilizador e nunca se escreve aqui.
+                if ($column === 'iban' || in_array($column, self::READ_ONLY_FIELDS, true) || !array_key_exists($column, $values)) {
+                    continue;
+                }
+                $before = $candidate->{$column} instanceof Carbon ? $candidate->{$column}->toDateString() : trim((string) $candidate->{$column});
+                $candidate->{$column} = $values[$column];
+                $sources[$column] = ($sources[$column] ?? null) === self::SOURCE_CC && $before === $values[$column]
+                    ? self::SOURCE_CC_CONFIRMED
+                    : self::SOURCE_TRAINEE;
+            }
+            $candidate->save();
+
+            if (trim((string) $user?->iban) === '' && !empty($values['iban'])) {
+                $user->forceFill(['iban' => $values['iban']])->save();
+                $sources['iban'] = self::SOURCE_TRAINEE;
+            }
+
+            $row->forceFill([
+                'contract_data_sources' => $sources,
+                'data_confirmed_at' => now(),
+            ])->save();
+
+            return true;
+        });
+
+        $contract->refresh();
+        // Dois envios ao mesmo tempo: o segundo encontra os dados já confirmados e não regrava.
+        if (!$confirmed) {
+            return $contract;
+        }
+
+        $trainee->load(['candidate', 'user']);
+
+        return $this->generateContract($trainee, notify: false);
     }
 
     // ------------------------------------------------------------------
@@ -318,7 +627,10 @@ class AcademyConsultantContractService
         }
 
         $contract->loadMissing('trainee.user');
-        $stamp = now()->format('Ymd-His');
+        // LF-100652 — o carimbo ao segundo não basta: duas entregas no mesmo
+        // segundo davam os mesmos caminhos (e o mesmo token de revisão). O
+        // sufixo aleatório torna cada entrega única.
+        $stamp = now()->format('Ymd-His') . '-' . Str::lower(Str::random(8));
         $dir = 'academy/contracts/' . $contract->trainee_id;
 
         $signedPath = sprintf('%s/contrato-assinado-%s.%s', $dir, $stamp, self::MIME_EXTENSIONS[$signedMime]);
@@ -340,9 +652,9 @@ class AcademyConsultantContractService
         $this->putPrivate($idPath, file_get_contents($idDocument->getRealPath()));
 
         // Uma nova entrega substitui a anterior — a cópia antiga do BI não fica a
-        // viver no disco. Os nomes levam carimbo ao segundo: duas entregas no
-        // mesmo segundo (duplo clique) produzem o MESMO caminho, e apagar o
-        // "anterior" apagaria o ficheiro acabado de gravar — daí a exclusão.
+        // viver no disco. A exclusão protege o ficheiro acabado de gravar caso
+        // os caminhos coincidam (antes do sufixo do LF-100652 coincidiam no
+        // mesmo segundo).
         $this->deletePrivate($contract->signed_contract_path, except: [$signedPath, $idPath]);
         $this->deletePrivate($contract->id_document_path, except: [$signedPath, $idPath]);
 
@@ -364,7 +676,7 @@ class AcademyConsultantContractService
         $this->notify('academy_contract_received', [
             'trainee_name' => $traineeName,
             'trainee_id' => $contract->trainee_id,
-            'review_url' => route('academy.trainees.show', $contract->trainee_id),
+            'review_url' => \App\Support\AppUrl::route('academy.trainees.show', $contract->trainee_id),
             'date' => now()->format('d/m/Y'),
         ], $contract);
     }
@@ -399,20 +711,38 @@ class AcademyConsultantContractService
     // 3. Decisão
     // ------------------------------------------------------------------
 
+    /** LF-100652 — os ficheiros têm de ser os que o revisor viu. */
+    private function assertReviewedFiles(?AcademyConsultantContract $contract, ?string $reviewToken): void
+    {
+        if (!$contract || !is_string($reviewToken) || !hash_equals($contract->reviewToken(), $reviewToken)) {
+            throw new \RuntimeException('Os ficheiros do contrato mudaram depois da revisão; reveja de novo.');
+        }
+    }
+
     /**
      * Validar = conferiu a assinatura contra o BI. É AQUI que o formando passa
      * a consultor (ou DE / DDJ) e ganha acesso à plataforma.
      */
-    public function validateSignature(AcademyConsultantContract $contract, User $actor, string $targetRole, string $agentCode): void
+    public function validateSignature(AcademyConsultantContract $contract, User $actor, string $targetRole, string $agentCode, ?string $reviewToken = null): void
     {
         if (!$contract->awaitsDecision()) {
             throw new \RuntimeException('Não há uma entrega completa (contrato assinado + BI/CC) para validar.');
         }
+        $this->assertReviewedFiles($contract, $reviewToken);
 
         $contract->loadMissing('trainee.user');
         $trainee = $contract->trainee;
 
-        DB::transaction(function () use ($contract, $trainee, $actor, $targetRole, $agentCode) {
+        DB::transaction(function () use ($contract, $trainee, $actor, $targetRole, $agentCode, $reviewToken) {
+            // LF-100652 — confirma de novo com a linha bloqueada: uma entrega
+            // que entre entre a leitura e a conversão não passa.
+            $locked = AcademyConsultantContract::whereKey($contract->id)->lockForUpdate()->first();
+            // Duas validações em simultâneo: a segunda já não encontra a decisão pendente.
+            if (!$locked || !$locked->awaitsDecision()) {
+                throw new \RuntimeException('Não há uma entrega completa (contrato assinado + BI/CC) para validar.');
+            }
+            $this->assertReviewedFiles($locked, $reviewToken);
+
             $this->conversion->convert(
                 $trainee,
                 $targetRole,
@@ -439,18 +769,18 @@ class AcademyConsultantContractService
             'trainee_user_id' => $trainee->user?->id,
             'target_role' => $targetRole,
             'validated_by' => $actor->name,
-            'login_url' => route('login'),
+            'login_url' => \App\Support\AppUrl::route('login'),
             'date' => now()->format('d/m/Y'),
             // LF-1161 — a confirmação ao titular de que a cópia do BI/CC saiu,
             // e onde pode voltar a ler isso (a página do contrato, em leitura).
             // Só quando a purga aconteceu mesmo: purgeIdDocument() pode falhar e
             // deixar a cópia para a corrida seguinte, e aí não se afirma nada.
             'id_document_purged_on' => $contract->id_document_purged_at?->format('d/m/Y'),
-            'contract_url' => route('academy.trainee.contract'),
+            'contract_url' => \App\Support\AppUrl::route('academy.trainee.contract'),
         ], $contract, $trainee->user?->email);
     }
 
-    public function reject(AcademyConsultantContract $contract, User $actor, string $reason): void
+    public function reject(AcademyConsultantContract $contract, User $actor, string $reason, ?string $reviewToken = null): void
     {
         if (!$contract->awaitsDecision()) {
             throw new \RuntimeException('Não há uma entrega completa (contrato assinado + BI/CC) para rejeitar.');
@@ -458,12 +788,21 @@ class AcademyConsultantContractService
 
         $contract->loadMissing('trainee.user');
 
-        $contract->update([
-            'status' => AcademyConsultantContract::STATUS_REJECTED,
-            'rejected_by' => $actor->id,
-            'rejected_at' => now(),
-            'rejection_reason' => $reason,
-        ]);
+        // LF-100652 — com a linha bloqueada: não rejeita o que outra decisão já validou.
+        DB::transaction(function () use ($contract, $actor, $reason, $reviewToken) {
+            $locked = AcademyConsultantContract::whereKey($contract->id)->lockForUpdate()->first();
+            if (!$locked || !$locked->awaitsDecision()) {
+                throw new \RuntimeException('Não há uma entrega completa (contrato assinado + BI/CC) para rejeitar.');
+            }
+            // LF-100652 — a rejeição também é sobre os ficheiros que o revisor viu.
+            $this->assertReviewedFiles($locked, $reviewToken);
+            $contract->update([
+                'status' => AcademyConsultantContract::STATUS_REJECTED,
+                'rejected_by' => $actor->id,
+                'rejected_at' => now(),
+                'rejection_reason' => $reason,
+            ]);
+        });
 
         // LF-100185 — rejeitada a entrega, a cópia do BI/CC também sai: o
         // formando volta a enviar as duas peças quando corrigir o que falta.
@@ -473,7 +812,7 @@ class AcademyConsultantContractService
             'trainee_name' => $contract->trainee?->user?->name ?? 'Formando',
             'trainee_user_id' => $contract->trainee?->user?->id,
             'reason' => $reason,
-            'contract_url' => route('academy.trainee.contract'),
+            'contract_url' => \App\Support\AppUrl::route('academy.trainee.contract'),
             'date' => now()->format('d/m/Y'),
         ], $contract, $contract->trainee?->user?->email);
     }
@@ -507,6 +846,13 @@ class AcademyConsultantContractService
      */
     public function purgeIdDocument(AcademyConsultantContract $contract, string $reason): bool
     {
+        // LF-1509 — a origem dos dados (o que foi lido do CC) segue a cópia do
+        // BI/CC: perde a finalidade na mesma decisão. Mesmo sem cópia no disco.
+        if ($contract->contract_data_sources !== null) {
+            AcademyConsultantContract::whereKey($contract->id)->update(['contract_data_sources' => null]);
+            $contract->forceFill(['contract_data_sources' => null])->syncOriginal();
+        }
+
         $path = $contract->id_document_path;
 
         if (!$path) {
@@ -696,6 +1042,8 @@ class AcademyConsultantContractService
                 'signed_contract_mime' => null,
                 'contract_purged_at' => now(),
                 'contract_purge_reason' => $reason,
+                // LF-1509 — a origem dos dados da minuta vai com a minuta.
+                'contract_data_sources' => null,
             ];
 
             $row->forceFill($values)->save();
@@ -732,7 +1080,17 @@ class AcademyConsultantContractService
                 . ' — só era guardada para conferir a assinatura do contrato.');
         }
 
-        if (!$path || !Storage::disk(self::DISK)->exists($path)) {
+        if (!$path) {
+            abort(404, 'Ficheiro não encontrado.');
+        }
+
+        $fullPath = Storage::disk(self::DISK)->path($path);
+
+        // O registo tem caminho mas o disco não o mostra: ficheiro apagado, ou
+        // pasta criada por um processo CLI como root (0700) e intransponível
+        // para o processo web. Continua a ser 404 para o utilizador, mas deixa rasto.
+        if (!$this->fileExists($path)) {
+            $this->logUnreadable('Contrato de consultor: caminho no registo mas o ficheiro não existe para o processo web', $contract, $kind, $path, $fullPath);
             abort(404, 'Ficheiro não encontrado.');
         }
 
@@ -741,12 +1099,52 @@ class AcademyConsultantContractService
             $name .= '.' . $ext;
         }
 
-        return response()->file(Storage::disk(self::DISK)->path($path), [
+        // LF-1507/LF-1508 — o ficheiro existe mas o processo web não o consegue
+        // ler (ex.: gravado por um processo CLI como root, modo 0600). Sem esta
+        // guarda o BinaryFileResponse rebenta com «File must be readable.» (500
+        // não tratado). Não é um 404: o recurso existe, o servidor é que falha.
+        if (!$this->isReadableFile($fullPath)) {
+            $this->logUnreadable('Contrato de consultor: ficheiro existe mas não é legível pelo processo web', $contract, $kind, $path, $fullPath);
+            abort(500, 'Não foi possível abrir o ficheiro neste momento. Foi registado um erro; tente novamente mais tarde ou contacte o suporte.');
+        }
+
+        return response()->file($fullPath, [
             'Content-Type' => $mime,
             'Content-Disposition' => 'inline; filename="' . $name . '"',
             'X-Content-Type-Options' => 'nosniff',
             'Cache-Control' => 'private, no-cache, no-store, must-revalidate',
         ]);
+    }
+
+    /** Diagnóstico sem PII: dono/permissões do ficheiro e da pasta e o utilizador do processo. */
+    private function logUnreadable(string $message, AcademyConsultantContract $contract, string $kind, string $path, string $fullPath): void
+    {
+        $dir = dirname($fullPath);
+
+        Log::error($message, [
+            'contract_id' => $contract->id,
+            'kind' => $kind,
+            'path' => $path,
+            'file_owner_uid' => @fileowner($fullPath) ?: null,
+            'file_perms' => file_exists($fullPath) ? substr(sprintf('%o', @fileperms($fullPath)), -4) : null,
+            'dir_owner_uid' => @fileowner($dir) ?: null,
+            'dir_perms' => is_dir($dir) ? substr(sprintf('%o', @fileperms($dir)), -4) : null,
+            'dir_traversable' => is_dir($dir) && is_executable($dir),
+            'process_uid' => function_exists('posix_geteuid') ? posix_geteuid() : null,
+            'sapi' => PHP_SAPI,
+        ]);
+    }
+
+    /** Separado para os testes (como root a pasta nunca é intransponível). */
+    protected function fileExists(string $path): bool
+    {
+        return Storage::disk(self::DISK)->exists($path);
+    }
+
+    /** Separado para os testes (como root, is_readable() é sempre verdadeiro). */
+    protected function isReadableFile(string $fullPath): bool
+    {
+        return is_file($fullPath) && is_readable($fullPath);
     }
 
     private function putPrivate(string $path, string $bytes): void

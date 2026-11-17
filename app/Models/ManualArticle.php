@@ -7,6 +7,11 @@ use Illuminate\Database\Eloquent\Model;
 
 class ManualArticle extends Model
 {
+    public const PRIVILEGED_ROLES = [
+        'CEO', 'SuperAdmin', 'FinancialDirector', 'OperationsDirector',
+        'MarketingDirector', 'AcademyDirector', 'Trainer',
+    ];
+
     use HasFactory;
 
     protected $fillable = [
@@ -61,6 +66,16 @@ class ManualArticle extends Model
     public function isPublished(): bool
     {
         return $this->status === 'published';
+    }
+
+    public function isVisibleTo(?User $user): bool
+    {
+        if (! $user || ! $this->isPublished()) {
+            return false;
+        }
+
+        return $this->is_general || $user->hasAnyRole(self::PRIVILEGED_ROLES)
+            || $this->roles->pluck('name')->intersect($user->roles->pluck('name'))->isNotEmpty();
     }
 
     public function scopePublished($query)

@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\RgpdConsentWithdrawalService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -72,10 +73,33 @@ class SupportTicket extends Model
     ];
 
     protected $casts = [
+        'mida_suggestion' => 'array',
+        'mida_automation' => 'array',
         'projectstasks_synced_at' => 'datetime',
         'resolved_at' => 'datetime',
         'closed_at' => 'datetime',
+        'escalated_at' => 'datetime',
     ];
+
+    /** LF-100391 Slice 2: the ProjectsTasks card is created with the ticket (NULL means this too). */
+    public const CARD_IMMEDIATE = 'immediate';
+
+    /** LF-100391 Slice 2: the card waits until a human is needed. */
+    public const CARD_ON_ESCALATION = 'on_escalation';
+
+    protected static function booted(): void
+    {
+        // The card mode is decided once, when the ticket is created; it never changes afterwards,
+        // so tickets created before Slice 2 (NULL) keep their behaviour.
+        // Limit: this is a model event. A direct query-builder update (SupportTicket::whereKey()
+        // ->update(), ->toBase()->update(), DB::table()) skips it; no code writes this column
+        // that way, and none may.
+        static::updating(function (self $ticket) {
+            if ($ticket->isDirty('projectstasks_card_mode')) {
+                throw new \LogicException('projectstasks_card_mode is set at creation only.');
+            }
+        });
+    }
 
     public function author(): BelongsTo
     {
@@ -90,6 +114,55 @@ class SupportTicket extends Model
     public function comments(): HasMany
     {
         return $this->hasMany(SupportTicketComment::class)->orderBy('created_at')->orderBy('id');
+    }
+
+    /** A human edit invalidates queued work without changing ticket workflow states. */
+    public function invalidateMidaAutomation(): void
+    {
+        $automation = $this->mida_automation;
+        if (($automation['state'] ?? null) === 'queued') {
+            $automation['state'] = 'invalidated';
+            $automation['reason'] = 'ticket_changed';
+            $this->forceFill(['mida_automation' => $automation]);
+        }
+    }
+
+    /**
+     * LF-100391 Slice 2: anonymised by an RGPD consent withdrawal. Either sign is enough on its own:
+     * - the Mida marker anonymiseSupportTickets() writes from Slice 2 on (state «purged»), or
+     * - the title and description placeholders it has always written together, since the ticket
+     *   box shipped (exact bytes), which also covers tickets anonymised before the marker (NULL).
+     * Neither needs the process link: proposal_id has no foreign key and can be cleared later
+     * (review of 364f06da9, HIGH). One placeholder alone is not enough. Such a ticket takes no card
+     * work and no recovery.
+     */
+    public function isAnonymised(): bool
+    {
+        return ($this->mida_automation['state'] ?? null) === 'purged'
+            || self::isRgpdPlaceholderPair((string) $this->title, (string) $this->description);
+    }
+
+    /**
+     * The exact title + description pair the RGPD anonymisation writes. Reserved: store() refuses
+     * it (review of 4416aa260, MEDIUM: a ticket typed that way would be read as anonymised). Only
+     * the purge writes it, through the query builder.
+     */
+    public static function isRgpdPlaceholderPair(string $title, string $description): bool
+    {
+        return $title === RgpdConsentWithdrawalService::PURGED_PLACEHOLDER
+            && $description === RgpdConsentWithdrawalService::PURGED_DESCRIPTION_NOTE;
+    }
+
+    /**
+     * The SQL form of isAnonymised(), negated. BINARY: the column collation ignores case and
+     * accents. COALESCE: with no Mida record the JSON test is NULL, and NOT (NULL OR false) would
+     * drop the row; title and description are NOT NULL columns.
+     */
+    public function scopeWhereNotAnonymised(Builder $query): Builder
+    {
+        return $query->whereRaw("NOT (COALESCE(BINARY JSON_UNQUOTE(JSON_EXTRACT(`mida_automation`, '$.state')) = ?, 0)"
+            .' OR (BINARY `title` = ? AND BINARY `description` = ?))',
+            ['purged', RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, RgpdConsentWithdrawalService::PURGED_DESCRIPTION_NOTE]);
     }
 
     /** Pode ver e gerir todos os tickets. */

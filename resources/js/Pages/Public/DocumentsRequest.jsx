@@ -8,6 +8,8 @@ import Modal from "@/Components/Modal";
 import { Button } from "@/Components/ui/button";
 import { maybeCompressImage } from "@/lib/compressImage";
 import { financingTypeLabel } from "@/lib/financingTypes";
+import PortalAutoFetch from "@/Components/PortalRobot/PortalAutoFetch";
+import { identityAllCc, identitySlotTargets, uploadsForTarget } from "@/lib/identitySlot";
 
 const MAX_UPLOAD_BYTES = 16 * 1024 * 1024; // 16MB — matches server max:16384 and PHP upload_max_filesize
 const SIZE_ERROR_MESSAGE = "O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.";
@@ -132,7 +134,7 @@ function DocumentUploadSlot({ token, requiredDocId, holderId, holderLabel, holde
     };
 
     return (
-        <div className="flex flex-col gap-1">
+        <div className="flex flex-col gap-1 min-w-0">
             {holderLabel && (
                 <p className="text-xs text-neutral-600 font-medium">
                     {holderLabel}{holderName ? ` — ${holderName}` : ""}
@@ -256,6 +258,10 @@ function DocumentUploadSlot({ token, requiredDocId, holderId, holderLabel, holde
                                     <div className="flex items-center gap-3 flex-shrink-0">{actions}</div>
                                 )}
                             </div>
+                            {/* LF-1560: on its own line, so a truncated file name never hides it */}
+                            {f.origin_label && !rejected && (
+                                <p className="text-xs text-green-700 leading-snug">{f.origin_label}</p>
+                            )}
 
                             {/* Kept to one line: with every file approved this note
                                 repeats down the whole page. A single-file slot (the
@@ -440,6 +446,11 @@ export default function DocumentsRequest({
     holderNouns = { one: 'titular', many: 'titulares' },
     requiredDocuments,
     propertyRequest = null,
+    // LF-1560 (fatia 2) — «Obter automaticamente» (null = a página de sempre).
+    portalRobot = null,
+    // LF-100551: o processo foi concluído — o servidor não manda nada do
+    // processo (nem titulares, nem documentos) e a página diz só isso.
+    linkUnavailable = false,
 }) {
     // Optional documents (is_required === false) don't count towards the required
     // progress nor trigger the "missing documents" warning — they can still be
@@ -504,6 +515,31 @@ export default function DocumentsRequest({
     const awaitingNames = (awaitingRgpdHolders || []).length > 1
         ? `${awaitingRgpdHolders.slice(0, -1).join(', ')} e ${awaitingRgpdHolders[awaitingRgpdHolders.length - 1]}`
         : (awaitingRgpdHolders || [])[0];
+
+    // Um só rodapé partilhado (variante credit) para as duas formas da página.
+    const footer = <GuestFooter variant="credit" />;
+
+    if (linkUnavailable) {
+        return (
+            <div className="min-h-screen bg-neutral-100 flex flex-col font-sans">
+                <SeoHead title="Documentos necessários" noindex />
+                <div className="flex-1 w-full px-4 py-8 sm:py-12">
+                    <div className="mx-auto w-full max-w-xl rounded-2xl bg-white shadow-[0_12px_40px_rgba(0,0,0,0.08)] px-5 sm:px-10 py-8 sm:py-10">
+                        <div className="mb-5">
+                            <ApplicationLogo className="h-10" />
+                        </div>
+                        <h1 className="text-black font-black text-lg sm:text-2xl">Este link já não está disponível</h1>
+                        <p className="mt-4 text-sm text-neutral-700">
+                            O processo a que este link diz respeito já foi concluído, pelo que os documentos deixaram
+                            de estar acessíveis por esta via. Para qualquer esclarecimento, contacte a sua Gestora de
+                            Crédito.
+                        </p>
+                    </div>
+                </div>
+                {footer}
+            </div>
+        );
+    }
 
     return (
         <div className="min-h-screen bg-neutral-100 flex flex-col font-sans">
@@ -670,6 +706,14 @@ export default function DocumentsRequest({
                     </div>
                 )}
 
+                {/* LF-1560 (fatia 2) — obter das Finanças / SS: o cliente entra no
+                    portal real e o robô traz os documentos já submetidos.
+                    LF-100687: always above the document lists, also in the
+                    property phase (it used to sit below the «Imóvel» section). */}
+                {portalRobot && !awaitingRgpd && (
+                    <PortalAutoFetch token={token} portalRobot={portalRobot} />
+                )}
+
                 {/* LF-1460 — secção «Imóvel»: os documentos que o banco precisa
                     para a avaliação. Outro pedido, com as suas guardas: continua
                     aberta depois de a documentação da análise estar validada. */}
@@ -699,9 +743,12 @@ export default function DocumentsRequest({
                             </span>
                         </p>
 
-                        <div className="grid gap-4 sm:gap-6 mb-10">
+                        {/* minmax(0,1fr) + min-w-0, as in the property section: a long file
+                            name (or «· obtido automaticamente do portal») truncates instead of
+                            widening the page past a phone's screen. */}
+                        <div className="grid grid-cols-[minmax(0,1fr)] gap-4 sm:gap-6 mb-10">
                             {(requiredDocuments || []).map((req) => (
-                                <div key={req.id} className="bg-white border border-neutral-100 rounded-2xl p-4 sm:p-6 shadow-sm">
+                                <div key={req.id} className="min-w-0 bg-white border border-neutral-100 rounded-2xl p-4 sm:p-6 shadow-sm">
                                     <div className="flex items-start gap-4">
                                         <div className="text-accent-ink font-black text-4xl leading-none flex-shrink-0">
                                             {req.order}
@@ -746,7 +793,7 @@ export default function DocumentsRequest({
                                             )}
                                             {/* One column per holder; three or more (a company's
                                                 managing partners) get a third column on wide screens. */}
-                                            <div className={`grid gap-3 mt-4 ${req.slots.length > 2 ? 'sm:grid-cols-2 lg:grid-cols-3' : 'sm:grid-cols-2'}`}>
+                                            <div className={`grid grid-cols-[minmax(0,1fr)] gap-3 mt-4 ${req.slots.length > 2 ? 'sm:grid-cols-2 lg:grid-cols-3' : 'sm:grid-cols-2'}`}>
                                                 {req.slots.map((slot, idx) => (
                                                     req.is_cc ? (
                                                         req.slots.length > 1 ? (
@@ -767,20 +814,19 @@ export default function DocumentsRequest({
                                                                         {slot.holder_label}{slot.holder_name ? ` — ${slot.holder_name}` : ''}
                                                                     </p>
                                                                 )}
-                                                                {['front', 'back'].map((side) => (
+                                                                {/* LF-1104: frente e verso só para o CC; um passaporte é um alvo único. */}
+                                                                {identitySlotTargets(slot).map(({ side, label, singleFile }) => (
                                                                     <DocumentUploadSlot
-                                                                        key={`${req.id}-${slot.holder_id || 'shared'}-${idx}-${side}`}
+                                                                        key={`${req.id}-${slot.holder_id || 'shared'}-${idx}-${side || 'single'}`}
                                                                         token={token}
                                                                         requiredDocId={req.id}
                                                                         holderId={slot.holder_id}
                                                                         holderLabel={null}
                                                                         holderName={null}
                                                                         ccSide={side}
-                                                                        sideLabel={side === 'front' ? 'Frente do CC' : 'Verso do CC'}
-                                                                        singleFile={true}
-                                                                        uploaded={(slot.uploaded || []).filter((u) =>
-                                                                            side === 'front' ? (u.cc_side || 'front') === 'front' : u.cc_side === 'back'
-                                                                        )}
+                                                                        sideLabel={label}
+                                                                        singleFile={singleFile}
+                                                                        uploaded={uploadsForTarget(slot.uploaded, side)}
                                                                         onFile={null}
                                                                         disabled={!inEditMode}
                                                                         showRejections={inEditMode && rejectionPending}
@@ -790,20 +836,18 @@ export default function DocumentsRequest({
                                                         ) : (
                                                             // Titular único: frente e verso lado a lado,
                                                             // como sempre — não há segunda coluna a ganhar.
-                                                            ['front', 'back'].map((side) => (
+                                                            identitySlotTargets(slot).map(({ side, label, singleFile }) => (
                                                                 <DocumentUploadSlot
-                                                                    key={`${req.id}-${slot.holder_id || 'shared'}-${idx}-${side}`}
+                                                                    key={`${req.id}-${slot.holder_id || 'shared'}-${idx}-${side || 'single'}`}
                                                                     token={token}
                                                                     requiredDocId={req.id}
                                                                     holderId={slot.holder_id}
                                                                     holderLabel={slot.holder_label}
                                                                     holderName={slot.holder_name}
                                                                     ccSide={side}
-                                                                    sideLabel={side === 'front' ? 'Frente do CC' : 'Verso do CC'}
-                                                                    singleFile={true}
-                                                                    uploaded={(slot.uploaded || []).filter((u) =>
-                                                                        side === 'front' ? (u.cc_side || 'front') === 'front' : u.cc_side === 'back'
-                                                                    )}
+                                                                    sideLabel={label}
+                                                                    singleFile={singleFile}
+                                                                    uploaded={uploadsForTarget(slot.uploaded, side)}
                                                                     onFile={null}
                                                                     disabled={!inEditMode}
                                                                     showRejections={inEditMode && rejectionPending}
@@ -851,7 +895,12 @@ export default function DocumentsRequest({
                             )}
                             {ccMissing && (
                                 <p className="text-sm text-red-600 max-w-md text-center font-semibold">
-                                    Tens de carregar a <strong>Frente</strong> e o <strong>Verso do Cartão de Cidadão</strong>{hasSecondHolder ? ` de cada ${holderNouns.one}` : ''} para poderes submeter.
+                                    {identityAllCc(requiredDocuments) ? (
+                                        <>Tens de carregar a <strong>Frente</strong> e o <strong>Verso do Cartão de Cidadão</strong>{hasSecondHolder ? ` de cada ${holderNouns.one}` : ''} para poderes submeter.</>
+                                    ) : (
+                                        // LF-1104: há titulares com passaporte / título de residência.
+                                        <>Tens de carregar o <strong>documento de identificação</strong>{hasSecondHolder ? ` de cada ${holderNouns.one}` : ''} (do Cartão de Cidadão, a frente e o verso) para poderes submeter.</>
+                                    )}
                                 </p>
                             )}
                             {!ccMissing && !canSubmit && filledSlots === 0 && (
@@ -923,7 +972,7 @@ export default function DocumentsRequest({
                 </div>
             </div>
 
-            <GuestFooter variant="credit" />
+            {footer}
 
             {/* Confirmation before submitting an incomplete set — Modal partilhado
                 (LF-100369 B4): Esc e clique fora = «Continuar a carregar», nunca a meio do envio. */}

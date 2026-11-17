@@ -15,6 +15,10 @@ export default function Login({ status, canResetPassword }) {
         e.preventDefault();
 
         post(route("login"), {
+            // LF-100354 — com erros a página fica onde o visitante estava: o
+            // Inertia subia ao topo e, com o aviso de cookies aberto, o campo
+            // em que ele tinha carregado em Enter ia para baixo do aviso.
+            preserveScroll: "errors",
             onFinish: () => reset("password"),
         });
     };
@@ -23,7 +27,7 @@ export default function Login({ status, canResetPassword }) {
         <LoginLayout>
             <Head title="Iniciar sessão" />
 
-            <h1 className="flex flex-col items-center space-y-2 sm:mt-20 mt-10">
+            <h1 className="lf-login-compact-title flex flex-col items-center space-y-2 sm:mt-20 mt-10">
                 <span className="sm:text-5xl text-3xl font-black uppercase text-white">
                     Olá,
                 </span>
@@ -48,7 +52,9 @@ export default function Login({ status, canResetPassword }) {
                 </div>
             </div>
             <div>
-                <form onSubmit={submit}>
+                {/* LF-100354 — o formulário inteiro (campos e «Entrar») não nasce por
+                    baixo do aviso de cookies (CookieConsentBanner). */}
+                <form data-lf-keep-above-cookies onSubmit={submit}>
                     <div className="flex-col mt-2 space-y-6">
                         <LoginInput
                             id="email"

@@ -1,0 +1,2429 @@
+{
+  "code_sha": "fa03a576eb4bb7191a24475880a928693afe90cc",
+  "base_sha": "bf302a791eba6fdd7ce49a5a66f30977e6b2760b",
+  "branch": "codex/mida-integration-26oct",
+  "generated_utc": "2026-10-26T16:30:43.146693+00:00",
+  "pull_requests": [
+    {
+      "number": "671",
+      "source_sha": "24899e7ad32b5657f8dfc7c55041589be6f83b4b",
+      "ancestor": true
+    },
+    {
+      "number": "506",
+      "source_sha": "f595aafe3aed0f33e70baf0a12c68abc1312df86",
+      "ancestor": true
+    },
+    {
+      "number": "578",
+      "source_sha": "df37d013c390a0ea9ab3d4ae1605d7de1680b6da",
+      "ancestor": true
+    },
+    {
+      "number": "612",
+      "source_sha": "13ee645f69292ccca7c99de495636bff87df6e4b",
+      "ancestor": true
+    },
+    {
+      "number": "691",
+      "source_sha": "2a67a0833d603871e704add985e258c63ad1efb5",
+      "ancestor": true
+    },
+    {
+      "number": "561",
+      "source_sha": "9d840912d9f74683a035819b9555daf01d288f9b",
+      "ancestor": true
+    },
+    {
+      "number": "589",
+      "source_sha": "cdc2891a4ea4a62516d7b5b868e23aa3916f451e",
+      "ancestor": true
+    }
+  ],
+  "totals": {
+    "unique_tests": 2506,
+    "assertions": 19023,
+    "status_counts": {
+      "pass": 2379,
+      "failure": 41,
+      "error": 85,
+      "skipped": 1
+    },
+    "completed_batches": 40
+  },
+  "domain_totals": {
+    "RGPD, proveniência e histórico": {
+      "tests": 447,
+      "assertions": 4345,
+      "pass_count": 447,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "OCR CC": {
+      "tests": 37,
+      "assertions": 169,
+      "pass_count": 37,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "Financeiro": {
+      "tests": 179,
+      "assertions": 1600,
+      "pass_count": 179,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "Papéis e capacidades": {
+      "tests": 47,
+      "assertions": 1091,
+      "pass_count": 43,
+      "failures": 4,
+      "errors": 0,
+      "skipped": 0
+    },
+    "Emails": {
+      "tests": 131,
+      "assertions": 832,
+      "pass_count": 131,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "FINE": {
+      "tests": 615,
+      "assertions": 1997,
+      "pass_count": 493,
+      "failures": 36,
+      "errors": 85,
+      "skipped": 1
+    },
+    "Chat, ferramentas e regressões": {
+      "tests": 591,
+      "assertions": 5829,
+      "pass_count": 590,
+      "failures": 1,
+      "errors": 0,
+      "skipped": 0
+    },
+    "Fontes": {
+      "tests": 148,
+      "assertions": 834,
+      "pass_count": 148,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "Meetings": {
+      "tests": 163,
+      "assertions": 1048,
+      "pass_count": 163,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "Tickets": {
+      "tests": 148,
+      "assertions": 1278,
+      "pass_count": 148,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    }
+  },
+  "file_totals": {
+    "tests/Feature/BackfillPurgedRgpdConsentsTest.php": {
+      "tests": 5,
+      "assertions": 46,
+      "pass_count": 5,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/CitizenCardOcrTest.php": {
+      "tests": 26,
+      "assertions": 118,
+      "pass_count": 26,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/CreditSimulatorSettingsTest.php": {
+      "tests": 62,
+      "assertions": 523,
+      "pass_count": 62,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/CapabilityParityTest.php": {
+      "tests": 19,
+      "assertions": 757,
+      "pass_count": 15,
+      "failures": 4,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/DeleteCreditProcessErasesRgpdTest.php": {
+      "tests": 5,
+      "assertions": 97,
+      "pass_count": 5,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/DeleteCreditProcessErasesRgpdWithForeignKeysTest.php": {
+      "tests": 5,
+      "assertions": 97,
+      "pass_count": 5,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/DynamicFinancialSettingsCommandTest.php": {
+      "tests": 4,
+      "assertions": 25,
+      "pass_count": 4,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/DynamicFinancialSettingsConcurrencyTest.php": {
+      "tests": 9,
+      "assertions": 162,
+      "pass_count": 9,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/DynamicFinancialSettingsConflictTest.php": {
+      "tests": 7,
+      "assertions": 112,
+      "pass_count": 7,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/DynamicFinancialSettingsRedirectTest.php": {
+      "tests": 11,
+      "assertions": 256,
+      "pass_count": 11,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/DynamicFinancialSettingsRefreshTest.php": {
+      "tests": 6,
+      "assertions": 36,
+      "pass_count": 6,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/DynamicFinancialSettingsTest.php": {
+      "tests": 19,
+      "assertions": 126,
+      "pass_count": 19,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/DynamicHousingEuriborTest.php": {
+      "tests": 18,
+      "assertions": 77,
+      "pass_count": 18,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/DynamicHousingRevisionMigrationTest.php": {
+      "tests": 1,
+      "assertions": 10,
+      "pass_count": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/DynamicHousingRevisionTest.php": {
+      "tests": 9,
+      "assertions": 55,
+      "pass_count": 9,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/EmailAiSummaryHttpTest.php": {
+      "tests": 53,
+      "assertions": 289,
+      "pass_count": 53,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/EmailAiSummaryLifecycleTest.php": {
+      "tests": 16,
+      "assertions": 124,
+      "pass_count": 16,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/EmailAiSummaryMyIsamTest.php": {
+      "tests": 9,
+      "assertions": 118,
+      "pass_count": 9,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/EmailAiSummaryTest.php": {
+      "tests": 4,
+      "assertions": 13,
+      "pass_count": 4,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/FineAbandonedExtractionTest.php": {
+      "tests": 12,
+      "assertions": 46,
+      "pass_count": 12,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/FineAcquisitionValueTest.php": {
+      "tests": 4,
+      "assertions": 12,
+      "pass_count": 1,
+      "failures": 0,
+      "errors": 3,
+      "skipped": 0
+    },
+    "tests/Feature/FineAzureRateLimitTest.php": {
+      "tests": 17,
+      "assertions": 138,
+      "pass_count": 17,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/FineBankMismatchTest.php": {
+      "tests": 5,
+      "assertions": 12,
+      "pass_count": 5,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/FineBelongsToColumnParityTest.php": {
+      "tests": 2,
+      "assertions": 21,
+      "pass_count": 2,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/FineExtractionDeterminismTest.php": {
+      "tests": 5,
+      "assertions": 8,
+      "pass_count": 3,
+      "failures": 0,
+      "errors": 2,
+      "skipped": 0
+    },
+    "tests/Feature/FineExtractionGuardsTest.php": {
+      "tests": 6,
+      "assertions": 17,
+      "pass_count": 6,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/FineExtractionJsonShapesTest.php": {
+      "tests": 24,
+      "assertions": 26,
+      "pass_count": 6,
+      "failures": 3,
+      "errors": 15,
+      "skipped": 0
+    },
+    "tests/Feature/FineExtractionOutputLimitTest.php": {
+      "tests": 5,
+      "assertions": 9,
+      "pass_count": 3,
+      "failures": 1,
+      "errors": 1,
+      "skipped": 0
+    },
+    "tests/Feature/FineExtractionTruncationTest.php": {
+      "tests": 2,
+      "assertions": 0,
+      "pass_count": 0,
+      "failures": 0,
+      "errors": 2,
+      "skipped": 0
+    },
+    "tests/Feature/FineNewScenarioTest.php": {
+      "tests": 31,
+      "assertions": 158,
+      "pass_count": 31,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/FineNonFineGuardTest.php": {
+      "tests": 7,
+      "assertions": 6,
+      "pass_count": 0,
+      "failures": 5,
+      "errors": 2,
+      "skipped": 0
+    },
+    "tests/Feature/FineOcrFirstTest.php": {
+      "tests": 53,
+      "assertions": 33,
+      "pass_count": 9,
+      "failures": 7,
+      "errors": 37,
+      "skipped": 0
+    },
+    "tests/Feature/FineReportDraftPanelTest.php": {
+      "tests": 1,
+      "assertions": 7,
+      "pass_count": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/FineReportWriterRateLimitTest.php": {
+      "tests": 5,
+      "assertions": 30,
+      "pass_count": 5,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/FineReportWriterTest.php": {
+      "tests": 66,
+      "assertions": 370,
+      "pass_count": 64,
+      "failures": 2,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/FineSameBankOffersTest.php": {
+      "tests": 37,
+      "assertions": 159,
+      "pass_count": 37,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/FineScenarioExtractionTest.php": {
+      "tests": 3,
+      "assertions": 0,
+      "pass_count": 0,
+      "failures": 0,
+      "errors": 3,
+      "skipped": 0
+    },
+    "tests/Feature/FineScenarioIdentityTest.php": {
+      "tests": 24,
+      "assertions": 60,
+      "pass_count": 24,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/FineSingleUploadFlowTest.php": {
+      "tests": 24,
+      "assertions": 61,
+      "pass_count": 21,
+      "failures": 3,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/FineSourceWarningTest.php": {
+      "tests": 3,
+      "assertions": 7,
+      "pass_count": 3,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/FineSubmissionStorageTest.php": {
+      "tests": 31,
+      "assertions": 126,
+      "pass_count": 30,
+      "failures": 1,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/FineValueChecksProcessTest.php": {
+      "tests": 5,
+      "assertions": 5,
+      "pass_count": 0,
+      "failures": 5,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/FineVisionFallbackTest.php": {
+      "tests": 28,
+      "assertions": 7,
+      "pass_count": 0,
+      "failures": 7,
+      "errors": 20,
+      "skipped": 1
+    },
+    "tests/Feature/Mida/MidaAdversarialToolPermissionsTest.php": {
+      "tests": 27,
+      "assertions": 74,
+      "pass_count": 27,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaAndreDecisionsTest.php": {
+      "tests": 14,
+      "assertions": 56,
+      "pass_count": 14,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaArchivedOwnerPurgeTest.php": {
+      "tests": 6,
+      "assertions": 39,
+      "pass_count": 6,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaChatLoopTest.php": {
+      "tests": 54,
+      "assertions": 340,
+      "pass_count": 54,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaConversationHistoryTest.php": {
+      "tests": 4,
+      "assertions": 38,
+      "pass_count": 4,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaConversationTitleBatchTest.php": {
+      "tests": 1,
+      "assertions": 103,
+      "pass_count": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaDataSourceSyncTest.php": {
+      "tests": 9,
+      "assertions": 22,
+      "pass_count": 9,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaDataSourcesAdminTest.php": {
+      "tests": 7,
+      "assertions": 59,
+      "pass_count": 7,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaDreSearchTest.php": {
+      "tests": 4,
+      "assertions": 19,
+      "pass_count": 4,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaDreSyncTest.php": {
+      "tests": 4,
+      "assertions": 38,
+      "pass_count": 4,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaEmailChatTest.php": {
+      "tests": 26,
+      "assertions": 183,
+      "pass_count": 26,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaEmailContextTest.php": {
+      "tests": 21,
+      "assertions": 75,
+      "pass_count": 21,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaEmailInjectionTest.php": {
+      "tests": 2,
+      "assertions": 30,
+      "pass_count": 2,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaErasureFairnessTest.php": {
+      "tests": 2,
+      "assertions": 20,
+      "pass_count": 2,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaErasureRecoveryCommandTest.php": {
+      "tests": 15,
+      "assertions": 124,
+      "pass_count": 15,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaErasureRollbackTest.php": {
+      "tests": 8,
+      "assertions": 44,
+      "pass_count": 8,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaExternalSearchTest.php": {
+      "tests": 1,
+      "assertions": 8,
+      "pass_count": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaExternalSyncTest.php": {
+      "tests": 5,
+      "assertions": 48,
+      "pass_count": 5,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaFinancialAlertDeliveryTest.php": {
+      "tests": 9,
+      "assertions": 44,
+      "pass_count": 9,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaFinancialReconciliationTest.php": {
+      "tests": 24,
+      "assertions": 174,
+      "pass_count": 24,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaInternalSourceRevocationTest.php": {
+      "tests": 9,
+      "assertions": 51,
+      "pass_count": 9,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaInternalSourcesTest.php": {
+      "tests": 14,
+      "assertions": 69,
+      "pass_count": 14,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaLegacyRevocationReadTest.php": {
+      "tests": 7,
+      "assertions": 32,
+      "pass_count": 7,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaMeetingArtifactIntegrityTest.php": {
+      "tests": 8,
+      "assertions": 31,
+      "pass_count": 8,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaMeetingAudioArtifactTest.php": {
+      "tests": 2,
+      "assertions": 13,
+      "pass_count": 2,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaFragmentStoreTest.php": {
+      "tests": 17,
+      "assertions": 80,
+      "pass_count": 17,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaHistoryBatchTest.php": {
+      "tests": 3,
+      "assertions": 19,
+      "pass_count": 3,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaHomepageAudienceTest.php": {
+      "tests": 1,
+      "assertions": 160,
+      "pass_count": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaIntegrationPrimaryFenceTest.php": {
+      "tests": 3,
+      "assertions": 25,
+      "pass_count": 3,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaIntegrationWithdrawalReceiptTest.php": {
+      "tests": 2,
+      "assertions": 27,
+      "pass_count": 2,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaMeetingCaptureControlTest.php": {
+      "tests": 7,
+      "assertions": 24,
+      "pass_count": 7,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaMeetingFinanceTest.php": {
+      "tests": 15,
+      "assertions": 49,
+      "pass_count": 15,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaMeetingFinancialPanelTest.php": {
+      "tests": 7,
+      "assertions": 146,
+      "pass_count": 7,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaMeetingInformationTest.php": {
+      "tests": 9,
+      "assertions": 55,
+      "pass_count": 9,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaMeetingMinutesRetryTest.php": {
+      "tests": 13,
+      "assertions": 38,
+      "pass_count": 13,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaMemoryRetentionClockTest.php": {
+      "tests": 12,
+      "assertions": 154,
+      "pass_count": 12,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaNavigationDeliveryTest.php": {
+      "tests": 3,
+      "assertions": 13,
+      "pass_count": 3,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaOfficialSourcesScheduleTest.php": {
+      "tests": 9,
+      "assertions": 68,
+      "pass_count": 9,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaOpaqueLegacyTest.php": {
+      "tests": 1,
+      "assertions": 11,
+      "pass_count": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaPlatformMapTest.php": {
+      "tests": 7,
+      "assertions": 805,
+      "pass_count": 7,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaMeetingPdfTest.php": {
+      "tests": 5,
+      "assertions": 25,
+      "pass_count": 5,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaMeetingPhase1Test.php": {
+      "tests": 14,
+      "assertions": 35,
+      "pass_count": 14,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaMeetingPhase2Test.php": {
+      "tests": 4,
+      "assertions": 44,
+      "pass_count": 4,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaMeetingsTest.php": {
+      "tests": 34,
+      "assertions": 422,
+      "pass_count": 34,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaMemoryHistoryRegressionTest.php": {
+      "tests": 3,
+      "assertions": 16,
+      "pass_count": 3,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaRoleNavigationTest.php": {
+      "tests": 9,
+      "assertions": 69,
+      "pass_count": 9,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaRoundThreeChatTest.php": {
+      "tests": 18,
+      "assertions": 74,
+      "pass_count": 18,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaRoundThreeConcurrencyTest.php": {
+      "tests": 4,
+      "assertions": 102,
+      "pass_count": 4,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaRoundThreeStoreTest.php": {
+      "tests": 7,
+      "assertions": 55,
+      "pass_count": 7,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaRoundTwoChatTest.php": {
+      "tests": 6,
+      "assertions": 50,
+      "pass_count": 6,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaRecallBillingImportTest.php": {
+      "tests": 7,
+      "assertions": 52,
+      "pass_count": 7,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaRetentionAdversarialTest.php": {
+      "tests": 33,
+      "assertions": 145,
+      "pass_count": 33,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaRetentionRecoveryTest.php": {
+      "tests": 4,
+      "assertions": 88,
+      "pass_count": 4,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaReviewProposalsDestinationTest.php": {
+      "tests": 4,
+      "assertions": 56,
+      "pass_count": 4,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaRgpdProvenanceTest.php": {
+      "tests": 25,
+      "assertions": 235,
+      "pass_count": 25,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaSecondHolderRemovalTest.php": {
+      "tests": 8,
+      "assertions": 63,
+      "pass_count": 8,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaSourceGatesTest.php": {
+      "tests": 12,
+      "assertions": 66,
+      "pass_count": 12,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaSourceRoleRevocationTest.php": {
+      "tests": 4,
+      "assertions": 24,
+      "pass_count": 4,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaSourceWordingTest.php": {
+      "tests": 3,
+      "assertions": 24,
+      "pass_count": 3,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaSpeechTokenTest.php": {
+      "tests": 11,
+      "assertions": 298,
+      "pass_count": 11,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaToolEvidencePrivacyTest.php": {
+      "tests": 10,
+      "assertions": 57,
+      "pass_count": 10,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaToolSourceFenceTest.php": {
+      "tests": 10,
+      "assertions": 146,
+      "pass_count": 10,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaTurnContextRegressionTest.php": {
+      "tests": 11,
+      "assertions": 128,
+      "pass_count": 11,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaUnanchoredArgumentsPurgeTest.php": {
+      "tests": 7,
+      "assertions": 28,
+      "pass_count": 7,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaUnprovenHistoryTest.php": {
+      "tests": 6,
+      "assertions": 43,
+      "pass_count": 6,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/MidaAutomaticTicketSupportTest.php": {
+      "tests": 82,
+      "assertions": 761,
+      "pass_count": 82,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/MidaCapabilityRolesTest.php": {
+      "tests": 19,
+      "assertions": 265,
+      "pass_count": 19,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/MidaDigestTest.php": {
+      "tests": 12,
+      "assertions": 32,
+      "pass_count": 12,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/MidaDocumentReviewTest.php": {
+      "tests": 25,
+      "assertions": 220,
+      "pass_count": 25,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/MidaMemoryTest.php": {
+      "tests": 9,
+      "assertions": 38,
+      "pass_count": 9,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/MidaProcessLinkTest.php": {
+      "tests": 10,
+      "assertions": 32,
+      "pass_count": 10,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/MidaStreamTest.php": {
+      "tests": 5,
+      "assertions": 46,
+      "pass_count": 5,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/MidaTicketSuggestionTest.php": {
+      "tests": 33,
+      "assertions": 239,
+      "pass_count": 33,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/MidaToolScopingTest.php": {
+      "tests": 55,
+      "assertions": 280,
+      "pass_count": 55,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/MidaVisibilityTest.php": {
+      "tests": 19,
+      "assertions": 90,
+      "pass_count": 19,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/MidaVisualAssetsTest.php": {
+      "tests": 16,
+      "assertions": 211,
+      "pass_count": 16,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/MidaVisualPaginationTest.php": {
+      "tests": 4,
+      "assertions": 49,
+      "pass_count": 4,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/MidaVisualProductionAuditTest.php": {
+      "tests": 12,
+      "assertions": 97,
+      "pass_count": 11,
+      "failures": 1,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/MidaVisualReleaseBootstrapTest.php": {
+      "tests": 4,
+      "assertions": 60,
+      "pass_count": 4,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/RealEstateRgpdConsentTest.php": {
+      "tests": 9,
+      "assertions": 161,
+      "pass_count": 9,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/RgpdConsentEvidenceTest.php": {
+      "tests": 12,
+      "assertions": 47,
+      "pass_count": 12,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/RgpdConsentGateTest.php": {
+      "tests": 12,
+      "assertions": 37,
+      "pass_count": 12,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/RgpdEmailLogPurgeTest.php": {
+      "tests": 10,
+      "assertions": 72,
+      "pass_count": 10,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/RgpdFinePurgeTest.php": {
+      "tests": 14,
+      "assertions": 95,
+      "pass_count": 14,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/RgpdHolderCoverageGateTest.php": {
+      "tests": 11,
+      "assertions": 35,
+      "pass_count": 11,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/RgpdMarketingConsentPurgeTest.php": {
+      "tests": 3,
+      "assertions": 5,
+      "pass_count": 3,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/RgpdMarketingConsentTest.php": {
+      "tests": 7,
+      "assertions": 30,
+      "pass_count": 7,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/RgpdProcessEmailPurgeTest.php": {
+      "tests": 4,
+      "assertions": 53,
+      "pass_count": 4,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaUntrackedToolsTest.php": {
+      "tests": 11,
+      "assertions": 106,
+      "pass_count": 11,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaWithdrawalRetryTest.php": {
+      "tests": 10,
+      "assertions": 166,
+      "pass_count": 10,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaWithdrawalSnapshotTest.php": {
+      "tests": 1,
+      "assertions": 18,
+      "pass_count": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/Mida/MidaWithdrawalToolGateTest.php": {
+      "tests": 3,
+      "assertions": 125,
+      "pass_count": 3,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/MidaAcademyContextTest.php": {
+      "tests": 2,
+      "assertions": 12,
+      "pass_count": 2,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/RgpdPropertyDocsPurgeTest.php": {
+      "tests": 1,
+      "assertions": 7,
+      "pass_count": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/RgpdPurgeGapsTest.php": {
+      "tests": 20,
+      "assertions": 151,
+      "pass_count": 20,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/RgpdRetentionInventoryTest.php": {
+      "tests": 14,
+      "assertions": 861,
+      "pass_count": 14,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/RgpdSecondHolderWithdrawalTest.php": {
+      "tests": 5,
+      "assertions": 41,
+      "pass_count": 5,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/RgpdWhatsAppMediaPurgeTest.php": {
+      "tests": 2,
+      "assertions": 33,
+      "pass_count": 2,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/RgpdWithdrawnProcessLockTest.php": {
+      "tests": 56,
+      "assertions": 206,
+      "pass_count": 56,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/SimMapFinePrefillTest.php": {
+      "tests": 10,
+      "assertions": 35,
+      "pass_count": 8,
+      "failures": 2,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/SimulationMapFineAccessTest.php": {
+      "tests": 25,
+      "assertions": 48,
+      "pass_count": 25,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/StageAndRgpdRefusedGuardsTest.php": {
+      "tests": 9,
+      "assertions": 181,
+      "pass_count": 9,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/StripRgpdStaffNotificationPiiTest.php": {
+      "tests": 7,
+      "assertions": 54,
+      "pass_count": 7,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/SupportTicketTest.php": {
+      "tests": 24,
+      "assertions": 257,
+      "pass_count": 24,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Unit/CitizenCardExtractionServiceTest.php": {
+      "tests": 11,
+      "assertions": 51,
+      "pass_count": 11,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Unit/DynamicSettings/BpstatProviderTest.php": {
+      "tests": 28,
+      "assertions": 43,
+      "pass_count": 28,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Unit/DynamicSettings/DreProviderTest.php": {
+      "tests": 5,
+      "assertions": 16,
+      "pass_count": 5,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Unit/DynamicSettings/ProcessReadinessTest.php": {
+      "tests": 3,
+      "assertions": 8,
+      "pass_count": 3,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Unit/FineDashSeparatorTest.php": {
+      "tests": 13,
+      "assertions": 30,
+      "pass_count": 13,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Unit/FineFieldMapperParsingTest.php": {
+      "tests": 36,
+      "assertions": 53,
+      "pass_count": 36,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Unit/FineFieldMapperSpreadPercentTest.php": {
+      "tests": 18,
+      "assertions": 46,
+      "pass_count": 18,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Unit/FineFieldMapperTest.php": {
+      "tests": 62,
+      "assertions": 131,
+      "pass_count": 62,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Unit/FineInsuranceBasisTest.php": {
+      "tests": 5,
+      "assertions": 17,
+      "pass_count": 5,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Unit/FineReportWriterPromptTest.php": {
+      "tests": 8,
+      "assertions": 51,
+      "pass_count": 8,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Unit/FineTaxParcelsTest.php": {
+      "tests": 11,
+      "assertions": 32,
+      "pass_count": 11,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Unit/FineTextLayerTest.php": {
+      "tests": 7,
+      "assertions": 168,
+      "pass_count": 7,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Unit/FineValueChecksTest.php": {
+      "tests": 20,
+      "assertions": 68,
+      "pass_count": 20,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Unit/Mida/MidaDreFeedClientTest.php": {
+      "tests": 14,
+      "assertions": 59,
+      "pass_count": 14,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/RgpdWhatsAppPurgeTest.php": {
+      "tests": 3,
+      "assertions": 40,
+      "pass_count": 3,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/RgpdWithdrawalConcurrencyTest.php": {
+      "tests": 1,
+      "assertions": 24,
+      "pass_count": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/RgpdWithdrawalEmailWordingTest.php": {
+      "tests": 10,
+      "assertions": 53,
+      "pass_count": 10,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/RgpdWithdrawalRecoveryTest.php": {
+      "tests": 16,
+      "assertions": 302,
+      "pass_count": 16,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/RgpdWithdrawnLeadAndWizardUploadsTest.php": {
+      "tests": 19,
+      "assertions": 61,
+      "pass_count": 19,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Unit/Mida/MidaDrePdfExtractorTest.php": {
+      "tests": 6,
+      "assertions": 23,
+      "pass_count": 6,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Unit/Mida/MidaDreToolTest.php": {
+      "tests": 6,
+      "assertions": 46,
+      "pass_count": 6,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Unit/Mida/MidaEvalOfflineTest.php": {
+      "tests": 52,
+      "assertions": 206,
+      "pass_count": 52,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Unit/Mida/MidaExternalDiscoveryTest.php": {
+      "tests": 8,
+      "assertions": 27,
+      "pass_count": 8,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Unit/Mida/MidaExternalPdfExtractorTest.php": {
+      "tests": 1,
+      "assertions": 5,
+      "pass_count": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Unit/Mida/MidaExternalToolTest.php": {
+      "tests": 12,
+      "assertions": 110,
+      "pass_count": 12,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Unit/Mida/MidaGlbTest.php": {
+      "tests": 13,
+      "assertions": 52,
+      "pass_count": 13,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Unit/Mida/MidaHomepageCardAudienceTest.php": {
+      "tests": 3,
+      "assertions": 13,
+      "pass_count": 3,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Unit/Mida/MidaInternalToolTest.php": {
+      "tests": 4,
+      "assertions": 24,
+      "pass_count": 4,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Unit/Mida/MidaLeadCentreAudienceTest.php": {
+      "tests": 3,
+      "assertions": 24,
+      "pass_count": 3,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Unit/MidaMeetFinanceTest.php": {
+      "tests": 22,
+      "assertions": 43,
+      "pass_count": 22,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Unit/MidaMeetFinancialSummaryTest.php": {
+      "tests": 3,
+      "assertions": 18,
+      "pass_count": 3,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Unit/MidaMeetingCallbackOriginTest.php": {
+      "tests": 3,
+      "assertions": 15,
+      "pass_count": 3,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Unit/MidaMeetingIntegrityTest.php": {
+      "tests": 2,
+      "assertions": 6,
+      "pass_count": 2,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Unit/MidaMeetingMinutesCompositionTest.php": {
+      "tests": 2,
+      "assertions": 3,
+      "pass_count": 2,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Unit/MidaMeetingUsageTest.php": {
+      "tests": 6,
+      "assertions": 29,
+      "pass_count": 6,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Unit/MidaMemoryEvidenceTest.php": {
+      "tests": 2,
+      "assertions": 2,
+      "pass_count": 2,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Unit/MidaMemoryGuardTest.php": {
+      "tests": 7,
+      "assertions": 143,
+      "pass_count": 7,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Unit/MidaPendingErasureMigrationGuardTest.php": {
+      "tests": 6,
+      "assertions": 33,
+      "pass_count": 6,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Unit/MidaPrivacyTest.php": {
+      "tests": 9,
+      "assertions": 42,
+      "pass_count": 9,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Unit/MidaPrivateQueriesTest.php": {
+      "tests": 4,
+      "assertions": 19,
+      "pass_count": 4,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Unit/MidaRetentionActivationTest.php": {
+      "tests": 17,
+      "assertions": 79,
+      "pass_count": 17,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Unit/MidaStreamingProviderTest.php": {
+      "tests": 9,
+      "assertions": 33,
+      "pass_count": 9,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Unit/MidaTicketDecisionParserTest.php": {
+      "tests": 3,
+      "assertions": 7,
+      "pass_count": 3,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Unit/MidaTicketJsonProviderTest.php": {
+      "tests": 6,
+      "assertions": 14,
+      "pass_count": 6,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Unit/MidaToolCatalogTest.php": {
+      "tests": 21,
+      "assertions": 464,
+      "pass_count": 21,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Unit/MidaTurnTransportBudgetTest.php": {
+      "tests": 9,
+      "assertions": 52,
+      "pass_count": 9,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Unit/MidaWorkerEnvironmentGuardTest.php": {
+      "tests": 3,
+      "assertions": 6,
+      "pass_count": 3,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Unit/Mida/MidaOfficialHttpClientTest.php": {
+      "tests": 11,
+      "assertions": 28,
+      "pass_count": 11,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Unit/Mida/MidaPromptInvariantsTest.php": {
+      "tests": 13,
+      "assertions": 668,
+      "pass_count": 13,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Unit/MidaConcurrencyWorkerGuardTest.php": {
+      "tests": 5,
+      "assertions": 15,
+      "pass_count": 5,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Unit/MidaF01ErrorPathsTest.php": {
+      "tests": 9,
+      "assertions": 26,
+      "pass_count": 9,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Unit/MidaManualSearchFailureTest.php": {
+      "tests": 1,
+      "assertions": 4,
+      "pass_count": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Unit/MidaVisualWorkerGuardTest.php": {
+      "tests": 3,
+      "assertions": 9,
+      "pass_count": 3,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/MidaVisualConcurrencyTest.php": {
+      "tests": 1,
+      "assertions": 16,
+      "pass_count": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "tests/Feature/MidaVisualSchemaTest.php": {
+      "tests": 5,
+      "assertions": 98,
+      "pass_count": 5,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    }
+  },
+  "remaining_case_classification": {
+    "Tests\\Feature\\CapabilityParityTest::test_nothing_reads_the_setting_backed_copies_before_phase_2": {
+      "status": "failure",
+      "classification": "Baseline: catálogo/guardas de capacidades",
+      "evidence": "resume-regression-a-00.xml"
+    },
+    "Tests\\Feature\\CapabilityParityTest::test_every_role_answers_the_same_on_every_guarded_route": {
+      "status": "failure",
+      "classification": "Baseline: catálogo/guardas de capacidades",
+      "evidence": "resume-regression-a-00.xml"
+    },
+    "Tests\\Feature\\CapabilityParityTest::test_every_role_answers_the_same_as_the_access_classes_and_role_lists": {
+      "status": "failure",
+      "classification": "Baseline: catálogo/guardas de capacidades",
+      "evidence": "resume-regression-a-00.xml"
+    },
+    "Tests\\Feature\\CapabilityParityTest::test_every_role_gets_the_same_route_access_props_as_its_capabilities": {
+      "status": "failure",
+      "classification": "Baseline: catálogo/guardas de capacidades",
+      "evidence": "resume-regression-a-00.xml"
+    },
+    "Tests\\Feature\\FineAcquisitionValueTest::test_the_prompt_asks_for_the_purchase_price_and_keeps_the_appraisal_apart": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-03.xml"
+    },
+    "Tests\\Feature\\FineAcquisitionValueTest::test_acquisition_and_appraisal_differ_the_map_gets_the_acquisition": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-03.xml"
+    },
+    "Tests\\Feature\\FineAcquisitionValueTest::test_both_values_equal_and_only_one_present": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-03.xml"
+    },
+    "Tests\\Feature\\FineExtractionDeterminismTest::test_a_model_that_follows_the_prompt_puts_the_contracted_values_on_the_map": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-04.xml"
+    },
+    "Tests\\Feature\\FineExtractionDeterminismTest::test_a_fine_quoting_base_and_contracted_reaches_the_model_whole_and_the_contracted_values_reach_the_map": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-04.xml"
+    },
+    "Tests\\Feature\\FineExtractionJsonShapesTest::test_a_malformed_value_is_repaired_or_nulled_never_a_failure with data set \"division annual/12\"": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-04.xml"
+    },
+    "Tests\\Feature\\FineExtractionJsonShapesTest::test_a_malformed_value_is_repaired_or_nulled_never_a_failure with data set \"multiplication\"": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-04.xml"
+    },
+    "Tests\\Feature\\FineExtractionJsonShapesTest::test_a_malformed_value_is_repaired_or_nulled_never_a_failure with data set \"sum with parentheses\"": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-04.xml"
+    },
+    "Tests\\Feature\\FineExtractionJsonShapesTest::test_a_malformed_value_is_repaired_or_nulled_never_a_failure with data set \"unquoted PT decimal\"": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-04.xml"
+    },
+    "Tests\\Feature\\FineExtractionJsonShapesTest::test_a_malformed_value_is_repaired_or_nulled_never_a_failure with data set \"unquoted PT thousands\"": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-04.xml"
+    },
+    "Tests\\Feature\\FineExtractionJsonShapesTest::test_a_malformed_value_is_repaired_or_nulled_never_a_failure with data set \"trailing comma\"": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-04.xml"
+    },
+    "Tests\\Feature\\FineExtractionJsonShapesTest::test_a_malformed_value_is_repaired_or_nulled_never_a_failure with data set \"line comment\"": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-04.xml"
+    },
+    "Tests\\Feature\\FineExtractionJsonShapesTest::test_a_malformed_value_is_repaired_or_nulled_never_a_failure with data set \"euro sign unquoted\"": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-04.xml"
+    },
+    "Tests\\Feature\\FineExtractionJsonShapesTest::test_a_malformed_value_is_repaired_or_nulled_never_a_failure with data set \"NaN\"": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-04.xml"
+    },
+    "Tests\\Feature\\FineExtractionJsonShapesTest::test_two_objects_from_the_same_bank_are_merged_into_one_fine": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-04.xml"
+    },
+    "Tests\\Feature\\FineExtractionJsonShapesTest::test_a_list_and_a_fines_wrapper_are_read_as_several_fines": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-04.xml"
+    },
+    "Tests\\Feature\\FineExtractionJsonShapesTest::test_two_objects_from_different_banks_fail_with_a_message_that_says_what_to_do": {
+      "status": "failure",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-04.xml"
+    },
+    "Tests\\Feature\\FineExtractionJsonShapesTest::test_a_leading_dot_decimal_is_never_evaluated": {
+      "status": "failure",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-04.xml"
+    },
+    "Tests\\Feature\\FineExtractionJsonShapesTest::test_the_same_unknown_bank_spelled_two_ways_is_one_bank": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-04.xml"
+    },
+    "Tests\\Feature\\FineExtractionJsonShapesTest::test_a_fine_without_mutuante_is_merged_but_sent_to_review": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-04.xml"
+    },
+    "Tests\\Feature\\FineExtractionJsonShapesTest::test_banks_merged_by_a_partial_or_ambiguous_name_go_to_review": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-04.xml"
+    },
+    "Tests\\Feature\\FineExtractionJsonShapesTest::test_a_mutuante_that_normalises_to_nothing_is_a_missing_name": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-04.xml"
+    },
+    "Tests\\Feature\\FineExtractionJsonShapesTest::test_a_truncated_reply_still_fails_with_the_generic_message": {
+      "status": "failure",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-04.xml"
+    },
+    "Tests\\Feature\\FineExtractionOutputLimitTest::test_uma_resposta_cortada_pelo_limite_da_um_erro_que_diz_o_que_aconteceu": {
+      "status": "failure",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-04.xml"
+    },
+    "Tests\\Feature\\FineExtractionOutputLimitTest::test_a_resposta_real_de_10_09_do_processo_185_passa_a_ser_lida": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-04.xml"
+    },
+    "Tests\\Feature\\FineExtractionTruncationTest::test_full_long_fine_reaches_the_model_at_default_limit": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-05.xml"
+    },
+    "Tests\\Feature\\FineExtractionTruncationTest::test_low_limit_still_drops_the_deep_section": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-05.xml"
+    },
+    "Tests\\Feature\\FineNonFineGuardTest::test_an_extraction_without_any_key_fine_field_fails with data set \"everything null\"": {
+      "status": "failure",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-05.xml"
+    },
+    "Tests\\Feature\\FineNonFineGuardTest::test_an_extraction_without_any_key_fine_field_fails with data set \"only a bank name and costs\"": {
+      "status": "failure",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-05.xml"
+    },
+    "Tests\\Feature\\FineNonFineGuardTest::test_an_extraction_without_any_key_fine_field_fails with data set \"empty object\"": {
+      "status": "failure",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-05.xml"
+    },
+    "Tests\\Feature\\FineNonFineGuardTest::test_an_extraction_without_any_key_fine_field_fails with data set \"placeholders in the key fields\"": {
+      "status": "failure",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-05.xml"
+    },
+    "Tests\\Feature\\FineNonFineGuardTest::test_one_key_field_in_any_scenario_is_enough": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-05.xml"
+    },
+    "Tests\\Feature\\FineNonFineGuardTest::test_a_fine_whose_key_values_do_not_parse_is_still_a_fine": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-05.xml"
+    },
+    "Tests\\Feature\\FineNonFineGuardTest::test_the_analyze_endpoint_returns_the_message_and_keeps_nothing": {
+      "status": "failure",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-05.xml"
+    },
+    "Tests\\Feature\\FineOcrFirstTest::test_garbage_text_goes_through_ocr_into_one_text_request_without_images": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-05.xml"
+    },
+    "Tests\\Feature\\FineOcrFirstTest::test_the_ocr_text_uses_the_same_system_prompt_as_a_readable_fine": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-05.xml"
+    },
+    "Tests\\Feature\\FineOcrFirstTest::test_a_readable_pdf_never_runs_the_ocr": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-05.xml"
+    },
+    "Tests\\Feature\\FineOcrFirstTest::test_ocr_that_is_also_garbage_falls_back_to_images": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-05.xml"
+    },
+    "Tests\\Feature\\FineOcrFirstTest::test_a_failing_tesseract_falls_back_to_images": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-05.xml"
+    },
+    "Tests\\Feature\\FineOcrFirstTest::test_exceeding_the_time_budget_stops_the_tools_and_falls_back_to_images": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-05.xml"
+    },
+    "Tests\\Feature\\FineOcrFirstTest::test_ocr_text_with_no_fine_number_still_tries_the_images": {
+      "status": "failure",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-05.xml"
+    },
+    "Tests\\Feature\\FineOcrFirstTest::test_ocr_disabled_goes_straight_to_images": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-05.xml"
+    },
+    "Tests\\Feature\\FineOcrFirstTest::test_the_temp_dir_exists_while_the_tools_run_and_is_gone_afterwards": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-05.xml"
+    },
+    "Tests\\Feature\\FineOcrFirstTest::test_the_temp_dir_is_private_and_removed_when_the_text_step_throws": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-05.xml"
+    },
+    "Tests\\Feature\\FineOcrFirstTest::test_stale_ocr_and_vision_dirs_from_a_crash_are_swept_but_fresh_ones_are_not": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-05.xml"
+    },
+    "Tests\\Feature\\FineOcrFirstTest::test_pages_are_rendered_one_process_each_and_never_more_than_the_concurrency": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-05.xml"
+    },
+    "Tests\\Feature\\FineOcrFirstTest::test_concurrency_one_runs_serially": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-05.xml"
+    },
+    "Tests\\Feature\\FineOcrFirstTest::test_tesseract_runs_single_threaded_in_portuguese": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-05.xml"
+    },
+    "Tests\\Feature\\FineOcrFirstTest::test_the_page_cap_applies_to_the_ocr": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-05.xml"
+    },
+    "Tests\\Feature\\FineOcrFirstTest::test_the_pages_are_united_in_order": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-05.xml"
+    },
+    "Tests\\Feature\\FineOcrFirstTest::test_a_single_page_pdf_does_not_need_pdfunite": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-05.xml"
+    },
+    "Tests\\Feature\\FineOcrFirstTest::test_the_log_names_the_path_without_content": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-05.xml"
+    },
+    "Tests\\Feature\\FineOcrFirstTest::test_the_ocr_text_obeys_the_character_cap": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-05.xml"
+    },
+    "Tests\\Feature\\FineOcrFirstTest::test_the_outorga_note_is_added_only_when_the_text_has_that_line with data set \"linha com 3 dígitos\"": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-05.xml"
+    },
+    "Tests\\Feature\\FineOcrFirstTest::test_the_outorga_note_is_added_only_when_the_text_has_that_line with data set \"linha com milhares\"": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-05.xml"
+    },
+    "Tests\\Feature\\FineOcrFirstTest::test_the_outorga_note_is_added_only_when_the_text_has_that_line with data set \"milhares com ponto\"": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-05.xml"
+    },
+    "Tests\\Feature\\FineOcrFirstTest::test_the_outorga_note_is_added_only_when_the_text_has_that_line with data set \"prosa que menciona outorga\"": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-05.xml"
+    },
+    "Tests\\Feature\\FineOcrFirstTest::test_the_outorga_note_is_added_only_when_the_text_has_that_line with data set \"a meio da linha\"": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-05.xml"
+    },
+    "Tests\\Feature\\FineOcrFirstTest::test_the_outorga_note_is_added_only_when_the_text_has_that_line with data set \"Outorga sem valor\"": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-05.xml"
+    },
+    "Tests\\Feature\\FineOcrFirstTest::test_the_outorga_note_is_added_only_when_the_text_has_that_line with data set \"outra linha de custos\"": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-05.xml"
+    },
+    "Tests\\Feature\\FineOcrFirstTest::test_a_fine_without_the_outorga_line_gets_exactly_the_old_user_prompt": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-05.xml"
+    },
+    "Tests\\Feature\\FineOcrFirstTest::test_pages_are_rendered_with_a_pixel_bound_not_a_dpi": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-05.xml"
+    },
+    "Tests\\Feature\\FineOcrFirstTest::test_at_most_the_concurrency_of_page_images_exist_at_any_time": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-05.xml"
+    },
+    "Tests\\Feature\\FineOcrFirstTest::test_the_ocr_commands_run_under_nice": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-05.xml"
+    },
+    "Tests\\Feature\\FineOcrFirstTest::test_a_busy_host_skips_the_ocr_instead_of_piling_up_processes": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-05.xml"
+    },
+    "Tests\\Feature\\FineOcrFirstTest::test_the_slot_is_released_after_a_run_and_after_a_failure": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-05.xml"
+    },
+    "Tests\\Feature\\FineOcrFirstTest::test_a_hung_page_step_times_out_without_waiting_for_the_whole_budget": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-05.xml"
+    },
+    "Tests\\Feature\\FineOcrFirstTest::test_a_non_json_answer_on_the_ocr_text_is_retried_on_the_images": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-05.xml"
+    },
+    "Tests\\Feature\\FineOcrFirstTest::test_ocr_text_that_does_not_look_like_a_fine_says_so_without_a_second_reading": {
+      "status": "failure",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-05.xml"
+    },
+    "Tests\\Feature\\FineOcrFirstTest::test_no_images_are_tried_when_the_time_for_them_is_gone": {
+      "status": "failure",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-05.xml"
+    },
+    "Tests\\Feature\\FineOcrFirstTest::test_the_retry_on_the_images_starts_exactly_at_three_fine_words with data set \"duas palavras de FINE: é outro documento\"": {
+      "status": "failure",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-05.xml"
+    },
+    "Tests\\Feature\\FineOcrFirstTest::test_the_retry_on_the_images_starts_exactly_at_three_fine_words with data set \"três palavras de FINE: tem cara de FINE\"": {
+      "status": "failure",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-05.xml"
+    },
+    "Tests\\Feature\\FineOcrFirstTest::test_no_images_are_tried_after_a_slow_ocr_failure_either": {
+      "status": "failure",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-05.xml"
+    },
+    "Tests\\Feature\\FineOcrFirstTest::test_a_lock_file_that_cannot_be_opened_for_writing_does_not_switch_the_ocr_off": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-05.xml"
+    },
+    "Tests\\Feature\\FineOcrFirstTest::test_an_ocr_failure_logs_only_the_exception_class": {
+      "status": "failure",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-05.xml"
+    },
+    "Tests\\Feature\\FineOcrFirstTest::test_the_result_carries_where_the_text_came_from": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-05.xml"
+    },
+    "Tests\\Feature\\FineOcrFirstTest::test_the_source_never_changes_what_the_model_is_asked": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-05.xml"
+    },
+    "Tests\\Feature\\FineOcrFirstTest::test_the_prompt_keeps_asking_for_the_deed_expenses_and_taxes_as_parcels": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-05.xml"
+    },
+    "Tests\\Feature\\FineReportWriterTest::test_recommendation_phrasing_is_rejected_document_wide_even_without_a_bank_name": {
+      "status": "failure",
+      "classification": "Baseline real: guardas de texto do relatório FINE",
+      "evidence": "resume-regression-a-06.xml"
+    },
+    "Tests\\Feature\\FineReportWriterTest::test_lower_words_about_another_attribute_are_facts_not_a_lower_prestacao": {
+      "status": "failure",
+      "classification": "Baseline real: guardas de texto do relatório FINE",
+      "evidence": "resume-regression-a-06.xml"
+    },
+    "Tests\\Feature\\FineScenarioExtractionTest::test_a_multi_scenario_fine_produces_one_block_per_scenario": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-06.xml"
+    },
+    "Tests\\Feature\\FineScenarioExtractionTest::test_a_life_insurance_value_from_the_model_is_dropped": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-06.xml"
+    },
+    "Tests\\Feature\\FineScenarioExtractionTest::test_a_flat_extraction_becomes_one_untyped_scenario": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-06.xml"
+    },
+    "Tests\\Feature\\FineSingleUploadFlowTest::test_one_fine_writes_exactly_one_column": {
+      "status": "failure",
+      "classification": "Baseline: asserção estática desatualizada",
+      "evidence": "resume-regression-a-07.xml"
+    },
+    "Tests\\Feature\\FineSingleUploadFlowTest::test_a_failed_analysis_leaves_a_persistent_inline_error_with_retry": {
+      "status": "failure",
+      "classification": "Baseline: asserção estática desatualizada",
+      "evidence": "resume-regression-a-07.xml"
+    },
+    "Tests\\Feature\\FineSingleUploadFlowTest::test_a_fine_created_tab_only_keeps_the_current_loan_column": {
+      "status": "failure",
+      "classification": "Baseline: asserção estática desatualizada",
+      "evidence": "resume-regression-a-07.xml"
+    },
+    "Tests\\Feature\\FineSubmissionStorageTest::test_moved_fine_is_readable_back_and_locked_down_on_the_real_disk": {
+      "status": "failure",
+      "classification": "Baseline Windows: permissões POSIX",
+      "evidence": "resume-regression-a-07.xml"
+    },
+    "Tests\\Feature\\FineValueChecksProcessTest::test_an_amount_far_from_the_request_comes_back_as_a_note": {
+      "status": "failure",
+      "classification": "Baseline reproduzida: HTTP 422 FINE",
+      "evidence": "resume-regression-a-07.xml"
+    },
+    "Tests\\Feature\\FineValueChecksProcessTest::test_the_requested_capital_is_used_when_there_is_no_loan_capital": {
+      "status": "failure",
+      "classification": "Baseline reproduzida: HTTP 422 FINE",
+      "evidence": "resume-regression-a-07.xml"
+    },
+    "Tests\\Feature\\FineValueChecksProcessTest::test_a_zero_loan_capital_does_not_hide_the_requested_capital": {
+      "status": "failure",
+      "classification": "Baseline reproduzida: HTTP 422 FINE",
+      "evidence": "resume-regression-a-07.xml"
+    },
+    "Tests\\Feature\\FineValueChecksProcessTest::test_the_process_financing_type_reaches_the_range_checks": {
+      "status": "failure",
+      "classification": "Baseline reproduzida: HTTP 422 FINE",
+      "evidence": "resume-regression-a-07.xml"
+    },
+    "Tests\\Feature\\FineValueChecksProcessTest::test_an_amount_close_to_the_request_raises_nothing": {
+      "status": "failure",
+      "classification": "Baseline reproduzida: HTTP 422 FINE",
+      "evidence": "resume-regression-a-07.xml"
+    },
+    "Tests\\Feature\\FineVisionFallbackTest::test_scrambled_text_is_sent_to_the_model_as_page_images": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-07.xml"
+    },
+    "Tests\\Feature\\FineVisionFallbackTest::test_readable_text_stays_on_the_text_path": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-07.xml"
+    },
+    "Tests\\Feature\\FineVisionFallbackTest::test_both_paths_use_the_same_system_prompt": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-07.xml"
+    },
+    "Tests\\Feature\\FineVisionFallbackTest::test_form_feed_only_text_is_read_as_images": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-07.xml"
+    },
+    "Tests\\Feature\\FineVisionFallbackTest::test_images_without_any_fine_number_give_the_unreadable_message": {
+      "status": "failure",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-07.xml"
+    },
+    "Tests\\Feature\\FineVisionFallbackTest::test_a_non_json_answer_on_images_gives_the_unreadable_message": {
+      "status": "failure",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-07.xml"
+    },
+    "Tests\\Feature\\FineVisionFallbackTest::test_a_failed_page_conversion_gives_the_unreadable_message_without_calling_the_model": {
+      "status": "failure",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-07.xml"
+    },
+    "Tests\\Feature\\FineVisionFallbackTest::test_a_rate_limit_on_images_says_to_retry_and_what_else_to_do": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-07.xml"
+    },
+    "Tests\\Feature\\FineVisionFallbackTest::test_another_provider_error_on_images_keeps_its_message": {
+      "status": "failure",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-07.xml"
+    },
+    "Tests\\Feature\\FineVisionFallbackTest::test_a_rate_limit_on_text_keeps_its_own_message": {
+      "status": "failure",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-07.xml"
+    },
+    "Tests\\Feature\\FineVisionFallbackTest::test_the_page_cap_and_size_come_from_config": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-07.xml"
+    },
+    "Tests\\Feature\\FineVisionFallbackTest::test_the_log_names_the_path_without_content": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-07.xml"
+    },
+    "Tests\\Feature\\FineVisionFallbackTest::test_a_real_type3_pdf_without_tounicode_is_read_as_an_image": {
+      "status": "skipped",
+      "classification": "FINE: fixture Type3 indisponível (skip)",
+      "evidence": "resume-regression-a-07.xml"
+    },
+    "Tests\\Feature\\FineVisionFallbackTest::test_a_fine_that_fits_the_budget_goes_in_one_request": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-07.xml"
+    },
+    "Tests\\Feature\\FineVisionFallbackTest::test_continuation_parts_reserve_room_for_the_previous_json": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-07.xml"
+    },
+    "Tests\\Feature\\FineVisionFallbackTest::test_scenarios_are_matched_by_type_not_by_position": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-07.xml"
+    },
+    "Tests\\Feature\\FineVisionFallbackTest::test_a_part_that_returns_only_the_new_scenario_appends_it": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-07.xml"
+    },
+    "Tests\\Feature\\FineVisionFallbackTest::test_an_empty_string_is_filled_later_but_zero_is_kept": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-07.xml"
+    },
+    "Tests\\Feature\\FineVisionFallbackTest::test_the_budget_boundary_is_inclusive": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-07.xml"
+    },
+    "Tests\\Feature\\FineVisionFallbackTest::test_a_fine_over_the_budget_is_read_in_overlapping_parts_chained_by_json": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-07.xml"
+    },
+    "Tests\\Feature\\FineVisionFallbackTest::test_parts_never_carry_more_pages_than_the_per_part_cap": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-07.xml"
+    },
+    "Tests\\Feature\\FineVisionFallbackTest::test_a_later_part_never_overwrites_a_value_already_found": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-07.xml"
+    },
+    "Tests\\Feature\\FineVisionFallbackTest::test_a_first_part_without_key_fields_is_not_an_error_if_a_later_part_finds_them": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-07.xml"
+    },
+    "Tests\\Feature\\FineVisionFallbackTest::test_no_key_field_in_any_part_gives_the_unreadable_message": {
+      "status": "failure",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-07.xml"
+    },
+    "Tests\\Feature\\FineVisionFallbackTest::test_a_failure_in_a_later_part_fails_the_whole_extraction": {
+      "status": "failure",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-07.xml"
+    },
+    "Tests\\Feature\\FineVisionFallbackTest::test_the_log_says_how_many_parts_without_content": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-07.xml"
+    },
+    "Tests\\Feature\\FineVisionFallbackTest::test_the_text_path_ignores_the_vision_budget": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-07.xml"
+    },
+    "Tests\\Feature\\FineVisionFallbackTest::test_a_tiny_budget_still_terminates_with_two_pages_per_part": {
+      "status": "error",
+      "classification": "Baseline Windows: stubs Bash/Poppler/OCR",
+      "evidence": "resume-regression-a-07.xml"
+    },
+    "Tests\\Feature\\MidaVisualProductionAuditTest::test_new_requests_detect_same_size_and_mtime_corruption": {
+      "status": "failure",
+      "classification": "Baseline real: cache de integridade de assets",
+      "evidence": "resume-regression-a-24.xml"
+    },
+    "Tests\\Feature\\SimMapFinePrefillTest::test_appending_a_new_scenario_is_still_the_fallback": {
+      "status": "failure",
+      "classification": "Baseline: asserção estática desatualizada",
+      "evidence": "resume-regression-a-29.xml"
+    },
+    "Tests\\Feature\\SimMapFinePrefillTest::test_the_review_preview_and_the_apply_resolve_the_same_target_tab": {
+      "status": "failure",
+      "classification": "Baseline: asserção estática desatualizada",
+      "evidence": "resume-regression-a-29.xml"
+    }
+  },
+  "classification_totals": {
+    "Baseline: catálogo/guardas de capacidades": 4,
+    "Baseline Windows: stubs Bash/Poppler/OCR": 108,
+    "Baseline real: guardas de texto do relatório FINE": 2,
+    "Baseline: asserção estática desatualizada": 5,
+    "Baseline Windows: permissões POSIX": 1,
+    "Baseline reproduzida: HTTP 422 FINE": 5,
+    "FINE: fixture Type3 indisponível (skip)": 1,
+    "Baseline real: cache de integridade de assets": 1
+  },
+  "js": {
+    "previous_discovered": 209,
+    "previous_red_files": 14,
+    "baseline_harness_red": 13,
+    "current_guard_tests": 5,
+    "current_guard_pass": 5
+  },
+  "meetings_worker": {
+    "tests": 291,
+    "pass_count": 291,
+    "failures": 0
+  },
+  "states": {
+    "files_integrated": true,
+    "committed": true,
+    "pushed": false,
+    "deployed": false,
+    "externally_activated": false,
+    "dev_tests_completed": false
+  },
+  "validation_strategy": "40 selected regression batches plus focused reruns after fixes; not the complete application suite or a full rerun after the final code commit",
+  "memory": {
+    "batch_php_limit_MiB": 128,
+    "max_reported_php_heap_MiB": 124,
+    "max_observed_parent_RSS_MiB": 168.9,
+    "batch_OOM_count": 0,
+    "visual_child_preexisting_limit_MiB": 512
+  }
+}

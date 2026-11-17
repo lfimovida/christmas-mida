@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import WebSocket from 'ws';
 import * as h from '../test-support/harness.mjs';
+import { buildRecordingConfig } from '../lib/recall.js';
 
 const platform = await h.fakePlatform();
 const recall = h.fakeRecall();
@@ -15,7 +16,9 @@ test('manifest ACK is generation-bound and DELETE is blocked until complete', as
     const uuid = h.uuidFor(901), generation = crypto.randomUUID();
     const body = h.createBody(uuid, platform, { generation });
     assert.equal((await w.api('POST', '/api/meetings', body)).status, 201);
-    for (const endpoint of recall.calls.create.at(-1).recording_config.realtime_endpoints) {
+    assert.equal(recall.calls.create.at(-1).recording_config, null);
+    assert.equal(recall.calls.start.length, 0, 'creation cannot initiate capture');
+    for (const endpoint of buildRecordingConfig({ sid: uuid.replaceAll('-', ''), generation }).realtime_endpoints) {
         assert.equal(new URL(endpoint.url).searchParams.get('generation'), generation);
         assert.equal(new URL(endpoint.url).searchParams.has('token'), false, 'workspace signing secret is never sent in a URL');
     }

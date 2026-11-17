@@ -80,6 +80,13 @@ return [
     // (RealVidaHabitacaoSimulator::MAX_TERM_YEARS).
     'max_age_at_payoff' => (int) env('CREDIT_SIM_MAX_AGE_PAYOFF', 75),
 
+    // LF-1726 — prazo máximo do crédito à habitação: 40 anos (o máximo da
+    // recomendação macroprudencial do Banco de Portugal; validação do cliente
+    // de 10/11: o simulador aceitava 45). O teto do segurador (57,
+    // RealVidaHabitacaoSimulator::MAX_TERM_YEARS) continua a valer acima deste
+    // (CreditSimulatorService::maxTermYears nunca o passa).
+    'max_term_years' => (int) \App\Support\EnvDefault::get('CREDIT_SIM_MAX_TERM_YEARS', 40),
+
     // Taxa de esforço máxima (prestação ÷ rendimento mensal dos tomadores). É a
     // norma dos bancos (45%). DECISÃO LF: acima disto o simulador interno
     // ASSINALA a vermelho mas NÃO bloqueia — é uma ferramenta de estimativa e a
@@ -101,6 +108,15 @@ return [
     'lead_retention_months' => env('CREDIT_SIM_LEAD_RETENTION_MONTHS') !== null
         ? (int) env('CREDIT_SIM_LEAD_RETENTION_MONTHS')
         : null,
+
+    // LF-1404 — a mesma costura para o histórico do simulador INTERNO
+    // (internal_credit_simulations: consultor + resumo, pseudónimo). Sem prazo
+    // decidido pela LF-100135 fica null e o comando diário
+    // `credit-simulator:purge-internal-history` não apaga nada; com N meses,
+    // apaga as linhas com mais de N meses. EnvDefault: "" do compose = null.
+    'internal_history_retention_months' => \App\Support\EnvDefault::get('CREDIT_SIM_INTERNAL_RETENTION_MONTHS') === null
+        ? null
+        : (int) \App\Support\EnvDefault::get('CREDIT_SIM_INTERNAL_RETENTION_MONTHS'),
 
     // M-E — o piso do que este motor sabe simular.
     //
@@ -218,10 +234,15 @@ return [
     // nenhum lead, e o simulador INTERNO continua a funcionar — a equipa não
     // perde a ferramenta por a página pública estar em pausa.
     //
-    // Opção A (decisão do André, 01/09) — entregue DESLIGADO de origem: ligar
-    // o simulador público é um ato deliberado no backoffice, depois de a L&F
-    // confirmar os valores (tabela de IMT, TAEG de exemplo, custo total) na
-    // página Administração → Simulador de Crédito — a mesma filosofia da seed
-    // do `taeg_enabled`.
-    'simulador_publico_ativo' => false,
+    // LF-1598 (André, 04/11) — LIGADO a partir desta versão. Entre 01/09 e esta
+    // versão saiu desligado (Opção A) à espera de a L&F confirmar IMT, TAEG e
+    // custo total; a L&F valida esses valores já com a página no ar.
+    //
+    // Este valor é só o de fábrica. Em runtime vale a linha `simulador_publico_ativo`
+    // de `credit_simulator_settings` (CreditSimulatorSettings::apply() puxa-a
+    // para a config em cada pedido), que é o que o interruptor em
+    // Administração → Simulador de Crédito grava — a L&F pode desligá-lo outra
+    // vez aí. Nas bases onde a linha já existia desligada, a migração
+    // 2026_11_05_100000 liga-a, mas só se ninguém a tiver gravado.
+    'simulador_publico_ativo' => true,
 ];

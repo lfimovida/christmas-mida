@@ -85,6 +85,14 @@ final class PlatformSource extends TimelineSource
                 ? ProposalEmailLog::failedRowTitle($l, $typeNames)
                 : ($typeNames[$l->email_type_key] ?? $fallback[$l->email_type_key] ?? Str::headline($l->email_type_key));
 
+            // LF-1647: a retirada reutiliza os tipos recusado/expirado; o nome
+            // do tipo só serve para esses dois, e a retirada lê-se «retirado».
+            if (in_array($l->email_type_key, ['rgpd_consent_rejected', 'rgpd_consent_expired'], true)
+                && (in_array($ctx['reason'] ?? null, ['client_withdrew_post_acceptance', 'client_withdrew_partial'], true)
+                    || preg_match('/retirad|retirou/iu', (string) $l->subject) === 1)) {
+                $title = 'Consentimento RGPD retirado';
+            }
+
             $badges = [];
             if ($ctx['is_manual'] ?? false) {
                 $badges[] = 'Manual';

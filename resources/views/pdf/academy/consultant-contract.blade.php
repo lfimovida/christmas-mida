@@ -241,7 +241,7 @@
     <p class="epigrafe">Condição contratual</p>
     <p>O presente contrato será celebrado e assinado após o SEGUNDO OUTORGANTE frequentar uma ação de formação, designadamente de PDEADS, ministrado pela PRIMEIRA OUTORGANTE de forma a que se encontre habilitado para exercer a atividade em questão.</p>
 
-    <p style="margin-top:16px;">Este contrato foi celebrado em <span class="blank">__________________</span>, com data de <span class="blank">__________________</span> e é constituído por 15 folhas e 1 Anexo e foi efetuado em duplicado, ambos valendo como originais e destinando-se um ao &ldquo;PRIMEIRO OUTORGANTE&rdquo; e o outro ao &ldquo;SEGUNDO OUTORGANTE&rdquo;.</p>
+    <p style="margin-top:16px;">Este contrato foi celebrado em {!! $v($local_celebracao ?? '') !!}, com data de {!! $v($data_emissao_extenso ?? '') !!} e é constituído por 15 folhas e 1 Anexo e foi efetuado em duplicado, ambos valendo como originais e destinando-se um ao &ldquo;PRIMEIRO OUTORGANTE&rdquo; e o outro ao &ldquo;SEGUNDO OUTORGANTE&rdquo;.</p>
 
     <div class="assinaturas">
         <p>Pelo PRIMEIRO OUTORGANTE:</p>

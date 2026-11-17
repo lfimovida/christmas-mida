@@ -4,7 +4,10 @@ namespace Database\Seeders;
 
 use App\Models\Role;
 use App\Support\Capabilities\CapabilityCatalogue;
+use App\Support\MarketingStudioAccess;
 use App\Support\MidaAccess;
+use App\Support\MidaMeetingAccess;
+use App\Support\ProcessEmailAccess;
 use App\Support\VisibilityScope;
 use Illuminate\Database\Seeder;
 use Spatie\Permission\Models\Permission;
@@ -74,7 +77,10 @@ class CapabilitiesSeeder extends Seeder
         'admin.definicoes_gerais' => ['CEO', 'SuperAdmin'],
         'admin.definicoes_comissoes' => ['CEO', 'SuperAdmin', 'FinancialDirector'],
         'admin.simulador_credito' => ['CEO', 'SuperAdmin'],
-        'admin.documentos_exigidos' => ['CEO', 'SuperAdmin'],
+        // RequiredDocumentsSettingsAccess; LF-1494: a Diretora de Crédito também
+        'admin.documentos_exigidos' => ['CEO', 'SuperAdmin', 'CreditManager'],
+        // As rotas de fontes internas conservam a guarda role:SuperAdmin.
+        'admin.mida_fontes' => ['SuperAdmin'],
         'admin.documentos' => ['CEO', 'SuperAdmin', 'OperationsDirector', 'AdministrativeCoordinator'],
         // = permissions.js hasDocumentsManagementAccess
         'admin.vales' => ['CEO', 'SuperAdmin', 'OperationsDirector', 'AdministrativeCoordinator', 'FinancialDirector'],
@@ -97,14 +103,20 @@ class CapabilitiesSeeder extends Seeder
 
         // role:CEO|FinancialDirector (comissões, salários, RVS, financeira)
         'comissoes.gerar' => self::FINANCE,
+        // LF-1492 — o `role:` da rota commissions.dashboard
+        'comissoes.painel' => ['CEO', 'FinancialDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator'],
         'comissoes.rever_publicar' => self::FINANCE,
         'comissoes.pagar' => self::FINANCE,
         'comissoes.em_atraso' => self::FINANCE,
+        // LF-1651 — CommissionSavingsController::ROLES
+        'comissoes.a_guardar' => self::FINANCE,
         'comissoes.diagnostico' => self::FINANCE,
         // ComissoesController::FINANCIAL_ROLES
         'comissoes.ver_financeiro' => self::FINANCE,
-        // HomepageNavigationAccess::personalCommissions
-        'comissoes.ver_proprias' => ['Consultant', 'CreditTeamManager', 'JuniorDistrictDirector', 'TeamDirector', 'Trainee'],
+        // HierarchyFinanceScope::ROLES (LF-1399)
+        'comissoes.ver_equipa' => ['TeamDirector', 'JuniorDistrictDirector', 'NationalCoordinator'],
+        // HomepageNavigationAccess::PERSONAL_COMMISSIONS_ROLES (LF-1472: as chefias comerciais também)
+        'comissoes.ver_proprias' => ['Consultant', 'Coordinator', 'CreditTeamManager', 'JuniorDistrictDirector', 'NationalCoordinator', 'OperationsDirector', 'TeamDirector', 'Trainee'],
         'salarios.gerir' => self::FINANCE,
         'divida_cancelados.gerir' => self::FINANCE,
         'financeira.escriturados' => self::FINANCE,
@@ -112,7 +124,10 @@ class CapabilitiesSeeder extends Seeder
         'rvs.sincronizar' => self::FINANCE,
         'pagamentos.internos' => ['CEO', 'SuperAdmin', 'FinancialDirector', 'AdministrativeCoordinator'],
         'pagamentos.consultores' => ['CEO', 'SuperAdmin', 'FinancialDirector', 'AdministrativeCoordinator'],
-        'contratos_consultores.gerir' => ['CEO', 'AdministrativeCoordinator'],
+        // role: de painel/consulta-contratos (LF-1653: a Diretora Financeira também)
+        'contratos_consultores.gerir' => ['CEO', 'AdministrativeCoordinator', 'FinancialDirector'],
+        // App\Support\AccountingAccess::ROLES (LF-1656)
+        'contabilidade.pacote' => self::FINANCE,
 
         // ProcessManagementAccess::ROLES / SEES_EVERY_PROCESS_ROLES; role: de routes/web.php e proposals.php
         'processos.ver' => ['CreditManager', 'CreditTeamManager', 'CEO', 'Consultant', 'TeamDirector', 'JuniorDistrictDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator', 'AdministrativeCoordinator', 'OperationsDirector', 'FinancialDirector', 'Trainee'],
@@ -121,16 +136,26 @@ class CapabilitiesSeeder extends Seeder
         'processos.atribuir' => ['CreditManager', 'CEO', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator', 'JuniorDistrictDirector', 'TeamDirector'],
         'processos.apagar' => ['CEO', 'CreditManager'],
         'processos.mudar_gestora' => ['CreditManager', 'CEO', 'JuniorDistrictDirector'],
-        'processos.mudar_parceiro' => ['CreditManager', 'CEO', 'CreditTeamManager', 'Consultant'],
+        // LF-1124: a rota admite todos os papéis dos processos (ProcessManagementAccess::ROLES);
+        // é canAssignBusinessPartner (dono/consultor/equipa de crédito) que decide no controlador.
+        'processos.mudar_parceiro' => ['CreditManager', 'CreditTeamManager', 'CEO', 'Consultant', 'TeamDirector', 'JuniorDistrictDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator', 'AdministrativeCoordinator', 'OperationsDirector', 'FinancialDirector', 'Trainee'],
         // = DevReminderDebugController::ALLOWED_ROLES
         'processos.debug_lembretes' => ['CreditManager', 'CreditTeamManager', 'CEO'],
         // ReviewProposalsAccess::ROLES (mais a flag can_access_insurance do utilizador)
-        'propostas.rever' => ['CEO', 'Coordinator', 'FinancialDirector', 'AdministrativeCoordinator', 'TeamDirector', 'JuniorDistrictDirector', 'CreditTeamManager', 'Consultant', 'Trainee'],
+        'propostas.rever' => ['CEO', 'Coordinator', 'NationalCoordinator', 'FinancialDirector', 'AdministrativeCoordinator', 'TeamDirector', 'JuniorDistrictDirector', 'CreditTeamManager', 'Consultant', 'Trainee'],
         'propostas.atribuir' => ['CreditManager', 'CEO', 'JuniorDistrictDirector', 'TeamDirector'],
-        'bancos.gerir' => ['CreditManager', 'CreditTeamManager', 'CEO'],
-        // ProcessEmailAccess::ROLES / GLOBAL_ROLES (mais a flag process_email.enabled);
-        // o SuperAdmin só a caixa dele (LF-100539)
-        'email_processos.usar' => ['CreditTeamManager', 'CreditManager', 'CEO', 'SuperAdmin'],
+        // LF-1102: o Administrativo entra para manter as predefinições da empresa;
+        // a Gestora de Crédito fica (o seu contacto por banco), mas sem as editar.
+        'bancos.gerir' => ['CreditManager', 'CreditTeamManager', 'CEO', 'AdministrativeCoordinator'],
+        // = BancoMutuanteController::COMPANY_EDITOR_ROLES
+        'bancos.gerir_empresa' => ['CEO', 'AdministrativeCoordinator', 'CreditManager'],
+        // LF-1132 — o `role:` das rotas whatsapp-unmatched.*
+        'whatsapp.por_associar' => ['CreditManager', 'CEO'],
+        // = ProcessEmailAccess::DEFAULT_ROLES (o teste confirma), dentro de
+        // ProcessEmailAccess::ROLES, mais a flag process_email.enabled. LF-100454:
+        // quem vê a caixa é a definição `process_email_access_roles`; run() grava-a
+        // quando existe, e até à fase 2 nada pode ler esta capacidade.
+        'email_processos.usar' => ['CEO', 'SuperAdmin'],
         'email_processos.ver_todos' => ['CreditManager', 'CEO'],
         // IdentityDocumentAccess::TRANSVERSAL_ROLES
         'documentos_identificacao.ver_todos' => ['SuperAdmin', 'CEO', 'CreditManager', 'FinancialDirector', 'AdministrativeCoordinator'],
@@ -147,10 +172,13 @@ class CapabilitiesSeeder extends Seeder
         'leads.distribuir' => ['CEO', 'AdministrativeCoordinator', 'Coordinator', 'NationalCoordinator', 'OperationsDirector', 'FinancialDirector', 'MarketingDirector', 'CreditManager'],
         'leads.administrar' => ['CEO', 'CreditManager'],
         // HomepageNavigationAccess::atRiskPolicies (mais can_access_insurance); AtRiskPolicyService::SEE_ALL_ROLES
-        'apolices.em_risco' => ['CEO', 'SuperAdmin', 'FinancialDirector', 'Consultant', 'JuniorDistrictDirector', 'TeamDirector'],
+        // LF-100353: o Coordenador, o Coordenador Nacional e o Diretor de Operações também
+        'apolices.em_risco' => ['CEO', 'SuperAdmin', 'FinancialDirector', 'Consultant', 'JuniorDistrictDirector', 'TeamDirector', 'Coordinator', 'NationalCoordinator', 'OperationsDirector'],
         'apolices.em_risco_ver_todas' => self::FINANCE,
         // ClientContactVisibility::FULL_ACCESS_ROLES
         'clientes.contactos_completos' => ['CEO', 'FinancialDirector', 'AdministrativeCoordinator'],
+        // OrganogramaAccess::roles() (LF-100195, André 21/10): quem gere a equipa + VisibilityScope::ROLES
+        'organograma.ver' => ['CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'Coordinator', 'NorthCoordinator', 'SouthCoordinator', 'AdministrativeCoordinator', 'FinancialDirector', 'MarketingDirector', 'TeamDirector', 'JuniorDistrictDirector', 'Consultant', 'Trainee'],
         // role: de organograma.update-supervisor = OrganogramaController::EDIT_ROLES
         'organograma.mudar_supervisor' => ['CEO', 'OperationsDirector', 'NationalCoordinator', 'AdministrativeCoordinator', 'FinancialDirector'],
 
@@ -180,6 +208,12 @@ class CapabilitiesSeeder extends Seeder
         // verdade é Definições Gerais e nada pode ler esta capacidade.
         'mida.usar' => ['CEO', 'SuperAdmin', 'MarketingDirector', '3D Designer'],
         'mida.modo_deus' => ['CEO', 'SuperAdmin'],
+        'mida.reunioes' => ['CEO', 'SuperAdmin'],
+        'mida.reunioes_financeiro' => ['CEO', 'SuperAdmin'],
+
+        // = MarketingStudioAccess::DEFAULT_ROLES (LF-1558); run() grava a
+        // definição `marketing_studio_roles` quando existe.
+        'marketing.estudio' => ['CEO', 'SuperAdmin', 'MarketingDirector'],
     ];
 
     /**
@@ -234,6 +268,9 @@ class CapabilitiesSeeder extends Seeder
 
         $grants = self::GRANTS;
         $grants['mida.usar'] = MidaAccess::visibleRoles();
+        $grants['mida.reunioes'] = MidaMeetingAccess::roles();
+        $grants['email_processos.usar'] = ProcessEmailAccess::visibleRoles();
+        $grants['marketing.estudio'] = MarketingStudioAccess::roles();
 
         $visibility = VisibilityScope::settings();
 
@@ -247,6 +284,8 @@ class CapabilitiesSeeder extends Seeder
             foreach ($revoke as $name) {
                 $role->revokePermissionTo($name);
             }
+            // Spatie clears this relation on revocation; strict DEV forbids a lazy reload.
+            $role->loadMissing('permissions');
             $role->givePermissionTo(array_values(array_diff($wanted, $held)));
 
             if (array_key_exists($role->name, self::ATTRIBUTES)) {

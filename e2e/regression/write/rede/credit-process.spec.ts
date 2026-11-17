@@ -3,10 +3,11 @@ import { gotoReady, waitForInertiaReady } from '../../../helpers/wait.helper';
 import { expectNoPageErrors } from '../../../helpers/page-errors.helper';
 import { fieldByTitle } from '../../../helpers/form.helper';
 import { birthDateForAge, e2eEmail, e2eName, e2ePhone } from '../../../helpers/test-data.helper';
+import { openDetailTab } from '../../../helpers/process-detail.helper';
 
 // Processo de crédito criado pelo Consultor. O caminho real da rede comercial é
 // o assistente de emissão (/proposta/…), não o formulário /processos/criar
-// (ver o E2E-1 no fim). Sem limpeza: nenhum papel apaga um processo pela UI;
+// (que o Consultor não abre: regression/rede/process-hub.spec.ts). Sem limpeza: nenhum papel apaga um processo pela UI;
 // os processos ficam na staging, reconhecíveis pelo prefixo «E2E ».
 
 // PDF mínimo válido (uma página em branco) — o upload aceita pdf/jpg/jpeg/png.
@@ -41,7 +42,7 @@ for (const [role, persists] of [
     const front = 'e2e-cc-frente.pdf';
     const back = 'e2e-cc-verso.pdf';
 
-    test('emite a proposta de financiamento e carrega o Cartão de Cidadão', async ({ page, pageErrors }) => {
+    test('emite a proposta de financiamento e carrega o Cartão de Cidadão', { tag: '@predeploy' }, async ({ page, pageErrors }) => {
       const toasts = page.getByRole('region', { name: /Notifications/ });
 
       // 1. Sector de negócio
@@ -62,7 +63,7 @@ for (const [role, persists] of [
       await fieldByTitle(form, 'NOME DO CLIENTE').fill(client);
       await fieldByTitle(form, 'Data de nascimento').fill(birthDateForAge(35));
       await fieldByTitle(form, 'E-mail').fill(clientEmail);
-      await fieldByTitle(form, 'Contato Telefónico').fill(phone);
+      await fieldByTitle(form, 'Contacto telefónico').fill(phone);
       await form.getByText('Não', { exact: true }).click();
       await form.getByRole('button', { name: 'Seguinte' }).click();
 
@@ -94,24 +95,26 @@ for (const [role, persists] of [
       await form.getByRole('button', { name: 'Enviar Proposta' }).click();
       expect((await emit).status()).toBeLessThan(400);
       await page.waitForURL((u) => u.pathname === STAGE_RGPD);
-      await expect(toasts.getByText('Proposta de financiamento emitida com sucesso!')).toBeVisible();
+      // LF-1756: o toast é o do servidor; o formando vê a variante de treino.
+      const success = persists
+        ? 'Proposta de financiamento emitida com sucesso!'
+        : 'Proposta de financiamento (Modo de Treino) emitida com sucesso!';
+      await expect(toasts.getByText(success)).toBeVisible();
       // A etapa lista os processos mais antigos primeiro e só uma página deles
       // (as corridas anteriores deixam lá os seus): pesquisa-se pelo nome.
       await page.getByPlaceholder('Nome do cliente ou GC...').locator('visible=true').fill(client);
       const card = page.getByRole('heading', { name: client, level: 3 }).locator('visible=true');
-      if (persists) {
-        await expect(card).toBeVisible();
-      } else {
-        // Âncora: a pesquisa correu e não encontrou nada; o hub avisa o modo.
-        await expect(page.getByRole('heading', { name: 'Sem resultados', level: 3 })).toBeVisible();
-        await expect(card).toHaveCount(0);
+      // LF-1756: o formando também vê o seu processo (fictício) na etapa.
+      await expect(card).toBeVisible();
+      if (!persists) {
+        // O hub avisa o modo de treino.
         await gotoReady(page, '/processos');
         await expect(page.getByText('Dados não são reais.')).toBeVisible();
       }
       expectNoPageErrors(pageErrors);
     });
 
-    test('o processo persiste: aparece na etapa depois de recarregar e o detalhe mostra o cliente', async ({
+    test('o processo persiste: aparece na etapa depois de recarregar e o detalhe mostra o cliente', { tag: '@predeploy' }, async ({
       page,
       pageErrors,
     }) => {
@@ -129,10 +132,12 @@ for (const [role, persists] of [
       const detailPath = new URL(page.url()).pathname;
       await gotoReady(page, detailPath);
 
-      // Âncoras positivas: o titular e o capital gravados, à espera do RGPD.
+      // Âncoras positivas: o capital (Resumo) e o titular (Titulares, LF-100369
+      // F6) gravados, à espera do RGPD.
+      await expect(page.getByText('150000.00€')).toBeVisible();
+      await openDetailTab(page, 'Titulares');
       await expect(page.getByRole('textbox', { name: 'Nome completo' })).toHaveValue(client);
       await expect(page.getByRole('textbox', { name: 'cliente@email.pt' })).toHaveValue(clientEmail);
-      await expect(page.getByText('150000.00€')).toBeVisible();
       await expect(page.getByRole('heading', { name: 'RGPD pendente', level: 3 })).toBeVisible();
 
       // O CC carregado NÃO aparece ao Consultor: é decisão de produto (H8 /

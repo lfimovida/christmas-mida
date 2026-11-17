@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Mail\Transport\CircuitBreakerTransport;
 use App\Mail\Transport\LoginGuardTransport;
 use App\Mail\Transport\MailLoginsExhausted;
 use App\Services\ProcessEmail\GuardedMailboxConnector;
@@ -28,6 +29,7 @@ use Tests\TestCase;
  */
 class MailLoginGuardTest extends TestCase
 {
+    use \Tests\Concerns\PinsStrictMailLoginLimits;
     private const HOST = 'mail.example.invalid';
     private const PLATFORM_ACCOUNT = 'testes@example.invalid';
 
@@ -56,7 +58,9 @@ class MailLoginGuardTest extends TestCase
     private function refusingMailboxMailer(FakeSmtpStream $server): Mailer
     {
         $mailer = Mail::build(ProcessEmailSender::smtpConfig('gestora@example.invalid', 'wrong'));
-        $guard = $mailer->getSymfonyTransport();
+        $breaker = $mailer->getSymfonyTransport();
+        $this->assertInstanceOf(CircuitBreakerTransport::class, $breaker, 'LF-100510: her server\'s breaker');
+        $guard = $breaker->inner();
         $this->assertInstanceOf(LoginGuardTransport::class, $guard);
         (new \ReflectionProperty(SmtpTransport::class, 'stream'))->setValue($guard->inner(), $server);
 

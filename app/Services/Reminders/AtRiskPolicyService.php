@@ -182,7 +182,9 @@ class AtRiskPolicyService
             return ['all', true, true];
         }
 
-        $ids = $user->getTeamMembers()->pluck('id')->toArray();
+        // LF-100264: as Cobranças e as páginas de lembretes são VER — a equipa
+        // de ver (um Diretor de Equipa: a estrutura toda, como o DDJ).
+        $ids = $user->getTeamViewScope()->pluck('id')->toArray();
         $ids[] = $user->id;
         $ids = array_values(array_unique($ids));
 

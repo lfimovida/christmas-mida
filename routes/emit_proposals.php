@@ -4,6 +4,7 @@ use App\Http\Controllers\ProposalEmissionController;
 use App\Http\Controllers\InsuranceProposalEmissionController;
 use App\Http\Controllers\FundingProposalEmissionController;
 use App\Http\Controllers\CCDocumentController;
+use App\Http\Controllers\EmissionCitizenCardController;
 use Illuminate\Support\Facades\Route;
 
 Route::middleware(['auth', 'proposal'])->group(function () {
@@ -17,7 +18,6 @@ Route::middleware(['auth', 'proposal'])->group(function () {
         // controladores de emissão copiam para `proposals.creator_id`. Decide
         // a autoria da proposta (e a comissão), por isso saiu da lista de
         // exceções e passa a declarar a guarda que a decide.
-        Route::post('/selecionar-criador', [ProposalEmissionController::class, 'selectCreatorPost'])->middleware('authz:assertCanIssueAs')->name('proposal.select-creator-post');
 
         Route::post('/sector-de-negocio-post', [ProposalEmissionController::class, 'businessSectorPost'])->name('proposal.business-sector-post');
 
@@ -47,7 +47,9 @@ Route::middleware(['auth', 'proposal'])->group(function () {
             Route::post('/emitir-post', [FundingProposalEmissionController::class, 'emitPost'])->name('proposal.funding-emit-post');
         });
 
-        Route::group(['prefix' => 'seguros'], function () {
+        // LF-100707 — a step whose earlier steps are not in the session goes
+        // back to the first missing one instead of a 500.
+        Route::group(['prefix' => 'seguros', 'middleware' => \App\Http\Middleware\EnsureInsuranceStepPrerequisites::class], function () {
             Route::get('/tipo-de-seguro', [InsuranceProposalEmissionController::class, 'insuranceType'])->name('proposal.insurance-type');
 
             Route::post('/tipo-de-seguro-post', [InsuranceProposalEmissionController::class, 'insuranceTypePost'])->name('proposal.insurance-type-post');
@@ -106,13 +108,25 @@ Route::middleware(['auth', 'proposal'])->group(function () {
             Route::post('/submeter', [InsuranceProposalEmissionController::class, 'insuranceSubmit'])->name('proposal.insurance-submit');
         });
 
+        // LF-324 — rascunhos na conta do utilizador (proposal_drafts): só o dono
+        // os lista, retoma ou apaga (findOwnDraft: o de outra pessoa é um 404).
+        // Gravar lê a sessão do servidor; importar traz um rascunho antigo do
+        // localStorage e passa pela regra de autoria, como retomar.
         Route::get('/rascunhos', [ProposalEmissionController::class, 'drafts'])->name('proposal.drafts');
-        Route::get('/session-data', [ProposalEmissionController::class, 'getSessionData'])->name('proposal.session-data');
-        Route::post('/restaurar-rascunho', [ProposalEmissionController::class, 'restoreDraft'])->middleware('authz:assertCanIssueAs')->name('proposal.restore-draft');
+        Route::post('/rascunhos', [ProposalEmissionController::class, 'storeDraft'])->middleware('throttle:proposal-drafts-store')->name('proposal.drafts.store');
+        Route::post('/rascunhos/importar', [ProposalEmissionController::class, 'importDraft'])->middleware(['authz:normalisedCreator', 'throttle:proposal-drafts-import'])->name('proposal.drafts.import');
+        Route::post('/rascunhos/{draft}/continuar', [ProposalEmissionController::class, 'restoreDraft'])->whereNumber('draft')->middleware('authz:findOwnDraft,normalisedCreator')->name('proposal.restore-draft');
+        Route::delete('/rascunhos/{draft}', [ProposalEmissionController::class, 'destroyDraft'])->whereNumber('draft')->middleware('authz:findOwnDraft')->name('proposal.drafts.destroy');
 
         // CC Document upload routes
         Route::post('/upload-cc', [CCDocumentController::class, 'uploadDuringCreation'])->name('proposal.upload-cc');
         Route::delete('/delete-cc', [CCDocumentController::class, 'deleteDuringCreation'])->name('proposal.delete-cc');
+        // LF-1591 — o CC de um titular cujos dados mudaram demais: mantém ou remove.
+        Route::post('/confirmar-cc-titular', [CCDocumentController::class, 'confirmFundingHolderDocuments'])->name('proposal.funding-cc-confirm');
+
+        // LF-1556 — o CC como primeiro passo de cada pessoa (com a leitura ativa).
+        Route::post('/cc-primeiro/ler', [EmissionCitizenCardController::class, 'read'])->middleware('throttle:emission-cc-first-read')->name('proposal.cc-first.read');
+        Route::delete('/cc-primeiro', [EmissionCitizenCardController::class, 'discard'])->name('proposal.cc-first.discard');
 
         // LF-249 — secção exclusiva "Documento Importante" na emissão (single slot).
         Route::post('/upload-documento-importante', [CCDocumentController::class, 'uploadImportantDuringCreation'])->name('proposal.upload-important-doc');

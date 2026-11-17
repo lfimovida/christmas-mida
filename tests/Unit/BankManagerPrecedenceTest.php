@@ -6,31 +6,31 @@ use App\Support\BankManagerPrecedence;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Precedência dos "Dados do Gestor Responsável" (revisão do #190, M-3).
+ * Precedência dos "Dados do Gestor Responsável" de um banco num processo.
  *
- * O #190 inverteu a ordem: passou a mandar o cadastro global do banco
- * (bank_contacts) e o override deste processo (proposal_bank_managers) ficou a
- * preencher só os buracos — ou seja, um gestor apontado à mão neste processo
- * era silenciosamente ignorado. Decisão do produto: o OVERRIDE MANDA.
+ * LF-1102 (desenho do LF-100449, André 01/10): três camadas — processo >
+ * padrão da gestora atribuída > predefinições da empresa — e ganha o contacto
+ * INTEIRO da primeira camada com algum campo preenchido, nunca campo a campo
+ * (para não sair o nome do gestor de uma agência com o email do de outra).
  *
- * Estes testes fixam essa regra campo a campo em BankManagerPrecedence::merge(),
- * o único sítio onde a fusão acontece (showDetail liga-lhe a prop
- * `processBankManagers`).
+ * Os valores das três camadas são todos diferentes, para que uma camada lida no
+ * sítio errado se veja em qualquer campo.
  */
 class BankManagerPrecedenceTest extends TestCase
 {
-    private function bankContact(array $attrs = []): object
+    private function company(array $attrs = []): object
     {
         return (object) array_merge([
             'id' => 7,
             'bank_name' => 'Caixa Geral de Depósitos',
-            'gestor_nome' => 'Global Silva',
-            'email' => 'global@cgd.pt',
+            'gestor_nome' => 'Empresa Silva',
+            'email' => 'empresa@cgd.pt',
             'gestor_contacto' => '210000000',
+            'horario' => ['diaDe' => 'segunda-feira'],
         ], $attrs);
     }
 
-    private function override(array $attrs = []): object
+    private function layer(array $attrs = []): object
     {
         return (object) array_merge([
             'gestor_nome' => null,
@@ -39,102 +39,138 @@ class BankManagerPrecedenceTest extends TestCase
         ], $attrs);
     }
 
-    public function test_the_per_process_override_wins_over_the_global_record(): void
+    private function gc(array $attrs = []): object
     {
-        $row = BankManagerPrecedence::merge(
-            $this->bankContact(),
-            $this->override([
-                'gestor_nome' => 'Agência Silva',
-                'email' => 'agencia@cgd.pt',
-                'gestor_contacto' => '939999999',
-            ])
-        );
+        return $this->layer(array_merge([
+            'gestor_nome' => 'Gestora Costa',
+            'email' => 'gestora@cgd.pt',
+            'gestor_contacto' => '220000000',
+        ], $attrs));
+    }
 
-        $this->assertSame('Agência Silva', $row['gestor_nome']);
-        $this->assertSame('agencia@cgd.pt', $row['email']);
-        $this->assertSame('939999999', $row['gestor_contacto']);
+    private function process(array $attrs = []): object
+    {
+        return $this->layer(array_merge([
+            'gestor_nome' => 'Processo Sousa',
+            'email' => 'processo@cgd.pt',
+            'gestor_contacto' => '939999999',
+        ], $attrs));
+    }
+
+    private function contact(array $row): array
+    {
+        return array_intersect_key($row, array_flip(BankManagerPrecedence::FIELDS));
+    }
+
+    public function test_the_process_layer_wins_over_the_gc_and_the_company(): void
+    {
+        $row = BankManagerPrecedence::resolve($this->company(), $this->gc(), $this->process());
+
+        $this->assertSame(['gestor_nome' => 'Processo Sousa', 'email' => 'processo@cgd.pt', 'gestor_contacto' => '939999999'], $this->contact($row));
+        $this->assertSame('process', $row['source']);
+        $this->assertSame('gc', $row['base_source']);
         $this->assertSame(
             ['gestor_nome' => true, 'email' => true, 'gestor_contacto' => true],
             $row['overrides'],
-            'cada célula sobreposta tem de ser marcada como "definido neste processo"'
+            'cada célula do processo diferente da camada de baixo é marcada "definido neste processo"'
         );
     }
 
-    public function test_without_an_override_the_global_record_is_used(): void
+    public function test_without_a_process_contact_the_gc_default_wins_over_the_company(): void
     {
-        $row = BankManagerPrecedence::merge($this->bankContact(), null);
+        $row = BankManagerPrecedence::resolve($this->company(), $this->gc(), null);
 
-        $this->assertSame('Global Silva', $row['gestor_nome']);
-        $this->assertSame('global@cgd.pt', $row['email']);
-        $this->assertSame('210000000', $row['gestor_contacto']);
-        $this->assertSame(
-            ['gestor_nome' => false, 'email' => false, 'gestor_contacto' => false],
-            $row['overrides']
-        );
+        $this->assertSame(['gestor_nome' => 'Gestora Costa', 'email' => 'gestora@cgd.pt', 'gestor_contacto' => '220000000'], $this->contact($row));
+        $this->assertSame('gc', $row['source']);
+        $this->assertSame(['gestor_nome' => false, 'email' => false, 'gestor_contacto' => false], $row['overrides']);
     }
 
-    /** A precedência é por campo: um override só do nome não apaga o email global. */
-    public function test_precedence_is_per_field(): void
+    /** Migração: sem nenhum override, tudo como hoje (a empresa). */
+    public function test_without_overrides_the_company_default_is_used(): void
     {
-        $row = BankManagerPrecedence::merge(
-            $this->bankContact(),
-            $this->override(['gestor_nome' => 'Agência Silva'])
-        );
+        $row = BankManagerPrecedence::resolve($this->company(), null, null);
 
-        $this->assertSame('Agência Silva', $row['gestor_nome']);
-        $this->assertSame('global@cgd.pt', $row['email']);
-        $this->assertSame('210000000', $row['gestor_contacto']);
-        $this->assertSame(
-            ['gestor_nome' => true, 'email' => false, 'gestor_contacto' => false],
-            $row['overrides']
-        );
+        $this->assertSame(['gestor_nome' => 'Empresa Silva', 'email' => 'empresa@cgd.pt', 'gestor_contacto' => '210000000'], $this->contact($row));
+        $this->assertSame('company', $row['source']);
+        $this->assertSame(7, $row['id']);
+        $this->assertSame('Caixa Geral de Depósitos', $row['bank_name']);
     }
 
     /**
-     * Limpar uma célula grava null (é assim que a matriz repõe o valor global):
-     * a linha volta ao cadastro global e deixa de estar marcada.
+     * O cenário nome-da-Ana/email-do-Bruno: uma camada só com o nome não vai
+     * buscar o email à camada de baixo. A camada inteira ganha.
      */
-    public function test_a_cleared_override_falls_back_to_the_global_record(): void
+    public function test_a_partial_layer_wins_whole_and_never_mixes_with_the_layer_below(): void
     {
-        $row = BankManagerPrecedence::merge(
-            $this->bankContact(),
-            $this->override(['gestor_nome' => '', 'email' => null])
-        );
+        $row = BankManagerPrecedence::resolve($this->company(), $this->gc(), $this->layer(['gestor_nome' => 'Ana Agência']));
+        $this->assertSame(['gestor_nome' => 'Ana Agência', 'email' => '', 'gestor_contacto' => ''], $this->contact($row));
 
-        $this->assertSame('Global Silva', $row['gestor_nome']);
-        $this->assertSame('global@cgd.pt', $row['email']);
-        $this->assertFalse($row['overrides']['gestor_nome']);
-        $this->assertFalse($row['overrides']['email']);
+        $row = BankManagerPrecedence::resolve($this->company(), $this->layer(['email' => 'bruno@cgd.pt']), null);
+        $this->assertSame(['gestor_nome' => '', 'email' => 'bruno@cgd.pt', 'gestor_contacto' => ''], $this->contact($row));
+        $this->assertSame('gc', $row['source']);
     }
 
-    /** Sem override e sem cadastro global, a célula é string vazia (nunca null). */
+    /** Uma camada com os campos todos vazios não existe: cai na de baixo. */
+    public function test_an_empty_layer_falls_through(): void
+    {
+        $row = BankManagerPrecedence::resolve($this->company(), $this->layer(['email' => '']), $this->layer(['gestor_nome' => '']));
+
+        $this->assertSame('company', $row['source']);
+        $this->assertSame('empresa@cgd.pt', $row['email']);
+    }
+
+    /** Só o que o processo MUDOU em relação à camada de baixo fica marcado. */
+    public function test_only_the_cells_the_process_changed_are_marked(): void
+    {
+        $row = BankManagerPrecedence::resolve($this->company(), null, $this->process([
+            'gestor_nome' => 'Empresa Silva', 'gestor_contacto' => '210000000',
+        ]));
+
+        $this->assertSame(['gestor_nome' => false, 'email' => true, 'gestor_contacto' => false], $row['overrides']);
+    }
+
+    public function test_the_gc_schedule_wins_over_the_company_schedule_and_falls_back_to_it(): void
+    {
+        $own = BankManagerPrecedence::resolve($this->company(), $this->gc(['horario' => ['diaDe' => 'terça-feira']]), $this->process());
+        $this->assertSame(['diaDe' => 'terça-feira'], $own['horario']);
+
+        $none = BankManagerPrecedence::resolve($this->company(), $this->gc(), $this->process());
+        $this->assertSame(['diaDe' => 'segunda-feira'], $none['horario']);
+    }
+
     public function test_missing_values_render_as_empty_strings(): void
     {
-        $row = BankManagerPrecedence::merge(
-            $this->bankContact(['gestor_nome' => null, 'email' => null, 'gestor_contacto' => null]),
+        $row = BankManagerPrecedence::resolve(
+            $this->company(['gestor_nome' => null, 'email' => null, 'gestor_contacto' => null]),
+            null,
             null
         );
 
         foreach (BankManagerPrecedence::FIELDS as $field) {
             $this->assertSame('', $row[$field], "campo {$field}");
         }
-        $this->assertSame(7, $row['id']);
-        $this->assertSame('Caixa Geral de Depósitos', $row['bank_name']);
     }
 
     /**
      * Guarda contra uma re-inversão: se alguém voltar a montar a prop
-     * `processBankManagers` à mão no controlador, esta fusão deixa de ser o
-     * único sítio com a regra e o teste acima passa a mentir.
+     * `processBankManagers` à mão no controlador, a regra deixa de estar num
+     * sítio só e os testes acima passam a mentir.
      */
-    public function test_show_detail_builds_the_prop_through_the_precedence_helper(): void
+    public function test_show_detail_builds_the_prop_through_the_layers(): void
     {
         $src = file_get_contents(__DIR__ . '/../../app/Http/Controllers/ProcessManagementController.php');
         $start = strpos($src, "'processBankManagers' =>");
         $this->assertNotFalse($start, 'prop processBankManagers não encontrada');
-        $block = substr($src, $start, 700);
+        // LF-100832: o bloco é a closure inteira da prop (até `})(),`), não os primeiros 500
+        // caracteres. O comentário que o LF-1755 juntou (d773803c4) empurrou `$layers->resolve(`
+        // para lá dos 500 e o teste ficou vermelho em main sem nada estar errado.
+        $end = strpos($src, '})(),', $start);
+        $this->assertNotFalse($end, 'fim da closure da prop processBankManagers não encontrado');
+        $block = substr($src, $start, $end - $start);
+        $this->assertLessThan(3000, strlen($block), 'o bloco da prop cresceu demais: a âncora `})(),` apanhou outra coisa?');
 
-        $this->assertStringContainsString('BankManagerPrecedence::merge(', $block,
-            'a prop processBankManagers tem de passar por BankManagerPrecedence::merge() — é lá que vive a precedência (M-3 da revisão do #190).');
+        $this->assertStringContainsString('BankContactLayers::forProposal(', $block);
+        $this->assertStringContainsString('$layers->resolve(', $block,
+            'a prop processBankManagers tem de passar por BankContactLayers/BankManagerPrecedence — é lá que vive a precedência.');
     }
 }

@@ -34,9 +34,13 @@ class MidaChatLoopTest extends TestCase
 {
     private MidaFakeProvider $provider;
 
+    private string $previousConnection;
+
     protected function setUp(): void
     {
         parent::setUp();
+
+        $this->previousConnection = DB::getDefaultConnection();
 
         config(['database.connections.mida_eval' => [
             'driver' => 'sqlite',
@@ -68,6 +72,9 @@ class MidaChatLoopTest extends TestCase
             // LF-100512: o mapa da plataforma no prompt lê quem abre as
             // reuniões da Mida (mida_meetings_access_roles; sem linha = só CEO).
             '2025_12_18_190000_create_general_settings_table.php',
+            '2026_10_07_180000_create_mida_message_fragments.php',
+            '2026_10_08_120000_add_mida_email_dependencies.php',
+            '2026_10_10_120000_add_pending_erasure_to_mida_process_lifecycles.php',
         ] as $migration) {
             (require database_path('migrations/' . $migration))->up();
         }
@@ -78,7 +85,8 @@ class MidaChatLoopTest extends TestCase
 
     protected function tearDown(): void
     {
-        DB::setDefaultConnection(config('database.default'));
+        DB::setDefaultConnection($this->previousConnection);
+        DB::purge('mida_eval');
 
         parent::tearDown();
     }
@@ -107,6 +115,51 @@ class MidaChatLoopTest extends TestCase
     }
 
     // ------------------------------------------------------ request shape --
+
+    public function test_empty_history_and_memory_snapshots_need_no_lifecycle_queries_with_flags_off(): void
+    {
+        config(['process_email.ai_summaries' => false, 'services.mida.email_context_enabled' => false, 'services.mida.enabled' => false]);
+        $manager = DB::getFacadeRoot();
+        $user = $this->user();
+        DB::partialMock()->shouldNotReceive('connection');
+        try {
+            $store = app(\App\Services\Mida\MidaFragmentStore::class);
+            $store->prepareMessages(new \Illuminate\Database\Eloquent\Collection);
+            $this->assertSame([], $store->memorySnapshot([], $user));
+        } finally {
+            DB::swap($manager);
+        }
+    }
+
+    public function test_lifecycle_gate_uses_the_active_sqlite_memory_database_even_after_a_mysql_gate_was_configured(): void
+    {
+        config(['database.connections.mida_lifecycle_gate' => config('database.connections.mysql')]);
+        $connection = DB::connection();
+        $this->assertSame($connection, app(\App\Services\Mida\MidaFragmentStore::class)->lifecycleConnection());
+        $this->assertTrue($connection->getSchemaBuilder()->hasTable('mida_message_fragments'));
+        $this->assertTrue($connection->getSchemaBuilder()->hasColumn('mida_messages', 'content_format'));
+        $this->assertTrue($connection->getSchemaBuilder()->hasColumn('mida_process_lifecycles', 'pending_erasure'));
+    }
+
+    public function test_private_resource_locking_does_not_silently_bypass_mysql_requirements_on_sqlite(): void
+    {
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('Private Mida lifecycle locks require MySQL.');
+        app(\App\Services\Mida\MidaFragmentStore::class)->synchronized(fn () => $this->fail('Must not run without a resource lock.'), [123]);
+    }
+
+    public function test_missing_production_schema_is_not_replaced_by_an_unguarded_chat_fallback(): void
+    {
+        Schema::drop('mida_message_fragments');
+        $this->provider->willAnswer('Must not be requested');
+        try {
+            $this->service()->send($this->conversation(), $this->user(), 'Pergunta sintética');
+            $this->fail('A required schema failure must remain visible as a controlled exception.');
+        } catch (\RuntimeException $exception) {
+            $this->assertSame('Não foi possível concluir o pedido da Mida. Tente novamente.', $exception->getMessage());
+            $this->assertSame(0, $this->provider->turns());
+        }
+    }
 
     public function test_navigation_returns_an_action_without_another_provider_call(): void
     {
@@ -313,7 +366,9 @@ class MidaChatLoopTest extends TestCase
     public function test_a_privileged_role_is_offered_more_than_a_consultant(): void
     {
         $this->provider->willAnswer('...');
-        $this->service()->send($this->conversation(), $this->user('CEO'), 'olá');
+        $user = $this->user('CEO');
+        $user->can_access_insurance = true;
+        $this->service()->send($this->conversation(), $user, 'olá');
         $ceo = $this->provider->offeredTools();
 
         $this->assertContains('cancel_policy', $ceo);
@@ -338,6 +393,64 @@ class MidaChatLoopTest extends TestCase
         $this->assertContains('Primeira resposta.', $contents);
         $this->assertContains('segunda pergunta', $contents);
         $this->assertSame('system', $second[0]['role'], 'The system prompt must stay first.');
+    }
+
+    /**
+     * LF-100363 — uma conversa acima do orçamento: o pedido sai dentro dele, as
+     * mensagens RECENTES estão lá (âncora positiva) e as mais antigas não; o
+     * modelo é avisado de que houve corte.
+     */
+    public function test_a_history_over_budget_sends_only_the_most_recent_messages(): void
+    {
+        config(['services.mida.history_max_tokens' => 2000]);
+        $conversation = $this->conversation();
+        $user = $this->user();
+
+        // 30 turnos de ~1500 caracteres (≈ 500 tokens estimados por mensagem):
+        // ~30 000 tokens de histórico, 15× o orçamento.
+        for ($n = 1; $n <= 30; $n++) {
+            $conversation->messages()->create(['role' => 'user', 'tool_calls' => ['memory_ids' => [], 'memory_versions' => []], 'content' => "pergunta {$n} " . str_repeat('x', 1500)]);
+            $conversation->messages()->create(['role' => 'assistant', 'tool_calls' => ['memory_ids' => [], 'memory_versions' => []], 'content' => "resposta {$n} " . str_repeat('y', 1500)]);
+        }
+
+        $this->provider->willAnswer('ok');
+        $this->service()->send($conversation->fresh(), $user, 'a pergunta de agora');
+
+        $sent = $this->provider->request(0)['messages'];
+        $history = array_values(array_filter($sent, fn ($m) => in_array($m['role'], ['user', 'assistant'], true)));
+        $contents = array_column($history, 'content');
+
+        $this->assertSame('a pergunta de agora', end($contents), 'The question of this turn must always go, last.');
+        $this->assertStringStartsWith('resposta 30 ', $contents[count($contents) - 2]);
+        $this->assertStringStartsWith('pergunta 30 ', $contents[count($contents) - 3]);
+        foreach ($contents as $content) {
+            $this->assertStringStartsNotWith('pergunta 1 ', $content);
+        }
+        $this->assertLessThan(61, count($history));
+
+        $estimated = array_sum(array_map(fn ($c) => MidaChatService::estimateTokens($c), $contents));
+        $this->assertLessThanOrEqual(2000, $estimated);
+
+        $this->assertSame('system', $sent[0]['role']);
+        $this->assertSame('system', $sent[1]['role']);
+        $this->assertStringContainsString('omitidas', $sent[1]['content']);
+    }
+
+    public function test_a_history_within_budget_goes_whole_and_without_the_omission_note(): void
+    {
+        $conversation = $this->conversation();
+        $user = $this->user();
+        for ($n = 1; $n <= 20; $n++) {
+            $conversation->messages()->create(['role' => 'user', 'tool_calls' => ['memory_ids' => [], 'memory_versions' => []], 'content' => "pergunta {$n}"]);
+            $conversation->messages()->create(['role' => 'assistant', 'tool_calls' => ['memory_ids' => [], 'memory_versions' => []], 'content' => "resposta {$n}"]);
+        }
+
+        $this->provider->willAnswer('ok');
+        $this->service()->send($conversation->fresh(), $user, 'mais uma');
+
+        $contents = array_column($this->provider->request(0)['messages'], 'content');
+        $this->assertContains('pergunta 1', $contents);
+        $this->assertCount(1, $this->provider->messagesWithRole('system'));
     }
 
     // --------------------------------------------------------- tool loop ---
@@ -500,6 +613,54 @@ class MidaChatLoopTest extends TestCase
         $reply = $this->service()->send($this->conversation(), $this->user(), 'olá');
 
         $this->assertStringContainsString('Não consegui gerar uma resposta', (string) $reply->content);
+    }
+
+    /**
+     * MidaChatService turn telemetry: one «Mida model call» line per model call
+     * with the serialized prompt size, and one «Mida turn telemetry» line with
+     * the iterations and each tool's name, duration and result size. No
+     * content: not the question, not the tool result, not the answer.
+     */
+    public function test_mida_chat_service_logs_turn_telemetry_without_content(): void
+    {
+        $logged = [];
+        \Illuminate\Support\Facades\Log::spy();
+        foreach (['debug', 'info', 'notice', 'warning', 'error', 'critical'] as $level) {
+            \Illuminate\Support\Facades\Log::shouldReceive($level)->andReturnUsing(function ($message, $context = []) use (&$logged) {
+                $logged[] = ['message' => $message, 'context' => $context];
+            });
+        }
+        $this->provider->willCallTool('get_current_user')->willAnswer('ANSWER_MARKER_7731');
+        $conversation = $this->conversation();
+
+        $this->service()->send($conversation, $this->user(), 'quem sou eu? QUESTION_MARKER_7731');
+
+        $of = fn (string $message) => array_values(array_map(fn ($l) => $l['context'], array_filter($logged, fn ($l) => $l['message'] === $message)));
+        $calls = $of('Mida model call');
+        $this->assertCount(2, $calls);
+        $this->assertSame([1, 2], array_column($calls, 'call'));
+        $this->assertGreaterThan($calls[0]['messages_bytes'], $calls[1]['messages_bytes'], 'The tool result grows the prompt.');
+        $this->assertSame($conversation->id, $calls[0]['conversation_id']);
+
+        $turns = $of('Mida turn telemetry');
+        $this->assertCount(1, $turns);
+        $turn = $turns[0];
+        $this->assertSame($conversation->id, $turn['conversation_id']);
+        $this->assertSame('ok', $turn['outcome']);
+        $this->assertSame(2, $turn['iterations']);
+        $this->assertSame(2, $turn['model_calls']);
+        $this->assertSame(array_column($calls, 'messages_bytes'), array_column($turn['model_calls_detail'], 'messages_bytes'));
+        $this->assertIsInt($turn['model_calls_detail'][0]['duration_ms']);
+        $this->assertCount(1, $turn['tool_calls']);
+        $this->assertSame('get_current_user', $turn['tool_calls'][0]['name']);
+        $this->assertIsInt($turn['tool_calls'][0]['duration_ms']);
+        $this->assertGreaterThan(0, $turn['tool_calls'][0]['result_bytes']);
+        $this->assertTrue($turn['tool_calls'][0]['ok']);
+
+        $all = json_encode($logged, JSON_UNESCAPED_UNICODE);
+        foreach (['QUESTION_MARKER_7731', 'ANSWER_MARKER_7731', 'Ana Ferreira'] as $marker) {
+            $this->assertStringNotContainsString($marker, $all);
+        }
     }
 
     public function test_the_turn_is_persisted_for_audit(): void
@@ -1045,11 +1206,39 @@ class MidaChatLoopTest extends TestCase
         }
     }
 
-    /** O `verified` da rota é inerte (User não implementa MustVerifyEmail): a Mida não recusa. */
-    public function test_leads_navigation_does_not_ask_for_a_confirmed_email(): void
+    /**
+     * LF-100154 — o `verified` da rota passou a valer (User implementa
+     * MustVerifyEmail): sem email confirmado a rota manda para /verificar-email
+     * e a Mida recusa, dizendo porquê; confirmado, abre.
+     */
+    public function test_leads_navigation_follows_the_verified_middleware(): void
     {
+        // A verificação só é exigida com o tipo `email_verification` ligado
+        // nas Definições de Email (User::hasVerifiedEmail); esta base sqlite
+        // mínima não tem essas tabelas, por isso cria-se só o necessário.
+        Schema::create('email_notification_types', function (Blueprint $table) {
+            $table->id();
+            $table->string('key');
+            $table->boolean('is_active')->default(true);
+        });
+        Schema::create('email_notification_settings', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('email_notification_type_id');
+            $table->boolean('is_enabled')->default(true);
+            $table->boolean('mail_enabled')->nullable();
+        });
+        $typeId = DB::table('email_notification_types')->insertGetId(['key' => 'email_verification', 'is_active' => true]);
+        DB::table('email_notification_settings')->insert(['email_notification_type_id' => $typeId, 'is_enabled' => true, 'mail_enabled' => true]);
+
         $user = $this->user('Consultant');
         $user->email_verified_at = null;
+        $result = app(MidaToolRegistry::class)->execute('navigate_platform', ['destination' => 'leads'], $user);
+
+        $this->assertFalse($result['ok']);
+        $this->assertArrayNotHasKey('navigation', $result);
+        $this->assertStringContainsString('Confirme primeiro o seu endereço de email', json_decode($result['content'], true)['error']);
+
+        $user->email_verified_at = now();
         $result = app(MidaToolRegistry::class)->execute('navigate_platform', ['destination' => 'leads'], $user);
 
         $this->assertTrue($result['ok']);

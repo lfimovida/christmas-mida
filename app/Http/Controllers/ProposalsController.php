@@ -216,7 +216,7 @@ class ProposalsController extends Controller
             $businessSector = BusinessSector::where('slug', 'insurances')->first();
             $statuses = ProposalStatus::insuranceStatuses();
             // Get team members for dropdown - include themselves
-            $teamMembers = $user->getTeamMembers();
+            $teamMembers = $user->getTeamViewScope();
             $teamMemberIds = $teamMembers->pluck('id')->toArray();
             $teamMemberIds[] = $user->id; // Include themselves
             $users = \App\Models\User::whereIn('id', $teamMemberIds)->get(['id', 'name']);
@@ -279,8 +279,9 @@ class ProposalsController extends Controller
 
             // What the query ENDED UP filtering on, which is not always what
             // the link asked for: the team branches below intersect the
-            // parameter with getTeamMembers(), and for a TeamDirector that is
-            // direct reports only. The page announces its narrowing from this,
+            // parameter with getTeamViewScope() (LF-100264: for a TeamDirector
+            // the whole structure, as on the Equipa tab; before it was direct
+            // reports only). The page announces its narrowing from this,
             // never from $requestedUserIds — otherwise the chip describes a set
             // the list does not contain (LF-1391).
             $effectiveUserIds = $requestedUserIds;
@@ -307,7 +308,7 @@ class ProposalsController extends Controller
                 }
             } else if (in_array($user_role, ['TeamDirector', 'JuniorDistrictDirector', 'CreditTeamManager'])) {
                 // DE and DDJ see their own + team's proposals
-                $teamMembers = $user->getTeamMembers();
+                $teamMembers = $user->getTeamViewScope();
                 $teamMemberIds = $teamMembers->pluck('id')->toArray();
                 $teamMemberIds[] = $user->id; // Include themselves
 
@@ -467,7 +468,7 @@ class ProposalsController extends Controller
                 }
             } else if (in_array($user_role, ['TeamDirector', 'JuniorDistrictDirector', 'CreditTeamManager'])) {
                 // DE and DDJ see their own + team's policies
-                $teamMembers = $user->getTeamMembers();
+                $teamMembers = $user->getTeamViewScope();
                 $teamMemberIds = $teamMembers->pluck('id')->toArray();
                 $teamMemberIds[] = $user->id; // Include themselves
 
@@ -944,7 +945,7 @@ class ProposalsController extends Controller
         // privacy as the Coordinator ($isCoordinator below: policyholder
         // anonymised, CC / important documents hidden). The list page already
         // let both coordinators in; the detail page 404'd the national one.
-        if (!in_array($user_role, ['CEO', 'Coordinator', 'NationalCoordinator', 'AdministrativeCoordinator', 'FinancialDirector', 'Consultant', 'TeamDirector', 'JuniorDistrictDirector', 'CreditManager'])) {
+        if (! \App\Support\InsuranceProposalViewAccess::roleAllows($user)) {
             abort(404);
         }
 
@@ -964,29 +965,11 @@ class ProposalsController extends Controller
             abort(404);
         }
 
-        // LF-100341 — a mesma regra da lista «Rever Propostas»: uma proposta
-        // criada pelo CEO é produção pessoal dele e um coordenador não a abre,
-        // nem digitando o id. Sem isto o detalhe mostrava a proposta e, através
-        // dela, a apólice que reviewPolicy() já recusa.
-        if (! \App\Support\ProductionScope::viewerMaySee($user, $proposal->creator_id !== null ? (int) $proposal->creator_id : null)) {
-            abort(404);
-        }
-
-        // CEO and Coordinator can view all proposals (no restrictions)
-        // Consultant can only view proposals they created or are assigned to
-        if ($user_role == 'Consultant' && $proposal->creator_id != $user->id && $proposal->assigned_id != $user->id) {
-            abort(403, 'Só pode ver as suas próprias propostas.');
-        }
-
-        // DE and DDJ can view their own and team's proposals (created or assigned)
-        if (in_array($user_role, ['TeamDirector', 'JuniorDistrictDirector'])) {
-            $teamMembers = $user->getTeamMembers();
-            $teamMemberIds = $teamMembers->pluck('id')->toArray();
-            $teamMemberIds[] = $user->id; // Include themselves
-
-            if (!in_array($proposal->creator_id, $teamMemberIds) && !in_array($proposal->assigned_id, $teamMemberIds)) {
-                abort(403, 'Só pode ver propostas da sua equipa.');
-            }
+        // LF-100341 (produção pessoal do CEO), Consultor (as suas), DE/DDJ (a
+        // equipa): a regra vive em InsuranceProposalViewAccess, que a Mida
+        // também usa para o contexto da página (LF-1559).
+        if ($refusal = \App\Support\InsuranceProposalViewAccess::refusal($user, $proposal)) {
+            $refusal[1] === '' ? abort($refusal[0]) : abort($refusal[0], $refusal[1]);
         }
 
         // Allow viewing proposals in any status - removed restriction to enable viewing all proposals
@@ -1292,7 +1275,9 @@ class ProposalsController extends Controller
         // with a company-wide list of every eligible user's id, name and EMAIL
         // in the props. The rule is enforced in ProcessAssignmentService (the
         // POST goes through it too); this line only mirrors it.
-        $canReassign = ProcessAssignmentService::canReassign($user);
+        // LF-100264 — and only on a proposal inside his EDIT team: a DE now
+        // opens second-level proposals (VIEW) but does not move them.
+        $canReassign = ProcessAssignmentService::canReassignProposal($user, $proposal);
 
         // Get list of assignable users (only if user can reassign)
         $assignableUsers = [];
@@ -1591,7 +1576,7 @@ class ProposalsController extends Controller
             $proposal->proposalStatusHistory()->save(ProposalStatusHistory::make([
                 'proposal_status_id' => $newStatus->id,
                 'user_id' => auth()->user()->id,
-                'description' => $validatedData['notes'] ?? null
+                'description' => \App\Services\WhatsAppConsentHistory::neutralise($validatedData['notes'] ?? null)
             ]));
 
             $proposal->save();
@@ -1865,7 +1850,9 @@ class ProposalsController extends Controller
             ]);
         }
 
-        if (!in_array($user_role, ['CreditManager', 'AdministrativeCoordinator', 'FinancialDirector', 'Trainee'])) {
+        // LF-100640 — o Formando só vê dados fictícios: um processo real é 404.
+        if (!in_array($user_role, ['CreditManager', 'AdministrativeCoordinator', 'FinancialDirector'])
+            || MockModeService::isMockModeEnabled()) {
             abort(404);
         }
 
@@ -1881,6 +1868,12 @@ class ProposalsController extends Controller
             if ($proposal->business_sector_id == 1) {
                 return redirect()->route('proposal.review-insurance-specific', ['id' => $id]);
             }
+            abort(404);
+        }
+
+        // LF-100640 — o mesmo âmbito da lista de processos: a Coordenação
+        // Administrativa só abre os seus; um processo fora dele é 404.
+        if (! \App\Support\ProcessManagementAccess::proposalsQuery($user)->whereKey($proposal->id)->exists()) {
             abort(404);
         }
 
@@ -1921,6 +1914,10 @@ class ProposalsController extends Controller
             foreach ($proposal->proposalDetails->accountHolders as $holder) {
                 $holderCCs = \App\Models\Document::where('proposal_id', $proposal->id)
                     ->where('account_holder_id', $holder->id)
+                    // LF-1104: os uploads do cliente no pedido do CC (um passaporte
+                    // leva identity_document_type) não são a identificação da
+                    // criação, e podem estar ainda por submeter.
+                    ->whereNull('funding_required_document_id')
                     ->where(function($q) {
                         $q->where('document_type', 'cc')
                           ->orWhere(function($subQ) {
@@ -1979,6 +1976,11 @@ class ProposalsController extends Controller
         }
 
         $proposal = Proposal::with('status')->where('id', $id)->firstOrFail();
+
+        // LF-100640 — o mesmo âmbito da página de revisão (GET): fora dele, 404.
+        if (! \App\Support\ProcessManagementAccess::proposalsQuery(Auth::user())->whereKey($proposal->id)->exists()) {
+            abort(404);
+        }
 
         // Check if proposal already has a funding - if so, prevent any edits
         $funding = Funding::where('proposal_id', $proposal->id)->first();
@@ -2043,7 +2045,7 @@ class ProposalsController extends Controller
             $proposal->proposalStatusHistory()->save(ProposalStatusHistory::make([
                 'proposal_status_id' => $newStatus->id,
                 'user_id' => auth()->user()->id,
-                'description' => $validatedData['notes'] ?? null
+                'description' => \App\Services\WhatsAppConsentHistory::neutralise($validatedData['notes'] ?? null)
             ]));
             $proposal->save();
 
@@ -2172,10 +2174,9 @@ class ProposalsController extends Controller
             }
 
             // Delete all documents related to the proposal
-            $documents = \App\Models\Document::where('proposal_id', $proposal->id)->get();
-            foreach ($documents as $document) {
-                DocumentStorageService::deleteDocument($document);
-            }
+            // LF-100657 (#66): mesma seleção do crédito (num seguro é só o proposal_id).
+            // LF-100657: um ficheiro que o disco recusa apagar desfaz tudo.
+            DocumentStorageService::deleteDocumentsOrFail(\App\Models\Document::ofProcess($proposal)->get());
 
             // Delete insurance proposal details and related data
             if ($insuranceProposal) {
@@ -2308,115 +2309,125 @@ class ProposalsController extends Controller
             abort(403, 'Apenas o CEO pode eliminar propostas.');
         }
 
-        try {
-            DB::beginTransaction();
+        return \App\Models\EmailAiSummary::withProcessLocks([(int) $id], function () use ($id, $user) {
+            $started = false;
+            try {
+                $proposal = Proposal::findOrFail($id);
 
-            $proposal = Proposal::findOrFail($id);
-
-            // Validate that the proposal is actually a funding proposal
-            if ($proposal->business_sector_id != 2) {
-                abort(404, 'This is not a funding proposal');
-            }
-
-            // Load proposal details (don't use with() as proposalDetails() can return null)
-            $proposal->loadProposalDetails();
-            $fundingProposal = $proposal->proposalDetails;
-
-            // Delete associated funding if exists (cascade)
-            $funding = Funding::where('proposal_id', $proposal->id)->first();
-            if ($funding) {
-                $funding->delete();
-            }
-
-            // Delete all documents related to the proposal
-            $documents = \App\Models\Document::where('proposal_id', $proposal->id)->get();
-            foreach ($documents as $document) {
-                DocumentStorageService::deleteDocument($document);
-            }
-
-            // Delete funding proposal details and related data
-            if ($fundingProposal) {
-                // Delete account holders
-                if ($fundingProposal->accountHolders) {
-                    foreach ($fundingProposal->accountHolders as $accountHolder) {
-                        $accountHolder->delete();
-                    }
+                // Validate that the proposal is actually a funding proposal
+                if ($proposal->business_sector_id != 2) {
+                    abort(404, 'This is not a funding proposal');
                 }
 
-                // Delete funding proposal
-                $fundingProposal->delete();
+                // Withdrawal callbacks must commit before opening a new erasure lifecycle.
+                \App\Services\RgpdConsentWithdrawalService::reconcileWithdrawal((int) $proposal->id);
+                \App\Models\EmailAiSummary::purgeProposal((int) $proposal->id);
+                DB::beginTransaction();
+                $started = true;
+                $erasure = \App\Services\ProcessErasureService::collectFor((int) $proposal->id);
+
+                // Load proposal details (don't use with() as proposalDetails() can return null)
+                $proposal->loadProposalDetails();
+                $fundingProposal = $proposal->proposalDetails;
+
+                // Delete associated funding if exists (cascade)
+                $funding = Funding::where('proposal_id', $proposal->id)->first();
+                if ($funding) {
+                    $funding->delete();
+                }
+
+                // Delete all documents related to the proposal
+                // LF-100657 (#66): também os ligados só a um titular deste processo.
+                // LF-100657: um ficheiro que o disco recusa apagar desfaz tudo.
+                DocumentStorageService::deleteDocumentsOrFail(\App\Models\Document::ofProcess($proposal)->get());
+
+                // Delete funding proposal details and related data
+                if ($fundingProposal) {
+                    // Delete account holders
+                    if ($fundingProposal->accountHolders) {
+                        foreach ($fundingProposal->accountHolders as $accountHolder) {
+                            $accountHolder->delete();
+                        }
+                    }
+
+                    // Delete funding proposal
+                    $fundingProposal->delete();
+                }
+
+                // Delete process notes
+                \App\Models\ProcessNote::where('proposal_id', $proposal->id)->delete();
+
+                // Delete simulation maps
+                \App\Models\FundingSimulationMap::where('proposal_id', $proposal->id)->delete();
+
+                // Delete proposal status history
+                ProposalStatusHistory::where('proposal_id', $proposal->id)->delete();
+
+                // A conversa WhatsApp, como em ProcessManagementController::delete:
+                // a FK é nullOnDelete, e sem isto as linhas ficavam sem processo,
+                // com o telefone, o texto e — desde o LF-100371 — o caminho de um
+                // ficheiro do cliente que nenhum ecrã nem retirada voltaria a alcançar.
+                \App\Models\WhatsAppMessage::where('proposal_id', $proposal->id)->delete();
+
+                // The process emails (LF-100372): no foreign key either.
+                \App\Services\ProcessEmail\AttachmentStore::deleteRowsFor((int) $proposal->id);
+                // Os emails ao cliente (LF-1459): também sem chave estrangeira.
+                \App\Services\ProcessClientEmailService::deleteRowsFor((int) $proposal->id);
+
+                // Log de emails, consentimentos RGPD, FINEs, relatórios, bancos (LF-100163,
+                // LF-100405): sem FK que apague em MyISAM. Ids e caminhos das FINEs lidos
+                // ANTES do delete do processo (com FKs ligadas ele anula/apaga as ligações);
+                // as linhas saem DEPOIS dele, para que um erro nele não deixe o processo
+                // reposto mas sem os seus dados.
+                // Delete the proposal
+                $proposal->delete();
+
+                \App\Services\ProcessErasureService::deleteRowsFor($erasure);
+
+                DB::commit();
+
+                // Os ficheiros da conversa (LF-100371), depois do commit.
+                \App\Services\WhatsAppMediaService::purgeFilesFor((int) $proposal->id);
+                \App\Services\ProcessEmail\AttachmentStore::purgeFilesFor((int) $proposal->id);
+                \App\Services\ProcessClientEmailService::deleteFilesFor((int) $proposal->id);
+                \App\Services\ProcessErasureService::deleteFolderFor((int) $proposal->id, $erasure);
+
+                Log::info('Funding proposal deleted by CEO', [
+                    'proposal_id' => $id,
+                    'deleted_by' => $user->id,
+                ]);
+
+                if (request()->header('X-Inertia')) {
+                    return redirect()->route('proposal.review')->with('success', 'Proposta eliminada com sucesso.');
+                }
+
+                return response()->json([
+                    'success' => true,
+                    'message' => 'Funding proposal deleted successfully',
+                ]);
+
+            } catch (\Exception $e) {
+                if ($started) {
+                    DB::rollBack();
+                }
+                Log::error('Error deleting funding proposal', [
+                    'exception' => $e::class,
+                    'proposal_id' => $id,
+                    'user_id' => $user->id,
+                ]);
+
+                $fileRefused = $e instanceof \App\Exceptions\DocumentFileNotDeletedException;
+
+                if (request()->header('X-Inertia')) {
+                    return redirect()->back()->withErrors(['error' => $fileRefused ? $e->getMessage() : 'Erro ao eliminar proposta. Tenta novamente.']);
+                }
+
+                return response()->json([
+                    'success' => false,
+                    'message' => $fileRefused ? $e->getMessage() : 'Failed to delete funding proposal. Please retry.',
+                ], 500);
             }
-
-            // Delete process notes
-            \App\Models\ProcessNote::where('proposal_id', $proposal->id)->delete();
-
-            // Delete simulation maps
-            \App\Models\FundingSimulationMap::where('proposal_id', $proposal->id)->delete();
-
-            // Delete proposal status history
-            ProposalStatusHistory::where('proposal_id', $proposal->id)->delete();
-
-            // A conversa WhatsApp, como em ProcessManagementController::delete:
-            // a FK é nullOnDelete, e sem isto as linhas ficavam sem processo,
-            // com o telefone, o texto e — desde o LF-100371 — o caminho de um
-            // ficheiro do cliente que nenhum ecrã nem retirada voltaria a alcançar.
-            \App\Models\WhatsAppMessage::where('proposal_id', $proposal->id)->delete();
-
-            // The process emails (LF-100372): no foreign key either.
-            \App\Services\ProcessEmail\AttachmentStore::deleteRowsFor((int) $proposal->id);
-            // Os emails ao cliente (LF-1459): também sem chave estrangeira.
-            \App\Services\ProcessClientEmailService::deleteRowsFor((int) $proposal->id);
-
-            // Log de emails, consentimentos RGPD, FINEs, relatórios, bancos (LF-100163,
-            // LF-100405): sem FK que apague em MyISAM. Ids e caminhos das FINEs lidos
-            // ANTES do delete do processo (com FKs ligadas ele anula/apaga as ligações);
-            // as linhas saem DEPOIS dele, para que um erro nele não deixe o processo
-            // reposto mas sem os seus dados.
-            $erasure = \App\Services\ProcessErasureService::collectFor((int) $proposal->id);
-
-            // Delete the proposal
-            $proposal->delete();
-
-            \App\Services\ProcessErasureService::deleteRowsFor($erasure);
-
-            DB::commit();
-
-            // Os ficheiros da conversa (LF-100371), depois do commit.
-            \App\Services\WhatsAppMediaService::purgeFilesFor((int) $proposal->id);
-            \App\Services\ProcessEmail\AttachmentStore::purgeFilesFor((int) $proposal->id);
-            \App\Services\ProcessClientEmailService::deleteFilesFor((int) $proposal->id);
-            \App\Services\ProcessErasureService::deleteFolderFor((int) $proposal->id, $erasure);
-
-            Log::info('Funding proposal deleted by CEO', [
-                'proposal_id' => $id,
-                'deleted_by' => $user->id,
-            ]);
-
-            if (request()->header('X-Inertia')) {
-                return redirect()->route('proposal.review')->with('success', 'Proposta eliminada com sucesso.');
-            }
-
-            return response()->json([
-                'success' => true,
-                'message' => 'Funding proposal deleted successfully',
-            ]);
-
-        } catch (\Exception $e) {
-            DB::rollBack();
-            Log::error('Error deleting funding proposal: ' . $e->getMessage(), [
-                'proposal_id' => $id,
-                'user_id' => $user->id,
-            ]);
-
-            if (request()->header('X-Inertia')) {
-                return redirect()->back()->withErrors(['error' => 'Erro ao eliminar proposta: ' . $e->getMessage()]);
-            }
-
-            return response()->json([
-                'success' => false,
-                'message' => 'Failed to delete funding proposal: ' . $e->getMessage(),
-            ], 500);
-        }
+        });
     }
 
     /**
@@ -2523,6 +2534,12 @@ class ProposalsController extends Controller
 
         // Only insurance proposals (business_sector_id = 1)
         $proposal = Proposal::where('business_sector_id', 1)->findOrFail($id);
+
+        // LF-100264 — reassigning is an EDIT: the proposal itself has to be in
+        // the editor's team (getTeamMembers), not just the new assignee.
+        if (!ProcessAssignmentService::canReassignProposal($user, $proposal)) {
+            abort(403, 'Não pode reatribuir esta proposta.');
+        }
 
         // Check if already assigned to the same user (only if already assigned)
         $currentAssignedId = $proposal->assigned_id;
@@ -2676,6 +2693,57 @@ class ProposalsController extends Controller
     /**
      * Read-only detail page for imported policies (no proposal).
      */
+    /** Roles that may open a policy's detail page (LF-1374 added NationalCoordinator). */
+    public const POLICY_VIEW_ROLES = ['CEO', 'Coordinator', 'NationalCoordinator', 'AdministrativeCoordinator', 'FinancialDirector', 'Consultant', 'TeamDirector', 'JuniorDistrictDirector'];
+
+    /**
+     * Why $user may not open $policy's detail page: [status, message], or null
+     * when they may. One rule for the page and for whatever hangs off it (the
+     * team WhatsApp conversation, LF-100389), so the two can never diverge.
+     * Same order and codes as reviewPolicy always had.
+     */
+    public static function policyViewDenial(User $user, Policy $policy): ?array
+    {
+        $user_role = $user->getRoleNames()->first();
+
+        if (! in_array($user_role, self::POLICY_VIEW_ROLES, true)) {
+            return [404, ''];
+        }
+
+        // Consultant can only view their own policies
+        if ($user_role == 'Consultant' && $policy->user_id != $user->id) {
+            return [403, 'Só pode ver as suas próprias apólices.'];
+        }
+
+        // LF-100341 — um coordenador não abre uma apólice da produção pessoal
+        // do CEO (ProductionScope), nem digitando o id.
+        if (! \App\Support\ProductionScope::viewerMaySee($user, $policy->user_id !== null ? (int) $policy->user_id : null)) {
+            return [404, ''];
+        }
+
+        // DE and DDJ can view their own and team's policies
+        if (in_array($user_role, ['TeamDirector', 'JuniorDistrictDirector'])) {
+            $teamMemberIds = $user->getTeamViewScope()->pluck('id')->toArray();
+            $teamMemberIds[] = $user->id;
+
+            if (! in_array($policy->user_id, $teamMemberIds)) {
+                return [403, 'Só pode ver apólices da sua equipa.'];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Whether $user sees the CLIENT of $policy (name, NIF) on its page: a
+     * coordinator does not, unless they own the policy (LF-1374 / LF-100353).
+     */
+    public static function policyShowsClientTo(User $user, Policy $policy): bool
+    {
+        return ! self::anonymisesClientData($user->getRoleNames()->first())
+            || ClientContactVisibility::ownsClient($user, $policy->user_id);
+    }
+
     public function reviewPolicy($id): Response
     {
         $user = Auth::user();
@@ -2683,32 +2751,14 @@ class ProposalsController extends Controller
 
         // LF-1374 — NationalCoordinator alongside Coordinator: the C's tab of
         // the national dashboard links here for every policy in the network.
-        if (!in_array($user_role, ['CEO', 'Coordinator', 'NationalCoordinator', 'AdministrativeCoordinator', 'FinancialDirector', 'Consultant', 'TeamDirector', 'JuniorDistrictDirector'])) {
+        if (!in_array($user_role, self::POLICY_VIEW_ROLES, true)) {
             abort(404);
         }
 
         $policy = Policy::with(['policyStatus', 'insuranceType', 'user.roles', 'paymentSplitting', 'priceHistory'])->findOrFail($id);
 
-        // Consultant can only view their own policies
-        if ($user_role == 'Consultant' && $policy->user_id != $user->id) {
-            abort(403, 'Só pode ver as suas próprias apólices.');
-        }
-
-        // LF-100341 — um coordenador não abre uma apólice da produção pessoal
-        // do CEO (ProductionScope), nem digitando o id.
-        if (! \App\Support\ProductionScope::viewerMaySee($user, $policy->user_id !== null ? (int) $policy->user_id : null)) {
-            abort(404);
-        }
-
-        // DE and DDJ can view their own and team's policies
-        if (in_array($user_role, ['TeamDirector', 'JuniorDistrictDirector'])) {
-            $teamMembers = $user->getTeamMembers();
-            $teamMemberIds = $teamMembers->pluck('id')->toArray();
-            $teamMemberIds[] = $user->id;
-
-            if (!in_array($policy->user_id, $teamMemberIds)) {
-                abort(403, 'Só pode ver apólices da sua equipa.');
-            }
+        if ($denial = self::policyViewDenial($user, $policy)) {
+            abort($denial[0], $denial[1]);
         }
 
         $numberHistory = \Illuminate\Support\Facades\DB::table('policy_number_changes as pnc')
@@ -2751,6 +2801,11 @@ class ProposalsController extends Controller
         }
 
         return Inertia::render('Proposal/ReviewPolicy', [
+            // LF-1140 — the receipts Real Vida still has open on this policy,
+            // each with its Multibanco reference (null = «sem referência MB»).
+            // Behind the same guards as the page itself: whoever may open the
+            // policy sees its receipts; nobody else reaches this line.
+            'mbReceipts' => \App\Support\PolicyMbReceipts::for($policy->id),
             'policy' => $policyPayload,
             'userRole' => $user_role,
             'isCoordinator' => $isCoordinator,
@@ -2758,6 +2813,9 @@ class ProposalsController extends Controller
             // null quando não há razão para ligar (ou para Coordenadores):
             // o campo nem aparece na página.
             'clientContact' => $clientContact,
+            // LF-100389 — conversa WhatsApp da equipa de Seguros (null com a
+            // flag desligada ou para quem não vê o cliente desta apólice).
+            'teamWhatsApp' => \App\Services\TeamWhatsApp\TeamWhatsApp::panelForPolicy($user, $policy),
         ]);
     }
 

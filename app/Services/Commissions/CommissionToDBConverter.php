@@ -74,19 +74,36 @@ class CommissionToDBConverter
                 // tem de voltar à MESMA linha, não à primeira. As linhas são
                 // gravadas pela ordem do resumo, por isso a posição sobrevive à
                 // regeneração enquanto o resumo tiver a mesma forma.
+                // LF-100428: quando a linha traz `line_key` (o caminho que a
+                // gerou), é ela que manda — a posição muda com a ordem dos
+                // subordinados. `key_position` desempata linhas com a mesma chave.
                 $positionOf = [];
+                $keyPositionOf = [];
+                $groupSizeOf = [];
                 $seenPerKey = [];
+                $seenPerLineKey = [];
+                $groupOf = [];
                 foreach (CommissionPolicy::whereIn('commission_id', $ids)->orderBy('commission_id')->orderBy('id')
-                    ->get(['id', 'commission_id', 'type', 'status', 'policy_number']) as $cp) {
+                    ->get(['id', 'commission_id', 'type', 'status', 'policy_number', 'line_key']) as $cp) {
                     $key = $cp->commission_id . "\0" . $cp->type . "\0" . $cp->status . "\0" . $cp->policy_number;
                     $positionOf[$cp->id] = $seenPerKey[$key] ?? 0;
                     $seenPerKey[$key] = $positionOf[$cp->id] + 1;
+                    $lineKey = $key . "\0" . ($cp->line_key ?? '');
+                    $keyPositionOf[$cp->id] = $seenPerLineKey[$lineKey] ?? 0;
+                    $seenPerLineKey[$lineKey] = $keyPositionOf[$cp->id] + 1;
+                    $groupOf[$cp->id] = $key;
+                }
+                foreach ($groupOf as $cpId => $key) {
+                    $groupSizeOf[$cpId] = $seenPerKey[$key];
                 }
                 $preservedExclusions = $preservedExclusionRows->map(fn($cp) => [
                     'policy_number' => $cp->policy_number,
                     'type' => $cp->type,
                     'status' => $cp->status,
                     'position' => $positionOf[$cp->id] ?? 0,
+                    'line_key' => $cp->line_key,
+                    'key_position' => $keyPositionOf[$cp->id] ?? 0,
+                    'group_size' => $groupSizeOf[$cp->id] ?? 1,
                     'excluded_at' => $cp->excluded_at,
                     'excluded_by' => $cp->excluded_by,
                     'exclusion_reason' => $cp->exclusion_reason,
@@ -201,6 +218,17 @@ class CommissionToDBConverter
                 }
             }
 
+            // LF-1393 — «recebe comissões» desligado no mês: depois dos acertos
+            // de exclusão de cima (que recalculam líquido e dívida), volta-se a
+            // impor a regra: nada a pagar, nada descontado, dívida = as
+            // devoluções que ficaram (já sem as excluídas pela DF).
+            if ($commissionSummary->payout_off) {
+                $commissionSummary->net_amount = 0.0;
+                $commissionSummary->retention_fund = 0.0;
+                $commissionSummary->cancellation_debt_deducted = 0.0;
+                $commissionSummary->cancellation_debt_created = round(max(0.0, $commissionSummary->commission_refund_total), 2);
+            }
+
             // Check if commission summary has any meaningful data
             // Only count wallet if there's actual commission to receive (not just API value with locked wallet)
             $walletCommission = $commissionSummary->getPersonalWallet()->commission_receivable ?? 0;
@@ -235,6 +263,8 @@ class CommissionToDBConverter
                 'total_charged' => $commissionSummary->total_charged,
                 'cancellation_debt_created' => $commissionSummary->cancellation_debt_created,
                 'cancellation_debt_deducted' => $commissionSummary->cancellation_debt_deducted,
+                // LF-1393 — gravada sem pagamento («recebe comissões» desligado).
+                'payout_off' => $commissionSummary->payout_off,
             ]);
 
             // Create ledger entry if new cancellation debt was generated this month
@@ -347,22 +377,29 @@ class CommissionToDBConverter
             // We match by (policy_number, type, status) since IDs change on regeneration.
             if (!empty($preservedExclusions ?? [])) {
                 $reapplied = 0;
+                // A mesma regra que sumRecomputedExclusions() usou para a soma
+                // (matchExclusionsToRows): a marcação e o valor descontado
+                // apontam sempre para a mesma linha.
+                $byBucket = [];
                 foreach ($preservedExclusions as $exc) {
-                    // Pela posição (ver acima): com a mesma apólice duas vezes no
-                    // balde, cada exclusão marca a SUA linha. Se a posição já não
-                    // existir (o balde encolheu) ou já estiver marcada, cai na
-                    // primeira linha ainda não excluída, como antes.
+                    $byBucket[$exc['type'] . "\0" . $exc['status'] . "\0" . $exc['policy_number']][] = $exc;
+                }
+                foreach ($byBucket as $exclusions) {
+                    $first = $exclusions[0];
                     $candidates = CommissionPolicy::where('commission_id', $commission->id)
-                        ->where('policy_number', $exc['policy_number'])
-                        ->where('type', $exc['type'])
-                        ->where('status', $exc['status'])
+                        ->where('policy_number', $first['policy_number'])
+                        ->where('type', $first['type'])
+                        ->where('status', $first['status'])
                         ->orderBy('id')
-                        ->get();
-                    $row = $candidates->get((int) ($exc['position'] ?? 0));
-                    if (!$row || $row->excluded_at !== null) {
-                        $row = $candidates->first(fn ($c) => $c->excluded_at === null);
-                    }
-                    if ($row) {
+                        ->get()
+                        ->values();
+                    $matches = self::matchExclusionsToRows($exclusions, $candidates->pluck('line_key')->all());
+                    foreach ($exclusions as $i => $exc) {
+                        $row = isset($matches[$i]) ? $candidates->get($matches[$i]) : null;
+                        if (!$row) {
+                            Log::warning("LF-100428: exclusion of {$exc['policy_number']} ({$exc['type']}/{$exc['status']}, line " . ($exc['line_key'] ?? '-') . ") not re-applied on commission {$commission->id}: that line is no longer generated");
+                            continue;
+                        }
                         $row->excluded_at = $exc['excluded_at'];
                         $row->excluded_by = $exc['excluded_by'];
                         $row->exclusion_reason = $exc['exclusion_reason'];
@@ -399,11 +436,11 @@ class CommissionToDBConverter
                 continue;
             }
             $key = ($exc['type'] ?? '') . "\0" . ($exc['policy_number'] ?? '');
-            $byKey[$key][] = (int) ($exc['position'] ?? 0);
+            $byKey[$key][] = $exc;
         }
 
         $total = 0.0;
-        foreach ($byKey as $key => $positions) {
+        foreach ($byKey as $key => $exclusions) {
             [$type, $policyNumber] = explode("\0", $key, 2);
 
             $fresh = self::freshRowsFor($summary, $type, $status)
@@ -412,20 +449,99 @@ class CommissionToDBConverter
                 ->reject(fn ($row) => in_array($status, ['C', 'R'], true) && ($row['total_commission'] ?? 0) == 0)
                 ->values();
 
-            $used = [];
-            foreach ($positions as $position) {
-                $index = ($fresh->has($position) && !isset($used[$position]))
-                    ? $position
-                    : $fresh->keys()->first(fn ($i) => !isset($used[$i]));
-                if ($index === null) {
-                    continue;
+            $matches = self::matchExclusionsToRows(
+                $exclusions,
+                $fresh->map(fn ($row) => isset($row['line_key']) ? self::storedLineKey($row['line_key']) : null)->all()
+            );
+            foreach ($matches as $index) {
+                if ($index !== null) {
+                    $total += (float) ($fresh[$index]['total_commission'] ?? 0);
                 }
-                $used[$index] = true;
-                $total += (float) ($fresh[$index]['total_commission'] ?? 0);
             }
         }
 
         return round($total, 2);
+    }
+
+    /**
+     * Que linha fresca recebe cada exclusão preservada de UM balde (apólice,
+     * tipo, estado). A soma (sumRecomputedExclusions) e a marcação (reposição
+     * em saveToDatabase) chamam ambas isto, com as linhas pela mesma ordem.
+     *
+     * LF-100428: com `line_key` (o caminho que gerou a linha), a exclusão segue
+     * a linha com a mesma chave, seja qual for a ordem ou o valor; se esse
+     * caminho já não existir e o balde tinha mais do que uma linha, a exclusão
+     * não passa para outra (a DF não a excluiu). Uma exclusão sem chave (linhas
+     * gravadas antes do LF-100428) ou sozinha no seu balde segue a regra antiga:
+     * a mesma posição, senão a primeira linha livre.
+     *
+     * @param  array<int, array{position?:int, line_key?:?string, key_position?:int, group_size?:int}>  $exclusions
+     * @param  array<int, ?string>  $freshKeys  line_key de cada linha fresca, pela ordem gravada
+     * @return array<int, int|null>  índice da exclusão => índice da linha (null = não se aplica)
+     */
+    private static function matchExclusionsToRows(array $exclusions, array $freshKeys): array
+    {
+        $freshKeys = array_values($freshKeys);
+        $used = [];
+        $matches = [];
+        $firstFree = function (array $indexes) use (&$used): ?int {
+            foreach ($indexes as $index) {
+                if (!isset($used[$index])) {
+                    return $index;
+                }
+            }
+            return null;
+        };
+
+        // 1.º as que têm caminho: assim uma exclusão antiga sem chave não
+        // ocupa a linha que uma com chave reconhece como sua.
+        foreach ($exclusions as $i => $exc) {
+            $lineKey = $exc['line_key'] ?? null;
+            if ($lineKey === null || $lineKey === '') {
+                continue;
+            }
+            $sameKey = array_keys($freshKeys, $lineKey, true);
+            if ($sameKey === []) {
+                continue;
+            }
+            $index = $sameKey[(int) ($exc['key_position'] ?? 0)] ?? null;
+            if ($index === null || isset($used[$index])) {
+                $index = $firstFree($sameKey);
+            }
+            if ($index !== null) {
+                $used[$index] = true;
+                $matches[$i] = $index;
+            }
+        }
+
+        foreach ($exclusions as $i => $exc) {
+            if (array_key_exists($i, $matches)) {
+                continue;
+            }
+            $hasKey = ($exc['line_key'] ?? null) !== null && ($exc['line_key'] ?? '') !== '';
+            if ($hasKey && (int) ($exc['group_size'] ?? 1) > 1) {
+                $matches[$i] = null;
+                continue;
+            }
+            $position = (int) ($exc['position'] ?? 0);
+            $index = (array_key_exists($position, $freshKeys) && !isset($used[$position]))
+                ? $position
+                : $firstFree(array_keys($freshKeys));
+            if ($index !== null) {
+                $used[$index] = true;
+            }
+            $matches[$i] = $index;
+        }
+
+        ksort($matches);
+
+        return $matches;
+    }
+
+    /** A line_key tal como fica gravada (a coluna tem 255 carateres). */
+    private static function storedLineKey($lineKey): ?string
+    {
+        return $lineKey === null || $lineKey === '' ? null : mb_substr((string) $lineKey, 0, 255);
     }
 
     /**
@@ -580,6 +696,7 @@ class CommissionToDBConverter
                 'complementary_commission' => $policy['complementary_commission'] ?? 0,
                 'months_paid' => $policy['months_paid'] ?? 0,
                 'user_id' => $userId,
+                'line_key' => self::storedLineKey($policy['line_key'] ?? null),
             ]);
             
             Log::info("Commission {$commission->id}: Created policy {$policyRecord->id} - {$policyDBData->number} for user {$userId}");

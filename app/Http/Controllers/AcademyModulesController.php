@@ -58,6 +58,12 @@ class AcademyModulesController extends Controller
         ]);
     }
 
+    /** LF-100654: tipos (detetados no ficheiro) servidos inline; = VIDEO_MIMES. */
+    private const STREAM_INLINE_MIMES = [
+        'video/mp4', 'video/quicktime', 'video/x-msvideo', 'video/x-matroska',
+        'video/webm', 'video/mpeg', 'video/3gpp',
+    ];
+
     // Accepted video upload size: config-driven (ACADEMY_VIDEO_MAX_UPLOAD_MB),
     // bounded by PHP's own limits — see App\Support\UploadLimit (LF-100061).
     private const VIDEO_MIMES = 'mimetypes:video/mp4,video/quicktime,video/x-msvideo,video/x-matroska,video/webm,video/mpeg,video/3gpp';
@@ -112,6 +118,12 @@ class AcademyModulesController extends Controller
             // Presence check, not ->boolean() — the flag carries the numeric
             // limit (upload_error=64), which filter_var()'s BOOLEAN reads as false.
             'uploadTooLarge' => $request->filled('upload_error'),
+            // LF-100445 — vídeos pedidos à Mida a partir de um guião.
+            // LF-100597 — painel atrás de ACADEMY_VIDEO_GENERATION_ENABLED.
+            'videoGenerationEnabled' => \App\Support\Features::academyVideoGeneration(),
+            'videoGenerations' => \App\Support\Features::academyVideoGeneration() ? AcademyVideoGenerationsController::forModule($module) : [],
+            'videoGeneratorConfigured' => \App\Support\Features::academyVideoGeneration() && AcademyVideoGenerationsController::workerConfigured(),
+            'scriptMaxChars' => \App\Models\AcademyVideoGeneration::MAX_SCRIPT_CHARS,
         ]);
     }
 
@@ -159,7 +171,20 @@ class AcademyModulesController extends Controller
 
         // Delete videos that are no longer present in the submitted list.
         $keptIds = collect($videos)->pluck('id')->filter()->map(fn ($id) => (int) $id)->all();
+        // LF-100445 — só se apagam vídeos que o formulário CONHECIA quando foi
+        // aberto (`loaded_video_ids`). Um vídeo que a Mida acabou de gerar
+        // enquanto o staff tinha a página aberta não vem na lista e, sem isto,
+        // gravar o formulário apagava-o. Vem como texto («1,2,3», ou vazio num
+        // módulo sem vídeos: uma lista vazia não viaja num FormData). Um cliente
+        // antigo (sem o campo) mantém o comportamento de sempre.
+        $loadedIds = $request->has('loaded_video_ids')
+            ? collect(explode(',', (string) $request->input('loaded_video_ids', '')))
+                ->map(fn ($id) => (int) trim($id))->filter()->values()->all()
+            : null;
         foreach ($module->videos as $existing) {
+            if ($loadedIds !== null && !in_array($existing->id, $loadedIds, true)) {
+                continue;
+            }
             if (!in_array($existing->id, $keptIds, true)) {
                 $this->deleteVideoFile($existing);
                 $existing->delete();
@@ -332,18 +357,25 @@ class AcademyModulesController extends Controller
             abort(404, 'Vídeo não encontrado.');
         }
 
-        $mime = $video->mime_type ?: ($disk->mimeType($video->path) ?: 'application/octet-stream');
+        // LF-100654: o tipo vem do CONTEÚDO do ficheiro, nunca do que o autor
+        // declarou no upload. Só se serve inline um video/* da lista; qualquer
+        // outra coisa (ex.: HTML com extensão .mp4) vai como descarga opaca.
+        $detected = $disk->mimeType($video->path) ?: 'application/octet-stream';
+        $inline = in_array($detected, self::STREAM_INLINE_MIMES, true);
 
         $response = response()->file($disk->path($video->path), [
-            'Content-Type' => $mime,
+            'Content-Type' => $inline ? $detected : 'application/octet-stream',
             'Accept-Ranges' => 'bytes',
+            'X-Content-Type-Options' => 'nosniff',
         ]);
 
         // Content-Disposition via a API do Symfony: gera o filename* (RFC 5987)
         // correto para nomes com acentos (PT) + um fallback ASCII, em vez de um
         // cabeçalho montado à mão.
         $response->setContentDisposition(
-            \Symfony\Component\HttpFoundation\ResponseHeaderBag::DISPOSITION_INLINE,
+            $inline
+                ? \Symfony\Component\HttpFoundation\ResponseHeaderBag::DISPOSITION_INLINE
+                : \Symfony\Component\HttpFoundation\ResponseHeaderBag::DISPOSITION_ATTACHMENT,
             $video->original_name ?: basename($video->path)
         );
 

@@ -1,6 +1,6 @@
 Editor de administração que controla os textos, imagens e ligações apresentados na página inicial do portal.
 
-![Conteúdo da Homepage](/img/manual/conteudo-da-homepage.png)
+![Conteúdo da página inicial](/img/manual/conteudo-da-homepage.png)
 
 ## O que é
 
@@ -8,7 +8,7 @@ Permite personalizar o conteúdo editorial da Página Inicial: a secção de boa
 
 ## Como aceder
 
-Na Página Inicial, na **Área Administrativa**, abra o cartão **Conteúdo da Homepage** (`/admin/conteudo-homepage`). Disponível apenas para as funções com acesso (Diretor(a) de Marketing, CEO e Super Admin).
+Na Página Inicial, na **Área Administrativa**, abra o cartão **Conteúdo da página inicial** (`/admin/conteudo-homepage`). Disponível apenas para as funções com acesso (Diretor(a) de Marketing, CEO e Super Admin).
 
 ## Passo a passo
 

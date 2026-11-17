@@ -3,12 +3,15 @@
 namespace App\Http\Controllers;
 
 use App\Models\GeneralSetting;
+use App\Models\InternalCreditSimulation;
 use App\Models\Lead;
 use App\Models\LeadCreditSimulation;
 use App\Models\LeadPerson;
 use App\Services\CreditSimulatorService;
 use App\Services\CreditSimulatorSettings;
+use App\Services\LeadCaptureService;
 use App\Services\Insurance\RealVidaHabitacaoSimulator;
+use App\Services\Rvs\RvsOutageAlerter;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
@@ -205,9 +208,13 @@ class CreditSimulatorController extends Controller
         // inputs, e o passo de contacto anterior — se o houve — dizia respeito
         // à simulação anterior. A lead dessa fica na base de dados como está;
         // se a pessoa voltar a pedir contacto, o dedupe reaproveita-a.
-        session([self::SESSION_KEY => [
+        // LF-100637 — só a lead que esta sessão provou continua: quem refaz a
+        // simulação na mesma visita é a mesma pessoa.
+        $provenLeadId = session(self::SESSION_KEY . '.lead_id');
+        session([self::SESSION_KEY => array_filter([
             'inputs' => $this->simulationInputs($validated),
-        ]]);
+            'lead_id' => $provenLeadId,
+        ], fn ($value) => $value !== null)]);
 
         return redirect()->route('credit-simulator.public.results');
     }
@@ -375,7 +382,9 @@ class CreditSimulatorController extends Controller
         //    pessoa. A antiga — e o consultor que a ganhou — não se toca; o
         //    histórico está a um clique no detalhe («Outras leads desta
         //    pessoa»). Isto substitui a «reabertura» de leads fechadas.
-        $person = LeadPerson::resolveFor($email, $phone, $name);
+        // LF-100637 — a pessoa encontra-se, mas um contacto por provar não lhe
+        // acrescenta nada (mais abaixo, só com os contactos confirmados).
+        $person = LeadPerson::resolveFor($email, $phone, $name, false);
         $previousLeads = $person
             ? $person->leads()
                 ->where('source', Lead::SOURCE_CREDIT_SIMULATOR)
@@ -385,6 +394,15 @@ class CreditSimulatorController extends Controller
             : collect();
         $lead = $previousLeads->first(fn (Lead $candidate) => ! $candidate->isClosed());
         $isNew = $lead === null;
+        // LF-100637 — um email ou telefone alheio não prova nada: só altera a
+        // lead aberta quem traz os dois contactos que ela já tem, ou a sessão
+        // que a criou ou já a provou (state['lead_id']; quem pediu o email e a
+        // seguir a chamada na mesma página). O resto fica como entrada na
+        // cronologia, e a equipa é avisada.
+        $contactsUnconfirmed = ! $isNew
+            && (int) ($state['lead_id'] ?? 0) !== (int) $lead->id
+            && ! LeadCaptureService::corroborates($lead, $email, $phone);
+        $submittedContacts = array_values(array_filter([$email, $phone !== null ? (Lead::normaliseE164($phone) ?? $phone) : null]));
         // A lead mais recente (fechada) da pessoa, quando a de agora é nova:
         // é o que o aviso interno e a cronologia contam à equipa.
         $latestClosed = $isNew ? $previousLeads->first() : null;
@@ -411,7 +429,7 @@ class CreditSimulatorController extends Controller
         // de saber.
         $returning = $lead !== null && ! $this->withinDedupeWindow($lead);
 
-        DB::transaction(function () use (&$lead, $person, $previousLeads, $latestClosed, $name, $email, $phone, $simulationAttributes) {
+        DB::transaction(function () use (&$lead, $person, $previousLeads, $latestClosed, $name, $email, $phone, $simulationAttributes, $contactsUnconfirmed, $submittedContacts) {
             if ($lead === null) {
                 $lead = new Lead([
                     'source' => Lead::SOURCE_CREDIT_SIMULATOR,
@@ -445,12 +463,27 @@ class CreditSimulatorController extends Controller
                 return;
             }
 
+            // LF-100637 — sem os dois contactos, a lead e a sua simulação ficam
+            // como estão; a submissão é só uma entrada na cronologia.
+            if ($contactsUnconfirmed) {
+                $this->logSimulation(
+                    $lead,
+                    $simulationAttributes,
+                    (int) ($lead->creditSimulation?->submission_count ?? 0) + 1,
+                    $submittedContacts,
+                    true
+                );
+
+                return;
+            }
+
+            $person?->addContacts($email, $phone, $name);
+
             // Lead aberta: acrescenta-se. Nos contactos só se preenche o que
-            // FALTA — quem pediu a chamada só com o telefone e volta com
-            // telefone + email fica com os dois; um contacto diferente do que
-            // a lead já tem não a reescreve (uma submissão pública com um
-            // número alheio não pode trocar o email de uma lead em curso) —
-            // fica anotado na entrada da simulação, para a equipa ver.
+            // FALTA; um contacto diferente do que a lead já tem não a reescreve
+            // (uma submissão pública com um número alheio não pode trocar o
+            // email de uma lead em curso) — fica anotado na entrada da
+            // simulação, para a equipa ver.
             $dirty = false;
             if ($lead->email === null && $email !== null) {
                 $lead->email = $email;
@@ -501,8 +534,8 @@ class CreditSimulatorController extends Controller
         // a simulação: mandar outro email por cada carregar do botão treinava
         // a equipa a ignorá-los. Gated pelas Definições de Email e best
         // effort: um email que falha nunca parte a submissão pública.
-        if ($isNew || $returning) {
-            $this->notifyNewLead($lead, $returning, $previousLeads, $latestClosed);
+        if ($contactsUnconfirmed ? LeadCaptureService::claimUnconfirmedAlert($lead) : ($isNew || $returning)) {
+            $this->notifyNewLead($lead, $returning, $previousLeads, $latestClosed, $contactsUnconfirmed ? $submittedContacts : null);
         }
 
         // Só se regista uma ALTERAÇÃO de estado (ver a nota longa em
@@ -532,7 +565,11 @@ class CreditSimulatorController extends Controller
         // mostrasse «registámos o seu pedido para receber por email» a quem só
         // pediu uma chamada, qualquer pessoa com um número alheio ficava a
         // saber que esse número já era uma lead nossa (e o que tinha pedido).
-        $state['lead_id'] = $lead->id;
+        // LF-100637 — a chave é a prova da sessão: nunca sai de uma submissão por
+        // confirmar.
+        if (! $contactsUnconfirmed) {
+            $state['lead_id'] = $lead->id;
+        }
         $state['contact'] = [
             'request_email' => $requestEmail || (bool) ($state['contact']['request_email'] ?? false),
             'request_call' => $requestCall || (bool) ($state['contact']['request_call'] ?? false),
@@ -554,11 +591,14 @@ class CreditSimulatorController extends Controller
      * são os contactos desta submissão que NÃO são os da lead — ficam na
      * entrada, porque a lead não os reescreve.
      */
-    private function logSimulation(Lead $lead, array $attributes, int $submissionNumber, array $differingContacts = []): void
+    private function logSimulation(Lead $lead, array $attributes, int $submissionNumber, array $differingContacts = [], bool $unconfirmed = false): void
     {
         $note = ($submissionNumber === 1 ? 'Simulação' : 'Nova simulação') . ' no Simulador de Crédito: ' . $this->simulationNote($attributes);
         if ($differingContacts) {
             $note .= ' Contacto indicado nesta submissão: ' . implode(' · ', $differingContacts) . ' (a lead mantém os contactos que já tinha).';
+        }
+        if ($unconfirmed) {
+            $note .= ' Contactos não confirmados: a lead e a sua simulação não foram alteradas.';
         }
 
         $lead->logActivity('simulation', null, $note, [
@@ -693,7 +733,9 @@ class CreditSimulatorController extends Controller
         $contact = $state['contact'] ?? null;
 
         return [
-            'submitted' => ! empty($state['lead_id']) && is_array($contact),
+            // LF-100637 — só o contacto: state['lead_id'] é a prova da sessão, e a
+            // página não pode distinguir quem caiu numa lead de outra pessoa.
+            'submitted' => is_array($contact),
             'requestEmail' => (bool) ($contact['request_email'] ?? false),
             'requestCall' => (bool) ($contact['request_call'] ?? false),
             'emailSent' => (bool) ($contact['email_sent'] ?? false),
@@ -709,7 +751,10 @@ class CreditSimulatorController extends Controller
                 : 'Registámos o seu pedido para receber a simulação por email.';
         }
         if ($requestCall) {
-            $parts[] = 'Um gestor de crédito vai contactá-lo em breve.';
+            // LF-100637 — verdade em todos os casos (uma submissão por confirmar
+            // fica na cronologia) e igual em todos: não revela se o contacto já
+            // tinha uma lead.
+            $parts[] = 'Registámos o seu pedido de contacto.';
         }
 
         return implode(' ', $parts) ?: 'Obrigado, registámos o seu pedido.';
@@ -898,12 +943,46 @@ class CreditSimulatorController extends Controller
     {
         $validated = $request->validate($this->simulationRules($request, includeIncome: true), $this->simulationMessages());
 
-        $result = $this->runSimulation($simulator, $insurer, $this->simulationInputs($validated));
+        $inputs = $this->simulationInputs($validated);
+        $result = $this->runSimulation($simulator, $insurer, $inputs);
+
+        $this->recordInternalSimulation($request, $inputs);
 
         return response()->json([
             'scenarios' => $result['scenarios'],
             'insurance_unavailable' => $result['insurance_unavailable'],
         ]);
+    }
+
+    /**
+     * LF-1404 — o histórico (/simulacoes/historico): uma linha por simulação
+     * interna, com o resumo e sem dados do cliente (nem rendimento, nem datas
+     * de nascimento). Não cria lead: o Centro de Leads é para o site.
+     *
+     * O Formando simula em modo de treino (MockModeService) e as simulações de
+     * seguros dele também não chegam à BD: aqui fica igual. Uma falha a gravar
+     * não tira o resultado a quem simulou; o aviso leva só a classe.
+     */
+    private function recordInternalSimulation(Request $request, array $inputs): void
+    {
+        if (\App\Services\MockModeService::isMockModeEnabled()) {
+            return;
+        }
+
+        try {
+            InternalCreditSimulation::create([
+                'user_id' => $request->user()->id,
+                'financing_type' => (string) $inputs['financing_type'],
+                'loan_amount' => $inputs['loan_amount'],
+                'acquisition_value' => $inputs['acquisition_value'],
+                'term_years' => $inputs['term_years'],
+                'holders' => empty($inputs['birth_date_2']) ? 1 : 2,
+            ]);
+        } catch (\Throwable $e) {
+            Log::warning('Simulador de crédito interno: falha ao gravar o histórico', [
+                'exception' => get_class($e),
+            ]);
+        }
     }
 
     // ---------------------------------------------------------------- interno
@@ -1013,7 +1092,7 @@ class CreditSimulatorController extends Controller
             // há IMT/Selo da aquisição — ver CreditSimulatorService.
             'financing_type' => ['nullable', 'string', 'in:'.implode(',', CreditSimulatorService::financingTypes())],
             'term_years' => [
-                'required', 'integer', 'min:'.$minTerm, 'max:'.RealVidaHabitacaoSimulator::MAX_TERM_YEARS,
+                'required', 'integer', 'min:'.$minTerm,
                 // LF-14 — idade limite: o crédito tem de estar pago aos 75 (o
                 // prazo máximo sai da idade do proponente mais velho). Datas
                 // inválidas/ausentes não fazem falhar aqui — a regra própria da
@@ -1022,7 +1101,7 @@ class CreditSimulatorController extends Controller
                     $maxByAge = CreditSimulatorService::maxTermYearsByAge(
                         [$request->input('birth_date_1'), $request->input('birth_date_2')],
                         $maxAgeAtPayoff,
-                        RealVidaHabitacaoSimulator::MAX_TERM_YEARS
+                        CreditSimulatorService::maxTermYears()
                     );
 
                     // LF-100235 — com o proponente já na idade limite (ou perto
@@ -1044,6 +1123,16 @@ class CreditSimulatorController extends Controller
                         return;
                     }
 
+                    // LF-1726 — o teto (40) e a idade numa só regra, com UMA
+                    // mensagem: a do limite que de facto manda. Com 50 anos e 45
+                    // de prazo é a idade (25), não o teto; com 25 anos e 45 é o
+                    // teto. Assim o servidor diz o mesmo que o formulário.
+                    $ceiling = CreditSimulatorService::maxTermYears();
+                    if ((int) $value > $ceiling && $maxByAge >= $ceiling) {
+                        $fail(sprintf('O prazo máximo do crédito à habitação é de %d anos.', $ceiling));
+
+                        return;
+                    }
                     if ((int) $value > $maxByAge) {
                         $fail(sprintf(
                             'Com a idade indicada, o prazo máximo é de %d anos: o crédito tem de estar pago aos %d anos.',
@@ -1157,7 +1246,7 @@ class CreditSimulatorController extends Controller
         return [
             'minLoanAmount' => (float) config('credit_simulator.min_loan_amount', 25000),
             'minTermYears' => max(1, (int) config('credit_simulator.min_term_years', 5)),
-            'maxTermYears' => RealVidaHabitacaoSimulator::MAX_TERM_YEARS,
+            'maxTermYears' => CreditSimulatorService::maxTermYears(),
             'minBirthDate' => now()->subYears(self::MAX_AGE_YEARS)->format('Y-m-d'),
             'maxBirthDate' => now()->subDay()->format('Y-m-d'),
             // LF-14 — o frontend usa a idade limite para calcular o prazo máximo
@@ -1200,7 +1289,7 @@ class CreditSimulatorController extends Controller
      * registada e engolida — a pessoa do outro lado tem de ver os resultados
      * dela, aconteça o que acontecer ao email.
      */
-    private function notifyNewLead(Lead $lead, bool $returning = false, $previousLeads = null, ?Lead $latestClosed = null): void
+    private function notifyNewLead(Lead $lead, bool $returning = false, $previousLeads = null, ?Lead $latestClosed = null, ?array $unconfirmedContacts = null): void
     {
         $simulation = $lead->creditSimulation;
 
@@ -1221,6 +1310,9 @@ class CreditSimulatorController extends Controller
                 // LF-1137 — a pessoa já tinha esta lead aberta e voltou a
                 // simular (fora da janela de dedupe).
                 'returning' => $returning,
+                // LF-100637 — a submissão casou por um contacto sem os restantes.
+                'contacts_unconfirmed' => $unconfirmedContacts !== null,
+                'submitted_contacts' => $unconfirmedContacts,
                 // LF-1137 (André, 05/09, tarde) — pessoa já conhecida: tinha
                 // leads do simulador, todas fechadas; esta é uma lead NOVA
                 // ligada à mesma pessoa. As antigas ficam como estão.
@@ -1492,6 +1584,8 @@ class CreditSimulatorController extends Controller
     {
         $quotes = [];
         $insurerDown = false;
+        $liveCalls = 0;
+        $liveFailed = false;
 
         foreach (CreditSimulatorService::scenarioDefinitions() as $def) {
             $type = $def['type'];
@@ -1507,22 +1601,25 @@ class CreditSimulatorController extends Controller
                 continue;
             }
 
+            $rates = self::quoteRates($def);
+
             try {
                 $quote = $insurer->quoteMonthly([
                     'birth_date_1' => $inputs['birth_date_1'],
                     'birth_date_2' => $inputs['birth_date_2'],
                     'capital' => $inputs['loan_amount'],
                     'term_years' => $inputs['term_years'],
-                    // Os MESMOS valores que vão para as linhas "Spread"/"TAN"
-                    // do mapa — ver CreditSimulatorService::scenarioDefinitions().
-                    'spread' => $def['spread'] ?? 0,
-                    'euribor' => $def['euribor'],
+                    'spread' => $rates['spread'],
+                    'euribor' => $rates['euribor'],
                 ]);
+                $liveCalls++;
                 $monthly = $quote['monthly'] ?? null;
                 $quotes[$type] = is_numeric($monthly) && $monthly > 0 ? (float) $monthly : false;
                 $insurerDown = $quotes[$type] === false;
+                $liveFailed = $liveFailed || $insurerDown;
             } catch (\RuntimeException $e) {
                 // Validação nossa ou recusa de negócio explicada pelo segurador.
+                $liveFailed = true;
                 Log::info('Simulador de crédito: seguro de vida indisponível', [
                     'cenario' => $type,
                     'motivo' => self::logSafe($e->getMessage()),
@@ -1530,6 +1627,12 @@ class CreditSimulatorController extends Controller
                 $quotes[$type] = false;
                 $insurerDown = true;
             } catch (\Throwable $e) {
+                // LF-100261: só a avaria DELES (5xx / 401 / sem resposta) conta.
+                $liveFailed = true;
+                $status = $e instanceof \App\Exceptions\InsurerHttpException ? $e->status : null;
+                if ($e instanceof \Illuminate\Http\Client\ConnectionException || ($status !== null && ($status >= 500 || $status === 401))) {
+                    RvsOutageAlerter::failure('VH', $status, $e);
+                }
                 // M-6 — falha de transporte: a mensagem traz o CORPO da resposta
                 // do segurador (páginas de erro, SOAP faults, hostnames
                 // internos) e este é um caminho PÚBLICO, sem autenticação. Vai
@@ -1542,6 +1645,12 @@ class CreditSimulatorController extends Controller
                 $quotes[$type] = false;
                 $insurerDown = true;
             }
+        }
+
+        // LF-100261: no máximo UM sucesso por pedido (quatro cenários bons não
+        // podem valer por si só as «3 seguidas» da retoma).
+        if ($liveCalls > 0 && ! $liveFailed) {
+            RvsOutageAlerter::success('VH');
         }
 
         return $quotes;
@@ -1568,15 +1677,48 @@ class CreditSimulatorController extends Controller
         return $clean === '' ? '(sem detalhe)' : Str::limit($clean, 200);
     }
 
-    /** Chave das cotações em cache: mudar um input invalida-as todas. */
+    /**
+     * Chave das cotações em cache: mudar um input OU uma taxa invalida-as todas.
+     *
+     * O prémio depende do par (spread, euribor) de cada cenário (ver
+     * quoteScenarios), e a TAN é recalculada da config a cada pedido. Sem as
+     * taxas na chave, uma Euribor alterada com a simulação aberta mostrava a TAN
+     * nova ao lado de um prémio cotado com a antiga (LF-100555). The pairs are
+     * the ones quoteRates() sends to the insurer (LF-1529), so a change in how a
+     * TAN is split also invalidates quotes already cached in a session.
+     */
     private function quotesKey(array $inputs): string
     {
+        $rates = array_map(
+            fn (array $def) => [$def['type'], self::quoteRates($def)],
+            CreditSimulatorService::scenarioDefinitions()
+        );
+
         return md5(json_encode([
             $inputs['birth_date_1'] ?? null,
             $inputs['birth_date_2'] ?? null,
             $inputs['loan_amount'] ?? null,
             $inputs['term_years'] ?? null,
+            $rates,
+            // A data de início que vai para o segurador (amanhã): uma sessão
+            // aberta além da meia-noite não pode ficar com a cotação de ontem.
+            RealVidaHabitacaoSimulator::futureStartDate(null),
         ]));
+    }
+
+    /**
+     * LF-1529 — a scenario's TAN and spread (the "TAN"/"Spread" rows of the
+     * results, see CreditSimulatorService::scenarioDefinitions()) as the Euribor
+     * + spread pair the insurer accepts. One source for the quote and its cache key.
+     *
+     * @return array{euribor: float, spread: float}
+     */
+    private static function quoteRates(array $def): array
+    {
+        return RealVidaHabitacaoSimulator::ratesFor(
+            (float) $def['tan'],
+            isset($def['spread']) ? (float) $def['spread'] : null
+        );
     }
 
     private function creditDisclosure(): array

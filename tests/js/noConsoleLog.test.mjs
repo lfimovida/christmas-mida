@@ -120,7 +120,7 @@ test("a guarda está mesmo a ler resources/js inteiro, público e backoffice", (
         "Pages/Recrutamento.jsx",
         "Pages/PropertyDetails.jsx",
         "Components/Comissoes/pdfGenerator.jsx",
-        "services/comissions/get-all-comissions.js",
+        "Components/Comissoes/viewMoreCommission.jsx",
         "services/comissions-group/create-comission-group.js",
         "Pages/Academy/Quizzes/Results.jsx",
         "Pages/Proposal/BusinessSector.jsx",
@@ -130,6 +130,8 @@ test("a guarda está mesmo a ler resources/js inteiro, público e backoffice", (
         // âncoras passaram para o vizinho vivo de cada um (o PDF de comissão
         // que a app gera, o serviço de grupos que o ComissaoMonth ainda
         // importa, e a página onde a escolha do criador vive hoje).
+        // LF-100357: services/comissions/get-all-comissions.js (sem importadores)
+        // saiu e a âncora passou para o «ver mais» que os ecrãs de comissões montam.
     ]) {
         assert.ok(vigiadosRel.has(ancora), `${ancora} saiu da superfície vigiada — se mudou de sítio, corrigir o caminho aqui`);
     }

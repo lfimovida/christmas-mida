@@ -275,6 +275,12 @@ class RealEstateProcess extends Model
 
     protected static function booted(): void
     {
+        // LF-100389 — a conversa WhatsApp da equipa vai com o processo (sem FK:
+        // a tabela é polimórfica).
+        static::deleted(function (RealEstateProcess $process) {
+            \App\Services\TeamWhatsApp\TeamWhatsApp::forgetSubject(\App\Services\TeamWhatsApp\TeamWhatsApp::SUBJECT_REAL_ESTATE, (int) $process->id);
+        });
+
         static::saving(function (RealEstateProcess $process) {
             // Mesma regra do crédito: a etapa arrasta o lado da pendência,
             // excepto quando alguém o fixou à mão.
@@ -424,6 +430,21 @@ class RealEstateProcess extends Model
             ->whereNotNull('property_required_document_id');
     }
 
+    /** Os documentos dos intervenientes (LF-1482): identificação, Ficha BCFT, outros. */
+    public function clientDocuments(): HasMany
+    {
+        return $this->hasMany(Document::class, 'real_estate_process_id')
+            ->whereIn('document_type', array_values(self::CLIENT_DOCUMENT_TYPES));
+    }
+
+    /** O tipo (identity/bcft/other) de um `document_type`, ou null se não for um documento de cliente. */
+    public static function clientDocumentKind(?string $documentType): ?string
+    {
+        $kind = array_search($documentType, self::CLIENT_DOCUMENT_TYPES, true);
+
+        return $kind === false ? null : $kind;
+    }
+
     /** O material de marketing carregado no processo (flyers, plantas comerciais, vídeos). */
     public function marketingDocuments(): HasMany
     {
@@ -440,7 +461,7 @@ class RealEstateProcess extends Model
 
     /**
      * Quem vê o quê (decisão 06/09, igual ao crédito): consultor/agente só os
-     * seus; papéis de estrutura a sua estrutura (getTeamMembers); direção e o
+     * seus; papéis de estrutura a sua estrutura (getTeamViewScope); direção e o
      * Gestor(a) de Imobiliário tudo. Os restantes papéis não veem nada — o
      * controlador já os travou com 403 antes de chegar aqui.
      */
@@ -461,7 +482,9 @@ class RealEstateProcess extends Model
         }
 
         if ($user->hasAnyRole(self::STRUCTURE_ROLES)) {
-            $ids = $user->getTeamMembers()->pluck('id')->push($user->id)->unique()->all();
+            // LF-100264: listas e detalhe são VER — a equipa de ver. Mexer no
+            // processo continua no canEdit() do controlador (getTeamMembers).
+            $ids = $user->getTeamViewScope()->pluck('id')->push($user->id)->unique()->all();
 
             return $query->where(function ($q) use ($ids) {
                 $q->whereIn('creator_id', $ids)->orWhereIn('assigned_user_id', $ids);
@@ -830,6 +853,45 @@ class RealEstateProcess extends Model
 
     /** `documents.document_type` de um documento da checklist do imóvel. */
     public const PROPERTY_DOCUMENT_TYPE = 'property_document';
+
+    // ------------------------- documentos dos intervenientes (LF-1482, inc. 1)
+
+    /**
+     * `documents.document_type` dos documentos dos clientes do processo: o
+     * documento de identificação e a Ficha de Identificação de Interveniente
+     * (BCFT, Lei 83/2017, modelo do IMPIC), por interveniente, e «Outro».
+     * Dados pessoais: guardados cifrados (DocumentStorageService::
+     * storeEncryptedPersonalFile), `is_sensitive`, nunca com `house_id` (que os
+     * abriria pelo ramo dos documentos da casa). O interveniente fica em
+     * `documents.category`.
+     */
+    public const CLIENT_DOCUMENT_TYPES = [
+        'identity' => 'real_estate_identity_document',
+        'bcft' => 'real_estate_bcft_form',
+        'other' => 'real_estate_client_document',
+    ];
+
+    public const CLIENT_DOCUMENT_KIND_LABELS = [
+        'identity' => 'Documento de identificação',
+        'bcft' => 'Ficha BCFT / Identificação de Interveniente (IMPIC)',
+        'other' => 'Outro',
+    ];
+
+    /** Os intervenientes de um processo de imobiliário (o card: comprador/vendedor/proprietário). */
+    public const CLIENT_DOCUMENT_PARTIES = [
+        'comprador' => 'Comprador',
+        'vendedor' => 'Vendedor',
+        'proprietario' => 'Proprietário',
+    ];
+
+    /** Os tipos que pedem o interveniente (são sempre de uma pessoa). */
+    public const CLIENT_DOCUMENT_KINDS_WITH_PARTY = ['identity', 'bcft'];
+
+    /**
+     * O modelo oficial em branco, para descarregar e preencher à mão (o
+     * preenchimento automático e a assinatura são o incremento 2, LF-1471).
+     */
+    public const BCFT_TEMPLATE_PATH = 'modelos/impic/ficha-identificacao-interveniente-pessoa-singular.pdf';
 
     /** Origens possíveis do texto do anúncio (Margarida, 09/09). */
     public const LISTING_TEXT_SOURCES = ['mida', 'consultor'];
@@ -1237,6 +1299,12 @@ class RealEstateProcess extends Model
     public function flyers(): HasMany
     {
         return $this->hasMany(RealEstateFlyer::class)->orderByDesc('id');
+    }
+
+    /** LF-100460 — as publicações para redes sociais (imagem + legenda). */
+    public function socialPosts(): HasMany
+    {
+        return $this->hasMany(RealEstateSocialPost::class)->orderByDesc('id');
     }
 
     /**

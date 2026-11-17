@@ -3,6 +3,9 @@
 namespace App\Http\Controllers;
 
 use App\Models\User;
+use App\Models\UserPayFlagChange;
+use App\Support\PayFlags;
+use Carbon\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Inertia\Inertia;
 
@@ -278,11 +281,21 @@ class PaymentsController extends Controller
 
     public function internal()
     {
-        // For internos, only get users marked as interno (no groups)
-        // Use the exact same query logic as getUsersByGroups() to ensure consistency
-        $internos = User::where('is_interno', true)
+        // LF-1393 — os Pagamentos internos pedem salário a quem tem «recebe
+        // salário» ligado, já não ao is_interno. Este mês ou o anterior (o mês
+        // que a Financeira está a fechar): quem foi desligado este mês ainda
+        // aparece para fechar o anterior. No deploy é a mesma lista: o valor
+        // inicial de receives_salary é o is_interno.
+        $now = Carbon::now();
+        $previous = $now->copy()->startOfMonth()->subMonthNoOverflow();
+        $internos = User::where(function ($q) {
+                $q->where('receives_salary', true)
+                    ->orWhereIn('id', UserPayFlagChange::where('flag', PayFlags::SALARY)->select('user_id'));
+            })
             ->with('roles')
             ->get()
+            ->filter(fn (User $user) => PayFlags::receivesSalary($user, $now->year, $now->month)
+                || PayFlags::receivesSalary($user, $previous->year, $previous->month))
             ->map(function($user) {
                 return [
                     'id' => $user->id,

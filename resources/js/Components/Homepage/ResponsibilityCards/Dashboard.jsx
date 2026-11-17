@@ -38,6 +38,7 @@ export default function DashboardCard({ accessKey, ...props }) {
     return (
         <ResponsibilityCard
             Icon={DashboardIcon}
+            tourId="card-dashboard"
             title={props.title ? props.title : "Dashboard"}
             onClick={getRoute()}
             {...props}

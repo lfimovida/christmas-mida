@@ -13,6 +13,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Log;
 use Inertia\Inertia;
 
 class HouseController extends Controller
@@ -33,9 +34,13 @@ class HouseController extends Controller
             $query->where('agent_id', $user->id);
         }
 
-        $houses = $query->orderBy('created_at', 'desc')
-            ->get()
-            ->map(function ($house) {
+        $houses = $query->orderBy('created_at', 'desc')->get();
+        // LF-1502 — o certificado de todas as casas no ar de uma vez (sem N+1).
+        $certified = array_flip(House::idsWithEnergyCertificate(
+            $houses->filter(fn ($h) => $h->is_active && ! $h->energyCertificateOverridden())->pluck('id')->map(fn ($id) => (int) $id)->all()
+        ));
+        $houses = $houses
+            ->map(function ($house) use ($certified) {
                 return [
                     'id' => $house->id,
                     'title' => $house->title,
@@ -48,6 +53,9 @@ class HouseController extends Controller
                     'bedrooms' => $house->bedrooms,
                     'bathrooms' => $house->bathrooms,
                     'is_active' => $house->is_active,
+                    // LF-100650 — fora do site porque um processo suspendeu o
+                    // anúncio: a gestão pode «Manter desligada» (keepOff).
+                    'suspended_by_process' => ! $house->is_active && $house->deactivated_by === House::DEACTIVATED_BY_PROCESS,
                     'is_highlighted' => $house->is_highlighted,
                     'highlight_message' => $house->highlight_message,
                     'main_image' => $house->images->first()?->url,
@@ -55,6 +63,8 @@ class HouseController extends Controller
                     'agent_name' => $house->agent_name,
                     'status' => $house->status ?? 'approved', // Default to approved for existing houses
                     'has_pending_changes' => $house->hasPendingChanges(),
+                    // LF-1502 — no ar sem certificado nem exceção (casas de antes da regra).
+                    'energy_certificate_missing' => $house->is_active && ! $house->energyCertificateOverridden() && ! isset($certified[(int) $house->id]),
                     'created_at' => $house->created_at->format('Y-m-d H:i:s'),
                 ];
             });
@@ -70,6 +80,9 @@ class HouseController extends Controller
         return Inertia::render('Admin/Houses/Index', [
             'houses' => $houses,
             'agents' => $agents,
+            // LF-100576: the page shows «Aprovar»/«Rejeitar» and «Pendentes»
+            // to whoever the HousePolicy lets manage, instead of its own lists.
+            'canManageHouses' => \App\Policies\HousePolicy::isManager(Auth::user()),
         ]);
     }
 
@@ -88,6 +101,8 @@ class HouseController extends Controller
 
         return Inertia::render('Admin/Houses/Create', [
             'agents' => $agents,
+            // LF-1502 — a exceção ao Certificado Energético é da gestão.
+            'canManageHouses' => \App\Policies\HousePolicy::isManager(Auth::user()),
         ]);
     }
 
@@ -103,11 +118,14 @@ class HouseController extends Controller
             'city' => 'required|string|max:255',
             'district' => 'nullable|string|max:255',
             'property_type' => 'required|string|max:255',
-            'price' => 'required|numeric|min:0',
-            'bedrooms' => 'required|integer|min:0',
-            'bathrooms' => 'required|integer|min:0',
-            'area' => 'required|numeric|min:0',
-            'lot_size' => 'nullable|numeric|min:0',
+            // LF-1579: tectos à medida das colunas (price decimal(12,2), area e
+            // lot_size decimal(8,2)), como em RealEstateProcessController — sem
+            // eles um valor grande chegava ao MySQL e dava 500 em vez de erro no campo.
+            'price' => 'required|numeric|min:0|max:999999999.99',
+            'bedrooms' => 'required|integer|min:0|max:50',
+            'bathrooms' => 'required|integer|min:0|max:50',
+            'area' => 'required|numeric|min:0|max:999999.99',
+            'lot_size' => 'nullable|numeric|min:0|max:999999.99',
             'year_built' => 'nullable|integer|min:1800|max:' . date('Y'),
             'energy_rating' => 'nullable|string|max:2',
             'description' => 'nullable|string',
@@ -132,6 +150,10 @@ class HouseController extends Controller
             'document_public' => 'nullable|array',
             'document_public.*' => 'boolean',
             'private_notes' => 'nullable|string',
+            // LF-1502 — publicar pede o Certificado Energético (ou a exceção).
+            'is_active' => 'boolean',
+            'energy_certificate_index' => 'nullable|integer|min:0',
+            'energy_certificate_override' => 'boolean',
         ]);
 
         $user = Auth::user();
@@ -139,6 +161,12 @@ class HouseController extends Controller
         $isRealEstateAgent = $userRole === 'RealEstateAgent';
 
         $houseData = $validated;
+        // LF-1502 — a casa nasce fora do ar e só passa a publicada depois de os
+        // documentos estarem gravados e o certificado (ou a exceção) visto.
+        // `is_active` ausente = publicar, como o default da coluna fazia.
+        $wantsActive = ! $isRealEstateAgent && $request->boolean('is_active', true);
+        unset($houseData['energy_certificate_index'], $houseData['energy_certificate_override']);
+        $houseData['is_active'] = false;
         unset($houseData['images']);
         unset($houseData['agent_photo']); // Handle separately
         unset($houseData['documents']);
@@ -172,6 +200,7 @@ class HouseController extends Controller
         }
 
         // Handle document uploads
+        $createdDocuments = [];
         if ($request->hasFile('documents')) {
             $documentNames = $request->input('document_names', []);
             $documentPublic = $request->input('document_public', []);
@@ -197,7 +226,7 @@ class HouseController extends Controller
                 // longer reachable by URL.
                 $path = DocumentStorageService::storePersonalFile($file, 'houses/' . $house->id . '/documents');
 
-                Document::create([
+                $createdDocuments[$index] = Document::create([
                     'name' => $documentNames[$index] ?? $file->getClientOriginalName(),
                     'path' => $path,
                     'size' => $fileSize,
@@ -208,6 +237,16 @@ class HouseController extends Controller
                     'created_by' => Auth::id(),
                 ]);
             }
+        }
+
+        $this->applyEnergyCertificateInput($request, $house, $createdDocuments);
+
+        if ($wantsActive) {
+            if (! $house->mayBePublished()) {
+                return redirect()->route('admin.houses.index')
+                    ->with('warning', 'Casa criada, mas fora do site público: falta o Certificado Energético (ou a exceção autorizada pela gestão).');
+            }
+            $house->update(['is_active' => true]);
         }
 
         return redirect()->route('admin.houses.index')->with('success', 'Casa criada com sucesso.');
@@ -276,10 +315,18 @@ class HouseController extends Controller
                 })->values(),
                 'status' => $house->status ?? 'approved',
                 'pending_changes' => $house->pending_changes ?? null,
+                // LF-1502 — o certificado e a exceção da gestão.
+                'energy_certificate_document_id' => $house->energy_certificate_document_id,
+                'has_energy_certificate' => $house->hasEnergyCertificate(),
+                'energy_certificate_override' => $house->energyCertificateOverridden() ? [
+                    'by' => $house->energyCertificateOverrideBy?->name,
+                    'at' => $house->energy_certificate_override_at?->toIso8601String(),
+                ] : null,
                 'private_notes' => $house->private_notes ?? '',
                 'rejection_reason' => $house->rejection_reason ?? null,
             ],
             'agents' => $agents,
+            'canManageHouses' => \App\Policies\HousePolicy::isManager(Auth::user()), // LF-100576
         ]);
     }
 
@@ -303,11 +350,14 @@ class HouseController extends Controller
             'city' => 'required|string|max:255',
             'district' => 'nullable|string|max:255',
             'property_type' => 'required|string|max:255',
-            'price' => 'required|numeric|min:0',
-            'bedrooms' => 'required|integer|min:0',
-            'bathrooms' => 'required|integer|min:0',
-            'area' => 'required|numeric|min:0',
-            'lot_size' => 'nullable|numeric|min:0',
+            // LF-1579: tectos à medida das colunas (price decimal(12,2), area e
+            // lot_size decimal(8,2)), como em RealEstateProcessController — sem
+            // eles um valor grande chegava ao MySQL e dava 500 em vez de erro no campo.
+            'price' => 'required|numeric|min:0|max:999999999.99',
+            'bedrooms' => 'required|integer|min:0|max:50',
+            'bathrooms' => 'required|integer|min:0|max:50',
+            'area' => 'required|numeric|min:0|max:999999.99',
+            'lot_size' => 'nullable|numeric|min:0|max:999999.99',
             'year_built' => 'nullable|integer|min:1800|max:' . date('Y'),
             'energy_rating' => 'nullable|string|max:2',
             'description' => 'nullable|string',
@@ -343,6 +393,11 @@ class HouseController extends Controller
             'document_updates.*.id' => 'required|integer|exists:documents,id',
             'document_updates.*.is_public' => 'boolean',
             'private_notes' => 'nullable|string',
+            // LF-1502 — o certificado (um documento novo pelo índice, ou um que
+            // a casa já tem) e a exceção da gestão.
+            'energy_certificate_index' => 'nullable|integer|min:0',
+            'energy_certificate_document_id' => 'nullable|integer',
+            'energy_certificate_override' => 'boolean',
         ]);
 
         $user = Auth::user();
@@ -369,7 +424,9 @@ class HouseController extends Controller
         }
         unset($houseData['images'], $houseData['deleted_images'], $houseData['agent_photo'], $houseData['image_orders'],
               $houseData['documents'], $houseData['document_names'], $houseData['document_public'],
-              $houseData['deleted_documents'], $houseData['document_updates']); // Handle separately
+              $houseData['deleted_documents'], $houseData['document_updates'],
+              $houseData['energy_certificate_index'], $houseData['energy_certificate_document_id'],
+              $houseData['energy_certificate_override']); // Handle separately
 
         // Handle documents FIRST (they should always be processed regardless of approval status)
         // Handle deleted documents
@@ -434,6 +491,7 @@ class HouseController extends Controller
         // Sort by index to maintain order
         ksort($documentFiles);
 
+        $createdDocuments = [];
         if (!empty($documentFiles)) {
             $documentNames = $request->input('document_names', []);
             $documentPublic = $request->input('document_public', []);
@@ -466,7 +524,7 @@ class HouseController extends Controller
                         $isPublic = ($publicValue === '1' || $publicValue === 1 || $publicValue === true || $publicValue === 'true');
                     }
 
-                    Document::create([
+                    $createdDocuments[$index] = Document::create([
                         'name' => $docName,
                         'path' => $path,
                         'size' => $fileSize,
@@ -487,31 +545,42 @@ class HouseController extends Controller
         // directamente». O mesmo com as casas anteriores à aprovação
         // (30/12/2025), que ficaram `pending` + activas. Directo só numa casa
         // que nunca foi revista e está fora do site (rascunho ou rejeitada).
-        $needsApproval = ! $isManager
-            && ($house->status === 'approved' || $house->is_active || $house->hasPendingChanges());
+        // LF-1502 — depois dos documentos: o certificado pode ter chegado agora.
+        $this->applyEnergyCertificateInput($request, $house, $createdDocuments);
+        $energyCertificateBlocked = false;
+        if (! empty($houseData['is_active']) && ! $house->is_active && ! $house->mayBePublished()) {
+            // Grava o resto e deixa a casa fora do ar; o agente nunca chega
+            // aqui com is_active numa casa por aprovar (removido acima), e o
+            // pedido dele numa casa aprovada é verificado em approve().
+            if ($isManager) {
+                unset($houseData['is_active']);
+                $energyCertificateBlocked = true;
+            }
+        }
+
+        $sentForApproval = false;
+        // LF-100650: a regra e a junção vivem no modelo (House::editsNeedApproval
+        // e House::mergePendingChanges), as mesmas que o processo usa.
+        $needsApproval = ! $isManager && $house->editsNeedApproval();
 
         if ($needsApproval) {
-            // Junta às pendentes que já existam: o formulário mostra os valores
-            // publicados, por isso um campo igual ao publicado não desfaz uma
-            // alteração pendente anterior.
-            $pendingChanges = $house->pending_changes ?: [];
-            foreach ($houseData as $key => $value) {
-                if ($house->$key != $value) {
-                    $pendingChanges[$key] = [
-                        'old' => $house->$key,
-                        'new' => $value
-                    ];
-                }
-            }
+            $pendingChanges = $house->mergePendingChanges($houseData);
 
             if (!empty($pendingChanges)) {
                 $house->update([
                     'pending_changes' => $pendingChanges,
                     'status' => 'pending'
                 ]);
-                return redirect()->route('admin.houses.index')->with('success', 'Alterações enviadas para aprovação.');
+                // LF-100365: não sair já — as fotografias do pedido aplicam-se
+                // abaixo (como hoje, sem aprovação) em vez de se perderem.
+                $sentForApproval = true;
             }
         } else {
+            // LF-100650: o formulário envia sempre `is_active` (o «0» de uma
+            // casa desligada não quer dizer «desliga-a outra vez»), por isso
+            // gravar não muda quem a desligou; só o hook do modelo, quando ela
+            // passa mesmo de ligada a desligada. Manter desligada uma casa que
+            // um processo suspendeu é uma acção explícita (keepOff).
             $house->update($houseData);
         }
 
@@ -569,6 +638,15 @@ class HouseController extends Controller
             }
         }
 
+        if ($sentForApproval) {
+            return redirect()->route('admin.houses.index')->with('success', 'Alterações enviadas para aprovação.');
+        }
+
+        if ($energyCertificateBlocked) {
+            return redirect()->route('admin.houses.index')
+                ->with('warning', 'Casa atualizada, mas não publicada: falta o Certificado Energético (ou a exceção autorizada pela gestão).');
+        }
+
         return redirect()->route('admin.houses.index')->with('success', 'Casa atualizada com sucesso.');
     }
 
@@ -602,6 +680,29 @@ class HouseController extends Controller
     }
 
     /**
+     * LF-100650 — «Manter desligada»: a casa está fora do site porque um
+     * processo suspendeu o anúncio, e a gestão quer que fique assim. Passa a
+     * desligada pela gestão, e o «Voltar a publicar» do processo deixa de a
+     * poder pôr no ar. O formulário de edição não diz isto (envia sempre o
+     * `is_active`), por isso é uma acção própria.
+     */
+    public function keepOff($id)
+    {
+        $house = House::findOrFail($id);
+        Gate::authorize('keepOff', $house);
+
+        if ($house->is_active || $house->deactivated_by !== House::DEACTIVATED_BY_PROCESS) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'house' => 'Só se mantém desligada uma casa que um processo suspendeu e que está fora do site.',
+            ]);
+        }
+
+        $house->deactivate(House::DEACTIVATED_BY_MANAGEMENT);
+
+        return redirect()->back()->with('success', 'A casa fica desligada. O processo já não a pode voltar a publicar.');
+    }
+
+    /**
      * Toggle active status
      */
     public function toggleActive($id)
@@ -609,6 +710,10 @@ class HouseController extends Controller
         $house = House::findOrFail($id);
         // LF-100348: o agente dono pode tirar do ar; pôr no ar é da gestão.
         Gate::authorize('toggleActive', $house);
+        // LF-1502 — pôr no ar pede o certificado ou a exceção; tirar do ar não.
+        if (! $house->is_active && ! $house->mayBePublished()) {
+            return redirect()->back()->with('error', House::ENERGY_CERTIFICATE_REFUSAL);
+        }
         $house->is_active = !$house->is_active;
         $house->save();
 
@@ -708,6 +813,17 @@ class HouseController extends Controller
         $house = House::findOrFail($id);
         Gate::authorize('approve', $house); // só a gestão (LF-100348: regra na HousePolicy)
 
+        // LF-1502 — aprovar uma casa nova põe-na no ar; aprovar alterações
+        // pendentes põe-na no ar se o agente pediu para a ativar.
+        // Uma casa de antes da regra que já está no ar (pendente + ativa) não
+        // «passa» a publicada: aprovar só limpa o pendente (revisão do #830).
+        $publishes = ! $house->is_active && ($house->hasPendingChanges()
+            ? ! empty($house->pending_changes['is_active']['new'] ?? null)
+            : true);
+        if ($publishes && ! $house->mayBePublished()) {
+            return redirect()->back()->with('error', House::ENERGY_CERTIFICATE_REFUSAL);
+        }
+
         // If there are pending changes, apply them
         if ($house->hasPendingChanges()) {
             $pendingChanges = $house->pending_changes;
@@ -716,10 +832,18 @@ class HouseController extends Controller
                 $updates[$key] = $change['new'];
             }
             $house->update($updates);
+            // LF-100650: aprovar uma desativação pedida é a gestão a desligar,
+            // mesmo que um processo a tenha suspendido entretanto (sem isto a
+            // casa ficava «suspensa pelo processo» e o consultor retomava-a).
+            if (array_key_exists('is_active', $updates) && ! $updates['is_active']) {
+                $house->deactivate(House::DEACTIVATED_BY_MANAGEMENT);
+            }
+            // LF-100365: o `is_active` das pendentes (ex.: o agente pediu para
+            // desactivar) já foi aplicado acima; não se força a casa de volta
+            // para o ar. Só a aprovação de uma casa nova a activa.
             $house->update([
                 'pending_changes' => null,
                 'status' => 'approved',
-                'is_active' => true
             ]);
         } else {
             // Approve new house
@@ -744,22 +868,57 @@ class HouseController extends Controller
             'rejection_reason' => 'nullable|string|max:500',
         ]);
 
+        // LF-100576: the blank-line separator only goes between existing notes
+        // and the rejection; on empty notes it made the text start with "\n\n".
+        $notes = trim((string) $house->private_notes);
+        $rejectionNote = ($notes === '' ? '' : $notes . "\n\n")
+            . 'Rejeitado: ' . ($validated['rejection_reason'] ?? 'Sem razão especificada');
+
         // If there are pending changes, clear them and keep house approved
         if ($house->hasPendingChanges()) {
             $house->update([
                 'pending_changes' => null,
                 'status' => 'approved',
-                'private_notes' => ($house->private_notes ?? '') . "\n\nRejeitado: " . ($validated['rejection_reason'] ?? 'Sem razão especificada')
+                'private_notes' => $rejectionNote,
             ]);
         } else {
-            // Reject new house
-            $house->update([
+            // Reject new house. LF-100650: recorded as a rejection, which the
+            // process's «Voltar a publicar» can never undo.
+            $house->deactivate(House::DEACTIVATED_BY_REJECTION, null, [
                 'status' => 'rejected',
-                'is_active' => false,
-                'private_notes' => ($house->private_notes ?? '') . "\n\nRejeitado: " . ($validated['rejection_reason'] ?? 'Sem razão especificada')
+                'private_notes' => $rejectionNote,
             ]);
         }
 
         return redirect()->back()->with('success', 'Casa rejeitada.');
+    }
+
+    /**
+     * LF-1502 — o certificado e a exceção que vêm do formulário (store/update).
+     *
+     * O certificado é um documento DESTA casa: um dos novos (pelo índice do
+     * upload) ou um que já existe. Qualquer pessoa que edita a casa o pode
+     * marcar (é só dizer qual dos documentos é); a exceção é só da gestão
+     * (HousePolicy::isManager — os que já aprovam e ativam casas) e fica com
+     * quem e quando.
+     *
+     * @param  array<int, Document>  $createdDocuments  índice do upload => documento criado
+     */
+    private function applyEnergyCertificateInput(Request $request, House $house, array $createdDocuments): void
+    {
+        $index = $request->input('energy_certificate_index');
+        if ($index !== null && $index !== '' && isset($createdDocuments[(int) $index])) {
+            $house->markEnergyCertificate($createdDocuments[(int) $index]->id);
+        } elseif ($request->filled('energy_certificate_document_id')) {
+            $house->markEnergyCertificate((int) $request->input('energy_certificate_document_id'));
+        }
+
+        $user = Auth::user();
+        if ($request->boolean('energy_certificate_override')
+            && \App\Policies\HousePolicy::isManager($user)
+            && ! $house->energyCertificateOverridden()) {
+            $house->recordEnergyCertificateOverride($user);
+            Log::info('House energy certificate override', ['house_id' => $house->id, 'by' => $user->id]);
+        }
     }
 }

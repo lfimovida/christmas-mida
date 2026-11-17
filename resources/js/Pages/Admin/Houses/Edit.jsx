@@ -1,5 +1,6 @@
 import { Head, useForm, router, usePage } from "@inertiajs/react";
 import { handleToast } from "@/Components/toast";
+import { approveToast } from "@/Utils/houseApproveToast";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import TextInput from "@/Components/TextInput";
 import TextAreaInput from "@/Components/TextAreaInput";
@@ -13,8 +14,9 @@ import { useState } from "react";
 import { maybeCompressImage, maybeCompressImages } from "@/lib/compressImage";
 import { hasHousingManagementAccess } from "@/Utils/permissions";
 import { Button } from "@/Components/ui/button";
+import { shiftCertificateIndex, ENERGY_CERTIFICATE_RULE, OVERRIDE_LABEL, overrideSummary } from "@/lib/energyCertificate";
 
-export default function HousesEdit({ auth, house, agents }) {
+export default function HousesEdit({ auth, house, agents, canManageHouses }) {
     const { errors: pageErrors } = usePage().props;
     const { data, setData, put, processing, errors: formErrors, delete: deleteMethod } = useForm({
         title: house.title || "",
@@ -64,12 +66,17 @@ export default function HousesEdit({ auth, house, agents }) {
     // Store document files separately since Inertia useForm might not handle File arrays well
     const [documentFiles, setDocumentFiles] = useState([]);
     const [showRejectModal, setShowRejectModal] = useState(false);
+    // LF-1502 — qual documento é o Certificado Energético: um que a casa já
+    // tem ({ existing: id }) ou um dos novos ({ newIndex }). E a exceção da
+    // gestão, que depois de registada fica (quem e quando).
+    const [energyCertificate, setEnergyCertificate] = useState(
+        house.energy_certificate_document_id ? { existing: house.energy_certificate_document_id } : null
+    );
+    const [energyCertificateOverride, setEnergyCertificateOverride] = useState(false);
+    const overrideRecorded = overrideSummary(house.energy_certificate_override);
 
-    // Check if user can approve/reject (only MarketingDirector and RealEstateManager)
-    const canApproveReject = auth.user?.roles?.some(role => {
-        const roleName = typeof role === 'string' ? role : role?.name;
-        return ['MarketingDirector', 'RealEstateManager', 'OperationsDirector'].includes(roleName);
-    });
+    // LF-100576: the server's HousePolicy decides who approves and rejects.
+    const canApproveReject = canManageHouses === true;
 
     // LF-100348: o servidor ignora o «Propriedade Ativa» de um agente numa casa
     // ainda não aprovada (pôr no ar é a aprovação, e é da gestão).
@@ -192,19 +199,21 @@ export default function HousesEdit({ auth, house, agents }) {
             });
         }
 
+        if (energyCertificate?.existing) {
+            formData.append('energy_certificate_document_id', String(energyCertificate.existing));
+        } else if (energyCertificate && energyCertificate.newIndex !== undefined && energyCertificate.newIndex < documentFiles.length) {
+            formData.append('energy_certificate_index', String(energyCertificate.newIndex));
+        }
+        if (canManageHouses && energyCertificateOverride && !overrideRecorded) {
+            formData.append('energy_certificate_override', '1');
+        }
+
         // Use post with _method=PUT for FormData compatibility
         // Laravel doesn't parse FormData body correctly with PUT method
         router.post(route("admin.houses.update", house.id), formData, {
             forceFormData: true,
             preserveState: false,
             preserveScroll: false,
-            onSuccess: () => {
-                handleToast({
-                    message: 'Casa atualizada com sucesso!',
-                    type: 'success',
-                    description: 'As alterações foram guardadas.'
-                });
-            },
             onError: (errors) => {
                 handleToast({
                     message: 'Erro ao atualizar casa',
@@ -327,6 +336,7 @@ export default function HousesEdit({ auth, house, agents }) {
         if (confirm("Tem certeza que deseja eliminar este documento?")) {
             setExistingDocuments(existingDocuments.filter(doc => doc.id !== documentId));
             setData("deleted_documents", [...(data.deleted_documents || []), documentId]);
+            if (energyCertificate?.existing === documentId) setEnergyCertificate(null);
         }
     };
 
@@ -339,6 +349,10 @@ export default function HousesEdit({ auth, house, agents }) {
         setData("document_names", newNames);
         setData("document_public", newPublic);
         setDocumentPreviews(newPreviews);
+        if (energyCertificate && energyCertificate.newIndex !== undefined) {
+            const next = shiftCertificateIndex(energyCertificate.newIndex, index);
+            setEnergyCertificate(next === null ? null : { newIndex: next });
+        }
     };
 
     const handleNewDocumentNameChange = (index, value) => {
@@ -457,12 +471,9 @@ export default function HousesEdit({ auth, house, agents }) {
         if (confirm('Tem certeza que deseja aprovar esta casa?')) {
             router.post(route('admin.houses.approve', house.id), {}, {
                 preserveScroll: false,
-                onSuccess: () => {
-                    handleToast({
-                        message: 'Casa aprovada com sucesso!',
-                        type: 'success',
-                        description: 'A casa foi aprovada e está agora ativa.'
-                    });
+                onSuccess: (page) => {
+                    // LF-1590 — a recusa (sem Certificado Energético) volta como flash `error`.
+                    handleToast(approveToast(page?.props?.flash));
                 },
             });
         }
@@ -693,7 +704,7 @@ export default function HousesEdit({ auth, house, agents }) {
                                         </ul>
                                     </div>
                                 )}
-                                {/* Approve/Reject buttons for MarketingDirector and RealEstateManager */}
+                                {/* Approve/reject: whoever HousePolicy lets manage (LF-100576) */}
                                 {canApproveReject && (house.status === 'pending' || house.status === 'pending_changes') && (
                                     <div className="mt-4 pt-4 border-t border-neutral-100">
                                         <p className="text-sm font-semibold text-neutral-800 mb-3">Ações:</p>
@@ -881,6 +892,19 @@ export default function HousesEdit({ auth, house, agents }) {
                                                 Propriedades inativas não serão exibidas no site público.
                                             </p>
                                         </>
+                                    )}
+                                    {!house.has_energy_certificate && !overrideRecorded && (
+                                        <p className="text-sm text-neutral-700">{ENERGY_CERTIFICATE_RULE}</p>
+                                    )}
+                                    {overrideRecorded && (
+                                        <p className="text-sm text-neutral-700">{overrideRecorded}</p>
+                                    )}
+                                    {canManageHouses && !overrideRecorded && !house.has_energy_certificate && (
+                                        <CheckboxInput
+                                            name={OVERRIDE_LABEL}
+                                            checked={energyCertificateOverride}
+                                            onChange={(e) => setEnergyCertificateOverride(e.target.checked)}
+                                        />
                                     )}
                                 </div>
                             </div>
@@ -1201,6 +1225,11 @@ export default function HousesEdit({ auth, house, agents }) {
                                                                 checked={document.is_public}
                                                                 onChange={(e) => handleDocumentPublicChange(document.id, e.target.checked)}
                                                             />
+                                                            <CheckboxInput
+                                                                name="Certificado Energético"
+                                                                checked={energyCertificate?.existing === document.id}
+                                                                onChange={(e) => setEnergyCertificate(e.target.checked ? { existing: document.id } : null)}
+                                                            />
                                                             <button
                                                                 type="button"
                                                                 onClick={() => handleDeleteDocument(document.id)}
@@ -1259,6 +1288,11 @@ export default function HousesEdit({ auth, house, agents }) {
                                                                 name="Público"
                                                                 checked={data.document_public && data.document_public[index] ? true : false}
                                                                 onChange={(e) => handleNewDocumentPublicChange(index, e.target.checked)}
+                                                            />
+                                                            <CheckboxInput
+                                                                name="Certificado Energético"
+                                                                checked={energyCertificate?.newIndex === index}
+                                                                onChange={(e) => setEnergyCertificate(e.target.checked ? { newIndex: index } : null)}
                                                             />
                                                             <button
                                                                 type="button"

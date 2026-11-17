@@ -19,12 +19,15 @@ import { handleToast } from "@/Components/toast";
 import { fetchWithCsrfRetry } from "@/lib/fetchWithCsrfRetry";
 import { validateHealthForm, householdWithoutRow, clearedHousehold } from "@/lib/healthFormRules";
 import { simulatorFailureContact } from "@/lib/simulatorFailureContact";
+import { withHoneypot } from "@/lib/publicHoneypot";
+import { pushUrlKeepingPage } from "@/lib/historyGuard";
 
 export default function SimulatorHealth({ familyRelationships, isPublic = false, consultor = null }) {
     const [loading, setLoading] = useState(false);
     const [isResult, setIsResult] = useState(false);
     const [resultData, setResultData] = useState(null);
     const [simulationFailed, setSimulationFailed] = useState(false);
+    const [simulationErrorMessage, setSimulationErrorMessage] = useState(null);
 
     // LF-100172 — results slot. While the API runs the slot holds a skeleton of
     // the result's size and the page scrolls ONCE to its top (on the click);
@@ -251,7 +254,7 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false,
                                     <MonetaryInput
                                         name="amount"
                                         value={formData.amount}
-                                        onChange={handleInputChange}
+                                        onChange={(e) => setFormData((prev) => ({ ...prev, amount: e.target.value }))}
                                         className={` font-semibold bg-neutral-50 text-primary p-2 placeholder:text-primary placeholder:font-light w-full md:w-1/2`}
                                     />
                                 </div>
@@ -281,6 +284,7 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false,
                                 if (!isValid) {
                                     setIsResult(false);
                                 } else {
+                                    setSimulationErrorMessage(null);
                                     setSimulationFailed(false);
                                     setLoading(true);
 
@@ -298,7 +302,7 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false,
                                                 headers: {
                                                     "Content-Type": "application/json",
                                                 },
-                                                body: JSON.stringify(submitData),
+                                                body: JSON.stringify(withHoneypot(submitData, isPublic)),
                                             },
                                             {
                                                 onRetry: () => {
@@ -321,9 +325,15 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false,
 
                                         const result = await response.json();
 
+                                        if (isPublic && response.ok && result.success === true && result.data === null) {
+                                            setLoading(false);
+                                            return;
+                                        }
+
                                         if (!response.ok || (result.success === false)) {
                                             setLoading(false);
                                             const errorMessage = result.error || `Error: ${response.statusText}`;
+                                            setSimulationErrorMessage(errorMessage);
                                             handleToast({
                                                 type: 'error',
                                                 message: 'Erro na simulação',
@@ -355,7 +365,7 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false,
 
                                         // Update URL for Google Analytics tracking (public simulator only)
                                         if (isPublic) {
-                                            window.history.pushState({}, '', '/simulacao-concluida-saude');
+                                            pushUrlKeepingPage('/simulacao-concluida-saude');
                                         }
 
                                         // Track conversion for public simulator
@@ -386,11 +396,11 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false,
                 </div>
                 <div ref={resultsRef}>
                 {resultsSlot === "loading" && <SimulatorResultSkeleton />}
-                {resultsSlot === "error" && <SimulatorResultError contact={simulatorFailureContact({ isPublic, consultor, aboutUrl: route("about") })} />}
+                {resultsSlot === "error" && <SimulatorResultError message={simulationErrorMessage || undefined} contact={simulatorFailureContact({ isPublic, consultor, aboutUrl: route("about") })} />}
                 {resultsSlot === "results" && <SimulatorHealthResult data={resultData} simulationToken={resultData.simulation_token} isPublic={isPublic} onNewSimulation={() => {
                     // Restore original URL for Google Analytics tracking (public simulator only)
                     if (isPublic) {
-                        window.history.pushState({}, '', '/publico/simular/saude');
+                        pushUrlKeepingPage('/publico/simular/saude');
                     }
                 }} />}
                 </div>

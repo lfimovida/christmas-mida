@@ -436,31 +436,49 @@ class MidaDocumentReviewTest extends TestCase
         $this->assertTrue($registry->execute('get_process', ['process_number' => 'LFS.09.012'], $consultant)['ok']);
     }
 
-    public function test_document_review_does_not_expand_existing_lookup_pipeline_or_note_scope(): void
+    public function test_a_secondary_regional_role_reads_and_annotates_what_the_platform_offers(): void
     {
-        // A secondary regional role must not widen the existing TeamDirector tools.
+        // A secondary regional role: the Mida gives what the platform gives him.
         $director = $this->user('TeamDirector', ['is_interno' => true]);
         $director->assignRole('NorthCoordinator');
         $child = $this->user('TeamDirector', ['supervisor_id' => $director->id]);
         $this->manager->update(['supervisor_id' => $child->id]);
-        $outsideOldScope = $this->process();
+        // Two levels below the director (via $child): since LF-100264 inside a
+        // TeamDirector's READ scope (his whole structure), still outside his
+        // WRITE scope (the directs).
+        $secondLevel = $this->process();
         $insideOldScope = $this->process();
         $insideOldScope->update(['creator_id' => $child->id]);
+        // And one outside his structure altogether.
+        $outsideStructure = $this->process();
+        $outsideStructure->update(['creator_id' => $this->user('Consultant')->id]);
         $registry = app(MidaToolRegistry::class);
 
         // Documentary review follows the platform: since LF-100446 a TeamDirector
         // gets no credit documents (is_interno no longer decides); unrelated
-        // tools retain their old scope.
-        $this->assertFalse($this->toolResult($outsideOldScope->id, $director)[0]);
+        // tools keep the TeamDirector's own scope — the regional role adds nothing.
+        $this->assertFalse($this->toolResult($secondLevel->id, $director)[0]);
         $list = json_decode($registry->execute('list_processes', [], $director)['content'], true);
-        $this->assertSame([$insideOldScope->id], array_column($list['processes'], 'id'));
-        $this->assertFalse($registry->execute('get_process', ['id' => $outsideOldScope->id], $director)['ok']);
+        $listed = array_column($list['processes'], 'id');
+        sort($listed);
+        $expected = [$insideOldScope->id, $secondLevel->id];
+        sort($expected);
+        $this->assertSame($expected, $listed);
+        $this->assertFalse($registry->execute('get_process', ['id' => $outsideStructure->id], $director)['ok']);
         $pipeline = json_decode($registry->execute('get_process_pipeline_counts', [], $director)['content'], true);
-        $this->assertSame(1, $pipeline['total']);
-        $this->assertFalse($registry->execute('add_process_note', [
-            'process_id' => $outsideOldScope->id, 'note' => 'Não deve gravar', 'dry_run' => false,
+        $this->assertSame(2, $pipeline['total']);
+        // Writing follows canEditProposal (LF-100350; this test pinned the old
+        // Mida scope on purpose in LF-100316): the platform lets a director who
+        // is also a regional coordinator edit his whole structure
+        // (RegionalCoordinators::teamMembers), so the Mida previews the note
+        // on the second level — and still nothing outside the structure.
+        $this->assertTrue($registry->execute('add_process_note', [
+            'process_id' => $secondLevel->id, 'note' => 'Pré-visualização', 'dry_run' => true,
         ], $director)['ok']);
-        $this->assertSame(0, DB::table('process_notes')->where('proposal_id', $outsideOldScope->id)->count());
+        $this->assertFalse($registry->execute('add_process_note', [
+            'process_id' => $outsideStructure->id, 'note' => 'Não deve gravar', 'dry_run' => true,
+        ], $director)['ok']);
+        $this->assertSame(0, DB::table('process_notes')->where('proposal_id', $secondLevel->id)->count());
     }
 
     public function test_internal_structure_and_self_only_roles_match_platform_scope(): void

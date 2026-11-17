@@ -30,6 +30,22 @@ class ProcessEmail extends Model
 
     protected $guarded = [];
 
+    protected static function booted(): void
+    {
+        static::updating(function (self $email): void {
+            if (array_diff(array_keys($email->getDirty()), ['read_at', 'updated_at']) !== []) {
+                app(\App\Services\Mida\MidaEmailLifecycle::class)->invalidate('process_email', (int) $email->id);
+            }
+        });
+        static::updated(function (self $email): void {
+            if (array_diff(array_keys($email->getChanges()), ['read_at', 'updated_at']) !== []) {
+                app(\App\Services\Mida\MidaEmailLifecycle::class)->invalidate('process_email', (int) $email->id);
+            }
+        });
+        static::deleting(fn (self $email) => app(\App\Services\Mida\MidaEmailLifecycle::class)->invalidate('process_email', (int) $email->id));
+        static::deleted(fn (self $email) => app(\App\Services\Mida\MidaEmailLifecycle::class)->invalidate('process_email', (int) $email->id));
+    }
+
     protected $casts = [
         'to'        => 'array',
         'cc'        => 'array',

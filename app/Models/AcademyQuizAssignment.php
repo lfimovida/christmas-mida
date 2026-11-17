@@ -83,7 +83,7 @@ class AcademyQuizAssignment extends Model
         }
         
         if ($this->class_id) {
-            return $this->academyClass->enrollments->map(fn($e) => $e->trainee);
+            return $this->academyClass->enrollments->where('status', '!=', AcademyClassEnrollment::STATUS_DROPPED)->map(fn($e) => $e->trainee);
         }
         
         return collect();

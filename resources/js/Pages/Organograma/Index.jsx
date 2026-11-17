@@ -6,6 +6,7 @@ import Modal from "@/Components/Modal";
 import { handleToast } from "@/Components/toast";
 import { pressable, PRESSABLE_FOCUS } from "@/lib/pressable";
 import { Button } from "@/Components/ui/button";
+import BulkChangeDialog from "@/Components/Staff/BulkChangeDialog";
 
 const ROLE_LABELS = {
     Consultant: "Consultor(a)",
@@ -47,6 +48,37 @@ const ROLE_STYLE = {
     Trainee: { bar: "bg-orange-400", tint: "bg-orange-50", ring: "ring-orange-200" },
 };
 const DEFAULT_STYLE = { bar: "bg-neutral-200", tint: "bg-white", ring: "ring-neutral-100" };
+
+// LF-1394 — os supervisores que se podem escolher para mover a seleção: todos
+// os do organograma menos os selecionados e quem está abaixo deles (seria um
+// ciclo). O servidor volta a verificar tudo.
+export function bulkTargets(names, subtree, selectedIds) {
+    const blocked = new Set();
+    selectedIds.forEach((id) => {
+        blocked.add(id);
+        (subtree[id] ?? []).forEach((x) => blocked.add(x));
+    });
+    return Object.entries(names)
+        .map(([id, name]) => ({ id: Number(id), name }))
+        .filter((t) => !blocked.has(t.id))
+        .sort((a, b) => a.name.localeCompare(b.name, "pt"));
+}
+
+// A caixa de seleção de um nó (modo de seleção múltipla). Não abre/fecha o ramo.
+export function SelectBox({ id, name, selection }) {
+    if (!selection) return null;
+    return (
+        <input
+            type="checkbox"
+            className="mr-1"
+            checked={selection.isSelected(id)}
+            onChange={() => selection.toggle(id, name)}
+            onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => e.stopPropagation()}
+            aria-label={`Selecionar ${name}`}
+        />
+    );
+}
 
 // Count every descendant under a node (for the collapsed badge).
 const countDescendants = (node) =>
@@ -116,6 +148,7 @@ function NodeBox({ node, expanded, onToggle, authUserId, dnd }) {
 
                 <div className="flex-1 min-w-0">
                     <p className="font-semibold text-sm leading-tight text-neutral-900 break-words">
+                        <SelectBox id={node.id} name={node.name} selection={dnd?.selection} />
                         {node.name}
                         {isMe && <span className="text-neutral-600 font-normal"> (eu)</span>}
                     </p>
@@ -127,6 +160,23 @@ function NodeBox({ node, expanded, onToggle, authUserId, dnd }) {
                     </div>
                 </div>
             </div>
+
+            {/* LF-1394 — selecionar a equipa direta de uma vez (mover uma equipa inteira). */}
+            {hasChildren && dnd?.selection && (
+                <div className="px-3 pb-1">
+                    <button
+                        type="button"
+                        className="text-xs font-semibold text-accent-ink hover:underline"
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            dnd.selection.selectMany(node.children.map((c) => [c.id, c.name]));
+                        }}
+                        onKeyDown={(e) => e.stopPropagation()}
+                    >
+                        Selecionar a equipa direta ({node.children.length})
+                    </button>
+                </div>
+            )}
 
             {/* Subordinate badge + expand/collapse indicator */}
             {hasChildren && (
@@ -183,6 +233,39 @@ function OrgNode({ node, depth = 0, authUserId, dnd }) {
     );
 }
 
+// LF-1505 — quem não tem supervisor também se arrasta para cima de um nó da
+// árvore, pelo MESMO mecanismo e pelo mesmo endpoint (organograma.update-supervisor)
+// que os nós; quem decide é o servidor (EDIT_ROLES / âmbito). Sem `dnd` (papel
+// sem edição) é só texto, como antes.
+export function UnlinkedUser({ user, dnd }) {
+    const canEdit = dnd?.canEdit;
+    const beingDragged = dnd?.dragId === user.id;
+    const dragProps = canEdit
+        ? {
+              draggable: true,
+              onDragStart: (e) => {
+                  e.dataTransfer.effectAllowed = "move";
+                  e.dataTransfer.setData("text/plain", String(user.id));
+                  dnd.onDragStart(user.id);
+              },
+              onDragEnd: () => dnd.onDragEnd(),
+          }
+        : {};
+
+    return (
+        <div
+            {...dragProps}
+            className={`text-xs text-neutral-600 py-1 ${
+                canEdit ? "cursor-grab active:cursor-grabbing rounded-lg px-2 hover:bg-neutral-50" : ""
+            } ${beingDragged ? "opacity-40" : ""}`}
+        >
+            <SelectBox id={user.id} name={user.name} selection={dnd?.selection} />
+            <span className="font-medium text-neutral-800">{user.name}</span>
+            <span className="ml-1">· {ROLE_LABELS[user.role] || user.role}</span>
+        </div>
+    );
+}
+
 const ZOOM_MIN = 0.4;
 const ZOOM_MAX = 1.4;
 const ZOOM_STEP = 0.1;
@@ -217,7 +300,44 @@ export default function OrganogramaIndex({ tree, unlinked = [], canEdit = false,
     const [pending, setPending] = useState(null); // { dragId, targetId }
     const [saving, setSaving] = useState(false);
 
-    const { subtree, names } = useMemo(() => buildSubtreeIndex(tree), [tree]);
+    // LF-1394 — seleção múltipla: várias pessoas para o mesmo supervisor.
+    const [selecting, setSelecting] = useState(false);
+    const [selected, setSelected] = useState(() => new Map());
+    const [bulkOpen, setBulkOpen] = useState(false);
+    const [bulkTarget, setBulkTarget] = useState("");
+    const selection = selecting
+        ? {
+              isSelected: (id) => selected.has(id),
+              toggle: (id, name) =>
+                  setSelected((prev) => {
+                      const next = new Map(prev);
+                      if (next.has(id)) next.delete(id);
+                      else next.set(id, name);
+                      return next;
+                  }),
+              selectMany: (pairs) =>
+                  setSelected((prev) => {
+                      const next = new Map(prev);
+                      pairs.forEach(([id, name]) => next.set(id, name));
+                      return next;
+                  }),
+          }
+        : null;
+    const stopSelecting = () => {
+        setSelecting(false);
+        setSelected(new Map());
+        setBulkTarget("");
+    };
+
+    const { subtree, names } = useMemo(() => {
+        const index = buildSubtreeIndex(tree);
+        // Quem não tem supervisor não está na árvore: o diálogo precisa do nome.
+        // Não tem subárvore (senão seria raiz), por isso não há ciclo a evitar.
+        unlinked.forEach((u) => {
+            if (!(u.id in index.names)) index.names[u.id] = u.name;
+        });
+        return index;
+    }, [tree, unlinked]);
 
     const countNodes = (nodes) =>
         nodes.reduce((sum, n) => sum + 1 + countNodes(n.children || []), 0);
@@ -233,6 +353,7 @@ export default function OrganogramaIndex({ tree, unlinked = [], canEdit = false,
     const dnd = canEdit
         ? {
               canEdit,
+              selection,
               dragId,
               isValidTarget,
               onDragStart: (id) => setDragId(id),
@@ -286,6 +407,13 @@ export default function OrganogramaIndex({ tree, unlinked = [], canEdit = false,
                         )}
                     </div>
 
+                    {canEdit && (
+                        <Button variant={selecting ? "secondary" : "dark"} size="sm" type="button" className="self-start sm:self-auto"
+                            onClick={() => (selecting ? stopSelecting() : setSelecting(true))}>
+                            {selecting ? "Cancelar seleção" : "Mover várias pessoas"}
+                        </Button>
+                    )}
+
                     {/* Zoom controls */}
                     <div className="flex items-center gap-1 bg-white border border-neutral-100 rounded-lg p-1 shadow-sm self-start sm:self-auto">
                         <button
@@ -317,6 +445,21 @@ export default function OrganogramaIndex({ tree, unlinked = [], canEdit = false,
                         </button>
                     </div>
                 </div>
+
+                {selecting && (
+                    <div className="sticky top-2 z-20 mb-4 flex flex-wrap items-center gap-3 rounded-2xl border border-neutral-100 bg-white p-3 shadow-sm">
+                        <span className="text-sm font-semibold text-neutral-800">
+                            {selected.size === 1 ? "1 pessoa selecionada" : `${selected.size} pessoas selecionadas`}
+                        </span>
+                        <span className="text-xs text-neutral-600">Cada pessoa leva o seu ramo.</span>
+                        <Button variant="secondary" size="sm" type="button" disabled={selected.size === 0} onClick={() => setSelected(new Map())}>
+                            Limpar
+                        </Button>
+                        <Button variant="primary" size="sm" type="button" disabled={selected.size === 0} onClick={() => setBulkOpen(true)}>
+                            Mover para…
+                        </Button>
+                    </div>
+                )}
 
                 {/* Diagram canvas — scrolls horizontally and vertically for large trees */}
                 <div className="bg-neutral-50 rounded-2xl shadow-sm border border-neutral-100 mb-6 overflow-auto min-h-[75vh]">
@@ -355,10 +498,7 @@ export default function OrganogramaIndex({ tree, unlinked = [], canEdit = false,
                             <div className="border-t border-neutral-50 p-4">
                                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
                                     {unlinked.map((u) => (
-                                        <div key={u.id} className="text-xs text-neutral-600 py-1">
-                                            <span className="font-medium text-neutral-800">{u.name}</span>
-                                            <span className="ml-1">· {ROLE_LABELS[u.role] || u.role}</span>
-                                        </div>
+                                        <UnlinkedUser key={u.id} user={u} dnd={dnd} />
                                     ))}
                                 </div>
                             </div>
@@ -366,6 +506,44 @@ export default function OrganogramaIndex({ tree, unlinked = [], canEdit = false,
                     </div>
                 )}
             </div>
+
+            {canEdit && (
+                <BulkChangeDialog
+                    show={bulkOpen}
+                    onClose={() => setBulkOpen(false)}
+                    title="Mover para outro supervisor"
+                    count={selected.size}
+                    url={route("organograma.bulk-update-supervisor")}
+                    method="patch"
+                    payload={{ user_ids: [...selected.keys()], supervisor_id: bulkTarget ? Number(bulkTarget) : null }}
+                    ready={selected.size > 0 && !!bulkTarget}
+                    onDone={(message) => {
+                        setBulkOpen(false);
+                        stopSelecting();
+                        handleToast({ message, type: "success" });
+                        router.reload({ preserveScroll: true });
+                    }}
+                >
+                    <p className="text-sm text-neutral-700">
+                        {[...selected.values()].join(", ")}
+                    </p>
+                    <label htmlFor="bulk-target" className="text-sm text-neutral-700">Supervisor novo</label>
+                    <select
+                        id="bulk-target"
+                        value={bulkTarget}
+                        onChange={(e) => setBulkTarget(e.target.value)}
+                        className="w-full rounded-full border border-neutral-300 px-4 py-2 text-sm"
+                    >
+                        <option value="">Escolha o supervisor</option>
+                        {bulkTargets(names, subtree, [...selected.keys()]).map((t) => (
+                            <option key={t.id} value={t.id}>{t.name}</option>
+                        ))}
+                    </select>
+                    <p className="text-xs text-neutral-600">
+                        Antes de gravar vê o que muda em cada pessoa. Se alguma não puder ser movida, nada é gravado.
+                    </p>
+                </BulkChangeDialog>
+            )}
 
             {/* Confirm supervisor change */}
             <Modal show={!!pending} onClose={() => !saving && setPending(null)} maxWidth="md">

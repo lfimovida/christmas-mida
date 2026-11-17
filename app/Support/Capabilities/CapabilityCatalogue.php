@@ -46,6 +46,7 @@ final class CapabilityCatalogue
         'admin.definicoes_gerais' => 'Definições gerais da plataforma',
         'admin.definicoes_comissoes' => 'Taxas e exceções das comissões',
         'admin.simulador_credito' => 'Valores do simulador de crédito',
+        'admin.mida_fontes' => 'Gerir fontes e documentos internos da Mida',
         'admin.documentos_exigidos' => 'Documentos exigidos por tipo de financiamento e imóvel',
         'admin.documentos' => 'Gerir a biblioteca de documentos (criar, editar, atribuir)',
         'admin.vales' => 'Gerir vales (vouchers)',
@@ -64,11 +65,14 @@ final class CapabilityCatalogue
 
         // ---------------------------------------------- Comissões e financeira
         'comissoes.gerar' => 'Gerar comissões do mês e desbloquear carteiras',
+        'comissoes.painel' => 'Painel de comissões pagas e por pagar (global e por processo; coordenadores só a sua estrutura)',
         'comissoes.rever_publicar' => 'Rever, ajustar, excluir apólices e publicar as comissões do mês',
         'comissoes.pagar' => 'Marcar comissões como pagas e exportar recibos',
-        'comissoes.em_atraso' => 'Relatório de comissões em atraso',
+        'comissoes.em_atraso' => 'Relatório de prémios em atraso (valor dos recibos em atraso, por agente)',
+        'comissoes.a_guardar' => 'Comissões a guardar: em atraso e fundo dos cancelados, por pessoa e acumulado até ao mês (LF-1651)',
         'comissoes.diagnostico' => 'Página de diagnóstico do cálculo de comissões',
         'comissoes.ver_financeiro' => 'Vista financeira das comissões (todas as pessoas)',
+        'comissoes.ver_equipa' => 'Comissões, pagamentos e carteira da própria estrutura (LF-1399)',
         'comissoes.ver_proprias' => 'Cartão «As minhas comissões» na página inicial',
         'salarios.gerir' => 'Salários: lançar, pagar e anexar recibos',
         'divida_cancelados.gerir' => 'Dívida de apólices canceladas: importar, saldos e recuperação',
@@ -78,6 +82,8 @@ final class CapabilityCatalogue
         'pagamentos.internos' => 'Pagamentos internos',
         'pagamentos.consultores' => 'Pagamentos a consultores',
         'contratos_consultores.gerir' => 'Consulta e gestão dos contratos dos consultores',
+        // LF-1656 — hoje AccountingAccess (flag ACCOUNTING_PACK_ENABLED + CEO/DF).
+        'contabilidade.pacote' => 'Contabilidade: pacote mensal de documentos para a contabilidade',
 
         // ------------------------------------------------- Crédito (processos)
         'processos.ver' => 'Abrir a gestão de processos de crédito',
@@ -91,6 +97,8 @@ final class CapabilityCatalogue
         'propostas.rever' => 'Rever propostas de seguro',
         'propostas.atribuir' => 'Atribuir uma proposta a outra pessoa',
         'bancos.gerir' => 'Bancos mutuantes e os seus gestores',
+        'bancos.gerir_empresa' => 'Predefinições da empresa dos bancos mutuantes (criar, editar e remover bancos)',
+        'whatsapp.por_associar' => 'Ver, associar a um processo ou descartar as mensagens WhatsApp por associar',
         'email_processos.usar' => 'Caixa de email dos processos (o envelope do topo)',
         'email_processos.ver_todos' => 'Emails de todos os processos, não só os próprios',
         'documentos_identificacao.ver_todos' => 'Ver documentos de identificação em qualquer setor',
@@ -107,6 +115,7 @@ final class CapabilityCatalogue
         'apolices.em_risco' => 'Cartão de apólices em risco na página inicial',
         'apolices.em_risco_ver_todas' => 'Ver as apólices em risco de toda a empresa',
         'clientes.contactos_completos' => 'Ver sempre os contactos completos dos clientes',
+        'organograma.ver' => 'Abrir o organograma',
         'organograma.mudar_supervisor' => 'Mudar o superior de qualquer pessoa no organograma',
 
         // -------------------------------------------------------------- Equipa
@@ -132,6 +141,12 @@ final class CapabilityCatalogue
         // ---------------------------------------------------------------- Mida
         'mida.usar' => 'Falar com a Mida',
         'mida.modo_deus' => 'Modo deus da Mida',
+        'mida.reunioes' => 'Criar e acompanhar reuniões da Mida',
+        'mida.reunioes_financeiro' => 'Consultar custos das reuniões da Mida',
+
+        // ----------------------------------------------------------- Marketing
+        // LF-1558 — Marketing → Estúdio (imagens por IA).
+        'marketing.estudio' => 'Gerar imagens no Estúdio de Marketing',
     ];
 
     /** @return list<string> */

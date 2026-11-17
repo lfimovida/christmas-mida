@@ -1,5 +1,5 @@
 import { Head, Link, router, useForm, usePage } from "@inertiajs/react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";
@@ -12,10 +12,22 @@ import { LEAD_STATUS_TONE, statusBadgeBordered, statusTopBorder } from "@/lib/st
 import { Button } from "@/Components/ui/button";
 import { fieldClass } from "@/lib/fieldStyles";
 import { cn } from "@/lib/utils";
+import { dismissMidaPrefill, takePrefill } from "@/Components/Mida/prefill.js";
 
 const STATUS_COLORS = Object.fromEntries(
     Object.keys(LEAD_STATUS_TONE).map((k) => [k, statusBadgeBordered(LEAD_STATUS_TONE, k)]),
 );
+
+// LF-1402 — os estados de Lead::marketingState(), com o texto de Lead::marketingStateLabel().
+const MARKETING_FILTER_OPTIONS = [
+    { id: "", name: "Todos os consentimentos" },
+    { id: "confirmed", name: "Consentiu (confirmado)" },
+    { id: "pending", name: "Pendente de confirmação" },
+    { id: "no_email", name: "Sem email para confirmar" },
+    { id: "withdrawn", name: "Retirado" },
+    { id: "declined", name: "Não consentiu" },
+    { id: "unknown", name: "Sem registo" },
+];
 
 const COLUMN_HEADER = Object.fromEntries(
     Object.keys(LEAD_STATUS_TONE).map((k) => [k, statusTopBorder(LEAD_STATUS_TONE, k)]),
@@ -53,6 +65,8 @@ export default function Index({
     const [view, setView] = useState(filters?.view || "board");
     const [deletionLogOpen, setDeletionLogOpen] = useState(false);
     const [showCreate, setShowCreate] = useState(false);
+    // LF-100598 — o formulário foi aberto preenchido pela Mida.
+    const [prefilledByMida, setPrefilledByMida] = useState(false);
     const [dragId, setDragId] = useState(null);
     const [search, setSearch] = useState(filters?.search || "");
     const activeOrigin = filters?.origin || "todas";
@@ -62,7 +76,7 @@ export default function Index({
         [assignableUsers]
     );
 
-    const { data, setData, post, processing, errors, reset } = useForm({
+    const { data, setData, post, processing, errors, reset, clearErrors } = useForm({
         name: "",
         email: "",
         phone: "",
@@ -74,6 +88,32 @@ export default function Index({
         rating: 0,
         notes: "",
     });
+
+    // LF-1559 — a Mida preparou esta lead (open_page): o formulário abre-se
+    // preenchido para a pessoa rever e gravar ela própria. Uma escolha que este
+    // ecrã não oferece fica com o valor de origem.
+    useEffect(() => {
+        // LF-100640 — no create form where creating is refused (training mode).
+        if (!can?.create) return;
+        const values = takePrefill("lead_create", ["name", "phone", "email", "interest", "source", "notes"]);
+        if (!values) return;
+        const offered = (options, value) => (options || []).some((o) => String(o?.value ?? o?.id ?? o) === value);
+        if (values.source && !offered(sources, values.source)) delete values.source;
+        if (values.interest && !offered(interests, values.interest)) delete values.interest;
+        setData((current) => ({ ...current, ...values }));
+        setPrefilledByMida(true);
+        setShowCreate(true);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
+    // Cancelar / fechar: repõe o formulário só se veio da Mida (LF-100598).
+    const closeCreate = () => {
+        setPrefilledByMida(dismissMidaPrefill(prefilledByMida, () => {
+            reset();
+            clearErrors();
+        }));
+        setShowCreate(false);
+    };
 
     const applyFilter = (patch) => {
         // `filters` traz o filtro de campanha já resolvido (campaign_id +
@@ -98,6 +138,7 @@ export default function Index({
         post(route("leads.store"), {
             onSuccess: () => {
                 setShowCreate(false);
+                setPrefilledByMida(false);
                 reset();
             },
         });
@@ -143,6 +184,15 @@ export default function Index({
                         >
                             Relatório
                         </Link>
+                        {/* LF-1402 — o registo de consentimentos de marketing, com o escopo desta lista. */}
+                        {can?.consents && (
+                            <Link
+                                href={route("leads.consents")}
+                                className="inline-flex items-center rounded-full border border-primary/20 px-4 py-2 text-sm font-semibold text-primary hover:bg-primary-light transition"
+                            >
+                                Consentimentos
+                            </Link>
+                        )}
                         {/* LF-1137 — exportação CSV da origem/pesquisa (e campanha, LF-100243) ativas (a do
                             LF-1131 para as leads do simulador, agora aqui). */}
                         {can?.export && (
@@ -163,7 +213,9 @@ export default function Index({
                                 Exportar leads do simulador (CSV)
                             </a>
                         )}
-                        <PrimaryButton onClick={() => setShowCreate(true)}>+ Nova lead</PrimaryButton>
+                        {can?.create && (
+                            <PrimaryButton onClick={() => setShowCreate(true)}>+ Nova lead</PrimaryButton>
+                        )}
                     </div>
                 </div>
 
@@ -304,6 +356,14 @@ export default function Index({
                             onChange={(e) => applyFilter({ interest: e.target.value })}
                             className="min-w-[10rem]"
                         />
+                        {/* LF-1402 — filtro pelo estado de marketing (registo de consentimentos). */}
+                        <SelectInput
+                            options={MARKETING_FILTER_OPTIONS}
+                            value={filters?.marketing || ""}
+                            onChange={(e) => applyFilter({ marketing: e.target.value || undefined })}
+                            aria-label="Filtrar por consentimento de marketing"
+                            className="min-w-[10rem]"
+                        />
                         {/* LF-100369 E1 — com texto a 200 % o «Procurar» ficava com
                             24 de 200 px à vista: a linha agora parte. */}
                         <form onSubmit={submitSearch} className="flex flex-wrap gap-2">
@@ -428,6 +488,7 @@ export default function Index({
                                     <th className="text-left px-4 py-3 font-bold">Interesse</th>
                                     <th className="text-left px-4 py-3 font-bold">Origem</th>
                                     <th className="text-left px-4 py-3 font-bold">Estado</th>
+                                    <th className="text-left px-4 py-3 font-bold">Marketing</th>
                                     <th className="text-left px-4 py-3 font-bold">Responsável</th>
                                 </tr>
                             </thead>
@@ -441,12 +502,23 @@ export default function Index({
                                         </td>
                                         <td className="px-4 py-3 text-neutral-700">{lead.phone || lead.email || "—"}</td>
                                         <td className="px-4 py-3">{lead.interest_label}</td>
-                                        <td className="px-4 py-3 text-neutral-700">{lead.source_label}</td>
+                                        <td className="px-4 py-3 text-neutral-700">
+                                            <div className="flex flex-wrap items-center gap-1.5">
+                                                <span>{lead.source_label}</span>
+                                                {/* LF-100481 — explains why a lead from another origin sits in the Centro LF tab. */}
+                                                {lead.is_resgatada && (
+                                                    <span className="text-xs uppercase font-bold bg-yellow-100 text-yellow-800 rounded-full px-2 py-0.5">
+                                                        Resgatada
+                                                    </span>
+                                                )}
+                                            </div>
+                                        </td>
                                         <td className="px-4 py-3">
                                             <span className={`text-xs font-semibold rounded-full px-2 py-1 border ${STATUS_COLORS[lead.status]}`}>
                                                 {lead.status_label}
                                             </span>
                                         </td>
+                                        <td className="px-4 py-3 text-neutral-700">{lead.marketing_state_label || "—"}</td>
                                         <td className="px-4 py-3 text-neutral-700">
                                             {lead.assigned_consultant?.name || "—"}
                                         </td>
@@ -454,7 +526,7 @@ export default function Index({
                                 ))}
                                 {leads.length === 0 && (
                                     <tr>
-                                        <td colSpan={6} className="px-4 py-8 text-center text-neutral-600">
+                                        <td colSpan={7} className="px-4 py-8 text-center text-neutral-600">
                                             Nenhuma lead encontrada.
                                         </td>
                                     </tr>
@@ -507,7 +579,7 @@ export default function Index({
             </div>
 
             {/* Create modal */}
-            <Modal show={showCreate} onClose={() => setShowCreate(false)} maxWidth="xl">
+            <Modal show={showCreate} onClose={closeCreate} maxWidth="xl">
                 <form onSubmit={handleCreate} className="p-6 flex flex-col gap-4">
                     <h2 className="text-xl font-black text-primary uppercase">Nova lead</h2>
 
@@ -595,7 +667,7 @@ export default function Index({
                     <InputError message={errors.phone} />
 
                     <div className="flex justify-end gap-2 pt-2">
-                        <SecondaryButton type="button" onClick={() => setShowCreate(false)}>
+                        <SecondaryButton type="button" onClick={closeCreate}>
                             Cancelar
                         </SecondaryButton>
                         <PrimaryButton disabled={processing}>Criar lead</PrimaryButton>

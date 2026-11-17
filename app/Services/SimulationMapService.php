@@ -89,6 +89,9 @@ class SimulationMapService
                         // Metadado do editor, não um valor: esta coluna deixou de
                         // seguir o valor comum do cenário.
                         'impostos_escritura_proprio' => (bool) $m->impostos_escritura_proprio,
+                        // LF-1163: proveniência da célula ('calculado_lf' = o
+                        // nosso cálculo de IMT + Selo). Metadado, não um valor.
+                        'impostos_escritura_fonte' => $m->impostos_escritura_fonte,
                         // Total das despesas RECORRENTES mensais (prestação +
                         // seguro de vida + multirriscos), gravado em "mensal"
                         // (Detail.jsx = simTotalValue(...,"mensal")). É o número
@@ -104,6 +107,19 @@ class SimulationMapService
                     ])->values()->all(),
                 ];
             })->values()->all();
+    }
+
+    /**
+     * LF-1163 — a célula de impostos de escritura traz o NOSSO cálculo (IMT +
+     * Selo a partir da aquisição, do empréstimo e da duração da coluna)? Então
+     * deriva de valores herdados do processo e não é uma oferta do banco: não
+     * faz de um cenário ou de uma coluna vazios um cenário/coluna com valores.
+     * Espelha simCellCountsAsValue() em resources/js/lib/simulationMap.js.
+     */
+    private static function isCalculatedDeedTax(array $bank, string $key): bool
+    {
+        return $key === 'impostos_escritura'
+            && ($bank['impostos_escritura_fonte'] ?? null) === CreditSimulatorService::DEED_TAXES_SOURCE;
     }
 
     /** LF-1467: o nome próprio de um cenário extra, senão o rótulo do tipo. */
@@ -140,11 +156,12 @@ class SimulationMapService
             // LF-1150: dizer "esta coluna tem valor próprio" não é um valor —
             // o valor está em impostos_escritura, que já conta acima.
             'impostos_escritura_proprio',
+            'impostos_escritura_fonte', // LF-1163: proveniência, não um valor
         ];
 
         foreach ($scenario['banks'] ?? [] as $bank) {
             foreach ($bank as $key => $value) {
-                if (in_array($key, $ignored, true)) {
+                if (in_array($key, $ignored, true) || self::isCalculatedDeedTax($bank, $key)) {
                     continue;
                 }
                 if ($value !== null && trim((string) $value) !== '') {
@@ -173,11 +190,11 @@ class SimulationMapService
      */
     public static function scenarioHasAnyValue(array $scenario): bool
     {
-        $inherited = ['bank_name', 'seguro_vida_fonte', 'source_bank_fine_id', 'valor_aquisicao', 'loan_amount', 'impostos_escritura_proprio'];
+        $inherited = ['bank_name', 'seguro_vida_fonte', 'source_bank_fine_id', 'valor_aquisicao', 'loan_amount', 'impostos_escritura_proprio', 'impostos_escritura_fonte'];
 
         foreach ($scenario['banks'] ?? [] as $bank) {
             foreach ($bank as $key => $value) {
-                if (in_array($key, $inherited, true)) {
+                if (in_array($key, $inherited, true) || self::isCalculatedDeedTax($bank, $key)) {
                     continue;
                 }
                 if ($value !== null && trim((string) $value) !== '') {
@@ -529,7 +546,7 @@ class SimulationMapService
         $sentResolved = $sentIndex === null;
         foreach ($filled as $pos => $scenario) {
             if ($sentIndex !== null && $scenario['index'] === $sentIndex) {
-                if ($sentFingerprint === null || $sentFingerprint === self::scenarioFingerprint($scenario)) {
+                if ($sentFingerprint === null || self::fingerprintMatches($sentFingerprint, $scenario)) {
                     $defaultPosition = $pos;
                     $sentResolved = true;
                 }
@@ -571,6 +588,9 @@ class SimulationMapService
         return array_filter($fines, fn ($column) => isset($withValue[(string) $column]), ARRAY_FILTER_USE_KEY);
     }
 
+    /** LF-100522: prefix of the fingerprint of a scenario with no rate type (hash of its name). */
+    public const NAME_FINGERPRINT_PREFIX = 'name#';
+
     /**
      * A stable-enough identity for one scenario: its rate type, or its free
      * name when it has none (the "multiopções" scenarios of LF-303). Stored on
@@ -591,7 +611,27 @@ class SimulationMapService
             return 'type:' . $type . ($key !== '' ? '#' . $key : '');
         }
 
-        return 'name:' . trim((string) ($scenario['name'] ?? ''));
+        // LF-100522: o nome do separador é texto livre e o GC pode pôr-lhe o
+        // nome do cliente. A impressão fica guardada no processo, por isso o
+        // nome nunca entra nela em claro — só o seu hash.
+        return self::NAME_FINGERPRINT_PREFIX . hash('sha256', trim((string) ($scenario['name'] ?? '')));
+    }
+
+    /**
+     * Whether a STORED fingerprint still names this scenario. Besides the
+     * current form it accepts the legacy `name:<free name>` one, so links sent
+     * before LF-100522 (and rows the migration has not reached yet) keep
+     * resolving.
+     */
+    public static function fingerprintMatches(string $stored, array $scenario): bool
+    {
+        if ($stored === self::scenarioFingerprint($scenario)) {
+            return true;
+        }
+
+        $type = trim((string) ($scenario['type'] ?? ''));
+
+        return $type === '' && $stored === 'name:' . trim((string) ($scenario['name'] ?? ''));
     }
 
     /**
@@ -615,7 +655,7 @@ class SimulationMapService
 
         $scenario = collect(self::scenariosFor($proposal))->firstWhere('index', (int) $index);
         $fingerprint = $proposal->bank_selected_scenario_fingerprint;
-        if (! $scenario || ($fingerprint !== null && $fingerprint !== self::scenarioFingerprint($scenario))) {
+        if (! $scenario || ($fingerprint !== null && ! self::fingerprintMatches($fingerprint, $scenario))) {
             return ['index' => null, 'unresolved' => true];
         }
 
@@ -630,10 +670,10 @@ class SimulationMapService
      */
     public static function bankColumnHasValue(array $bank): bool
     {
-        $inherited = ['bank_name', 'seguro_vida_fonte', 'source_bank_fine_id', 'valor_aquisicao', 'loan_amount', 'impostos_escritura_proprio'];
+        $inherited = ['bank_name', 'seguro_vida_fonte', 'source_bank_fine_id', 'valor_aquisicao', 'loan_amount', 'impostos_escritura_proprio', 'impostos_escritura_fonte'];
 
         foreach ($bank as $key => $value) {
-            if (in_array($key, $inherited, true)) {
+            if (in_array($key, $inherited, true) || self::isCalculatedDeedTax($bank, $key)) {
                 continue;
             }
             if ($value !== null && trim((string) $value) !== '') {

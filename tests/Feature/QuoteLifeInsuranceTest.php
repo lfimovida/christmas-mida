@@ -435,4 +435,49 @@ class QuoteLifeInsuranceTest extends TestCase
             ['loan_amount' => '150.000,00€', 'duracao' => '30']
         )->assertStatus(403);
     }
+
+    /**
+     * LF-1529 — the map's «TAN» row (stored as `euribor`) is the loan's whole
+     * rate. Sent as the SOAP <Euribor>, a fixed offer at 5,1% was refused by
+     * Real Vida («… menor ou igual que 5 %», prod proposal 293) and the cell
+     * stayed empty. It now reaches the insurer split within its limits
+     * (Euribor 0–5%, spread 0–2,5%), adding up to the TAN.
+     */
+    public function test_a_fixed_offer_above_five_percent_reaches_the_insurer_within_its_limits(): void
+    {
+        $this->fakeRealVida();
+
+        $this->quote($this->makeProposal(), ['euribor' => '5,1%', 'spread' => ''])
+            ->assertStatus(200)
+            ->assertJson(['success' => true]);
+
+        $this->assertSame(['euribor' => '5', 'spread' => '0.1'], $this->sentRates());
+    }
+
+    /** LF-1529 — a variable offer sends the Euribor without the spread, and the spread once. */
+    public function test_a_variable_offer_sends_the_euribor_without_the_spread(): void
+    {
+        $this->fakeRealVida();
+
+        $this->quote($this->makeProposal(), ['euribor' => '3,622%', 'spread' => '0,9%'])
+            ->assertStatus(200)
+            ->assertJson(['success' => true]);
+
+        $this->assertSame(['euribor' => '2.722', 'spread' => '0.9'], $this->sentRates());
+    }
+
+    /** The <Euribor> and <Spread> of the last SOAP request sent to the VH simulator. */
+    private function sentRates(): array
+    {
+        $soap = Http::recorded()
+            ->map(fn ($pair) => $pair[0])
+            ->filter(fn ($request) => str_contains($request->url(), 'apiSimuladorRH'))
+            ->last();
+        $this->assertNotNull($soap, 'Nothing was sent to the VH simulator.');
+
+        preg_match('#<Euribor>([^<]*)</Euribor>#', $soap->body(), $euribor);
+        preg_match('#<Spread>([^<]*)</Spread>#', $soap->body(), $spread);
+
+        return ['euribor' => $euribor[1] ?? null, 'spread' => $spread[1] ?? null];
+    }
 }

@@ -2,6 +2,7 @@
 
 namespace App\Services\Fine;
 
+use App\Services\CreditSimulatorService;
 use App\Support\SimulationScenarioType;
 
 /**
@@ -123,6 +124,13 @@ class FineFieldMapper
     /** Backward-compatible alias: the flat column map (document + scenario). */
     public const MAP_COLUMNS = self::DOCUMENT_MAP_COLUMNS + self::SCENARIO_MAP_COLUMNS;
 
+    private readonly FineValueChecks $checks;
+
+    public function __construct(?FineValueChecks $checks = null)
+    {
+        $this->checks = $checks ?? new FineValueChecks();
+    }
+
     /**
      * Take the model's decoded JSON and produce normalized extracted values,
      * per-field confidence, the per-scenario prefills and the flat prefill.
@@ -133,9 +141,11 @@ class FineFieldMapper
      *    extraction produced before LF-343).
      *
      * @param  array  $modelFields  Decoded JSON "fields" object from the model.
+     * @param  array  $process  LF-100212 — o que o processo diz (['loan_amount' => …,
+     *                          'financing_type' => …]): o pedido e o tipo de crédito.
      * @return array{extracted: array, confidence: array, mapped: array, scenarios: array}
      */
-    public function normalize(array $modelFields): array
+    public function normalize(array $modelFields, array $process = []): array
     {
         $rawScenarios = $modelFields['cenarios'] ?? $modelFields['scenarios'] ?? null;
         unset($modelFields['cenarios'], $modelFields['scenarios']);
@@ -153,7 +163,7 @@ class FineFieldMapper
             if (! is_array($rawScenario)) {
                 continue;
             }
-            $scenarios[] = $this->normalizeScenario($rawScenario, $docMapped);
+            $scenarios[] = $this->normalizeScenario($rawScenario, $docMapped, $process);
         }
         $scenarios = $this->dedupeScenarios($scenarios);
 
@@ -174,7 +184,7 @@ class FineFieldMapper
      *
      * @return array{type: ?string, label: ?string, extracted: array, confidence: array, mapped: array}
      */
-    public function normalizeScenario(array $rawScenario, array $documentMapped = []): array
+    public function normalizeScenario(array $rawScenario, array $documentMapped = [], array $process = []): array
     {
         [$extracted, $confidence] = $this->normalizeFields($rawScenario, self::SCENARIO_FIELDS);
 
@@ -193,11 +203,39 @@ class FineFieldMapper
         // one that lasts the whole loan is a fixed rate — no wording needed.
         $type = $this->typeFromRateShape($extracted) ?? $type;
 
-        $mapped = $this->mapColumns($extracted, $confidence, self::SCENARIO_MAP_COLUMNS);
+        // LF-100212 — a confiança do modelo não chega (responde 1,0 quase
+        // sempre): valores fora do habitual ou incoerentes entre si também vão
+        // para «Rever», com o motivo, pelo mesmo caminho (confiança ≤ 0,5). As
+        // notas (montante vs. pedido) só informam: nem «Rever» nem confiança.
+        ['review' => $review, 'notes' => $notes] = $this->checks->reasons($extracted, $process, $type);
+        foreach (array_keys($review) as $field) {
+            $confidence[$field] = min($confidence[$field] ?? 0.5, 0.5);
+        }
+
+        $mapped = $this->mapColumns($extracted, $confidence, self::SCENARIO_MAP_COLUMNS, $review, $notes);
+
+        // LF-100131 — a TAN do mapa é a do período INICIAL, o mesmo da
+        // mensalidade. Numa taxa mista o modelo devolveu por vezes a TAN do
+        // período variável (Santander: 738,33€ a 2,8% fixa, TAN 3,336%).
+        $initialTan = $this->initialPeriodTan($extracted, $confidence);
+        if ($initialTan !== null) {
+            // Só o valor muda: os motivos do «Rever» e as notas da TAN lida
+            // (LF-100212) ficam na célula, e uma confiança já baixada por eles
+            // não volta a subir com a da taxa fixa.
+            $previous = $mapped['euribor'] ?? [];
+            if (! empty($previous['review'])) {
+                $initialTan['confidence'] = min($initialTan['confidence'] ?? 0.5, $previous['confidence'] ?? 0.5);
+            }
+            $mapped['euribor'] = $initialTan + array_intersect_key($previous, ['review' => true, 'notes' => true]);
+        }
 
         // D2: the structure of the rate replaces any projected instalment.
         $estrutura = $this->buildRateStructure($type, $extracted);
         if ($estrutura !== null) {
+            // A taxa fixa só chega ao mapa por aqui: os motivos dela vêm junto.
+            if (! empty($review['taxa_fixa_taxa'])) {
+                $estrutura['review'] = $review['taxa_fixa_taxa'];
+            }
             $mapped['estruturaTaxa'] = $estrutura;
         }
 
@@ -207,7 +245,14 @@ class FineFieldMapper
             'extracted' => $extracted,
             'confidence' => $confidence,
             'mapped' => $this->stripNeverMapped($documentMapped + $mapped),
-        ];
+            // LF-100212 — campo da FINE => motivos do «Rever» (vazio = nada a apontar).
+            'review' => $review,
+            'notes' => $notes,
+        ] + (isset($rawScenario['_pages']) && is_array($rawScenario['_pages'])
+            // LF-1524 — numa FINE lida por partes, as páginas de onde veio a oferta
+            // («1–47»); só nessa leitura, por isso uma FINE normal fica igual.
+            ? ['pages' => array_values(array_map('strval', $rawScenario['_pages']))]
+            : []);
     }
 
     /**
@@ -244,6 +289,12 @@ class FineFieldMapper
             // -200 000 € no mapa com confiança 1; fica vazio, para a GC.
             if (($type === 'money' || $type === 'percent') && $value !== null && (float) $value < 0) {
                 $value = null;
+            }
+
+            // LF-100212 (N5): «0.05» sem unidade pode ser 0,05% ou 5% — fica o
+            // número da percentagem (o que o prompt pede) e vai para «Rever».
+            if ($type === 'percent' && self::isAmbiguousPercent($rawValue, $value)) {
+                $conf = min($conf ?? 0.0, 0.5);
             }
 
             // LF-100211 (O2): a value the model DID send but that does not
@@ -316,9 +367,13 @@ class FineFieldMapper
      * yielded a value. Each carries the PT-formatted string, the source field
      * name and the source field's confidence.
      *
-     * @return array<string, array{value: string, source: string, confidence: ?float}>
+     * LF-100212: a cell whose source field failed a FineValueChecks check also
+     * carries `review` — the reasons, in pt-PT, that the review dialog shows —
+     * and an informative check carries `notes` (no «Rever», no confidence cap).
+     *
+     * @return array<string, array{value: string, source: string, confidence: ?float, review?: list<string>, notes?: list<string>}>
      */
-    private function mapColumns(array $extracted, array $confidence, array $columns): array
+    private function mapColumns(array $extracted, array $confidence, array $columns, array $review = [], array $notes = []): array
     {
         $mapped = [];
 
@@ -338,6 +393,12 @@ class FineFieldMapper
                 'source' => $field,
                 'confidence' => $confidence[$field] ?? null,
             ];
+            if (! empty($review[$field])) {
+                $mapped[$column]['review'] = $review[$field];
+            }
+            if (! empty($notes[$field])) {
+                $mapped[$column]['notes'] = $notes[$field];
+            }
         }
 
         return $mapped;
@@ -414,6 +475,74 @@ class FineFieldMapper
         return (float) $fixedMonths < (float) $termMonths
             ? SimulationScenarioType::MISTA
             : SimulationScenarioType::FIXA;
+    }
+
+    /**
+     * LF-100131 — the TAN cell when the extracted TAN is NOT the initial period's.
+     *
+     * An offer with a fixed leg starts at the fixed rate, so its initial TAN is
+     * `taxa_fixa_taxa`. The model sometimes returns the VARIABLE period's TAN in
+     * `tan` instead (Santander: instalment 738,33€ = 204.000€ at 2,8% over 444
+     * months, TAN 3,336%), which pairs an instalment and a TAN from different
+     * periods in the same map column.
+     *
+     * Only overridden when the instalment proves it: the fixed rate reproduces
+     * the extracted instalment and the extracted TAN does not. Without an
+     * instalment, amount and term to check against, or when the two disagree in
+     * any other way (a real BPI map: TAN 2,65% matches 372,13€, «fixa 36 meses
+     * a 3,6%» does not), the extracted TAN stays as it is. A missing TAN stays
+     * missing: the GC fills it in.
+     *
+     * @return array{value: string, source: string, confidence: ?float}|null
+     */
+    private function initialPeriodTan(array $extracted, array $confidence): ?array
+    {
+        $val = fn (string $f) => $extracted[$f]['value'] ?? null;
+
+        $fixedMonths = $val('taxa_fixa_meses');
+        $fixedRate = $val('taxa_fixa_taxa');
+        $tan = $val('tan');
+        if (! $fixedMonths || (float) $fixedMonths <= 0 || $fixedRate === null || $tan === null) {
+            return null;
+        }
+        if (abs((float) $fixedRate - (float) $tan) < 0.0005) {
+            return null;
+        }
+
+        $principal = $val('montante_credito');
+        $months = $val('prazo_meses');
+        $instalment = $val('prestacao');
+        if (! $principal || ! $months || ! $instalment || (float) $principal <= 0 || (int) $months <= 0 || (float) $instalment <= 0) {
+            return null;
+        }
+
+        // Rounding of the rate and of the instalment in the document: half a
+        // percent of the instalment, never less than 1€.
+        $tolerance = max(1.0, (float) $instalment * 0.005);
+        // The instalment is read WITH the stamp duty on the interest (4%, LF-100612),
+        // so it may sit above the pure annuity by 4% of the first month's interest:
+        // either one counts as reproducing the document.
+        $offBy = function ($rate) use ($principal, $months, $instalment) {
+            $annuity = CreditSimulatorService::annuityPayment((float) $principal, (float) $rate, (int) $months);
+            $stamp = 0.04 * (float) $principal * (float) $rate / 100 / 12;
+
+            return min(abs($annuity - (float) $instalment), abs($annuity + $stamp - (float) $instalment));
+        };
+
+        if ($offBy($fixedRate) > $tolerance || $offBy($tan) <= $tolerance) {
+            return null;
+        }
+
+        $formatted = $this->formatForMap($fixedRate, 'percent');
+        if ($formatted === null || $formatted === '') {
+            return null;
+        }
+
+        return [
+            'value' => $formatted,
+            'source' => 'taxa_fixa_taxa',
+            'confidence' => $confidence['taxa_fixa_taxa'] ?? null,
+        ];
     }
 
     /**
@@ -722,8 +851,15 @@ class FineFieldMapper
     }
 
     /**
-     * Parse a percentage into its numeric percent value. "1,5%" -> 1.5.
-     * A bare fraction like "0,015" is treated as 1.5% when < 0.1 and no % sign.
+     * Parse a percentage into its numeric percent value. "1,5%" -> 1.5,
+     * "0,050%" -> 0.05, "0,5 p.p." -> 0.5, and a bare 0.75 -> 0.75.
+     *
+     * LF-100212 (N5) — the number is always the percentage itself, as the FINE
+     * states it and as the prompt asks the model to return it. A bare value
+     * below 0.1 used to be read as a decimal fraction and multiplied by 100, so
+     * a spread of «0,050%» (0.05 from the model) reached the map as 5%. Whether
+     * a bare small value is ambiguous is isAmbiguousPercent's call, not a guess
+     * made here.
      */
     public static function parsePercent($v): ?float
     {
@@ -731,23 +867,22 @@ class FineFieldMapper
             return null;
         }
 
-        $raw = (string) $v;
-        $hadPercent = str_contains($raw, '%');
-        $n = self::parseNumber($raw);
-        if ($n === null) {
-            return null;
+        return self::parseNumber($v);
+    }
+
+    /**
+     * LF-100212 — a rate with no unit («%», «p.p.») below 0.1 could be the
+     * percentage (0.05 = 0,05%) or a decimal fraction (0.05 = 5%). No real FINE
+     * rate sits there (DEV, 26/10: spreads 0,5–1,99%, TAN 2,25–4,55%), so it is
+     * kept as the prompt asks — a percentage — and sent to «Rever».
+     */
+    public static function isAmbiguousPercent($raw, ?float $value): bool
+    {
+        if ($value === null || $value <= 0 || $value >= 0.1) {
+            return false;
         }
 
-        // A bare fraction like "0,015" (no % sign, < 0.1) is a decimal fraction
-        // -> 1.5%. But PT mortgage spreads are routinely 0.5–0.99% and the model
-        // correctly returns them as the percentage number (0.75 -> 0.75%), so the
-        // gate is < 0.1: below it we treat the value as a fraction, at/above it we
-        // trust it as an already-expressed percentage.
-        if (! $hadPercent && $n > 0 && $n < 0.1) {
-            $n *= 100;
-        }
-
-        return $n;
+        return ! (is_string($raw) && preg_match('/%|\bp\.?\s?p\b\.?/iu', $raw));
     }
 
     /** Insurance premium fields that the Mapa expects on a MONTHLY basis. */
@@ -872,9 +1007,12 @@ class FineFieldMapper
      * Real Vida simulator was handed that number as years and rejected every
      * request with "Prazo (anos) máximo do empréstimo : 57" (validação #190).
      *
-     * No mortgage runs for more years than the insurer's own ceiling, so a
-     * value above it can only be a term in months: divide. Below it, the value
-     * is taken at face value, in years.
+     * A unit written in the cell wins: «48 meses» is 4 years and «37 anos» is
+     * 37 (LF-1163 review: «48 meses» used to come out as 48 years, because 48
+     * is under the ceiling below). Only a bare number is guessed: no mortgage
+     * runs for more years than the insurer's own ceiling, so a value above it
+     * can only be a term in months: divide. Below it, the value is taken at
+     * face value, in years.
      */
     public static function durationToYears($value, int $maxYears = 57): ?int
     {
@@ -883,7 +1021,10 @@ class FineFieldMapper
             return null;
         }
 
-        if ($n > $maxYears) {
+        $text = is_string($value) ? $value : '';
+        if (preg_match('/(?<!\p{L})m[eê]s(?:es)?(?!\p{L})/iu', $text)) {
+            $n = $n / 12;
+        } elseif (! preg_match('/(?<!\p{L})anos?(?!\p{L})/iu', $text) && $n > $maxYears) {
             $n = $n / 12;
         }
 

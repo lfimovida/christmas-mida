@@ -14,6 +14,7 @@ import SincronizacaoRVSCard from "../../ResponsibilityCards/SincronizacaoRVS";
 import ClientAnniversariesCard from "../../ResponsibilityCards/ClientAnniversaries";
 import PoliciesAtRiskCard from "../../ResponsibilityCards/PoliciesAtRisk";
 import NationalRankingCard from "../../ResponsibilityCards/NationalRanking";
+import AccountingCard from "../../ResponsibilityCards/Accounting";
 
 export default function FinancialResponsibilities({ isOpen, userRole }) {
     const getDashboardTitle = () => (
@@ -45,6 +46,8 @@ export default function FinancialResponsibilities({ isOpen, userRole }) {
                     title={<>Pagamentos<br></br>Internos</>}
                     specificRoute="payments.internal"
                 />
+                {/* LF-1656 — guarda-se sozinho (routeAccess.accounting). */}
+                <AccountingCard />
                 <GenerateCommissionsCard />
                 <SincronizacaoRVSCard />
                 <NationalRankingCard />

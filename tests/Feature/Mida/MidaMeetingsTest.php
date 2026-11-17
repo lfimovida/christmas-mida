@@ -160,6 +160,7 @@ class MidaMeetingsTest extends TestCase
             'join_url' => 'https://us02web.zoom.us/j/123456?pwd=segredo',
             'variant' => 'web_gpu',
             'suggestions_enabled' => true,
+            'information_confirmed' => true, 'information_version' => \App\Services\MidaMeet\MeetingInformation::VERSION, 'authority_confirmed' => true, 'authority_version' => \App\Services\MidaMeet\MeetingAuthority::VERSION,
         ])->assertSessionHasNoErrors()->assertRedirect();
 
         // O POST ao worker corre depois da resposta (terminate): já correu aqui.
@@ -195,7 +196,7 @@ class MidaMeetingsTest extends TestCase
 
     public function test_ceo_gets_in_by_default_and_sees_the_menu_item(): void
     {
-        $this->assertSame(['CEO'], MidaMeetingAccess::roles());
+        $this->assertSame(['CEO', 'SuperAdmin'], MidaMeetingAccess::roles());
 
         $this->actingAs($this->ceo)->get(route('mida-meetings.index'))
             ->assertOk()
@@ -205,9 +206,9 @@ class MidaMeetingsTest extends TestCase
                 ->where('workerConfigured', true));
     }
 
-    public function test_consultant_and_superadmin_are_refused_and_get_no_menu_item(): void
+    public function test_consultant_is_refused_and_gets_no_menu_item(): void
     {
-        foreach ([$this->consultant, $this->superAdmin] as $user) {
+        foreach ([$this->consultant] as $user) {
             $this->actingAs($user)->get(route('mida-meetings.index'))->assertForbidden();
             $this->actingAs($user)->get(route('homepage'))
                 ->assertInertia(fn (Assert $page) => $page->where('routeAccess.midaMeetings', false));
@@ -244,9 +245,20 @@ class MidaMeetingsTest extends TestCase
         $this->actingAs($this->ceo)->get(route('mida-meetings.index'))->assertForbidden();
     }
 
+    public function test_superadmin_has_default_panel_access_but_only_sees_owned_meetings(): void
+    {
+        $this->fakeWorker();
+        [$ceoMeeting] = $this->sendMida($this->ceo, 'CEO meeting');
+        [$superMeeting] = $this->sendMida($this->superAdmin, 'SuperAdmin meeting');
+
+        $this->actingAs($this->superAdmin)->get(route('mida-meetings.index'))->assertOk();
+        $this->actingAs($this->superAdmin)->get(route('mida-meetings.show', $superMeeting->uuid))->assertOk();
+        $this->actingAs($this->superAdmin)->get(route('mida-meetings.show', $ceoMeeting->uuid))->assertForbidden();
+    }
+
     public function test_an_allowed_role_sees_only_its_own_meetings_and_the_ceo_sees_all(): void
     {
-        GeneralSetting::updateOrCreate(['key' => MidaMeetingAccess::SETTING_KEY], ['value' => json_encode(['CEO', 'CreditManager']), 'type' => 'json']);
+        GeneralSetting::updateOrCreate(['key' => MidaMeetingAccess::SETTING_KEY], ['value' => json_encode(['CEO', 'CreditManager', 'SuperAdmin']), 'type' => 'json']);
         $this->fakeWorker();
         [$ceoMeeting] = $this->sendMida($this->ceo, 'Reunião da administração');
         [$own] = $this->sendMida($this->creditManager, 'Reunião da gestora');
@@ -312,10 +324,10 @@ class MidaMeetingsTest extends TestCase
     {
         $this->fakeWorker();
         $this->actingAs($this->ceo)->post(route('mida-meetings.store'), [
-            'title' => 'X', 'platform' => 'zoom', 'join_url' => 'https://zoom.us.evil.example/j/1', 'variant' => 'web_gpu',
+            'title' => 'X', 'platform' => 'zoom', 'join_url' => 'https://zoom.us.evil.example/j/1', 'variant' => 'web_gpu', 'information_confirmed' => true, 'information_version' => \App\Services\MidaMeet\MeetingInformation::VERSION, 'authority_confirmed' => true, 'authority_version' => \App\Services\MidaMeet\MeetingAuthority::VERSION,
         ])->assertSessionHasErrors('join_url');
         $this->actingAs($this->ceo)->post(route('mida-meetings.store'), [
-            'title' => 'X', 'platform' => 'teams', 'join_url' => 'https://meet.google.com/abc-defg-hij', 'variant' => 'web_4_core',
+            'title' => 'X', 'platform' => 'teams', 'join_url' => 'https://meet.google.com/abc-defg-hij', 'variant' => 'web_4_core', 'information_confirmed' => true, 'information_version' => \App\Services\MidaMeet\MeetingInformation::VERSION, 'authority_confirmed' => true, 'authority_version' => \App\Services\MidaMeet\MeetingAuthority::VERSION,
         ])->assertSessionHasErrors('join_url');
 
         $this->assertSame(0, MidaMeeting::count());
@@ -335,7 +347,7 @@ class MidaMeetingsTest extends TestCase
         $this->fakeWorker([], fn () => Http::response(['error' => $error], $status));
 
         $this->actingAs($this->ceo)->post(route('mida-meetings.store'), [
-            'title' => 'Falha', 'platform' => 'meet', 'join_url' => 'https://meet.google.com/abc-defg-hij', 'variant' => 'web_4_core',
+            'title' => 'Falha', 'platform' => 'meet', 'join_url' => 'https://meet.google.com/abc-defg-hij', 'variant' => 'web_4_core', 'information_confirmed' => true, 'information_version' => \App\Services\MidaMeet\MeetingInformation::VERSION, 'authority_confirmed' => true, 'authority_version' => \App\Services\MidaMeet\MeetingAuthority::VERSION,
         ])->assertRedirect()->assertSessionHas('success');
 
         $meeting = MidaMeeting::firstOrFail();
@@ -343,7 +355,7 @@ class MidaMeetingsTest extends TestCase
         $this->assertNull($meeting->bot_id);
         $this->assertNotNull($meeting->ended_at);
         $this->assertNull($meeting->callback_token_pending);
-        $this->assertSame('error', $meeting->events()->first()->kind);
+        $this->assertSame('error', $meeting->events()->where('kind', 'error')->firstOrFail()->kind);
 
         $this->travel(2)->minutes();
         $this->artisan('mida-meetings:sync --creates')->assertSuccessful();
@@ -426,7 +438,7 @@ class MidaMeetingsTest extends TestCase
         // Uma reunião que não existe (apagada à mão): 410, e o worker descarta.
         $this->postJson('/api/mida-meet/'.Str::uuid().'/events', $event, ['Authorization' => 'Bearer x'])->assertStatus(410);
 
-        $this->assertSame(0, MidaMeetingEvent::count());
+        $this->assertSame(0, MidaMeetingEvent::whereNotNull('seq')->count());
         $this->assertSame(MidaMeeting::STATUS_JOINING, $meeting->fresh()->status);
     }
 
@@ -444,8 +456,8 @@ class MidaMeetingsTest extends TestCase
             ['seq' => 3, 'at' => '2026-10-09T10:00:05Z', 'kind' => 'decision', 'decision' => 'answer', 'text' => 'responder', 'confidence' => 0.88],
         ]], $token, 'd-2')->assertOk();
 
-        $this->assertSame(['transcript', 'mida_said', 'decision'], $meeting->events()->orderBy('id')->pluck('kind')->all());
-        $this->assertSame('André', $meeting->events()->first()->speaker);
+        $this->assertSame(['transcript', 'mida_said', 'decision'], $meeting->events()->whereNotNull('seq')->orderBy('id')->pluck('kind')->all());
+        $this->assertSame('André', $meeting->events()->where('seq', 1)->first()->speaker);
         // A hora do worker (UTC) lida de volta é a mesma hora.
         $this->assertSame('2026-10-09T10:00:00Z', $meeting->events()->where('seq', 1)->first()->at->utc()->format('Y-m-d\TH:i:s\Z'));
         $this->assertSame('[answer] responder', $meeting->events()->where('seq', 3)->value('text'));
@@ -460,13 +472,13 @@ class MidaMeetingsTest extends TestCase
             ['seq' => 2, 'at' => '2026-10-09T10:00:02.500Z', 'kind' => 'mida_said', 'text' => 'Trinta dias.'],
             ['seq' => 4, 'at' => '2026-10-09T10:00:06Z', 'kind' => 'kind-novo', 'text' => 'tolerado'],
         ]], $token, 'd-3')->assertOk()->assertJson(['stored' => 1]);
-        $this->assertSame([1, 2, 3, 4], $meeting->events()->orderBy('seq')->pluck('seq')->all());
+        $this->assertSame([1, 2, 3, 4], $meeting->events()->whereNotNull('seq')->orderBy('seq')->pluck('seq')->all());
 
         // Um corpo sem lista de eventos é inválido.
         $this->workerCalls($meeting, 'events', ['events' => 'x'], $token)->assertStatus(422);
 
         // O ecrã recebe só o que ainda não tem.
-        $first = $meeting->events()->orderBy('id')->first();
+        $first = $meeting->events()->where('seq', 1)->first();
         $this->actingAs($this->ceo)->getJson(route('mida-meetings.state', $meeting->uuid).'?after='.$first->id)
             ->assertOk()
             ->assertJsonCount(3, 'events')
@@ -507,7 +519,7 @@ class MidaMeetingsTest extends TestCase
 
     public function test_ending_a_meeting_copies_the_artifacts_to_the_platform_disk(): void
     {
-        Notification::fake();
+        \Tests\Fixtures\MidaMeetingNotificationFake::install();
         $this->fakeWorker([
             'recording' => ["\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso2", 'video/mp4'],
             'transcript' => ['{"words":[]}', 'application/json'],
@@ -555,7 +567,7 @@ class MidaMeetingsTest extends TestCase
 
     public function test_elapsed_time_without_a_resolved_manifest_never_releases_the_worker(): void
     {
-        Notification::fake();
+        \Tests\Fixtures\MidaMeetingNotificationFake::install();
         $this->fakeWorker(['recording' => ["\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso2", 'video/mp4'], 'transcript' => ['t', 'text/plain']]);
         [$meeting, $token] = $this->sendMida($this->ceo);
         $this->workerCalls($meeting, 'state', ['status' => 'ended'], $token)->assertOk();
@@ -578,7 +590,7 @@ class MidaMeetingsTest extends TestCase
 
     public function test_a_missing_recording_is_never_resolved_by_elapsed_time(): void
     {
-        Notification::fake();
+        \Tests\Fixtures\MidaMeetingNotificationFake::install();
         $this->fakeWorker(['transcript' => ['texto', 'text/plain']]);
         [$meeting, $token] = $this->sendMida($this->ceo);
 
@@ -600,7 +612,7 @@ class MidaMeetingsTest extends TestCase
 
     public function test_a_recreated_session_adds_its_usage_and_replaces_the_minutes(): void
     {
-        Notification::fake();
+        \Tests\Fixtures\MidaMeetingNotificationFake::install();
         $this->fakeWorker();
         [$meeting, $token] = $this->sendMida($this->ceo);
         $usage = fn (array $u) => $u + ['variant' => 'web_gpu', 'estimated' => ['recall_seconds']];
@@ -644,7 +656,7 @@ class MidaMeetingsTest extends TestCase
 
     public function test_a_reopened_session_waits_for_its_own_minutes_before_releasing_the_worker(): void
     {
-        Notification::fake();
+        \Tests\Fixtures\MidaMeetingNotificationFake::install();
         $this->fakeWorker(['recording' => ["\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso2", 'video/mp4'], 'transcript' => ['t', 'text/plain']]);
         [$meeting, $token] = $this->sendMida($this->ceo);
 
@@ -742,7 +754,10 @@ class MidaMeetingsTest extends TestCase
 
     public function test_a_silent_meeting_adopts_the_workers_state_after_thirty_minutes(): void
     {
-        [$meeting] = $this->liveMeetingWith(fn () => Http::response(['status' => 'ended', 'ended_at' => '2026-10-09T11:00:00Z', 'muted' => false, 'suggestions' => true]));
+        // LF-100831: ended_at relativo. Era '2026-10-09T11:00:00Z' fixo; a gravação só se copia
+        // durante 30 dias depois do fim (MeetingArtifacts::expired), por isso a partir de
+        // 08/11/2026 a cópia passou a ser recusada e o teste ficou vermelho em main.
+        [$meeting] = $this->liveMeetingWith(fn () => Http::response(['status' => 'ended', 'ended_at' => now()->subMinute()->utc()->format('Y-m-d\TH:i:s\Z'), 'muted' => false, 'suggestions' => true]));
 
         // Com notícias recentes não se pergunta.
         $this->travel(20)->minutes();
@@ -819,7 +834,7 @@ class MidaMeetingsTest extends TestCase
 
     public function test_minutes_send_exactly_one_email_through_email_settings(): void
     {
-        Notification::fake();
+        \Tests\Fixtures\MidaMeetingNotificationFake::install();
         $this->fakeWorker();
         [$meeting, $token] = $this->sendMida($this->ceo);
 
@@ -851,7 +866,7 @@ class MidaMeetingsTest extends TestCase
 
     public function test_no_email_when_the_type_is_disabled_in_email_settings(): void
     {
-        Notification::fake();
+        \Tests\Fixtures\MidaMeetingNotificationFake::install();
         $type = EmailNotificationType::where('key', 'mida_meeting_minutes')->firstOrFail();
         $this->assertTrue((bool) $type->setting->is_enabled, 'nasce ligado (decisão do card)');
         $this->assertSame('requested_by', $type->setting->user_related_field);
@@ -869,7 +884,7 @@ class MidaMeetingsTest extends TestCase
 
     public function test_two_simultaneous_meetings_keep_events_state_and_minutes_apart(): void
     {
-        Notification::fake();
+        \Tests\Fixtures\MidaMeetingNotificationFake::install();
         $this->fakeWorker();
         [$a, $tokenA] = $this->sendMida($this->ceo, 'Reunião A');
         [$b, $tokenB] = $this->sendMida($this->ceo, 'Reunião B');
@@ -894,8 +909,8 @@ class MidaMeetingsTest extends TestCase
 
         $this->workerCalls($a, 'minutes', ['minutes_text' => 'Ata de A'], $tokenA)->assertOk();
 
-        $this->assertSame(['A1', 'A2', 'A3', 'A4', 'A5'], $a->events()->orderBy('id')->pluck('text')->all());
-        $this->assertSame(['B1', 'B2', 'B3', 'B4', 'B5'], $b->events()->orderBy('id')->pluck('text')->all());
+        $this->assertSame(['A1', 'A2', 'A3', 'A4', 'A5'], $a->events()->where('kind', 'transcript')->orderBy('id')->pluck('text')->all());
+        $this->assertSame(['B1', 'B2', 'B3', 'B4', 'B5'], $b->events()->where('kind', 'transcript')->orderBy('id')->pluck('text')->all());
         $this->assertTrue($a->fresh()->muted);
         $this->assertFalse($b->fresh()->muted);
         $this->assertSame('Ata de A', $a->fresh()->minutes);

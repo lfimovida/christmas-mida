@@ -5,11 +5,14 @@ namespace App\Http\Controllers;
 use App\Jobs\CreateMidaMeetingBot;
 use App\Models\MidaMeeting;
 use App\Models\MidaMeetingEvent;
-use App\Policies\MidaMeetingPolicy;
 use App\Policies\MidaMeetingFinancePolicy;
-use App\Services\MidaMeet\Finance\FinancialSummary;
+use App\Policies\MidaMeetingPolicy;
 use App\Services\MidaMeet\Finance\FinancialReconciliation;
+use App\Services\MidaMeet\Finance\FinancialSummary;
 use App\Services\MidaMeet\MeetingArtifacts;
+use App\Services\MidaMeet\MeetingAuthority;
+use App\Services\MidaMeet\MeetingCapture;
+use App\Services\MidaMeet\MeetingInformation;
 use App\Services\MidaMeet\MeetingLock;
 use App\Services\MidaMeet\MeetingPdf;
 use App\Services\MidaMeet\WorkerClient;
@@ -99,6 +102,8 @@ class MidaMeetingController extends Controller
             'platforms' => collect(MidaMeeting::PLATFORMS)->map(fn ($label, $value) => compact('value', 'label'))->values(),
             'variants' => collect(MidaMeeting::VARIANTS)->map(fn ($label, $value) => compact('value', 'label'))->values(),
             'finance' => $finance,
+            'informationNotice' => ['version' => MeetingInformation::VERSION, 'text' => MeetingInformation::TEXT],
+            'authorityNotice' => ['version' => MeetingAuthority::VERSION, 'text' => MeetingAuthority::TEXT],
         ]);
     }
 
@@ -118,11 +123,19 @@ class MidaMeetingController extends Controller
             'join_url' => 'required|string|max:2000|url:https',
             'variant' => ['required', Rule::in(array_keys(MidaMeeting::VARIANTS))],
             'suggestions_enabled' => 'boolean',
+            'information_confirmed' => ['accepted'],
+            'information_version' => ['required', 'string', 'in:'.MeetingInformation::VERSION],
+            // André 29/10: a autoridade para a Mida entrar e captar é esta declaração do organizador.
+            'authority_confirmed' => ['accepted'],
+            'authority_version' => ['required', 'string', 'in:'.MeetingAuthority::VERSION],
+            'invitee_emails' => ['nullable', 'array', 'max:50'],
+            'invitee_emails.*' => ['email:rfc', 'max:254'],
         ], [], [
             'title' => 'título',
             'platform' => 'plataforma',
             'join_url' => 'link da reunião',
             'variant' => 'variante',
+            'authority_confirmed' => 'declaração do organizador',
         ]);
 
         if (! self::hostMatchesPlatform($validated['join_url'], $validated['platform'])) {
@@ -146,7 +159,20 @@ class MidaMeetingController extends Controller
             'suggestions_enabled' => (bool) ($validated['suggestions_enabled'] ?? true),
         ]);
         $meeting->issueCallbackToken();
+        MeetingAuthority::record($meeting, $request->user());
         $meeting->save();
+
+        try {
+            $information = MeetingInformation::prepare($meeting, $request->user(), $validated['invitee_emails'] ?? [], true);
+        } catch (\Throwable) {
+            $information = ['ready' => false];
+        }
+        if (! $information['ready']) {
+            $meeting->forceFill(['status' => MidaMeeting::STATUS_FAILED])->save();
+
+            return redirect()->route('mida-meetings.show', $meeting->uuid)
+                ->with('error', 'Os avisos dos participantes ainda não estão verificados. A MIDA não foi enviada à reunião.');
+        }
 
         // O POST ao worker pode demorar minutos (Recall sem capacidade): corre
         // depois de a resposta sair (ReleaseClientEarly — o Apache mod_php não
@@ -217,7 +243,7 @@ class MidaMeetingController extends Controller
         if ($action === 'retry_minutes' && (! $meeting->isFinished() || $meeting->data_purged_at || $meeting->worker_released_at)) {
             return back()->with('error', 'A recuperação da ata não está disponível nesta reunião.');
         }
-        if ($meeting->isFinished() && $action !== 'retry_minutes') {
+        if ($meeting->isFinished() && ! in_array($action, ['retry_minutes', 'stop_capture'], true)) {
             return back()->with('error', 'Esta reunião já terminou.');
         }
 
@@ -231,9 +257,17 @@ class MidaMeetingController extends Controller
         if ($action === 'retry_minutes') {
             [$retryKey, $retryEvent] = $this->minutesRetryRequest($meeting, $validated['retry_key'] ?? null);
         }
+        $requestId = in_array($action, ['start_capture', 'stop_capture'], true)
+            ? ($validated['retry_key'] ?? Str::uuid()->toString()) : $retryKey;
+
+        if ($action === 'leave') {
+            // Antes do pedido ao worker: mesmo que ele não responda, a próxima
+            // verificação periódica (lease) já é recusada e a captação pára.
+            MeetingAuthority::revoke($meeting);
+        }
 
         try {
-            $workerResult = $this->worker->action($meeting, $action, $text, $retryKey);
+            $workerResult = $this->worker->action($meeting, $action, $text, $requestId);
         } catch (WorkerUnavailable $e) {
             if ($retryEvent && $e->httpStatus >= 400 && $e->httpStatus < 500) {
                 $this->finishMinutesRetryEvent($retryEvent, 'failed');
@@ -266,6 +300,8 @@ class MidaMeetingController extends Controller
             'leave' => 'A Mida vai sair da reunião.',
             'say' => 'A Mida vai dizer o texto.',
             'simulate' => 'Pergunta simulada enviada.',
+            'start_capture' => 'Foi pedida a verificação da autorização de captação.',
+            'stop_capture' => 'Foi pedida a paragem da captação.',
             'retry_minutes' => 'Foi pedida uma nova tentativa de geração da ata.',
         ];
 
@@ -294,6 +330,7 @@ class MidaMeetingController extends Controller
                     'Content-Disposition' => 'attachment; filename="'.$base.'-ata.pdf"',
                 ]);
             }
+
             return response()->streamDownload(fn () => print ($meeting->minutes), "{$base}-ata.txt", [
                 'Content-Type' => 'text/plain; charset=UTF-8',
             ]);
@@ -326,7 +363,7 @@ class MidaMeetingController extends Controller
         abort_if($upstream === null, 404);
 
         $type = (string) ($upstream->header('Content-Type') ?: 'application/octet-stream');
-        $ext = $kind === 'recording' ? 'mp4' : (str_contains($type, 'json') ? 'json' : 'txt');
+        $ext = $kind === 'recording' ? (str_contains($type, 'audio/mpeg') ? 'mp3' : (str_contains($type, 'webm') ? 'webm' : 'mp4')) : (str_contains($type, 'json') ? 'json' : 'txt');
         $body = $upstream->toPsrResponse()->getBody();
 
         if ($request->boolean('pdf') && in_array($kind, ['minutes', 'transcript'], true)) {
@@ -456,8 +493,17 @@ class MidaMeetingController extends Controller
             'muted' => (bool) $m->muted,
             'suggestions_enabled' => (bool) $m->suggestions_enabled,
             'participants' => array_values((array) ($m->participants ?? [])),
+            'capture' => MeetingCapture::current($m),
+            'information' => MeetingInformation::summary($m),
             'usage' => $m->usage,
             'minutes' => $m->minutes,
+            // Demo 11/11 (LF-100505): depois do prazo, o separador diz que a
+            // transcrição foi apagada, não «ainda sem transcrição».
+            'transcript_purged_at' => $m->data_purged_at?->toIso8601String(),
+            'transcript_days' => (int) config('services.mida_meet.retention.transcript_days', 90),
+            // O motivo de uma reunião que falhou, numa frase simples; o erro
+            // técnico continua só no Diagnóstico técnico.
+            'failure_reason' => \App\Services\MidaMeet\MeetingFailure::reason($m),
             'is_finished' => $m->isFinished(),
             'previous_minutes' => $m->previous_minutes,
             'minutes_retry_pending' => $this->pendingMinutesRetry($m) !== null,
@@ -483,12 +529,16 @@ class MidaMeetingController extends Controller
     {
         return MidaMeetingEvent::where('meeting_id', $m->id)
             ->where('id', '>', $afterId)
+            // The organizer audit is presented separately, without exposing raw recipient data.
+            ->where('text', 'not like', '{"type":"meeting_information",%')
             ->orderBy('id')
             ->limit($limit)
             ->get(['id', 'at', 'kind', 'speaker', 'text', 'confidence'])
             ->map(function (MidaMeetingEvent $e): array {
                 $receipt = json_decode((string) $e->text, true);
                 $retry = is_array($receipt) && ($receipt['type'] ?? null) === 'minutes_retry';
+                $captureEvent = is_array($receipt) && ($receipt['type'] ?? null) === 'capture_control';
+                $informationEvent = is_array($receipt) && ($receipt['type'] ?? null) === 'meeting_information';
 
                 return [
                     'id' => $e->id,
@@ -499,7 +549,7 @@ class MidaMeetingController extends Controller
                         'completed' => 'Ata recuperada.',
                         'failed' => 'Não foi possível recuperar a ata nesta tentativa.',
                         default => 'Foi pedida uma nova tentativa de geração da ata.',
-                    } : $e->text,
+                    } : ($captureEvent ? 'Estado da captação atualizado.' : ($informationEvent ? 'Informação prévia dos participantes registada.' : $e->text)),
                     'confidence' => $e->confidence,
                 ];
             })->all();

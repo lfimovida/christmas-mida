@@ -4,6 +4,7 @@ use App\Http\Controllers\AcademyController;
 use App\Http\Controllers\AcademyCandidatesController;
 use App\Http\Controllers\AcademyConsultantContractController;
 use App\Http\Controllers\AcademyModulesController;
+use App\Http\Controllers\AcademyVideoGenerationsController;
 use App\Http\Controllers\AcademyClassesController;
 use App\Http\Controllers\AcademyTraineesController;
 use App\Http\Controllers\AcademyTraineeModulesController;
@@ -61,6 +62,9 @@ Route::middleware(['auth', 'role:AcademyDirector|CEO|SuperAdmin'])->prefix('acad
     Route::get('/modulos/{id}/editar', [AcademyModulesController::class, 'edit'])->name('academy.modules.edit');
     Route::patch('/modulos/{id}/arquivar', [AcademyModulesController::class, 'toggleArchive'])->name('academy.modules.toggle-archive');
     Route::patch('/modulos/{id}', [AcademyModulesController::class, 'update'])->name('academy.modules.update');
+    // LF-100445 — a Mida gera o vídeo de um módulo a partir de um guião.
+    Route::post('/modulos/{id}/videos-mida', [AcademyVideoGenerationsController::class, 'store'])->where('id', '[0-9]+')->name('academy.modules.video-generations.store');
+    Route::post('/modulos/{id}/videos-mida/{generation}/repetir', [AcademyVideoGenerationsController::class, 'retry'])->where(['id' => '[0-9]+', 'generation' => '[0-9]+'])->name('academy.modules.video-generations.retry');
 
     // Classes (Turmas) - management (specific routes before generic {id} routes)
     Route::get('/turmas/criar', [AcademyClassesController::class, 'create'])->name('academy.classes.create');
@@ -278,6 +282,8 @@ Route::middleware(['auth', 'role:Trainee'])->prefix('academia')->group(function 
     // LF-100170 — o meu contrato de consultor: devolução assinada + BI/CC. Ver
     // a página e os ficheiros está no grupo abaixo (LF-1161); entregar é só do formando.
     Route::post('/contrato/submeter', [AcademyConsultantContractController::class, 'submit'])->name('academy.trainee.contract.submit');
+    // LF-1509 — confirmar/completar os dados da minuta antes de a descarregar.
+    Route::post('/contrato/confirmar-dados', [AcademyConsultantContractController::class, 'confirmData'])->name('academy.trainee.contract.confirm');
 
     // Área do Formando — "A Minha Formação" (XD): player sem avanço + sidebar
     // "Conteúdo da Formação | Mida" + separadores Vista Geral / Perguntas e

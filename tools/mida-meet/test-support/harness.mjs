@@ -34,6 +34,7 @@ Object.assign(process.env, {
     RECALL_CAPACITY_RETRIES: '1',
     MIDA_MEET_ALLOW_HTTP: '1', // the fake platform listens on http://127.0.0.1
     MIDA_MEET_MAX_MEETINGS: '50',
+    MIDA_MEET_AUTO_CAPTURE: '0', // suites drive «Pedir verificação» themselves; the automatic start has its own tests
 });
 for (const k of ['RECALL_API_KEY', 'MIDA_AZURE_API_KEY', 'MIDA_SPEECH_KEY', 'MIDA_MEET_LEGACY_ADMIN', 'MIDA_MEET_INVITES', 'RECALL_BASE']) delete process.env[k];
 
@@ -62,7 +63,7 @@ export async function waitFor(fn, { timeout = 10000, every = 20, what = 'conditi
 export function fakeRecall({ failCreate = false, gate = null } = {}) {
     let n = 0;
     const bots = new Map();
-    const calls = { create: [], leave: [], delete: [], chat: [] };
+    const calls = { create: [], leave: [], delete: [], chat: [], start: [], stop: [] };
     const statusChange = (code) => ({ code, sub_code: null, created_at: new Date().toISOString() });
     return {
         bots, calls,
@@ -79,15 +80,24 @@ export function fakeRecall({ failCreate = false, gate = null } = {}) {
             if (!b) throw Object.assign(new Error(`Recall GET /bot/${id}/ -> 404`), { status: 404 });
             return structuredClone(b);
         },
+        async startRecording(id, body) {
+            calls.start.push({ id, body });
+            bots.get(id).status_changes.push(statusChange('in_call_recording'));
+        },
+        async stopRecording(id) {
+            calls.stop.push(id);
+            bots.get(id).status_changes.push(statusChange('in_call_not_recording'));
+        },
         async deleteBot(id) { calls.delete.push(id); },
         async leaveCall(id) { calls.leave.push(id); },
         async sendChat(id, message) { calls.chat.push({ id, message }); },
         forget(id) { bots.delete(id); },
         setStatus(id, code) { bots.get(id).status_changes.push(statusChange(code)); },
-        setMedia(id, { transcriptUrl = null, videoUrl = null }) {
+        setMedia(id, { transcriptUrl = null, videoUrl = null, audioUrl = null }) {
             bots.get(id).recordings = [{ media_shortcuts: {
                 transcript: transcriptUrl ? { status: { code: 'done' }, data: { download_url: transcriptUrl } } : null,
                 video_mixed: videoUrl ? { data: { download_url: videoUrl } } : null,
+                audio_mixed: audioUrl ? { format: 'mp3', data: { download_url: audioUrl } } : null,
             } }];
         },
     };
@@ -103,6 +113,13 @@ export function fakeChat() {
         onUsage?.(10);
         if (sys.includes('Decida se a frase é dirigida')) return { addressed: true };
         if (sys.includes('Só intervém por escrito')) return { speak: false, confidence: 0 };
+        if (sys.includes('Escreva notas de reunião')) {
+            const lines = user.split('<transcricao>\n')[1].split('\n</transcricao>')[0].split('\n').filter(Boolean);
+            const instante = (l) => /^\[(\d+:\d+)\]/.exec(l)?.[1] ?? null;
+            const texto = (l) => l.replace(/^\[\d+:\d+\] [^:]+: /, '');
+            return { resumo: lines.join(' '), decisoes: lines.filter((l) => /decidido/i.test(l)).map((l) => ({ texto: texto(l), instante: instante(l) })),
+                tarefas: lines.filter((l) => /rever/i.test(l)).map((l) => ({ tarefa: texto(l), responsavel: null, prazo: null, instante: instante(l) })), questoes_em_aberto: [] };
+        }
         if (sys.includes('Anote TUDO')) {
             const lines = user.split('Transcrição:\n')[1].split('\n').filter(Boolean);
             return { temas: lines, decisoes: lines.filter((l) => /decidido/i.test(l)), tarefas: [], questoes_em_aberto: [] };

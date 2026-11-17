@@ -225,6 +225,9 @@ export default function BankChoice({
     selectedBankName = null,
     selectedAt = null,
     isClosed = false,
+    // LF-100127: o processo foi concluído — o servidor não manda nada do
+    // processo (nem nome, nem mapa, nem FINEs) e a página diz só isso.
+    linkUnavailable = false,
     // A simulação que este link identifica já não existe (o separador foi
     // apagado, ou aquele índice passou a ser outro cenário). Nunca se mostra
     // outra no lugar dela — ver BankChoiceController::show (M2).
@@ -314,7 +317,7 @@ export default function BankChoice({
     // coluna sem números não é uma proposta a escolher. Espelha
     // SimulationMapService::bankColumnHasValue() (o servidor recusa a escolha na
     // mesma base; aqui é só para não a deixar clicável).
-    const INHERITED_BANK_KEYS = ["bank_name", "seguro_vida_fonte", "valor_aquisicao", "loan_amount"];
+    const INHERITED_BANK_KEYS = ["bank_name", "seguro_vida_fonte", "impostos_escritura_fonte", "valor_aquisicao", "loan_amount"];
     const bankHasValue = (bankName) => {
         const col = (activeScenario?.banks || []).find(b => b.bank_name === bankName);
         if (!col) return false;
@@ -359,6 +362,31 @@ export default function BankChoice({
                 ? "bg-green-100"
                 : "bg-accent/25"
             : "";
+
+    // Um só rodapé partilhado (variante credit) para as duas formas da página.
+    const footer = <GuestFooter variant="credit" />;
+
+    if (linkUnavailable) {
+        return (
+            <div className="min-h-screen bg-neutral-100 flex flex-col font-sans">
+                <SeoHead title="Simulações e comparações" noindex />
+                <div className="flex-1 w-full px-4 py-8 sm:py-12">
+                    <div className="mx-auto w-full max-w-xl rounded-2xl bg-white shadow-[0_12px_40px_rgba(0,0,0,0.08)] px-5 sm:px-10 py-8 sm:py-10">
+                        <div className="mb-5">
+                            <ApplicationLogo className="h-10" />
+                        </div>
+                        <h1 className="text-black font-black text-lg sm:text-2xl">Este link já não está disponível</h1>
+                        <p className="mt-4 text-sm text-neutral-700">
+                            O processo a que este link diz respeito já foi concluído, pelo que as simulações e as
+                            FINE deixaram de estar acessíveis por esta via. Para qualquer esclarecimento, contacte a
+                            sua Gestora de Crédito.
+                        </p>
+                    </div>
+                </div>
+                {footer}
+            </div>
+        );
+    }
 
     return (
         <div className="min-h-screen bg-neutral-100 flex flex-col font-sans">
@@ -731,7 +759,7 @@ export default function BankChoice({
                 </div>
             </div>
 
-            <GuestFooter variant="credit" />
+            {footer}
 
             {/* Dialog de confirmação — nunca window.confirm. Modal partilhado
                 (LF-100369 B4): Esc e clique fora = Cancelar, nunca a meio do pedido. */}

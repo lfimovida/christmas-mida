@@ -1,0 +1,10 @@
+# REVIEW TEMPLATE ONLY: no DNS, tunnel, credentials or Internet exposure created.
+tunnel: REPLACE-WITH-APPROVED-TUNNEL-UUID
+credentials-file: C:/APPROVED-SECRET-STORE/tunnel.json
+no-autoupdate: true
+metrics: 127.0.0.1:8445
+loglevel: error
+ingress:
+  - hostname: mida-pilot.example.invalid
+    service: http://127.0.0.1:8443
+  - service: http_status:404

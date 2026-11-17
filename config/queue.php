@@ -59,6 +59,26 @@ return [
 
     'connections' => [
 
+        // LF-100457: asynchronous support only; global notifications keep sync.
+        'mida_tickets' => [
+            'driver' => 'database',
+            'connection' => env('DB_QUEUE_CONNECTION'),
+            'table' => 'jobs',
+            'queue' => 'mida-tickets',
+            'retry_after' => 660,
+            'after_commit' => true,
+        ],
+
+        // LF-1656: leitura por IA dos documentos da contabilidade (ReadAccountingDocument).
+        'accounting' => [
+            'driver' => 'database',
+            'connection' => env('DB_QUEUE_CONNECTION'),
+            'table' => 'jobs',
+            'queue' => 'accounting',
+            'retry_after' => 330,
+            'after_commit' => true,
+        ],
+
         'sync' => [
             'driver' => 'sync',
         ],

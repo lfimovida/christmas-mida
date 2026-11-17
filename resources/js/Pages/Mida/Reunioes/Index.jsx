@@ -4,12 +4,12 @@ import MeetingCosts from "@/Components/Mida/MeetingCosts";
 import MeetingNavigation from "@/Components/Mida/MeetingNavigation";
 import { handleToast } from "@/Components/toast";
 import { Head, Link, router, useForm, usePage } from "@inertiajs/react";
-import { useEffect } from "react";
+
 import { meetingDate, statusClass } from "@/lib/midaMeetings";
 
 // LF-100512 — «Reuniões da Mida»: enviar a Mida a uma reunião e as três
 // listas (a decorrer, agendadas, terminadas). Quem entra decide a
-// MidaMeetingPolicy (Definições Gerais, por omissão só o CEO).
+// MidaMeetingPolicy (Definições Gerais, por omissão CEO e SuperAdmin).
 function MeetingList({ title, items, empty }) {
     return (
         <section className="mb-8" aria-label={title}>
@@ -46,23 +46,24 @@ function MeetingList({ title, items, empty }) {
     );
 }
 
-export default function MidaReunioesIndex({ auth, finance = null, live = [], scheduled = [], finished = [], workerConfigured = false, platforms = [], variants = [] }) {
-    const { flash, routeAccess = {} } = usePage().props;
+export default function MidaReunioesIndex({ auth, finance = null, live = [], scheduled = [], finished = [], workerConfigured = false, platforms = [], variants = [], informationNotice = {}, authorityNotice = {} }) {
+    const { routeAccess = {} } = usePage().props;
     const form = useForm({
         title: "",
         platform: platforms[0]?.value ?? "zoom",
         join_url: "",
         variant: variants[0]?.value ?? "web_gpu",
         suggestions_enabled: true,
+        information_confirmed: false,
+        information_version: informationNotice.version || "",
+        authority_confirmed: false,
+        authority_version: authorityNotice.version || "",
+        invitee_emails: "",
     });
-
-    useEffect(() => {
-        if (flash?.success) handleToast({ message: flash.success, type: "success" });
-        if (flash?.error) handleToast({ message: flash.error, type: "error" });
-    }, [flash]);
 
     const submit = (e) => {
         e.preventDefault();
+        form.transform((data) => ({ ...data, invitee_emails: String(data.invitee_emails || "").split(/[,;\n]+/).map((email) => email.trim()).filter(Boolean) }));
         form.post(route("mida-meetings.store"), {
             preserveScroll: true,
             onError: () => handleToast({ message: "Não foi possível enviar a Mida. Veja os campos.", type: "error" }),
@@ -150,6 +151,25 @@ export default function MidaReunioesIndex({ auth, finance = null, live = [], sch
                                     />
                                     Sugestões proativas no chat da reunião
                                 </label>
+                                <label className="block sm:col-span-2">
+                                    <span className="block text-sm font-medium text-neutral-700 mb-1">Emails dos convidados (um por linha ou separados por vírgula)</span>
+                                    <textarea className="w-full rounded-lg border-neutral-300" value={form.data.invitee_emails} onChange={(e) => form.setData("invitee_emails", e.target.value)} rows={3} />
+                                    <span className="text-xs text-neutral-500">Indique todos os convidados do convite; esta lista não é importada do Zoom. Para convidados sem perfil LF, fica preparado um aviso externo e a reunião aguarda a verificação do envio.</span>
+                                    {form.errors.invitee_emails && <span className="block text-xs text-red-600">{form.errors.invitee_emails}</span>}
+                                </label>
+                                <label className="flex items-start gap-2 sm:col-span-2 text-sm text-neutral-700">
+                                    <input type="checkbox" className="mt-1" checked={form.data.information_confirmed} onChange={(e) => form.setData("information_confirmed", e.target.checked)} required />
+                                    <span>{informationNotice.text}</span>
+                                </label>
+                                {form.errors.information_confirmed && <span className="text-xs text-red-600 sm:col-span-2">{form.errors.information_confirmed}</span>}
+                                {form.errors.information_version && <span className="text-xs text-red-600 sm:col-span-2">O texto de informação mudou. Atualize a página antes de confirmar.</span>}
+                                <label className="flex items-start gap-2 sm:col-span-2 text-sm text-neutral-700">
+                                    <input type="checkbox" className="mt-1" name="authority_confirmed" checked={form.data.authority_confirmed} onChange={(e) => form.setData("authority_confirmed", e.target.checked)} required />
+                                    <span>{authorityNotice.text}</span>
+                                </label>
+                                {form.errors.authority_confirmed && <span className="text-xs text-red-600 sm:col-span-2">{form.errors.authority_confirmed}</span>}
+                                {form.errors.authority_version && <span className="text-xs text-red-600 sm:col-span-2">O texto da declaração mudou. Atualize a página antes de confirmar.</span>}
+                                <p className="text-xs text-neutral-600 sm:col-span-2">Estas declarações ficam registadas em seu nome e não constituem consentimento individual de cada participante. A segunda é o que autoriza a Mida a entrar e a gravar esta reunião: sem ela a Mida não é enviada. O organizador recebe também o aviso no perfil.</p>
                                 <div className="sm:col-span-2">
                                     <PrimaryButton type="submit" disabled={form.processing || !workerConfigured}>
                                         Enviar a Mida

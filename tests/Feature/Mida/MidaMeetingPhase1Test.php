@@ -12,6 +12,7 @@ use App\Services\MidaMeet\WorkerUnavailable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Support\MidaTestDatabase;
 use Tests\TestCase;
 
 /** Synthetic MySQL-only regression coverage for LF-100512 phase 1. */
@@ -21,21 +22,19 @@ class MidaMeetingPhase1Test extends TestCase
 
     private bool $convertedToMyisam = false;
 
-    protected function setUp(): void
+    public function createApplication()
     {
-        parent::setUp();
-        if (config('database.default') !== 'mysql' || config('database.connections.mysql.database') !== 'test_lf_seguros') {
-            $this->markTestSkipped('Requires isolated test_lf_seguros MySQL database.');
-        }
+        $app = parent::createApplication();
+        MidaTestDatabase::confirm($app);
+
+        return $app;
     }
 
     protected function tearDown(): void
     {
-        if (config('database.default') === 'mysql' && config('database.connections.mysql.database') === 'test_lf_seguros') {
-            if ($this->convertedToMyisam) {
-                DB::statement('ALTER TABLE mida_meeting_events ENGINE=InnoDB');
-                DB::statement('ALTER TABLE mida_meetings ENGINE=InnoDB');
-            }
+        if ($this->convertedToMyisam) {
+            DB::statement('ALTER TABLE mida_meeting_events ENGINE=InnoDB');
+            DB::statement('ALTER TABLE mida_meetings ENGINE=InnoDB');
         }
         parent::tearDown();
     }

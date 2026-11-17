@@ -2,12 +2,14 @@
 
 namespace App\Services\ProcessEmail;
 
+use App\Models\EmailAiSummary;
 use App\Models\ProcessEmail;
 use App\Models\User;
 use App\Models\UserMailbox;
 use App\Notifications\MailboxNewEmailNotification;
 use App\Support\ProcessEmailAccess;
 use Illuminate\Notifications\DatabaseNotification;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -61,6 +63,8 @@ final class MailboxRetention
     {
         $days = max(1, (int) config('process_email.mailbox_retention_days'));
         $count = 0;
+        // LF-1551 — um resumo da IA que leu emails do índice não dura mais do que o índice.
+        EmailAiSummary::pruneIndexSummaries($userId, $days);
 
         do {
             $ids = ProcessEmail::where('user_id', $userId)
@@ -90,6 +94,8 @@ final class MailboxRetention
     {
         $userIds = ProcessEmail::indexOnly()->distinct()->pluck('user_id')
             ->merge(UserMailbox::pluck('user_id'))
+            ->merge(EmailAiSummary::distinct()->pluck('requested_by'))
+            ->merge(DB::table('email_mailbox_visits')->pluck('user_id'))
             ->map(fn ($id) => (int) $id)
             ->unique()
             ->values();
@@ -100,6 +106,7 @@ final class MailboxRetention
             $mailbox = UserMailbox::where('user_id', $userId)->first();
 
             if (! ProcessEmailAccess::eligible($user)) {
+                EmailAiSummary::forgetUser($userId);
                 if ($mailbox) {
                     $mailbox->delete();
                     Log::info('Caixa de email desligada: a dona já não usa o email dos processos', ['mailbox_id' => $mailbox->id]);
@@ -126,10 +133,14 @@ final class MailboxRetention
 
         // Só as que ainda estão sem processo (um email ligado entretanto fica).
         $gone = ProcessEmail::whereIn('id', $ids)->indexOnly()->pluck('id')->all();
+        // LF-1551 — os resumos da IA que leram estes emails saem com eles.
+        EmailAiSummary::purgeIndexSources($gone);
         ProcessEmail::whereIn('id', $gone)->delete();
 
-        // As entradas do sino que apontam para elas (remetente e assunto).
+        // As entradas do sino que apontam para elas (remetente e assunto),
+        // e a triagem desses emails (LF-100456).
         if ($gone !== []) {
+            DB::table('process_email_suggestions')->whereIn('process_email_id', $gone)->delete();
             DatabaseNotification::query()
                 ->where('type', MailboxNewEmailNotification::class)
                 ->whereIn('data->data->email_id', $gone)

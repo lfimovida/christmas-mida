@@ -1,9 +1,12 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { Head, Link, router, useForm } from "@inertiajs/react";
 import axios from "axios";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { handleToast, toastFlash } from "@/Components/toast";
 import ReconnectBanner from "@/Components/ProcessEmail/ReconnectBanner";
+import AiSummary from "@/Components/ProcessEmail/AiSummary";
+import Checkbox from "@/Components/Checkbox";
+import { EMAIL_SUMMARY_LIMITS, emailSummaryPeriodError, ptShortDate } from "@/lib/emailAiSummary";
 import { parseRecipients, invalidRecipients, splitQuoted } from "@/lib/processEmail";
 import { FOLDERS, composeBody, composeDefaults, composeSubject, updatedAgo } from "@/lib/mailbox";
 
@@ -15,6 +18,13 @@ import { FOLDERS, composeBody, composeDefaults, composeSubject, updatedAgo } fro
 // sozinha; «Atualizar agora» antecipa a vez da caixa.
 
 const REFRESH_MS = 60 * 1000;
+
+export const withSummaryVisit = (href, summaryVisit) => {
+    if (!href || !summaryVisit) return href;
+    const url = new URL(href, typeof window === "undefined" ? "http://localhost" : window.location.origin);
+    url.searchParams.set("summary_visit", summaryVisit);
+    return `${url.pathname}${url.search}${url.hash}`;
+};
 
 const firstError = (e, fallback) => {
     const errors = e?.response?.data?.errors;
@@ -132,13 +142,13 @@ function MailboxPanel({ mailbox, now }) {
     );
 }
 
-function Toolbar({ filters, onCompose, canCompose }) {
+function Toolbar({ filters, onCompose, canCompose, summaryVisit = null }) {
     const [q, setQ] = useState(filters.q || "");
     const [since, setSince] = useState(filters.desde || "");
     const [until, setUntil] = useState(filters.ate || "");
     const search = (e) => {
         e.preventDefault();
-        router.get(route("process-email.inbox"), { pasta: filters.pasta, q: q || undefined, desde: since || undefined, ate: until || undefined }, { preserveState: true, preserveScroll: true });
+        router.get(withSummaryVisit(route("process-email.inbox"), summaryVisit), { pasta: filters.pasta, q: q || undefined, desde: since || undefined, ate: until || undefined }, { preserveState: true, preserveScroll: true });
     };
     const markAllRead = () => router.post(route("process-email.read-all"), {}, {
         preserveScroll: true,
@@ -193,7 +203,7 @@ function Toolbar({ filters, onCompose, canCompose }) {
     );
 }
 
-function EmailList({ emails, filters, selectedId }) {
+function EmailList({ emails, filters, selectedId, summaryVisit = null }) {
     if (!emails.data.length) {
         return (
             <div className="bg-white rounded-2xl p-6 shadow-below text-sm text-gray-500" data-testid="empty-list">
@@ -208,7 +218,7 @@ function EmailList({ emails, filters, selectedId }) {
                 {emails.data.map((e) => (
                     <li key={e.id}>
                         <Link
-                            href={route("process-email.inbox", { pasta: filters.pasta, q: filters.q || undefined, page: emails.current_page > 1 ? emails.current_page : undefined, email: e.id })}
+                            href={withSummaryVisit(route("process-email.inbox", { pasta: filters.pasta, q: filters.q || undefined, page: emails.current_page > 1 ? emails.current_page : undefined, email: e.id }), summaryVisit)}
                             preserveState
                             preserveScroll
                             className={`block px-3 sm:px-4 py-3 hover:bg-gray-50 focus:bg-gray-50 focus:outline-none ${selectedId === e.id ? "bg-amber-50" : ""}`}
@@ -223,6 +233,7 @@ function EmailList({ emails, filters, selectedId }) {
                             <p className={`truncate text-sm ${e.unread ? "font-bold text-gray-900" : "text-gray-800"}`}>{e.subject || "(sem assunto)"}</p>
                             <div className="flex flex-wrap items-center gap-1.5">
                                 {e.process && <span className="rounded-full bg-primary/10 px-1.5 py-0.5 text-[11px] font-bold text-primary">Processo {e.process.number}</span>}
+                                {!e.process && e.suggested && <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[11px] font-bold text-amber-900" data-testid="suggested-badge">Sugestão de processo</span>}
                                 {e.has_attachments && <span className="text-[11px] text-gray-500" aria-label="tem anexos">📎{e.attachments_count > 0 ? ` ${e.attachments_count}` : ""}</span>}
                                 {e.snippet && <span className="truncate text-xs text-gray-500">{e.snippet}</span>}
                             </div>
@@ -232,9 +243,9 @@ function EmailList({ emails, filters, selectedId }) {
             </ul>
             {emails.last_page > 1 && (
                 <div className="flex items-center justify-between border-t border-gray-100 px-4 py-2 text-sm">
-                    {emails.prev_url ? <Link href={emails.prev_url} preserveState className="font-bold text-primary">← Anteriores</Link> : <span />}
+                    {emails.prev_url ? <Link href={withSummaryVisit(emails.prev_url, summaryVisit)} preserveState className="font-bold text-primary">← Anteriores</Link> : <span />}
                     <span className="text-xs text-gray-500">Página {emails.current_page} de {emails.last_page} · {emails.total} emails</span>
-                    {emails.next_url ? <Link href={emails.next_url} preserveState className="font-bold text-primary">Seguintes →</Link> : <span />}
+                    {emails.next_url ? <Link href={withSummaryVisit(emails.next_url, summaryVisit)} preserveState className="font-bold text-primary">Seguintes →</Link> : <span />}
                 </div>
             )}
         </div>
@@ -305,6 +316,38 @@ function LinkToProcess({ email }) {
     );
 }
 
+// LF-100456 — a triagem acha que este email é de um processo dela. Só uma
+// sugestão: ela confirma (o email é ligado, como em «Ligar a um processo») ou
+// rejeita. Nunca liga sozinho.
+export function SuggestedProcess({ email }) {
+    const s = email.suggestion;
+    const [busy, setBusy] = useState(false);
+    if (!s) return null;
+    const post = (name, confirmText) => {
+        if (confirmText && !window.confirm(confirmText)) return;
+        setBusy(true);
+        router.post(route(name, { emailId: email.id }), {}, {
+            preserveScroll: true,
+            onSuccess: (page) => toastFlash(page, name.endsWith("confirm") ? "Email ligado ao processo." : "Sugestão rejeitada."),
+            onError: (errors) => handleToast({ message: errors.suggestion || errors.proposal_id || "Não foi possível tratar a sugestão.", type: "error" }),
+            onFinish: () => setBusy(false),
+        });
+    };
+    return (
+        <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950" data-testid="process-suggestion">
+            <p>
+                Parece do <strong>processo {s.number}</strong>{s.holder ? ` — ${s.holder}` : ""}
+                <span className="text-xs text-amber-800"> ({s.reason}{s.confidence != null ? ` · ${s.confidence}%` : ""})</span>
+            </p>
+            <p className="text-[11px] text-amber-800">Sugestão automática: confirma só se for mesmo deste processo.</p>
+            <div className="mt-2 flex flex-wrap gap-2">
+                <button type="button" disabled={busy} onClick={() => post("process-email.suggestion.confirm", `Ligar este email ao processo ${s.number}? Passa a aparecer no processo, para quem o gere.`)} className="rounded-full bg-primary px-3 py-1 text-xs font-bold text-white disabled:opacity-60" data-testid="suggestion-confirm">É deste processo</button>
+                <button type="button" disabled={busy} onClick={() => post("process-email.suggestion.reject", null)} className="rounded-full border border-amber-300 px-3 py-1 text-xs font-bold text-amber-900 disabled:opacity-60" data-testid="suggestion-reject">Não é</button>
+            </div>
+        </div>
+    );
+}
+
 function UnlinkFromProcess({ email }) {
     const unlink = () => {
         if (!window.confirm("Desligar este email do processo? O texto e os anexos guardados no processo são apagados da plataforma; o email continua no teu servidor de email.")) return;
@@ -328,6 +371,11 @@ function EmailDetail({ email, send: pageSend, onCompose, backHref }) {
     const [showQuoted, setShowQuoted] = useState(false);
     const { own, quoted } = useMemo(() => splitQuoted(email.body), [email.body]);
     const refused = email.attachments.filter((a) => a.status !== "stored").length;
+    const senderName = (email.from_name || "").trim();
+    const senderEmail = (email.from_email || "").trim();
+    const sender = senderEmail && invalidRecipients([senderEmail]).length === 0
+        ? `${senderName ? `${senderName} ` : ""}<${senderEmail}>`
+        : senderName || "Remetente desconhecido";
 
     return (
         <article className="bg-white rounded-2xl p-4 sm:p-5 shadow-below" data-testid="email-detail">
@@ -335,9 +383,9 @@ function EmailDetail({ email, send: pageSend, onCompose, backHref }) {
             <h2 className="text-lg font-extrabold text-gray-900 break-words">{email.subject || "(sem assunto)"}</h2>
             <dl className="mt-2 grid grid-cols-[auto,1fr] gap-x-2 gap-y-0.5 text-xs text-gray-600">
                 <dt className="font-bold">De</dt>
-                <dd className="break-all">{email.direction === "out" ? `Tu (${send.from || ""})` : `${email.from_name ? `${email.from_name} ` : ""}<${email.from_email || ""}>`}</dd>
+                <dd className="break-all">{email.direction === "out" ? `Tu (${send.from || ""})` : sender}</dd>
                 <dt className="font-bold">Para</dt>
-                <dd className="break-all">{email.to_emails.join(", ") || "—"}</dd>
+                <dd className="break-all">{email.to_emails.join(", ") || "Destinatário não disponível"}</dd>
                 {email.cc_emails.length > 0 && (<><dt className="font-bold">Cc</dt><dd className="break-all">{email.cc_emails.join(", ")}</dd></>)}
                 <dt className="font-bold">Data</dt>
                 <dd>{email.date_label}</dd>
@@ -355,6 +403,7 @@ function EmailDetail({ email, send: pageSend, onCompose, backHref }) {
                 )}
             </div>
 
+            {!email.process && email.can_link && <SuggestedProcess email={email} />}
             {email.can_unlink && <UnlinkFromProcess email={email} />}
             {email.live && !email.live_error && <p className="mt-2 text-[11px] text-gray-400">Lido agora do teu servidor de email (não fica guardado na plataforma).</p>}
             {email.live_error && <p className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-xs font-semibold text-red-800" role="alert" data-testid="live-error">{email.live_error}</p>}
@@ -482,7 +531,7 @@ function Composer({ mode, email, send, onClose }) {
     );
 }
 
-export default function Inbox({ auth, mailbox, emails, selected, filters, unread, send }) {
+export default function Inbox({ auth, mailbox, emails, selected, filters, unread, send, aiEnabled = false, aiNotice = null, summaryPeriod = null, indexSince = null }) {
     const [composer, setComposer] = useState(null);
     const [now, setNow] = useState(() => Date.now());
 
@@ -505,6 +554,7 @@ export default function Inbox({ auth, mailbox, emails, selected, filters, unread
     }, [mailbox.connected, composer]);
 
     const backHref = route("process-email.inbox", { pasta: filters.pasta, q: filters.q || undefined });
+    const summaryVisit = summaryPeriod?.snapshot || null;
 
     return (
         <>
@@ -518,17 +568,22 @@ export default function Inbox({ auth, mailbox, emails, selected, filters, unread
                         <ReconnectBanner mailbox={mailbox} />
                         <MailboxPanel mailbox={mailbox} now={now} />
 
+                        {aiEnabled && <MailboxSummary key={auth?.user?.id} period={summaryPeriod} userId={auth?.user?.id} notice={aiNotice} now={now} indexSince={indexSince} />}
+
                         {emails && (
                             <>
-                                <Toolbar filters={filters} canCompose={send.allowed} onCompose={() => setComposer({ mode: "new", email: null })} />
+                                <Toolbar filters={filters} summaryVisit={summaryVisit} canCompose={send.allowed} onCompose={() => setComposer({ mode: "new", email: null })} />
                                 {!send.allowed && send.reason && <p className="mb-3 text-xs text-gray-500">{send.reason}</p>}
                                 <div className="grid gap-4 md:grid-cols-5">
                                     <div className={`md:col-span-2 ${selected ? "hidden md:block" : ""}`}>
-                                        <EmailList emails={emails} filters={filters} selectedId={selected?.id} />
+                                        <EmailList emails={emails} filters={filters} selectedId={selected?.id} summaryVisit={summaryVisit} />
                                     </div>
                                     <div className={`md:col-span-3 ${selected ? "" : "hidden md:block"}`}>
                                         {selected ? (
-                                            <EmailDetail email={selected} send={send} backHref={backHref} onCompose={(mode) => setComposer({ mode, email: selected })} />
+                                            <>
+                                                <EmailDetail email={selected} send={send} backHref={withSummaryVisit(backHref, summaryVisit)} onCompose={(mode) => setComposer({ mode, email: selected })} />
+                                                {aiEnabled && selected.can_summarize && <AiSummary userId={auth?.user?.id} payload={{ type: "single_email", source_type: "process_email", source_id: selected.id }} label="Resumir este email com a MIDA" className="mt-3" />}
+                                            </>
                                         ) : (
                                             <div className="bg-white rounded-2xl p-6 shadow-below text-sm text-gray-500">Escolhe um email da lista para o leres.</div>
                                         )}
@@ -542,6 +597,66 @@ export default function Inbox({ auth, mailbox, emails, selected, filters, unread
             </AuthenticatedLayout>
         </>
     );
+}
+
+export function MailboxSummary({ period: currentPeriod, userId = null, notice = null, now = Date.now(), indexSince = null }) {
+    const period = currentPeriod;
+    useEffect(() => {
+        if (!period?.snapshot || typeof window === "undefined") return;
+        const url = new URL(window.location.href);
+        url.searchParams.set("summary_visit", period.snapshot);
+        window.history.replaceState(window.history.state, "", url);
+    }, [period]);
+    const localDate = (value) => {
+        const date = new Date(value);
+        return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+    };
+    const rangeKey = userId == null ? null : `lf-email-manual-period:${userId}:${period?.from}:${period?.to}`;
+    const [range, setRange] = useState(() => {
+        if (rangeKey) try {
+            const saved = JSON.parse(sessionStorage.getItem(rangeKey));
+            if (typeof saved?.from === "string" && typeof saved?.to === "string") return saved;
+        } catch (_) {}
+        const end = new Date(period?.to || now).getTime();
+        return { from: localDate(end - 24 * 60 * 60 * 1000), to: localDate(end) };
+    });
+    const { from, to } = range;
+    useEffect(() => { if (rangeKey) try { sessionStorage.setItem(rangeKey, JSON.stringify(range)); } catch (_) {} }, [rangeKey, range]);
+    const iso = (value) => value && Number.isFinite(new Date(value).getTime()) ? new Date(value).toISOString() : null;
+    const validRange = !!iso(from) && !!iso(to) && new Date(from).getTime() < new Date(to).getTime();
+    const rangeErrorId = useId();
+    const rangeError = emailSummaryPeriodError(from, to, now);
+    const rangeInvalid = !!rangeError;
+    // LF-1551 — por omissão, todos os emails da caixa dela (ligados ou não); a
+    // opção mantém o resumo antigo, só de emails de processos autorizados.
+    const scopeKey = userId == null ? null : `lf-email-summary-scope:${userId}`;
+    const [linkedOnly, setLinkedOnly] = useState(() => { if (scopeKey) try { return sessionStorage.getItem(scopeKey) === "linked"; } catch (_) {} return false; });
+    useEffect(() => { if (scopeKey) try { sessionStorage.setItem(scopeKey, linkedOnly ? "linked" : "mailbox"); } catch (_) {} }, [scopeKey, linkedOnly]);
+    const scope = linkedOnly ? "linked" : "mailbox";
+    return <section className="mb-6 rounded-2xl bg-white p-4 shadow-sm sm:p-6" aria-label="Resumo da caixa de email">
+        <h2 className="text-primary font-extrabold text-base sm:text-lg">Resumo da caixa de email</h2>
+        {notice && <p className="mt-1 text-xs text-neutral-600">{notice}</p>}
+        {/* #787 review MED-4 — «a caixa inteira» is the synced index, with the caps that apply. */}
+        <p className="mt-1 text-xs text-neutral-600">{indexSince ? `Só entram os emails já sincronizados na plataforma (desde ${ptShortDate(indexSince)}).` : "Ainda não há emails sincronizados na plataforma."} Lê até {EMAIL_SUMMARY_LIMITS.perPeriod} emails por resumo; o texto de cada email é cortado a {EMAIL_SUMMARY_LIMITS.bodyChars} caracteres.</p>
+        <div className="mt-4 grid min-w-0 gap-5 lg:grid-cols-2 lg:gap-6">
+            <div className="min-w-0 rounded-2xl border border-neutral-200 bg-neutral-50 p-3 sm:p-4">
+                <h3 className="text-sm font-bold text-primary">Desde a última visita</h3>
+                <p className="mt-1 break-words text-xs leading-relaxed text-neutral-600">{period?.from ? `${new Intl.DateTimeFormat("pt-PT", { dateStyle: "medium", timeStyle: "short" }).format(new Date(period.from))} → ${new Intl.DateTimeFormat("pt-PT", { dateStyle: "medium", timeStyle: "short" }).format(new Date(period.to || new Date()))}` : "Ainda não existe uma visita anterior. Escolhe um período para criar o primeiro resumo."}</p>
+                <AiSummary userId={userId} payload={{ type: "period", scope, from: period?.from || null, to: period?.to || null }} label="Resumir desde a última visita" disabled={!period?.from || new Date(period.from).getTime() >= new Date(period.to).getTime()} className="[&_button]:w-full sm:[&_button]:w-auto" />
+            </div>
+            <div className="min-w-0 p-3 sm:p-4">
+                <h3 className="text-sm font-bold text-primary">Outro período</h3>
+                <div className="mt-2 grid min-w-0 gap-3 sm:grid-cols-2">
+                    <label className="min-w-0 text-xs font-semibold text-neutral-600">Desde<input type="datetime-local" value={from} onChange={e => setRange(previous => ({ ...previous, from: e.target.value }))} aria-invalid={rangeInvalid || undefined} aria-describedby={rangeInvalid ? rangeErrorId : undefined} className="mt-1 block min-w-0 w-full max-w-full rounded-lg border-neutral-300 text-sm" /></label>
+                    <label className="min-w-0 text-xs font-semibold text-neutral-600">Até<input type="datetime-local" value={to} onChange={e => setRange(previous => ({ ...previous, to: e.target.value }))} aria-invalid={rangeInvalid || undefined} aria-describedby={rangeInvalid ? rangeErrorId : undefined} className="mt-1 block min-w-0 w-full max-w-full rounded-lg border-neutral-300 text-sm" /></label>
+                </div>
+                {rangeInvalid && <p id={rangeErrorId} role="alert" className="mt-2 text-xs text-red-800">{rangeError}</p>}
+                <AiSummary userId={userId} payload={{ type: "period", scope, from: iso(from), to: iso(to) }} label="Resumir período" disabled={!from || !to || !validRange || rangeInvalid} className="[&_button]:w-full sm:[&_button]:w-auto" />
+            </div>
+        </div>
+        <label className="mt-4 flex w-fit items-center gap-2 text-xs font-semibold text-neutral-700"><Checkbox checked={linkedOnly} onChange={e => setLinkedOnly(e.target.checked)} />Só emails ligados a processos</label>
+        <details className="mt-4 border-t border-neutral-100 pt-3 text-[11px] text-neutral-600"><summary className="w-fit cursor-pointer rounded-lg font-semibold">O que é incluído no resumo?</summary><p className="mt-2">Por omissão, todos os emails da tua caixa no período, recebidos e enviados, ligados ou não a um processo; o texto dos emails sem processo é lido do servidor de email no momento e não fica guardado. Com «Só emails ligados a processos», são usados os emails de processos autorizados e os envios elegíveis da plataforma. Os anexos ficam fora. Os períodos grandes são resumidos por partes.</p></details>
+    </section>;
 }
 
 // Para os testes de render (tests/js/mailboxInbox.test.mjs): o compositor só

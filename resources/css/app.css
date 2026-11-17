@@ -148,7 +148,7 @@ textarea::placeholder {
 @layer base {
   :root {
         --radius: 8px;
-        color: rgb(33, 33, 33);
+        color: theme('colors.neutral.900');
     }
 }
 
@@ -260,6 +260,31 @@ html.lf-cookie-notice-open .min-h-screen {
 @media (max-width: 639px) {
     html.lf-cookie-notice-open .lf-hero-above-cookies {
         min-height: 180px;
+    }
+}
+
+/* LF-100354 — a página de início de sessão não é curta: o botão «Entrar» fica
+   em 640–686 px e o documento passa os 681 px de uma janela de portátil, por
+   isso o `min-h-screen` encolhido da regra de cima não o sobe (o conteúdo é
+   que manda na altura) e em repouso o botão nascia por baixo do aviso.
+   Enquanto o aviso está aberto, e de 640 px de largura para cima, o topo gasta
+   menos (recuo de cima, logótipo, intervalo antes do título: ~130 px), o que
+   chega para o botão ficar acima do aviso na maioria das janelas. Não há
+   limiar de altura de propósito: a altura do aviso muda com a largura e com
+   «Personalizar», e o que sobra — janelas mais baixas do que a página
+   compactada — resolve o próprio aviso (CookieConsentBanner: o elemento
+   marcado com data-lf-keep-above-cookies desce até ficar acima dele). */
+@media (min-width: 640px) {
+    html.lf-cookie-notice-open .lf-login-compact-above-cookies {
+        padding-top: 1rem;
+    }
+
+    html.lf-cookie-notice-open .lf-login-compact-logo img {
+        height: 3rem;
+    }
+
+    html.lf-cookie-notice-open .lf-login-compact-title {
+        margin-top: 1rem;
     }
 }
 

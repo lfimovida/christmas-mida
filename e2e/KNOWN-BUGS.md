@@ -21,38 +21,28 @@ também «passa» — por isso as falhas de ambiente aparecem noutros testes.
 
 | Id | Teste | O que falha hoje |
 |---|---|---|
-| A1/A2 | `regression/public/a11y.spec.ts` — contraste suficiente | axe `color-contrast`: 4 nós em /inicio, 16 em /simular-credito, 11 em /financiamento (texto branco sobre dourado, dourado sobre claro) |
-| C1 | `regression/public/a11y.spec.ts` — campos do login e da recuperação têm `<label>` | axe `label` em /iniciar-sessao (2) e /recuperar-password (1) |
-| C3 | `regression/public/a11y.spec.ts` — todos os links têm nome | o ícone do login (`a[href$="/iniciar-sessao"]`) não tem nome acessível |
-| G1 | `regression/public/a11y.spec.ts` — `<h1>` na página inicial | /inicio não tem `<h1>` |
-| G4 | `regression/public/homepage.spec.ts` — data fixa nas páginas legais | «Última atualização:» mostra sempre a data de hoje (`new Date()`) |
-| D4 | `regression/public/simulators.spec.ts` — erro da seguradora mostra o bloco de contacto | com a seguradora a falhar (503 simulado) o painel de erro não oferece contacto; a lead perde-se |
-| D7 | `regression/public/simulators.spec.ts` — Vida Habitação mostra os erros junto aos campos | valida um campo de cada vez, por toast |
-| E7 | `regression/mobile/public-mobile.spec.ts` — aviso de cookies ≤ 30 % do ecrã | ocupa ~45–51 % de um ecrã 390×844 |
-
-## Login e conta
-
-| Id | Teste | O que falha hoje |
-|---|---|---|
-| B1 | `regression/write/auth/login.spec.ts` — foco visível | o foco muda a cor de uma borda inexistente e desenha um anel de 0 px |
-| B2 | `regression/write/auth/login.spec.ts` — menu da conta pelo teclado | o gatilho é um `<div>` 24×24 sem nome nem papel de botão |
-| C1 | `regression/write/auth/login.spec.ts` — campos com nome acessível | `getByLabel('Email')` não encontra o campo |
-| C3 | `regression/write/auth/login.spec.ts` — «mostrar password» em pt-PT | o botão chama-se «Show password» |
-| G9 | `regression/write/auth/login.spec.ts` — recuperação neutra | um email desconhecido recebe «Utilizador não está registado na nossa plataforma.» |
-| E4 | `regression/mobile/backoffice-mobile.spec.ts` — gatilho do menu ≥ 44×44 | 24×24 |
+| A1/A2 | `regression/public/a11y.spec.ts` — contraste suficiente | 27/10 (main `4d9f14374`): em /inicio já só falha `link-in-text-block` (A2: o link para www.asf.com.pt distingue-se só pela cor); o teste pára na 1.ª página, /simular-credito e /financiamento por re-medir |
+| E7 | `regression/mobile/public-mobile.spec.ts` — aviso de cookies ≤ 30 % do ecrã | 27/10: 338 px de 844 (40 %); era ~45–51 % |
 
 ## Backoffice
 
 | Id | Teste | O que falha hoje |
 |---|---|---|
-| D1 | `regression/rede/known-ui-bugs.spec.ts` — recusa mostra a razão | Consultor em /comissoes/gerar volta à página inicial sem mensagem (o flash de erro não é desenhado) |
-| F1 | `regression/rede/known-ui-bugs.spec.ts` — um `<h1>` por página | nenhuma página do backoffice tem `<h1>` |
-| G5 | `regression/rede/known-ui-bugs.spec.ts` — título da página inicial | «Grupo L&F - Homepage» |
-| G7 | `regression/rede/known-ui-bugs.spec.ts` — menu sem «Em breve» | a página inicial oferece /calendario, que abre «Em breve» |
-| D10 | `regression/write/rede/microsite-lead.spec.ts` — `required` no microsite | nome/telefone/email/interesse sem `required` |
-| E3 | `regression/mobile/backoffice-mobile.spec.ts` — pesquisa das Comissões ≥ 16 px | 14 px (o iOS faz zoom) |
-| E2E-1 (LF-100377) | `regression/rede/known-ui-bugs.spec.ts` (só-leitura: é um GET) — /processos/criar recusado ao Consultor | o hub não lhe mostra «Criar Novo Processo», mas o GET por URL abre o formulário (200); o POST dá 403 (`ProcessManagementController::store`, `$canCreateProcesso` por papel) e o ecrã não diz nada. Não é falta de estrutura: a decisão é só pelo papel, igual no `create()` e no `store()` — o `create()` é que não recusa. |
-| E2E-2 (LF-100378) | `regression/write/rede/leads-centre.spec.ts` — SuperAdmin abre a lead de um Consultor | SuperAdmin está em `LeadController::LEAD_ADMIN_ROLES` (pode apagar) mas não em `Lead::COMPANY_WIDE_ROLES`; `visibleScopeIds()` dá-lhe a estrutura dele (vazia) e o detalhe responde 403 «Esta lead não pertence à sua estrutura.». Não é falta de ligação da conta: nenhum SuperAdmin supervisiona a rede. Decidir: empresa-toda, ou sair de LEAD_ADMIN_ROLES. |
+| — | (nenhum: o LF-100694 saiu a 11/11/2026, corrigido no #965; ver LF-100727) | |
+
+## Corrigidos (saíram desta lista a 27/10/2026, LF-100566)
+
+Todos corrigidos no LF-100369 (auditoria de UI v2) e medidos verdes na staging
+e no DEV em main `4d9f14374`; os testes passaram a `test` normal:
+C1, C3, G1, G4, D4, D7 (site público); B1, B2, C1, C3, G9, E4 (login e conta);
+D1, F1, G5, G7, D10, E3 (backoffice). **E2E-2 (LF-100378)** foi decidido no
+LF-100491 (06/10): o SuperAdmin saiu de `LeadController::LEAD_ADMIN_ROLES`; o
+teste guarda agora a recusa (403) em vez de esperar o acesso.
+
+Sete destes (B1, B2, D4, E3, F1, G9 e o C1 do login) continuavam «a falhar» só
+por causa do teste (localizador antigo, ou um pop-up aberto a tapar a página): um
+`test.fail` que falha pela razão errada esconde a correcção. Antes de dar um
+`test.fail` como «ainda partido», ler a mensagem de erro.
 
 ## Ruído de consola tolerado (não é `test.fail`)
 
@@ -70,9 +60,9 @@ ignora estas mensagens; apaga a entrada quando o problema for corrigido.
 
 ## Regras de axe desligadas nos testes de acessibilidade
 
-`regression/public/a11y.spec.ts` (`KNOWN_RULES`): `color-contrast` (A1/A2),
-`link-in-text-block` (A2), `link-name` (C3), `label` (C1). Os restantes
-critérios WCAG 2.1 AA são exigidos já.
+`regression/public/a11y.spec.ts` (`KNOWN_RULES`): `color-contrast` (A1/A2) e
+`link-in-text-block` (A2). `link-name` (C3) e `label` (C1) voltaram a ser
+exigidas a 27/10. Os restantes critérios WCAG 2.1 AA são exigidos já.
 
 ## Observações sem teste (a decidir)
 

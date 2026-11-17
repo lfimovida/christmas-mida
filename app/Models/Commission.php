@@ -18,6 +18,8 @@ class Commission extends Model
         'total_api' => 'float',
         'gross_commission' => 'float',
         'retention_fund' => 'float',
+        // LF-1393 — gravada sem pagamento («recebe comissões» desligado).
+        'payout_off' => 'boolean',
         'net_amount' => 'float',
         'commission_refund_total' => 'float',
         'total_charged' => 'float',
@@ -116,30 +118,49 @@ class Commission extends Model
     }
 
     /**
-     * Calculate the active-only gross commission (matching PDF logic).
-     * Sum of active policy commissions + fundings + royals + bonus receivable.
-     * Requires: policies, commissionFundings, commissionFundingTotals, commissionInsuranceTotals to be loaded.
+     * LF-100574 — a line was excluded or restored after this commission was
+     * generated, so the stored gross/net only follow at the next generation
+     * (which recreates the commission). An exclusion re-applied by a
+     * generation keeps its original, earlier excluded_at.
      */
-    public function getActiveOnlyGrossCommission(): float
+    public function hasExclusionChangesSinceGeneration(): bool
     {
-        $activePoliciesCommission = $this->policies
-            ->where('status', '!=', 'C')
-            ->whereNotNull('total_commission')
-            ->sum('total_commission');
+        if ($this->exclusions_restored_at !== null) {
+            return true;
+        }
 
-        $fundingsCommission = $this->commissionFundings->sum('commission');
+        return $this->policies->contains(fn (CommissionPolicy $row) => $this->wasExcludedAfterGeneration($row));
+    }
 
-        $royals = $this->commissionFundingTotals->sum('royal_receivable');
+    /** The line was excluded when this commission was generated (re-applied by it). */
+    public function wasExcludedAtGeneration(CommissionPolicy $row): bool
+    {
+        return $row->excluded_at !== null && ! $this->wasExcludedAfterGeneration($row);
+    }
 
-        $bonusReceivable = $this->commissionInsuranceTotals->sum('bonus_receivable');
+    private function wasExcludedAfterGeneration(CommissionPolicy $row): bool
+    {
+        return $row->excluded_at !== null && $this->created_at !== null
+            && \Carbon\Carbon::parse($row->excluded_at)->gt($this->created_at);
+    }
 
-        // CreditTeamManager management override (0 for every other role).
-        // Use the eager-loaded collection when present, otherwise an explicit
-        // aggregate query — never trigger a lazy load (disabled in dev).
-        $teamOverride = $this->relationLoaded('commissionTeamOverrides')
-            ? $this->commissionTeamOverrides->sum('override_amount')
-            : $this->commissionTeamOverrides()->sum('override_amount');
-
-        return round($activePoliciesCommission + $fundingsCommission + $royals + $bonusReceivable + $teamOverride, 2);
+    /**
+     * LF-1599 — the «Comissão Bruta» shown to people (screens, statement PDF,
+     * Mida): the gross STORED at generation, the one the net was computed
+     * from (net = gross − retention − cancellation debt deducted; manual
+     * adjustments ride on top of the net). It already has the refunds of
+     * cancelled policies and the rappel to return subtracted.
+     *
+     * It replaces getActiveOnlyGrossCommission(), the sum of the active lines
+     * re-read from the commission: it re-added lines already rounded to the
+     * cent and dropped the cancelled ones, so it showed a gross below the net
+     * (Sept 2026: 404,48 € gross, 404,52 € net). The line sum survives only
+     * as a detail: the subtotal of the lines in the statement PDF.
+     *
+     * Read-only: never recalculates nor writes the stored amounts.
+     */
+    public function displayedGross(): float
+    {
+        return round((float) $this->gross_commission, 2);
     }
 }

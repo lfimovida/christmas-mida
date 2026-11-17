@@ -136,7 +136,10 @@ class PersonRequest extends FormRequest
 
             $rules['add_new_insured_person'] = [
                 function ($attribute, $value, $fail) {
-                    $number_of_insured_people_allowed = InsuranceType::where('id', session()->get('proposal')['steps']['proposal.insurance-type']['insurance'])->first() ->numberOfInsuredPeopleAllowed();
+                    // LF-1670: without an insurance type the controller sends the user back to choose one.
+                    $insuranceId = session()->get('proposal')['steps']['proposal.insurance-type']['insurance'] ?? null;
+                    $number_of_insured_people_allowed = $insuranceId === null ? 0
+                        : (InsuranceType::where('id', $insuranceId)->first()?->numberOfInsuredPeopleAllowed() ?? 0);
 
                     $can_add_more_people = $number_of_insured_people_allowed > 2;
 
@@ -149,6 +152,26 @@ class PersonRequest extends FormRequest
             $rules['add_new_insured_person'] = 'required';
         }
         return $rules;
+    }
+
+    /**
+     * LF-1556 — quando o passo do CC preencheu este formulário com valores
+     * lidos, o consultor confirma que os viu antes de seguir: uma leitura
+     * nunca chega à proposta sem ninguém olhar para ela.
+     */
+    public function after(): array
+    {
+        return [
+            function (\Illuminate\Validation\Validator $validator) {
+                $step = session()->get('proposal')['current_route'] ?? null;
+                // A company policyholder has no CC (the page hides the step and
+                // the box); its files are dropped when the step is stored.
+                $isCompany = $this->routeIs('proposal.policyholder-post') && $this->input('entity_type') === 'company';
+                if (! $isCompany && \App\Support\EmissionCitizenCard::needsReview(is_string($step) ? $step : null) && ! $this->boolean('cc_read_reviewed')) {
+                    $validator->errors()->add('cc_read_reviewed', \App\Support\EmissionCitizenCard::REVIEW_MESSAGE);
+                }
+            },
+        ];
     }
 
     /**

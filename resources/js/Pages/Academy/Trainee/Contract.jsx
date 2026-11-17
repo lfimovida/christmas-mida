@@ -5,6 +5,7 @@ import { Head, Link, useForm, usePage } from '@inertiajs/react';
 import { FaArrowLeft } from 'react-icons/fa';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
+import TextInput from '@/Components/TextInput';
 
 /**
  * LF-100170 — O Meu Contrato (área do formando).
@@ -57,7 +58,83 @@ function Step({ number, title, done, active }) {
     );
 }
 
-export default function Contract({ auth, trainee, contract, limits, readOnly = false }) {
+// LF-1509 — tipo do campo no formulário de confirmação.
+const INPUT_TYPES = { data_nascimento: 'date', validade_cc: 'date', email: 'email', telemovel: 'tel' };
+
+// LF-1509 — porque é que um campo só se mostra. O email liga a inscrição à
+// conta do formando: o servidor ignora-o sempre, mesmo que venha no pedido.
+const READ_ONLY_HINTS = {
+    email: 'É o email da sua inscrição. Para o alterar, contacte a Academia.',
+    iban: 'Para alterar o IBAN, contacte a Academia.',
+};
+
+/**
+ * LF-1509 (parte 2) — antes de descarregar a minuta, o formando confirma os
+ * dados que ela vai levar. Só aparece quando falta algum campo ou algum foi
+ * lido da cópia do Cartão de Cidadão que entregou na candidatura; esses vêm
+ * marcados para os conferir. O que gravar fica na sua inscrição e a minuta é
+ * gerada de novo com esses dados.
+ */
+export function ConfirmContractData({ confirmation }) {
+    const fields = confirmation?.fields || [];
+    const form = useForm(Object.fromEntries(fields.map((f) => [f.key, f.value || ''])));
+    const anyFromCc = fields.some((f) => f.from_cc);
+
+    const submit = (e) => {
+        e.preventDefault();
+        const editable = new Set(fields.filter((f) => f.editable).map((f) => f.key));
+        form.transform((data) => Object.fromEntries(Object.entries(data).filter(([key]) => editable.has(key))));
+        form.post(route('academy.trainee.contract.confirm'), { preserveScroll: true });
+    };
+
+    return (
+        <form onSubmit={submit} className="bg-white shadow-sm sm:rounded-lg p-4 sm:p-6" aria-labelledby="confirm-data-title">
+            <h3 id="confirm-data-title" className="text-lg font-semibold mb-1">Confirme os seus dados antes de descarregar a minuta</h3>
+            <p className="text-sm text-neutral-700 mb-4">
+                A minuta do contrato de consultor é preenchida com estes dados. Complete os que estão em falta e corrija o que não estiver certo.
+                {anyFromCc && ' Os campos assinalados foram lidos da cópia do Cartão de Cidadão que entregou na inscrição: confirme-os com atenção.'}
+            </p>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {fields.map((f) => (
+                    <div key={f.key} data-field={f.key}>
+                        <TextInput
+                            id={`confirm-${f.key}`}
+                            name={f.key}
+                            type={INPUT_TYPES[f.key] || 'text'}
+                            title={f.label}
+                            noUppercase
+                            value={form.data[f.key] ?? ''}
+                            onChange={(e) => form.setData(f.key, e.target.value)}
+                            disabled={!f.editable}
+                            required={f.editable}
+                            aria-describedby={f.from_cc ? `confirm-${f.key}-cc` : undefined}
+                            errorMessage={form.errors[f.key]}
+                        />
+                        {f.from_cc && (
+                            <p id={`confirm-${f.key}-cc`} className="text-xs text-amber-800 mt-1">Lido do Cartão de Cidadão — confirme.</p>
+                        )}
+                        {!f.editable && READ_ONLY_HINTS[f.key] && (
+                            <p className="text-xs text-neutral-500 mt-1">{READ_ONLY_HINTS[f.key]}</p>
+                        )}
+                    </div>
+                ))}
+            </div>
+
+            <p className="text-xs text-neutral-500 mt-4">
+                Os dados ficam guardados na sua inscrição na Academia e servem para preencher o contrato.
+            </p>
+
+            <div className="mt-4">
+                <PrimaryButton type="submit" disabled={form.processing}>
+                    {form.processing ? 'A gravar…' : 'Confirmar dados e atualizar a minuta'}
+                </PrimaryButton>
+            </div>
+        </form>
+    );
+}
+
+export default function Contract({ auth, trainee, contract, limits, readOnly = false, confirmation = null }) {
     const { flash, errors: pageErrors } = usePage().props;
     const [showReplace, setShowReplace] = useState(false);
 
@@ -75,7 +152,8 @@ export default function Contract({ auth, trainee, contract, limits, readOnly = f
     // de ser validável: o formulário abre já (não escondido atrás do "Enganei-me
     // — substituir a entrega"), porque a única saída é entregar de novo.
     const mustDeliverAgain = !readOnly && needsNewDelivery(status, contract?.id_document_purge_reason, contractPurged);
-    const showForm = acceptsSubmission && (status !== 'submitted' || showReplace || mustDeliverAgain);
+    // LF-1509 — sem dados confirmados não há minuta para assinar, logo nada para entregar.
+    const showForm = acceptsSubmission && !confirmation && (status !== 'submitted' || showReplace || mustDeliverAgain);
     // A delivery that lost its ID copy is no longer "aguarda validação".
     const statusBadge = readOnly && status !== 'validated'
         ? CLOSED_BY_CONVERSION
@@ -166,7 +244,7 @@ export default function Contract({ auth, trainee, contract, limits, readOnly = f
                                 </div>
 
                                 <div className="mt-4 flex flex-wrap gap-2">
-                                    {!readOnly && contract.has_contract && (
+                                    {!readOnly && contract.has_contract && !confirmation && (
                                         <a href={fileUrl('minuta')} target="_blank" rel="noopener noreferrer">
                                             <PrimaryButton type="button">Descarregar a minuta (PDF)</PrimaryButton>
                                         </a>
@@ -183,7 +261,7 @@ export default function Contract({ auth, trainee, contract, limits, readOnly = f
                                     )}
                                 </div>
 
-                                {showJourney && status === 'generated' && (
+                                {showJourney && status === 'generated' && !confirmation && (
                                     <p className="text-sm text-neutral-700 mt-4">
                                         Confira os seus dados na minuta, assine-a, digitalize-a em PDF e devolva-a abaixo juntamente com uma cópia do seu BI/CC.
                                         A Academia vai conferir a assinatura contra o documento antes de lhe dar acesso à plataforma.
@@ -238,6 +316,9 @@ export default function Contract({ auth, trainee, contract, limits, readOnly = f
                                     </p>
                                 )}
                             </div>
+
+                            {/* LF-1509 — confirmação dos dados antes da minuta */}
+                            {!readOnly && confirmation && <ConfirmContractData confirmation={confirmation} />}
 
                             {/* Entrega */}
                             {showForm && (

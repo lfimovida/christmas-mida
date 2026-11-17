@@ -102,12 +102,20 @@ class MidaMemoryService
     /** @return Collection<int, MidaMemory> */
     public function all(User $user): Collection
     {
-        return MidaMemory::query()
+        $memories = MidaMemory::query()
             ->where('user_id', $user->id)
             ->orderByDesc('last_used_at')
             ->orderByDesc('id')
             ->limit(self::MAX_ENTRIES)
-            ->get();
+            ->get()->filter(fn (MidaMemory $memory) => $this->reject($memory->key, $memory->value) === null)->values();
+        // Lifecycle changes commit on the independent gate connection. Reading
+        // its table through the content transaction can retain an obsolete
+        // REPEATABLE READ snapshot, including after our own validated write.
+        $versions = app(MidaFragmentStore::class)->memorySnapshot($memories->map(
+            fn (MidaMemory $memory) => ['id' => $memory->id, 'key' => $memory->key, 'value' => $memory->value],
+        )->all(), $user);
+
+        return $memories->filter(fn (MidaMemory $memory) => ($versions[$memory->id] ?? 0) > 0)->values();
     }
 
     /**
@@ -118,9 +126,10 @@ class MidaMemoryService
      * Recall touches last_used_at so an actively used preference is not the one
      * evicted when the cap is hit.
      */
-    public function promptBlock(User $user): string
+    public function promptBlock(User $user, #[\SensitiveParameter] ?array &$snapshot = null): string
     {
         $memories = $this->all($user);
+        $snapshot = $memories->map(fn (MidaMemory $memory) => ['id' => $memory->id, 'key' => $memory->key, 'value' => $memory->value])->all();
 
         if ($memories->isEmpty()) {
             return '';
@@ -129,13 +138,13 @@ class MidaMemoryService
         $this->markUsed($memories);
 
         $lines = $memories
-            ->map(fn (MidaMemory $m) => '- ' . $m->key . ': ' . $m->value)
+            ->map(fn (MidaMemory $m) => '- '.$m->key.': '.$m->value)
             ->implode(' ');
 
         return 'O QUE SABES SOBRE ESTE UTILIZADOR (memória de conversas anteriores — preferências dele, não dados de clientes): '
-            . $lines . ' '
-            . 'Respeite estas preferências sem as anunciar. Se alguma delas contradisser um pedido feito agora, o pedido de agora ganha. '
-            . 'Se o utilizador disser que algo mudou ou que se esqueça de algo, use as ferramentas remember/forget para o refletir. ';
+            .$lines.' '
+            .'Respeite estas preferências sem as anunciar. Se alguma delas contradisser um pedido feito agora, o pedido de agora ganha. '
+            .'Se o utilizador disser que algo mudou ou que se esqueça de algo, use as ferramentas remember/forget para o refletir. ';
     }
 
     // -------------------------------------------------------------- writing --
@@ -145,7 +154,12 @@ class MidaMemoryService
      *
      * @return array{ok: bool, message: string, memory?: MidaMemory, evicted?: string}
      */
-    public function remember(User $user, string $key, string $value, string $source = 'stated'): array
+    public function remember(User $user, #[\SensitiveParameter] string $key, #[\SensitiveParameter] string $value, string $source = 'stated'): array
+    {
+        return app(MidaFragmentStore::class)->memoryTool([], $user, fn () => $this->rememberCurrent($user, $key, $value, $source));
+    }
+
+    private function rememberCurrent(User $user, #[\SensitiveParameter] string $key, #[\SensitiveParameter] string $value, string $source): array
     {
         $key = $this->normaliseKey($key);
         $value = trim(preg_replace('/\s+/u', ' ', $value) ?? '');
@@ -160,14 +174,14 @@ class MidaMemoryService
         }
 
         if (mb_strlen($value) > self::MAX_VALUE_LENGTH) {
-            return ['ok' => false, 'message' => 'O valor a memorizar é demasiado longo (máx. ' . self::MAX_VALUE_LENGTH . ' caracteres). Guarde só a preferência, não a conversa.'];
+            return ['ok' => false, 'message' => 'O valor a memorizar é demasiado longo (máx. '.self::MAX_VALUE_LENGTH.' caracteres). Guarde só a preferência, não a conversa.'];
         }
 
         if ($reason = $this->reject($key, $value)) {
             return [
                 'ok' => false,
-                'message' => 'Não posso memorizar isso: parece conter ' . $reason . '. '
-                    . 'A memória da Mida só guarda preferências de trabalho do próprio utilizador — nunca dados pessoais, de clientes, de saúde ou identificadores.',
+                'message' => 'Não posso memorizar isso: parece conter '.$reason.'. '
+                    .'A memória da Mida só guarda preferências de trabalho do próprio utilizador — nunca dados pessoais, de clientes, de saúde ou identificadores.',
             ];
         }
 
@@ -178,10 +192,12 @@ class MidaMemoryService
             $evicted = $this->evictIfFull($user);
         }
 
-        $memory = MidaMemory::updateOrCreate(
+        $changed = $existing && ($existing->value !== $value || $existing->source !== $source);
+        $memory = app(MidaFragmentStore::class)->mutateMemories($changed ? [$existing->id] : [], fn () => MidaMemory::updateOrCreate(
             ['user_id' => $user->id, 'key' => $key],
             ['value' => $value, 'source' => $source, 'last_used_at' => now()],
-        );
+        ), false);
+        app(MidaFragmentStore::class)->registerMemory($memory, $user);
 
         return array_filter([
             'ok' => true,
@@ -192,14 +208,15 @@ class MidaMemoryService
     }
 
     /** @return array{ok: bool, message: string} */
-    public function forget(User $user, string $key): array
+    public function forget(User $user, #[\SensitiveParameter] string $key): array
     {
         $key = $this->normaliseKey($key);
 
-        $deleted = MidaMemory::query()
-            ->where('user_id', $user->id)
-            ->where('key', $key)
-            ->delete();
+        $deleted = app(MidaFragmentStore::class)->memoryTool([], $user, function () use ($user, $key) {
+            $ids = MidaMemory::query()->where('user_id', $user->id)->where('key', $key)->pluck('id')->all();
+
+            return app(MidaFragmentStore::class)->mutateMemories($ids, fn () => MidaMemory::query()->whereIn('id', $ids)->delete());
+        });
 
         return $deleted > 0
             ? ['ok' => true, 'message' => "Esqueci a memória «{$key}»."]
@@ -213,20 +230,20 @@ class MidaMemoryService
      * Public so it can be exercised directly by the tests — the deny-list is the
      * RGPD control, and a control nobody can test is not a control.
      */
-    public function reject(string $key, string $value): ?string
+    public function reject(#[\SensitiveParameter] string $key, #[\SensitiveParameter] string $value): ?string
     {
-        $haystack = $key . ' ' . $value;
+        $haystack = $key.' '.$value;
         $lower = mb_strtolower($haystack);
 
         $lowerKey = mb_strtolower($key);
         foreach (self::DENY_KEY_TERMS as $term) {
-            if (preg_match('/\b' . preg_quote($term, '/') . '/u', $lowerKey) === 1) {
+            if (preg_match('/\b'.preg_quote($term, '/').'/u', $lowerKey) === 1) {
                 return 'uma chave com dados pessoais ou sensíveis';
             }
         }
 
         foreach (self::DENY_TERMS as $term) {
-            if (preg_match('/\b' . preg_quote($term, '/') . '/u', $lower) === 1) {
+            if (preg_match('/\b'.preg_quote($term, '/').'/u', $lower) === 1) {
                 return 'dados sensíveis ou de terceiros (RGPD)';
             }
         }
@@ -242,7 +259,7 @@ class MidaMemoryService
 
     // ------------------------------------------------------------ internals --
 
-    private function normaliseKey(string $key): string
+    private function normaliseKey(#[\SensitiveParameter] string $key): string
     {
         $key = Str::slug(trim($key), '_');
 
@@ -277,7 +294,7 @@ class MidaMemoryService
             }
 
             $evictedKeys[] = $oldest->key;
-            $oldest->delete();
+            app(MidaFragmentStore::class)->mutateMemories([$oldest->id], fn () => $oldest->delete());
             $count--;
         }
 

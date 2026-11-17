@@ -1,5 +1,9 @@
 # Primeiro ensaio Zoom autorizado — protocolo
 
+Roteiros atuais separados para Francisco + MIDA e, depois, Francisco + André + MIDA: [fecho V1](../../docs/lf-100512-100513-v1-2026-10-20.md). Áudio sem vídeo, avisos auditáveis e cargos da V1 prevalecem sobre as questões históricas abaixo; a fonte real de autoridade ainda falta.
+
+Ver também o [handoff de pré-captação](../../docs/lf-100512-100513-pre-capture-2026-10-20.md), que descreve o estado implementado e as decisões necessárias antes de qualquer GO.
+
 Estado: **não executar / NO-GO**. A versão atual mantém a captação real bloqueada em código. Este protocolo não autoriza deploy, credenciais, gravação, emails ou acesso a fornecedores. Reutiliza a interface UX validada; não exige outro ciclo geral de ensaios sintéticos.
 
 ## Condições de entrada

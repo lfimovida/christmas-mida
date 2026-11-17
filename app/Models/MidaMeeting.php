@@ -29,6 +29,7 @@ class MidaMeeting extends Model
             $meeting->forceFill(['data_purged_at' => now()])->saveQuietly();
             // MyISAM does not cascade; never leave event rows behind.
             $meeting->events()->delete();
+            $meeting->eraseAssistantConversation();
             foreach (['recording_path', 'transcript_path'] as $field) {
                 $path = $meeting->{$field};
                 if ($path !== null && str_starts_with($path, $meeting->storageDir().'/') && ! str_contains($path, '..') && ! Storage::disk('local')->delete($path) && Storage::disk('local')->exists($path)) {
@@ -42,6 +43,28 @@ class MidaMeeting extends Model
                 }
             }
         });
+    }
+
+    /**
+     * LF-100582 B1 (revisão do Francisco ao #800): a conversa da Mida desta
+     * reunião guarda tudo o que lhe disseram na sala, de qualquer orador, e as
+     * respostas. É dado da reunião como a transcrição: sai com ela aos 90 dias
+     * (mida-meetings:purge) e quando a reunião é apagada à mão. Pelo apagamento
+     * normal da conversa (mensagens, fragmentos, ligações a processos, ações de
+     * escrita: tudo explícito, o dev é MyISAM), sem a quarentena de memórias de
+     * todo o dono: um turno de reunião nunca lê nem escreve memória.
+     */
+    public function eraseAssistantConversation(): void
+    {
+        if ($this->assistant_conversation_id === null) {
+            return;
+        }
+        $conversation = MidaConversation::find($this->assistant_conversation_id);
+        if ($conversation) {
+            app(\App\Services\Mida\MidaFragmentStore::class)->deleteConversation($conversation, purgeOwnerQuarantine: false);
+        }
+        $this->forceFill(['assistant_conversation_id' => null, 'assistant_pending_action_id' => null,
+            'assistant_pending_expires_at' => null, 'assistant_pending_bound_ms' => null])->saveQuietly();
     }
 
     public function delete(): ?bool
@@ -140,6 +163,13 @@ class MidaMeeting extends Model
             'notification_last_attempt_at' => 'datetime',
             'notification_sent_at' => 'datetime',
             'creation_requires_reconciliation' => 'boolean',
+            'organizer_authority_by' => 'integer',
+            'organizer_authority_at' => 'datetime',
+            'organizer_authority_revoked_at' => 'datetime',
+            'assistant_conversation_id' => 'integer',
+            'assistant_pending_action_id' => 'integer',
+            'assistant_pending_expires_at' => 'datetime',
+            'assistant_pending_bound_ms' => 'integer',
         ];
     }
 

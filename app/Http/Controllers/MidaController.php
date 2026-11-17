@@ -7,11 +7,11 @@ use App\Models\MidaConversation;
 use App\Services\Mida\MidaChatService;
 use App\Services\Mida\MidaErrorReporter;
 use App\Support\MidaAccess;
+use App\Support\MidaDailyLimit;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
@@ -28,8 +28,10 @@ class MidaController extends Controller
         // The widget is only mounted for whoever may see her, but the API is
         // the real gate: MIDA_ENABLED alone is not enough since visibility
         // became a business setting (Definições Gerais → «Quem vê a Mida»).
-        // Same answer as the shared midaEnabled prop, god mode included.
-        if (! MidaAccess::forUser(request()->user(), request())) {
+        // Same answer as the shared midaEnabled prop, god mode included —
+        // plus the trainee on the Academy training screen (LF-1511,
+        // MidaAccess::academyForUser), whose inline panel uses this same API.
+        if (! MidaAccess::chatForUser(request()->user(), request())) {
             abort(404);
         }
     }
@@ -90,7 +92,7 @@ class MidaController extends Controller
         if (! is_array($entry)
             || ! is_string($entry['token'] ?? null)
             || ! is_int($entry['expires_at'] ?? null)
-            || $entry['expires_at'] - self::SPEECH_TOKEN_SAFETY <= $now) {
+            || $now >= $entry['expires_at'] - self::SPEECH_TOKEN_SAFETY) {
             $raw = $this->mintSpeechToken($key, $region);
             $entry = [
                 'token' => $raw,
@@ -160,7 +162,7 @@ class MidaController extends Controller
         ])->timeout(10)->post("https://{$region}.api.cognitive.microsoft.com/sts/v1.0/issueToken");
 
         if (! $response->successful()) {
-            Log::warning('Mida speech token request failed', ['status' => $response->status(), 'body' => mb_substr($response->body(), 0, 300)]);
+            Log::warning('Mida speech token request failed', ['status' => $response->status()]);
             throw new RuntimeException('Azure Speech token request failed');
         }
 
@@ -196,9 +198,11 @@ class MidaController extends Controller
     public function index(): JsonResponse
     {
         $conversations = MidaConversation::where('user_id', Auth::id())
+            ->select(['id', 'title', 'updated_at'])
+            ->withTitleVisibility()
             ->orderByDesc('updated_at')
             ->orderByDesc('id')
-            ->get(['id', 'title', 'updated_at']);
+            ->get();
 
         return response()->json(['conversations' => $conversations]);
     }
@@ -222,27 +226,63 @@ class MidaController extends Controller
         $messages = $conversation->messages()
             ->whereIn('role', ['user', 'assistant'])
             ->orderBy('created_at')->orderBy('id')
-            ->get(['id', 'role', 'content', 'created_at']);
-
-        return response()->json([
+            ->get(['id', 'conversation_id', 'role', 'content', 'content_format', 'tool_calls', 'created_at']);
+        return app(\App\Services\Mida\MidaFragmentStore::class)->readMessages($messages, fn () => response()->json([
             'conversation' => $conversation->only(['id', 'title']),
-            'messages' => $messages,
-        ]);
+            'messages' => $messages->map(fn ($message) => $message->only(['id', 'role', 'content', 'created_at'])),
+        ]), Auth::user());
+    }
+
+    /**
+     * shown_message_id: the assistant message the tab last showed (a bare «sim»
+     * answers only that one). voice: the text came from speech recognition,
+     * which never confirms a write (MidaWriteGate::authorize).
+     */
+    private const MESSAGE_RULES = [
+        'message' => 'required|string|max:4000',
+        'shown_message_id' => 'nullable|integer',
+        'voice' => 'sometimes|boolean',
+        // LF-1559 — the page the widget is on. Never trusted, and never a reason
+        // to refuse the message: MidaPageContext types every piece itself,
+        // resolves the route and re-checks the record for the user.
+        'page' => 'sometimes|nullable|array',
+    ];
+
+    private static function client(array $validated): array
+    {
+        return [
+            'shown_message_id' => isset($validated['shown_message_id']) ? (int) $validated['shown_message_id'] : null,
+            'voice' => (bool) ($validated['voice'] ?? false),
+            'page' => is_array($validated['page'] ?? null) ? [
+                'path' => $validated['page']['path'] ?? null,
+                'record' => is_array($validated['page']['record'] ?? null) ? [
+                    'type' => $validated['page']['record']['type'] ?? null,
+                    'id' => $validated['page']['record']['id'] ?? null,
+                ] : null,
+            ] : null,
+        ];
     }
 
     public function sendMessage(Request $request, int $id, MidaChatService $chat): JsonResponse
     {
         $conversation = $this->ownedConversation($id);
 
-        $validated = $request->validate([
-            'message' => 'required|string|max:4000',
-        ]);
+        $validated = $request->validate(self::MESSAGE_RULES);
+
+        // LF-100651 — limite diário por pessoa, gasto antes de chamar a IA. 429
+        // com a mensagem: o widget mostra-a como resposta da Mida (⚠️ …).
+        if (! MidaDailyLimit::consume(Auth::user())) {
+            return response()->json(['message' => MidaDailyLimit::MESSAGE, 'limit_reached' => true], 429);
+        }
 
         try {
-            $assistant = $chat->send($conversation, Auth::user(), $validated['message']);
+            $assistant = $chat->send($conversation, Auth::user(), $validated['message'], self::client($validated));
         } catch (RuntimeException $e) {
-            // Expected, user-facing failures (timeout, provider down, etc.).
-            return response()->json(['message' => $e->getMessage()], 503);
+            if (! $e instanceof \App\Services\Mida\MidaProviderException) {
+                app(MidaErrorReporter::class)->captureTurnFailure($e, Auth::user(), $conversation->id, 'send');
+            }
+
+            return response()->json(['message' => \App\Services\Mida\MidaProviderException::publicFailure($e)], 503);
         } catch (\Throwable $e) {
             app(MidaErrorReporter::class)->captureTurnFailure($e, Auth::user(), $conversation->id, 'send');
 
@@ -287,35 +327,50 @@ class MidaController extends Controller
     {
         $conversation = $this->ownedConversation($id);
 
-        $validated = $request->validate([
-            'message' => 'required|string|max:4000',
-        ]);
+        $validated = $request->validate(self::MESSAGE_RULES);
 
         $user = Auth::user();
 
-        $response = new StreamedResponse(function () use ($chat, $conversation, $user, $validated) {
+        // LF-100651 — gasto já aqui, no pedido (e não dentro do stream), antes de
+        // qualquer chamada à IA. A recusa vai como o `error` do contrato SSE com
+        // status 200: um status de erro faria o widget repetir a pergunta pela
+        // rota normal (o caminho alternativo de quando não há stream).
+        $allowed = MidaDailyLimit::consume($user);
+
+        $response = new StreamedResponse(function () use ($chat, $conversation, $user, $validated, $allowed) {
             $emit = function (string $event, array $data): void {
-                echo 'event: ' . $event . "\n";
+                if (connection_aborted()) {
+                    throw new RuntimeException('A conversa já não está disponível.');
+                }
+                echo 'event: '.$event."\n";
                 // INVALID_UTF8_SUBSTITUTE: a delta can end mid-multibyte-character
                 // on the wire, and json_encode returning false would silently ship
                 // an empty `data:` line instead of the text.
-                echo 'data: ' . json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE) . "\n\n";
+                echo 'data: '.json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE)."\n\n";
                 $this->flush();
             };
 
-            try {
-                $assistant = $chat->stream($conversation, $user, $validated['message'], $emit);
+            if (! $allowed) {
+                $emit('error', ['message' => MidaDailyLimit::MESSAGE, 'limit_reached' => true]);
 
-                $emit('done', [
-                    'message_id' => $assistant->id,
-                    'content' => (string) $assistant->content,
-                    'tokens' => (int) ($assistant->tokens_used ?? 0),
-                    'navigation' => $assistant->navigation,
-                ]);
+                return;
+            }
+
+            try {
+                $assistant = $chat->stream($conversation, $user, $validated['message'], $emit, self::client($validated));
+
+                app(\App\Services\Mida\MidaFragmentStore::class)->emitMessage($assistant, $user,
+                    fn ($fresh) => $emit('done', [
+                        'message_id' => $assistant->id,
+                        'content' => (string) $fresh->content,
+                        'tokens' => (int) ($assistant->tokens_used ?? 0),
+                        'navigation' => $assistant->navigation,
+                    ]));
             } catch (RuntimeException $e) {
-                // Expected, user-facing failures (timeout, provider down). Already
-                // reported to GlitchTip by MidaChatService with the Azure status.
-                $emit('error', ['message' => $e->getMessage()]);
+                if (! $e instanceof \App\Services\Mida\MidaProviderException) {
+                    app(MidaErrorReporter::class)->captureTurnFailure($e, $user, $conversation->id, 'stream');
+                }
+                $emit('error', ['message' => \App\Services\Mida\MidaProviderException::publicFailure($e)]);
             } catch (\Throwable $e) {
                 app(MidaErrorReporter::class)->captureTurnFailure($e, $user, $conversation->id, 'stream');
 
@@ -354,7 +409,7 @@ class MidaController extends Controller
             'title' => 'required|string|max:120',
         ]);
 
-        $conversation->update(['title' => $validated['title']]);
+        \App\Services\Mida\MidaPrivateQueries::run(fn () => $conversation->update(['title' => $validated['title']]));
 
         return response()->json(['conversation' => $conversation->only(['id', 'title'])]);
     }
@@ -365,7 +420,7 @@ class MidaController extends Controller
         // As mensagens saem com a conversa (MidaConversation::booted). A
         // transacção só vale onde a tabela for InnoDB; em MyISAM a ordem
         // (mensagens primeiro) é o que evita texto órfão.
-        DB::transaction(fn () => $conversation->delete());
+        app(\App\Services\Mida\MidaFragmentStore::class)->deleteConversation($conversation);
 
         return response()->json(['deleted' => true]);
     }

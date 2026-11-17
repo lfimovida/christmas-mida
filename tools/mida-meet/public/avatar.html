@@ -22,7 +22,8 @@
   #caption { position: absolute; left: 6vw; right: 6vw; bottom: 5vh; text-align: center; font-size: 3.3vh; text-shadow: 0 2px 8px #000; min-height: 1em; opacity: 0; transition: opacity .3s; }
   body.speaking #caption { opacity: 1; }
   #rec { position: absolute; bottom: 2vh; right: 3vw; font-size: 2vh; opacity: .7; }
-  #rec::before { content: ""; display: inline-block; width: .7em; height: .7em; border-radius: 50%; background: #e04848; margin-right: .4em; vertical-align: -.05em; }
+  #rec::before { content: ""; display: inline-block; width: .7em; height: .7em; border-radius: 50%; background: #999; margin-right: .4em; vertical-align: -.05em; }
+  #rec.active::before { background: #e04848; }
 </style>
 <script type="importmap">
   { "imports": { "three": "/vendor/three/build/three.module.js", "three/addons/": "/vendor/three/examples/jsm/" } }
@@ -31,9 +32,9 @@
 <body>
 <div id="stage"><div id="portrait"><div class="ring"><img src="/assets/mida-fallback.png" alt="Mida"></div></div></div>
 <div id="badge"><b>Mida</b> · assistente virtual LF</div>
-<div id="state">A ouvir</div>
+<div id="state">Em espera</div>
 <div id="caption"></div>
-<div id="rec">Gravação e transcrição ativas</div>
+<div id="rec">Estado da captação por confirmar</div>
 <script type="module" src="/static/avatar.js"></script>
 </body>
 </html>

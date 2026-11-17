@@ -18,6 +18,7 @@ import { useCollapseMemory } from '@/lib/collapseMemory';
 import { SINGLE_ICON_DATETIME_INPUT } from '@/Components/ProcessManagement/dateTimeInput';
 import { parseScheduledAt, nextPendingSend, isSendDue } from '@/lib/bankSchedule';
 import { CONTACT_FIELDS, syncContactFields } from '@/lib/bankContactSync';
+import { REMINDER_INTERVALS, firstReminderPhrase, reminderIntervalLabel } from '@/lib/bankReminderIntervals';
 import MessageTextarea, { MessagePreview } from '@/Components/ProcessManagement/MessageTextarea';
 import Modal from '@/Components/Modal';
 import { Button } from '@/Components/ui/button';
@@ -144,6 +145,8 @@ export default function BanksCommunicationCard({
     bankEmailLogs = [],
     bankResponses = {},
     banksDailyReminderTime = null,
+    // LF-1098: every how many working days the reminder repeats (1/2/3/5).
+    banksReminderInterval = 1,
     // Per-process opt-in: automatic mail towards a bank only exists once the GC
     // arms it here (André, 23/08 — LF-355/LF-357).
     banksAutoRemindersEnabled = false,
@@ -205,8 +208,11 @@ export default function BanksCommunicationCard({
     // Banks this process actually emailed, and which of them already replied.
     // Failed attempts (LF-1118) are history rows too, but a bank whose email
     // never left was NOT contacted — it must not count here.
+    //
+    // Keyed by the bank's CURRENT registry name (LF-100133): a bank renamed in
+    // Bancos Mutuantes is still the bank this process already emailed.
     const contactedBankNames = useMemo(
-        () => new Set((bankEmailLogs || []).filter((l) => !l.failed).map((l) => l.bank_name)),
+        () => new Set((bankEmailLogs || []).filter((l) => !l.failed).map((l) => l.current_bank_name || l.bank_name)),
         [bankEmailLogs]
     );
     const responses = bankResponses || {};
@@ -247,7 +253,8 @@ export default function BanksCommunicationCard({
     const reminderCounts = useMemo(() => {
         const counts = {};
         (bankEmailLogs || []).forEach((l) => {
-            if (l.is_reminder && !l.failed) counts[l.bank_name] = (counts[l.bank_name] || 0) + 1;
+            const name = l.current_bank_name || l.bank_name;
+            if (l.is_reminder && !l.failed) counts[name] = (counts[name] || 0) + 1;
         });
         return counts;
     }, [bankEmailLogs]);
@@ -348,6 +355,7 @@ export default function BanksCommunicationCard({
     const [time, setTime] = useState('');
     // Daily reminder hour editor (LF-118).
     const [dailyTime, setDailyTime] = useState(banksDailyReminderTime || '09:00');
+    const [dailyInterval, setDailyInterval] = useState(Number(banksReminderInterval) || 1);
     const [editDaily, setEditDaily] = useState(false);
 
     // Anexos do email personalizado (LF-356): documentos já no processo e
@@ -547,7 +555,10 @@ export default function BanksCommunicationCard({
     const saveDailyTime = () => {
         if (!dailyTime) return handleToast({ message: 'Escolhe a hora do lembrete diário.', type: 'error' });
         setEditDaily(false);
-        post('process.banks-daily-reminder', { time: dailyTime }, `Lembretes automáticos ligados — todos os dias às ${dailyTime}, a partir de amanhã.`);
+        // The date the first one leaves on is in the box (banksNextReminderOn),
+        // computed by the command — "a partir de amanhã" is only true daily.
+        post('process.banks-daily-reminder', { time: dailyTime, interval: dailyInterval },
+            `Lembretes automáticos ligados — ${reminderIntervalLabel(dailyInterval).toLowerCase()} às ${dailyTime}.`);
     };
     const disableDaily = () => {
         setEditDaily(false);
@@ -700,6 +711,8 @@ export default function BanksCommunicationCard({
                                 })()}
                                 <p className="text-xs text-neutral-600 truncate">
                                     {log.recipient_email}
+                                    {/* LF-1100: quem seguiu em CC. */}
+                                    {log.cc?.length ? ` · CC: ${log.cc.join(', ')}` : ''}
                                     {log.has_documents && !docsGroups(log).length ? ' · documentos em anexo' : ''}
                                     {log.attachment_names?.length ? ` · ${log.attachment_names.join(', ')}` : ''}
                                 </p>
@@ -1017,13 +1030,13 @@ export default function BanksCommunicationCard({
                                     <div className="flex flex-wrap items-center gap-2 bg-neutral-50 border border-neutral-100 text-neutral-800 rounded-2xl px-4 py-3 mb-4">
                                         <FaRegClock className="shrink-0 text-accent-ink" />
                                         <p className="text-sm">
-                                            A cadência está <strong>ligada às {banksDailyReminderTime}</strong>, mas neste momento
+                                            A cadência está <strong>ligada ({reminderIntervalLabel(banksReminderInterval).toLowerCase()}) às {banksDailyReminderTime}</strong>, mas neste momento
                                             não há nenhum banco por responder — <strong>não sai nenhum email</strong>. Volta a
                                             sair assim que repuseres um banco nos lembretes ou contactares um banco novo.
                                         </p>
                                         {canManage && (
                                             <button type="button" onClick={() => setEditDaily((v) => !v)} className="ml-auto text-sm font-bold underline shrink-0">
-                                                Alterar horário
+                                                Alterar horário ou frequência
                                             </button>
                                         )}
                                     </div>
@@ -1042,7 +1055,7 @@ export default function BanksCommunicationCard({
                                             tomorrow, while the sentence pointed
                                             at the day after the send. */}
                                         <p className="text-sm">
-                                            O lembrete automático sai <strong>todos os dias úteis às {banksDailyReminderTime}</strong>,
+                                            O lembrete automático sai <strong>{reminderIntervalLabel(banksReminderInterval).toLowerCase()} às {banksDailyReminderTime}</strong>,
                                             apenas para os bancos que ainda não responderam
                                             {outstandingContactedCount > 0 && (
                                                 <> — neste momento <strong>{outstandingContactedCount}</strong></>
@@ -1054,7 +1067,7 @@ export default function BanksCommunicationCard({
                                         </p>
                                         {canManage && (
                                             <button type="button" onClick={() => setEditDaily((v) => !v)} className="ml-auto text-sm font-bold underline shrink-0">
-                                                Alterar horário
+                                                Alterar horário ou frequência
                                             </button>
                                         )}
                                     </div>
@@ -1063,10 +1076,12 @@ export default function BanksCommunicationCard({
                                 <div className="bg-neutral-50 border border-neutral-100 rounded-2xl px-4 py-3 mb-4">
                                     <p className="text-sm text-neutral-800 font-semibold mb-1">Lembretes automáticos desligados</p>
                                     <p className="text-sm text-neutral-700">
-                                        Nenhum email sai sozinho para um banco. Se quiseres a insistência diária neste
-                                        processo, escolhe a hora e liga-a — o primeiro lembrete sai no dia seguinte ao
-                                        envio da documentação e repete-se todos os dias úteis, só para os bancos que
-                                        ainda não responderem.
+                                        Nenhum email sai sozinho para um banco. Se quiseres a insistência neste
+                                        processo, escolhe a hora e a frequência e liga-a — o primeiro lembrete sai ao fim
+                                        do intervalo escolhido, contado a partir do dia em que os ligas (com
+                                        «{reminderIntervalLabel(dailyInterval)}», {firstReminderPhrase(dailyInterval)}), nunca
+                                        antes do dia seguinte ao envio da documentação, e repete-se com essa frequência,
+                                        só para os bancos que ainda não responderem.
                                     </p>
                                 </div>
                             )}
@@ -1077,9 +1092,20 @@ export default function BanksCommunicationCard({
                                         <FaRegClock className="text-accent-ink" />
                                         <input type="time" value={dailyTime} onChange={(e) => setDailyTime(e.target.value)} className={SINGLE_ICON_DATETIME_INPUT} />
                                     </label>
+                                    {/* LF-1098: frequência, ao lado da hora. */}
+                                    <select
+                                        aria-label="Frequência do lembrete automático"
+                                        value={dailyInterval}
+                                        onChange={(e) => setDailyInterval(Number(e.target.value))}
+                                        className="bg-neutral-50 rounded-full px-4 py-2 text-sm text-neutral-800 border-0"
+                                    >
+                                        {REMINDER_INTERVALS.map((o) => (
+                                            <option key={o.value} value={o.value}>{o.label}</option>
+                                        ))}
+                                    </select>
                                     <Button variant="dark" type="button" onClick={saveDailyTime} disabled={busy}
 >
-                                        {remindersOn ? 'Guardar horário' : 'Ligar lembretes automáticos'}
+                                        {remindersOn ? 'Guardar horário e frequência' : 'Ligar lembretes automáticos'}
                                     </Button>
                                     {remindersOn && (
                                         <button type="button" onClick={disableDaily} disabled={busy}

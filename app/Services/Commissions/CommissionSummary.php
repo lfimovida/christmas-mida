@@ -6,6 +6,12 @@ use Illuminate\Support\Collection;
 
 class CommissionSummary
 {
+    /**
+     * LF-1393 — «recebe comissões» desligado no mês: o conversor grava sem
+     * pagamento (líquido 0) e com a dívida = devoluções do mês.
+     */
+    public bool $payout_off = false;
+
     public function __construct(
         public int $month,
         public int $year,
@@ -211,6 +217,26 @@ class InsuranceCommissionDetail
     public function getCancelledPolicies(): Collection
     {
         return $this->cancelled_policies;
+    }
+
+    /**
+     * LF-1393 — tira as devoluções que $drop aceita e desconta o seu valor de
+     * commission_refund. Devolve o total tirado.
+     */
+    public function dropCancelledPolicies(callable $drop): float
+    {
+        $removed = 0.0;
+        $this->cancelled_policies = $this->cancelled_policies->reject(function ($line) use ($drop, &$removed) {
+            if ($drop($line)) {
+                $removed += (float) ($line['total_commission'] ?? 0);
+                return true;
+            }
+            return false;
+        })->values();
+        $removed = round($removed, 2);
+        $this->commission_refund = round(max(0.0, $this->commission_refund - $removed), 2);
+
+        return $removed;
     }
 
     public function getReversalPolicies(): Collection

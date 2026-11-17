@@ -21,4 +21,40 @@ final class Features
     {
         return (bool) config('features.experimental', false);
     }
+
+    /** LF-1554 — visitas virtuais 360° dos imóveis (REAL_ESTATE_VIRTUAL_TOURS_ENABLED). */
+    public static function virtualTours(): bool
+    {
+        return (bool) config('features.virtual_tours', false);
+    }
+
+    /** LF-100597 — vídeo da Academia gerado pela Mida (ACADEMY_VIDEO_GENERATION_ENABLED). */
+    public static function academyVideoGeneration(): bool
+    {
+        return (bool) config('features.academy_video_generation', false);
+    }
+
+    /** LF-100597 — variáveis financeiras dinâmicas (DYNAMIC_FINANCIAL_SETTINGS_ENABLED). */
+    public static function dynamicFinancialSettings(): bool
+    {
+        return (bool) config('features.dynamic_financial_settings', false);
+    }
+
+    /** LF-1683 — Plataforma 2.0, banda escura no topo (PLATFORM_V2_SHELL_ENABLED). */
+    public static function platformV2Shell(): bool
+    {
+        return (bool) config('features.platform_v2_shell', false);
+    }
+
+    /** LF-1656 — pacote mensal para a contabilidade (ACCOUNTING_PACK_ENABLED). */
+    public static function accounting(): bool
+    {
+        return (bool) config('features.accounting', false);
+    }
+
+    /** LF-100389 — conversa WhatsApp das equipas de Seguros e Imobiliário (fase 1, sem envio). */
+    public static function whatsappTeams(): bool
+    {
+        return (bool) config('features.whatsapp_teams', false);
+    }
 }

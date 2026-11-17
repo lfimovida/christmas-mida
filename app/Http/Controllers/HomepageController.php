@@ -113,9 +113,16 @@ class HomepageController extends Controller
             $from = !empty($sim['date']) ? Carbon::parse($sim['date'])->startOfDay() : null;
 
             $service = app(BirthdayReminderService::class);
+            $today = ($from ?? Carbon::now($service->tz()))->copy()->startOfDay()->format('Y-m-d');
+            // LF-1410: o pop-up só tem os aniversários DE HOJE, mais os que caem
+            // num dia não útil (fim de semana/feriado) e que a regra dos lembretes
+            // antecipa para o último dia útil (observed_date) — por isso à sexta
+            // inclui sábado e domingo. A lista de Aniversários mantém os 15 dias.
+            // A janela de 7 dias chega para o fim de semana mais um feriado.
             $birthdays = $service
-                ->upcoming(1, $from)
-                ->filter(fn ($c) => (int) ($c['days_until'] ?? -1) === 0 && (int) ($c['owner_user_id'] ?? 0) === $uid)
+                ->upcoming(7, $from)
+                ->filter(fn ($c) => (int) ($c['owner_user_id'] ?? 0) === $uid
+                    && (($c['next_birthday'] ?? null) === $today || ($c['observed_date'] ?? null) === $today))
                 ->values();
 
             // Same resolution as the at-risk pop-ups (LF-100239): the policy's
@@ -129,7 +136,7 @@ class HomepageController extends Controller
             );
 
             return $birthdays
-                ->map(function ($c) use ($contacts, $service) {
+                ->map(function ($c) use ($contacts, $service, $today) {
                     $contact = $contacts->contact($c['nif'] ?? null, $c['policies'][0]['id'] ?? null, $c['holder_name'] ?? null);
 
                     if ($service->parseBirthDate($contact['birth_date'])?->format('Y-m-d') !== ($c['birth_date'] ?? null)) {
@@ -140,6 +147,9 @@ class HomepageController extends Controller
                     }
 
                     return [
+                        // null = faz anos hoje; senão o dia (ex.: «sábado») em que faz.
+                        'occasion' => ($c['next_birthday'] ?? null) === $today ? null
+                            : Carbon::parse($c['next_birthday'])->locale('pt_PT')->translatedFormat('l'),
                         'name'   => $contact['name'] ?? $c['name'] ?? 'Cliente',
                         'phone'  => $contact['phone'],
                         'number' => $c['policies'][0]['number'] ?? null,
@@ -243,7 +253,9 @@ class HomepageController extends Controller
      */
     private function devSim(): ?array
     {
-        if (app()->environment('production')) {
+        // LF-101038 — the same gate as the routes: a session key planted before
+        // a role change (or by any other means) never impersonates anyone.
+        if (! \App\Http\Controllers\DevPopupSimulatorController::allows(auth()->user())) {
             return null;
         }
 
@@ -263,7 +275,7 @@ class HomepageController extends Controller
     /** Props do cartão DEV: existe fora de produção, ativo só quando simulado. */
     private function devSimProps(?array $sim): array
     {
-        if (app()->environment('production')) {
+        if (! \App\Http\Controllers\DevPopupSimulatorController::allows(auth()->user())) {
             return ['enabled' => false];
         }
 

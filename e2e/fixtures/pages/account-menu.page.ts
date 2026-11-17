@@ -3,17 +3,15 @@ import { Locator, Page, expect } from '@playwright/test';
 /**
  * Menu da conta no cabeçalho (Notificações, Perfil, Terminar Sessão).
  *
- * B2: o gatilho é um `<div>` com um ícone de 24×24, sem nome nem papel de
- * botão — só abre com o rato. Enquanto B2 não for corrigido o localizador
- * vai pelo ícone; depois passa a `getByRole('button', { name: … })`.
+ * Desde o LF-100369 B2 o gatilho é um `<button>` «Menu da conta» de 44×44
+ * (Dropdown.Trigger). O cabeçalho desenha dois (móvel e ecrã largo); só um
+ * está visível.
  */
 export class AccountMenu {
   constructor(private readonly page: Page) {}
 
   trigger(): Locator {
-    // O ícone do menu vem logo a seguir ao sino das notificações (as setas
-    // do carrossel de notícias também são SVG clicáveis no cabeçalho).
-    return this.page.locator('header a[href$="/notificacoes"] + div svg').locator('visible=true');
+    return accountMenuTrigger(this.page);
   }
 
   logoutItem(): Locator {
@@ -25,4 +23,9 @@ export class AccountMenu {
     await this.trigger().click();
     await expect(this.logoutItem()).toBeVisible();
   }
+}
+
+/** O gatilho visível do menu da conta. */
+export function accountMenuTrigger(page: Page): Locator {
+  return page.getByRole('button', { name: 'Menu da conta', exact: true }).locator('visible=true');
 }

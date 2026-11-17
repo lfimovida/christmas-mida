@@ -169,6 +169,31 @@ class CreditSimulatorSettingsTest extends TestCase
 
     // ------------------------------------------------------------- permissões
 
+    public function test_manual_euribor_references_use_the_existing_audited_writer(): void
+    {
+        $admin = $this->admin();
+        $this->actingAs($admin)->put(route('admin.credit-simulator-settings.update'), $this->settingsPayload([
+            'euribor_6m' => '2.7133', 'euribor_12m' => '-0.1234',
+        ]))->assertSessionHasNoErrors()->assertRedirect();
+
+        $this->assertSame(2.7133, CreditSimulatorSettings::effective()['rates.euribor_6m']);
+        $this->assertSame(-0.1234, config('credit_simulator.rates.euribor_12m'));
+        $audit = CreditSimulatorSettingAudit::latest('id')->first();
+        $this->assertSame($admin->id, $audit->changed_by);
+        $this->assertSame(2.7133, $audit->new_values['rates.euribor_6m']);
+        $this->assertSame(2.75, $audit->old_values['rates.euribor_6m']);
+    }
+
+    public function test_manual_euribor_rejects_impossible_values_and_excess_precision(): void
+    {
+        $version = CreditSimulatorSettings::version();
+        $this->actingAs($this->admin())->put(route('admin.credit-simulator-settings.update'), $this->settingsPayload([
+            'euribor_6m' => '15.0001', 'euribor_12m' => '2.12345',
+        ]))->assertSessionHasErrors(['euribor_6m', 'euribor_12m']);
+        $this->assertSame($version, CreditSimulatorSettings::version());
+        $this->assertDatabaseCount('credit_simulator_setting_audits', 0);
+    }
+
     public function test_guests_are_sent_to_login(): void
     {
         $this->get(route('admin.credit-simulator-settings.index'))->assertRedirect(route('login'));
@@ -1280,8 +1305,8 @@ class CreditSimulatorSettingsTest extends TestCase
 
     private function pausePublicSimulator(): void
     {
-        // Com o valor de fábrica já desligado (Opção A), liga-se primeiro para
-        // que a pausa continue a ser uma transição real ligado→desligado.
+        // Liga-se primeiro (idempotente) para que a pausa seja sempre uma
+        // transição real ligado→desligado, qualquer que seja o valor de fábrica.
         $this->enablePublicSimulator();
 
         $this->actingAs($this->admin())
@@ -1294,40 +1319,17 @@ class CreditSimulatorSettingsTest extends TestCase
     }
 
     /**
-     * Opção A (decisão do André, 01/09) — o simulador público sai DESLIGADO de
-     * origem: com tudo nos valores de fábrica, as rotas públicas respondem com
-     * a página "temporariamente indisponível" (nunca um 404), nenhum lead é
-     * capturado, e o simulador INTERNO continua a funcionar. Ligar é um ato
-     * deliberado no backoffice, depois de a L&F confirmar os valores.
+     * LF-1598 (André, 04/11) — o simulador público sai LIGADO de origem: com
+     * tudo nos valores de fábrica a página pública abre (sem a pausa), e o
+     * interruptor do backoffice continua a poder desligá-la (testes abaixo).
      */
-    public function test_the_public_simulator_ships_disabled_by_default(): void
+    public function test_the_public_simulator_ships_enabled_by_default(): void
     {
-        $this->assertFalse(CreditSimulatorSettings::all()['simulador_publico_ativo']);
+        $this->assertTrue(CreditSimulatorSettings::all()['simulador_publico_ativo']);
 
         $this->get(route('credit-simulator.public'))
             ->assertOk()
-            ->assertInertia(fn (AssertableInertia $page) => $page->component('Public/SimuladorIndisponivel'));
-
-        $this->get(route('credit-simulator.public.results'))
-            ->assertOk()
-            ->assertInertia(fn (AssertableInertia $page) => $page->component('Public/SimuladorIndisponivel'));
-
-        $this->post(route('credit-simulator.public.store'), $this->publicPayload())
-            ->assertRedirect(route('credit-simulator.public'));
-        $this->assertSame(0, Lead::count());
-        $this->assertNull(session('credit_simulator_public'));
-
-        // O simulador interno não é afetado pelo valor de fábrica.
-        $this->mockInsurer();
-        $this->actingAs($this->admin('Consultant'))
-            ->postJson(route('credit-simulator.internal.simulate'), [
-                'loan_amount' => 180000,
-                'acquisition_value' => 200000,
-                'term_years' => 30,
-                'birth_date_1' => '1990-05-10',
-            ])
-            ->assertOk()
-            ->assertJsonCount(4, 'scenarios');
+            ->assertInertia(fn (AssertableInertia $page) => $page->component('Public/SimularCredito'));
     }
 
     /** Desligado: pagina amigavel em portugues, nunca um 404. */

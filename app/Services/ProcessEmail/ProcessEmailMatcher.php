@@ -248,22 +248,37 @@ class ProcessEmailMatcher
             return null;
         }
 
+        // LF-100133: agrupado pelo nome ATUAL do banco — as linhas escritas
+        // antes e depois de um banco ser renomeado no cadastro são o mesmo banco.
+        $identity = \App\Support\BankIdentity::forProposal($proposal->id);
         $contacted = ProposalEmailLog::where('proposal_id', $proposal->id)
             ->where('email_type_key', 'documents_sent_to_bank')
-            ->get(['recipient_name', 'recipient_email'])
-            ->groupBy('recipient_name');
+            ->get()
+            ->groupBy(fn ($l) => (string) $identity->currentName($l->recipient_name, $l->bank_contact_id));
 
-        $repliedBank = $repliedTo ? ($repliedTo->context['bank_name'] ?? $repliedTo->recipient_name) : null;
+        $repliedBank = $repliedTo
+            ? $identity->currentName($repliedTo->recipient_name, $repliedTo->bank_contact_id)
+            : null;
         if ($repliedBank !== null && ! $contacted->has($repliedBank)) {
             $repliedBank = null;
         }
 
         $matches = [];
+        $layers = null;
         foreach ($contacted as $bankName => $rows) {
             $domains = $rows->pluck('recipient_email')->map(fn ($e) => self::domainOf($e))->filter()->all();
-            $registered = self::domainOf(BankContact::where('bank_name', $bankName)->value('email'));
-            if ($registered) {
-                $domains[] = $registered;
+            $bankId = $identity->idFor((string) $bankName);
+            $bank = $bankId !== null
+                ? BankContact::find($bankId)
+                : BankContact::where('bank_name', $bankName)->first();
+            // LF-1102: the contact this process resolves (process > assigned
+            // GC's default > company) and the company default, which is where
+            // the bank's own replies have always matched.
+            $layers ??= \App\Support\BankContactLayers::forProposal($proposal);
+            foreach ([$bank?->email, $bank ? $layers->resolve($bank)['email'] : null] as $known) {
+                if ($registered = self::domainOf($known)) {
+                    $domains[] = $registered;
+                }
             }
             if (in_array($domain, $domains, true)) {
                 $matches[] = (string) $bankName;
@@ -276,6 +291,12 @@ class ProcessEmailMatcher
 
         // Dois bancos com o mesmo domínio (grupos bancários): não se adivinha.
         return count($matches) === 1 ? $matches[0] : null;
+    }
+
+    /** Webmail público (ou o nosso domínio): não identifica um banco. */
+    public static function isPublicDomain(string $domain): bool
+    {
+        return in_array(mb_strtolower($domain), self::PUBLIC_DOMAINS, true);
     }
 
     public static function domainOf(?string $email): ?string

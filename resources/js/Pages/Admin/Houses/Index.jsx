@@ -7,12 +7,13 @@ import Modal from "@/Components/Modal";
 import TextInput from "@/Components/TextInput";
 import TextAreaInput from "@/Components/TextAreaInput";
 import SelectInput from "@/Components/SelectInput";
-import { hasHousingManagementAccess } from "@/Utils/permissions";
 import { roomCountLabel } from "@/lib/propertyDisplay";
 import { Button } from "@/Components/ui/button";
+import { useSessionFilter } from "@/Utils/useSessionFilter";
 
-export default function HousesIndex({ auth, houses: initialHouses, agents }) {
-    const [activeTab, setActiveTab] = useState("ativas"); // "ativas", "inativas", or "pendentes"
+export default function HousesIndex({ auth, houses: initialHouses, agents, canManageHouses }) {
+    // LF-279 — o separador e os filtros mantêm-se até o browser fechar.
+    const [activeTab, setActiveTab] = useSessionFilter("tab", "ativas"); // "ativas", "inativas", or "pendentes"
     const [showRejectModal, setShowRejectModal] = useState(false);
     const [rejectingHouseId, setRejectingHouseId] = useState(null);
 
@@ -20,11 +21,10 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
         rejection_reason: '',
     });
 
-    const isManager = hasHousingManagementAccess(auth.user) &&
-        auth.user?.roles?.some(role => {
-            const roleName = typeof role === 'string' ? role : role?.name;
-            return ['CEO', 'SuperAdmin', 'AdministrativeCoordinator', 'MarketingDirector', 'RealEstateManager'].includes(roleName);
-        });
+    // LF-100576: who manages houses (sees «Pendentes», approves and rejects)
+    // comes from the server's HousePolicy, not from role lists kept here.
+    const isManager = canManageHouses === true;
+    const missingCertificateCount = initialHouses.filter((h) => h.energy_certificate_missing).length;
 
     // Check if user is RealEstateAgent
     const isRealEstateAgent = auth.user?.roles?.some(role => {
@@ -32,16 +32,10 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
         return roleName === 'RealEstateAgent';
     });
 
-    // Check if user can approve/reject (only MarketingDirector and RealEstateManager)
-    const canApproveReject = auth.user?.roles?.some(role => {
-        const roleName = typeof role === 'string' ? role : role?.name;
-        return ['MarketingDirector', 'RealEstateManager', 'OperationsDirector'].includes(roleName);
-    });
-
-    const [searchTerm, setSearchTerm] = useState("");
-    const [filterListingType, setFilterListingType] = useState("");
-    const [filterCity, setFilterCity] = useState("");
-    const [filterPropertyType, setFilterPropertyType] = useState("");
+    const [searchTerm, setSearchTerm] = useSessionFilter("search", "");
+    const [filterListingType, setFilterListingType] = useSessionFilter("listingType", "");
+    const [filterCity, setFilterCity] = useSessionFilter("city", "");
+    const [filterPropertyType, setFilterPropertyType] = useSessionFilter("propertyType", "");
     const formatDate = (dateString) => {
         if (!dateString) return "N/A";
         try {
@@ -69,6 +63,17 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
 
         if (confirm(message)) {
             router.patch(route("admin.houses.toggle-active", id), {}, {
+                preserveScroll: true,
+            });
+        }
+    };
+
+    // LF-100650 — a casa está fora do site porque um processo suspendeu o
+    // anúncio; a gestão fica com a decisão e o processo deixa de a poder
+    // voltar a publicar.
+    const handleKeepOff = (id, location) => {
+        if (confirm(`Manter desligada a casa "${location}"? O processo deixa de poder voltar a publicá-la; só a gestão a poderá ativar.`)) {
+            router.patch(route("admin.houses.keep-off", id), {}, {
                 preserveScroll: true,
             });
         }
@@ -176,6 +181,16 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
                             <h1 className="text-3xl font-bold text-primary">Casas</h1>
                             <PrimaryButton href={route("admin.houses.create")}>Criar Nova Casa</PrimaryButton>
                         </div>
+
+                        {/* LF-1502 — as casas já no ar sem certificado ficam como estão, listadas à gestão. */}
+                        {isManager && missingCertificateCount > 0 && (
+                            <p className="mb-6 rounded-lg bg-yellow-100 text-yellow-800 px-4 py-3 text-sm">
+                                {missingCertificateCount === 1
+                                    ? "1 casa está no site público sem Certificado Energético."
+                                    : `${missingCertificateCount} casas estão no site público sem Certificado Energético.`}
+                                {" "}Estão marcadas na lista; carregue o certificado na ficha ou registe a exceção da gestão.
+                            </p>
+                        )}
 
                         {/* Tabs */}
                         <div className="mb-6 flex gap-2 border-b border-neutral-100">
@@ -299,6 +314,11 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
                                                                     {house.highlight_message || "Destaque"}
                                                                 </span>
                                                             )}
+                                                            {isManager && house.energy_certificate_missing && (
+                                                                <span className="px-2 py-1 rounded-lg text-xs font-semibold bg-yellow-100 text-yellow-800" title="Publicada antes da regra do Certificado Energético (LF-1502): carregue-o na ficha da casa ou registe a exceção.">
+                                                                    No ar sem Certificado Energético
+                                                                </span>
+                                                            )}
                                                             {house.status && (
                                                                 <span className={`px-2 py-1 rounded-lg text-xs font-semibold ${
                                                                     house.status === 'pending' ? 'bg-yellow-100 text-yellow-800' :
@@ -346,8 +366,8 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
                                                         </div>
                                                     </Link>
                                                     <div className="flex flex-col sm:flex-row gap-2" onClick={(e) => e.stopPropagation()}>
-                                                        {/* Only MarketingDirector and RealEstateManager can approve/reject */}
-                                                        {canApproveReject && (house.status === 'pending' || house.status === 'pending_changes') && (
+                                                        {/* Approve/reject: whoever HousePolicy lets manage (LF-100576) */}
+                                                        {isManager && (house.status === 'pending' || house.status === 'pending_changes') && (
                                                             <>
                                                                 <Button variant="primary"
                                                                     onClick={() => handleApprove(house.id)}
@@ -378,6 +398,15 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
                                                                 }`}
                                                             >
                                                                 {house.is_active ? "Desativar" : "Ativar"}
+                                                            </button>
+                                                        )}
+                                                        {isManager && house.suspended_by_process && (
+                                                            <button
+                                                                onClick={() => handleKeepOff(house.id, house.location)}
+                                                                title="Suspensa por um processo. Manter desligada: o processo deixa de poder voltar a publicar."
+                                                                className="px-4 py-2 rounded-full font-bold transition-colors text-center text-sm bg-neutral-200 hover:bg-neutral-300 text-neutral-800"
+                                                            >
+                                                                Manter desligada
                                                             </button>
                                                         )}
                                                         {/* RealEstateAgent cannot delete houses */}

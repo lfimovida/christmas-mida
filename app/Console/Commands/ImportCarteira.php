@@ -9,6 +9,8 @@ use App\Models\PolicyPriceHistory;
 use App\Models\PolicyStatus;
 use App\Models\RoleHistory;
 use App\Models\User;
+use App\Support\SpreadsheetSavedValues;
+use App\Support\UnsavedFormulaException;
 use Carbon\Carbon;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
@@ -22,7 +24,7 @@ use Symfony\Component\Console\Output\BufferedOutput;
 class ImportCarteira extends Command
 {
     protected $signature = 'import:carteira
-        {path=docs/carteira.xlsx : Path to the carteira Excel file}
+        {path=docs/carteira.xlsx : Path to the carteira Excel file (docs/ is not in the container image: pass the path explicitly)}
         {--dry-run : Parse and validate without inserting}
         {--agent= : Import only a specific agent code}
         {--force : Overwrite existing policies instead of skipping}';
@@ -129,6 +131,28 @@ class ImportCarteira extends Command
         }
 
         $this->logAlways("Sheets to process: " . count($sheetsToProcess));
+
+        // LF-1140 — every sheet is checked BEFORE the first write: the import
+        // writes sheet by sheet, so a bad cell found halfway would leave half
+        // a file stored. The formula engine is never run, so a formula the
+        // file saved no result for (or a 0 placeholder where a charge exists)
+        // is unknown money: refuse the whole file, naming the sheet and cell.
+        foreach ($sheetsToProcess as $sheetInfo) {
+            $checkReader = IOFactory::createReaderForFile($path);
+            $checkReader->setLoadSheetsOnly([$sheetInfo['name']]);
+            $checkBook = $checkReader->load($path);
+            try {
+                $this->assertSheetReadable($checkBook->getActiveSheet());
+            } catch (UnsavedFormulaException $e) {
+                $this->error($e->getMessage());
+                Log::warning('ImportCarteira refused: ' . $e->getMessage());
+
+                return Command::FAILURE;
+            } finally {
+                $checkBook->disconnectWorksheets();
+                unset($checkBook, $checkReader);
+            }
+        }
 
         $progressBar = $this->output->createProgressBar(count($sheetsToProcess));
         $progressBar->start();
@@ -391,7 +415,9 @@ class ImportCarteira extends Command
                 // Handle formulas (e.g. =SUM(...))
                 if (is_string($totalRaw) && str_starts_with($totalRaw, '=')) {
                     try {
-                        $portfolioTotal = (float) $totalCell->getCalculatedValue();
+                        $portfolioTotal = (float) SpreadsheetSavedValues::value($totalCell, strict: true);
+                    } catch (UnsavedFormulaException $e) {
+                        throw $e; // never a silent 0 (LF-1140)
                     } catch (\Exception $e) {
                         $portfolioTotal = 0;
                     }
@@ -408,10 +434,12 @@ class ImportCarteira extends Command
                         $gVal = $gCell->getValue();
                         if (is_string($gVal) && stripos($gVal, '=SUM') === 0) {
                             try {
-                                $portfolioTotal = (float) $gCell->getCalculatedValue();
+                                $portfolioTotal = (float) SpreadsheetSavedValues::value($gCell, strict: true);
                                 if ($portfolioTotal > 0) {
                                     $this->addWarning("Agent {$agentCode}: Portfolio total cell was empty, used column G SUM fallback (€" . round($portfolioTotal, 2) . ")");
                                 }
+                            } catch (UnsavedFormulaException $e) {
+                                throw $e; // never a silent 0 (LF-1140)
                             } catch (\Exception $e) {
                                 // ignore
                             }
@@ -501,16 +529,18 @@ class ImportCarteira extends Command
             $splitting = trim((string) ($sheet->getCell("E{$row}")->getValue() ?? ''));
             $chargedAmount = $this->parseNumber($sheet->getCell("F{$row}")->getValue());
 
-            // Column G often has formulas (e.g. "=F10*2") — use getCalculatedValue()
+            // Column G often has formulas (e.g. "=F10*2"): read the result the
+            // workbook saved (LF-1140 — the formula is never run here). With no
+            // saved result, derive it from the charged amount and splitting.
             $gCell = $sheet->getCell("G{$row}");
             $gValue = $gCell->getValue();
             if (is_string($gValue) && str_starts_with($gValue, '=')) {
-                try {
-                    $annualizedAmount = (float) $gCell->getCalculatedValue();
-                } catch (\Exception $e) {
-                    // Fallback: derive from charged amount and splitting
-                    $annualizedAmount = $this->deriveAnnualizedAmount($chargedAmount, $splitting);
-                }
+                // Strict: a formula with no saved result was refused before
+                // any write (assertSheetReadable); this throws if one slips by.
+                $saved = SpreadsheetSavedValues::value($gCell, strict: true);
+                $annualizedAmount = is_numeric($saved)
+                    ? (float) $saved
+                    : $this->deriveAnnualizedAmount($chargedAmount, $splitting);
             } else {
                 $annualizedAmount = $this->parseNumber($gValue);
             }
@@ -719,6 +749,38 @@ class ImportCarteira extends Command
             $this->error("  Error creating {$policyNum}: {$e->getMessage()}");
             Log::error("ImportCarteira error for policy {$policyNum}: {$e->getMessage()}");
             return 'error';
+        }
+    }
+
+    /**
+     * LF-1140 — refuse a sheet whose numbers the file does not actually carry.
+     *
+     *  - any formula with no saved result (no <v>): unknown value;
+     *  - an annualised amount (G) formula whose saved result is 0 while the
+     *    charged amount (F) on the same row is positive: the placeholder a
+     *    file written without recalculation carries, not a real 0.
+     *
+     * @throws UnsavedFormulaException
+     */
+    private function assertSheetReadable($sheet): void
+    {
+        SpreadsheetSavedValues::assertAllSaved($sheet);
+
+        $highestRow = $sheet->getHighestRow();
+        for ($row = 1; $row <= $highestRow; $row++) {
+            $g = $sheet->getCell("G{$row}");
+            if (! $g->isFormula()) {
+                continue;
+            }
+            $saved = SpreadsheetSavedValues::value($g, strict: true);
+            $charged = SpreadsheetSavedValues::value($sheet->getCell("F{$row}"), strict: true);
+            if (is_numeric($saved) && (float) $saved == 0.0 && is_numeric($charged) && (float) $charged > 0) {
+                throw UnsavedFormulaException::forCell(
+                    $sheet->getTitle(),
+                    "G{$row}",
+                    "o valor anualizado gravado é 0 mas o cobrado (F{$row}) é positivo — o ficheiro foi gravado sem recalcular as fórmulas",
+                );
+            }
         }
     }
 

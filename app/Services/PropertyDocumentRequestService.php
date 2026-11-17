@@ -179,7 +179,7 @@ class PropertyDocumentRequestService
         }
         $proposal->property_docs_requested_at = now();
 
-        $uploadUrl = route('public.docs.show', ['token' => $proposal->docs_request_token]);
+        $uploadUrl = \App\Support\AppUrl::route('public.docs.show', ['token' => $proposal->docs_request_token]);
         $slots = self::slots();
 
         $emailSent = EmailNotificationService::send(
@@ -325,7 +325,7 @@ class PropertyDocumentRequestService
                 'documents_count'        => $requiredFilled,
                 'documents_total'        => $required->count(),
                 'missing_documents'      => $missing,
-                'proposal_detail_url'    => url("/processos/detalhe/{$proposal->id}"),
+                'proposal_detail_url'    => url("/processos/detalhe/{$proposal->detailKey()}"),
             ], $proposal);
         } catch (\Throwable $e) {
             Log::warning('Falha ao avisar a equipa dos documentos do imóvel', ['proposal_id' => $proposal->id, 'error' => $e->getMessage()]);
@@ -408,7 +408,7 @@ class PropertyDocumentRequestService
             $details = $proposal->proposalDetails;
             $firstHolder = self::firstHolder($proposal);
             $missing = self::missingRequired($proposal);
-            $uploadUrl = route('public.docs.show', ['token' => $proposal->docs_request_token]);
+            $uploadUrl = \App\Support\AppUrl::route('public.docs.show', ['token' => $proposal->docs_request_token]);
 
             $ok = EmailNotificationService::send(
                 'funding_property_documents_reminder',

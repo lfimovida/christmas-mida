@@ -39,6 +39,24 @@ class StaffManagementAccess
         'FinancialDirector',
     ];
 
+    /**
+     * LF-1493 — a regra da ficha numa só função: papel de gestão, sem Gestor de
+     * Crédito (só vê a listagem, mesmo acumulando outro cargo) e, para DE/DDJ,
+     * só quem é da sua equipa. SuperAdmin sem papel de gestão não entra.
+     */
+    public static function canOpenRecord(User $viewer, User $target): bool
+    {
+        return self::canOpenRecords($viewer)
+            && (! app(\App\Http\Controllers\StaffController::class)->isTeamRestricted($viewer)
+                || $viewer->getTeamMembers()->contains('id', $target->id));
+    }
+
+    /** A parte da porta que não depende do alvo (papel + exclusão do Gestor de Crédito). */
+    public static function canOpenRecords(User $viewer): bool
+    {
+        return $viewer->hasAnyRole(self::ROLES) && ! $viewer->hasRole('CreditTeamManager');
+    }
+
     private const REGISTER_ROUTES = ['staff.create', 'staff.store'];
 
     /** União de papéis (hasAnyRole): um segundo papel nunca tira o acesso. */
@@ -74,7 +92,7 @@ class StaffManagementAccess
         }
 
         // CreditTeamManager has read-only access to the staff index only
-        if ($user->hasRole('CreditTeamManager')) {
+        if (! self::canOpenRecords($user)) {
             $routeName = $request->route()?->getName();
             if ($routeName !== 'staff' || !$request->isMethod('GET')) {
                 return redirect()->route('staff')->with('error', 'Sem permissão para esta operação.');

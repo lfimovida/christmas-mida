@@ -132,11 +132,13 @@ class DocumentStorageService
      * written before this stay clear with `encrypted = false` and keep being
      * served as-is: read-both, no migration needed).
      */
-    public static function storeEncryptedPersonalFile(UploadedFile $file, string $directory): string
+    public static function storeEncryptedPersonalFile(UploadedFile $file, string $directory, ?string $extension = null): string
     {
         // Content-based, like UploadedFile::store()/hashName(): the client name may lack
         // or lie about the extension, and the extension decides how the file is served.
-        $extension = strtolower($file->guessExtension() ?: $file->getClientOriginalExtension());
+        // A caller that already checked the content against an extension passes it
+        // (LF-319: a .docx that libmagic only sees as a zip would be stored as .zip).
+        $extension = strtolower($extension ?? ($file->guessExtension() ?: $file->getClientOriginalExtension()));
         $path = trim($directory, '/') . '/' . Str::random(40) . ($extension !== '' ? '.' . $extension : '');
 
         // Stores 0600 or throws: never a Document row for bytes that never landed.
@@ -313,19 +315,26 @@ class DocumentStorageService
     /**
      * Delete a stored file from BOTH disks. Deleting only the private one would
      * leave a pre-LF-100089 public copy serving at /storage/... forever.
+     *
+     * Returns false when a disk refused the delete (disks are configured not
+     * to throw, so a failed delete is only a false) — LF-100657: a caller that
+     * records the file as gone must check it.
      */
-    public static function deleteFile(?string $path): void
+    public static function deleteFile(?string $path): bool
     {
         if (!$path) {
-            return;
+            return true;
         }
 
+        $ok = true;
         foreach ([self::DISK, 'public'] as $disk) {
             if (Storage::disk($disk)->exists($path) && Storage::disk($disk)->delete($path) === false) {
-                // Disks are configured not to throw: a failed delete is only a false.
                 Log::warning('Could not delete stored file', ['disk' => $disk, 'path' => $path]);
+                $ok = false;
             }
         }
+
+        return $ok;
     }
 
     /**
@@ -352,6 +361,11 @@ class DocumentStorageService
     /**
      * Delete a document and its file
      *
+     * LF-100657: when a disk refuses to delete the file (disks return false,
+     * they do not throw), the row is KEPT and false is returned. Deleting the
+     * row anyway left a file on disk that nothing pointed to any more, out of
+     * reach of every later delete or RGPD purge.
+     *
      * @param Document $document
      * @return bool
      */
@@ -360,10 +374,31 @@ class DocumentStorageService
         // Delete the file from wherever it is — a row predating LF-100089 may
         // still have its only copy on the public disk, and leaving that behind
         // would keep it readable at /storage/... after the record is gone.
-        self::deleteFile($document->path);
+        if (! self::deleteFile($document->path)) {
+            Log::warning('Document row kept: its file could not be deleted', ['document_id' => $document->id]);
+
+            return false;
+        }
 
         // Delete document record
-        return $document->delete();
+        return (bool) $document->delete();
+    }
+
+    /**
+     * LF-100657 — delete every document of a process being deleted, or throw
+     * so the caller rolls the whole delete back. The process stays intact and
+     * the admin can retry; a retry finds the files already gone as deleted.
+     *
+     * @param iterable<Document> $documents
+     * @throws \App\Exceptions\DocumentFileNotDeletedException
+     */
+    public static function deleteDocumentsOrFail(iterable $documents): void
+    {
+        foreach ($documents as $document) {
+            if (! self::deleteDocument($document)) {
+                throw new \App\Exceptions\DocumentFileNotDeletedException((int) $document->id);
+            }
+        }
     }
 
     /**
@@ -583,7 +618,10 @@ class DocumentStorageService
                             ->orWhere('identity_document_type', 'cc');
                     });
                 } else {
-                    $q->where('identity_document_type', $documentType);
+                    // LF-1104: um passaporte carregado pelo cliente no pedido do CC
+                    // não é o documento da criação.
+                    $q->where('identity_document_type', $documentType)
+                      ->whereNull('funding_required_document_id');
                 }
             })
             ->where(function($q) use ($side) {

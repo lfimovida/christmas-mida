@@ -13,6 +13,10 @@ use Tests\TestCase;
  * (Secção 9) sit deep in the document. The old hard 24 000-char cap dropped
  * those tail sections; the limit is now FINE_MAX_CHARS (default 200 000) so the
  * whole document reaches the model.
+ *
+ * LF-1524 — FINE_MAX_CHARS is now only the safety cap on the WHOLE text; a text
+ * longer than FINE_CHUNK_MAX_CHARS is read in several requests, so these tests
+ * look at every request the model got, not only the last one.
  */
 class FineExtractionTruncationTest extends TestCase
 {
@@ -21,6 +25,7 @@ class FineExtractionTruncationTest extends TestCase
     {
         $captured = new \stdClass();
         $captured->userContent = null;
+        $captured->all = '';
 
         $provider = new class($captured) implements MidaProvider {
             public function __construct(private \stdClass $captured)
@@ -32,6 +37,7 @@ class FineExtractionTruncationTest extends TestCase
                 foreach ($messages as $m) {
                     if (($m['role'] ?? null) === 'user') {
                         $this->captured->userContent = $m['content'];
+                        $this->captured->all .= "\n" . $m['content'];
                     }
                 }
 
@@ -95,9 +101,9 @@ class FineExtractionTruncationTest extends TestCase
         $service->extractFromPdf($pdf);
 
         $this->assertNotNull($captured->userContent);
-        $this->assertStringContainsString('EARLY_MARKER', $captured->userContent);
+        $this->assertStringContainsString('EARLY_MARKER', $captured->all);
         // The deep Secção 9 marker (past the old 24k cap) must survive.
-        $this->assertStringContainsString('DEEP_MARKER_SECAO9', $captured->userContent);
+        $this->assertStringContainsString('DEEP_MARKER_SECAO9', $captured->all);
     }
 
     public function test_low_limit_still_drops_the_deep_section(): void
@@ -110,7 +116,7 @@ class FineExtractionTruncationTest extends TestCase
         $service = new FineExtractionService($provider, new FineFieldMapper());
         $service->extractFromPdf($pdf);
 
-        $this->assertStringContainsString('EARLY_MARKER', $captured->userContent);
-        $this->assertStringNotContainsString('DEEP_MARKER_SECAO9', $captured->userContent);
+        $this->assertStringContainsString('EARLY_MARKER', $captured->all);
+        $this->assertStringNotContainsString('DEEP_MARKER_SECAO9', $captured->all);
     }
 }

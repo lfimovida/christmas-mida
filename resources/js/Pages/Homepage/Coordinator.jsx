@@ -2,8 +2,9 @@ import HomepageLayout from "@/Layouts/HomepageLayout";
 import ResponsibilitiesContainer from "@/Components/Homepage/ResponsibilitiesContainer";
 import ResponsibilityContainer from "@/Components/Homepage/ResponsibilityContainer";
 import CreditCard from "@/Components/Homepage/ResponsibilityCards/Credit";
+import ReviewProposalsCard from "@/Components/Homepage/ResponsibilityCards/ReviewProposals";
 
-export default function CoordinatorHomepage({ auth, userRole }) {
+export default function CoordinatorHomepage({ auth, userRole, withReviewProposals = false }) {
     return (
         <HomepageLayout auth={auth}>
             <section className="mt-10 py-10 flex flex-col items-center bg-white rounded-2xl">
@@ -20,6 +21,10 @@ export default function CoordinatorHomepage({ auth, userRole }) {
                     <div className="mt-6 w-full">
                         <ResponsibilityContainer isOpen>
                             <CreditCard invertColors />
+                            {/* LF-1503 — só a página do Nacional pede este cartão: o
+                                Coordenador já o tem na «Área Administrativa». O cartão
+                                continua a decidir por routeAccess.reviewProposals. */}
+                            {withReviewProposals && <ReviewProposalsCard invertColors />}
                         </ResponsibilityContainer>
                     </div>
                 </div>

@@ -8,6 +8,7 @@ import PrimaryButton from "@/Components/PrimaryButton";
 import SeoHead from "@/Components/SeoHead";
 import PropertyMap from "@/Components/PropertyMap";
 import ImageLightbox from "@/Components/ImageLightbox";
+import PropertyVirtualTours from "@/Components/VirtualTours/PropertyVirtualTours";
 import { HouseIcon, BedIcon, ShowerIcon } from "@/Components/PropertyIcons";
 import { areaLabel, lotSizeLabel, priceLabel, roomCountLabel } from "@/lib/propertyDisplay";
 import LoginIconLink from "@/Components/Guest/LoginIconLink";
@@ -366,6 +367,9 @@ export default function PropertyDetails({ property }) {
                         </div>
                     </div>
                 </main>
+
+                {/* LF-1554 — visitas virtuais publicadas (vazio com a flag desligada). */}
+                <PropertyVirtualTours tours={property.virtual_tours || []} />
 
                 {/* Bottom Section: Details and Location */}
                 {(property.description || property.location_description) && (

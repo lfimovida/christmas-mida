@@ -44,6 +44,15 @@ class AcademyConsultantContractReviewTest extends TestCase
     {
         parent::setUp();
 
+        // LF-100511 — a minuta é gerada com o DomPDF, e AcademyQuizAttemptsController
+        // engole qualquer falha dessa geração (Log::warning, «best-effort»). Com um
+        // vendor/ desatualizado (sem barryvdh/laravel-dompdf) o teste de submissão
+        // chegava ao fim sem contrato e falhava longe da causa, em
+        // assertDatabaseHas(academy_consultant_contracts), como se fosse estado da BD.
+        $this->assertTrue(class_exists(\Barryvdh\DomPDF\Facade\Pdf::class),
+            'barryvdh/laravel-dompdf não está em vendor/ (vendor desatualizado): corra «composer install». '
+            .'Sem ele a minuta nunca é gerada e os testes que esperam o contrato falham em silêncio.');
+
         Storage::fake('private');
         Notification::fake();
 
@@ -249,10 +258,10 @@ class AcademyConsultantContractReviewTest extends TestCase
             }
 
             $this->actingAs($user)
-                ->post(route('academy.trainees.contract.validate', $trainee->id), ['target_role' => 'Consultant', 'agent_code' => '9001'])
+                ->post(route('academy.trainees.contract.validate', $trainee->id), ['review_token' => \App\Models\AcademyConsultantContract::where('trainee_id', $trainee->id)->first()->reviewToken(), 'target_role' => 'Consultant', 'agent_code' => '9001'])
                 ->assertRedirect(route('homepage'));
             $this->actingAs($user)
-                ->post(route('academy.trainees.contract.reject', $trainee->id), ['reason' => 'tentativa de fora'])
+                ->post(route('academy.trainees.contract.reject', $trainee->id), ['review_token' => \App\Models\AcademyConsultantContract::where('trainee_id', $trainee->id)->first()->reviewToken(), 'reason' => 'tentativa de fora'])
                 ->assertRedirect(route('homepage'));
         }
 
@@ -335,7 +344,12 @@ class AcademyConsultantContractReviewTest extends TestCase
 
         $attempt->refresh();
         $this->assertLessThanOrEqual(5, (float) $attempt->score, 'A mesma pergunta não pode contar mais do que uma vez');
-        $this->assertSame(1, $attempt->answers()->count(), 'Uma resposta por pergunta');
+        // LF-100564 — a gravação é agora uma só transação: a inserção repetida
+        // desfaz também a primeira resposta (antes ficava 1, a meio), por isso a
+        // tentativa continua «em curso», sem respostas nem nota, e pode ser
+        // entregue de novo. Nunca mais do que uma resposta por pergunta.
+        $this->assertSame(0, $attempt->answers()->count(), 'A entrega falhada não deixa respostas a meio');
+        $this->assertSame('in_progress', $attempt->status);
         $this->assertDatabaseMissing('academy_consultant_contracts', ['trainee_id' => $trainee->id]);
         Notification::assertSentTimes(AcademyContractReadyNotification::class, 0);
     }
@@ -598,7 +612,7 @@ class AcademyConsultantContractReviewTest extends TestCase
         $this->makeContract($trainee, 'submitted');
 
         $this->actingAs($this->director)
-            ->post(route('academy.trainees.contract.validate', $trainee->id), ['target_role' => 'Consultant', 'agent_code' => '7777'])
+            ->post(route('academy.trainees.contract.validate', $trainee->id), ['review_token' => \App\Models\AcademyConsultantContract::where('trainee_id', $trainee->id)->first()->reviewToken(), 'target_role' => 'Consultant', 'agent_code' => '7777'])
             ->assertSessionDoesntHaveErrors();
 
         // Já não é Trainee → a área do formando fecha-se (redirect do middleware), e
@@ -615,10 +629,10 @@ class AcademyConsultantContractReviewTest extends TestCase
 
         // E a Academia não consegue validar duas vezes nem rejeitar depois de validar.
         $this->actingAs($this->director)
-            ->post(route('academy.trainees.contract.validate', $trainee->id), ['target_role' => 'TeamDirector', 'agent_code' => '7778'])
+            ->post(route('academy.trainees.contract.validate', $trainee->id), ['review_token' => \App\Models\AcademyConsultantContract::where('trainee_id', $trainee->id)->first()->reviewToken(), 'target_role' => 'TeamDirector', 'agent_code' => '7778'])
             ->assertSessionHasErrors(['error']);
         $this->actingAs($this->director)
-            ->post(route('academy.trainees.contract.reject', $trainee->id), ['reason' => 'tarde demais'])
+            ->post(route('academy.trainees.contract.reject', $trainee->id), ['review_token' => \App\Models\AcademyConsultantContract::where('trainee_id', $trainee->id)->first()->reviewToken(), 'reason' => 'tarde demais'])
             ->assertSessionHasErrors(['error']);
         $this->assertTrue($trainee->user->fresh()->hasRole('Consultant'));
         $this->assertSame('7777', $trainee->user->fresh()->agent_code);

@@ -16,6 +16,7 @@ use App\Services\MockModeService;
 use App\Services\ProcessClientEmailService;
 use App\Services\ProcessEmail\ClientEmailMailbox;
 use App\Support\GcSenderFallback;
+use App\Support\MailCircuitBreaker;
 use App\Support\ProcessManagementAccess;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -478,7 +479,20 @@ class ProcessClientEmailController extends Controller
         $gcSender = ! empty($sender['is_gc']) ? $sender : null;
         // Aos bancos o assunto leva o [LF-n] (BankEmailCorrelation::subject, como
         // no envio aos bancos e no #450): a resposta do banco volta ao processo.
-        $bankSubject = BankEmailCorrelation::subject($proposal, '', $email->subject);
+        // LF-1755: per bank, with L&F's own number at that bank after the token.
+        $bankSubjectFor = fn (?string $bankName) => BankEmailCorrelation::subject(
+            $proposal, '', $email->subject,
+            \App\Support\BankInternalNumber::for(null, $bankName, $proposal->id)
+        );
+        // LF-252: each titular's email carries HIS withdrawal link (his consent,
+        // his NIF). Only the titular's own email: banks and copies get none.
+        // An address two titulares share gets none (withdrawUrlForHolder).
+        $withdrawUrls = [];
+        foreach ($email->links()->whereNotNull('account_holder_id')->get() as $l) {
+            $key = mb_strtolower(trim((string) $l->recipient_email));
+            $url = \App\Models\ProposalRgpdConsent::withdrawUrlForHolder($proposal, (int) $l->account_holder_id);
+            $withdrawUrls[$key] = array_key_exists($key, $withdrawUrls) && $withdrawUrls[$key] !== $url ? null : $url;
+        }
         $build = fn (?array $from, array $toRecipients, ?string $replyUrl, ?string $deadline, string $messageId, ?string $copyFor, ?string $subject = null) => new ProcessClientEmailMail(
             subjectLine: $subject ?? $email->subject,
             bodyText: $email->body,
@@ -491,6 +505,9 @@ class ProcessClientEmailController extends Controller
             clientSender: $from,
             outgoingMessageId: $messageId,
             copyFor: $copyFor,
+            rgpdWithdrawUrl: ($replyUrl !== null && $copyFor === null && count($toRecipients) === 1)
+                ? ($withdrawUrls[mb_strtolower(trim((string) $toRecipients[0]['email']))] ?? null)
+                : null,
         );
 
         // LF-1469 (decisão 2): com a caixa de quem envia ligada e utilizável, o
@@ -575,7 +592,7 @@ class ProcessClientEmailController extends Controller
             try {
                 if ($isBank) {
                     $greeting = collect($banks)->firstWhere('email', $link->recipient_email)['greeting'] ?? null;
-                    $deliver([['email' => $link->recipient_email, 'name' => $greeting ?: $link->recipient_name]], null, null, $link->message_id, null, $bankSubject);
+                    $deliver([['email' => $link->recipient_email, 'name' => $greeting ?: $link->recipient_name]], null, null, $link->message_id, null, $bankSubjectFor($link->recipient_name));
                 } else {
                     $deliver(
                         [['email' => $link->recipient_email, 'name' => $link->recipient_name]],
@@ -598,7 +615,7 @@ class ProcessClientEmailController extends Controller
                     ProcessManagementController::logBankEmail($proposal, [
                         'recipient_email' => $link->recipient_email,
                         'recipient_name'  => $link->recipient_name,
-                        'subject'         => $bankSubject,
+                        'subject'         => $bankSubjectFor($link->recipient_name),
                         'context'         => [
                             'bank_name'       => $link->recipient_name,
                             'failed'          => true,
@@ -630,6 +647,16 @@ class ProcessClientEmailController extends Controller
             }
 
             $why = $firstError ? ProcessManagementController::bankSenderRejectionMessage($firstError, $sender['address'] ?? null) : null;
+            // LF-100510: o servidor não respondeu (ou o disjuntor dele está
+            // armado): diz isso, não «recusou a mensagem». Com o disjuntor
+            // armado, o motivo é o dele (p.ex. a autenticação recusada da
+            // plataforma, uma hora): «dentro de instantes» só numa falha de ligação.
+            if (! $why && $firstError instanceof \App\Mail\Transport\MailServerUnavailable) {
+                $reason = $firstError->getMessage();
+                $why = $reason . ($reason === MailCircuitBreaker::REASON ? '. Tenta de novo dentro de instantes.' : '.');
+            } elseif (! $why && $firstError && MailCircuitBreaker::isConnectionFailure($firstError)) {
+                $why = MailCircuitBreaker::REASON . '. Tenta de novo dentro de instantes.';
+            }
 
             throw ValidationException::withMessages(['send' => 'O email NÃO foi enviado: ' . ($why ?: 'o servidor de email recusou a mensagem. Tenta de novo dentro de instantes.')]);
         }
@@ -647,7 +674,7 @@ class ProcessClientEmailController extends Controller
         // Message-ID desse email — é por ele que a resposta por email volta ao
         // processo. A linha do tempo (LF-100452) lê esta mesma tabela.
         foreach ($delivered as $link) {
-            self::logSent($proposal, $email, ['email' => $link->recipient_email, 'name' => $link->recipient_name, 'cc' => false, 'bank_name' => $link->account_holder_id === null ? $link->recipient_name : null], count($files), $link->message_id, $withdrawn(), $link->account_holder_id === null ? $bankSubject : null);
+            self::logSent($proposal, $email, ['email' => $link->recipient_email, 'name' => $link->recipient_name, 'cc' => false, 'bank_name' => $link->account_holder_id === null ? $link->recipient_name : null], count($files), $link->message_id, $withdrawn(), $link->account_holder_id === null ? $bankSubjectFor($link->recipient_name) : null);
         }
 
         // A cópia ao consultor: um email à parte, SEM link de resposta (quem
