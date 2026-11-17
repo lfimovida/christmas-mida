@@ -34,6 +34,7 @@ class MidaRequiredDocumentsToolTest extends TestCase
         $this->doc('Crédito Pessoal', 'Recibos de vencimento', 1);
         $this->doc('Crédito Pessoal', 'Extratos bancários', 2);
         $this->doc('Nova Aquisição', 'Declaração de IRS', 1);
+        $this->doc('Nova Aquisição', 'Comprovativo de morada', 2, required: false);
         $this->doc('Financiamento a 100%', 'Certidão de Não Dívida', 1);
         FundingRequiredDocument::create([
             'financing_type' => FundingRequiredDocument::PROPERTY_LIST_TYPE,
@@ -63,8 +64,12 @@ class MidaRequiredDocumentsToolTest extends TestCase
         [$ok, $data] = $this->run_(['financing_type' => 'Nova Aquisição']);
 
         $this->assertTrue($ok);
-        $this->assertSame(['Declaração de IRS'], array_column($data['documents'], 'title'));
+        $this->assertSame(['Declaração de IRS', 'Comprovativo de morada'], array_column($data['documents'], 'title'));
+        // What the portal shows per document: per holder or once, mandatory or optional.
+        $this->assertSame([true, true], array_column($data['documents'], 'per_holder'));
+        $this->assertSame([true, false], array_column($data['documents'], 'required'));
         $this->assertSame(['Caderneta Predial'], array_column($data['property_documents'], 'title'));
+        $this->assertSame([false], array_column($data['property_documents'], 'per_holder'));
         $this->assertStringContainsString('Não acrescente documentos', $data['note']);
     }
 
@@ -87,7 +92,9 @@ class MidaRequiredDocumentsToolTest extends TestCase
 
         $this->assertTrue($ok);
         $this->assertSame([], $data['documents']);
-        $this->assertStringContainsString('não é pedido nenhum documento', $data['source']);
+        $this->assertStringContainsString('não é pedido nenhum documento', $data['source']);        // The property request is refused too while paused (PropertyDocumentRequestService::requestRefusal).
+        $this->assertTrue(\App\Support\FinancingType::involvesProperty('Financiamento a 100%'));
+        $this->assertArrayNotHasKey('property_documents', $data);
     }
 
     public function test_without_a_type_it_returns_the_types_to_ask_which(): void

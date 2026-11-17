@@ -3334,7 +3334,9 @@ class MidaToolRegistry
                     : 'Lista própria deste tipo (Administração → Documentos Exigidos).'),
         ];
 
-        if (\App\Support\FinancingType::involvesProperty($type)) {
+        // Em pausa não sai nenhum pedido, nem o do imóvel
+        // (PropertyDocumentRequestService::requestRefusal; FundingDocumentRequestService).
+        if (\App\Support\FinancingType::involvesProperty($type) && ! $paused) {
             $data['property_documents'] = \App\Models\FundingRequiredDocument::query()->propertySlots()->get()->map($row)->values()->all();
             $data['property_note'] = 'Os documentos do imóvel são um segundo pedido, separado, para a avaliação do banco.';
         }
