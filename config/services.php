@@ -217,6 +217,66 @@ return [
         // Se o Fireworks falhar (429/5xx/sem ligação, depois das suas tentativas),
         // repetir no Azure — só com isto a true e o Azure configurado.
         'fallback_azure' => filter_var(EnvDefault::get('MIDA_AI_FALLBACK_AZURE', false), FILTER_VALIDATE_BOOLEAN),
+        // LF-1846 — fornecedor + modelo + alternativa POR funcionalidade, sem
+        // mexer em código (MidaProviderFactory). `*_provider`: azure (por
+        // omissão) | fireworks | mistral | openai_compatible. `*_model`: vazio =
+        // o modelo por omissão do fornecedor (no Azure, o deployment). `*_fallback`:
+        // `none` (por omissão) ou outro fornecedor, tentado só depois de uma falha
+        // do fornecedor. Os quatro interruptores mais antigos (chat, resumos de
+        // email, rascunhos de tickets, FINE) mantêm os nomes e os valores de sempre.
+        // embeddings e imagens: declarados, mas os clientes só falam Azure — outro
+        // valor não é aplicado enquanto não houver cliente.
+        'chat_model' => trim((string) EnvDefault::get('MIDA_CHAT_MODEL', '')),
+        'chat_fallback' => strtolower(trim((string) EnvDefault::get('MIDA_CHAT_FALLBACK', 'none'))),
+        'email_summary_model' => trim((string) EnvDefault::get('MIDA_EMAIL_SUMMARY_MODEL', '')),
+        'email_summary_fallback' => strtolower(trim((string) EnvDefault::get('MIDA_EMAIL_SUMMARY_FALLBACK', 'none'))),
+        'ticket_drafts_model' => trim((string) EnvDefault::get('MIDA_TICKET_DRAFTS_MODEL', '')),
+        'ticket_drafts_fallback' => strtolower(trim((string) EnvDefault::get('MIDA_TICKET_DRAFTS_FALLBACK', 'none'))),
+        'fine_model' => trim((string) EnvDefault::get('MIDA_FINE_MODEL', '')),
+        // A FINE sempre repetiu no Azure quando o outro fornecedor falha: mantém-se.
+        'fine_fallback' => strtolower(trim((string) EnvDefault::get('MIDA_FINE_FALLBACK', 'azure'))),
+        'triage_provider' => strtolower(trim((string) EnvDefault::get('MIDA_TRIAGE_PROVIDER', 'azure'))),
+        'triage_model' => trim((string) EnvDefault::get('MIDA_TRIAGE_MODEL', '')),
+        'triage_fallback' => strtolower(trim((string) EnvDefault::get('MIDA_TRIAGE_FALLBACK', 'none'))),
+        'real_estate_text_provider' => strtolower(trim((string) EnvDefault::get('MIDA_REAL_ESTATE_TEXT_PROVIDER', 'azure'))),
+        'real_estate_text_model' => trim((string) EnvDefault::get('MIDA_REAL_ESTATE_TEXT_MODEL', '')),
+        'real_estate_text_fallback' => strtolower(trim((string) EnvDefault::get('MIDA_REAL_ESTATE_TEXT_FALLBACK', 'none'))),
+        'fine_report_provider' => strtolower(trim((string) EnvDefault::get('MIDA_FINE_REPORT_PROVIDER', 'azure'))),
+        'fine_report_model' => trim((string) EnvDefault::get('MIDA_FINE_REPORT_MODEL', '')),
+        'fine_report_fallback' => strtolower(trim((string) EnvDefault::get('MIDA_FINE_REPORT_FALLBACK', 'none'))),
+        'browser_provider' => strtolower(trim((string) EnvDefault::get('MIDA_BROWSER_PROVIDER', 'azure'))),
+        'browser_model' => trim((string) EnvDefault::get('MIDA_BROWSER_MODEL', '')),
+        'browser_fallback' => strtolower(trim((string) EnvDefault::get('MIDA_BROWSER_FALLBACK', 'none'))),
+        'vision_cc_provider' => strtolower(trim((string) EnvDefault::get('MIDA_VISION_CC_PROVIDER', 'azure'))),
+        'vision_cc_model' => trim((string) EnvDefault::get('MIDA_VISION_CC_MODEL', '')),
+        'vision_cc_fallback' => strtolower(trim((string) EnvDefault::get('MIDA_VISION_CC_FALLBACK', 'none'))),
+        'vision_accounting_provider' => strtolower(trim((string) EnvDefault::get('MIDA_VISION_ACCOUNTING_PROVIDER', 'azure'))),
+        'vision_accounting_model' => trim((string) EnvDefault::get('MIDA_VISION_ACCOUNTING_MODEL', '')),
+        'vision_accounting_fallback' => strtolower(trim((string) EnvDefault::get('MIDA_VISION_ACCOUNTING_FALLBACK', 'none'))),
+        'embeddings_provider' => strtolower(trim((string) EnvDefault::get('MIDA_EMBEDDINGS_PROVIDER', 'azure'))),
+        'embeddings_model' => trim((string) EnvDefault::get('MIDA_EMBEDDINGS_MODEL', '')),
+        'embeddings_fallback' => strtolower(trim((string) EnvDefault::get('MIDA_EMBEDDINGS_FALLBACK', 'none'))),
+        'images_provider' => strtolower(trim((string) EnvDefault::get('MIDA_IMAGES_PROVIDER', 'azure'))),
+        'images_model' => trim((string) EnvDefault::get('MIDA_IMAGES_MODEL', '')),
+        'images_fallback' => strtolower(trim((string) EnvDefault::get('MIDA_IMAGES_FALLBACK', 'none'))),
+        // Mistral (API da UE) e um anfitrião OpenAI-compatível qualquer: o mesmo
+        // cliente do Fireworks (OpenAiCompatibleProvider), a chave só aqui (env).
+        'mistral' => [
+            'api_key' => env('MISTRAL_API_KEY'),
+            'base_url' => EnvDefault::get('MISTRAL_BASE_URL', 'https://api.mistral.ai/v1'),
+            'model' => EnvDefault::get('MISTRAL_MODEL', 'mistral-small-latest'),
+            'timeout' => (int) EnvDefault::get('MISTRAL_TIMEOUT', 60),
+            'stream_timeout' => (int) EnvDefault::get('MISTRAL_STREAM_TIMEOUT', 120),
+            'connect_timeout' => (int) EnvDefault::get('MISTRAL_CONNECT_TIMEOUT', 10),
+        ],
+        'openai_compatible' => [
+            'api_key' => env('MIDA_OPENAI_COMPATIBLE_API_KEY'),
+            'base_url' => EnvDefault::get('MIDA_OPENAI_COMPATIBLE_BASE_URL', ''),
+            'model' => EnvDefault::get('MIDA_OPENAI_COMPATIBLE_MODEL', ''),
+            'timeout' => (int) EnvDefault::get('MIDA_OPENAI_COMPATIBLE_TIMEOUT', 60),
+            'stream_timeout' => (int) EnvDefault::get('MIDA_OPENAI_COMPATIBLE_STREAM_TIMEOUT', 120),
+            'connect_timeout' => (int) EnvDefault::get('MIDA_OPENAI_COMPATIBLE_CONNECT_TIMEOUT', 10),
+        ],
         'fireworks' => [
             'api_key' => env('FIREWORKS_API_KEY'),
             'base_url' => EnvDefault::get('FIREWORKS_BASE_URL', 'https://api.fireworks.ai/inference/v1'),

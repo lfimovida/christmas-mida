@@ -215,7 +215,9 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
         private readonly ?int $requestTimeoutSeconds = null,
         private readonly bool $responseFormatFallback = true,
         private readonly bool $sensitiveData = false,
-
+        // LF-1846 — MIDA_<FEATURE>_MODEL on Azure: another deployment for ONE feature
+        // (null/empty = services.mida.azure.deployment, as before).
+        private readonly ?string $deploymentOverride = null,
     ) {
         $this->sleeper = $sleeper ?? static function (float $seconds): void {
             usleep((int) round(max(0.0, $seconds) * 1_000_000));
@@ -230,7 +232,9 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
     /** LF-100059 — the deployment is Azure's model identifier. */
     public function model(): string
     {
-        return (string) config('services.mida.azure.deployment');
+        $override = trim((string) $this->deploymentOverride);
+
+        return $override !== '' ? $override : (string) config('services.mida.azure.deployment');
     }
 
     /** Keep the shared provider and its non-Mida consumers free of turn state. */
@@ -641,7 +645,7 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
     {
         [, $azure] = $this->config();
 
-        return rtrim((string) $azure['endpoint'], '/')."|{$azure['deployment']}|{$azure['api_version']}";
+        return rtrim((string) $azure['endpoint'], '/').'|'.$this->model()."|{$azure['api_version']}";
     }
 
     private function config(): array
@@ -662,7 +666,7 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
 
         $endpoint = rtrim((string) $azure['endpoint'], '/');
 
-        return "{$endpoint}/openai/deployments/{$azure['deployment']}/chat/completions?api-version={$azure['api_version']}";
+        return "{$endpoint}/openai/deployments/{$this->model()}/chat/completions?api-version={$azure['api_version']}";
     }
 
     protected function headers(): array

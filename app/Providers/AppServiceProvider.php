@@ -186,29 +186,28 @@ class AppServiceProvider extends ServiceProvider
         // formulário por preencher à mão.
         $this->app->when(\App\Services\CitizenCard\CitizenCardReader::class)
             ->needs(\App\Services\Mida\Contracts\MidaProvider::class)
-            ->give(fn () => new \App\Services\Mida\AzureOpenAIProvider(
-                maxTokens: 500,
-                rateLimitBudgetSeconds: 0,
-                rateLimitMaxAttempts: 1,
-                temperature: 0.0,
-                responseFormat: ['type' => 'json_object'],
-                requestTimeoutSeconds: 30,
-                sensitiveData: true,
-            ));
+            // LF-1846 — Azure unless MIDA_VISION_CC_PROVIDER/MODEL say otherwise.
+            ->give(fn () => \App\Services\Mida\MidaProviderFactory::forFeature('vision_cc', [
+                'maxTokens' => 500,
+                'rateLimitBudgetSeconds' => 0,
+                'rateLimitMaxAttempts' => 1,
+                'temperature' => 0.0,
+                'responseFormat' => ['type' => 'json_object'],
+                'requestTimeoutSeconds' => 30,
+                'sensitiveData' => true,
+            ]));
 
         // LF-100211 (decisão André, 11/09) — o rascunho do relatório gasta a
         // mesma quota por minuto que a FINE (costuma ser gerado logo a seguir a
         // aplicá-la), por isso espera pelo 429 com a mesma política longa. O
         // limite de resposta e a temperatura continuam os da Mida.
-        // LF-100059 — também fica no Azure (dados da FINE, fora deste cartão).
+        // LF-100059 — Azure por omissão (dados da FINE); LF-1846: MIDA_FINE_REPORT_*.
         $this->app->when(\App\Services\Fine\FineReportWriter::class)
             ->needs(\App\Services\Mida\Contracts\MidaProvider::class)
-            ->give(fn () => match (config('services.mida.provider', 'azure')) {
-                default => new \App\Services\Mida\AzureOpenAIProvider(
-                    rateLimitBudgetSeconds: (int) config('services.fine.rate_limit_budget_seconds'),
-                    rateLimitMaxAttempts: (int) config('services.fine.rate_limit_max_attempts'),
-                ),
-            });
+            ->give(fn () => \App\Services\Mida\MidaProviderFactory::forFeature('fine_report', [
+                'rateLimitBudgetSeconds' => (int) config('services.fine.rate_limit_budget_seconds'),
+                'rateLimitMaxAttempts' => (int) config('services.fine.rate_limit_max_attempts'),
+            ]));
     }
 
     /**
