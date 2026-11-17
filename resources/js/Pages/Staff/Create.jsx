@@ -13,6 +13,7 @@ import CheckboxInput from "@/Components/CheckboxInput";
 import SingleSelectionInput from "@/Components/SingleSelectionInput";
 import PhotoUpload from "@/Components/PhotoUpload";
 import { format } from 'date-fns';
+import { scrollToFirstError } from "@/lib/scrollToFirstError";
 
 
 const ChooseRoleContainer = ({ data, roles, handleRoleChoice, errors, onPhotoChange }) => {
@@ -98,8 +99,11 @@ export default function Create({
 
     const submit = (e) => {
         e.preventDefault();
+        const form = e.currentTarget;
         post(route("staff.store"), {
             forceFormData: true,
+            // LF-100787 — no telemóvel o erro do cargo fica longe do «Submeter».
+            onError: () => scrollToFirstError(form),
         });
     };
 
