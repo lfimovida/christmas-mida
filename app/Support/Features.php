@@ -61,7 +61,11 @@ final class Features
     public static function clientPageLanguages(): array
     {
         $langs = config('features.client_page_languages', []);
-
         return is_array($langs) ? array_values(array_intersect(['en'], $langs)) : [];
+    }
+    /** LF-100389 — conversa WhatsApp das equipas de Seguros e Imobiliário (fase 1, sem envio). */
+    public static function whatsappTeams(): bool
+    {
+        return (bool) config('features.whatsapp_teams', false);
     }
 }
