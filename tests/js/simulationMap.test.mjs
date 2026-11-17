@@ -53,6 +53,7 @@ import {
     simScenarioFromBackend,
     simBuildView,
     simScenarioLabels,
+    simFmtYears,
 } from '../../resources/js/lib/simulationMap.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -114,7 +115,7 @@ test('as células do payload chegam todas à coluna (nada fica vazio em silênci
     assert.strictEqual(cell(table, 'Valor de Aquisição'), '200000,00€');
     assert.strictEqual(cell(table, 'Valor do empréstimo'), '150000,00€');
     assert.strictEqual(cell(table, 'Mensalidade'), '656,93€');
-    assert.strictEqual(cell(table, 'Duração'), '30');
+    assert.strictEqual(cell(table, 'Duração'), '30 anos'); // LF-1819: com unidade
     assert.strictEqual(cell(table, 'Seguro de Vida'), '25,50€');
     // O motor não cota Multirriscos, e emite um branco em vez de um zero. É
     // esta célula que suprime os totais mais abaixo — fica afirmada aqui para
@@ -222,6 +223,12 @@ test('cada cenário tem a SUA prestação (as quatro TAN são diferentes)', () =
     );
     assert.deepStrictEqual(prestacoes, ['686,19€', '703,21€', '640,52€', '656,93€']);
     assert.strictEqual(new Set(prestacoes).size, 4);
+});
+
+test('LF-1819: a Duração leva a unidade (ano/anos, vírgula decimal)', () => {
+    assert.strictEqual(simFmtYears(1), '1 ano');
+    assert.strictEqual(simFmtYears(40), '40 anos');
+    assert.strictEqual(simFmtYears('25.5'), '25,5 anos');
 });
 
 console.log(`\n${passed} testes JS passaram (simulationMap.js × fixture do motor PHP).`);

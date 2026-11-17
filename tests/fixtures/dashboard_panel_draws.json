@@ -1,0 +1,169 @@
+{
+  "_comment": "LF-1795/1796/1797: por papel do RolesSeeder, os separadores (reference) que o painel desse papel DESENHA (Pages/Dashboard/Index.jsx). Lido pelas DUAS pontas: tests/js/dashboardRouteDrawsPanel.test.mjs (o render real tem de dar exatamente isto) e tests/Feature/DashboardRouteLandsOnDrawnTabTest.php (toda a rota /painel que responde 200 a um papel aterra numa reference desta lista). Mudar um painel ou uma rota obriga a mudar isto. people = página de entrada do painel.",
+  "roles": {
+    "SuperAdmin": [
+      "analyse",
+      "charges",
+      "close",
+      "contracts",
+      "credit",
+      "cs",
+      "ddjs",
+      "des",
+      "expenses",
+      "leads",
+      "payments",
+      "people",
+      "production",
+      "team",
+      "total",
+      "wallets"
+    ],
+    "Consultant": [
+      "charges",
+      "leads",
+      "people"
+    ],
+    "TeamDirector": [
+      "charges",
+      "leads",
+      "people",
+      "team"
+    ],
+    "JuniorDistrictDirector": [
+      "charges",
+      "leads",
+      "people",
+      "team"
+    ],
+    "Coordinator": [
+      "cs",
+      "ddjs",
+      "des",
+      "leads",
+      "people",
+      "production",
+      "wallets"
+    ],
+    "NationalCoordinator": [
+      "cs",
+      "ddjs",
+      "des",
+      "people",
+      "production",
+      "wallets"
+    ],
+    "FinancialDirector": [
+      "charges",
+      "close",
+      "contracts",
+      "expenses",
+      "leads",
+      "payments",
+      "production",
+      "total",
+      "wallets"
+    ],
+    "OperationsDirector": [
+      "analyse",
+      "charges",
+      "credit",
+      "cs",
+      "ddjs",
+      "des",
+      "leads",
+      "people",
+      "production"
+    ],
+    "AdministrativeCoordinator": [
+      "analyse",
+      "contracts",
+      "leads",
+      "production"
+    ],
+    "MarketingDirector": [
+      "leads",
+      "people"
+    ],
+    "3D Designer": [
+      "charges",
+      "leads",
+      "people"
+    ],
+    "CEO": [
+      "analyse",
+      "charges",
+      "close",
+      "contracts",
+      "credit",
+      "cs",
+      "ddjs",
+      "des",
+      "expenses",
+      "leads",
+      "payments",
+      "people",
+      "production",
+      "team",
+      "total",
+      "wallets"
+    ],
+    "AcademyDirector": [
+      "charges",
+      "leads",
+      "people"
+    ],
+    "Trainer": [
+      "charges",
+      "leads",
+      "people"
+    ],
+    "Trainee": [
+      "charges",
+      "leads",
+      "people"
+    ],
+    "CreditManager": [
+      "credit",
+      "leads"
+    ],
+    "CreditTeamManager": [
+      "charges",
+      "leads",
+      "people"
+    ],
+    "Inactive": [
+      "charges",
+      "leads",
+      "people"
+    ],
+    "NorthCoordinator": [
+      "cs",
+      "ddjs",
+      "des",
+      "leads",
+      "people",
+      "production",
+      "wallets"
+    ],
+    "SouthCoordinator": [
+      "cs",
+      "ddjs",
+      "des",
+      "leads",
+      "people",
+      "production",
+      "wallets"
+    ],
+    "RealEstateManager": [
+      "charges",
+      "leads",
+      "people"
+    ],
+    "RealEstateAgent": [
+      "charges",
+      "leads",
+      "people"
+    ]
+  }
+}

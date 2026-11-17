@@ -16,6 +16,16 @@ class MidaGlb
     public const WARNING_NO_MOUTH = 'Sem morph de boca: sem lip-sync.';
 
     /**
+     * Image types the viewer can decode (drei's useGLTF, no KTX2 transcoder configured).
+     * KTX2 later = configure the transcoder in the viewer, then add 'image/ktx2' here and
+     * 'KHR_texture_basisu' to TEXTURE_SOURCE_EXTENSIONS.
+     */
+    public const SUPPORTED_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
+
+    /** Texture extensions whose `source` the viewer loads instead of the core `source`. */
+    public const TEXTURE_SOURCE_EXTENSIONS = ['EXT_texture_webp'];
+
+    /**
      * Throws only for a file that is truly broken (not a GLB, unparseable,
      * too big, external resources, no mesh): the viewer cannot show it.
      *
@@ -292,8 +302,92 @@ class MidaGlb
                         }
                     }
                 }
+                if (array_key_exists('material', $primitive) && ! self::validIndex($primitive['material'], count($json['materials'] ?? []))) {
+                    throw new InvalidArgumentException('Uma mesh do GLB referencia um material inexistente.');
+                }
             }
         }
+        self::validateTextures($json, count($bufferViews));
+    }
+
+    /**
+     * Every texture a material uses must resolve to an embedded PNG/JPEG/WebP image: GLTFLoader
+     * loads textures per material and throws on a dangling one, so the viewer shows the static
+     * portrait. Textures no material uses are never loaded and are left alone.
+     */
+    private static function validateTextures(array $json, int $bufferViewCount): void
+    {
+        $materials = $json['materials'] ?? [];
+        $textures = $json['textures'] ?? [];
+        $images = $json['images'] ?? [];
+        $samplers = $json['samplers'] ?? [];
+        if (! is_array($materials) || ! array_is_list($materials) || ! is_array($textures) || ! array_is_list($textures)
+            || ! is_array($images) || ! array_is_list($images) || ! is_array($samplers) || ! array_is_list($samplers)) {
+            throw new InvalidArgumentException('As texturas do GLB são inválidas.');
+        }
+
+        foreach ($materials as $materialIndex => $material) {
+            if (! is_array($material)) {
+                throw new InvalidArgumentException('O GLB contém um material inválido.');
+            }
+            $name = is_string($material['name'] ?? null) ? '«'.mb_substr($material['name'], 0, 80).'»' : "#{$materialIndex}";
+            foreach (self::textureIndices($material) as $textureIndex) {
+                if (! self::validIndex($textureIndex, count($textures)) || ! is_array($textures[$textureIndex])) {
+                    throw new InvalidArgumentException("O material {$name} usa uma textura inexistente. Volte a exportar o GLB.");
+                }
+                $texture = $textures[$textureIndex];
+                if (array_key_exists('sampler', $texture) && ! self::validIndex($texture['sampler'], count($samplers))) {
+                    throw new InvalidArgumentException("O material {$name} usa uma textura com um sampler inexistente.");
+                }
+                $sources = [];
+                if (array_key_exists('source', $texture)) {
+                    $sources[] = $texture['source'];
+                }
+                foreach (self::TEXTURE_SOURCE_EXTENSIONS as $extension) {
+                    if (is_array($texture['extensions'] ?? null) && is_array($texture['extensions'][$extension] ?? null)) {
+                        $sources[] = $texture['extensions'][$extension]['source'] ?? null;
+                    }
+                }
+                if (! $sources) {
+                    throw new InvalidArgumentException("O material {$name} usa uma textura sem imagem (textura {$textureIndex}). Volte a exportar o GLB com as imagens incluídas.");
+                }
+                foreach ($sources as $imageIndex) {
+                    if (! self::validIndex($imageIndex, count($images))) {
+                        throw new InvalidArgumentException("O material {$name} usa uma imagem inexistente (textura {$textureIndex}). Volte a exportar o GLB.");
+                    }
+                    $image = $images[$imageIndex];
+                    if (! is_array($image) || ! self::validIndex($image['bufferView'] ?? null, $bufferViewCount)) {
+                        throw new InvalidArgumentException('Uma imagem do GLB é inválida: não está incluída no ficheiro.');
+                    }
+                    if (! in_array($image['mimeType'] ?? null, self::SUPPORTED_IMAGE_TYPES, true)) {
+                        throw new InvalidArgumentException('Uma imagem do GLB tem um formato não suportado: use PNG, JPEG ou WebP.');
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * The texture indices of a material: any `…Texture` textureInfo, in the core material or in
+     * its extensions (KHR_materials_sheen, _specular, _clearcoat, …).
+     *
+     * @return list<mixed>
+     */
+    private static function textureIndices(array $node): array
+    {
+        $indices = [];
+        foreach ($node as $key => $value) {
+            if (! is_array($value)) {
+                continue;
+            }
+            if (is_string($key) && str_ends_with($key, 'Texture')) {
+                $indices[] = $value['index'] ?? null;
+            } else {
+                array_push($indices, ...self::textureIndices($value));
+            }
+        }
+
+        return $indices;
     }
 
     private static function validateNodeGraph(array $nodes): void

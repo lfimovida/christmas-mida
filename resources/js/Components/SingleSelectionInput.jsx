@@ -13,6 +13,7 @@ export default function SingleSelectionInput({
     eloquent = false,
     disabled = false,
     tooltipContent = null,
+    listClassName = "",
 }) {
     const [selectedOption, setSelectedOption] = useState("");
 
@@ -59,7 +60,7 @@ export default function SingleSelectionInput({
             )}
 
             {eloquent && (
-                <div className={`mt-2 ${disabled ? 'pointer-events-none' : ''}`}>
+                <div className={`mt-2 ${listClassName} ${disabled ? 'pointer-events-none' : ''}`}>
                     {options.map((item, i) => (
                         <div key={i}>
                             <CheckboxInput
@@ -75,7 +76,7 @@ export default function SingleSelectionInput({
             )}
 
             {!eloquent && (
-                <div className={`mt-2 ${disabled ? 'pointer-events-none' : ''}`}>
+                <div className={`mt-2 ${listClassName} ${disabled ? 'pointer-events-none' : ''}`}>
                     {options.map((item, i) => (
                         <div key={i}>
                             <CheckboxInput
