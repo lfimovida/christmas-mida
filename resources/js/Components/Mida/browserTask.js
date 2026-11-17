@@ -39,6 +39,8 @@ export function observationFrom(response) {
         url: typeof snap.url === "string" ? snap.url : null,
         title: typeof snap.title === "string" ? snap.title.slice(0, 500) : null,
         text: typeof snap.text === "string" ? snap.text.slice(0, 20000) : null,
+        // LF-100716: a extensão diz se correu na web inteira; sem isso o servidor aplica as regras da lista.
+        web: snap.web === true,
         links: Array.isArray(snap.links) ? snap.links.slice(0, 300).map((l) => ({ n: l.n, text: String(l.text ?? "").slice(0, 120), href: typeof l.href === "string" ? l.href.slice(0, 2048) : null, kind: l.kind === "postback" ? "postback" : "href", ...(l.kind === "postback" && typeof l.target === "string" ? { target: l.target.slice(0, 200) } : {}) })) : [],
     };
     if (r.download && typeof r.download === "object") {
@@ -51,13 +53,24 @@ export function observationFrom(response) {
  * Conduz uma corrida até ao fim. `post(runId, path, body)` chama o servidor;
  * `send(type, payload)` a extensão; `onStatus(text)` mostra o passo;
  * `stopped()` diz se a pessoa carregou em «Parar» no widget.
+ * `confirmOpen(url)` (LF-100716, t44 MED-2): numa corrida na web inteira a
+ * pessoa vê «A Mida quer abrir: <URL completo>» e carrega em «Abrir»; resolve
+ * true/false. Nada abre antes, e o URL aberto é exatamente o mostrado. Sem
+ * confirmOpen, uma corrida na web inteira não abre (falha fechada). As corridas
+ * de lista não mudam.
  * Resolve com a ação final do servidor ({type: 'done'|'stop', message, documents?}).
  */
-export async function runBrowserTask(action, { post, send = sendToExtension, onStatus = () => {}, stopped = () => false, maxSteps = 40 }) {
+export async function runBrowserTask(action, { post, send = sendToExtension, onStatus = () => {}, stopped = () => false, confirmOpen = async () => false, maxSteps = 40 }) {
     async function stopTask(message = "Parou o controlo do browser.") {
         await send("stop");
         const res = await post(action.run_id, "stop", {});
         return res?.action || { type: "stop", message };
+    }
+
+    const startUrl = action.start_url;
+    if (action.web === true && (typeof startUrl !== "string" || (await confirmOpen(startUrl)) !== true)) {
+        await post(action.run_id, "stop", {});
+        return { type: "stop", message: "Não abri o site." };
     }
 
     const hello = await send("hello", {}, { timeoutMs: 1500 });
@@ -65,7 +78,10 @@ export async function runBrowserTask(action, { post, send = sendToExtension, onS
         return { type: "stop", message: "A extensão da Mida para o Chrome não está instalada ou ativa neste browser. Instale-a (Carregar expandida) e tente outra vez." };
     }
     onStatus(action.label ? `A abrir ${action.label}…` : "A abrir o portal da Real Vida…");
-    let response = await send("start", { url: action.start_url, hosts: action.hosts, allowPostback: action.allow_postback === true });
+    // LF-100716 (TOConline): `allow` = os hosts com sessão que o servidor autorizou para esta pessoa (só na web inteira).
+    // As corridas de lista não levam `allow` (o pedido à extensão não muda).
+    const allow = (a) => (a.web === true ? { allow: Array.isArray(a.allow) ? a.allow.filter((h) => typeof h === "string") : [] } : {});
+    let response = await send("start", { url: startUrl, hosts: action.hosts, allowPostback: action.allow_postback === true, web: action.web === true, ...allow(action) });
     for (let i = 0; i < maxSteps; i++) {
         if (stopped()) return stopTask();
         const res = await post(action.run_id, "step", { observation: observationFrom(response) });
@@ -78,10 +94,10 @@ export async function runBrowserTask(action, { post, send = sendToExtension, onS
         }
         if (next.type === "click") {
             onStatus(`A abrir «${next.label || "ligação"}»…`);
-            response = await send("click", { n: next.n, allowPostback: next.allow_postback === true, hosts: next.hosts });
+            response = await send("click", { n: next.n, allowPostback: next.allow_postback === true, hosts: next.hosts, web: next.web === true, ...allow(next) });
         } else if (next.type === "fetch") {
             onStatus(`A descarregar «${next.label || "documento"}»…`);
-            response = await send("fetch", { n: next.n, allowPostback: next.allow_postback === true, hosts: next.hosts }, { timeoutMs: 90000 });
+            response = await send("fetch", { n: next.n, allowPostback: next.allow_postback === true, hosts: next.hosts, web: next.web === true, ...allow(next) }, { timeoutMs: 90000 });
         } else {
             response = await send("snapshot");
         }

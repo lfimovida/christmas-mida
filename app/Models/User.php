@@ -539,6 +539,12 @@ class User extends Authenticatable implements MustVerifyEmail
             $user->purgeBusinessCardFile($user->business_card_path);
         });
 
+        // LF-1558 — apagar a conta apaga os pedidos e as imagens do Estúdio de
+        // Marketing, sem depender da FK em cascata (MyISAM no DEV).
+        static::deleting(function ($user) {
+            \App\Models\MarketingStudioGeneration::purgeForUser((int) $user->getKey());
+        });
+
         // LF-100185 — apagar a conta apaga a cópia do BI/CC que ela deixou na
         // Academia. O formando fica com user_id a NULL (onDelete('set null')),
         // por isso a linha do contrato — e o ficheiro — sobreviveriam à conta.

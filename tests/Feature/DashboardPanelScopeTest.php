@@ -496,12 +496,24 @@ class DashboardPanelScopeTest extends TestCase
     }
 
     /** Only the homepage draws those cards, so no other page pays for the prop. */
-    public function test_a_prop_de_paineis_recusados_so_existe_na_homepage(): void
+    /**
+     * LF-1795: a prop vai também para as rotas do painel (o CEODashboard, que
+     * serve o CEO e o SuperAdmin, esconde os separadores recusados), e continua
+     * a não ir para o resto da plataforma.
+     */
+    public function test_a_prop_de_paineis_recusados_so_existe_na_homepage_e_no_painel(): void
     {
         $consultor = $this->makeUser('Consultant', 'Fora da homepage');
 
         $this->actingAs($consultor)
             ->get(route('dashboard'))
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('deniedDashboardPanels', fn ($denied) => in_array('dashboard.payments', collect($denied)->all(), true))
+            );
+
+        $this->actingAs($consultor)
+            ->get(route('profile.edit'))
             ->assertOk()
             ->assertInertia(fn (AssertableInertia $page) => $page
                 ->where('deniedDashboardPanels', null)

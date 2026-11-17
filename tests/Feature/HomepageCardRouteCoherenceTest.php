@@ -82,6 +82,8 @@ class HomepageCardRouteCoherenceTest extends TestCase
         'accounting' => 'accounting.index',
         // LF-100372 — o envelope do topo (caixa inteligente do email dos processos).
         'processEmail' => 'process-email.inbox',
+        // LF-1558 — Marketing → Estúdio (flag + Configurações Gerais).
+        'marketingStudio' => 'marketing-studio.index',
         // LF-100512 — «Reuniões da Mida» no menu (só CEO por omissão).
         'midaMeetings' => 'mida-meetings.index',
         // LF-100361 — o painel financeiro das reuniões (CEO + SuperAdmin).
@@ -117,6 +119,7 @@ class HomepageCardRouteCoherenceTest extends TestCase
         'paymentsConsultant' => 'homepage',
         'consultantContracts' => 'homepage',
         'processEmail' => 404,
+        'marketingStudio' => 404,
         'midaMeetings' => 403,
         'midaMeetingFinance' => 403,
         // LF-1161 — o mesmo redirect que o `role:Trainee` dava.
@@ -133,6 +136,8 @@ class HomepageCardRouteCoherenceTest extends TestCase
         // LF-100372 — o email dos processos vem desligado por omissão; aqui
         // liga-se, para o envelope ser percorrido como os outros cartões.
         config(['process_email.enabled' => true]);
+        // LF-1558 — o Estúdio de Marketing também vem desligado por omissão.
+        config(['services.marketing_studio.enabled' => true]);
         // LF-1656 — a «Contabilidade» vem desligada por omissão; ligada aqui para
         // o cartão ser percorrido (o CEO tem de o receber e a rota abrir).
         config(['features.accounting' => true]);
