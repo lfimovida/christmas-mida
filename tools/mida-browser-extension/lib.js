@@ -80,6 +80,13 @@
     loadTimeoutMs: 20000,
     quietMs: 4000,
     cursorMs: 600,
+    // LF-100714 — per task, enforced here whatever the server asks: 10 minutes and 30 actions
+    // (start, open, click, fetch; a snapshot only reads). A real click or key of the person in
+    // the run tab pauses the task; a command waits this long for «Continuar» (under the
+    // platform's 30 s per command), then answers paused_by_user.
+    runMs: 600000,
+    runActions: 30,
+    pauseWaitMs: 25000,
     // LF-100716 (TOConline): open shadow roots read by a snapshot (Polymer / web-component apps).
     shadowRoots: 200,
     shadowDepth: 8,

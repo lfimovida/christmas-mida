@@ -121,6 +121,7 @@ class BackfillPurgedRgpdConsentsTest extends TestCase
         $liveBefore = $s['live']->fresh()->getAttributes();
         $oddBefore = $s['odd']->fresh()->getAttributes();
         $doneBefore = $s['done']->fresh()->getAttributes();
+        $marketingGivenAt = $s['coHolder']->fresh()->getAttributes()['marketing_consent_at'];
 
         $this->artisan('rgpd:backfill-purged-consents', ['--apply' => true])->assertExitCode(0);
 
@@ -139,7 +140,8 @@ class BackfillPurgedRgpdConsentsTest extends TestCase
         $this->assertNull($c->company_nif);
         $this->assertNull($c->company_email);
         $this->assertFalse($c->marketing_consent);
-        $this->assertNotNull($c->marketing_consent_at);
+        // Art. 7: when the consent was given is proof; only the answer is demoted (LF-100941).
+        $this->assertSame($marketingGivenAt, $c->getAttributes()['marketing_consent_at']);
         // Igual ao que a purga de hoje escreve: nada mais por mudar.
         foreach (RgpdConsentWithdrawalService::consentAnonymisationChanges($c) as $field => $value) {
             $this->assertSame($value, $c->getAttribute($field), $field);
