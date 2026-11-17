@@ -224,7 +224,9 @@ class PortalRobotImportTest extends TestCase
             $this->assertSame(['Comprovativo de entrega do IRS', 'Certidão de domicílio fiscal'], $data['obtained_documents']);
             $this->assertSame(['Certidão de não dívida (AT) — não está disponível no portal'], $data['failed_documents']);
             // the BdP map is a portal document too (phase 2), so it is listed as missing
-            $this->assertEqualsCanonicalizing(['Certidão Predial Negativa – AT', 'Certidão de Não Dívida – AT e Segurança Social', 'Mapa de Responsabilidades do Banco de Portugal'], $data['missing_documents']);
+            // LF-100660: the IRS slot holds two portal documents; the robot filed
+            // only the IRS proof, so the settlement note is still listed
+            $this->assertEqualsCanonicalizing(['Nota de liquidação do IRS', 'Certidão Predial Negativa – AT', 'Certidão de Não Dívida – AT e Segurança Social', 'Mapa de Responsabilidades do Banco de Portugal'], $data['missing_documents']);
             // the email renders
             $html = (string) $n->toMail($this->creditManager)->render();
             $this->assertStringContainsString('Certidão de domicílio fiscal', $html);
@@ -232,6 +234,105 @@ class PortalRobotImportTest extends TestCase
 
             return true;
         });
+    }
+
+    // -- LF-100660: a slot that holds two portal documents -------------------
+
+    /** The «Ainda em falta» list of the one notice the last import sent. */
+    private function missingAfterImport(Proposal $proposal): array
+    {
+        $missing = null;
+        Notification::assertSentTo($this->creditManager, FundingPortalDocumentsObtainedNotification::class, function ($n) use (&$missing) {
+            $missing = $n->toArray($this->creditManager)['data']['missing_documents'];
+
+            return true;
+        });
+
+        return $missing;
+    }
+
+    private function handUpload(Proposal $proposal, string $slotTitle): void
+    {
+        Document::create([
+            'proposal_id'                  => $proposal->id,
+            'account_holder_id'            => $this->holder($proposal)->id,
+            'funding_required_document_id' => $this->slotId($slotTitle),
+            'name'                         => 'carregado-a-mao.pdf',
+            'path'                         => 'documents/carregado-a-mao.pdf',
+            'submitted_at'                 => now(),
+        ]);
+    }
+
+    public function test_the_social_security_declaration_never_fetched_is_still_listed_when_the_at_one_filled_the_shared_slot(): void
+    {
+        Notification::fake();
+        $proposal = $this->docsPhaseProcess();
+        // the client fetched the AT certificate and never opened the Social Security session
+        $this->robotOutput(['at_nao_divida' => 'ok']);
+
+        $this->import($proposal)->assertExitCode(0);
+
+        $missing = $this->missingAfterImport($proposal);
+        $this->assertContains('Declaração de não dívida (Segurança Social)', $missing);
+        $this->assertNotContains('Certidão de não dívida (AT)', $missing);
+        $this->assertNotContains('Certidão de Não Dívida – AT e Segurança Social', $missing, 'the slot is half full: name the missing document, not the slot');
+    }
+
+    public function test_the_irs_settlement_note_never_fetched_is_still_listed_when_the_irs_proof_filled_the_shared_slot(): void
+    {
+        Notification::fake();
+        $proposal = $this->docsPhaseProcess();
+        $this->robotOutput(['at_irs' => 'ok']);
+
+        $this->import($proposal)->assertExitCode(0);
+
+        $missing = $this->missingAfterImport($proposal);
+        $this->assertContains('Nota de liquidação do IRS', $missing);
+        $this->assertNotContains('Comprovativo de entrega do IRS', $missing);
+        $this->assertNotContains('Declaração de IRS + Nota de Liquidação', $missing);
+    }
+
+    public function test_a_shared_slot_with_both_documents_from_the_portal_is_not_listed(): void
+    {
+        Notification::fake();
+        $proposal = $this->docsPhaseProcess();
+        $this->robotOutput(['at_nao_divida' => 'ok', 'ss_nao_divida' => 'ok']);
+
+        $this->import($proposal)->assertExitCode(0);
+
+        $missing = $this->missingAfterImport($proposal);
+        foreach (['Certidão de Não Dívida – AT e Segurança Social', 'Certidão de não dívida (AT)', 'Declaração de não dívida (Segurança Social)'] as $line) {
+            $this->assertNotContains($line, $missing);
+        }
+    }
+
+    public function test_a_hand_upload_in_a_shared_slot_does_not_say_which_half_it_is_so_the_slot_counts_as_filled(): void
+    {
+        Notification::fake();
+        $proposal = $this->docsPhaseProcess();
+        // the client uploaded one file by hand; the robot then fetched the AT certificate
+        $this->handUpload($proposal, 'Certidão de Não Dívida – AT e Segurança Social');
+        $this->robotOutput(['at_nao_divida' => 'ok']);
+
+        $this->import($proposal)->assertExitCode(0);
+
+        $missing = $this->missingAfterImport($proposal);
+        $this->assertNotContains('Declaração de não dívida (Segurança Social)', $missing, 'the hand-uploaded file may be the Social Security one');
+        $this->assertNotContains('Certidão de Não Dívida – AT e Segurança Social', $missing);
+    }
+
+    public function test_an_empty_shared_slot_is_still_listed_by_its_title(): void
+    {
+        Notification::fake();
+        $proposal = $this->docsPhaseProcess();
+        $this->robotOutput(['at_domicilio' => 'ok']);
+
+        $this->import($proposal)->assertExitCode(0);
+
+        $missing = $this->missingAfterImport($proposal);
+        $this->assertContains('Certidão de Não Dívida – AT e Segurança Social', $missing);
+        $this->assertContains('Declaração de IRS + Nota de Liquidação', $missing);
+        $this->assertNotContains('Declaração de não dívida (Segurança Social)', $missing);
     }
 
     public function test_the_notification_obeys_the_email_settings_switch(): void

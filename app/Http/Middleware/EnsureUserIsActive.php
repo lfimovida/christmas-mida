@@ -44,13 +44,13 @@ class EnsureUserIsActive
 
         Auth::logout();
         // O grupo `api` só tem sessão quando o pedido vem do frontend
-        // (Sanctum stateful / EnsureApiSession).
+        // (Sanctum stateful; LF-100657 tirou o EnsureApiSession).
         if ($request->hasSession()) {
             $request->session()->invalidate();
             $request->session()->regenerateToken();
         }
 
-        if (! $this->routeRequiresAuth($request) && ! $request->routeIs('login')) {
+        if (! self::routeRequiresAuth($request) && ! $request->routeIs('login')) {
             return $next($request);
         }
 
@@ -80,8 +80,11 @@ class EnsureUserIsActive
         return $user !== null && $user->hasRole(self::INACTIVE_ROLE);
     }
 
-    /** A rota tem `auth`/`auth:<guard>` (por alias ou pela classe). */
-    private function routeRequiresAuth(Request $request): bool
+    /**
+     * A rota tem `auth`/`auth:<guard>` (por alias ou pela classe). Pública
+     * para o EndSessionOnPasswordChange (LF-100648), que recusa da mesma forma.
+     */
+    public static function routeRequiresAuth(Request $request): bool
     {
         foreach ($request->route()?->gatherMiddleware() ?? [] as $middleware) {
             if (! is_string($middleware)) {

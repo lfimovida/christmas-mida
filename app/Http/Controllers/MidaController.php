@@ -7,6 +7,7 @@ use App\Models\MidaConversation;
 use App\Services\Mida\MidaChatService;
 use App\Services\Mida\MidaErrorReporter;
 use App\Support\MidaAccess;
+use App\Support\MidaDailyLimit;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -268,6 +269,12 @@ class MidaController extends Controller
 
         $validated = $request->validate(self::MESSAGE_RULES);
 
+        // LF-100651 — limite diário por pessoa, gasto antes de chamar a IA. 429
+        // com a mensagem: o widget mostra-a como resposta da Mida (⚠️ …).
+        if (! MidaDailyLimit::consume(Auth::user())) {
+            return response()->json(['message' => MidaDailyLimit::MESSAGE, 'limit_reached' => true], 429);
+        }
+
         try {
             $assistant = $chat->send($conversation, Auth::user(), $validated['message'], self::client($validated));
         } catch (RuntimeException $e) {
@@ -324,7 +331,13 @@ class MidaController extends Controller
 
         $user = Auth::user();
 
-        $response = new StreamedResponse(function () use ($chat, $conversation, $user, $validated) {
+        // LF-100651 — gasto já aqui, no pedido (e não dentro do stream), antes de
+        // qualquer chamada à IA. A recusa vai como o `error` do contrato SSE com
+        // status 200: um status de erro faria o widget repetir a pergunta pela
+        // rota normal (o caminho alternativo de quando não há stream).
+        $allowed = MidaDailyLimit::consume($user);
+
+        $response = new StreamedResponse(function () use ($chat, $conversation, $user, $validated, $allowed) {
             $emit = function (string $event, array $data): void {
                 if (connection_aborted()) {
                     throw new RuntimeException('A conversa já não está disponível.');
@@ -336,6 +349,12 @@ class MidaController extends Controller
                 echo 'data: '.json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE)."\n\n";
                 $this->flush();
             };
+
+            if (! $allowed) {
+                $emit('error', ['message' => MidaDailyLimit::MESSAGE, 'limit_reached' => true]);
+
+                return;
+            }
 
             try {
                 $assistant = $chat->stream($conversation, $user, $validated['message'], $emit, self::client($validated));

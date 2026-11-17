@@ -333,8 +333,8 @@ class ContractsDashboardLibraryTest extends TestCase
 
     /**
      * Revisão #416 — alargar a biblioteca a DE e DDJ não os torna leitores
-     * nem editores: as acções continuam só para CEO e Coordenadora
-     * Administrativa. Âmbito positivo primeiro (a Coordenadora entra e
+     * nem editores: as acções continuam só para CEO, Coordenadora
+     * Administrativa e (LF-1653) Diretora Financeira. Âmbito positivo primeiro (a Coordenadora entra e
      * carrega), depois o DE e o DDJ recusados em cada acção.
      */
     public function test_holder_roles_are_in_the_library_but_cannot_use_it(): void
@@ -453,5 +453,96 @@ class ContractsDashboardLibraryTest extends TestCase
                 ->assertOk()
                 ->assertInertia(fn (Assert $page) => $page->where('resultados.emissoes.0.value', '4'));
         }
+    }
+
+    /**
+     * LF-1653 (André, 08/11/2026) — a Diretora Financeira usa a Consulta de
+     * Contratos como o CEO e a Coordenadora Administrativa: lista, ficha,
+     * carregar, mudar o estado, abrir o ficheiro e remover. Só com o cargo
+     * dela (no DEV é o único cargo da Liliana).
+     */
+    public function test_financial_director_uses_the_library_like_the_ceo(): void
+    {
+        Storage::fake('private');
+        $financial = $this->person('Diretora Financeira', 'FinancialDirector');
+        $this->assertSame(['FinancialDirector'], $financial->getRoleNames()->all());
+        $consultant = $this->person('Consultora Por Carregar', 'Consultant');
+
+        $this->actingAs($financial)->get(route('consultant-contracts.index'))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('ConsultantContracts/Index')
+                ->where('consultants.0.name', 'Consultora Por Carregar')
+            );
+        $this->actingAs($financial)->get(route('consultant-contracts.show', $consultant->id))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->component('ConsultantContracts/Show'));
+
+        $this->actingAs($financial)
+            ->post(route('consultant-contracts.store', $consultant->id), [
+                'file' => UploadedFile::fake()->create('contrato.pdf', 50, 'application/pdf'),
+            ])
+            ->assertRedirect(route('consultant-contracts.show', $consultant->id));
+        $contract = ConsultantContract::firstWhere('user_id', $consultant->id);
+        $this->assertSame(ConsultantContract::STATUS_FINALIZADO, $contract->status);
+        $this->assertSame($financial->id, $contract->uploaded_by);
+        Storage::disk('private')->assertExists($contract->file_path);
+
+        $this->actingAs($financial)->get(route('consultant-contracts.view', $consultant->id))
+            ->assertOk()
+            ->assertHeader('Content-Type', 'application/pdf');
+
+        $this->actingAs($financial)
+            ->patch(route('consultant-contracts.status', $consultant->id), ['status' => ConsultantContract::STATUS_REJEITADO])
+            ->assertRedirect(route('consultant-contracts.show', $consultant->id));
+        $this->assertSame(ConsultantContract::STATUS_REJEITADO, $contract->fresh()->status);
+
+        $path = $contract->file_path;
+        $this->actingAs($financial)->delete(route('consultant-contracts.destroy', $consultant->id))
+            ->assertRedirect(route('consultant-contracts.show', $consultant->id));
+        $this->assertNull($contract->fresh()->file_path);
+        Storage::disk('private')->assertMissing($path);
+    }
+
+    /**
+     * LF-1653 — abrir à Financeira não abre a mais ninguém: o Consultor e o
+     * Gestor de Equipa de Crédito continuam recusados em cada ação (o `role:`
+     * desta app responde com 302 para trás, não 403), e nada muda na base.
+     */
+    public function test_library_stays_closed_to_roles_outside_the_list(): void
+    {
+        Storage::fake('private');
+        Role::findOrCreate('CreditTeamManager', 'web');
+        $consultant = $this->person('Consultora Com Contrato', 'Consultant');
+        $this->actingAs($this->ceo)
+            ->post(route('consultant-contracts.store', $consultant->id), [
+                'file' => UploadedFile::fake()->create('contrato.pdf', 50, 'application/pdf'),
+            ])
+            ->assertRedirect();
+        $path = ConsultantContract::firstWhere('user_id', $consultant->id)->file_path;
+
+        foreach (['Consultant', 'CreditTeamManager'] as $role) {
+            $outsider = $this->person("Fora {$role}", $role);
+
+            $this->actingAs($outsider)->get(route('consultant-contracts.index'))->assertRedirect();
+            $this->actingAs($outsider)->get(route('consultant-contracts.show', $consultant->id))->assertRedirect();
+            $this->actingAs($outsider)->get(route('consultant-contracts.view', $consultant->id))->assertRedirect();
+            $this->actingAs($outsider)
+                ->post(route('consultant-contracts.store', $consultant->id), [
+                    'file' => UploadedFile::fake()->create('outro.pdf', 50, 'application/pdf'),
+                ])
+                ->assertRedirect();
+            $this->actingAs($outsider)
+                ->patch(route('consultant-contracts.status', $consultant->id), ['status' => ConsultantContract::STATUS_REJEITADO])
+                ->assertRedirect();
+            $this->actingAs($outsider)->delete(route('consultant-contracts.destroy', $consultant->id))->assertRedirect();
+
+            $this->assertFalse(\App\Support\RouteRoleGate::allows($outsider, 'consultant-contracts.index'), $role);
+        }
+
+        $contract = ConsultantContract::firstWhere('user_id', $consultant->id);
+        $this->assertSame(ConsultantContract::STATUS_FINALIZADO, $contract->status);
+        $this->assertSame($path, $contract->file_path);
+        Storage::disk('private')->assertExists($path);
     }
 }

@@ -4,6 +4,15 @@ import { Head, Link, router, usePage } from "@inertiajs/react";
 import { FileText, Search, ChevronRight } from "lucide-react";
 import { fieldClass } from "@/lib/fieldStyles";
 import { cn } from "@/lib/utils";
+import Pagination from "@/Components/Pagination";
+import { paginate, readPageParam, withPageParam } from "@/lib/clientPagination";
+import { syncUrlAfterInertiaNavigation } from "@/lib/inertiaUrl";
+
+// LF-100709 — a lista inteira (centenas de pessoas) passava dos 20 000 px num
+// telemóvel. Pagina-se no cliente, como a Equipa (LF-100369 F6): o servidor já
+// manda a lista filtrada inteira e as contagens dos separadores são calculadas
+// sobre ela, por isso continuam a contar todas as pessoas, não só a página.
+const CONTRACTS_PAGE_SIZE = 25;
 
 const STATUS_META = {
     finalizado: { label: "Finalizados", badge: "bg-green-100 text-green-800" },
@@ -12,12 +21,17 @@ const STATUS_META = {
 };
 
 export default function ConsultantContractsIndex({ consultants = [], counts = {}, filters = {}, statuses = [], roles = [] }) {
-    const { auth } = usePage().props;
+    const { props: { auth }, url } = usePage();
     const [nome, setNome] = useState(filters.nome || "");
     const estado = filters.estado || null;
     // LF-100291 — filtro por cargo (Consultores, DE, DDJ), vindo dos cartões «Por cargo».
     const cargo = filters.cargo || null;
     const firstRender = useRef(true);
+    // Página atual, lida de ?pagina= ao abrir (recarregar e «voltar» mantêm-na).
+    const [page, setPage] = useState(() =>
+        typeof window === "undefined" ? 1 : readPageParam(window.location.search)
+    );
+    const listTopRef = useRef(null);
 
     // Debounced name search — keeps the chosen state filter in the querystring.
     useEffect(() => {
@@ -26,6 +40,7 @@ export default function ConsultantContractsIndex({ consultants = [], counts = {}
             return;
         }
         const handle = setTimeout(() => {
+            setPage(1);
             router.get(
                 route("consultant-contracts.index"),
                 { ...(nome ? { nome } : {}), ...(estado ? { estado } : {}), ...(cargo ? { cargo } : {}) },
@@ -36,6 +51,7 @@ export default function ConsultantContractsIndex({ consultants = [], counts = {}
     }, [nome]);
 
     const selectState = (value) => {
+        setPage(1);
         router.get(
             route("consultant-contracts.index"),
             { ...(nome ? { nome } : {}), ...(value ? { estado: value } : {}), ...(cargo ? { cargo } : {}) },
@@ -44,11 +60,25 @@ export default function ConsultantContractsIndex({ consultants = [], counts = {}
     };
 
     const selectRole = (value) => {
+        setPage(1);
         router.get(
             route("consultant-contracts.index"),
             { ...(nome ? { nome } : {}), ...(estado ? { estado } : {}), ...(value ? { cargo: value } : {}) },
             { preserveState: true, preserveScroll: true, replace: true }
         );
+    };
+
+    const pageData = paginate(consultants, page, CONTRACTS_PAGE_SIZE);
+
+    useEffect(() => syncUrlAfterInertiaNavigation(url, router, (href) => withPageParam(href, pageData.page)), [url, pageData.page]);
+
+    const handlePageChange = (next) => {
+        setPage(next);
+        const top = listTopRef.current;
+        if (top?.scrollIntoView) {
+            const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+            top.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
+        }
     };
 
     const tabs = [
@@ -127,13 +157,15 @@ export default function ConsultantContractsIndex({ consultants = [], counts = {}
                 </div>
 
                 {/* Consultant list */}
+                <div ref={listTopRef} className="scroll-mt-4" />
                 {consultants.length === 0 ? (
                     <div className="bg-white rounded-2xl shadow-sm p-10 text-center text-neutral-600">
                         Ninguém encontrado com estes filtros.
                     </div>
                 ) : (
+                    <>
                     <div className="bg-white rounded-2xl shadow-sm divide-y divide-neutral-50">
-                        {consultants.map((c) => {
+                        {pageData.items.map((c) => {
                             const meta = STATUS_META[c.status] || {};
                             return (
                                 <Link
@@ -165,6 +197,14 @@ export default function ConsultantContractsIndex({ consultants = [], counts = {}
                             );
                         })}
                     </div>
+                    <Pagination
+                        className="mt-6"
+                        page={pageData.page}
+                        pageCount={pageData.pageCount}
+                        range={pageData}
+                        onPageChange={handlePageChange}
+                    />
+                    </>
                 )}
             </div>
         </AuthenticatedLayout>

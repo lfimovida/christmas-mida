@@ -312,7 +312,7 @@ export default function ContactPreferenceModal({ simulationToken, show = false, 
                             Pedido registado
                         </h2>
                         <p role="status" className="text-primary mb-6 text-base md:text-lg">
-                            Obrigado! Um especialista L&amp;F vai contactá-lo em breve.
+                            Obrigado! Registámos o seu pedido de contacto.
                         </p>
                         <div className="flex justify-end">
                             <Button

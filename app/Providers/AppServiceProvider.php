@@ -79,6 +79,13 @@ class AppServiceProvider extends ServiceProvider
             fn () => \App\Services\Mida\MidaProviderFactory::forFeature(\App\Services\Mida\MidaProviderFactory::AZURE_ONLY)
         );
 
+        // LF-1558 — o Estúdio de Marketing desenha pelo Azure OpenAI; os testes
+        // ligam um falso a este contrato.
+        $this->app->bind(
+            \App\Services\MarketingStudio\Contracts\ImageGenerator::class,
+            \App\Services\MarketingStudio\AzureOpenAIImageGenerator::class
+        );
+
         // Ticket decisions require JSON, with no fallback request or automatic retry.
         $this->app->bind(\App\Services\Tickets\MidaTicketSuggestionService::class, function ($app) {
             $provider = $app->make(\App\Services\Mida\Contracts\MidaProvider::class);
@@ -243,6 +250,40 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('session-user', fn (Request $request) => Limit::perMinute(60)->by(
             $request->user() ? 'session-user:'.$request->user()->id : 'session-user-ip:'.$request->ip()
         ));
+
+        // LF-1676 — os passos de uma corrida da Mida no browser (um por clique ou
+        // download). Balde próprio por utilizador, 60/min como antes (o throttle
+        // sem nome que o #1026 trouxe partilhava a chave com os outros sem nome).
+        RateLimiter::for('mida-browser-step', fn (Request $request) => Limit::perMinute(60)->by(
+            $request->user() ? 'mida-browser-step:'.$request->user()->id : 'mida-browser-step-ip:'.$request->ip()
+        ));
+
+        // LF-100649 — consultas de profissões/perguntas do simulador de
+        // Acidentes Pessoais (falam com a Real Vida, também usadas pelo staff).
+        // Balde próprio, por utilizador ou IP; 60/min cobre muito bem uma
+        // cotação (1 lista + 1 pedido por profissão escolhida).
+        RateLimiter::for('simulator-lookups', fn (Request $request) => Limit::perMinute(60)->by(
+            $request->user() ? 'simulator-lookups:'.$request->user()->id : 'simulator-lookups-ip:'.$request->ip()
+        ));
+        // LF-100648 — POST /redefinir-password (token + email + password nova)
+        // é público. Por IP: um balde por email deixaria qualquer pessoa
+        // bloquear a reposição de outra. 6/min chega para quem erra a
+        // confirmação.
+        RateLimiter::for('password-reset-submit', fn (Request $request) => Limit::perMinute(6)
+            ->by('password-reset-submit:'.$request->ip()));
+
+        // LF-100683 — POST /recuperar-password (pedir o link) também é
+        // público. O Laravel só trava a mesma conta (1/min): sem isto, uma
+        // máquina disparava pedidos para muitos emails diferentes e enchia o
+        // servidor de email (que já baniu o IP partilhado). Por IP, 6/min, com
+        // balde próprio (não gasta o do password-reset-submit). A resposta é o
+        // erro do próprio formulário, não uma página 429, e não depende do
+        // email: não revela se a conta existe.
+        RateLimiter::for('password-reset-request', fn (Request $request) => Limit::perMinute(6)
+            ->by('password-reset-request:'.$request->ip())
+            ->response(fn () => back()->withErrors([
+                'email' => 'Demasiados pedidos. Tente novamente daqui a um minuto.',
+            ])));
 
         // LF-319 — the recruitment form stores a CV (up to 5 MB) per submission:
         // public-forms alone allowed ~190 GB/day per IP onto the private disk.
@@ -501,6 +542,8 @@ class AppServiceProvider extends ServiceProvider
             // da Mida num ticket: os 6/minuto que tinham como `throttle:6,1`.
             'citizen-card-extract' => 6,
             'tickets-mida-suggest' => 6,
+            // LF-1558 — pedir imagens ao Estúdio de Marketing (gerar e repetir).
+            'marketing-studio-generate' => 6,
             // LF-1556 — ler o CC no primeiro passo da emissão (os 20/minuto do throttle:20,1).
             'emission-cc-first-read' => 20,
             // LF-324 — gravar e importar os rascunhos da emissão na conta.

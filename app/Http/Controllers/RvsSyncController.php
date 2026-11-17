@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Support\ExecutionTime;
 use App\Models\RvsSync;
 use App\Services\Rvs\RvsSnapshotSync;
 use Illuminate\Http\Request;
@@ -41,7 +42,7 @@ class RvsSyncController extends Controller
 
     public function store(Request $request, RvsSnapshotSync $snapshot)
     {
-        set_time_limit(600);
+        ExecutionTime::extend(600);
 
         $request->validate([
             'files'   => 'required|array|min:1',

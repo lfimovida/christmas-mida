@@ -11,6 +11,8 @@ use App\Services\Mida\MidaConfirmation;
 use App\Services\Mida\MidaFragmentStore;
 use App\Services\Mida\MidaWriteGate;
 use App\Support\MidaAccess;
+use App\Support\MidaLinkPolicy;
+use App\Support\MidaDailyLimit;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -123,6 +125,11 @@ final class MeetingAssistant
             return self::reply('Não há nenhuma ação por confirmar.');
         }
 
+        // LF-100651 — o limite diário da Mida vale também aqui (é o chat do organizador).
+        if (! MidaDailyLimit::consume($organizer)) {
+            return self::reply(MidaDailyLimit::MESSAGE);
+        }
+
         try {
             $message = $this->chat->send($conversation, $organizer, $text, ['shown_message_id' => null, 'voice' => true, 'meeting' => true]);
         } catch (Throwable $e) {
@@ -168,6 +175,12 @@ final class MeetingAssistant
             app(MidaWriteGate::class)->supersede($actionId, $organizer, (int) $conversation->id);
 
             return self::reply('Essa não é a ação que lhe perguntei, por isso não fiz nada.');
+        }
+        // LF-100651 — a confirmação também é um turno da IA: no limite, nada é feito.
+        if (! MidaDailyLimit::consume($organizer)) {
+            app(MidaWriteGate::class)->supersede($actionId, $organizer, (int) $conversation->id);
+
+            return self::reply(MidaDailyLimit::MESSAGE.' Não fiz nada.');
         }
         $message = null;
         try {
@@ -252,7 +265,10 @@ final class MeetingAssistant
         $links = [];
         if (preg_match_all('/\[([^\]]{1,120})\]\(((?:https?:\/\/|\/)[^)\s]{1,500})\)/u', $rendered, $matches, PREG_SET_ORDER)) {
             foreach ($matches as $m) {
-                $links[] = ['label' => $m[1], 'url' => $m[2]];
+                // LF-100882 — the worker shows these links in the meeting: only the allowed destinations.
+                if (MidaLinkPolicy::allows($m[2])) {
+                    $links[] = ['label' => $m[1], 'url' => $m[2]];
+                }
             }
         }
         $navigation = $message->navigation ?? null;

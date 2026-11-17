@@ -44,6 +44,8 @@ class MidaProviderConsumersTest extends TestCase
         RealEstateListingTextWriter::class => null,
         FineExtractionService::class => 'services.mida.fine_provider',
         FineReportWriter::class => null,
+        // LF-1656 — documentos da contabilidade: sempre Azure.
+        \App\Services\Accounting\AccountingDocumentReader::class => null,
     ];
 
     private const SWITCHES = [

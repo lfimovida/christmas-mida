@@ -13,7 +13,7 @@
     $fbPolicy     = ($relatedModel ?? null) instanceof \App\Models\Policy ? $relatedModel : null;
     $fbConsultant = $fbPolicy?->user()->first()?->name;
     $fbNumber     = $data['policy_number'] ?? null;
-    $reviewUrl    = 'https://g.page/r/CQLkQnd1G_lBEBI/review';
+    $reviewUrl    = config('app.google_review_url');
 @endphp
 
 @section('title', 'Seguro ativo')

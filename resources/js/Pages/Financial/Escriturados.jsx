@@ -1,6 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
-import { Head, router, usePage } from "@inertiajs/react";
+import { Head, router } from "@inertiajs/react";
 import PrimaryButton from "@/Components/PrimaryButton";
 import Modal from "@/Components/Modal";
 import { Button } from "@/Components/ui/button";
@@ -15,7 +15,6 @@ const MONTH_NAMES = [
 ];
 
 export default function Escriturados({ auth, proposals = [], deededByMonth = [] }) {
-    const { flash } = usePage().props;
     const [selectedIds, setSelectedIds] = useState(new Set());
     const [rowOverrides, setRowOverrides] = useState({});
     const [isProcessing, setIsProcessing] = useState(false);
@@ -35,16 +34,6 @@ export default function Escriturados({ auth, proposals = [], deededByMonth = [] 
             return next;
         });
     };
-
-    // Handle flash messages
-    useEffect(() => {
-        if (flash?.success) {
-            handleToast({ message: flash.success, type: 'success' });
-        }
-        if (flash?.error) {
-            handleToast({ message: flash.error, type: 'error' });
-        }
-    }, [flash]);
 
     const handleSelectAll = () => {
         if (selectedIds.size === proposals.length) {

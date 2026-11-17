@@ -539,10 +539,11 @@ test("uma resposta a caminho da pessoa ANTERIOR não aterra no painel da nova", 
     assert.ok(guarda < primeiraEscrita, "antes de escrever");
     assert.ok(guarda < primeiraFala, "e antes de falar — é a metade audível que escapa sem isto");
     // `true` e não `false`: devolver false punha quem chamou a repetir a
-    // pergunta da pessoa anterior pelo caminho alternativo.
+    // pergunta da pessoa anterior pelo caminho alternativo. Três: o fetch
+    // rejeitado (LF-100651: antes `return gen !== …`), a resposta e o fim do stream.
     assert.equal(
         (stream.match(/if \(gen !== turnGenRef\.current\) return true;/g) || []).length,
-        2,
+        3,
         "o stream desiste sem mandar o chamador repetir a pergunta"
     );
 });

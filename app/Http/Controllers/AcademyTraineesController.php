@@ -190,6 +190,8 @@ class AcademyTraineesController extends Controller
                 ->with(['validator:id,name', 'rejecter:id,name'])
                 ->first()
             : null;
+        // LF-100652 — o que o revisor viu: o Validar devolve-o e o servidor recusa se mudou.
+        $contract?->setAttribute('review_token', $contract->reviewToken());
         // LF-262 — surface the Formulário de Acompanhamento records on the
         // formando detail. DA-facing only; trainers don't see call records.
         $canSeeAcompanhamentos = $authUser->hasAnyRole(['CEO', 'SuperAdmin', 'AcademyDirector']);
@@ -432,6 +434,16 @@ class AcademyTraineesController extends Controller
 
         if (in_array($trainee->status, ['completed', 'failed'])) {
             return redirect()->back()->withErrors(['error' => 'Este formando já concluiu ou reprovou a formação.']);
+        }
+
+        // LF-100652 — com um contrato em curso a conversão é a validação (com os
+        // ficheiros revistos); a via manual fica só para quem não tem contrato.
+        $pending = AcademyConsultantContract::where('trainee_id', $trainee->id)
+            ->whereNull('contract_purged_at')
+            ->where('status', '!=', AcademyConsultantContract::STATUS_VALIDATED)
+            ->exists();
+        if ($pending) {
+            return redirect()->back()->withErrors(['error' => 'Este formando tem um contrato de consultor em curso: conclua-o pela validação do contrato.']);
         }
 
         $request->validate([

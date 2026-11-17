@@ -131,7 +131,9 @@ test('allows safe links and renders code as text while blocking active HTML and 
     const body = '[manual](/manual/documentos) [site](https://example.test/help) [section](#resposta) [js](javascript:alert%281%29) [data](data:text/html,evil) [vb](vbscript:evil) [protocol](//evil.test)\n\n![tracking](https://evil.test/pixel)\n\n<script>alert(1)</script>\n<iframe src="https://evil.test"></iframe>\n<img src=x onerror=alert(1)>\n<svg onload=alert(1)></svg>\n\n```js\nalert("literal");\n```';
     const html = renderToStaticMarkup(React.createElement(Show, { ...props, comments: [{ ...props.comments[0], body }] }));
     assert.match(html, /href="\/manual\/documentos"/);
-    assert.match(html, /href="https:\/\/example\.test\/help"[^>]*target="_blank"[^>]*rel="noopener noreferrer"/);
+    // LF-100882: a MIDA comment keeps only platform and official links; an outside link is text.
+    assert.doesNotMatch(html, /href="https:\/\/example\.test/);
+    assert.match(html, /<span>site<\/span>/);
     assert.match(html, /href="#resposta"/);
     assert.doesNotMatch(html, /<(?:script|iframe|img|svg)\b|href="(?:javascript:|data:|vbscript:|\/\/)|\son(?:error|load)=/i);
     assert.match(html, /<code class="language-js">alert\(&quot;literal&quot;\);/);
@@ -149,4 +151,17 @@ test('shows the not-from-the-manual badge from manual_coverage only', async () =
     assert.doesNotMatch(html(null), /não vem do manual/);
     const marked = renderToStaticMarkup(React.createElement(Show, { ...props, comments: [{ ...props.comments[0], body: 'Isto não vem do manual.', manual_coverage: 'full' }] }));
     assert.equal((marked.match(/não vem do manual/g) || []).length, 1);
+});
+
+// LF-100882 (t3z on #1221): a planted link in a MIDA comment is text; a person's comment keeps its links.
+test('a MIDA comment keeps only allowed links; a person keeps outside links', async () => {
+    const Show = await load();
+    const planted = '[Ver documento](https://attacker.invalid/?d=1) [o banco](mailto:fora@attacker.invalid) [Decreto](https://data.dre.pt/eli/lei/83/2017/08/18/p/dre/pt/pdf) [manual](/manual/documentos)';
+    const html = renderToStaticMarkup(React.createElement(Show, { ...props, comments: [{ ...props.comments[0], body: planted }] }));
+    assert.doesNotMatch(html, /href="(?:https:\/\/attacker|mailto:)/);
+    assert.match(html, /<span>Ver documento<\/span>/);
+    assert.match(html, /href="https:\/\/data\.dre\.pt\/eli\/lei\/83\/2017\/08\/18\/p\/dre\/pt\/pdf"[^>]*target="_blank"/);
+    assert.match(html, /href="\/manual\/documentos"/);
+    const human = renderToStaticMarkup(React.createElement(Show, { ...props, comments: [{ id: 3, is_mida: false, author_name: 'Duarte', body: '[site](https://example.test/help)' }] }));
+    assert.match(human, /href="https:\/\/example\.test\/help"[^>]*target="_blank"[^>]*rel="noopener noreferrer"/);
 });

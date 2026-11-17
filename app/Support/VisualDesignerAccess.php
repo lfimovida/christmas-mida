@@ -50,6 +50,14 @@ final class VisualDesignerAccess
         'terms-of-use',
     ];
 
+    /**
+     * Dentro de `mida.*`, o que continua recusado. LF-1676: as corridas do
+     * browser (portal da Real Vida); o papel nem tem a ferramenta.
+     */
+    public const DENIED_ROUTES = [
+        'mida.browser.*',
+    ];
+
     /** Rotas sem nome, por método + URI: o POST de «confirmar password». */
     public const ALLOWED_UNNAMED = [
         'POST confirmar-password',
@@ -92,6 +100,12 @@ final class VisualDesignerAccess
         $name = $route->getName();
         if ($name === null || $name === '') {
             return in_array(strtoupper($method).' '.$route->uri(), self::ALLOWED_UNNAMED, true);
+        }
+
+        foreach (self::DENIED_ROUTES as $pattern) {
+            if (\Illuminate\Support\Str::is($pattern, $name)) {
+                return false;
+            }
         }
 
         foreach (self::ALLOWED_ROUTES as $pattern) {
