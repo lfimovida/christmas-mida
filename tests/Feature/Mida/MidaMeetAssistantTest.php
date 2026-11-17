@@ -321,6 +321,28 @@ final class MidaMeetAssistantTest extends TestCase
         }
     }
 
+    /**
+     * LF-101055 (t40 LOW on #1453): the forced navigate_platform case. The loop
+     * refuses every MEETING_EXCLUDED_TOOLS call; the test above only forces
+     * remember/forget, so dropping navigate_platform from the list stayed green.
+     */
+    public function test_a_forced_navigate_platform_in_a_meeting_is_refused_with_the_switch_off_or_on(): void
+    {
+        foreach ([false, true] as $on) {
+            config(['services.mida_meet.voice_writes' => $on]);
+            $provider = (new MidaFakeProvider)
+                ->willCallTool('navigate_platform', ['destination' => 'processos'])
+                ->willAnswer('Ok.');
+            $this->app->instance(MidaProvider::class, $provider);
+
+            $response = $this->say($this->meeting(), 'Mida, abre os processos.')[0]->assertOk();
+
+            $this->assertNotContains('navigate_platform', $provider->offeredTools(0));
+            $this->assertSame([['error' => \App\Services\Mida\MidaChatService::MEETING_READ_ONLY]], $provider->toolResults(1), $on ? 'on' : 'off');
+            $this->assertStringNotContainsString('A abrir', (string) $response->getContent(), $on ? 'on' : 'off');
+        }
+    }
+
     // LF-100651 — o limite diário de mensagens da Mida vale para o organizador também aqui.
     public function test_an_organizer_over_the_daily_limit_gets_the_limit_message_and_no_provider_call(): void
     {
