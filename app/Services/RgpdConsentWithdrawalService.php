@@ -105,17 +105,20 @@ class RgpdConsentWithdrawalService
             return self::RESULT_NIF_MISMATCH;
         }
 
-        return self::withdrawConfirmed($consent, $request);
+        return self::withdrawConfirmed($consent, $request, $expectedToken);
     }
 
     /**
      * LF-100642: a retirada depois de a identidade estar confirmada — pelo
      * código de uso único (RgpdWithdrawalCode) ou pelo NIF em withdraw(). Quem
      * chama é que responde por essa confirmação.
+     * LF-100646: quem vem de um link público passa o token desse link; se uma
+     * correção de email o rodou entretanto, a retirada não acontece (404).
      */
-    public static function withdrawConfirmed(ProposalRgpdConsent $consent, Request $request): string
+    public static function withdrawConfirmed(ProposalRgpdConsent $consent, Request $request, ?string $expectedToken = null): string
     {
         $consent->refresh();
+        self::assertCurrentPublicToken($consent, $expectedToken);
         if ($consent->isRejected() || self::isAnonymised($consent)) {
             return self::hasPendingErasure((int) $consent->proposal_id) ? self::RESULT_PENDING_ERASURE : self::RESULT_ALREADY_WITHDRAWN;
         }
