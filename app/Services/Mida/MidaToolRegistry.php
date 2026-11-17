@@ -3528,7 +3528,7 @@ class MidaToolRegistry
             return $this->fail('Os documentos só se pedem ao proprietário na etapa «' . $stage . '».');
         }
         if (! filter_var($process->owner_email, FILTER_VALIDATE_EMAIL)) {
-            return $this->fail('Indica um email válido do proprietário antes de pedir os documentos do imóvel.');
+            return $this->fail('Indique um email válido do proprietário antes de pedir os documentos do imóvel.');
         }
         $owed = array_column($process->propertyDocumentsOwedByOwner(), 'title');
         if ($owed === []) {
