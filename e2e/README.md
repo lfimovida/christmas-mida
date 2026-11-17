@@ -33,7 +33,8 @@ npx playwright show-report           # relatório HTML da última corrida
 | `E2E_MICROSITE_SLUG` | Slug do microsite do Consultor de escrita (na staging). |
 | `E2E_<PAPEL>_EMAIL` / `_PASSWORD` | Conta só-leitura por papel (DEV). Lista dos 21 papéis em `e2e/helpers/env.ts`. |
 | `E2E_WRITE_<PAPEL>_EMAIL` / `_PASSWORD` | Conta de escrita por papel (staging). |
-| `E2E_EXPECT_INSURER` | `0` aceita o painel de erro da seguradora nos simuladores de seguros (staging sem credenciais Real Vida). Por omissão exige resultados. |
+| `E2E_REAL_INSURER` | `1` (SÓ numa demonstração combinada) faz os 4 testes «formulário até aos resultados» dos simuladores de seguros submeterem uma cotação real (chama a Real Vida). Por omissão o POST é respondido no navegador com dados sintéticos e uma guarda prova que nada chega ao servidor. Desligado no nightly. |
+| `E2E_EXPECT_INSURER` | Só com `E2E_REAL_INSURER=1`: `0` aceita o painel de erro da seguradora (staging sem credenciais Real Vida). Por omissão exige resultados. |
 
 **Passwords entre aspas**: um `#` sem aspas começa um comentário no dotenv.
 Papel sem par email/password = os testes desse papel são **saltados** (com a
