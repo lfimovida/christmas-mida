@@ -143,6 +143,10 @@ final class CapabilityCatalogue
         'mida.modo_deus' => 'Modo deus da Mida',
         'mida.reunioes' => 'Criar e acompanhar reuniões da Mida',
         'mida.reunioes_financeiro' => 'Consultar custos das reuniões da Mida',
+
+        // ----------------------------------------------------------- Marketing
+        // LF-1558 — Marketing → Estúdio (imagens por IA).
+        'marketing.estudio' => 'Gerar imagens no Estúdio de Marketing',
     ];
 
     /** @return list<string> */

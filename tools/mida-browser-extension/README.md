@@ -31,9 +31,41 @@ platform tab (the old bridge loses its connection when the extension reloads).
   «A Mida está a controlar este separador» with a «Parar» button, and a cursor dot
   that moves to the link ~600 ms before each click and highlights it.
 
+- Keep the run tab in its own tab group «Mida» (only that tab; your other tabs and
+  groups are never touched).
+- Pause when **you** use the run tab (LF-100714): a real click or key on the page
+  (`isTrusted`; Mida itself never fires events) switches the banner to «A Mida está em
+  pausa» with «Continuar» and «Parar». A command waits up to 25 s for «Continuar»;
+  without it the task ends (`paused_by_user`).
+- Limit every task to 10 minutes and 30 actions (start, open, click, fetch; reading a
+  page is free), whatever the platform asks (`run_limit`). «Parar» in the conversation
+  answers at once, even while a command waits on a pause.
+  A click, download or typing still in its cursor animation when «Parar» is pressed
+  (banner or conversation) is cancelled: nothing is typed, no link followed. A page
+  load already sent may still finish; the next command fails with `stopped_by_user`.
+- Block POST navigations from the run tab for the WHOLE task, the policy portal
+  included (declarativeNetRequest session rule, installed on a blank tab BEFORE the
+  first URL loads). Only the extension's own `__doPostBack` on the policy portal
+  lifts it, for that one navigation, and puts it back. If Chrome refuses the rules the
+  site is not opened (`rules_failed`); if it refuses to put the block back, the task
+  stops. The person's own form posts are blocked too while the task runs: «Parar»
+  gives them the tab back.
+- Check a field again right before typing (after the cursor animation): if the page
+  turned it into a password/card field, disabled it, added a postback handler or
+  swapped it, nothing is typed. If the person's click opens
+  another page in the Mida tab, the banner comes back on that page, still paused.
+
 ## What it cannot do (by design)
 
-- Type into fields, focus inputs, submit forms, click `<button>`, `<input>`,
+- Type anything but a short search/filter term (`type_text`, LF-100715) into a
+  field the last snapshot listed. Never into a password, card, one-time-code,
+  login/user-name, e-mail or NIF field, nor a field whose inline handler posts
+  back or submits (WebForms AutoPostBack). Typing fires one `input` event only:
+  no `change` (it runs AutoPostBack), no key, no Enter. Outside the policy portal
+  the server refuses personal data (NIF, phone, e-mail, IBAN) and a name taken
+  from the request that the page does not show (a heuristic: common Portuguese
+  names, or two such words).
+- Focus inputs, submit forms, click `<button>`, `<input>`,
   `<select>`, `<textarea>`, `<label>` or anything other than an `<a href>`.
   An `<a>` inside the page's `<form>` is fine (WebForms wraps every page in one);
   an `<a>` nested inside a control is not.
@@ -107,8 +139,8 @@ function mida(type, payload = {}) {
 | `fetch` | `{n, hosts, allowPostback}` (a link from the last snapshot; a `url` field is `bad_request`) | `{download: {filename, size, state}, snapshot}` |
 | `stop` | – | `{stopped: true}`; same as «Parar» |
 
-`allowPostback` must be exactly `true` for a postback link to be clicked (the
-platform sends `true`; the flag stays in the protocol).
+`allowPostback` must be exactly `true` for a postback link to be clicked, on the
+command AND on the `start` of the task (a command never widens its task).
 
 Snapshot:
 
@@ -137,11 +169,14 @@ otherwise `element_not_found`).
 
 Error codes: `stopped_by_user`, `host_not_allowed`, `no_run_tab`, `element_not_found`,
 `not_a_link`, `postback_not_allowed`, `load_timeout`, `fetch_failed`,
-`download_not_started`, `download_interrupted`, `bad_request`.
+`download_not_started`, `download_interrupted`, `bad_request`, `download_host_not_allowed`,
+`download_type_not_allowed` (LF-100716: whole-web download cancelled and deleted).
 
 ## Files
 
-- `manifest.json`: permissions `tabs`, `scripting`, `storage`, `downloads`.
+- `manifest.json`: permissions `tabs`, `scripting`, `storage`, `downloads`,
+  `declarativeNetRequestWithHostAccess` (LF-100716: while a whole-web run is active, session rules
+  on the run tab block page/frame/XHR requests to the denylist; removed when the run ends).
 - `lib.js`: pure logic (host check, link classification, click guard, snapshot capping,
   download matching, bridge filters, status logger). Used by the extension and the tests.
 - `background.js`: service worker (run tab, stopped state in `storage.session`, waits, downloads).

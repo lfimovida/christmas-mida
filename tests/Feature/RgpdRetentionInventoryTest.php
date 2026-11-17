@@ -631,8 +631,17 @@ class RgpdRetentionInventoryTest extends TestCase
 
     private const MAIL_GUARD = 'travão de logins de email (LF-100521): dados pessoais pseudonimizados das contas de email da equipa (sha256 sem sal do endereço na chave; valores: horas, ids aleatórios, pool), nunca de um titular; expurgo por expiração (contagens 1 h, versões 400 dias) e pelo mail-guard:prune diário';
 
+    /**
+     * LF-1558 — o Estúdio de Marketing: pedidos de imagens de cada colaborador
+     * (prompt, parâmetros, caminhos dos PNG gerados). Não pertence a um
+     * processo; o prompt pode nomear uma casa ou uma pessoa, por isso tem
+     * retenção própria por tempo — ver ::MARKETING_STUDIO_RETENTION.
+     */
+    private const ESTUDIO_MARKETING = 'Estúdio de Marketing (LF-1558): pedidos de imagens por IA de cada colaborador, sem ligação a um processo; retenção própria pelo marketing-studio:purge diário (MARKETING_STUDIO_RETENTION_DAYS, 365 d) — linha e ficheiros saem juntos, e pastas sem linha (pessoa apagada) também; apagar no histórico tira os ficheiros, o prompt e a casa e deixa só as contagens da quota (soft delete) até ao purge';
+
     /** Tabelas com texto livre que não guardam dados de um titular de crédito. */
     private const FREE_TEXT_ALLOWLIST = [
+        'marketing_studio_generations' => self::ESTUDIO_MARKETING,
         // LF-100521 — o travão de logins de email e o disjuntor (MailGuardStore).
         // Dados pessoais PSEUDONIMIZADOS: as chaves levam um sha256 sem sal do
         // endereço de cada conta (quem tem a lista de endereços reverte-o);
@@ -1186,6 +1195,28 @@ class RgpdRetentionInventoryTest extends TestCase
         '$meeting->eraseAssistantConversation();' => 'app/Models/MidaMeeting.php',
         '->deleteConversation($conversation,purgeOwnerQuarantine:false);' => 'app/Models/MidaMeeting.php',
     ];
+
+    /** LF-1558 — a retenção do Estúdio de Marketing, passo a passo (marcador => ficheiro). */
+    private const MARKETING_STUDIO_RETENTION = [
+        "Schedule::command('marketing-studio:purge')->dailyAt(" => 'routes/console.php',
+        "config('services.marketing_studio.retention_days',365)" => 'app/Console/Commands/PurgeMarketingStudio.php',
+        'MarketingStudioGeneration::withTrashed()->where(\'created_at\',\'<\',$cutoff)' => 'app/Console/Commands/PurgeMarketingStudio.php',
+        '$row->forceDeleteWithFiles()' => 'app/Console/Commands/PurgeMarketingStudio.php',
+        '$this->sweepOrphans($dry)' => 'app/Console/Commands/PurgeMarketingStudio.php',
+        "'retention_days'=>max(1,(int)EnvDefault::get('MARKETING_STUDIO_RETENTION_DAYS',365))" => 'config/services.php',
+    ];
+
+    public function test_the_marketing_studio_has_its_own_retention_and_it_is_scheduled(): void
+    {
+        foreach (self::MARKETING_STUDIO_RETENTION as $marker => $file) {
+            $flat = preg_replace('/\s+/', '', file_get_contents(base_path($file)));
+            $this->assertStringContainsString(
+                preg_replace('/\s+/', '', $marker),
+                $flat,
+                "A retenção do Estúdio de Marketing (LF-1558) perdeu um passo em {$file}: {$marker}",
+            );
+        }
+    }
 
     /**
      * LF-324 — a retenção dos rascunhos da emissão, passo a passo. Marcador =>
