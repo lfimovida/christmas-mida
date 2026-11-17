@@ -395,6 +395,15 @@ class MidaSystemPrompt
         if ($dashboard('dashboard.payments')) {
             $lines[] = 'Pagamentos → /painel/pagamentos.';
         }
+        // LF-101041 — o painel do agente de imobiliário (LF-100326): a mesma lista
+        // de papéis da rota (RealEstateAgentController::VIEWER_ROLES). Sem esta
+        // linha a Mida dizia ao agente que só teria leads «depois de ser
+        // convertido em consultor».
+        if ($routeRoles('real-estate-agent.leads')) {
+            $lines[] = 'Painel do agente de imobiliário → /agente-imobiliario/leads (as leads de imobiliário'
+                .($role === 'RealEstateAgent' ? ' do próprio: criar, editar e apagar' : ' dos agentes, só leitura')
+                .') e /agente-imobiliario/estatisticas (estatísticas). Não é o Centro de Leads (/leads) do crédito e seguros.';
+        }
 
         return 'MAPA DA PLATAFORMA (os ecrãs que este perfil tem; para encaminhar quando não tiver ferramenta; use search_user_manual para os passos): '
             .implode(' ', $lines).' '
