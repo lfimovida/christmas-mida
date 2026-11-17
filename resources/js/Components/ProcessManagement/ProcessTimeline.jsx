@@ -157,7 +157,7 @@ export function Entry({ item, highlighted = false, expanded, onToggle, proposalI
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                     <span className="text-sm font-bold text-neutral-900 break-words">{item.author.name}</span>
                     {item.author.role && <span className="text-[11px] text-neutral-500">{item.author.role}</span>}
-                    <span className="text-[11px] text-neutral-400">· {src.one}</span>
+                    <span className="text-[11px] text-neutral-500">· {src.one}</span>
                     {item.direction && DIRECTIONS[item.direction] && <Chip>{clientNote || DIRECTIONS[item.direction]}</Chip>}
                     {meta.whatsapp && <Chip tone={meta.whatsapp.tone}>WhatsApp: {meta.whatsapp.label}</Chip>}
                     {item.status && <Chip tone={item.status.tone}>{item.status.label}</Chip>}
@@ -201,9 +201,9 @@ export function Entry({ item, highlighted = false, expanded, onToggle, proposalI
                         {meta.cc?.length ? ` · Cc: ${meta.cc.join(", ")}` : ""}
                     </p>
                 )}
-                {source === "whatsapp" && meta.phone && <p className="text-[11px] text-neutral-400">{meta.to_holder ? `(para ${meta.to_holder}) · ` : ""}{meta.phone}</p>}
+                {source === "whatsapp" && meta.phone && <p className="text-[11px] text-neutral-500">{meta.to_holder ? `(para ${meta.to_holder}) · ` : ""}{meta.phone}</p>}
                 {/* LF-1469 (decisão 5): por onde saiu ou entrou. */}
-                {item.channel?.label && <p className="text-[11px] text-neutral-400" data-testid="tl-channel">{item.channel.label}</p>}
+                {item.channel?.label && <p className="text-[11px] text-neutral-500" data-testid="tl-channel">{item.channel.label}</p>}
                 {source === "client_email" && meta.attachments_count > 0 && (
                     <p className="mt-1 text-[11px] text-neutral-500 break-words">
                         <FaPaperclip className="inline mr-1" aria-hidden="true" />
@@ -236,7 +236,7 @@ export function Entry({ item, highlighted = false, expanded, onToggle, proposalI
                     )
                 )}
                 {(audience || via) && (
-                    <p className="mt-1 text-[11px] text-neutral-400">
+                    <p className="mt-1 text-[11px] text-neutral-500">
                         {audience && <>Para: {audience}</>}
                         {audience && via && " · "}
                         {via && <>Via: {via}</>}
@@ -380,7 +380,7 @@ export function FilterChips({ chips, total, active, onPick }) {
                     >
                         {Icon && <Icon aria-hidden="true" />}
                         {c.label}
-                        <span className={on ? "text-white/80" : "text-neutral-400"}>{c.count}</span>
+                        <span className={on ? "text-white/80" : "text-neutral-500"}>{c.count}</span>
                     </button>
                 );
             })}
@@ -739,7 +739,7 @@ export default function ProcessTimeline({
                         <div className={loading ? "opacity-60 transition-opacity" : "transition-opacity"}>
                             {groups.map((g) => (
                                 <section key={g.day} aria-label={dayLabel(g.day)} className="mb-2">
-                                    <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-neutral-400">{dayLabel(g.day)}</p>
+                                    <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-neutral-500">{dayLabel(g.day)}</p>
                                     {/* LF-100578: o resumo do dia da MIDA, como no antigo «Email do processo»:
                                         só nos dias com emails da caixa à vista e para quem vê o email do processo. */}
                                     {emailCtx && dayHasMailboxEmail(g) && (
@@ -809,7 +809,7 @@ export default function ProcessTimeline({
                     {emailCtx && (
                     <details className="mt-5 rounded-2xl border border-dashed border-neutral-300 bg-neutral-50 px-4 py-3" data-testid="timeline-candidates">
                         <summary className="cursor-pointer text-sm font-bold text-neutral-700">
-                            Emails que podem ser deste processo <span className="font-normal text-neutral-400">({data.candidates.length})</span>
+                            Emails que podem ser deste processo <span className="font-normal text-neutral-500">({data.candidates.length})</span>
                         </summary>
                         {data.candidates.length === 0 ? (
                             <p className="mt-2 text-xs text-neutral-500">Quando a triagem encontrar emails que possam pertencer a este processo, aparecem aqui para confirmares ou rejeitares. Nada entra na timeline sem a tua confirmação.</p>
