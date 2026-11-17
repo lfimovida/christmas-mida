@@ -860,9 +860,10 @@ test('#1176 (Vitor 17/11): back after a followed link reopens the page the run l
   assert.deepEqual(w.calls.back, [], 'the tab history (which Chrome skipped) is not used');
   // Nothing left to go back to inside the run: the tab history answers (here none).
   assert.equal((await w.send('back', { hosts: H })).error, 'no_history');
-  // A new run never inherits the old run's pages.
-  await w.send('click', { n: 1, hosts: H });
-  await w.send('start', SITE_START);
+  // A new run never inherits the old run's pages (the old one left PAGE; the new one starts on DOC).
+  w.tabs.get(10).url = PAGE;
+  assert.equal((await w.send('click', { n: 1, hosts: H })).result.url, DOC);
+  await w.send('start', { ...SITE_START, url: DOC });
   assert.equal((await w.send('back', { hosts: H })).error, 'no_history');
 });
 
