@@ -4,6 +4,7 @@ namespace App\Http\Middleware;
 
 use Closure;
 use Illuminate\Http\Request;
+use Illuminate\Routing\Route;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
@@ -13,17 +14,56 @@ use Symfony\Component\HttpFoundation\Response;
  * O <meta name="referrer"> do LF-100874 cobre o HTML; este cabeçalho cobre
  * também os redirecionamentos e os ficheiros que essas páginas servem
  * (PDF, imagens do Cartão de Cidadão), onde não há <meta>.
+ *
+ * LF-101053 — without a Referer, `back()` after a write on these pages fell back
+ * to the session's last full-page GET: the PDF opened with «Ver» (the Inertia
+ * request then looped on it) or another client link open in the same browser.
+ * A write that arrives with no Referer is answered as if it came from its own
+ * link page, so every `back()` (controllers, validation, rate limiters) returns
+ * there. Nothing leaves the server: the browser still sends no Referer.
  */
 class NoReferrerOnTokenRoutes
 {
     public function handle(Request $request, Closure $next): Response
     {
+        $route = $request->route();
+        $token = $route instanceof Route ? $route->parameter('token') : null;
+
+        if ($token !== null && ! $request->isMethodSafe() && blank($request->headers->get('referer'))
+            && ($page = $this->linkPage($route, (string) $token)) !== null) {
+            $request->headers->set('referer', $page);
+        }
+
         $response = $next($request);
 
-        if ($request->route()?->parameter('token') !== null) {
+        if ($token !== null) {
             $response->headers->set('Referrer-Policy', 'no-referrer');
         }
 
         return $response;
+    }
+
+    /**
+     * The link's own page: the route's URI cut right after `{token}`
+     * (`publico/docs/{token}/upload` → `/publico/docs/<token>`), only when that
+     * page is a GET route of this app.
+     */
+    private function linkPage(Route $route, string $token): ?string
+    {
+        $uri = $route->uri();
+        $cut = strpos($uri, '{token}');
+        if ($cut === false) {
+            return null;
+        }
+
+        $path = '/'.ltrim(str_replace('{token}', rawurlencode($token), substr($uri, 0, $cut + strlen('{token}'))), '/');
+
+        try {
+            app('router')->getRoutes()->match(Request::create($path, 'GET'));
+        } catch (\Throwable) {
+            return null;
+        }
+
+        return url($path);
     }
 }
