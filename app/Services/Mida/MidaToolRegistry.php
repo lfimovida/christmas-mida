@@ -527,7 +527,9 @@ class MidaToolRegistry
             $name === 'get_academy_overview' => $this->roleRouteAllowed($user, 'academy.dashboard'),
             $name === 'list_academy_classes' => $this->roleRouteAllowed($user, 'academy.classes.index'),
             $name === 'list_academy_trainees' => $this->roleRouteAllowed($user, 'academy.trainees.index'),
-            $name === 'get_my_consultant_contract' => $user->getRoleNames()->intersect(['Trainee', ...AcademyTrainee::POST_TRAINEE_ROLES])->isNotEmpty(),
+            // The menu's own rule (HandleInertiaRequests): Trainee, or whoever was
+            // converted with a signed contract, whatever the current role (t41 17/11).
+            $name === 'get_my_consultant_contract' => \App\Support\ConsultantContractAccess::allows($user),
             // LF-100886 — the trainer's «Formandos» screen, nothing wider.
             $name === 'list_my_trainees' => $this->roleRouteAllowed($user, 'academy.trainer.trainees.index'),
             $name === 'list_upcoming_trainings' => $this->roleRouteAllowed($user, 'academy.trainee.schedule')

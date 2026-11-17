@@ -151,6 +151,9 @@ class MidaAcademyTraineeReadsTest extends TestCase
         AcademyConsultantContract::create(['trainee_id' => $was->id, 'status' => AcademyConsultantContract::STATUS_VALIDATED,
             'signed_contract_path' => 'contracts/signed.pdf', 'submitted_at' => now()->subDays(5), 'validated_at' => now()->subDays(4)]);
         [$plain] = $this->makeTrainee('Rui Consultor', 'Consultant', 'in_training');
+        // The contract's model events rewrite users.academy_contract_id (the menu's rule): reload.
+        $converted->refresh();
+        $this->assertTrue(\App\Support\ConsultantContractAccess::allows($converted), 'fixture: the menu offers the contract page');
 
         [$ok, $data, $raw] = $this->runTool('get_my_consultant_contract', $converted);
         $this->assertTrue($ok, $raw);
