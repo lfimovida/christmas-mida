@@ -77,7 +77,7 @@ class MidaRealEstateOfferDecisionToolTest extends TestCase
 
     public function test_an_ambiguous_name_lists_the_matches_instead_of_choosing(): void
     {
-        [$ok, $data] = $this->tool($this->consultant, ['decision' => 'aceitar', 'offer' => 'SINTETICO', 'dry_run' => false]);
+        [$ok, $data] = $this->tool($this->consultant, ['decision' => 'aceitar', 'offer' => 'SINTETICO', 'dry_run' => true]);
 
         $this->assertTrue($ok);
         $this->assertSame('choose_offer', $data['status']);
@@ -105,7 +105,7 @@ class MidaRealEstateOfferDecisionToolTest extends TestCase
         $this->assertTrue($ok);
         $this->assertStringContainsString('Ana Compradora SINTETICO', $data['preview']['atenção']);
 
-        [$ok] = $this->tool($this->consultant, ['decision' => 'aceitar', 'offer' => 'Bruno', 'dry_run' => false]);
+        [$ok] = $this->tool($this->consultant, ['decision' => 'aceitar', 'offer' => (string) $this->bruno->id, 'dry_run' => false]);
         $this->assertTrue($ok);
         $this->assertSame('aceite', $this->bruno->fresh()->status());
         $this->assertSame('registada', $this->ana->fresh()->status());
@@ -119,7 +119,7 @@ class MidaRealEstateOfferDecisionToolTest extends TestCase
         $this->assertSame('missing_fields', $data['status']);
         $this->assertSame(['reason'], array_column($data['missing_fields'], 'field'));
 
-        [$ok] = $this->tool($this->consultant, ['decision' => 'recusar', 'offer' => 'Ana', 'reason' => 'Valor abaixo do mínimo do proprietário', 'dry_run' => false]);
+        [$ok] = $this->tool($this->consultant, ['decision' => 'recusar', 'offer' => (string) $this->ana->id, 'reason' => 'Valor abaixo do mínimo do proprietário', 'dry_run' => false]);
         $this->assertTrue($ok);
         $ana = $this->ana->fresh();
         $this->assertSame('recusada', $ana->status());
@@ -208,7 +208,7 @@ class MidaRealEstateOfferDecisionToolTest extends TestCase
         $this->assertStringContainsString('Já existe um processo de crédito aberto', $data['error'] ?? '');
 
         // A mesma proposta sobre a qual o crédito abriu continua a poder ser aceite.
-        [$ok] = $this->tool($this->consultant, ['decision' => 'aceitar', 'offer' => 'Ana', 'dry_run' => false]);
+        [$ok] = $this->tool($this->consultant, ['decision' => 'aceitar', 'offer' => (string) $this->ana->id, 'dry_run' => false]);
         $this->assertTrue($ok);
         $this->assertSame('aceite', $this->ana->fresh()->status());
     }
@@ -233,5 +233,40 @@ class MidaRealEstateOfferDecisionToolTest extends TestCase
         $this->assertFalse($ok);
         $this->assertStringContainsString('aceitar, recusar ou retirada', $data['error'] ?? '');
         $this->assertSame(2, $this->process->offers()->live()->count());
+    }
+
+    /** t3z (MED) — uma só proposta e nenhuma indicada: lista, não escolhe. */
+    public function test_a_single_eligible_offer_is_still_listed_not_picked(): void
+    {
+        $this->bruno->update(['withdrawn_at' => now()]);
+
+        [$ok, $data] = $this->tool($this->consultant, ['decision' => 'aceitar', 'dry_run' => true]);
+
+        $this->assertTrue($ok, json_encode($data));
+        $this->assertSame('choose_offer', $data['status']);
+        $this->assertSame([$this->ana->id], array_column($data['offers'], 'id'));
+    }
+
+    /** t3z (MED) — a escrita fica presa ao id pré-visualizado: A retirada + B nova entre preview e confirmação não aceita B. */
+    public function test_the_write_needs_the_previewed_id_never_a_name_or_nothing(): void
+    {
+        $this->bruno->update(['withdrawn_at' => now()]);
+        [$ok, $data] = $this->tool($this->consultant, ['decision' => 'aceitar', 'offer' => 'Ana', 'dry_run' => true]);
+        $this->assertTrue($ok, json_encode($data));
+        $this->assertSame('#'.$this->ana->id, $data['preview']['proposta']);
+
+        $this->ana->update(['withdrawn_at' => now()]);
+        $carla = $this->makeRegisteredOffer($this->process, ['buyer_name' => 'Ana Segunda SINTETICO']);
+
+        foreach (['Ana', '', null] as $ref) {
+            [$ok, $data] = $this->tool($this->consultant, array_filter(['decision' => 'aceitar', 'offer' => $ref, 'dry_run' => false], fn ($v) => $v !== null));
+            $this->assertFalse($ok, var_export($ref, true));
+            $this->assertStringContainsString('id da proposta mostrado na pré-visualização', $data['error'] ?? '');
+        }
+        [$ok, $data] = $this->tool($this->consultant, ['decision' => 'aceitar', 'offer' => (string) $this->ana->id, 'dry_run' => false]);
+        $this->assertFalse($ok);
+        $this->assertStringContainsString('Retirada', $data['error'] ?? '');
+        $this->assertNull($carla->fresh()->accepted_at);
+        $this->assertSame(0, $this->process->offers()->whereNotNull('accepted_at')->count());
     }
 }

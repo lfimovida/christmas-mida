@@ -3209,7 +3209,14 @@ class MidaToolRegistry
             : ! in_array($o->status(), ['recusada', 'retirada'], true))->values();
 
         $offerRef = trim((string) ($args['offer'] ?? ''));
-        $matches = $offerRef === '' ? $eligible : (ctype_digit($offerRef)
+        // t3z (MED): a gravação só aceita o id da proposta pré-visualizada. Um
+        // nome (ou nada) só serve para pré-visualizar ou listar: entre a
+        // pré-visualização e a confirmação pode ter entrado outra proposta.
+        if (! $this->isDryRun($args) && ! ctype_digit($offerRef)) {
+            return $this->fail('Para gravar, indique o id da proposta mostrado na pré-visualização (chame primeiro com dry_run=true).');
+        }
+        // Sem proposta indicada a Mida lista sempre, mesmo havendo uma só: nunca escolhe.
+        $matches = $offerRef === '' ? collect() : (ctype_digit($offerRef)
             ? $offers->where('id', (int) $offerRef)->values()
             : $eligible->filter(fn ($o) => str_contains(mb_strtolower((string) $o->buyer_name), mb_strtolower($offerRef)))->values());
 
@@ -5196,14 +5203,14 @@ class MidaToolRegistry
                 'roles' => '*',
                 'def' => [
                     'name' => 'decide_real_estate_offer',
-                    'description' => 'Aceita, recusa ou marca como retirada (o comprador desistiu) uma proposta de compra num processo de IMOBILIÁRIO, como os botões do ecrã. Sem proposta indicada, ou se o nome corresponder a mais de uma, devolve a lista para perguntar ao utilizador qual: nunca escolha por ele. Recusar exige um motivo. Não envia nada ao proprietário. ESCRITA: chame primeiro com dry_run=true para pré-visualizar; só após confirmação do utilizador chame com dry_run=false.',
+                    'description' => 'Aceita, recusa ou marca como retirada (o comprador desistiu) uma proposta de compra num processo de IMOBILIÁRIO, como os botões do ecrã. Sem proposta indicada, ou se o nome corresponder a mais de uma, devolve a lista para perguntar ao utilizador qual: nunca escolha por ele. Para gravar (dry_run=false) passe o id da proposta que foi pré-visualizada. Recusar exige um motivo. Não envia nada ao proprietário. ESCRITA: chame primeiro com dry_run=true para pré-visualizar; só após confirmação do utilizador chame com dry_run=false.',
                     'parameters' => [
                         'type' => 'object',
                         'required' => ['process', 'decision', 'dry_run'],
                         'properties' => [
                             'process' => ['type' => 'string', 'description' => 'Número do processo de Imobiliário (como aparece no ecrã) ou o seu id.'],
                             'decision' => ['type' => 'string', 'enum' => ['aceitar', 'recusar', 'retirada'], 'description' => 'aceitar, recusar, ou retirada (o comprador desistiu).'],
-                            'offer' => ['type' => 'string', 'description' => 'Id da proposta (da lista devolvida) ou o nome do comprador.'],
+                            'offer' => ['type' => 'string', 'description' => 'Id da proposta (da lista ou da pré-visualização). O nome do comprador só serve com dry_run=true; para gravar, o id pré-visualizado.'],
                             'reason' => ['type' => 'string', 'description' => 'Motivo (obrigatório para recusar; opcional para retirada; até 500 caracteres).'],
                             'dry_run' => ['type' => 'boolean', 'description' => 'true = pré-visualizar (obrigatório na 1ª chamada); false = gravar.'],
                         ],
