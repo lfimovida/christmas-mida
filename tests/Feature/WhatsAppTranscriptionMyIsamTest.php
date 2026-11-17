@@ -6,6 +6,7 @@ use App\Models\WhatsAppMessage;
 use App\Services\Speech\SpeechTranscriber;
 use App\Services\WhatsAppMediaService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Foundation\Testing\RefreshDatabaseState;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Tests\Concerns\MakesWhatsAppMediaProcesses;
@@ -67,6 +68,10 @@ class WhatsAppTranscriptionMyIsamTest extends TestCase
             $this->assertNull($row->transcription);
             $this->assertSame(WhatsAppMediaService::STATUS_PURGED, $row->media_status);
         } finally {
+            // LF-101067: this test runs outside a transaction ($connectionsToTransact = []),
+            // so its rows stay committed; make the next RefreshDatabase test migrate afresh
+            // (the suite runs WhatsAppTranscriptionTest right after and its webhook found them).
+            RefreshDatabaseState::$migrated = false;
             if ($engineChanged) {
                 DB::statement('ALTER TABLE whatsapp_messages ENGINE=InnoDB');
                 foreach ($foreignKeys as $foreignKey) {
