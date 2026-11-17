@@ -194,6 +194,8 @@ class MidaToolRegistry
         'create_real_estate_process' => 'A criar o processo de Imobiliário…',
         'request_real_estate_property_documents' => 'A pedir os documentos do imóvel ao proprietário…',
         'remind_real_estate_owner' => 'A enviar o lembrete ao proprietário…',
+        'update_real_estate_priority' => 'A mudar a prioridade do processo de Imobiliário…',
+        'update_real_estate_pending_side' => 'A mudar a pendência do processo de Imobiliário…',
         'send_real_estate_rgpd' => 'A enviar o pedido RGPD ao proprietário…',
         'add_real_estate_offer' => 'A registar a proposta de compra…',
         'create_house' => 'A criar o imóvel (rascunho)…',
@@ -489,6 +491,8 @@ class MidaToolRegistry
         'send_real_estate_rgpd',
         // LF-1836 (LF-1825, imobiliário)
         'remind_real_estate_owner',
+        // LF-1839 (LF-1825, imobiliário)
+        'update_real_estate_priority', 'update_real_estate_pending_side',
         // LF-1830 (LF-1825, imobiliário)
         'add_real_estate_offer',
         // LF-1829 (LF-1825 #23)
@@ -565,6 +569,8 @@ class MidaToolRegistry
             // LF-1836 — quem abre os Processos de Imobiliário (o checkAccess da rota);
             // o processo, a regra canEdit 'reminders' e o que está do lado do proprietário são verificados na execução.
             $name === 'remind_real_estate_owner' => \App\Http\Controllers\RealEstateProcessController::canOpen($user),
+            // LF-1839 — quem abre os Processos de Imobiliário; o processo e a regra canEdit na execução.
+            $name === 'update_real_estate_priority', $name === 'update_real_estate_pending_side' => \App\Http\Controllers\RealEstateProcessController::canOpen($user),
             // LF-1830 — quem abre os Processos de Imobiliário (o checkAccess da rota);
             // o processo, a regra das propostas e o bloqueio da etapa são verificados na execução.
             $name === 'add_real_estate_offer' => \App\Http\Controllers\RealEstateProcessController::canOpen($user),
@@ -1135,6 +1141,8 @@ class MidaToolRegistry
                 'request_real_estate_property_documents' => $this->requestRealEstatePropertyDocuments($args, $user),
                 'send_real_estate_rgpd' => $this->sendRealEstateRgpd($args, $user),
                 'remind_real_estate_owner' => $this->remindRealEstateOwner($args, $user),
+                'update_real_estate_priority' => $this->updateRealEstatePriority($args, $user),
+                'update_real_estate_pending_side' => $this->updateRealEstatePendingSide($args, $user),
                 'add_real_estate_offer' => $this->addRealEstateOffer($args, $user),
                 'create_house' => $this->createHouse($args, $user),
                 'add_real_estate_note' => $this->addRealEstateNote($args, $user),
@@ -3452,6 +3460,106 @@ class MidaToolRegistry
         return $this->invokeController(
             fn () => app(\App\Http\Controllers\RealEstateProcessController::class)
                 ->storeOffer($this->makeRequest($payload, $user), $process->id),
+            $user
+        );
+    }
+
+    /** LF-1839 — o processo de Imobiliário no âmbito da página (visibleTo), por número ou id. */
+    private function visibleRealEstateProcess(array $args, User $user): ?\App\Models\RealEstateProcess
+    {
+        $ref = trim((string) ($args['process'] ?? ''));
+        if ($ref === '') {
+            return null;
+        }
+        $visible = \App\Models\RealEstateProcess::query()->visibleTo($user);
+
+        return ctype_digit($ref)
+            ? (clone $visible)->whereKey((int) $ref)->first() ?? (clone $visible)->where('number', $ref)->first()
+            : (clone $visible)->where('number', $ref)->first();
+    }
+
+    /**
+     * LF-1839 (LF-1825, imobiliário) — o seletor «Prioridade» do detalhe. A
+     * regra do ecrã (canEdit) vem antes da pré-visualização; a escrita é a
+     * ação real (RealEstateProcessController::updatePriority).
+     */
+    private function updateRealEstatePriority(array $args, User $user): array
+    {
+        $process = $this->visibleRealEstateProcess($args, $user);
+        if (! $process) {
+            return $this->fail('Processo de Imobiliário não encontrado ou sem acesso.');
+        }
+        if (! app(\App\Http\Controllers\RealEstateProcessController::class)->canSetPriority($process)) {
+            return $this->fail('Não tens permissão para alterar a prioridade deste processo.');
+        }
+        $priority = (string) ($args['priority'] ?? '');
+        $labels = \App\Models\RealEstateProcess::PRIORITY_LABELS;
+        if (! in_array($priority, \App\Models\RealEstateProcess::PRIORITIES, true)) {
+            return $this->fail('Prioridade inválida. Use uma de: '.implode(', ', \App\Models\RealEstateProcess::PRIORITIES).'.');
+        }
+        if ($process->priority === $priority) {
+            return $this->fail('O processo já tem a prioridade «'.$labels[$priority].'».');
+        }
+
+        if ($this->isDryRun($args)) {
+            return $this->preview('update_real_estate_priority', [
+                'processo' => $process->number ?? $process->id,
+                'prioridade atual' => $labels[$process->priority] ?? (string) $process->priority,
+                'nova prioridade' => $labels[$priority],
+            ]);
+        }
+
+        return $this->invokeController(
+            fn () => app(\App\Http\Controllers\RealEstateProcessController::class)
+                ->updatePriority($this->makeRequest(['priority' => $priority], $user), $process->id),
+            $user
+        );
+    }
+
+    /**
+     * LF-1839 (LF-1825, imobiliário) — o seletor «Pendência» do detalhe: L&F,
+     * Consultor, Proprietário, ou Automático (volta a seguir a etapa). A regra
+     * do ecrã (canEdit) vem antes da pré-visualização; a escrita é a ação real
+     * (RealEstateProcessController::updatePendingSide).
+     */
+    private function updateRealEstatePendingSide(array $args, User $user): array
+    {
+        $process = $this->visibleRealEstateProcess($args, $user);
+        if (! $process) {
+            return $this->fail('Processo de Imobiliário não encontrado ou sem acesso.');
+        }
+        if (! app(\App\Http\Controllers\RealEstateProcessController::class)->canSetPendingSide($process)) {
+            return $this->fail('Não tens permissão para alterar a pendência deste processo.');
+        }
+        $side = (string) ($args['pending_side'] ?? '');
+        $labels = ['LF' => 'L&F', 'C' => 'Consultor', 'Proprietário' => 'Proprietário'];
+        if (! in_array($side, [...\App\Models\RealEstateProcess::PENDING_SIDES, 'Auto'], true)) {
+            return $this->fail('Pendência inválida. Use uma de: LF, C, Proprietário, Auto.');
+        }
+        $manual = (bool) $process->pending_side_manual;
+        $current = ($labels[$process->pending_side] ?? ($process->pending_side ?: '—')).($manual ? ' (fixada à mão)' : ' (automática, pela etapa)');
+        if ($side === 'Auto' && ! $manual) {
+            return $this->fail('A pendência deste processo já segue a etapa (automática).');
+        }
+        if ($side !== 'Auto' && $manual && $process->pending_side === $side) {
+            return $this->fail('A pendência deste processo já está fixada em «'.$labels[$side].'».');
+        }
+
+        if ($this->isDryRun($args)) {
+            $auto = \App\Models\RealEstateProcess::pendingSideForStage($process->stage);
+
+            return $this->preview('update_real_estate_pending_side', [
+                'processo' => $process->number ?? $process->id,
+                'pendência atual' => $current,
+                'nova pendência' => $side === 'Auto'
+                    ? 'automática, pela etapa'.($auto !== null ? ' → '.$labels[$auto] : '')
+                    : $labels[$side].' (fixada à mão: deixa de mudar com a etapa)',
+            ]);
+        }
+
+        return $this->invokeController(
+            fn () => app(\App\Http\Controllers\RealEstateProcessController::class)
+                ->updatePendingSide($this->makeRequest(['pending_side' => $side], $user), $process->id),
             $user
         );
     }
@@ -5879,6 +5987,38 @@ class MidaToolRegistry
                         'properties' => [
                             'process' => ['type' => 'string', 'description' => 'Número do processo de Imobiliário (como aparece no ecrã) ou o seu id.'],
                             'dry_run' => ['type' => 'boolean', 'description' => 'true = pré-visualizar (obrigatório na 1ª chamada); false = enviar.'],
+                        ],
+                    ],
+                ],
+            ],
+            'update_real_estate_priority' => [
+                'roles' => '*',
+                'def' => [
+                    'name' => 'update_real_estate_priority',
+                    'description' => 'Altera a PRIORIDADE de um processo de IMOBILIÁRIO (não de crédito), como o seletor «Prioridade» no ecrã. ESCRITA: chame primeiro com dry_run=true para pré-visualizar; só após confirmação do utilizador chame com dry_run=false.',
+                    'parameters' => [
+                        'type' => 'object',
+                        'required' => ['process', 'priority', 'dry_run'],
+                        'properties' => [
+                            'process' => ['type' => 'string', 'description' => 'Número do processo de Imobiliário (como aparece no ecrã) ou o seu id.'],
+                            'priority' => ['type' => 'string', 'enum' => ['muito_alta', 'alta', 'media', 'baixa']],
+                            'dry_run' => ['type' => 'boolean', 'description' => 'true = pré-visualizar (obrigatório na 1ª chamada); false = gravar.'],
+                        ],
+                    ],
+                ],
+            ],
+            'update_real_estate_pending_side' => [
+                'roles' => '*',
+                'def' => [
+                    'name' => 'update_real_estate_pending_side',
+                    'description' => 'Altera de que lado está a PENDÊNCIA de um processo de IMOBILIÁRIO (não de crédito), como o seletor «Pendência» no ecrã: LF (L&F), C (consultor), Proprietário, ou Auto (volta a seguir a etapa). ESCRITA: chame primeiro com dry_run=true para pré-visualizar; só após confirmação do utilizador chame com dry_run=false.',
+                    'parameters' => [
+                        'type' => 'object',
+                        'required' => ['process', 'pending_side', 'dry_run'],
+                        'properties' => [
+                            'process' => ['type' => 'string', 'description' => 'Número do processo de Imobiliário (como aparece no ecrã) ou o seu id.'],
+                            'pending_side' => ['type' => 'string', 'enum' => ['LF', 'C', 'Proprietário', 'Auto']],
+                            'dry_run' => ['type' => 'boolean', 'description' => 'true = pré-visualizar (obrigatório na 1ª chamada); false = gravar.'],
                         ],
                     ],
                 ],
