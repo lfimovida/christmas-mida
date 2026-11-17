@@ -1,0 +1,337 @@
+// LF-100716 (TOConline, 13/11) — single-page apps: a snapshot reads OPEN shadow
+// roots (capped; closed roots stay invisible) and hash-route links («#/faturas»)
+// become followable links. Still only <a href>: no buttons, typing or submit.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import { loadLib, el, src } from './helpers.mjs';
+
+const L = loadLib();
+const TOC = 'https://app.toconline.pt/';
+const WEBCTX = { pageUrl: `${TOC}#/inicio`, web: true, allow: ['app.toconline.pt'] };
+
+// ------------------------------------------------------------- fake DOM
+// Elements: {tag, attrs, children, text, shadow: [children] (open), closed: [children]}.
+// querySelectorAll on a root walks its own tree only (never into a shadow root), like the DOM.
+
+function build(spec, parent, parentNode) {
+  const attrs = { ...(spec.attrs || {}) };
+  const e = {
+    tagName: spec.tag.toUpperCase(), parentElement: parent, parentNode: parentNode || parent, isConnected: true,
+    getAttribute: (k) => (k in attrs ? attrs[k] : null), setAttribute: (k, v) => { attrs[k] = String(v); },
+    removeAttribute: (k) => { delete attrs[k]; }, getClientRects: () => [1],
+    scrollIntoView() {}, getBoundingClientRect: () => ({ left: 0, top: 0, width: 10, height: 10 }), innerText: spec.text || '',
+    shadowRoot: null, children: [], texts: [],
+  };
+  if (spec.text) e.texts.push({ nodeValue: spec.text, parentElement: e });
+  e.children = (spec.children || []).map((c) => build(c, e));
+  if (spec.shadow) e.shadowRoot = makeRoot(spec.shadow, e);
+  if (spec.closed) makeRoot(spec.closed, e); // attached but closed: el.shadowRoot stays null
+  return e;
+}
+
+function makeRoot(children, host) {
+  const root = { host, kids: [] };
+  root.kids = children.map((c) => build(c, null, root));
+  root.querySelectorAll = (sel) => select(root.kids, sel);
+  return root;
+}
+
+function walk(list, out) { for (const e of list) { out.push(e); walk(e.children, out); } return out; }
+
+function select(kids, sel) {
+  const all = walk(kids, []);
+  const r = sel === '*' ? all : sel === 'a[href]' ? all.filter((e) => e.tagName === 'A' && e.getAttribute('href') !== null)
+    : sel === '[data-mida-n]' ? all.filter((e) => e.getAttribute('data-mida-n') !== null) : [];
+  r.forEach = Array.prototype.forEach;
+  return r;
+}
+
+function fakeDocument(bodyChildren, url = `${TOC}#/inicio`) {
+  const doc = makeRoot([{ tag: 'body', children: bodyChildren }], null);
+  delete doc.host;
+  doc.body = doc.kids[0];
+  doc.documentElement = doc.body;
+  doc.title = 'TOConline';
+  doc.createTreeWalker = (root) => {
+    const nodes = walk(root === doc.body ? [doc.body] : root.kids, []).flatMap((e) => e.texts);
+    let i = 0;
+    return { nextNode: () => nodes[i++] || null };
+  };
+  doc.createElement = () => ({ setAttribute() {}, style: {}, isConnected: true, remove() {},
+    attachShadow: () => ({ set innerHTML(v) {}, querySelector: () => ({ addEventListener() {}, style: {} }) }) });
+  doc.body.appendChild = () => {};
+  return { doc, location: { href: url, assign: (u) => { assigned.push(u); } } };
+}
+const assigned = [];
+
+function runDriver(bodyChildren, url) {
+  const { doc, location } = fakeDocument(bodyChildren, url);
+  const ctx = { document: doc, location, URL, console: { log() {} }, NodeFilter: { SHOW_TEXT: 4 }, WeakMap, Map, setTimeout, Promise,
+    chrome: { runtime: { sendMessage() {} } } };
+  ctx.globalThis = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(src('lib.js'), ctx);
+  ctx.MidaLib.LIMITS.cursorMs = 0;
+  vm.runInContext(src('driver.js'), ctx);
+  return { snap: JSON.parse(JSON.stringify(ctx.__midaDriver.snapshot())), driver: ctx.__midaDriver, doc };
+}
+
+const APP = [
+  { tag: 'p', text: 'Texto do documento' },
+  { tag: 'toc-app', shadow: [
+    { tag: 'nav', children: [{ tag: 'a', attrs: { href: '#/faturas' }, text: 'Faturas' }] },
+    { tag: 'p', text: 'Painel da empresa' },
+    { tag: 'toc-list', shadow: [
+      { tag: 'a', attrs: { href: '#/faturas/2026-10' }, text: 'Outubro' },
+      { tag: 'span', text: 'Lista interna' },
+    ] },
+    { tag: 'toc-secret', closed: [{ tag: 'a', attrs: { href: '#/segredo' }, text: 'Fechado' }, { tag: 'span', text: 'Texto fechado' }] },
+    { tag: 'button', shadow: [{ tag: 'a', attrs: { href: '#/dentro-do-botao' }, text: 'No botão' }] },
+  ] },
+];
+
+// ------------------------------------------------------------- shadow roots
+
+test('snapshot: text and <a href> inside nested OPEN shadow roots are read; a CLOSED root is not', () => {
+  const { snap } = runDriver(APP);
+  assert.deepEqual(snap.links.map((l) => l.text), ['Faturas', 'Outubro']);
+  assert.deepEqual(snap.links.map((l) => l.href), [`${TOC}#/faturas`, `${TOC}#/faturas/2026-10`]);
+  for (const t of ['Texto do documento', 'Painel da empresa', 'Lista interna']) assert.ok(snap.text.includes(t), t);
+  assert.ok(!snap.text.includes('Texto fechado'), 'closed root stays invisible');
+  assert.ok(!snap.text.includes('No botão'), 'a link inside a control (crossing the shadow host) is neither text nor a link');
+});
+
+test('openRoots: nested open roots found, closed ignored; depth, root and element caps', () => {
+  const { doc } = fakeDocument(APP);
+  const r = L.openRoots(doc);
+  assert.equal(r.roots.length, 4, 'document + toc-app + toc-list + button');
+  assert.equal(r.capped, false);
+
+  // Depth: a chain of 12 nested roots stops at LIMITS.shadowDepth.
+  let spec = { tag: 'x-leaf' };
+  for (let i = 0; i < 12; i++) spec = { tag: 'x-n', shadow: [spec] };
+  const deep = L.openRoots(fakeDocument([spec]).doc);
+  assert.equal(deep.roots.length, 1 + L.LIMITS.shadowDepth);
+  assert.equal(deep.capped, true);
+
+  // Roots: 300 sibling components stop at LIMITS.shadowRoots.
+  const many = L.openRoots(fakeDocument(Array.from({ length: 300 }, () => ({ tag: 'x-c', shadow: [{ tag: 'span' }] }))).doc);
+  assert.equal(many.roots.length, L.LIMITS.shadowRoots);
+  assert.equal(many.capped, true);
+
+  // Elements scanned.
+  const big = L.openRoots(fakeDocument(Array.from({ length: L.LIMITS.shadowElements + 10 }, () => ({ tag: 'i' }))).doc);
+  assert.equal(big.capped, true);
+});
+
+test('parentOf crosses a shadow root to its host (controls and our overlay still seen)', () => {
+  const { doc } = fakeDocument(APP);
+  const button = L.openRoots(doc).roots.flatMap((r) => walk(r.kids, [])).find((e) => e.tagName === 'BUTTON');
+  const a = button.shadowRoot.kids[0];
+  assert.equal(L.parentOf(a), button);
+  assert.equal(L.clickGuard(a, {}, WEBCTX).error, 'not_a_link');
+  const overlay = el('div', { 'data-mida-overlay': '' });
+  const inner = { tagName: 'SPAN', parentElement: null, parentNode: { host: overlay }, getAttribute: () => null };
+  assert.equal(L.isExcludedTextContainer(inner), true);
+});
+
+// ------------------------------------------------------------- hash routes
+
+test('classifyHref: hash routes keep the route and resolve to the same-host URL; other fragments do not', () => {
+  const page = `${TOC}#/inicio`;
+  assert.deepEqual({ ...L.classifyHref('#/faturas', page) }, { kind: 'href', href: `${TOC}#/faturas` });
+  assert.deepEqual({ ...L.classifyHref('#!/faturas', page) }, { kind: 'href', href: `${TOC}#!/faturas` });
+  assert.deepEqual({ ...L.classifyHref('/app#/faturas', page) }, { kind: 'href', href: `${TOC}app#/faturas` });
+  assert.equal(L.classifyHref('/doc.pdf#page=2', page).href, `${TOC}doc.pdf`, 'a non-route fragment is dropped');
+  for (const h of ['#', '#top', '#faturas']) assert.equal(L.classifyHref(h, page).kind, null, h);
+});
+
+test('clickGuard: a same-host hash route is followable; another host by hash route is refused by the host rules', () => {
+  const g = L.clickGuard(el('a', { href: '#/faturas' }), {}, WEBCTX);
+  assert.equal(g.ok, true);
+  assert.equal(g.href, `${TOC}#/faturas`);
+  // List mode: only the listed hosts.
+  assert.equal(L.clickGuard(el('a', { href: 'https://outro.example.pt/#/x' }), {}, { pageUrl: `${TOC}#/inicio`, builtIn: ['app.toconline.pt'], hosts: ['app.toconline.pt'] }).error, 'host_not_allowed');
+  // Whole web: the denylist still applies to the resolved URL.
+  for (const h of ['https://lf.outsmartis.dev/#/admin', 'https://192.168.1.1/#/x', 'https://www.cgd.pt/#/conta']) {
+    assert.equal(L.clickGuard(el('a', { href: h }), {}, WEBCTX).error, 'host_not_allowed', h);
+  }
+});
+
+test('driver click on a hash route: location.assign of the absolute same-host URL, nothing else', async () => {
+  const { driver, snap } = runDriver(APP);
+  assigned.length = 0;
+  const n = snap.links.find((l) => l.text === 'Faturas').n;
+  const r = await driver.click(n, {}, { web: true, allow: ['app.toconline.pt'] });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(assigned, [`${TOC}#/faturas`]);
+});
+
+// ------------------------------------------------------------- the person takes the tab back
+
+test('pause watch: listens on WINDOW in the capture phase, so a page stopPropagation on document cannot hide a real input', () => {
+  const { doc, location } = fakeDocument([{ tag: 'p', text: 'x' }]);
+  const onWindow = [];
+  const onDocument = [];
+  const sent = [];
+  doc.addEventListener = (type, fn, capture) => onDocument.push({ type, fn, capture });
+  const ctx = { document: doc, location, URL, console: { log() {} }, NodeFilter: { SHOW_TEXT: 4 }, WeakMap, Map, setTimeout, Promise,
+    window: { addEventListener: (type, fn, capture) => onWindow.push({ type, fn, capture }) },
+    chrome: { runtime: { sendMessage: (m) => sent.push(m) } } };
+  ctx.globalThis = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(src('lib.js'), ctx);
+  vm.runInContext(src('driver.js'), ctx);
+  ctx.__midaDriver.showOverlay();
+
+  assert.deepEqual(onWindow.map((l) => [l.type, l.capture]), [['pointerdown', true], ['keydown', true]]);
+  assert.deepEqual(onDocument, [], 'nothing on document: a page capture listener on window/document would run first there');
+
+  const down = onWindow[0].fn;
+  down({ isTrusted: false, composedPath: () => [] });
+  assert.deepEqual(sent, [], 'a synthetic event never pauses');
+  down({ isTrusted: true, composedPath: () => [] });
+  assert.deepEqual(sent.map((m) => m.kind), ['driver-pause']);
+  assert.equal(typeof sent[0].pause, 'string', 'the notice carries the pause id');
+});
+
+test('pause watch (t3z M4): a real click on the banner\'s own buttons is not «the person» and never pauses; setPaused toggles «Continuar»', () => {
+  const { doc, location } = fakeDocument([{ tag: 'p', text: 'x' }]);
+  const onWindow = [];
+  const sent = [];
+  const parts = {};
+  let host = null;
+  const make = doc.createElement;
+  doc.createElement = () => {
+    host = make();
+    host.attachShadow = () => ({ set innerHTML(v) {}, querySelector: (sel) => (parts[sel] = parts[sel] || { addEventListener() {}, style: {}, hidden: true, textContent: '' }) });
+    return host;
+  };
+  const ctx = { document: doc, location, URL, console: { log() {} }, NodeFilter: { SHOW_TEXT: 4 }, WeakMap, Map, setTimeout, Promise,
+    window: { addEventListener: (type, fn, capture) => onWindow.push({ type, fn, capture }) },
+    chrome: { runtime: { sendMessage: (m) => sent.push(m) } } };
+  ctx.globalThis = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(src('lib.js'), ctx);
+  vm.runInContext(src('driver.js'), ctx);
+  ctx.__midaDriver.showOverlay();
+  const [down, key] = onWindow.map((l) => l.fn);
+
+  down({ isTrusted: true, composedPath: () => [{}, host, doc.body] });
+  key({ isTrusted: true, composedPath: () => [host] });
+  assert.deepEqual(sent, [], 'a click or key inside the banner (e.g. «Continuar») does not pause again');
+  assert.equal(parts['.resume'].hidden, true);
+
+  down({ isTrusted: true, composedPath: () => [doc.body] });
+  assert.deepEqual(sent.map((m) => m.kind), ['driver-pause'], 'a real click on the page pauses');
+  assert.equal(parts['.resume'].hidden, false, '«Continuar» shows while paused');
+  assert.match(parts['.msg'].textContent, /em pausa/);
+
+  ctx.__midaDriver.setPaused(false);
+  assert.equal(parts['.resume'].hidden, true, '«Continuar» hides again when Mida resumes');
+  assert.match(parts['.msg'].textContent, /a controlar/);
+});
+
+test('LF-100714 (Vitor 1): a real input during the cursor animation stops the click and the download; after «Continuar» they work again', async () => {
+  const { doc, location } = fakeDocument(APP);
+  const onWindow = [];
+  const ctx = { document: doc, location, URL, console: { log() {} }, NodeFilter: { SHOW_TEXT: 4 }, WeakMap, Map, setTimeout, Promise,
+    window: { addEventListener: (type, fn, capture) => onWindow.push({ type, fn, capture }) },
+    chrome: { runtime: { sendMessage() {} } } };
+  ctx.globalThis = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(src('lib.js'), ctx);
+  ctx.MidaLib.LIMITS.cursorMs = 60;
+  vm.runInContext(src('driver.js'), ctx);
+  const driver = ctx.__midaDriver;
+  const n = JSON.parse(JSON.stringify(driver.snapshot())).links.find((l) => l.text === 'Faturas').n;
+  const personClicks = () => setTimeout(() => onWindow[0].fn({ isTrusted: true, composedPath: () => [doc.body] }), 15);
+  const opts = { web: true, allow: ['app.toconline.pt'] };
+
+  assigned.length = 0;
+  personClicks();
+  const refused = await driver.click(n, {}, opts);
+  assert.equal(refused.error, 'paused');
+  assert.equal(typeof refused.pause, 'string', 'the refusal names its pause');
+  assert.deepEqual(assigned, [], 'location.assign never ran');
+
+  driver.setPaused(false);
+  personClicks();
+  assert.equal((await driver.resolveDownload(n, {}, opts)).error, 'paused', 'download prepared during a pause is refused');
+
+  driver.setPaused(false);
+  const r = await driver.click(n, {}, opts);
+  assert.equal(r.ok, true, 'after «Continuar» the click works');
+  assert.deepEqual(assigned, [`${TOC}#/faturas`]);
+});
+
+test('LF-100714 (Vitor re-test 1): «Continuar» BEFORE the cursor animation ends still cancels the prepared click and download', async () => {
+  const { doc, location } = fakeDocument(APP);
+  const onWindow = [];
+  const ctx = { document: doc, location, URL, console: { log() {} }, NodeFilter: { SHOW_TEXT: 4 }, WeakMap, Map, setTimeout, Promise,
+    window: { addEventListener: (type, fn, capture) => onWindow.push({ type, fn, capture }) },
+    chrome: { runtime: { sendMessage() {} } } };
+  ctx.globalThis = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(src('lib.js'), ctx);
+  ctx.MidaLib.LIMITS.cursorMs = 80;
+  vm.runInContext(src('driver.js'), ctx);
+  const driver = ctx.__midaDriver;
+  driver.showOverlay();
+  const n = JSON.parse(JSON.stringify(driver.snapshot())).links.find((l) => l.text === 'Faturas').n;
+  const opts = { web: true, allow: ['app.toconline.pt'] };
+  // Vitor's sequence: Mida starts the action; the person clicks the page; then presses «Continuar»; the animation ends.
+  const pauseThenResume = () => {
+    setTimeout(() => onWindow.find((l) => l.type === 'pointerdown').fn({ isTrusted: true, composedPath: () => [doc.body] }), 15);
+    setTimeout(() => driver.setPaused(false), 35);
+  };
+  assigned.length = 0;
+  pauseThenResume();
+  assert.equal((await driver.click(n, {}, opts)).error, 'paused');
+  assert.deepEqual(assigned, [], 'the click prepared before the pause was not made');
+  pauseThenResume();
+  assert.equal((await driver.resolveDownload(n, {}, opts)).error, 'paused', 'nor the download');
+  const r = await driver.click(n, {}, opts);
+  assert.equal(r.ok, true, 'a NEW action after «Continuar» works');
+  assert.deepEqual(assigned, [`${TOC}#/faturas`]);
+});
+
+test('LF-100714 (Vitor 2nd re-test 1): the refusal and the «Continuar» message carry the SAME pause id as the notice; a new pause gets a new id', async () => {
+  const { doc, location } = fakeDocument(APP);
+  const onWindow = [];
+  const sent = [];
+  const parts = {};
+  const make = doc.createElement;
+  doc.createElement = () => {
+    const host = make();
+    host.attachShadow = () => ({ set innerHTML(v) {}, querySelector: (sel) => (parts[sel] = parts[sel] || { addEventListener(t, f) { this.fn = f; }, style: {}, hidden: true, textContent: '' }) });
+    return host;
+  };
+  const ctx = { document: doc, location, URL, console: { log() {} }, NodeFilter: { SHOW_TEXT: 4 }, WeakMap, Map, setTimeout, Promise,
+    window: { addEventListener: (type, fn, capture) => onWindow.push({ type, fn, capture }) },
+    chrome: { runtime: { sendMessage: (m) => sent.push(JSON.parse(JSON.stringify(m))) } } };
+  ctx.globalThis = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(src('lib.js'), ctx);
+  ctx.MidaLib.LIMITS.cursorMs = 60;
+  vm.runInContext(src('driver.js'), ctx);
+  const driver = ctx.__midaDriver;
+  driver.showOverlay();
+  const n = JSON.parse(JSON.stringify(driver.snapshot())).links.find((l) => l.text === 'Faturas').n;
+  const opts = { web: true, allow: ['app.toconline.pt'] };
+  const clicking = driver.click(n, {}, opts);
+  setTimeout(() => onWindow.find((l) => l.type === 'pointerdown').fn({ isTrusted: true, composedPath: () => [doc.body] }), 15);
+  const refused = await clicking;
+  parts['.resume'].fn({ isTrusted: true });
+  assert.deepEqual(sent.map((m) => m.kind), ['driver-pause', 'driver-resume']);
+  assert.equal(refused.pause, sent[0].pause, 'reply id = notice id');
+  assert.equal(sent[1].pause, sent[0].pause, '«Continuar» id = notice id');
+  onWindow.find((l) => l.type === 'pointerdown').fn({ isTrusted: true, composedPath: () => [doc.body] });
+  assert.notEqual(sent[2].pause, sent[0].pause, 'a new pause, a new id');
+  // The worker re-showing a pause on a new page passes its id: «Continuar» there resolves the same pause.
+  driver.setPaused(false);
+  driver.setPaused(true, 'p-from-worker');
+  parts['.resume'].fn({ isTrusted: true });
+  assert.equal(sent.at(-1).pause, 'p-from-worker');
+});
