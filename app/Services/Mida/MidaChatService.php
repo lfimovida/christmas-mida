@@ -54,7 +54,10 @@ class MidaChatService
     private bool $meetingTurn = false;
 
     /** Tools a meeting turn never offers. */
-    private const MEETING_EXCLUDED_TOOLS = ['navigate_platform', 'remember', 'forget'];
+    // LF-101055 — no browser in a meeting either: open_page and the Mida browser tools (policy portal,
+    // third-party sites, which can type a search) could carry what was said in the meeting outside.
+    private const MEETING_EXCLUDED_TOOLS = ['navigate_platform', 'remember', 'forget', 'open_page',
+        \App\Services\Mida\Browser\MidaBrowser::TOOL, \App\Services\Mida\Browser\MidaBrowser::SITE_TOOL];
 
     public const MEETING_READ_ONLY = 'Nas reuniões a Mida só consulta; faça a ação na plataforma.';
 
