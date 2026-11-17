@@ -66,20 +66,45 @@ class RealEstateLead extends Model
      * dos dois lados diferente. A ligação real_estate_lead_id não é prova: o
      * dedupe da captura liga a uma lead o pedido de outra pessoa que só partilha
      * um contacto. Usado no apagamento da lead e na retirada de consentimento.
+     *
+     * Revisão t3y 17/11 (#916):
+     *  - $linked e o pedido não traz nome, email nem telefone (o pedido do
+     *    tracker do site: só IP e user agent) → é da lead. O dedupe só liga por
+     *    um contacto partilhado, por isso um pedido sem contactos ligado à lead
+     *    foi criado com ela; ficava com o IP/UA para sempre.
+     *  - o mesmo email E o mesmo telefone com um nome completado ou corrigido
+     *    («Ana» / «Ana Silva»: as palavras de um contidas nas do outro) não é
+     *    conflito. Um nome sem palavras em comum continua a ser.
      */
-    public static function isPersonOfLead(object $row, Lead $lead, string $email, ?string $phone): bool
+    public static function isPersonOfLead(object $row, Lead $lead, string $email, ?string $phone, bool $linked = false): bool
     {
         $name = fn ($value) => mb_strtolower(trim(preg_replace('/\s+/u', ' ', (string) $value)));
         $rowEmail = mb_strtolower(trim((string) $row->email));
         $rowPhone = (string) Lead::normalisePhone($row->phone);
-        $pairs = [[mb_strtolower(trim((string) $lead->email)), $rowEmail], [(string) Lead::normalisePhone($lead->phone), $rowPhone], [$name($lead->name), $name($row->name)]];
-        if (collect($pairs)->contains(fn ($p) => $p[0] !== '' && $p[1] !== '' && $p[0] !== $p[1])) {
-            return false;
+        if ($linked && $rowEmail === '' && $rowPhone === '' && $name($row->name) === '') {
+            return true;
         }
+        $pairs = [[mb_strtolower(trim((string) $lead->email)), $rowEmail], [(string) Lead::normalisePhone($lead->phone), $rowPhone], [$name($lead->name), $name($row->name)]];
         $emailHit = $email !== '' && $rowEmail === $email;
         $phoneHit = $phone && $rowPhone === $phone;
-        $nameHit = $pairs[2][0] !== '' && $pairs[2][0] === $pairs[2][1];
+        $differs = fn ($p) => $p[0] !== '' && $p[1] !== '' && $p[0] !== $p[1];
+        if ($differs($pairs[0]) || $differs($pairs[1])) {
+            return false;
+        }
+        if ($differs($pairs[2]) && ! ($emailHit && $phoneHit && self::namesNest($pairs[2][0], $pairs[2][1]))) {
+            return false;
+        }
+        $nameHit = $pairs[2][0] !== '' && $pairs[2][1] !== '';
 
         return ($emailHit || $phoneHit) && $emailHit + $phoneHit + $nameHit >= 2;
+    }
+
+    /** As palavras de um nome todas contidas nas do outro («ana» ⊂ «ana silva»). */
+    private static function namesNest(string $a, string $b): bool
+    {
+        $wa = array_unique(explode(' ', $a));
+        $wb = array_unique(explode(' ', $b));
+
+        return array_diff($wa, $wb) === [] || array_diff($wb, $wa) === [];
     }
 }

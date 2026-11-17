@@ -235,6 +235,8 @@ class RgpdErasureCopiesTest extends TestCase
             'email partilhado, outro telefone' => [['phone' => '918880644'], false],
             'email partilhado, sem telefone, outro nome' => [['phone' => null, 'name' => 'Outra Pessoa'], false],
             'email partilhado, sem telefone nem nome' => [['phone' => null, 'name' => null], false],
+            // Revisão t3y 17/11: o mesmo email E telefone com o nome completado não é outra pessoa.
+            'nome completado, o mesmo email e telefone' => [['name' => 'Pessoa Sintética Silva'], true],
         ];
     }
 
@@ -275,6 +277,26 @@ class RgpdErasureCopiesTest extends TestCase
 
         $this->assertKept($own);
         $this->assertFlagged($lead->id, $own->id);
+    }
+
+    /**
+     * Revisão t3y 17/11 (#916) — o pedido do tracker do site (Api\RealEstateLeadController:
+     * sem nome, email nem telefone, só IP e user agent) ligado à lead sai com ela.
+     * O dedupe só liga por um contacto partilhado, por isso este pedido nasceu com a lead.
+     */
+    public function test_the_linked_tracker_enquiry_without_contacts_is_erased_with_its_lead(): void
+    {
+        Log::spy();
+        $ceo = $this->userWithRole('CEO');
+        $agent = $this->userWithRole('RealEstateAgent');
+        $tracker = $this->realEstateLead($agent);
+        $tracker->update(['name' => null, 'email' => null, 'phone' => null, 'notes' => null]);
+        $lead = LeadCaptureService::captureFromRealEstate($tracker);
+        $this->assertSame($tracker->id, (int) $lead->fresh()->real_estate_lead_id, 'o pedido do tracker devia ficar ligado à lead');
+
+        $this->actingAs($ceo)->delete(route('leads.destroy', $lead->id))->assertRedirect();
+
+        $this->assertErased($tracker->id);
     }
 
     /** Lead de A sem pedido ligado (formulário do site), com o contacto de A. */
@@ -325,6 +347,11 @@ class RgpdErasureCopiesTest extends TestCase
             'email e nome, sem telefone' => [['phone' => null], true],
             'só o telefone, sem email nem nome' => [['email' => null, 'name' => null], false],
             'só o email, sem telefone nem nome' => [['phone' => null, 'name' => null], false],
+            // Revisão t3y 17/11: um nome completado ou abreviado com o mesmo email E
+            // telefone é a mesma pessoa; com um só contacto continua a ficar.
+            'nome completado, o mesmo email e telefone' => [['name' => 'Pessoa Sintética Silva'], true],
+            'nome abreviado, o mesmo email e telefone' => [['name' => 'Pessoa'], true],
+            'nome completado, só o telefone' => [['email' => null, 'name' => 'Pessoa Sintética Silva'], false],
         ];
     }
 

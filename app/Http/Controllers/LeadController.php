@@ -1685,7 +1685,7 @@ class LeadController extends Controller
         // 1:1, um contacto partilhado com outra lead não o torna dela.
         $linked = $linkedId ? DB::table('real_estate_leads')->where('id', $linkedId)->whereNull('erased_at')->first(['id', 'name', 'email', 'phone']) : null;
         if ($linked) {
-            if (\App\Models\RealEstateLead::isPersonOfLead($linked, $lead, $leadEmail, $leadPhone)) {
+            if (\App\Models\RealEstateLead::isPersonOfLead($linked, $lead, $leadEmail, $leadPhone, linked: true)) {
                 $ids[] = $linkedId;
             } else {
                 $review[] = $linkedId;

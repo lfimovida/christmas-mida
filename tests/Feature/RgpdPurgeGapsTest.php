@@ -798,6 +798,8 @@ class RgpdPurgeGapsTest extends TestCase
             'só o email diferente' => [$a, ['email' => 'outra@teste.pt'], false],
             'só o nome diferente' => [$a, ['name' => 'Outra Pessoa'], false],
             'só o telefone, sem email nem nome' => [$a, ['name' => null, 'email' => null], false],
+            // Revisão t3y 17/11: o mesmo email E telefone com o nome completado é A.
+            'nome completado, o mesmo email e telefone' => [$a, ['name' => 'Joana Martins Silva'], true],
             // O dedupe enche o email vazio de A com o de B: o nome continua a contradizer.
             'A sem email, enriquecida com o de B' => [['name' => 'Joana Martins'], ['name' => 'Outra Pessoa', 'email' => 'outra@teste.pt'], false],
             // Risco residual (fora do âmbito, LeadCaptureService): A sem nome nem
@@ -825,6 +827,25 @@ class RgpdPurgeGapsTest extends TestCase
         if (! $erased) {
             \Illuminate\Support\Facades\Log::shouldHaveReceived('warning')->withArgs(fn ($message, $context = []) => str_contains($message, 'LF-100644: pedidos imobiliários ligados')
                 && in_array($inquiryId, $context['real_estate_lead_ids'] ?? [], true))->once();
+        }
+    }
+
+    /**
+     * Revisão t3y 17/11 (#916) — o pedido do tracker (só IP e user agent) ligado
+     * à lead do processo sai na retirada: não tem contacto nenhum que o ligue a outra pessoa.
+     */
+    public function test_withdrawal_erases_the_linked_tracker_inquiry_without_contacts(): void
+    {
+        [$proposal, $consent] = $this->makeConsentedProcess();
+        $inquiryId = $this->plantRealEstateInquiry(['name' => null, 'email' => null, 'phone' => null, 'notes' => null]);
+        Lead::create(['source' => 'imobiliario', 'name' => 'Joana Martins', 'email' => 'joana@teste.pt', 'phone' => '912345678',
+            'interest' => 'financiamento', 'status' => 'ganho', 'real_estate_lead_id' => $inquiryId, 'proposal_id' => $proposal->id]);
+
+        $this->withdraw($consent);
+
+        $row = (array) DB::table('real_estate_leads')->find($inquiryId);
+        foreach (self::INQUIRY_PERSONAL as $column) {
+            $this->assertNull($row[$column], "real_estate_leads.{$column} do tracker ficou com dados da pessoa.");
         }
     }
 

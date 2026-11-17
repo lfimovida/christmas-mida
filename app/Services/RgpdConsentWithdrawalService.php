@@ -875,7 +875,7 @@ class RgpdConsentWithdrawalService
             if (! $row) {
                 continue;
             }
-            if (\App\Models\RealEstateLead::isPersonOfLead($row, $lead, mb_strtolower(trim((string) $lead->email)), \App\Models\Lead::normalisePhone($lead->phone))) {
+            if (\App\Models\RealEstateLead::isPersonOfLead($row, $lead, mb_strtolower(trim((string) $lead->email)), \App\Models\Lead::normalisePhone($lead->phone), linked: true)) {
                 $inquiries[] = (int) $row->id;
             } else {
                 $review[] = (int) $row->id;
