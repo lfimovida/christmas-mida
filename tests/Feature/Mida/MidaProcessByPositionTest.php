@@ -48,7 +48,7 @@ class MidaProcessByPositionTest extends TestCase
         return $proposal;
     }
 
-    private function get(array $args): array
+    private function getProcess(array $args): array
     {
         $result = app(MidaToolRegistry::class)->execute('get_process', $args, $this->gc);
 
@@ -62,7 +62,7 @@ class MidaProcessByPositionTest extends TestCase
         $this->process('2026-02-10 09:00:00');
         $this->process('2026-05-10 09:00:00', mine: false); // newer, but not hers
 
-        [$result, $data] = $this->get(['which' => 'mais_recente']);
+        [$result, $data] = $this->getProcess(['which' => 'mais_recente']);
 
         $this->assertTrue($result['ok'], $result['content']);
         $this->assertSame($newest->id, $data['process_id']);
@@ -78,7 +78,7 @@ class MidaProcessByPositionTest extends TestCase
         $oldestOpen = $this->process('2025-06-10 09:00:00', 'Simulação banco');
         $this->process('2025-09-10 09:00:00');
 
-        [$result, $data] = $this->get(['which' => 'mais_antigo_aberto']);
+        [$result, $data] = $this->getProcess(['which' => 'mais_antigo_aberto']);
 
         $this->assertTrue($result['ok'], $result['content']);
         $this->assertSame($oldestOpen->id, $data['process_id']);
@@ -89,10 +89,10 @@ class MidaProcessByPositionTest extends TestCase
         $old = $this->process('2026-01-10 09:00:00');
         $newest = $this->process('2026-03-10 09:00:00');
 
-        [, $byId] = $this->get(['id' => $old->id, 'which' => 'mais_recente']);
+        [, $byId] = $this->getProcess(['id' => $old->id, 'which' => 'mais_recente']);
         $this->assertSame($old->id, $byId['process_id']);
 
-        [$result, $zero] = $this->get(['id' => 0, 'which' => 'mais_recente']);
+        [$result, $zero] = $this->getProcess(['id' => 0, 'which' => 'mais_recente']);
         $this->assertTrue($result['ok'], $result['content']);
         $this->assertSame($newest->id, $zero['process_id']);
     }
@@ -101,15 +101,15 @@ class MidaProcessByPositionTest extends TestCase
     {
         $this->process('2026-01-10 09:00:00');
 
-        $this->assertFalse($this->get([])[0]['ok']);
-        $this->assertFalse($this->get(['which' => 'qualquer'])[0]['ok']);
+        $this->assertFalse($this->getProcess([])[0]['ok']);
+        $this->assertFalse($this->getProcess(['which' => 'qualquer'])[0]['ok']);
     }
 
     public function test_nobody_in_scope_finds_nothing(): void
     {
         $this->process('2026-01-10 09:00:00', mine: false);
 
-        $this->assertFalse($this->get(['which' => 'mais_recente'])[0]['ok']);
-        $this->assertFalse($this->get(['which' => 'mais_antigo_aberto'])[0]['ok']);
+        $this->assertFalse($this->getProcess(['which' => 'mais_recente'])[0]['ok']);
+        $this->assertFalse($this->getProcess(['which' => 'mais_antigo_aberto'])[0]['ok']);
     }
 }
