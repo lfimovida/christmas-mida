@@ -23,6 +23,22 @@ test.describe('CEO — criar colaborador no telemóvel', () => {
 
     const firstError = page.locator('main form').locator('[aria-invalid="true"], p[aria-live="polite"]').first();
     await expect(firstError).toBeVisible();
+    // O que distingue o #1091: o foco SAI do «Submeter» e vai para um campo do
+    // formulário (o do primeiro erro). Sem a correção, o Inertia repõe o scroll
+    // no topo (o erro do Cargo fica à vista na mesma), mas o foco fica no botão:
+    // só a posição no ecrã não provava nada (revisão a2 do #1436).
+    await expect
+      .poll(
+        () =>
+          page.evaluate(() => {
+            const a = document.activeElement as HTMLElement | null;
+            if (!a || !a.closest('main form')) return 'fora do formulário';
+            if (a.matches('button[type="submit"], button:not([type])') && /Submeter/.test(a.textContent || '')) return 'no Submeter';
+            return a.matches('input, select, textarea, button') ? 'num campo' : `noutro elemento (${a.tagName})`;
+          }),
+        { message: 'o foco foi para o campo do primeiro erro' },
+      )
+      .toBe('num campo');
     // O primeiro erro está DENTRO do ecrã (não ficou lá em cima, fora de vista).
     await expect
       .poll(async () => {

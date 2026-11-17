@@ -44,9 +44,12 @@ test.describe('CEO — editar staff no telemóvel (#1091, LF-100787)', () => {
 
   test('a ficha de um colaborador cabe a 390 px (cartões p-6 em vez de p-10)', async ({ page, pageErrors }) => {
     await gotoReady(page, '/equipa');
-    const edit = page.locator('main a[href*="/equipa/"][href$="/editar"]').first();
-    await expect(edit, 'a lista da equipa tem pelo menos um link «editar»').toHaveCount(1);
-    await gotoReady(page, (await edit.getAttribute('href'))!);
+    // «Editar» é um botão (router.visit para staff.edit), não um link.
+    const edit = page.locator('main').getByRole('button', { name: 'Editar', exact: true }).first();
+    await expect(edit, 'a lista da equipa tem pelo menos um botão «Editar»').toBeVisible();
+    await edit.click();
+    await page.waitForURL(/\/equipa\/\d+\/editar(\?.*)?$/);
+    await page.waitForLoadState('networkidle');
     await expect(page.locator('main form, main .rounded-2xl').first()).toBeVisible();
     await expectNoHorizontalScroll(page);
     // Os cartões da ficha (rounded-2xl) não transbordam o ecrã.
