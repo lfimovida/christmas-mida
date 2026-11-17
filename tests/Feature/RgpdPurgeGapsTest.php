@@ -822,11 +822,15 @@ class RgpdPurgeGapsTest extends TestCase
             'só o telefone, sem email nem nome' => [$a, ['name' => null, 'email' => null], false],
             // Revisão t3y 17/11: o mesmo email E telefone com o nome completado é A.
             'nome completado, o mesmo email e telefone' => [$a, ['name' => 'Joana Martins Silva'], true],
-            // O dedupe enche o email vazio de A com o de B: o nome continua a contradizer.
-            'A sem email, enriquecida com o de B' => [['name' => 'Joana Martins'], ['name' => 'Outra Pessoa', 'email' => 'outra@teste.pt'], false],
-            // Risco residual (fora do âmbito, LeadCaptureService): A sem nome nem
-            // email fica com os de B, e nada distingue as duas pessoas.
-            'A sem nome nem email, enriquecida com os de B' => [['name' => 'Sem nome'], ['name' => 'Outra Pessoa', 'email' => 'outra@teste.pt'], true],
+            // Revisão 17/11 (B): o primeiro nome tem de coincidir.
+            'só o apelido de A, o mesmo email e telefone' => [$a, ['name' => 'Martins'], false],
+            'A registada só com o apelido, o mesmo email e telefone' => [['name' => 'Martins', 'email' => 'joana@teste.pt'], ['name' => 'Joana Martins'], false],
+            // A sem email, B só com o telefone de A: o nome contradiz.
+            'A sem email, B com o telefone de A' => [['name' => 'Joana Martins'], ['name' => 'Outra Pessoa', 'email' => 'outra@teste.pt'], false],
+            // Era o risco residual do dedupe (A ficava com o email e o nome de B).
+            // Desde o LF-100637 (#917), um match só pelo telefone não enche a lead
+            // de A, e o pedido de B fica para confirmação.
+            'A sem nome nem email, B com o telefone de A' => [['name' => 'Sem nome'], ['name' => 'Outra Pessoa', 'email' => 'outra@teste.pt'], false],
         ];
     }
 
@@ -846,6 +850,9 @@ class RgpdPurgeGapsTest extends TestCase
                 $this->assertSame($before[$column], $row[$column], "real_estate_leads.{$column} de outra pessoa foi apagado.");
             }
         }
+        // Revisão 17/11 (C): o pedido apagado na retirada fica marcado (erased_at,
+        // o trigger não deixa repor os dados); o que fica para confirmação não.
+        $this->assertSame($erased, $row['erased_at'] !== null, 'real_estate_leads.erased_at');
         if (! $erased) {
             \Illuminate\Support\Facades\Log::shouldHaveReceived('warning')->withArgs(fn ($message, $context = []) => str_contains($message, 'LF-100644: pedidos imobiliários ligados')
                 && in_array($inquiryId, $context['real_estate_lead_ids'] ?? [], true))->once();
@@ -868,6 +875,25 @@ class RgpdPurgeGapsTest extends TestCase
         $row = (array) DB::table('real_estate_leads')->find($inquiryId);
         foreach (self::INQUIRY_PERSONAL as $column) {
             $this->assertNull($row[$column], "real_estate_leads.{$column} do tracker ficou com dados da pessoa.");
+        }
+    }
+
+    /**
+     * Revisão 17/11 (#916, C) — o pedido apagado na retirada fica marcado e o
+     * trigger real_estate_leads_erased_fence não deixa uma edição posterior
+     * (formulário do agente, dedupe) repor os dados da pessoa.
+     */
+    public function test_a_withdrawn_inquiry_cannot_be_refilled_by_a_later_edit(): void
+    {
+        [$consent, $inquiryId] = $this->linkedInquiryOnWithdrawnProcess(['name' => 'Joana Martins', 'email' => 'joana@teste.pt'], []);
+
+        $this->withdraw($consent);
+        \App\Models\RealEstateLead::findOrFail($inquiryId)->update(['name' => 'Joana Martins', 'email' => 'joana@teste.pt', 'phone' => '912345678']);
+
+        $row = (array) DB::table('real_estate_leads')->find($inquiryId);
+        $this->assertNotNull($row['erased_at']);
+        foreach (['name', 'email', 'phone'] as $column) {
+            $this->assertNull($row[$column], "real_estate_leads.{$column} voltou depois da retirada.");
         }
     }
 

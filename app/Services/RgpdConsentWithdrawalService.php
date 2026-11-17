@@ -1013,6 +1013,9 @@ class RgpdConsentWithdrawalService
                     'notes' => null,
                     'ip_address' => null,
                     'user_agent' => null,
+                    // Revisão 17/11 (#916) — como no apagamento da lead: a marca e
+                    // os nulos no mesmo UPDATE, o trigger não deixa repô-los.
+                    'erased_at' => now(),
                     'updated_at' => now(),
                 ]);
         }

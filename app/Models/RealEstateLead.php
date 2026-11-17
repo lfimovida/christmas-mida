@@ -99,12 +99,17 @@ class RealEstateLead extends Model
         return ($emailHit || $phoneHit) && $emailHit + $phoneHit + $nameHit >= 2;
     }
 
-    /** As palavras de um nome todas contidas nas do outro («ana» ⊂ «ana silva»). */
+    /**
+     * As palavras de um nome todas contidas nas do outro («ana» ⊂ «ana silva»),
+     * com o mesmo primeiro nome. Revisão 17/11 (#916): numa casa com o mesmo
+     * email e telefone, «Silva» ⊂ «Maria Silva» pode ser outra pessoa; sem o
+     * primeiro nome igual o pedido fica para confirmação.
+     */
     private static function namesNest(string $a, string $b): bool
     {
         $wa = array_unique(explode(' ', $a));
         $wb = array_unique(explode(' ', $b));
 
-        return array_diff($wa, $wb) === [] || array_diff($wb, $wa) === [];
+        return $wa[0] === $wb[0] && (array_diff($wa, $wb) === [] || array_diff($wb, $wa) === []);
     }
 }

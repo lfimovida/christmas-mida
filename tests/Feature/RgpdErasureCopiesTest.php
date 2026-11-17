@@ -355,6 +355,10 @@ class RgpdErasureCopiesTest extends TestCase
             // t3y: palavras parecidas não são o mesmo nome («Ana» / «Anabela»): fica para confirmar.
             'nome parecido mas outro (Pessoa/Pessoal), o mesmo email e telefone' => [['name' => 'Pessoal'], false],
             'nome parecido mas outro (Pessoal Sintética), o mesmo email e telefone' => [['name' => 'Pessoal Sintética'], false],
+            // Revisão 17/11 (B): o mesmo email e telefone de uma casa não chega se o
+            // primeiro nome não coincide: só o apelido, ou outro nome com o de A dentro.
+            'só o apelido de A, o mesmo email e telefone' => [['name' => 'Sintética'], false],
+            'outro primeiro nome com o nome de A dentro, o mesmo email e telefone' => [['name' => 'Maria Pessoa Sintética'], false],
         ];
     }
 
@@ -378,16 +382,17 @@ class RgpdErasureCopiesTest extends TestCase
     }
 
     /**
-     * Revisão #80 — o dedupe enche os campos vazios da lead de A com os de B.
-     * Sem email, o nome de A ainda contradiz B. Sem nome nem email, A fica com
-     * a identidade de B e nada as distingue: risco residual do dedupe
-     * (LeadCaptureService), fora do âmbito; o pedido sai.
+     * Revisão #80 — o dedupe enchia os campos vazios da lead de A com os de B
+     * (risco residual: sem nome nem email, A ficava com a identidade de B e o
+     * pedido de B saía). Desde o LF-100637 na main (#917), um match só pelo
+     * telefone já não enche nada: A fica sem o email de B e o pedido de B fica
+     * para confirmação nos dois casos.
      */
     public static function enrichedLeads(): array
     {
         return [
             'A sem email' => [['name' => 'Pessoa Sintética'], false],
-            'A sem nome nem email' => [['name' => 'Sem nome'], true],
+            'A sem nome nem email' => [['name' => 'Sem nome'], false],
         ];
     }
 
@@ -399,7 +404,7 @@ class RgpdErasureCopiesTest extends TestCase
         $agent = $this->userWithRole('RealEstateAgent');
         $lead = Lead::create($leadOfA + ['source' => 'centro_lf', 'phone' => '919990644', 'interest' => 'seguro', 'status' => 'novo']);
         $other = $this->linkedEnquiry($agent, $lead, ['name' => 'Outra Pessoa', 'email' => 'outra100644@invalid.example']);
-        $this->assertSame('outra100644@invalid.example', $lead->fresh()->email, 'o dedupe devia enriquecer o email de A');
+        $this->assertNull($lead->fresh()->email, 'um match só pelo telefone não enche o email de A (LF-100637)');
 
         $this->actingAs($ceo)->delete(route('leads.destroy', $lead->id))->assertRedirect();
 
