@@ -8,6 +8,7 @@ use App\Models\PostTrainingQuestion;
 use App\Models\PostTrainingFormSubmission;
 use App\Models\PostTrainingFormAnswer;
 use App\Models\User;
+use App\Support\PostTrainingFollowupAccess;
 use App\Services\EmailNotificationService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -16,15 +17,11 @@ use Inertia\Inertia;
 
 class PostTrainingFollowupController extends Controller
 {
-    private const ADMIN_ROLES = ['CEO', 'SuperAdmin', 'AcademyDirector'];
+    // LF-1710: as listas vivem em PostTrainingFollowupAccess, partilhadas com
+    // o fornecedor «chamada dos 30 dias» do motor «Precisa de ti».
+    private const ADMIN_ROLES = PostTrainingFollowupAccess::ADMIN_ROLES;
 
-    private const VIEWER_ROLES = [
-        'TeamDirector',
-        'JuniorDistrictDirector',
-        'Coordinator',
-        'NorthCoordinator',
-        'SouthCoordinator',
-    ];
+    private const VIEWER_ROLES = PostTrainingFollowupAccess::VIEWER_ROLES;
 
     /**
      * Roles with full write access (create/send/review/notes).
@@ -155,7 +152,7 @@ class PostTrainingFollowupController extends Controller
         // accidental sends.
         $today = now()->startOfDay();
         $windowStart = $today->copy()->subDays(30);
-        $users = User::role(['Consultant', 'TeamDirector', 'JuniorDistrictDirector'])
+        $users = User::role(PostTrainingFollowupAccess::FOLLOWED_ROLES)
             ->whereHas('academyTrainee', function ($q) use ($today, $windowStart) {
                 $q->whereNotNull('training_end_date')
                   ->where('training_end_date', '<=', $today)
@@ -447,7 +444,7 @@ class PostTrainingFollowupController extends Controller
                 ->with('error', 'Crie primeiro o conjunto de perguntas do formulário de acompanhamento.');
         }
 
-        $users = User::role(['Consultant', 'TeamDirector', 'JuniorDistrictDirector'])
+        $users = User::role(PostTrainingFollowupAccess::FOLLOWED_ROLES)
             ->orderBy('name')
             ->get(['id', 'name', 'email'])
             ->map(fn ($u) => ['id' => $u->id, 'name' => $u->name, 'email' => $u->email]);
@@ -558,7 +555,7 @@ class PostTrainingFollowupController extends Controller
     public function getUsers()
     {
         $this->checkAdminAccess();
-        $users = User::role(['Consultant', 'TeamDirector', 'JuniorDistrictDirector'])
+        $users = User::role(PostTrainingFollowupAccess::FOLLOWED_ROLES)
             ->with(['roles'])
             ->orderBy('name')
             ->get()

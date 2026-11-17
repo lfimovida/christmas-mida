@@ -22,13 +22,7 @@ class OrganogramaController extends Controller
      * organograma drag reparents globally, so the two team-scoped roles
      * (TeamDirector / JuniorDistrictDirector) are intentionally excluded.
      */
-    private const EDIT_ROLES = [
-        'CEO',
-        'OperationsDirector',
-        'NationalCoordinator',
-        'AdministrativeCoordinator',
-        'FinancialDirector',
-    ];
+    private const EDIT_ROLES = OrganogramaAccess::EDIT_ROLES;
 
     public function index()
     {

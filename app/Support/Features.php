@@ -51,4 +51,10 @@ final class Features
     {
         return (bool) config('features.accounting', false);
     }
+
+    /** LF-1710 — motor «Precisa de ti» da Plataforma 2.0 (NEEDS_YOU_ENABLED). */
+    public static function needsYou(): bool
+    {
+        return (bool) config('features.needs_you', false);
+    }
 }

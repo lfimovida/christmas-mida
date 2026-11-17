@@ -2,7 +2,9 @@
 
 namespace App\Support;
 
+use App\Models\Proposal;
 use App\Models\User;
+use Illuminate\Database\Eloquent\Builder;
 
 /**
  * Quem entra em «Rever Propostas» (/proposta/revisao, route proposal.review).
@@ -45,6 +47,55 @@ final class ReviewProposalsAccess
         'Consultant',
         'Trainee',
     ];
+
+    /**
+     * LF-1710 — os papéis a quem reviewProposals() mostra a empresa inteira
+     * sem recorte comercial: a direção e o apoio administrativo. O Coordenador
+     * e o Coordenador Nacional também leem a rede toda, mas pela via comercial
+     * (ProductionScope), e a linha «propostas paradas na seguradora» do motor
+     * «Precisa de ti» é de quem fecha com a seguradora, não de quem vende.
+     */
+    public const COMPANY_WIDE_ROLES = ['CEO', 'FinancialDirector', 'AdministrativeCoordinator'];
+
+    public static function seesWholeCompany(?User $user): bool
+    {
+        return self::allows($user)
+            && in_array($user->getRoleNames()->first(), self::COMPANY_WIDE_ROLES, true);
+    }
+
+    /**
+     * LF-1710 — o âmbito das propostas de seguros que reviewProposals() serve a
+     * este papel, sem os filtros do pedido (datas, estado, pesquisa): a
+     * empresa inteira para CEO/Coordenadores/DF/CA (os coordenadores sem a
+     * produção pessoal do CEO, ProductionScope), a estrutura de VER para
+     * DE/DDJ/GC, só as próprias para o Consultor e nenhuma para o Formando
+     * (só dados de demonstração). Espelha os ramos do controlador, ramo a
+     * ramo; o controlador mantém os seus porque os entrelaça com os filtros.
+     */
+    public static function proposalsQuery(User $user): Builder
+    {
+        $role = $user->getRoleNames()->first();
+        $base = Proposal::query()->byBusinessSectorSlug('insurances');
+
+        if (! self::allows($user) || $role === 'Trainee') {
+            return $base->whereRaw('1 = 0');
+        }
+
+        ProductionScope::forViewer($user, $base, 'proposals.creator_id');
+
+        if (in_array($role, ['CEO', 'Coordinator', 'NationalCoordinator', 'FinancialDirector', 'AdministrativeCoordinator'], true)) {
+            return $base;
+        }
+
+        if (in_array($role, ['TeamDirector', 'JuniorDistrictDirector', 'CreditTeamManager'], true)) {
+            $ids = $user->getTeamViewScope()->pluck('id')->push($user->id)->map(fn ($id) => (int) $id)->unique()->values()->all();
+
+            return $base->where(fn ($q) => $q->whereIn('creator_id', $ids)->orWhereIn('assigned_id', $ids));
+        }
+
+        // Consultant
+        return $base->where(fn ($q) => $q->where('creator_id', $user->id)->orWhere('assigned_id', $user->id));
+    }
 
     public static function allows(?User $user): bool
     {

@@ -91,4 +91,16 @@ return [
         FILTER_VALIDATE_BOOLEAN
     ),
 
+    /*
+    | LF-1710 — Plataforma 2.0, AG1: o motor «Precisa de ti» (o que espera por
+    | cada pessoa, com um botão). Desligado por omissão; liga-se com
+    | NEEDS_YOU_ENABLED=true. Desligado, nenhum fornecedor corre, as páginas
+    | iniciais não recebem a prop `needsYou` e nada muda para ninguém. Lê-se
+    | App\Support\Features::needsYou() (ou `features.needsYou` no frontend).
+    */
+    'needs_you' => filter_var(
+        EnvDefault::get('NEEDS_YOU_ENABLED', false),
+        FILTER_VALIDATE_BOOLEAN
+    ),
+
 ];
