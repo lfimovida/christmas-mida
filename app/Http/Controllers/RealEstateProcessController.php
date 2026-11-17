@@ -96,6 +96,16 @@ class RealEstateProcessController extends Controller
     }
 
     /**
+     * LF-1830 — quem pode registar uma proposta de compra neste processo (a
+     * regra de storeOffer: canEdit 'offers'), para a Mida recusar antes de
+     * pré-visualizar. O chamador já verificou canOpen() e visibleTo().
+     */
+    public function canManageOffers(RealEstateProcess $process): bool
+    {
+        return $this->canEdit($process, 'offers');
+    }
+
+    /**
      * Quem pode fazer o quê num processo. Mesma forma do crédito, com uma
      * diferença deliberada: aqui o consultor trabalha o processo sozinho (não
      * há Gestor(a) de Crédito a meio), por isso pode mudar etapa, prioridade e

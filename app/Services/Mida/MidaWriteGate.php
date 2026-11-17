@@ -84,6 +84,7 @@ final class MidaWriteGate
 
     private const TITLES = [
         'add_process_note' => 'Adicionar nota ao processo',
+        'decide_real_estate_offer' => 'Decidir uma proposta de compra no processo de Imobiliário',
         'update_process_priority' => 'Alterar a prioridade do processo',
         'update_process_stage' => 'Alterar a etapa do processo',
         'assign_process' => 'Atribuir o processo',
