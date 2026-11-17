@@ -168,7 +168,7 @@ class MidaRealEstatePropertyDocsToolTest extends TestCase
         [$ok, $data] = $this->tool($this->consultant, ['process' => (string) $early->id, 'dry_run' => true]);
 
         $this->assertFalse($ok);
-        $this->assertSame('Os documentos só se pedem ao proprietário na etapa «' . RealEstatePropertyDocsRequest::STAGE . '».', $data['error'] ?? null);
+        $this->assertSame('Os documentos só se pedem ao proprietário na etapa «'.RealEstatePropertyDocsRequest::STAGE.'».', $data['error'] ?? null);
     }
 
     public function test_without_a_valid_owner_email_it_refuses_before_the_preview(): void
