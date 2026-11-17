@@ -189,7 +189,8 @@ test.describe('Super Gestora de Crédito — cria, esbarra no RGPD, atribui', ()
     await gc.getByRole('button', { name: 'Guardar' }).click();
     expect((await assign).status()).toBeLessThan(400);
     await expect(
-      page.getByRole('region', { name: /Notifications/ }).getByText('Gestor(a) de Crédito atualizada'),
+      // LF-1622: the server flash wins over the page's own toast.
+      page.getByRole('region', { name: /Notifications/ }).getByText(/^Gestor\(a\) de Crédito atribuída: .+\.$/),
     ).toBeVisible();
     // Sem responsável, a página ofereceria a GC também como responsável — aqui
     // o responsável é o Consultor, e a pergunta não aparece.

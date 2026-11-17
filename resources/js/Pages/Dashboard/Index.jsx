@@ -81,7 +81,11 @@ export default function Dashboard({ auth, role, reference, resultados }) {
                     resultados={resultados}
                 />
             )}
-            {role === "CEO" && (
+            {/* LF-1795 / LF-100269 — o SuperAdmin herda o painel do CEO (decisão do
+                André, 22/09). Antes caía no de Consultor, que não desenha os 8
+                separadores que a rota lhe abre: página em branco com 200. O
+                CEODashboard esconde os separadores cuja rota lhe é recusada. */}
+            {["CEO", "SuperAdmin"].includes(role) && (
                 <CEODashboard
                     role={role}
                     reference={reference}
@@ -104,7 +108,7 @@ export default function Dashboard({ auth, role, reference, resultados }) {
                 />
             )}
             {/* Default dashboard for roles without specific handling */}
-            {!["Consultant", "TeamDirector", "JuniorDistrictDirector", "Coordinator", "NorthCoordinator", "SouthCoordinator", "NationalCoordinator", "AdministrativeCoordinator", "FinancialDirector", "MarketingDirector", "CEO", "CreditManager", "OperationsDirector"].includes(role) && (
+            {!["Consultant", "TeamDirector", "JuniorDistrictDirector", "Coordinator", "NorthCoordinator", "SouthCoordinator", "NationalCoordinator", "AdministrativeCoordinator", "FinancialDirector", "MarketingDirector", "CEO", "SuperAdmin", "CreditManager", "OperationsDirector"].includes(role) && (
                 <ConsultantDashboard
                     role={role}
                     reference={reference}

@@ -1,5 +1,6 @@
 import NavButton from "@/Components/Dashboard/NavButton";
 import CreditPanel from "@/Components/Dashboard/CreditPanel";
+import LeadsDashboard from "@/Components/Dashboard/Leads";
 
 export default function CreditManagerDashboard({ role, reference, resultados }) {
     // Always show credit tab for CreditManager role, default to 'credit' if reference is empty/undefined
@@ -14,6 +15,8 @@ export default function CreditManagerDashboard({ role, reference, resultados }) 
             </div>
 
             {activeReference === "credit" && <CreditPanel resultados={resultados} />}
+            {/* LF-1796: cartão «Leads» da página inicial; sem separador novo. */}
+            {activeReference === "leads" && <LeadsDashboard resultados={resultados} />}
         </>
     );
 }
