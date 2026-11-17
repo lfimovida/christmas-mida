@@ -225,7 +225,7 @@ function FundingModeControl({ group, fallbackLabel, savedCount }) {
                     value={mode}
                     disabled={saving}
                     onChange={(e) => change(e.target.value)}
-                    className="max-w-full rounded-lg border-gray-300 text-sm focus:ring-accent focus:border-accent disabled:opacity-60"
+                    className="max-w-full rounded-lg border-neutral-300 text-sm focus:ring-accent focus:border-accent disabled:opacity-60"
                 >
                     {options.map((o) => (
                         <option key={o.id} value={o.id} disabled={o.disabled}>{o.label}{o.hint ? ` (${o.hint})` : ""}</option>
