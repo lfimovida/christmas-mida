@@ -550,7 +550,7 @@ class LeadController extends Controller
             'proposal:id,number',
             'creditSimulation',
             'person',
-            'simulations:id,lead_id,user_id,simulation_type,premium_total,capital,wants_contact,created_at',
+            'simulations:id,lead_id,user_id,is_public,assigned_id,simulation_type,premium_total,capital,wants_contact,created_at',
         ]);
 
         $scopeIds = $this->scopeIds($user);
@@ -609,10 +609,9 @@ class LeadController extends Controller
                     'premium_total' => $s->premium_total,
                     'capital' => $s->capital,
                     'wants_contact' => (bool) $s->wants_contact,
-                    // Same gate as simulation.view: insurance access, and the
-                    // simulation is ownerless or the viewer's own.
-                    'can_view' => (bool) $user->can_access_insurance
-                        && ($s->user_id === null || (int) $s->user_id === (int) $user->id),
+                    // Same gate as simulation.view (LF-100769): insurance access
+                    // and Simulation::viewableBy.
+                    'can_view' => (bool) $user->can_access_insurance && $s->viewableBy($user),
                     'created_at' => $s->created_at?->toIso8601String(),
                 ])->values(),
                 'timeline' => $lead->activities->map(fn ($a) => [
@@ -1460,15 +1459,18 @@ class LeadController extends Controller
             });
         }
 
-        return response()->streamDownload(function () use ($query, $columns, $withSimulation) {
+        return response()->streamDownload(function () use ($query, $columns, $withSimulation, $user) {
             $handle = fopen('php://output', 'w');
             // BOM: o Excel em PT abre o ficheiro em UTF-8 e não parte os acentos.
             fwrite($handle, "\xEF\xBB\xBF");
             fputcsv($handle, CsvValue::row($columns), ';');
 
-            $query->orderByDesc('created_at')->orderByDesc('id')->chunk(500, function ($leads) use ($handle, $withSimulation) {
+            $query->orderByDesc('created_at')->orderByDesc('id')->chunk(500, function ($leads) use ($handle, $withSimulation, $user) {
                 // LF-100569: the deciding consent rows of the chunk in one query, not one per lead.
-                $consents = $withSimulation ? MarketingConsent::decidingForEmails($leads->pluck('email')) : collect();
+                // LF-100890: the SAME rule as the list's «Marketing» column (marketingStates): only the
+                // register roles read by email; everyone else only the rows linked to the lead, or a
+                // planted email would reveal another form (recruitment, another consultant's process).
+                $states = $withSimulation ? LeadConsentController::marketingStates($user, $leads) : [];
                 foreach ($leads as $lead) {
                     $row = [
                         $lead->id,
@@ -1489,7 +1491,7 @@ class LeadController extends Controller
                             $sim?->birth_date_2?->format('Y-m-d'),
                             $sim?->data_consent ? 'Sim' : 'Não',
                             $sim?->privacy_consent ? 'Sim' : 'Não',
-                            Lead::marketingStateLabel($lead->marketingStateUsing($consents)),
+                            Lead::marketingStateLabel($states[$lead->id]),
                             $sim?->requestLabel() ?? '',
                         ]);
                     } else {
@@ -1671,7 +1673,7 @@ class LeadController extends Controller
      */
     private function purgeLinkedSimulations(Lead $lead): void
     {
-        $simulationIds = $lead->simulations()->pluck('id');
+        $simulationIds = \App\Models\Simulation::idsForErasedLeads([$lead->id]);
         if ($simulationIds->isEmpty()) {
             return;
         }

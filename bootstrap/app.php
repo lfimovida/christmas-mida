@@ -164,6 +164,14 @@ return Application::configure(basePath: dirname(__DIR__))
             append: \App\Http\Middleware\StartSessionIfCookie::class,
         );
 
+        // LF-100876 — the no-referrer header must wrap the throttles: a 429 on a
+        // token page is a full HTML page with a «home» link, and without the
+        // header that click hands the token URL to the next page as referrer.
+        $middleware->prependToPriorityList(
+            before: \Illuminate\Routing\Middleware\ThrottleRequests::class,
+            prepend: \App\Http\Middleware\NoReferrerOnTokenRoutes::class,
+        );
+
         $middleware->group('guest', [
             \App\Http\Middleware\RedirectIfAuthenticated::class,
         ]);

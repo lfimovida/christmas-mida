@@ -17,14 +17,27 @@ const withProps = (props) => {
     return useFeatures();
 };
 
-test('features.experimental === true liga', () => {
-    // Âncora positiva: o caminho «ligado» existe e lê a prop certa.
-    assert.deepEqual(withProps({ features: { experimental: true } }), { experimental: true });
+// LF-100828: o hook devolve TODAS as flags (LF-1683 juntou platformV2Shell e o
+// teste, que comparava o objeto inteiro com { experimental }, ficou vermelho em
+// main desde 0c8abe807). Cada flag tem a mesma regra: só um `true` verdadeiro liga.
+const FLAGS = ['experimental', 'platformV2Shell'];
+const allOff = Object.fromEntries(FLAGS.map((f) => [f, false]));
+
+test('o hook devolve exatamente as flags conhecidas', () => {
+    // Uma flag nova no hook obriga a pô-la aqui (e a testar a regra dela).
+    assert.deepEqual(Object.keys(withProps({})).sort(), [...FLAGS].sort());
 });
 
-test('ausente, false ou lixo desliga', () => {
-    for (const props of [{}, { features: null }, { features: {} }, { features: { experimental: false } },
-        { features: { experimental: 'true' } }, { features: { experimental: 1 } }, { features: { experimental: {} } }]) {
-        assert.deepEqual(withProps(props), { experimental: false }, JSON.stringify(props));
-    }
-});
+for (const flag of FLAGS) {
+    test(`features.${flag} === true liga só essa flag`, () => {
+        // Âncora positiva: o caminho «ligado» existe e lê a prop certa.
+        assert.deepEqual(withProps({ features: { [flag]: true } }), { ...allOff, [flag]: true });
+    });
+
+    test(`${flag}: ausente, false ou lixo desliga`, () => {
+        for (const props of [{}, { features: null }, { features: {} }, { features: { [flag]: false } },
+            { features: { [flag]: 'true' } }, { features: { [flag]: 1 } }, { features: { [flag]: {} } }]) {
+            assert.deepEqual(withProps(props), allOff, JSON.stringify(props));
+        }
+    });
+}

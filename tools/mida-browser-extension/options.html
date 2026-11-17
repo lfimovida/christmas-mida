@@ -2,7 +2,7 @@
 <html lang="pt">
 <head>
   <meta charset="utf-8">
-  <title>Mida – anfitriões permitidos</title>
+  <title>Mida – opções</title>
   <style>
     body { font: 14px/1.4 system-ui, sans-serif; max-width: 560px; margin: 24px auto; padding: 0 16px; color: #1f2937; }
     textarea { width: 100%; height: 120px; font: 13px ui-monospace, monospace; box-sizing: border-box; }
@@ -17,6 +17,9 @@
   <textarea id="hosts" spellcheck="false"></textarea>
   <div><button id="save" type="button">Guardar</button><button id="reset" type="button">Repor</button><span id="status"></span></div>
   <p><small>Um anfitrião fora de *.realvidaseguros.pt não funciona sem alterar as permissões da extensão.</small></p>
+  <h2>Permitir a web inteira</h2>
+  <p><label><input id="web" type="checkbox"> Permitir a web inteira</label> <span id="webStatus"></span></p>
+  <p><small>Desligado por omissão. Ligado (e com o «modo inteligente» também ligado na plataforma), a Mida pode abrir qualquer site https para um pedido de trabalho, exceto a própria plataforma, correio web, endereços internos e IPs. Continua só a ler, seguir ligações e descarregar: nunca escreve nem submete. Ao ligar, o Chrome pede autorização para todos os sites https.</small></p>
   <script src="lib.js"></script>
   <script src="options.js"></script>
 </body>
