@@ -52,6 +52,8 @@ class ProcessDocumentsToBanksMail extends Mailable
         public ?string $outgoingMessageId = null,
         public bool $keepSubjectNotice = false,
         public bool $internalCopy = false,
+        // LF-1755: L&F's own number at this bank (null = no line in the body).
+        public ?string $bankInternalNumber = null,
     ) {}
 
     /** The same email, as the internal copy: same text, no attachments. */
@@ -82,6 +84,7 @@ class ProcessDocumentsToBanksMail extends Mailable
             view: 'emails.process-documents-to-banks',
             with: [
                 'bankName'           => $this->bankName,
+                'bankInternalNumber' => trim((string) $this->bankInternalNumber) ?: null,
                 'noteText'           => $this->noteText,
                 'processNumber'      => $this->processNumber,
                 'clientName'         => $this->clientName,

@@ -154,6 +154,7 @@ class MidaToolRegistry
         'navigate_platform' => 'A preparar a navegação…',
         'open_page' => 'A preparar a página…',
         'browser_fetch_policy_documents' => 'A preparar o portal da Real Vida…',
+        'browser_fetch_site_documents' => 'A preparar o site da seguradora…',
         'get_house' => 'A consultar a casa…',
         'get_current_user' => 'A confirmar quem és…',
         'list_processes' => 'A consultar os processos de crédito…',
@@ -184,6 +185,7 @@ class MidaToolRegistry
         'list_team_members' => 'A consultar a tua equipa…',
         'get_production_summary' => 'A calcular a produção…',
         'get_academy_progress' => 'A ver o teu progresso na Academia…',
+        'list_my_trainees' => 'A consultar os teus formandos…',
         'list_upcoming_trainings' => 'A consultar as próximas formações…',
         'add_lead_note' => 'A registar a nota na lead…',
         'mark_notification_read' => 'A marcar a notificação como lida…',
@@ -196,6 +198,7 @@ class MidaToolRegistry
         'create_credit_process' => 'A criar o processo de crédito…',
         'start_insurance_proposal' => 'A preparar a proposta de seguro…',
         'list_insurance_types' => 'A ver os tipos de seguro…',
+        'lender_bank_numbers' => 'A ver o número da L&F nos bancos…',
         'calculate_deed_taxes' => 'A calcular os impostos da escritura…',
         'update_process_funding_details' => 'A atualizar os dados de financiamento…',
         'update_process_pending_side' => 'A atualizar a pendência do processo…',
@@ -504,6 +507,8 @@ class MidaToolRegistry
             $name === 'list_team_members' => $this->teamPageAllowed($user),
             $name === 'get_production_summary' => $this->productionSectors($user) !== [],
             $name === 'get_academy_progress' => $this->roleRouteAllowed($user, 'academy.trainee.progress'),
+            // LF-100886 — the trainer's «Formandos» screen, nothing wider.
+            $name === 'list_my_trainees' => $this->roleRouteAllowed($user, 'academy.trainer.trainees.index'),
             $name === 'list_upcoming_trainings' => $this->roleRouteAllowed($user, 'academy.trainee.schedule')
                 || $this->roleRouteAllowed($user, 'academy.trainer.schedule.index'),
             // The authenticated header offers the bell to every active profile
@@ -516,12 +521,19 @@ class MidaToolRegistry
             $name === 'open_page' => MidaPageContext::enabled(),
             // LF-1676 fase 1 — flag + papel da lista + seguros; a apólice é verificada na execução.
             $name === \App\Services\Mida\Browser\MidaBrowser::TOOL => \App\Services\Mida\Browser\MidaBrowser::allows($user) && \App\Support\ReviewProposalsAccess::allows($user),
+            // LF-1676 — documentos PÚBLICOS de um produto: a mesma flag e papéis, sem
+            // ReviewProposalsAccess (não há cliente nem apólice); precisa de um site aprovado.
+            // LF-100716: no modo inteligente (web inteira) a lista pode estar vazia.
+            $name === \App\Services\Mida\Browser\MidaBrowser::SITE_TOOL => \App\Services\Mida\Browser\MidaBrowser::allows($user)
+                && (\App\Services\Mida\Browser\MidaBrowser::webMode() || \App\Services\Mida\Browser\MidaBrowser::siteHosts() !== []),
             $name === 'get_house' => MidaPageContext::enabled() && \App\Support\HousingManagementAccess::allows($user),
             in_array($name, ['navigate_platform', 'get_current_user', 'remember', 'forget', 'search_user_manual',
                 'search_product_docs', 'search_internal_docs', 'search_dre', 'search_asf', 'search_bdp', 'search_impic'], true) => true,
             // LF-1163: the public credit simulator's own IMT + Selo formula (open to
             // everyone); it reads no process, client or business data.
             $name === 'calculate_deed_taxes' => true,
+            // LF-1755 — the same roles that open «Bancos Mutuantes», where the number lives.
+            $name === 'lender_bank_numbers' => $this->roleRouteAllowed($user, 'bancos-mutuantes.index'),
             default => false,
         };
 
@@ -875,7 +887,7 @@ class MidaToolRegistry
         if ($tool === 'list_leads') {
             $lead = $this->visibleLeadsQuery($user)->with(['assignedConsultant:id,name', 'owner:id,name'])->find((int) $id);
 
-            $row = $lead ? $this->leadReadRow($lead) : null;
+            $row = $lead ? $this->leadReadRow($lead, $user) : null;
 
             return $lead && $this->leadSourceAvailable($lead) ? $row : null;
         }
@@ -895,12 +907,39 @@ class MidaToolRegistry
         return null;
     }
 
-    private function leadReadRow(Lead $lead): array
+    /**
+     * LF-100889: with `$user`, `whose` tells the model whose lead it is, so it
+     * says «tem» only for the caller's own leads and «disponível no Centro de
+     * Leads» for the pool (DEV 15/11: a Consultor heard «tem 2 leads novas»
+     * for two pool leads).
+     */
+    private function leadReadRow(Lead $lead, ?User $user = null): array
     {
-        return ['id' => $lead->id, 'name' => $lead->name, 'phone' => $lead->phone, 'email' => $lead->email,
+        $row = ['id' => $lead->id, 'name' => $lead->name, 'phone' => $lead->phone, 'email' => $lead->email,
             'status' => $lead->status, 'interest' => $lead->interest, 'source' => Lead::normaliseSource($lead->source),
             'assigned_to' => optional($lead->assignedConsultant)->name, 'owner' => optional($lead->owner)->name,
             'last_contacted_at' => optional($lead->last_contacted_at)->toDateString(), 'created_at' => optional($lead->created_at)->toDateString()];
+        if ($user !== null) {
+            $row['whose'] = self::leadWhose($lead, $user);
+        }
+
+        return $row;
+    }
+
+    /** sua | centro_de_leads | por_atribuir | estrutura (see leadReadRow). */
+    private static function leadWhose(Lead $lead, User $user): string
+    {
+        if ($lead->isAvailableInPool()) {
+            return 'centro_de_leads';
+        }
+        if ((int) $lead->owner_id === (int) $user->id || (int) $lead->assigned_consultant_id === (int) $user->id) {
+            return 'sua';
+        }
+        if ($lead->owner_id === null && $lead->assigned_consultant_id === null) {
+            return 'por_atribuir';
+        }
+
+        return 'estrutura';
     }
 
     private function notificationReadRow($notification): array
@@ -1006,6 +1045,7 @@ class MidaToolRegistry
                 'navigate_platform' => app(MidaNavigation::class)->resolve($args, $user),
                 'open_page' => app(MidaNavigation::class)->openPage($args, $user, $this),
                 \App\Services\Mida\Browser\MidaBrowser::TOOL => $this->browserFetchPolicyDocuments($args, $user),
+                \App\Services\Mida\Browser\MidaBrowser::SITE_TOOL => $this->browserFetchSiteDocuments($args, $user),
                 'get_house' => $this->getHouse($args, $user),
                 'get_current_user' => $this->getCurrentUser($user),
                 'list_processes' => $this->listProcesses($args, $user),
@@ -1037,6 +1077,7 @@ class MidaToolRegistry
                 'list_team_members' => $this->listTeamMembers($args, $user),
                 'get_production_summary' => $this->getProductionSummary($args, $user),
                 'get_academy_progress' => $this->getAcademyProgress($args, $user),
+                'list_my_trainees' => $this->listMyTrainees($args, $user),
                 'list_upcoming_trainings' => $this->listUpcomingTrainings($args, $user),
                 'add_lead_note' => $this->addLeadNote($args, $user),
                 'mark_notification_read' => $this->markNotificationRead($args, $user),
@@ -1049,6 +1090,7 @@ class MidaToolRegistry
                 'create_credit_process' => $this->createCreditProcess($args, $user),
                 'start_insurance_proposal' => $this->startInsuranceProposal($args, $user),
                 'list_insurance_types' => $this->listInsuranceTypes(),
+                'lender_bank_numbers' => $this->lenderBankNumbers($args),
                 'calculate_deed_taxes' => $this->calculateDeedTaxes($args),
                 'update_process_funding_details' => $this->updateProcessFundingDetails($args, $user),
                 'update_process_pending_side' => $this->updateProcessPendingSide($args, $user),
@@ -1342,6 +1384,59 @@ class MidaToolRegistry
         return ['ok' => true, 'navigation' => $action, 'content' => json_encode([
             'started' => true, 'policy_number' => (string) $policy->number,
             'note' => 'O widget abre a Real Vida no Chrome do utilizador com a extensão da Mida.',
+        ], JSON_UNESCAPED_UNICODE)];
+    }
+
+    /**
+     * LF-100716 — as palavras da própria pessoa para o juízo do browser: as 2
+     * mensagens anteriores dela nesta conversa e a deste turno (a mais recente
+     * no fim). Só mensagens com role 'user' (nunca texto da Mida nem de
+     * páginas). Sem mensagem neste turno: nenhuma (o juízo diz «não»).
+     *
+     * @return list<string>
+     */
+    private function personMessages(): array
+    {
+        if ($this->turnText === null || trim($this->turnText) === '') {
+            return [];
+        }
+        $previous = $this->conversationId === null ? [] : \App\Models\MidaMessage::where('conversation_id', $this->conversationId)
+            ->where('role', 'user')->where('content', '!=', 'Removido')
+            ->orderByDesc('id')->limit(\App\Services\Mida\Browser\MidaBrowserJudge::MAX_MESSAGES - 1)->pluck('content')->reverse()->map(fn ($c) => (string) $c)->values()->all();
+
+        return [...$previous, $this->turnText];
+    }
+
+    /** LF-1676 — os documentos públicos de um produto num site de seguradora aprovado. */
+    private function browserFetchSiteDocuments(array $args, User $user): array
+    {
+        $browser = \App\Services\Mida\Browser\MidaBrowser::class;
+        $web = $browser::webMode();
+        if (! $browser::allows($user) || $this->conversationId === null || (! $web && $browser::siteHosts() === [])) {
+            return $this->fail('Esta função não está disponível.');
+        }
+        $request = trim((string) ($args['request'] ?? ''));
+        if ($request === '') {
+            return $this->fail('Diga que documentos procura (ex.: «documentos do Real Habitação»).');
+        }
+        // LF-100716 (t44 MED-2): na web inteira a query do start_url só fica com as palavras da própria pessoa.
+        // LF-100716 (TOConline): MIDA_BROWSER_WEB_ALLOW abre, para os papéis listados, um site com sessão (nunca a parte fixa).
+        $startUrl = $browser::siteStartUrl(is_string($args['start_url'] ?? null) ? $args['start_url'] : null, $this->turnText, $web ? $browser::webAllowHosts($user) : []);
+        if ($startUrl === null) {
+            return $this->fail($web
+                ? 'Esse endereço não é permitido: só sites https, fora do correio, de contas com sessão iniciada (bancos, Finanças, redes sociais, Google Drive), do portal das apólices, da própria plataforma e de endereços internos.'
+                : 'Esse endereço não está na lista de sites aprovados. Sites aprovados: '.implode(', ', $browser::siteHosts()).'.');
+        }
+        // LF-100716 — modo inteligente: o modelo julga as mensagens da PRÓPRIA pessoa (as últimas,
+        // para um «sim» ter contexto), nunca o pedido que o modelo do chat escreveu, antes de abrir o browser.
+        if ($web && ! app(\App\Services\Mida\Browser\MidaBrowserJudge::class)->judge($user, $this->personMessages(), parse_url($startUrl, PHP_URL_HOST))['allowed']) {
+            return $this->fail(\App\Services\Mida\Browser\MidaBrowserJudge::REFUSAL);
+        }
+        $action = app($browser)->startSite($user, $this->conversationId, $request, $startUrl);
+
+        return ['ok' => true, 'navigation' => $action, 'content' => json_encode([
+            'started' => true, 'site' => parse_url($startUrl, PHP_URL_HOST),
+            'note' => 'O widget abre o site no Chrome do utilizador com a extensão da Mida.',
         ], JSON_UNESCAPED_UNICODE)];
     }
 
@@ -2288,6 +2383,14 @@ class MidaToolRegistry
         if (! empty($args['interest'])) {
             $query->where('interest', (string) $args['interest']);
         }
+        // LF-100889: the date window is the server's, not the model's (DEV
+        // 15/11: a lead of 05/11 counted as «esta semana»).
+        foreach (['created_from' => '>=', 'created_to' => '<='] as $key => $op) {
+            $date = self::leadDateArg($args[$key] ?? null);
+            if ($date !== null) {
+                $query->whereDate('leads.created_at', $op, $date);
+            }
+        }
         if (! empty($args['search'])) {
             $term = '%'.str_replace(['%', '_'], ['\%', '\_'], (string) $args['search']).'%';
             $query->where(fn ($q) => $q->where('name', 'like', $term)
@@ -2309,7 +2412,7 @@ class MidaToolRegistry
         $countBeforeValidation = $records->count();
         $records = $records->filter(fn (Lead $lead) => in_array((int) $lead->id, $currentIds, true))->values();
         $total = max(0, $total - ($countBeforeValidation - $records->count()));
-        $rows = $records->map(fn (Lead $lead) => $this->leadReadRow($lead))->values();
+        $rows = $records->map(fn (Lead $lead) => $this->leadReadRow($lead, $user))->values();
 
         $result = $this->ok(['returned' => $rows->count(), 'total_matching' => $total, 'leads' => $rows])
             + ['process_links' => $records->pluck('proposal_id', 'id')->all()];
@@ -2319,6 +2422,17 @@ class MidaToolRegistry
         }
 
         return $result;
+    }
+
+    /** A YYYY-MM-DD argument, or null when absent or not a real date. */
+    private static function leadDateArg(mixed $value): ?string
+    {
+        if (! is_string($value) || preg_match('/^\d{4}-\d{2}-\d{2}$/', $value) !== 1) {
+            return null;
+        }
+        [$y, $m, $d] = array_map('intval', explode('-', $value));
+
+        return checkdate($m, $d, $y) ? $value : null;
     }
 
     /** Lead counts per pipeline stage, within the caller's scope. */
@@ -2434,6 +2548,67 @@ class MidaToolRegistry
     }
 
     // ---------------------------------------------------------- READ: ACADEMIA --
+
+    /**
+     * LF-100886 — the trainer's own trainees, scoped exactly like
+     * AcademyTraineesController::trainerIndex (active enrollment in a class the
+     * trainer leads). Names, status and progress only: no contacts.
+     */
+    private function listMyTrainees(array $args, User $user): array
+    {
+        $trainer = AcademyTrainer::where('user_id', $user->id)->first();
+        if (! $trainer) {
+            return $this->ok(['is_trainer' => false, 'trainees' => [], 'note' => 'Este utilizador não tem ficha de formador.']);
+        }
+
+        $classIds = \App\Models\AcademyClass::forTrainer($trainer->id)->pluck('id')->all();
+        $search = trim((string) ($args['search'] ?? ''));
+
+        $trainees = AcademyTrainee::whereHas('enrollments', fn ($q) => $q->active()->whereIn('class_id', $classIds))
+            ->with([
+                'candidate:id,nome_completo,cargo_pretendido',
+                'user:id,name',
+                'enrollments' => fn ($q) => $q->active()->whereIn('class_id', $classIds)->with('academyClass:id,nome'),
+                'quizAttempts',
+            ])
+            ->when($search !== '', function ($q) use ($search) {
+                $q->where(fn ($w) => $w->whereHas('candidate', fn ($c) => $c->where('nome_completo', 'like', '%'.$search.'%'))
+                    ->orWhereHas('user', fn ($u) => $u->where('name', 'like', '%'.$search.'%')));
+            })
+            ->orderBy('registration_date', 'desc');
+        $total = (clone $trainees)->count();
+        $trainees = $trainees->limit(50)->get();
+
+        $modulesByTipo = [];
+        $rows = $trainees->map(function (AcademyTrainee $trainee) use (&$modulesByTipo) {
+            $tipo = AcademyModule::tipoForCargo($trainee->candidate?->cargo_pretendido);
+            $modules = $modulesByTipo[(string) $tipo] ??= AcademyModule::where('is_active', true)
+                ->when($tipo, fn ($q) => $q->where('tipo', $tipo))
+                ->with('videos:id,module_id')->get();
+            $progress = $trainee->user_id
+                ? AcademyVideoProgress::where('user_id', $trainee->user_id)->whereNotNull('completed_at')->get()->keyBy('video_id')
+                : collect();
+            $pcts = [];
+            foreach ($modules as $module) {
+                if ($module->videos->count() > 0) {
+                    $done = $module->videos->filter(fn ($v) => $progress->has($v->id))->count();
+                    $pcts[] = $done / $module->videos->count() * 100;
+                }
+            }
+            $graded = $trainee->quizAttempts->where('status', 'graded')->filter(fn ($a) => $a->score !== null);
+
+            return [
+                'name' => $trainee->candidate?->nome_completo ?: $trainee->user?->name,
+                'status' => $trainee->status,
+                'classes' => $trainee->enrollments->map(fn ($e) => $e->academyClass?->nome)->filter()->values()->all(),
+                'overall_videos_pct' => $pcts === [] ? null : (int) round(array_sum($pcts) / count($pcts)),
+                'last_video_completed_at' => optional($progress->max('completed_at'))->toDateString(),
+                'graded_quiz_average' => $graded->isEmpty() ? null : round((float) $graded->avg('score'), 1),
+            ];
+        })->values()->all();
+
+        return $this->ok(['is_trainer' => true, 'total' => $total, 'shown' => count($rows), 'trainees' => $rows]);
+    }
 
     /**
      * The caller's OWN academy progress. Mirrors
@@ -2877,6 +3052,40 @@ class MidaToolRegistry
         return $result;
     }
 
+    /**
+     * The person is talking about notifications: in this message, in one of
+     * their own last two messages before it («tenho notificações por ler?» →
+     * «sim, marca todas»), or from the notifications page. Only the person's
+     * own words count, never the model's or a tool's.
+     */
+    private function turnIsAboutNotifications(User $user): bool
+    {
+        if (self::asksAboutNotifications($this->turnText)) {
+            return true;
+        }
+        $path = $this->turnClient['page']['path'] ?? null;
+        if (is_string($path) && preg_match('#^/notificacoes(/|\?|$)#', $path)) {
+            return true;
+        }
+        if ($this->conversationId === null) {
+            return false;
+        }
+
+        return \App\Models\MidaMessage::where('conversation_id', $this->conversationId)
+            ->whereHas('conversation', fn ($q) => $q->where('user_id', $user->id))
+            ->where('role', 'user')
+            ->orderByDesc('id')->limit(3)->pluck('content')
+            ->contains(fn ($content) => self::asksAboutNotifications(is_string($content) ? $content : null));
+    }
+
+    /** Words about notifications/alerts or marking them read (pt-PT, accents folded). */
+    private static function asksAboutNotifications(#[\SensitiveParameter] ?string $text): bool
+    {
+        $text = mb_strtolower(\Illuminate\Support\Str::ascii((string) $text));
+
+        return (bool) preg_match('/\b(notifica\w*|avisos?|alertas?|sino|lid[oa]s?|por ler)\b/u', $text);
+    }
+
     private function markNotificationRead(array $args, User $user): array
     {
         $all = (bool) ($args['all'] ?? false);
@@ -2887,6 +3096,18 @@ class MidaToolRegistry
         }
 
         if ($all) {
+            if ($this->isDryRun($args) && $this->turnText !== null && ! $this->turnIsAboutNotifications($user)) {
+                // LF-100887 — DEV 15/11: «Marca as comissões do mês passado como
+                // pagas» came back as «marcar TODAS as notificações como lidas»:
+                // with no tool for the real ask, the model offered the nearest
+                // write. A bulk mark is only previewed when the person talked
+                // about notifications. The check belongs to the chat turn that
+                // issues the preview (executeForChat, after forTurn): the
+                // MidaWriteGate and MidaToolEvidence re-checks replay an already
+                // issued preview on a context-free registry, issue nothing, and
+                // must reproduce it (deploy 15 review: they refused it).
+                return $this->fail('O utilizador não pediu para marcar notificações. Não proponha esta ação: diga-lhe que a Mida não faz o que pediu e indique o ecrã da aplicação onde o pode fazer.');
+            }
             if ($this->isDryRun($args)) {
                 return $this->preview('mark_notification_read', [
                     'ação' => 'marcar TODAS as notificações como lidas',
@@ -3089,6 +3310,26 @@ class MidaToolRegistry
             'pressupostos' => $quote['assumptions'],
             'estimativa' => $quote['estimated'],
         ]);
+    }
+
+    /**
+     * LF-1755 — L&F's own (intermediary) number at each lending bank, as filled
+     * in «Bancos Mutuantes». Read-only; `bank` narrows by name (case and
+     * accents ignored, partial match). A bank with no number returns null.
+     */
+    private function lenderBankNumbers(array $args): array
+    {
+        $needle = \Illuminate\Support\Str::lower(\Illuminate\Support\Str::ascii(trim((string) ($args['bank'] ?? ''))));
+
+        $banks = \App\Models\BankContact::orderBy('bank_name')->get(['bank_name', 'lf_internal_number'])
+            ->filter(fn ($b) => $needle === ''
+                || str_contains(\Illuminate\Support\Str::lower(\Illuminate\Support\Str::ascii((string) $b->bank_name)), $needle))
+            ->map(fn ($b) => [
+                'bank' => (string) $b->bank_name,
+                'lf_internal_number' => trim((string) $b->lf_internal_number) !== '' ? trim((string) $b->lf_internal_number) : null,
+            ])->values()->all();
+
+        return $this->ok(['banks' => $banks]);
     }
 
     private function listInsuranceTypes(): array
@@ -4339,6 +4580,28 @@ class MidaToolRegistry
                     ],
                 ],
             ],
+            \App\Services\Mida\Browser\MidaBrowser::SITE_TOOL => [
+                'roles' => '*',
+                'def' => [
+                    'name' => \App\Services\Mida\Browser\MidaBrowser::SITE_TOOL,
+                    'description' => \App\Services\Mida\Browser\MidaBrowser::webMode()
+                        // LF-100716 — modo inteligente: a web inteira, para pedidos de trabalho.
+                        ? 'Abre um site no Chrome do utilizador (extensão da Mida) e, para QUALQUER tarefa de TRABALHO na L&F, lê páginas, segue ligações e descarrega documentos para o computador dele (ex.: documentos de um produto de uma seguradora, uma lei, faturas ou extratos da contabilidade da L&F num programa de faturação como o TOConline, o menu e o contacto de um restaurante para um almoço de trabalho). Lê, segue ligações e descarrega. '.\App\Services\Mida\Browser\MidaBrowser::CHAT_WRITE_RULE.' Se a pessoa pedir para escrever uma pesquisa e não submeter, chame a ferramenta com esse pedido (o termo vai no request). Sites com sessão iniciada (bancos, correio, redes sociais) estão bloqueados, exceto os que a L&F autorizou para a função da pessoa (indicados nas instruções); o servidor verifica o acesso, por isso não recuse por falta de autorização: chame a ferramenta. Indique start_url (https; pode ser uma pesquisa, ex.: https://duckduckgo.com/html/?q=..., só com palavras que a pessoa escreveu). A pessoa vê o endereço e carrega em «Abrir» antes de o browser o abrir. Para os documentos da apólice de um cliente, use browser_fetch_policy_documents. Não pede palavras-passe.'
+                        : 'Abre no Chrome do utilizador (extensão da Mida) o site PÚBLICO de uma seguradora da lista aprovada pela L&F e descarrega para o computador dele os documentos públicos de um PRODUTO (Condições Gerais, Informações Pré-contratuais/IPID, Brochura, Ficha de produto). Use quando o utilizador pedir para ir buscar/descarregar os documentos de um produto a um site de seguradora (ex.: «Descarrega os documentos do Real Habitação da Real Vida»). Para os documentos da apólice de um cliente, use browser_fetch_policy_documents. Não precisa de apólice nem de sessão iniciada. '.\App\Services\Mida\Browser\MidaBrowser::CHAT_WRITE_RULE,
+                    'parameters' => [
+                        'type' => 'object', 'required' => ['request'],
+                        'properties' => [
+                            'request' => ['type' => 'string', 'maxLength' => 300, 'description' => \App\Services\Mida\Browser\MidaBrowser::webMode()
+                                ? 'A tarefa, nas palavras da pessoa (ex.: «faturas de outubro no TOConline», «documentos do Real Habitação»).'
+                                : 'O que a pessoa quer, nas palavras dela (ex.: «documentos do Real Habitação»).'],
+                            'start_url' => ['type' => 'string', 'maxLength' => 2048, 'description' => \App\Services\Mida\Browser\MidaBrowser::webMode()
+                                ? 'URL https por onde começar (ex.: https://app.toconline.pt/ ou uma pesquisa).'
+                                : 'Opcional: URL https num site aprovado por onde começar. Sem ele, começa na página inicial do primeiro site aprovado.'],
+                        ],
+                        'additionalProperties' => false,
+                    ],
+                ],
+            ],
             'get_house' => [
                 'roles' => '*',
                 'def' => [
@@ -4656,13 +4919,15 @@ class MidaToolRegistry
                 'roles' => '*',
                 'def' => [
                     'name' => 'list_leads',
-                    'description' => 'Lista leads visíveis para o utilizador (as suas / da sua estrutura, mais as que estão no Centro de Leads por atribuir), com estado, interesse, origem e último contacto.',
+                    'description' => 'Lista leads visíveis para o utilizador (as suas / da sua estrutura, mais as que estão no Centro de Leads por atribuir), com estado, interesse, origem, data de criação e último contacto. Cada lead traz `whose`: «sua» (do utilizador), «estrutura» (de alguém da sua estrutura), «centro_de_leads» (disponível no Centro de Leads para quem a apanhar) ou «por_atribuir». Diga «tem»/«as suas leads» só para whose=sua; as do Centro de Leads são «disponíveis no Centro de Leads», nunca do utilizador. Para períodos («esta semana», «este mês») use created_from/created_to em vez de filtrar as datas à mão.',
                     'parameters' => [
                         'type' => 'object',
                         'properties' => [
                             'status' => ['type' => 'string', 'enum' => ['novo', 'contactado', 'qualificado', 'proposta', 'ganho', 'perdido']],
                             'interest' => ['type' => 'string', 'enum' => ['seguro', 'financiamento', 'imobiliario']],
                             'search' => ['type' => 'string', 'description' => 'Nome, email ou telefone.'],
+                            'created_from' => ['type' => 'string', 'description' => 'Só leads criadas nesta data ou depois (AAAA-MM-DD, inclusive).'],
+                            'created_to' => ['type' => 'string', 'description' => 'Só leads criadas até esta data (AAAA-MM-DD, inclusive).'],
                             'limit' => ['type' => 'integer', 'description' => 'Máx. de leads (1-40, por omissão 15).'],
                         ],
                     ],
@@ -4710,6 +4975,19 @@ class MidaToolRegistry
                     'name' => 'get_academy_progress',
                     'description' => 'Progresso do próprio utilizador na Academia: percentagem de vídeos concluídos por módulo, média global e notas dos questionários já corrigidos. Só devolve dados do próprio.',
                     'parameters' => ['type' => 'object', 'properties' => (object) []],
+                ],
+            ],
+            'list_my_trainees' => [
+                'roles' => '*',
+                'def' => [
+                    'name' => 'list_my_trainees',
+                    'description' => 'Formandos do formador (os inscritos, com inscrição ativa, nas turmas que ele dá — o mesmo que o ecrã «Formandos» da Academia): nome, estado, turma, % de vídeos concluídos, data do último vídeo concluído e média dos testes corrigidos. Use para «quantos formandos tenho», «como está o progresso», «quem está mais atrasado».',
+                    'parameters' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'search' => ['type' => 'string', 'description' => 'Filtrar por nome (opcional).'],
+                        ],
+                    ],
                 ],
             ],
             'list_upcoming_trainings' => [
@@ -4896,6 +5174,20 @@ class MidaToolRegistry
                     'name' => 'list_insurance_types',
                     'description' => 'Lista os tipos de seguro que a plataforma emite, com o nome exacto a usar em start_insurance_proposal.',
                     'parameters' => ['type' => 'object', 'properties' => (object) []],
+                ],
+            ],
+            // LF-1755 — o número da L&F em cada banco (Bancos Mutuantes).
+            'lender_bank_numbers' => [
+                'roles' => '*',
+                'def' => [
+                    'name' => 'lender_bank_numbers',
+                    'description' => 'Devolve o número interno da L&F (intermediário de crédito) em cada banco mutuante, tal como está em «Bancos Mutuantes». Usar quando perguntarem «qual é o nosso número no banco X». `lf_internal_number` null = ainda não preenchido: diga isso, nunca invente um número.',
+                    'parameters' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'bank' => ['type' => 'string', 'description' => 'Nome (ou parte do nome) do banco; vazio = todos.'],
+                        ],
+                    ],
                 ],
             ],
             // LF-1163 — a mesma conta do simulador de crédito público (que é

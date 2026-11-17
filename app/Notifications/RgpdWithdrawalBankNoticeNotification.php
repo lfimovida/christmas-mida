@@ -25,9 +25,13 @@ class RgpdWithdrawalBankNoticeNotification extends BaseNotification
     {
         $who = trim((string) ($this->data['client_name'] ?? ''));
 
+        $lfNumber = trim((string) ($this->data['bank_internal_number'] ?? ''));
+
         return 'Retirada de consentimento RGPD'
             .($who !== '' ? ' — '.$who : '')
-            .(! empty($this->data['proposal_number']) ? ' (processo '.$this->data['proposal_number'].')' : '');
+            .(! empty($this->data['proposal_number']) ? ' (processo '.$this->data['proposal_number'].')' : '')
+            // LF-1755: L&F's own number at this bank.
+            .($lfNumber !== '' ? ' — Nº L&F '.$lfNumber : '');
     }
 
     protected function getView(): string

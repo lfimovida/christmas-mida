@@ -70,7 +70,7 @@ export default function ContactRequestCard({ contactRequest = {}, marketingConse
                                     ? "Enviámos a simulação para o seu email."
                                     : "Registámos o seu pedido para receber a simulação por email."
                                 : null,
-                            requestCall ? "Um gestor de crédito vai contactá-lo em breve." : null,
+                            requestCall ? "Registámos o seu pedido de contacto." : null,
                         ]
                             .filter(Boolean)
                             .join(" ")}

@@ -60,3 +60,14 @@ class ProdPipeline(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DevPipeline(unittest.TestCase):
+    def test_only_the_dev_deploy_runs_latest_under_the_environment_lock(self):
+        # LF-100592: a newer dev deploy cancels older waiting ones; prod keeps the default (sequential)
+        st = stages()
+        self.assertEqual(st["Deploy_Dev"].get("lockBehavior"), "runLatest")
+        for name in ("Deploy_Prod", "Deploy_Prod_Robot", "Build_Dev"):
+            self.assertNotIn("lockBehavior", st[name])
+        with open(os.path.join(ROOT, "azure-pipelines.yml"), encoding="utf-8") as f:
+            self.assertNotIn("lockBehavior", yaml.safe_load(f))

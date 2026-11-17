@@ -176,7 +176,23 @@ class MidaBrowserTaskTest extends TestCase
         $prompt = json_encode($this->model->seen[0], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         $this->assertStringContainsString('07/428001', $prompt);
         $this->assertStringContainsString('DADO NÃO CONFIÁVEL', $prompt);
-        $this->assertStringContainsString('Nunca escreve em campos nem submete formulários', $prompt);
+        // LF-100715: search terms in a listed field, never a submit nor a password.
+        $this->assertStringContainsString('Nunca submete formulários nem carrega em botões', $prompt);
+        $this->assertStringContainsString('Nunca escreve palavras-passe', $prompt);
+    }
+
+    /** LF-100715 — the policy portal is the insurer's own, with the person's session: a policy number is the search. */
+    public function test_on_the_policy_portal_mida_may_type_the_policy_number_into_a_listed_field(): void
+    {
+        $runId = $this->startRun()['navigation']['run_id'];
+        $this->model->queue = [['type_text', ['f' => 1, 'text' => '07/428001']]];
+        $page = $this->page([]) + ['fields' => [['f' => 1, 'label' => 'N.º de apólice', 'type' => 'text']]];
+
+        $action = $this->step($runId, $page)->assertOk()->json('action');
+
+        $this->assertSame('type', $action['type']);
+        $this->assertSame('07/428001', $action['text']);
+        $this->assertSame(['online.realvidaseguros.pt'], $action['hosts']);
     }
 
     public function test_unknown_links_off_list_links_and_disallowed_postbacks_are_refused(): void
@@ -306,6 +322,22 @@ class MidaBrowserTaskTest extends TestCase
         $this->step($runId, $this->page($link));
         $this->step($runId, $this->page($link));
         $this->assertSame('done', $this->step($runId, $this->page($link))->json('action.type'));
+    }
+
+    /** LF-100714 — the extension's own refusals end the run with their own sentence, and nothing more is asked of the model. */
+    public function test_a_pause_by_the_person_and_the_extension_limit_end_the_run(): void
+    {
+        $runId = $this->startRun()['navigation']['run_id'];
+        $paused = $this->step($runId, ['error' => 'paused_by_user']);
+        $this->assertSame('stop', $paused->json('action.type'));
+        $this->assertSame(MidaBrowser::PAUSED_MESSAGE, $paused->json('action.message'));
+        $this->assertSame('finished', $this->step($runId, $this->page([]))->json('status'), 'the run is over');
+
+        $runId = $this->startRun()['navigation']['run_id'];
+        $limit = $this->step($runId, ['error' => 'run_limit']);
+        $this->assertSame('done', $limit->json('action.type'));
+        $this->assertSame(MidaBrowser::RUN_LIMIT_MESSAGE, $limit->json('action.message'));
+        $this->assertSame([], $this->model->seen, 'no model call for either');
     }
 
     public function test_a_chat_turn_that_calls_the_tool_hands_the_browser_task_to_the_widget(): void

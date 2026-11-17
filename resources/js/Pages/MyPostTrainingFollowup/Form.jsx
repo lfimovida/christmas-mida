@@ -1,13 +1,12 @@
 import React, { useState } from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
+import { Head, Link, router, useForm } from '@inertiajs/react';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 import TextAreaInput from '@/Components/TextAreaInput';
 import { handleToast } from '@/Components/toast';
 
 export default function Form({ auth, submission, questions, notes = [] }) {
-    const { flash } = usePage().props;
     const [answers, setAnswers] = useState(() => {
         const initialAnswers = {};
         questions.forEach((q) => {
@@ -58,19 +57,11 @@ export default function Form({ auth, submission, questions, notes = [] }) {
             preserveScroll: true,
             onSuccess: () => {
                 setNoteText('');
-                handleToast('success', 'Nota adicionada com sucesso.');
+                handleToast({ type: 'success', message: 'Nota adicionada com sucesso.' });
             },
         });
     };
 
-    React.useEffect(() => {
-        if (flash?.success) {
-            handleToast('success', flash.success);
-        }
-        if (flash?.error) {
-            handleToast('error', flash.error);
-        }
-    }, [flash]);
 
     return (
         <AuthenticatedLayout user={auth.user}>
