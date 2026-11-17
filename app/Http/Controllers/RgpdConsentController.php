@@ -12,6 +12,7 @@ use App\Services\EmailNotificationService;
 use App\Services\FundingDocumentRequestService;
 use App\Services\RgpdCancellationNotifier;
 use App\Services\RgpdConsentWithdrawalService;
+use App\Services\RgpdWithdrawalCode;
 use App\Support\ConsentDocumentScope;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -21,6 +22,9 @@ use Inertia\Response;
 
 class RgpdConsentController extends Controller
 {
+    /** LF-100642: o contacto da equipa nas mensagens do código de retirada. */
+    private const WITHDRAWAL_HELP = 'Se precisar de ajuda, escreva para financiamento@lfimovida.pt.';
+
     /**
      * LF-100480: um token substituído (pedido reenviado, email do titular
      * alterado) deixa de responder — 404, como um token que nunca existiu. Antes
@@ -88,26 +92,35 @@ class RgpdConsentController extends Controller
         };
 
         $holder = $consent->accountHolder;
+        $showsClientData = in_array($state, ['pending', 'accepted'], true);
 
         return Inertia::render('Public/RgpdConsent', [
             'state' => $state,
             'token' => $consent->token,
-            'clientName' => $state === 'expired' ? null : $consent->client_name,
+            'clientName' => $showsClientData ? $consent->client_name : null,
             // Editable identity fields the holder confirms before consenting.
             // Pre-filled with the consultant's input (holder record); the
             // consent snapshot wins once the holder has saved corrections.
-            // LF-100646 (adv-2 t41): a recusada/expirada ou retirada não é
-            // rodada quando o email muda, por isso o link antigo continua a abrir;
-            // a página desses estados não mostra os dados, e as props também não
-            // os levam (nem o endereço corrigido), como no imobiliário.
-            // LOW-3 (t41): também retirada com apagamento pendente
-            // (withdrawal_pending): a chave é a recusa/retirada, não o estado.
-            'clientData' => ($consent->isRejected() || in_array($state, ['expired', 'withdrawn'], true)) ? null : [
+            //
+            // LF-100642: os dados só viajam quando a página os mostra, e o NIF
+            // completo só enquanto o titular o confirma para assinar. No recibo
+            // basta o NIF mascarado.
+            // LF-100646 (adv-2 + LOW-3 t41): uma recusa/retirada não é rodada
+            // quando o email muda, por isso o link antigo continua a abrir. Uma
+            // recusada nunca chega a 'pending'/'accepted', logo esta regra já
+            // não leva os dados nem o endereço corrigido nesses links.
+            'clientData' => $showsClientData ? [
                 'name'  => $consent->client_name ?? $holder?->name ?? '',
                 'email' => $consent->client_email ?? $holder?->email ?? '',
-                'nif'   => $consent->client_nif ?? $holder?->nif ?? '',
+                'nif'   => $state === 'pending'
+                    ? ($consent->client_nif ?? $holder?->nif ?? '')
+                    : RgpdWithdrawalCode::maskNif($consent->client_nif ?? $holder?->nif),
                 'phone' => $consent->client_phone ?? $holder?->phone_number ?? '',
-            ],
+            ] : null,
+            // LF-100642: como se confirma a retirada nos estados que a oferecem.
+            'withdrawalConfirmation' => in_array($state, ['accepted', 'withdrawal_blocked'], true)
+                ? RgpdWithdrawalCode::pageProps($consent, $this->withdrawalCodeAddress($consent))
+                : null,
             'signedAt' => $consent->signed_at?->toIso8601String(),
             'rejectedAt' => $consent->rejected_at?->toIso8601String(),
             'withdrawnAt' => ($wiped || $withdrewAfterSigning) ? RgpdConsentWithdrawalService::withdrawnAt($consent)?->toIso8601String() : null,
@@ -153,6 +166,45 @@ class RgpdConsentController extends Controller
                 'offered' => (bool) $holder?->first_holder,
             ],
         ]);
+    }
+
+    /**
+     * LF-100642: envia ao titular o código que confirma a retirada. Só onde a
+     * página oferece a retirada. Um envio falhado pede para tentar mais tarde;
+     * não abre o recurso ao NIF.
+     */
+    public function sendWithdrawalCode(string $token)
+    {
+        $consent = $this->consentForToken($token, ['accountHolder']);
+        abort_unless(
+            $consent->isSigned() && ! $consent->isRejected()
+                && ! RgpdConsentWithdrawalService::isAnonymised($consent)
+                && ! RgpdConsentWithdrawalService::hasPendingErasure((int) $consent->proposal_id)
+                && RgpdConsentWithdrawalService::partialWithdrawnAt($consent) === null,
+            404
+        );
+
+        $error = RgpdWithdrawalCode::send(
+            $consent,
+            $this->withdrawalCodeAddress($consent),
+            $consent->proposal,
+            $consent->client_name,
+            false,
+            self::WITHDRAWAL_HELP,
+        );
+
+        return $error !== null
+            ? back()->withErrors(['code' => $error])
+            : redirect()->route('public.rgpd.show', ['token' => $consent->token]);
+    }
+
+    /**
+     * LF-100642: o endereço atual do titular, que a equipa pode ter corrigido
+     * depois da assinatura; o da assinatura só na falta dele.
+     */
+    private function withdrawalCodeAddress(ProposalRgpdConsent $consent): ?string
+    {
+        return $consent->accountHolder?->email ?: $consent->client_email;
     }
 
     public function accept(Request $request, string $token)
@@ -426,13 +478,39 @@ class RgpdConsentController extends Controller
         // handles document purge + PII anonymisation + staff notifications.
         // Pre-acceptance refusal keeps the original (lighter) path below.
         if ($consent->isSigned()) {
-            $validated = $request->validate([
-                'nif' => ['required', 'string'],
-            ], [
-                'nif.required' => 'Indica o NIF do titular para confirmares a retirada.',
-            ]);
+            // LF-100642: uma retirada já registada não pede confirmação nenhuma.
+            // Nas outras, o código de uso único enviado ao titular; o NIF só onde
+            // o código não pode chegar (RgpdWithdrawalCode::method).
+            $alreadyWithdrawn = $consent->isRejected()
+                || RgpdConsentWithdrawalService::isAnonymised($consent)
+                || RgpdConsentWithdrawalService::hasPendingErasure((int) $consent->proposal_id);
+            $address = $this->withdrawalCodeAddress($consent);
 
-            $result = RgpdConsentWithdrawalService::withdraw($consent, $validated['nif'], $request, $token);
+            // LF-100646: os dois caminhos levam o token do link, para a retirada
+            // falhar (404) se uma correção de email o rodar a meio do pedido.
+            if ($alreadyWithdrawn) {
+                // Sem confirmação não se chama o serviço: num processo financiado
+                // ele registaria a retirada parcial. Só se diz o que já está registado.
+                $result = RgpdConsentWithdrawalService::hasPendingErasure((int) $consent->proposal_id)
+                    ? RgpdConsentWithdrawalService::RESULT_PENDING_ERASURE
+                    : RgpdConsentWithdrawalService::RESULT_ALREADY_WITHDRAWN;
+            } elseif (RgpdWithdrawalCode::method($address) === RgpdWithdrawalCode::METHOD_CODE) {
+                $validated = $request->validate(['code' => ['required', 'string']], ['code.required' => RgpdWithdrawalCode::CODE_REQUIRED_MESSAGE]);
+
+                if (($codeError = RgpdWithdrawalCode::verify($consent, $address, $validated['code'], self::WITHDRAWAL_HELP)) !== null) {
+                    return back()->withErrors(['code' => $codeError]);
+                }
+
+                $result = RgpdConsentWithdrawalService::withdrawConfirmed($consent, $request, $token);
+            } else {
+                $validated = $request->validate([
+                    'nif' => ['required', 'string'],
+                ], [
+                    'nif.required' => 'Indica o NIF do titular para confirmares a retirada.',
+                ]);
+
+                $result = RgpdConsentWithdrawalService::withdraw($consent, $validated['nif'], $request, $token);
+            }
 
             return match ($result) {
                 RgpdConsentWithdrawalService::RESULT_PENDING_ERASURE,

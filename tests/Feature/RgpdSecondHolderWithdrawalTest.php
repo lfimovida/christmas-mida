@@ -33,6 +33,7 @@ class RgpdSecondHolderWithdrawalTest extends TestCase
         $this->seed(\Database\Seeders\RolesSeeder::class);
         Role::findOrCreate('CreditManager', 'web');
         BusinessSector::firstOrCreate(['id' => 2], ['name' => 'Financiamentos', 'slug' => 'financiamentos']);
+        $this->confirmRgpdWithdrawalWithNif();
     }
 
     public function test_second_holder_gets_already_withdrawn_not_mismatch(): void

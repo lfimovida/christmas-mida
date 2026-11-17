@@ -10095,8 +10095,36 @@ class ProcessManagementController extends Controller
             ? route('process.whatsapp.media', ['proposalId' => $proposal->id, 'messageId' => $m->id])
             : null;
 
+        // LF-1465 — a nota de voz pode ser transcrita a pedido. O endereço só
+        // vai quando há serviço configurado e ainda não há texto; o texto já
+        // guardado só sai após revalidar conversa, áudio e lifecycle RGPD.
+        $isVoiceNote = \App\Services\WhatsAppTranscriptionService::isVoiceNote($m);
+        $transcriptionState = ['status' => 'idle', 'attempt' => null, 'transcription' => null, 'transcribed_at' => null, 'no_speech' => false, 'message' => null];
+        if ($isVoiceNote && Auth::user()) {
+            try {
+                $transcriptionState = app(\App\Services\WhatsAppTranscriptionService::class)->authorizeAndStatus(Auth::user(), $proposal->id, $m->id);
+            } catch (\Throwable) {
+                // Cache retirado/sem acesso não pode entrar nas props nem no log.
+                $isVoiceNote = false;
+            }
+        }
+        $hasTranscription = $transcriptionState['status'] === 'completed' && $transcriptionState['transcription'] !== '';
+        $noSpeech = $transcriptionState['no_speech'];
+        $transcribeUrl = $isVoiceNote && ! $hasTranscription && app(\App\Services\Speech\SpeechTranscriber::class)->configured()
+            ? route('process.whatsapp.transcribe', ['proposalId' => $proposal->id, 'messageId' => $m->id])
+            : null;
+
         return $base + [
             'hidden'            => false,
+            'transcription'     => $hasTranscription ? $transcriptionState['transcription'] : null,
+            'transcribed_at_formatted' => $hasTranscription ? $transcriptionState['transcribed_at'] : null,
+            'transcription_status' => $transcriptionState['status'],
+            'transcription_attempt' => $transcriptionState['attempt'],
+            'transcription_error' => $transcriptionState['message'],
+            'transcription_status_url' => $isVoiceNote
+                ? route('process.whatsapp.transcription-status', ['proposalId' => $proposal->id, 'messageId' => $m->id]) : null,
+            'transcription_no_speech' => $isVoiceNote && $noSpeech,
+            'transcribe_url'    => $transcribeUrl,
             'name'              => $stored ? \App\Services\WhatsAppMediaService::displayName($m) : null,
             'mime'              => $stored ? $m->media_mime : null,
             'size_label'        => $stored ? \App\Services\WhatsAppMediaService::sizeLabel((int) $m->media_size) : null,

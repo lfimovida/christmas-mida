@@ -90,6 +90,8 @@ class EmailNotificationType extends Model
         'real_estate_cpcv_signature_request',
         // Simulador de crédito — quem pediu a simulação
         'credit_simulation_sent',
+        // LF-1772 (fatia 2) — convite para reunião ao cliente da apólice / do processo
+        'team_meeting_invite',
     ];
 
     /**
@@ -120,6 +122,10 @@ class EmailNotificationType extends Model
     public const NO_COPY_KEYS = [
         'user_set_password',
         'trainee_set_password',
+        // LF-100642: uma cópia do código confirmava a retirada por outra pessoa.
+        // Não está em CLIENT_FACING_KEYS porque não passa por send() (sai por
+        // notifyNow); sem cópias, a página grava-o sempre como «form_email».
+        'rgpd_withdrawal_code',
     ];
 
     public function fixedPrimaryRecipient(): ?string

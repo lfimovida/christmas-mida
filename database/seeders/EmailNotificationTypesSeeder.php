@@ -566,6 +566,20 @@ class EmailNotificationTypesSeeder extends Seeder
                 ],
             ],
             [
+                'key' => 'rgpd_withdrawal_code',
+                'name' => 'RGPD — Código de Confirmação da Retirada de Consentimento',
+                'description' => 'Código de uso único que o titular ou proprietário pede na página RGPD para confirmar a retirada do consentimento. Vai só para o próprio, sem cópias. Desligado, a página pede o NIF em vez do código, uma confirmação mais fraca.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email',
+                ],
+            ],
+            [
                 'key' => 'funding_documents_rejected',
                 'name' => 'Documentação Rejeitada (Notificação ao Cliente)',
                 'description' => 'Email ao cliente quando a equipa de crédito rejeita a documentação submetida. Inclui a nota explicativa para o cliente saber o que corrigir.',
@@ -1671,6 +1685,21 @@ class EmailNotificationTypesSeeder extends Seeder
                 'name' => 'Imobiliário — Lembrete Diário ao Proprietário',
                 'description' => 'Lembrete automático diário ao proprietário enquanto a pendência do processo estiver do seu lado (RGPD, contrato de angariação, documentos, propostas). Também usado pelo disparo manual «Dispara o email agora».',
                 'category' => 'real_estate',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email',
+                ],
+            ],
+            // LF-1772 (fatia 2) — convite para reunião marcada nas Comunicações.
+            [
+                'key' => 'team_meeting_invite',
+                'name' => 'Comunicações — Convite para Reunião ao Cliente',
+                'description' => 'Convite enviado ao cliente quando a equipa marca uma reunião (Zoom, Teams ou Google Meet) no separador Comunicações de uma apólice ou de um processo de imobiliário (LF-1772). Leva a ligação e, se a Mida fizer a ata, o pedido de consentimento para gravar.',
+                'category' => 'system',
                 'is_active' => true,
                 'default_setting' => [
                     'is_enabled' => true,

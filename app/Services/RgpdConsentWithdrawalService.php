@@ -97,8 +97,6 @@ class RgpdConsentWithdrawalService
             return self::hasPendingErasure((int) $consent->proposal_id) ? self::RESULT_PENDING_ERASURE : self::RESULT_ALREADY_WITHDRAWN;
         }
 
-        $proposal = $consent->proposal;
-
         // Normalise NIFs to digits only — defends against accidental spaces.
         // LF-252: checked BEFORE the funding branch, which now acts too.
         $expected = preg_replace('/\D/', '', (string) $consent->client_nif);
@@ -106,6 +104,23 @@ class RgpdConsentWithdrawalService
         if ($expected === '' || ! hash_equals($expected, $supplied)) {
             return self::RESULT_NIF_MISMATCH;
         }
+
+        return self::withdrawConfirmed($consent, $request);
+    }
+
+    /**
+     * LF-100642: a retirada depois de a identidade estar confirmada — pelo
+     * código de uso único (RgpdWithdrawalCode) ou pelo NIF em withdraw(). Quem
+     * chama é que responde por essa confirmação.
+     */
+    public static function withdrawConfirmed(ProposalRgpdConsent $consent, Request $request): string
+    {
+        $consent->refresh();
+        if ($consent->isRejected() || self::isAnonymised($consent)) {
+            return self::hasPendingErasure((int) $consent->proposal_id) ? self::RESULT_PENDING_ERASURE : self::RESULT_ALREADY_WITHDRAWN;
+        }
+
+        $proposal = $consent->proposal;
 
         if ($proposal && $proposal->funding()->exists()) {
             // Legal retention (AML 7y, fiscal 10y) wins over RGPD Art. 17, so
@@ -1650,6 +1665,13 @@ class RgpdConsentWithdrawalService
             ->update([
                 'phone' => self::PURGED_PLACEHOLDER,
                 'body' => self::PURGED_PLACEHOLDER,
+                // LF-1465 — a transcrição de uma nota de voz é texto do cliente.
+                'transcription_status' => null,
+                'transcription_attempt' => null,
+                'transcription_started_at' => null,
+                'transcription_error' => null,
+                'transcription' => null,
+                'transcribed_at' => null,
                 'updated_at' => now(),
             ]);
 
