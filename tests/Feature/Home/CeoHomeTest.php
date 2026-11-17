@@ -1,0 +1,572 @@
+<?php
+
+namespace Tests\Feature\Home;
+
+use App\Http\Controllers\DashboardController;
+use App\Models\BusinessSector;
+use App\Models\Funding;
+use App\Models\InsuranceType;
+use App\Models\Lead;
+use App\Models\Policy;
+use App\Models\PolicyStatus;
+use App\Models\Proposal;
+use App\Models\RvsSync;
+use App\Models\User;
+use App\Services\Home\CeoHomeData;
+use App\Services\NeedsYou\Providers\UsersWithoutSupervisorProvider;
+use App\Services\NeedsYou\Support\CreditSide;
+use App\Support\Features;
+use App\Support\ProcessManagementAccess;
+use Carbon\Carbon;
+use Database\Seeders\PolicyStatusSeeder;
+use Database\Seeders\ProposalStatusSeeder;
+use Database\Seeders\RolesSeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Inertia\Testing\AssertableInertia as Assert;
+use Tests\TestCase;
+
+/**
+ * LF-1687 — a página inicial 2.0 do CEO (spec §7). Cada número é comparado
+ * com o painel de hoje para onde o bloco leva; cada bloco tem um utilizador
+ * que NÃO o deve receber; com as flags desligadas nada muda para ninguém.
+ */
+class CeoHomeTest extends TestCase
+{
+    use RefreshDatabase;
+
+    /** As props de hoje (Homepage/CEO), que a flag desligada tem de manter. */
+    private const TODAYS_PROPS = ['userRole', 'homepageWelcomeSection', 'homepageNewsSection', 'birthdaysToday', 'atRiskPolicies', 'devPopupSim'];
+
+    private int $activeStatusId;
+
+    private int $cancelledStatusId;
+
+    private int $insuranceTypeId;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->seed(RolesSeeder::class);
+        BusinessSector::firstOrCreate(['id' => 1], ['name' => 'Seguros', 'slug' => 'insurances']);
+        BusinessSector::firstOrCreate(['id' => 2], ['name' => 'Financiamentos', 'slug' => 'fundings']);
+        $this->seed(PolicyStatusSeeder::class);
+        $this->seed(ProposalStatusSeeder::class);
+        $this->activeStatusId = (int) PolicyStatus::where('slug', 'active')->value('id');
+        $this->cancelledStatusId = (int) PolicyStatus::where('slug', 'cancelled')->value('id');
+        $this->insuranceTypeId = (int) (InsuranceType::query()->where('slug', 'home-life')->first()
+            ?? InsuranceType::forceCreate(['business_sector_id' => 1, 'name' => 'Seguro de Vida Habitação', 'slug' => 'home-life', 'rv_code' => 'T-HL']))->id;
+
+        config([
+            'features.home_v2_ceo' => true,
+            'features.platform_v2_shell' => true,
+            'features.needs_you' => true,
+        ]);
+        CreditSide::forgetMemo();
+    }
+
+    protected function tearDown(): void
+    {
+        Carbon::setTestNow();
+        parent::tearDown();
+    }
+
+    // ------------------------------------------------------------------ helpers
+
+    private function user(string $role, array $attributes = []): User
+    {
+        $user = User::factory()->create(array_merge(['email_verified_at' => now(), 'can_access_insurance' => true], $attributes));
+        $user->assignRole($role);
+
+        return $user->fresh();
+    }
+
+    private function policy(array $attributes = []): Policy
+    {
+        return Policy::create(array_merge([
+            'number' => '07/' . random_int(100000, 999999),
+            'start_date' => now()->toDateString(),
+            'base_api' => 100,
+            'complementary_api' => 0,
+            'taxpayer_number' => '123456789',
+            'insurance_type_id' => $this->insuranceTypeId,
+            'policy_status_id' => $this->activeStatusId,
+        ], $attributes));
+    }
+
+    private function funding(array $attributes = []): Funding
+    {
+        return Funding::create(array_merge([
+            'number' => 'F-' . random_int(100000, 999999),
+            'deed_date' => now()->toDateString(),
+            'deed_amount' => 100000,
+        ], $attributes));
+    }
+
+    /** @return array<string, mixed> a prop `ceoHome` da página Home2/Ceo */
+    private function ceoHome(User $user): array
+    {
+        $props = [];
+        $this->actingAs($user)->get(route('homepage'))
+            ->assertOk()
+            ->assertInertia(function (Assert $page) use (&$props) {
+                $page->component('Home2/Ceo');
+                $props = $page->toArray()['props'];
+            });
+
+        $this->assertArrayHasKey('ceoHome', $props);
+
+        return $props['ceoHome'];
+    }
+
+    /** @return array<string, mixed>|null o grupo do motor com esta chave */
+    private function needsYouGroup(array $home, string $key): ?array
+    {
+        foreach ($home['needsYou']['groups'] ?? [] as $group) {
+            if ($group['key'] === $key) {
+                return $group;
+            }
+        }
+
+        return null;
+    }
+
+    private function countQueries(callable $run): int
+    {
+        $n = 0;
+        DB::listen(function () use (&$n): void {
+            $n++;
+        });
+        $run();
+
+        return $n;
+    }
+
+    // ------------------------------------------------------------------ §7.1 / §7.2 — flags e papéis
+
+    public function test_the_flag_is_off_by_default_and_shared(): void
+    {
+        config(['features.home_v2_ceo' => false]);
+        $this->assertFalse(Features::homeV2Ceo());
+
+        $this->actingAs($this->user('CEO'))->get(route('homepage'))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->where('features.homeV2Ceo', false));
+
+        config(['features.home_v2_ceo' => true]);
+        $this->assertTrue(Features::homeV2Ceo());
+    }
+
+    public function test_flag_off_renders_todays_ceo_homepage(): void
+    {
+        config(['features.home_v2_ceo' => false]);
+        $ceo = $this->user('CEO');
+
+        $this->actingAs($ceo)->get(route('homepage'))
+            ->assertOk()
+            ->assertInertia(function (Assert $page) {
+                $page->component('Homepage/CEO')->missing('ceoHome');
+                foreach (self::TODAYS_PROPS as $prop) {
+                    $page->has($prop);
+                }
+            });
+    }
+
+    public function test_the_home_flag_alone_does_nothing_without_the_shell(): void
+    {
+        // Q3 a): é a banda 2.0 que dá o «Bom dia»; sem ela a página 2.0 não
+        // tem saudação nenhuma, por isso não se liga.
+        config(['features.platform_v2_shell' => false]);
+
+        $this->actingAs($this->user('CEO'))->get(route('homepage'))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->component('Homepage/CEO')->missing('ceoHome'));
+    }
+
+    public function test_only_the_ceo_page_role_gets_the_payload(): void
+    {
+        foreach (['Consultant', 'TeamDirector', 'NationalCoordinator', 'FinancialDirector'] as $role) {
+            $this->actingAs($this->user($role))->get(route('homepage'))
+                ->assertOk()
+                ->assertInertia(function (Assert $page) use ($role) {
+                    $component = $page->toArray()['component'];
+                    $this->assertNotSame('Home2/Ceo', $component, "{$role} recebeu a página do CEO");
+                    $page->missing('ceoHome');
+                });
+        }
+
+        // O SuperAdmin usa a página do CEO (homepageRole), com os blocos que a matriz dele abre.
+        $home = $this->ceoHome($this->user('SuperAdmin'));
+        $this->assertNotNull($home['premiums']);
+        $this->assertNotNull($home['credit']);
+        $this->assertNotNull($home['wallet']);
+    }
+
+    // ------------------------------------------------------------------ §7.3 — prémios
+
+    public function test_premiums_follow_the_production_definition(): void
+    {
+        $ceo = $this->user('CEO');
+        $seller = $this->user('Consultant');
+
+        $this->policy(['user_id' => $seller->id, 'base_api' => 100, 'complementary_api' => 20]);
+        // Cancelada por data (estado ainda «active»): a produção não a conta.
+        $this->policy(['user_id' => $seller->id, 'base_api' => 500, 'cancel_date' => now()->toDateString()]);
+        // Estado cancelado: também não.
+        $this->policy(['user_id' => $seller->id, 'base_api' => 300, 'policy_status_id' => $this->cancelledStatusId]);
+        // Ano passado: fora do YTD.
+        $this->policy(['user_id' => $seller->id, 'base_api' => 1000, 'start_date' => now()->subYear()->toDateString()]);
+
+        $home = $this->ceoHome($ceo);
+        $this->assertSame(120.0, (float) $home['premiums']['ytd']);
+        $this->assertSame(120.0, (float) $home['premiums']['month']);
+        $this->assertSame(route('dashboard.production'), $home['premiums']['url']);
+        $this->assertCount(CeoHomeData::MONTHS, $home['premiums']['months']);
+        $this->assertSame(120.0, (float) end($home['premiums']['months'])['value']);
+
+        // O MESMO número que o separador Produção do CEO para este ano.
+        $yearly = null;
+        $this->actingAs($ceo)->get(route('dashboard.production'))
+            ->assertOk()
+            ->assertInertia(function (Assert $page) use (&$yearly) {
+                $yearly = $page->toArray()['props']['resultados']['production']['insurance']['yearly'];
+            });
+        $this->assertSame((float) $home['premiums']['ytd'], (float) array_sum($yearly));
+    }
+
+    // ------------------------------------------------------------------ §7.4 — crédito
+
+    public function test_credit_is_the_12_month_rolling_window(): void
+    {
+        $ceo = $this->user('CEO');
+        $start = DashboardController::fundingTargetWindowStart();
+
+        $this->funding(['deed_amount' => 1000, 'deed_date' => $start->copy()->subDay()->toDateString()]); // fora
+        $this->funding(['deed_amount' => 2000, 'deed_date' => $start->toDateString()]);                    // dentro
+        $this->funding(['deed_amount' => 3000, 'deed_date' => now()->toDateString()]);                      // dentro
+
+        $home = $this->ceoHome($ceo);
+        $this->assertSame(5000.0, (float) $home['credit']['rolling12']);
+        $this->assertSame(3000.0, (float) $home['credit']['month']);
+        $this->assertSame(route('dashboard.credit'), $home['credit']['url']);
+        $this->assertGreaterThan(0, $home['credit']['target']);
+    }
+
+    // ------------------------------------------------------------------ §7.5 — carteira e cobranças
+
+    public function test_wallet_count_and_overdue_match_the_wallets_and_charges_tabs(): void
+    {
+        $ceo = $this->user('CEO');
+        $seller = $this->user('Consultant');
+        $this->policy(['user_id' => $seller->id, 'number' => 'A-1']);
+        $this->policy(['user_id' => $seller->id, 'number' => 'A-2']);
+        $this->policy(['user_id' => $seller->id, 'number' => 'A-3', 'cancel_date' => now()->toDateString()]);
+
+        // Sem sincronização Real Vida: a linha «em atraso» não existe (§6).
+        $home = $this->ceoHome($ceo);
+        $this->assertSame(2, $home['wallet']['policies']);
+        $this->assertNull($home['wallet']['overdue']);
+        $this->assertSame(route('dashboard.wallets', ['mode' => 'god']), $home['wallet']['url']);
+
+        // Dois recibos da mesma apólice em atraso + um de outra = 2 apólices.
+        $sync = RvsSync::create(['year' => now()->year, 'month' => now()->month]);
+        foreach ([['A-1', 10], ['A-1', 40], ['A-2', 5]] as [$number, $days]) {
+            DB::table('rvs_snapshot_receipts')->insert([
+                'rvs_sync_id' => $sync->id,
+                'report' => 'overdue',
+                'policy_number' => $number,
+                'owner_user_id' => $seller->id,
+                'days_overdue' => $days,
+                'premium_total' => 10,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        }
+
+        $home = $this->ceoHome($ceo);
+        $this->assertSame(2, $home['wallet']['overdue']['policies']);
+        $this->assertSame(route('reminders.at-risk'), $home['wallet']['overdue']['url']);
+
+        $charges = null;
+        $this->actingAs($ceo)->get(route('dashboard.charges'))
+            ->assertOk()
+            ->assertInertia(function (Assert $page) use (&$charges) {
+                $charges = $page->toArray()['props']['resultados']['cards']['overdue']['policies'];
+            });
+        $this->assertSame($charges, $home['wallet']['overdue']['policies']);
+
+        // Sem acesso a seguros a linha não aparece (charges() responde 404 a essa conta).
+        $home = $this->ceoHome($this->user('CEO', ['can_access_insurance' => false]));
+        $this->assertNull($home['wallet']['overdue']);
+    }
+
+    // ------------------------------------------------------------------ §7.6 — 6 meses atravessam o ano
+
+    public function test_six_month_chart_spans_the_year_boundary(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2027-02-10 10:00:00', 'Europe/Lisbon'));
+        $ceo = $this->user('CEO');
+        $seller = $this->user('Consultant');
+
+        foreach (['2026-08-20' => 1, '2026-09-05' => 10, '2026-12-31' => 20, '2027-01-03' => 30, '2027-02-04' => 40, '2027-02-20' => 50] as $date => $api) {
+            $this->policy(['user_id' => $seller->id, 'start_date' => $date, 'base_api' => $api]);
+        }
+        // Q2 a): 1–10 de fevereiro (40) vs 1–10 de janeiro (30) = +33 %.
+
+        $home = $this->ceoHome($ceo);
+        $months = $home['premiums']['months'];
+        $this->assertSame(['Set', 'Out', 'Nov', 'Dez', 'Jan', 'Fev'], array_column($months, 'label'));
+        $this->assertSame(['2026-09', '2026-10', '2026-11', '2026-12', '2027-01', '2027-02'], array_column($months, 'key'));
+        $this->assertSame([10.0, 0.0, 0.0, 20.0, 30.0, 40.0], array_map('floatval', array_column($months, 'value')), 'agosto fora, 20/02 ainda não aconteceu');
+        $this->assertSame(40.0, (float) $home['premiums']['month']);
+        $this->assertSame(30.0, (float) $home['premiums']['previousSameDays']);
+        $this->assertSame(33, $home['premiums']['deltaPct']);
+        $this->assertSame('janeiro', $home['premiums']['previousMonthName']);
+        $this->assertSame('fevereiro', $home['monthName']);
+    }
+
+    public function test_delta_has_no_base_when_the_previous_month_had_nothing(): void
+    {
+        $this->assertNull(CeoHomeData::deltaPct(100, 0));
+        $this->assertSame(-50, CeoHomeData::deltaPct(50, 100));
+        $this->assertSame(12, CeoHomeData::deltaPct(112, 100));
+    }
+
+    // ------------------------------------------------------------------ §7.7 — processos sem gestora
+
+    public function test_unassigned_provider_matches_the_triage_queue(): void
+    {
+        $ceo = $this->user('CEO');
+        $gc = $this->user('CreditTeamManager');
+        foreach (['Novo', 'RGPD enviado', 'Documentos em validação'] as $stage) {
+            Proposal::factory()->credit()->create(['credit_manager_id' => null, 'stage' => $stage]);
+        }
+        Proposal::factory()->credit()->create(['credit_manager_id' => null, 'stage' => 'Cancelado']);
+        Proposal::factory()->credit()->create(['credit_manager_id' => $gc->id, 'stage' => 'Novo']);
+
+        $home = $this->ceoHome($ceo);
+        $group = $this->needsYouGroup($home, 'credit_without_gc');
+        $this->assertNotNull($group);
+        $this->assertSame(3, $group['count']);
+        $this->assertSame(ProcessManagementAccess::unassignedQuery($ceo)->count(), $group['count']);
+        $this->assertSame(route('process.credit-manager.unassigned'), $group['items'][0]['url']);
+        $this->assertSame('Distribuir', $group['items'][0]['actionLabel']);
+    }
+
+    // ------------------------------------------------------------------ §7.8 — escrituras por marcar
+
+    public function test_deeds_to_register_is_the_close_step_two(): void
+    {
+        $ceo = $this->user('CEO');
+        $prev = now()->startOfMonth()->subMonth();
+        RvsSync::create(['year' => $prev->year, 'month' => $prev->month]); // passo 1 feito
+
+        Proposal::factory()->credit()->create(['stage' => 'Escriturado']);
+        Proposal::factory()->credit()->create(['stage' => 'Escriturado']);
+        $registered = Proposal::factory()->credit()->create(['stage' => 'Escriturado']);
+        $this->funding(['proposal_id' => $registered->id]);
+
+        $home = $this->ceoHome($ceo);
+        $group = $this->needsYouGroup($home, 'commission_close_step');
+        $this->assertNotNull($group);
+        $this->assertStringContainsString('2 escrituras por marcar', $group['items'][0]['subtitle']);
+        $this->assertSame(route('financial.escriturados'), $group['items'][0]['url']);
+    }
+
+    // ------------------------------------------------------------------ §7.9 — leads sem dono
+
+    public function test_leads_unowned_24h_excludes_fresh_owned_and_closed(): void
+    {
+        $ceo = $this->user('CEO');
+        $owner = $this->user('Consultant');
+        $mk = function (array $columns, int $hoursAgo): void {
+            $lead = Lead::create(['name' => 'Lead', 'status' => 'novo', 'source' => 'manual']);
+            DB::table('leads')->where('id', $lead->id)->update(array_merge(['created_at' => now()->subHours($hoursAgo), 'resgatada_at' => null], $columns));
+        };
+        $mk([], 25);                                   // dentro
+        $mk([], 2);                                    // fresca: fora
+        $mk(['owner_id' => $owner->id], 30);           // com dono: fora
+        $mk(['status' => 'ganho'], 30);                // fechada: fora
+
+        $home = $this->ceoHome($ceo);
+        $group = $this->needsYouGroup($home, 'leads_unowned_24h');
+        $this->assertNotNull($group);
+        $this->assertSame(1, $group['count']);
+        $this->assertStringStartsWith(route('leads.index'), $group['items'][0]['url']);
+    }
+
+    // ------------------------------------------------------------------ §7.10 — pessoas sem supervisor
+
+    public function test_people_without_supervisor_has_parity_with_the_organograma(): void
+    {
+        $ceo = $this->user('CEO');
+        $td = $this->user('TeamDirector', ['supervisor_id' => $ceo->id]);
+        $this->user('Consultant', ['supervisor_id' => $td->id]);
+        $this->user('Consultant');
+        $this->user('Consultant');
+        $gone = $this->user('Inactive');
+        $this->user('Consultant', ['supervisor_id' => $gone->id]);
+
+        $method = new \ReflectionMethod(\App\Http\Controllers\OrganogramaController::class, 'buildTree');
+        $method->setAccessible(true);
+        $unlinked = count($method->invoke(app(\App\Http\Controllers\OrganogramaController::class))['unlinked']);
+
+        $home = $this->ceoHome($ceo);
+        $group = $this->needsYouGroup($home, 'users_without_supervisor');
+        $this->assertNotNull($group);
+        $this->assertSame($unlinked, $group['count']);
+        $this->assertSame(UsersWithoutSupervisorProvider::count(), $group['count']);
+        $this->assertSame(route('organograma.index'), $group['items'][0]['url']);
+    }
+
+    // ------------------------------------------------------------------ §7.11 — SuperAdmin
+
+    public function test_superadmin_sees_only_rows_his_matrix_grants(): void
+    {
+        $prev = now()->startOfMonth()->subMonth();
+        RvsSync::create(['year' => $prev->year, 'month' => $prev->month]);
+        Proposal::factory()->credit()->create(['credit_manager_id' => null, 'stage' => 'Novo']);
+        Proposal::factory()->credit()->create(['stage' => 'Escriturado']);
+        $this->user('Consultant'); // sem supervisor
+        $lead = Lead::create(['name' => 'Velha', 'status' => 'novo', 'source' => 'manual']);
+        DB::table('leads')->where('id', $lead->id)->update(['created_at' => now()->subHours(30)]);
+
+        $ceo = $this->ceoHome($this->user('CEO'));
+        $this->assertEqualsCanonicalizing(
+            CeoHomeData::NEEDS_YOU_KEYS,
+            array_column($ceo['needsYou']['groups'], 'key'),
+            'âncora: com dados, o CEO tem as 4 linhas'
+        );
+
+        $sa = $this->ceoHome($this->user('SuperAdmin'));
+        foreach (['credit_without_gc', 'commission_close_step', 'users_without_supervisor', 'leads_unowned_24h'] as $key) {
+            $this->assertNull($this->needsYouGroup($sa, $key), "SuperAdmin não tem a guarda de {$key}");
+        }
+    }
+
+    // ------------------------------------------------------------------ §7.12 — nada vaza para outra página inicial
+
+    public function test_no_other_team_leaks_into_a_non_ceo_home(): void
+    {
+        $director = $this->user('TeamDirector');
+        $other = $this->user('Consultant');
+        $this->policy(['user_id' => $other->id, 'base_api' => 777]);
+        $lead = Lead::create(['name' => 'Zulmira Quintanilha Leak', 'status' => 'novo', 'source' => 'manual']);
+        DB::table('leads')->where('id', $lead->id)->update(['owner_id' => $other->id]);
+
+        $response = $this->actingAs($director)->get(route('homepage'))->assertOk();
+        $response->assertInertia(function (Assert $page) {
+            $this->assertNotSame('Home2/Ceo', $page->toArray()['component']);
+            $page->missing('ceoHome');
+        });
+        $this->assertStringNotContainsString('Zulmira Quintanilha Leak', $response->getContent());
+        $this->assertStringNotContainsString('"premiums"', $response->getContent());
+    }
+
+    // ------------------------------------------------------------------ §7.13 — orçamento de consultas
+
+    public function test_query_count_is_bounded(): void
+    {
+        $ceo = $this->user('CEO');
+        $ceo->getRoleNames();
+        $prev = now()->startOfMonth()->subMonth();
+        RvsSync::create(['year' => $prev->year, 'month' => $prev->month]);
+
+        $seed = function (int $n): void {
+            for ($i = 0; $i < $n; $i++) {
+                $seller = $this->user('Consultant');
+                $this->policy(['user_id' => $seller->id, 'start_date' => now()->subDays($i % 150)->toDateString(), 'base_api' => 10 + $i]);
+                $this->policy(['user_id' => $seller->id, 'start_date' => now()->subMonthNoOverflow()->startOfMonth()->addDays($i % 20)->toDateString()]);
+                $this->funding(['user_id' => $seller->id, 'deed_date' => now()->subDays($i % 300)->toDateString()]);
+                Proposal::factory()->credit()->create(['credit_manager_id' => null, 'stage' => 'Novo', 'creator_id' => $seller->id]);
+                Proposal::factory()->credit()->create(['stage' => 'Escriturado', 'creator_id' => $seller->id]);
+                $lead = Lead::create(['name' => "Lead {$i}", 'status' => 'novo', 'source' => 'manual']);
+                DB::table('leads')->where('id', $lead->id)->update(['created_at' => now()->subHours(30 + $i)]);
+            }
+        };
+
+        $service = app(CeoHomeData::class);
+        $this->actingAs($ceo);
+
+        $seed(10);
+        $small = $this->countQueries(fn () => $service->for($ceo));
+        $seed(10);
+        $large = $this->countQueries(fn () => $service->for($ceo));
+
+        $this->assertSame($small, $large, 'N+1: o número de consultas cresceu com os dados');
+        $this->assertLessThanOrEqual(30, $large);
+
+        // E a página inteira: o custo da home 2.0 é o delta sobre a de hoje, também limitado.
+        $withHome = $this->countQueries(fn () => $this->get(route('homepage'))->assertOk());
+        config(['features.home_v2_ceo' => false]);
+        $withoutHome = $this->countQueries(fn () => $this->get(route('homepage'))->assertOk());
+        $this->assertLessThanOrEqual(35, $withHome - $withoutHome);
+    }
+
+    // ------------------------------------------------------------------ §7.14 — estados vazios e Mida
+
+    public function test_empty_states(): void
+    {
+        $home = $this->ceoHome($this->user('CEO'));
+
+        $this->assertSame([], $home['needsYou']['groups']);
+        $this->assertSame(0, $home['needsYou']['total']);
+        $this->assertNull($home['wallet']['overdue']);
+        $this->assertSame(0, $home['wallet']['policies']);
+        $this->assertSame([0.0, 0.0, 0.0, 0.0, 0.0, 0.0], array_map('floatval', array_column($home['premiums']['months'], 'value')));
+        $this->assertNull($home['premiums']['deltaPct']);
+        $this->assertNotNull($home['top']);
+        $this->assertSame([], $home['top']['rows']);
+        $this->assertSame(route('ranking.index'), $home['top']['url']);
+    }
+
+    public function test_needs_you_block_is_absent_when_its_engine_is_off(): void
+    {
+        config(['features.needs_you' => false]);
+        $home = $this->ceoHome($this->user('CEO'));
+        $this->assertNull($home['needsYou']);
+    }
+
+    public function test_top_three_is_the_previous_month_podium_of_the_network(): void
+    {
+        $ceo = $this->user('CEO');
+        $prev = now()->subMonthNoOverflow()->startOfMonth()->addDays(3)->toDateString();
+        $a = $this->user('Consultant', ['name' => 'Ana Ribeiro']);
+        $b = $this->user('TeamDirector', ['name' => 'Sara Teixeira']);
+        $c = $this->user('JuniorDistrictDirector', ['name' => 'Pedro Antunes']);
+        $d = $this->user('Consultant', ['name' => 'Quarto Lugar']);
+        $backOffice = $this->user('FinancialDirector', ['name' => 'Não Vende']);
+        $this->policy(['user_id' => $a->id, 'start_date' => $prev, 'base_api' => 1240]);
+        $this->policy(['user_id' => $b->id, 'start_date' => $prev, 'base_api' => 980]);
+        $this->policy(['user_id' => $c->id, 'start_date' => $prev, 'base_api' => 760]);
+        $this->policy(['user_id' => $d->id, 'start_date' => $prev, 'base_api' => 100]);
+        $this->policy(['user_id' => $backOffice->id, 'start_date' => $prev, 'base_api' => 9000]);
+        $this->policy(['user_id' => $a->id, 'start_date' => now()->toDateString(), 'base_api' => 5000]); // este mês: fora
+
+        $home = $this->ceoHome($ceo);
+        $this->assertSame(['Ana Ribeiro', 'Sara Teixeira', 'Pedro Antunes'], array_column($home['top']['rows'], 'name'));
+        $this->assertSame([1240.0, 980.0, 760.0], array_map('floatval', array_column($home['top']['rows'], 'value')));
+    }
+
+    public function test_mida_card_follows_mida_access_and_sums_the_week(): void
+    {
+        config(['services.mida.enabled' => true]);
+        $ceo = $this->user('CEO');
+        $seller = $this->user('Consultant');
+        $this->policy(['user_id' => $seller->id, 'start_date' => now()->subDays(2)->toDateString()]);
+        $this->policy(['user_id' => $seller->id, 'start_date' => now()->subDays(20)->toDateString()]); // fora da semana
+        $this->funding(['deed_date' => now()->subDays(1)->toDateString()]);
+
+        $home = $this->ceoHome($ceo);
+        if ($home['can']['mida']) {
+            $this->assertStringContainsString('A semana fechou com 1 apólice e 1 escritura.', $home['mida']['summary']);
+            $this->assertStringContainsString('Hoje não há nada à tua espera.', $home['mida']['summary']);
+            $this->assertSame(CeoHomeData::MIDA_QUESTIONS, $home['mida']['questions']);
+        } else {
+            // A Mida não está configurada neste ambiente de testes: a coluna lateral fica só com o Top 3 (§6).
+            $this->assertNull($home['mida']);
+        }
+        $this->assertNotNull($home['top']);
+    }
+}
