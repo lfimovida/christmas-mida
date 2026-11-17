@@ -1,0 +1,192 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\InsuranceRgpdConsent;
+use App\Models\Policyholder;
+use App\Models\InsuredPerson;
+use App\Models\Proposal;
+use App\Services\EmailNotificationService;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Inertia\Inertia;
+use Inertia\Response;
+
+/**
+ * Página pública do consentimento RGPD de uma pessoa numa proposta de SEGURO
+ * (LF-1113 fase 1b) — /publico/rgpd-seguro/{token}. Mostrar, aceitar, recusar
+ * e retirar depois de aceitar.
+ *
+ * A recusa e a retirada só bloqueiam a leitura automática do CC e avisam o
+ * criador e o responsável (P3): não mudam o estado da proposta nem apagam
+ * dados. Com INSURANCE_RGPD_CONSENT_ENABLED desligado a página não existe (404).
+ */
+class InsuranceRgpdConsentController extends Controller
+{
+    /**
+     * Um token que não existe, um pedido substituído sem decisão e o interruptor
+     * desligado respondem todos o mesmo: 404 público, sem dados.
+     */
+    private function consentForToken(string $token): InsuranceRgpdConsent
+    {
+        abort_unless(InsuranceRgpdConsent::enabled(), 404);
+        $consent = InsuranceRgpdConsent::where('token', $token)->firstOrFail();
+        abort_if($consent->superseded_at !== null && $consent->signed_at === null, 404);
+
+        return $consent;
+    }
+
+    public function show(string $token): Response
+    {
+        $consent = $this->consentForToken($token);
+
+        $state = match (true) {
+            $consent->isWithdrawn() => 'withdrawn',
+            $consent->isRejected(), $consent->superseded_at !== null => 'rejected',
+            $consent->isSigned() => 'accepted',
+            default => 'pending',
+        };
+
+        $proposal = Proposal::find($consent->proposal_id);
+        $person = $this->person($consent);
+
+        // Os dados só viajam quando a página os mostra (pendente e recibo).
+        $data = $state === 'rejected' ? null : [
+            'name' => $consent->client_name ?? $person?->name,
+            'birth_date' => $person?->birth_date,
+            'email' => $consent->client_email,
+            'documents' => 'Cartão de Cidadão',
+        ];
+
+        $proposal?->loadProposalDetails();
+
+        return Inertia::render('Public/InsuranceRgpdConsent', [
+            'state' => $state,
+            'token' => $consent->token,
+            'clientName' => $state === 'rejected' ? null : $consent->client_name,
+            'data' => $data,
+            'insuranceType' => $state === 'rejected' ? null : $proposal?->proposalDetails?->insuranceType?->name,
+            // Quem trata os dados: a entidade da fonte única (LF-100167).
+            'entity' => config('credit_intermediary.entity'),
+            'signedAt' => $consent->signed_at?->toIso8601String(),
+            'rejectedAt' => $consent->rejected_at?->toIso8601String(),
+        ]);
+    }
+
+    public function accept(Request $request, string $token)
+    {
+        $consent = $this->consentForToken($token);
+
+        $request->validate(['terms_accepted' => ['accepted']], [
+            'terms_accepted.accepted' => 'Tem de aceitar o tratamento dos seus dados para avançar.',
+        ]);
+
+        $accepted = DB::transaction(function () use ($consent, $request) {
+            // Leitura corrente com lock: uma recusa que entrou entretanto não é pisada.
+            $fresh = InsuranceRgpdConsent::whereKey($consent->id)->lockForUpdate()->first();
+            if (! $fresh || ! $fresh->isPending() || $fresh->superseded_at !== null) {
+                return false;
+            }
+            $fresh->update([
+                'signed_at' => now(),
+                'signed_ip' => $request->ip(),
+                'signed_user_agent' => substr((string) $request->userAgent(), 0, 255),
+            ]);
+
+            return true;
+        });
+
+        if ($accepted) {
+            $consent->refresh();
+            if ($proposal = Proposal::find($consent->proposal_id)) {
+                InsuranceRgpdConsent::logHistory($proposal, null, ($consent->client_name ?? 'A pessoa').' assinou o consentimento RGPD');
+            }
+        }
+
+        return redirect()->route('public.insurance-rgpd.show', ['token' => $consent->token]);
+    }
+
+    public function reject(Request $request, string $token)
+    {
+        $consent = $this->consentForToken($token);
+
+        $rejected = $this->recordRejection($consent, $request, withdrawal: false);
+        if ($rejected) {
+            $this->notifyInternally($consent->fresh(), withdrawn: false);
+        }
+
+        return redirect()->route('public.insurance-rgpd.show', ['token' => $consent->token]);
+    }
+
+    /** Depois de assinar: o mesmo registo (rejected_at por cima de signed_at), idempotente. */
+    public function withdraw(Request $request, string $token)
+    {
+        $consent = $this->consentForToken($token);
+        abort_unless($consent->isSigned() || $consent->isWithdrawn(), 404);
+
+        $withdrawn = $this->recordRejection($consent, $request, withdrawal: true);
+        if ($withdrawn) {
+            $this->notifyInternally($consent->fresh(), withdrawn: true);
+        }
+
+        return redirect()->route('public.insurance-rgpd.show', ['token' => $consent->token]);
+    }
+
+    private function recordRejection(InsuranceRgpdConsent $consent, Request $request, bool $withdrawal): bool
+    {
+        return DB::transaction(function () use ($consent, $request, $withdrawal) {
+            $fresh = InsuranceRgpdConsent::whereKey($consent->id)->lockForUpdate()->first();
+            if (! $fresh || $fresh->rejected_at !== null || $fresh->superseded_at !== null) {
+                return false;
+            }
+            // Recusar é antes de assinar; retirar é depois.
+            if ($withdrawal !== ($fresh->signed_at !== null)) {
+                return false;
+            }
+            $fresh->update([
+                'rejected_at' => now(),
+                'rejected_ip' => $request->ip(),
+                'rejected_user_agent' => substr((string) $request->userAgent(), 0, 255),
+            ]);
+            if ($proposal = Proposal::find($fresh->proposal_id)) {
+                InsuranceRgpdConsent::logHistory(
+                    $proposal,
+                    null,
+                    ($fresh->client_name ?? 'A pessoa').($withdrawal ? ' retirou o consentimento RGPD' : ' recusou o consentimento RGPD')
+                );
+            }
+
+            return true;
+        });
+    }
+
+    /** Email interno ao criador e ao responsável, pelas Definições de Email. */
+    private function notifyInternally(InsuranceRgpdConsent $consent, bool $withdrawn): void
+    {
+        $proposal = Proposal::find($consent->proposal_id);
+        if (! $proposal) {
+            return;
+        }
+
+        try {
+            EmailNotificationService::send('insurance_rgpd_consent_rejected', [
+                'client_name' => $consent->client_name,
+                'proposal_number' => $proposal->number,
+                'withdrawn' => $withdrawn,
+                'at_formatted' => $consent->rejected_at?->format('d-m-Y H:i'),
+                'detail_url' => route('proposal.review-insurance-specific', ['id' => $proposal->id]),
+            ], $proposal);
+        } catch (\Throwable $e) {
+            Log::warning('insurance_rgpd_consent_rejected não enviado', ['consent_id' => $consent->id, 'error' => $e->getMessage()]);
+        }
+    }
+
+    /** A pessoa do consentimento (a do tomador também cobre a 1.ª pessoa segura). */
+    private function person(InsuranceRgpdConsent $consent): Policyholder|InsuredPerson|null
+    {
+        return $consent->policyholder_id
+            ? Policyholder::find($consent->policyholder_id)
+            : ($consent->insured_person_id ? InsuredPerson::find($consent->insured_person_id) : null);
+    }
+}

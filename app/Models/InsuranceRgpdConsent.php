@@ -113,6 +113,22 @@ class InsuranceRgpdConsent extends Model
         };
     }
 
+    /**
+     * Uma linha no histórico da proposta, sem mudar o estado dela (o estado
+     * fica o que é; o histórico só guarda o acontecimento). Nunca com dados
+     * pessoais além do nome de quem agiu: valores antigos/novos ficam nas
+     * tabelas de auditoria, não aqui.
+     */
+    public static function logHistory(Proposal $proposal, ?int $userId, string $description): void
+    {
+        ProposalStatusHistory::create([
+            'proposal_id' => $proposal->id,
+            'proposal_status_id' => $proposal->proposal_status_id,
+            'user_id' => $userId,
+            'description' => $description,
+        ]);
+    }
+
     /** Os detalhes de seguro da proposta (carrega-os uma vez). */
     private static function details(Proposal $proposal): ?InsuranceProposal
     {

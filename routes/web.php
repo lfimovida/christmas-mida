@@ -326,6 +326,13 @@ Route::group(['prefix' => 'publico', 'middleware' => [\App\Http\Middleware\NoRef
         ->middleware('throttle:rgpd-whatsapp-consent')
         ->name('public.rgpd.whatsapp');
 
+    // RGPD de uma pessoa numa proposta de SEGURO (LF-1113 fase 1b) — o mesmo
+    // mecanismo, tabela e texto próprios. Com a flag desligada responde 404.
+    Route::get('/rgpd-seguro/{token}', [\App\Http\Controllers\InsuranceRgpdConsentController::class, 'show'])->name('public.insurance-rgpd.show');
+    Route::post('/rgpd-seguro/{token}/aceitar', [\App\Http\Controllers\InsuranceRgpdConsentController::class, 'accept'])->middleware('throttle:public-token-action')->name('public.insurance-rgpd.accept');
+    Route::post('/rgpd-seguro/{token}/recusar', [\App\Http\Controllers\InsuranceRgpdConsentController::class, 'reject'])->middleware('throttle:public-token-action')->name('public.insurance-rgpd.reject');
+    Route::post('/rgpd-seguro/{token}/retirar', [\App\Http\Controllers\InsuranceRgpdConsentController::class, 'withdraw'])->middleware('throttle:rgpd-withdrawal')->name('public.insurance-rgpd.withdraw');
+
     // RGPD do proprietário num processo de imobiliário (LF-1166) — o mesmo
     // mecanismo do crédito, noutra tabela e com o âmbito da mediação.
     Route::get('/rgpd-imobiliario/{token}', [\App\Http\Controllers\RealEstateRgpdConsentController::class, 'show'])->name('public.real-estate-rgpd.show');
