@@ -107,6 +107,13 @@ class ComposeEnvDefaultsTest extends TestCase
             'GS_BINARY' => ['services.pdf_compression.gs_binary', '/bin/gs'],
             'MIDA_ENABLED' => ['services.mida.enabled', false],
             'MIDA_PROVIDER' => ['services.mida.provider', 'azure'],
+            'MIDA_EMAIL_SUMMARY_PROVIDER' => ['services.mida.email_summary_provider', 'azure'],
+            'MIDA_TICKET_DRAFTS_PROVIDER' => ['services.mida.ticket_drafts_provider', 'azure'],
+            'MIDA_AI_FALLBACK_AZURE' => ['services.mida.fallback_azure', false],
+            'FIREWORKS_BASE_URL' => ['services.mida.fireworks.base_url', 'https://api.fireworks.ai/inference/v1'],
+            'FIREWORKS_MODEL' => ['services.mida.fireworks.model', 'accounts/fireworks/models/deepseek-v4p1-flash'],
+            'FIREWORKS_TIMEOUT' => ['services.mida.fireworks.timeout', 60],
+            'FIREWORKS_STREAM_TIMEOUT' => ['services.mida.fireworks.stream_timeout', 120],
             'MIDA_AZURE_DEPLOYMENT' => ['services.mida.azure.deployment', 'gpt-4-1'],
             'MIDA_AZURE_API_VERSION' => ['services.mida.azure.api_version', '2024-10-21'],
             'FINE_EXTRACTION_ENABLED' => ['services.fine.enabled', false],
@@ -151,7 +158,9 @@ class ComposeEnvDefaultsTest extends TestCase
     {
         $strings = self::bootTranslations(array_fill_keys(self::composeVariables(), ''));
 
-        $this->assertSame('Utilizador ou password errados.', $strings['auth.failed']);
+        // O texto vem do ficheiro pt (LF-100369 reescreveu-o: «palavra-passe»), não de um
+        // literal daqui: o que se prova é que sai o português, seja qual for a redação.
+        $this->assertSame((require dirname(__DIR__, 2).'/lang/pt/auth.php')['failed'], $strings['auth.failed']);
         $this->assertSame('O campo "nome" é obrigatório.', $strings['validation.required']);
         $this->assertNotSame('These credentials do not match our records.', $strings['auth.failed']);
     }

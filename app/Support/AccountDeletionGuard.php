@@ -89,12 +89,23 @@ final class AccountDeletionGuard
         'academy_video_questions.user_id' => 'perguntas da própria pessoa nos vídeos (e as respostas a elas)',
         'document_user.user_id' => 'partilha de documentos com a pessoa (o documento fica)',
         'feature_visits.user_id' => 'telemetria de uso',
+        // LF-1553: visto/saltado e a versão de cada visita guiada.
+        'guided_tour_progress.user_id' => 'progresso da própria pessoa nas visitas guiadas',
+        // LF-1404: o resumo das simulações de crédito que a própria pessoa
+        // fez no simulador interno (sem dados do cliente; sem filhos).
+        'internal_credit_simulations.user_id' => 'resumo das simulações de crédito internas da própria pessoa',
+        // LF-1558: apagados pelo User::deleting (MarketingStudioGeneration::purgeForUser),
+        // linhas e ficheiros, também em MyISAM onde a cascata não existe.
+        'marketing_studio_generations.user_id' => 'pedidos e imagens da própria pessoa no Estúdio de Marketing',
         'mida_conversations.user_id' => 'conversas da própria pessoa com a Mida',
         'mida_memories.user_id' => 'memórias da Mida sobre a própria pessoa',
         'notification_preferences.user_id' => 'preferências da própria pessoa',
         'performance_analyses.user_id' => 'auto-avaliação mensal da própria pessoa',
         'policy_risk_alerts.user_id' => 'avisos de risco mostrados à pessoa (pop-up)',
         'post_training_form_submissions.user_id' => 'respostas da própria pessoa ao pós-formação (e as notas sobre elas)',
+        // LF-324: rascunhos da emissão guardados na conta (só o dono os vê;
+        // expiram em 30 dias e vão com a conta).
+        'proposal_drafts.user_id' => 'rascunhos de emissão da própria pessoa (expiram em 30 dias)',
         'role_history.user_id' => 'histórico de cargos da própria pessoa (sem comissões, não é usado)',
         'supervisions.user_id' => 'quem supervisionava a própria pessoa (sem comissões, não é usado)',
         'vouchers.user_id' => 'vales entregues à própria pessoa',

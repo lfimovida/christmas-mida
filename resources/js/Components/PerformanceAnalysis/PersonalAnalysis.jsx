@@ -194,7 +194,8 @@ export default function PersonalAnalysis({
                 handleToast({
                     message: message,
                     type: 'success',
-                    description: `Performance de ${currentMonth}/${currentYear} registada`
+                    description: `Performance de ${currentMonth}/${currentYear} registada`,
+                    overridesFlash: true,
                 });
             },
             onError: (errors) => {
@@ -254,7 +255,7 @@ export default function PersonalAnalysis({
                     <button
                         type="button"
                         onClick={() => window.location.href = route('performance.analysis-historical', { year: currentYear, month: currentMonth })}
-                        className="px-4 py-2 text-sm text-primary border border-primary rounded-md transition-colors"
+                        className="px-4 py-2 text-sm text-primary border border-primary rounded-full transition-colors"
                     >
                         Ver histórico
                     </button>
@@ -266,7 +267,7 @@ export default function PersonalAnalysis({
                 <div className="flex items-center gap-3">
                     <div className={`w-4 h-4 rounded-full ${currentAnalysis ? (isWithinEditingPeriod() ? 'bg-accent' : 'bg-success') : 'bg-warning'}`}></div>
                     <div className="flex-1">
-                        <p className={`text-sm font-semibold text-gray-900`}>
+                        <p className={`text-sm font-semibold text-neutral-900`}>
                             {currentAnalysis
                                 ? isWithinEditingPeriod()
                                     ? `Análise de ${currentMonth}/${currentYear} submetida - pode editar`
@@ -275,7 +276,7 @@ export default function PersonalAnalysis({
                             }
                         </p>
                         {currentAnalysis && (
-                            <p className="text-gray-900 text-xs mt-1">
+                            <p className="text-neutral-900 text-xs mt-1">
                                 {isHistorical
                                     ? `Submetida em ${new Date(currentAnalysis.created_at).toLocaleDateString('pt-PT')}`
                                     : isWithinEditingPeriod()
@@ -285,7 +286,7 @@ export default function PersonalAnalysis({
                             </p>
                         )}
                         {!currentAnalysis && (
-                            <p className="text-gray-900 text-xs mt-1">
+                            <p className="text-neutral-900 text-xs mt-1">
                                 {isHistorical ? 'Nenhuma análise encontrada para este período' : 'Complete o formulário abaixo para submeter'}
                             </p>
                         )}
@@ -445,45 +446,45 @@ export default function PersonalAnalysis({
                     <h2 className="text-xl font-bold text-primary mb-4">
                         Confirmar Submissão da Análise de Performance
                     </h2>
-                    <p className="text-sm text-gray-600 mb-6">
+                    <p className="text-sm text-neutral-700 mb-6">
                         Por favor, confirme os dados antes de submeter a análise de {currentMonth}/{currentYear}:
                     </p>
 
                     <div className="space-y-4 mb-6 max-h-96 overflow-y-auto">
                         <div className="grid grid-cols-2 gap-4">
-                            <div className="bg-gray-50 p-3 rounded">
-                                <p className="text-xs text-gray-500 mb-1">1. Compromisso API</p>
+                            <div className="bg-neutral-50 p-3 rounded-lg">
+                                <p className="text-xs text-neutral-600 mb-1">1. Compromisso API</p>
                                 <p className="text-sm font-semibold">{formatCurrency(data.api)}</p>
                             </div>
-                            <div className="bg-gray-50 p-3 rounded">
-                                <p className="text-xs text-gray-500 mb-1">2. Compromisso Créditos</p>
+                            <div className="bg-neutral-50 p-3 rounded-lg">
+                                <p className="text-xs text-neutral-600 mb-1">2. Compromisso Créditos</p>
                                 <p className="text-sm font-semibold">{formatCurrency(data.credits)}</p>
                             </div>
-                            <div className="bg-gray-50 p-3 rounded">
-                                <p className="text-xs text-gray-500 mb-1">3. Recrutamentos</p>
+                            <div className="bg-neutral-50 p-3 rounded-lg">
+                                <p className="text-xs text-neutral-600 mb-1">3. Recrutamentos</p>
                                 <p className="text-sm font-semibold">{data.recruitment || '0'}</p>
                             </div>
-                            <div className="bg-gray-50 p-3 rounded">
-                                <p className="text-xs text-gray-500 mb-1">4. RGPDs</p>
+                            <div className="bg-neutral-50 p-3 rounded-lg">
+                                <p className="text-xs text-neutral-600 mb-1">4. RGPDs</p>
                                 <p className="text-sm font-semibold">{data.rgpds || '0'}</p>
                             </div>
                         </div>
                         {data.challenges && (
-                            <div className="bg-gray-50 p-3 rounded">
-                                <p className="text-xs text-gray-500 mb-1">5. Desafios/Dificuldades</p>
+                            <div className="bg-neutral-50 p-3 rounded-lg">
+                                <p className="text-xs text-neutral-600 mb-1">5. Desafios/Dificuldades</p>
                                 <p className="text-sm">{data.challenges}</p>
                             </div>
                         )}
                         {data.improvements && (
-                            <div className="bg-gray-50 p-3 rounded">
-                                <p className="text-xs text-gray-500 mb-1">6. Sugestões para L&F</p>
+                            <div className="bg-neutral-50 p-3 rounded-lg">
+                                <p className="text-xs text-neutral-600 mb-1">6. Sugestões para L&F</p>
                                 <p className="text-sm">{data.improvements}</p>
                             </div>
                         )}
                     </div>
 
                     {currentAnalysis && isWithinEditingPeriod() && (
-                        <div className="mb-4 p-3 bg-primary/10 border border-primary/30 rounded">
+                        <div className="mb-4 p-3 bg-primary/10 border border-primary/30 rounded-lg">
                             <p className="text-xs text-primary">
                                 <strong>Nota:</strong> Esta análise já foi submetida anteriormente. Ao confirmar, irá atualizar os dados existentes.
                             </p>

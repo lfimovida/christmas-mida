@@ -519,7 +519,7 @@ test("uma resposta a caminho da pessoa ANTERIOR não aterra no painel da nova", 
     // enchê-la — e, com a leitura em voz alta ligada, a dizê-la em voz alta.
     const send = src.slice(src.indexOf("const send = useCallback"), src.indexOf("const sendStreaming = useCallback"));
     assert.ok(/const gen = turnGenRef\.current;/.test(send), "o turno tem de guardar a geração em que começou");
-    assert.ok(/sendStreaming\(id, text, gen\)/.test(send), "e passá-la ao caminho streaming");
+    assert.ok(/sendStreaming\(id, text, gen, client\)/.test(send), "e passá-la ao caminho streaming");
     assert.equal(
         (send.match(/if \(gen !== turnGenRef\.current\) return;/g) || []).length,
         4,
@@ -539,10 +539,11 @@ test("uma resposta a caminho da pessoa ANTERIOR não aterra no painel da nova", 
     assert.ok(guarda < primeiraEscrita, "antes de escrever");
     assert.ok(guarda < primeiraFala, "e antes de falar — é a metade audível que escapa sem isto");
     // `true` e não `false`: devolver false punha quem chamou a repetir a
-    // pergunta da pessoa anterior pelo caminho alternativo.
+    // pergunta da pessoa anterior pelo caminho alternativo. Três: o fetch
+    // rejeitado (LF-100651: antes `return gen !== …`), a resposta e o fim do stream.
     assert.equal(
         (stream.match(/if \(gen !== turnGenRef\.current\) return true;/g) || []).length,
-        2,
+        3,
         "o stream desiste sem mandar o chamador repetir a pergunta"
     );
 });

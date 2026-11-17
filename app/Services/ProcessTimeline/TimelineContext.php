@@ -19,6 +19,9 @@ final class TimelineContext
         public readonly bool $canViewDocuments,
         public readonly bool $isCoordinator,
         public readonly bool $canSaveMedia,
+        // LF-1469 (revisão B): ProcessManagementController::canWriteToClient —
+        // só quem escreve ao cliente lê o texto inteiro dos emails ao cliente.
+        public readonly bool $canWriteToClient = false,
     ) {
     }
 

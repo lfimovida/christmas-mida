@@ -69,6 +69,32 @@ class RealVidaHabitacaoSimulatorTest extends TestCase
     }
 
     /**
+     * Revisão LF-1163 — a unidade escrita na célula manda: «48 meses» são 4
+     * anos (antes seguia como 48, por estar abaixo do tecto), «37 anos» são 37.
+     */
+    public function test_a_unit_written_in_the_cell_wins_over_the_guess(): void
+    {
+        $max = RealVidaHabitacaoSimulator::MAX_TERM_YEARS;
+
+        // Meses, abaixo e acima do tecto, com e sem acento, singular e plural.
+        $this->assertSame(4, FineFieldMapper::durationToYears('48 meses', $max));
+        $this->assertSame(4, FineFieldMapper::durationToYears('48 Meses', $max));
+        $this->assertSame(3, FineFieldMapper::durationToYears('36 meses', $max));
+        $this->assertSame(40, FineFieldMapper::durationToYears('480 meses', $max));
+        $this->assertSame(1, FineFieldMapper::durationToYears('12 mês', $max));
+        $this->assertSame(1, FineFieldMapper::durationToYears('12 mes', $max));
+        // Anos ficam anos, mesmo os que um número solto faria passar por meses.
+        $this->assertSame(48, FineFieldMapper::durationToYears('48 anos', $max));
+        $this->assertSame(1, FineFieldMapper::durationToYears('1 ano', $max));
+        $this->assertSame(30, FineFieldMapper::durationToYears('30 Anos', $max));
+        // Sem unidade, a regra antiga.
+        $this->assertSame(48, FineFieldMapper::durationToYears('48', $max));
+        $this->assertSame(40, FineFieldMapper::durationToYears(480, $max));
+        // Dois números continuam a ser ilegíveis, com ou sem unidades.
+        $this->assertNull(FineFieldMapper::durationToYears('30 anos (360 meses)', $max));
+    }
+
+    /**
      * Envelope SOAP com a forma REAL da resposta do WsSimuladorRH (campos e
      * ordem tal como vieram nas cotações de leitura de 03/09/2026 — LF-1145).
      */
@@ -286,5 +312,34 @@ class RealVidaHabitacaoSimulatorTest extends TestCase
             return str_contains($body, 'utilizador-de-config')
                 && str_contains($body, 'palavra-de-config');
         });
+    }
+
+    /**
+     * LF-1529 — a TAN reaches the insurer as Euribor + spread, inside Real
+     * Vida's ranges (Euribor 0–5%, spread 0–2,5%), adding up to the TAN
+     * whenever the ranges allow it.
+     */
+    public function test_a_tan_is_split_into_euribor_and_spread_within_the_insurers_limits(): void
+    {
+        $cases = [
+            'variable: the Euribor without the spread' => [3.622, 0.9, 2.722, 0.9],
+            'fixed 5,1% without spread (prod proposal 293)' => [5.1, null, 5.0, 0.1],
+            'fixed 5,1% with a spread cell' => [5.1, 0.9, 4.2, 0.9],
+            'spread above 2,5% is capped, the rest goes as Euribor' => [4.0, 3.0, 1.5, 2.5],
+            'TAN above 7,5%: quoted at both limits' => [8.0, 1.0, 5.0, 2.5],
+            'TAN below its spread: no negative Euribor' => [0.5, 0.9, 0.0, 0.5],
+            'negative spread is not sent' => [3.0, -0.2, 3.0, 0.0],
+            'empty TAN keeps the spread' => [null, 0.9, 0.0, 0.9],
+            'nothing at all' => [null, null, 0.0, 0.0],
+        ];
+
+        foreach ($cases as $label => [$tan, $spread, $euribor, $expectedSpread]) {
+            $this->assertEqualsWithDelta(
+                ['euribor' => $euribor, 'spread' => $expectedSpread],
+                RealVidaHabitacaoSimulator::ratesFor($tan, $spread),
+                0.00001,
+                $label
+            );
+        }
     }
 }

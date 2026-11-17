@@ -1,6 +1,8 @@
 import { useEffect } from "react";
 import { Head, Link, router, usePage } from "@inertiajs/react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
+import { Button } from "@/Components/ui/button";
+import { rgpdConsentTitle, rgpdConsentMessage } from "@/lib/rgpdConsentLabels";
 
 export default function NotificationsIndex({ auth, notifications, highlightId = null }) {
     const { unreadNotificationsCount = 0 } = usePage().props;
@@ -41,11 +43,13 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
     const getNotificationTitle = (notification) => {
         const type = notification.data?.type || '';
         const titles = {
+            'mida_meeting_information': 'Informação sobre reunião com a MIDA',
             'new_lead_created': 'Nova Lead Criada',
             'lead_wants_contact': 'Lead Quer Ser Contactado',
             'real_estate_campaign_lead': 'Nova Lead de Campanha',
             'contact_form_submitted': 'Formulário de Contacto',
             'recruitment_form_submitted': 'Formulário de Recrutamento',
+            'microsite_recruitment_submitted': 'Candidatura pelo Microsite',
             'recruitment_candidate_confirmation': 'Candidatura Recebida',
             'new_funding_proposal': 'Nova Proposta de Financiamento',
             'new_credit_simulation_lead': 'Nova Lead do Simulador de Crédito',
@@ -59,10 +63,12 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
             'funding_cancelled_client': 'Financiamento Terminado',
             'funding_deeded': 'Processo Escriturado',
             'funding_deeded_client': 'Financiamento Escriturado',
+            'funding_deed_scheduled_consultant': 'Escritura Agendada',
             'process_assigned': 'Processo Atribuído',
             'process_note_added': 'Nova Nota no Processo',
             'whatsapp_client_replied': 'Mensagem de WhatsApp',
             'mailbox_connection_failed': 'Caixa de Email Desligada',
+            'mailbox_new_email': 'Email Novo',
             'policy_created': 'Apólice Criada',
             'policy_status_changed': 'Estado da Apólice Alterado',
             'funding_created': 'Financiamento Escriturado',
@@ -71,6 +77,7 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
             'post_training_followup_form_sent': 'Formulário de Acompanhamento Pós-Formação',
             'post_training_followup_form_submitted': 'Formulário de Acompanhamento Pós-Formação Submetido',
             'pdeads_eligible': 'Consultor Elegível para PDEADS',
+            'pdeads_renewal': 'Renovação do Curso PDEADS',
             'trainee_registered': 'Bem-vindo(a) à Academia',
             'trainee_reproved': 'Formando Reprovado',
             'quiz_available': 'Novo Teste de Avaliação',
@@ -80,7 +87,7 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
             'rgpd_consent_expired': 'Consentimento RGPD Expirado',
             'rgpd_consent_confirmed': 'Consentimento RGPD Aceite',
             'rgpd_consent_rejected': 'Consentimento RGPD Recusado',
-            'funding_rgpd_signed': 'RGPD Assinado por Todos os Titulares',
+            'funding_rgpd_signed': 'RGPD Assinado por Todos',
             'funding_documents_request': 'Pedido de Documentos',
             'funding_documents_reminder': 'Lembrete de Documentos',
             'funding_documents_submitted': 'Documentos em validação',
@@ -96,10 +103,18 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
             'support_ticket_created': 'Novo Ticket',
             'support_ticket_reply': 'Nova Resposta num Ticket',
             'support_ticket_status': 'Estado do Ticket Alterado',
+            'dynamic_financial_setting': 'Alteração de variável financeira',
+            'support_ticket_escalated': 'Ticket para Suporte Humano',
+            'support_ticket_reminder': 'Resposta a Aguardar Confirmação',
+            // LF-100445 — vídeo da formação gerado pela Mida
+            'academy_video_ready': 'Vídeo da Formação',
         };
         // The backend stores the email subject in data.title (new types always
         // stay readable); the map covers existing types and old notifications,
         // which don't have a stored title.
+        // LF-1647: o rótulo dos avisos RGPD segue o motivo, não o tipo.
+        const rgpdTitle = rgpdConsentTitle(type, notification.data?.data?.reason);
+        if (rgpdTitle) return rgpdTitle;
         if (type === 'policy_payment_at_risk' && Number(notification.data?.data?.count ?? 1) > 1) {
             return 'Apólices em Risco';
         }
@@ -116,12 +131,19 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
         const type = notification.data?.type || '';
 
         switch (type) {
+            case 'dynamic_financial_setting': {
+                const variable = { 'rates.euribor_6m': 'Euribor 6 meses', 'rates.euribor_12m': 'Euribor 12 meses', vh_default_euribor: 'Euribor padrão — Vida Habitação', imt_hpp_continente: 'IMT', selo: 'Imposto do Selo' }[data.variable_key] || 'Variável';
+                const change = data.provider === 'dre' ? 'revisão legislativa necessária' : `${data.current_value ?? '—'}% → ${data.proposed_value ?? '—'}%`;
+                return `${variable}: ${change} (referência ${data.reference_date || 'sem data'}; fonte ${data.provider === 'dre' ? 'DRE' : 'BPstat'})`;
+            }
             case 'new_lead_created':
                 return `Nova simulação ${data.simulation_type || ''} criada${data.email ? ` por ${data.email}` : ''}`;
             case 'lead_wants_contact':
                 return `Cliente quer ser contactado - Simulação ${data.simulation_type || ''}`;
             case 'recruitment_form_submitted':
                 return `Nova candidatura recebida${data.nomeCompleto ? ` de ${data.nomeCompleto}` : ''}`;
+            case 'microsite_recruitment_submitted':
+                return `Nova candidatura pelo seu microsite${data.nomeCompleto ? ` de ${data.nomeCompleto}` : ''}`;
             case 'new_funding_proposal':
                 return `Nova proposta de financiamento${data.client_name ? ` para ${data.client_name}` : ''}`;
             case 'new_credit_simulation_lead':
@@ -155,11 +177,22 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
                 return `Há uma nova resposta no ticket ${data.reference || ''}`.trim();
             case 'support_ticket_status':
                 return `O ticket ${data.reference || ''} passou a «${data.status_label || ''}»`;
+            case 'support_ticket_escalated':
+                return `O ticket ${data.reference || ''} necessita de análise pelo suporte humano`;
+            case 'support_ticket_reminder':
+                return `Ticket ${data.reference || ''}: a MIDA respondeu à sua dúvida. Confirme se a resposta resolveu a situação.`;
             case 'process_note_added': {
                 const processRef = data.proposal_number || `#${data.proposal_id || 'N/A'}`;
                 const author = data.author_name ? ` por ${data.author_name}` : '';
-                const forClient = data.client_name ? ` — ${data.client_name}` : '';
-                return `Nova nota no processo ${processRef}${author}${forClient}`;
+                // LF-100516: nunca o nome do cliente (as linhas antigas ainda o têm no data).
+                return `Nova nota no processo ${processRef}${author}`;
+            }
+            case 'mailbox_new_email': {
+                // LF-100454 — remetente e assunto (dados da caixa dela), nunca
+                // o texto do email. Vários do mesmo remetente/assunto = UMA
+                // entrada (count).
+                const many = Number(data.count) > 1 ? ` (${data.count} emails)` : '';
+                return `Novo email de ${data.from || 'remetente desconhecido'}${data.subject ? ` — ${data.subject}` : ''}${many}`;
             }
             case 'mailbox_connection_failed':
                 // LF-100372 — a caixa ligada deixou de aceitar a palavra-passe.
@@ -185,31 +218,24 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
                 return 'Um utilizador submeteu um formulário de acompanhamento pós-formação';
             case 'pdeads_eligible':
                 return `O/A consultor(a) ${data.consultant_name || ''} atingiu ${data.active_policies_count || 5} apólices ativas e está elegível para PDEADS`;
+            case 'pdeads_renewal': {
+                // LF-1654 — resumo diário: quantos expiraram e quantos entraram na janela.
+                const expiredCount = (data.expired || []).length;
+                const enteringCount = (data.entering || []).length;
+                const parts = [];
+                if (expiredCount) parts.push(`${expiredCount} com o curso expirado`);
+                if (enteringCount) parts.push(`${enteringCount} a entrar na janela de renovação`);
+                return `Curso PDEADS: ${parts.join(' e ') || 'renovações a rever'}`;
+            }
             case 'trainee_reproved':
                 return `O/A formando(a) ${data.trainee_name || ''} foi reprovado(a) no teste "${data.quiz_name || ''}" com ${data.score || 0}/${data.max_score || 0} pontos`;
-            case 'rgpd_consent_expired': {
-                const ref = data.proposal_number || (data.proposal_id ? `#${data.proposal_id}` : '');
-                const who = data.client_name ? ` — cliente ${data.client_name}` : '';
-                if (data.reason === 'client_explicit') {
-                    return `Cliente recusou o consentimento RGPD na proposta ${ref}${who}. Proposta marcada como recusada.`;
-                }
-                if (data.reason === 'client_withdrew_post_acceptance') {
-                    return `Cliente retirou o consentimento RGPD na proposta ${ref}${who}. Dados removidos e proposta marcada como recusada.`;
-                }
-                if (data.reason === 'late_addition_explicit') {
-                    return `Titular acrescentado a meio recusou o consentimento RGPD na proposta ${ref}${who}. O processo mantém-se.`;
-                }
-                return `Consentimento RGPD não recebido a tempo na proposta ${ref}${who}. Proposta marcada como recusada.`;
-            }
+            case 'rgpd_consent_expired':
+            case 'rgpd_consent_rejected':
+                return rgpdConsentMessage(notification.data?.type, data);
             case 'rgpd_consent_confirmed': {
                 const ref = data.proposal_number || (data.proposal_id ? `#${data.proposal_id}` : '');
                 const who = data.client_name ? ` — ${data.client_name}` : '';
                 return `Cliente aceitou o consentimento RGPD na proposta ${ref}${who}`;
-            }
-            case 'rgpd_consent_rejected': {
-                const ref = data.proposal_number || (data.proposal_id ? `#${data.proposal_id}` : '');
-                const who = data.client_name ? ` — ${data.client_name}` : '';
-                return `Cliente recusou o consentimento RGPD na proposta ${ref}${who}`;
             }
             case 'funding_bank_selected': {
                 const ref = data.proposal_number || (data.proposal_id ? `#${data.proposal_id}` : '');
@@ -370,6 +396,15 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
             }
             case 'trainee_registered':
                 return 'Foste registado(a) na Academia L&F. Consulta os teus agendamentos e testes.';
+            case 'simulator_rates_monthly_reminder':
+                return 'Rever os valores dos simuladores: a Euribor do Vida Habitação, o Imposto do Selo e a TAEG.';
+            case 'academy_video_ready':
+                return data.status === 'failed'
+                    ? `A Mida não conseguiu gerar «${data.titulo || 'o vídeo'}»${data.module_name ? ` (${data.module_name})` : ''}.`
+                    : `«${data.titulo || 'O vídeo'}» já está no módulo${data.module_name ? ` ${data.module_name}` : ''}.`;
+            case 'mida_meeting_information':
+                return notification.data?.message;
+
             default: {
                 // Fallback: compose a description from the common payload
                 // fields instead of the generic "Nova notificação".
@@ -404,6 +439,9 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
         const data = notification.data?.data || {};
 
         switch (notificationType) {
+            case 'dynamic_financial_setting':
+                router.visit(route('admin.dynamic-settings.index', { proposal: data.proposal_id }));
+                break;
             case 'new_lead_created':
             case 'lead_wants_contact':
                 // Go to simulations page
@@ -412,7 +450,9 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
 
             case 'support_ticket_created':
             case 'support_ticket_reply':
-            case 'support_ticket_status': {
+            case 'support_ticket_status':
+            case 'support_ticket_escalated':
+            case 'support_ticket_reminder': {
                 const ticketId = data.ticket_id || notification.data?.related_model_id;
                 router.visit(ticketId ? route('tickets.show', ticketId) : route('tickets.index'));
                 break;
@@ -436,7 +476,8 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
                 break;
             }
 
-            case 'recruitment_form_submitted': {
+            case 'recruitment_form_submitted':
+            case 'microsite_recruitment_submitted': {
                 const candidateId = data.candidate_id || notification.data?.related_model_id;
                 if (candidateId) {
                     router.visit(route('academy.candidates.show', { id: candidateId }));
@@ -455,7 +496,7 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
             case 'new_funding_proposal': {
                 const processId = data.proposal_id || notification.data?.related_model_id;
                 if (processId) {
-                    router.visit(route('process.detail', { processId }));
+                    router.visit(route('process.detail.by-id', { id: processId }));
                 } else {
                     router.visit(route('processes'));
                 }
@@ -487,6 +528,7 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
             case 'rgpd_consent_confirmed':
             case 'rgpd_consent_rejected':
             case 'funding_documents_submitted':
+            case 'funding_portal_documents_obtained':
             case 'funding_bank_selected':
             case 'funding_documents_approved':
             case 'funding_documents_rejected':
@@ -499,7 +541,7 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
                 // Navigate to the specific process if we have the ID
                 const processId = data.proposal_id || notification.data?.related_model_id;
                 if (processId) {
-                    router.visit(route('process.detail', { processId }));
+                    router.visit(route('process.detail.by-id', { id: processId }));
                 } else {
                     router.visit(route('processes'));
                 }
@@ -508,9 +550,18 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
 
             case 'whatsapp_client_replied': {
                 // LF-1462: directo à conversa, não ao topo do processo.
+                // LF-100571: by the number, never through /por-id/ — Inertia drops
+                // the hash on a redirect, and the page opened on «Resumo».
+                // «GC <id>» is the label the service writes when there is no
+                // number, not a detail key: that case keeps the id entry.
+                // The id goes along so a number reused after the process was
+                // deleted is refused (404) instead of opening another process.
                 const processId = data.proposal_id || notification.data?.related_model_id;
-                if (processId) {
-                    router.visit(route('process.detail', { processId }) + '#conversa-whatsapp');
+                const number = String(data.proposal_number || '');
+                if (number && !number.startsWith('GC ')) {
+                    router.visit(route('process.detail', { processId: number, ...(processId ? { id: processId } : {}) }) + '#conversa-whatsapp');
+                } else if (processId) {
+                    router.visit(route('process.detail.by-id', { id: processId }) + '#conversa-whatsapp');
                 } else {
                     router.visit(route('processes'));
                 }
@@ -553,12 +604,20 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
                 router.visit(route('process-email.inbox'));
                 break;
 
+            case 'mailbox_new_email':
+                // O email mais recente do grupo (caminho relativo do servidor).
+                router.visit(data.url || route('process-email.inbox'));
+                break;
+
             case 'policy_payment_at_risk':
                 // A apólice (quando é só uma) ou «Apólices em Risco» — o destino
                 // vem do servidor, como caminho relativo (LF-100307).
                 router.visit(data.url || route('reminders.at-risk'));
                 break;
 
+            case 'mida_meeting_information':
+                window.location.assign(route('privacy-policy'));
+                break;
             case 'new_user_registered':
                 // Stay on notifications or go to homepage
                 router.visit(route('homepage'));
@@ -576,6 +635,10 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
 
             case 'pdeads_eligible':
                 router.visit(route('pdeads.eligible'));
+                break;
+
+            case 'pdeads_renewal':
+                router.visit(route('pdeads.eligible') + '#renovacao');
                 break;
 
             case 'policy_status_changed': {
@@ -601,6 +664,23 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
                 router.visit(route('academy.schedule.index'));
                 break;
 
+            // LF-1409: only CEO/SuperAdmin can open the settings pages; for
+            // everyone else (Financial Director) the click stays here.
+            case 'simulator_rates_monthly_reminder': {
+                const roles = (auth?.user?.roles || []).map((r) => r?.name ?? r);
+                if (roles.includes('CEO') || roles.includes('SuperAdmin')) {
+                    router.visit(route('admin.credit-simulator-settings.index'));
+                }
+                break;
+            }
+
+            // LF-100445 — só a gestão da Academia pede vídeos; a rota é dela.
+            case 'academy_video_ready':
+                if (data.module_id) {
+                    router.visit(route('academy.modules.edit', data.module_id));
+                }
+                break;
+
             case 'trainee_reproved':
                 if (data.trainee_user_id) {
                     router.visit(route('staff.edit', data.trainee_user_id));
@@ -620,6 +700,9 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
     // Separate unread and read notifications for better visual organization
     const unreadNotifications = notifications.data?.filter(n => !n.read_at) || [];
     const readNotifications = notifications.data?.filter(n => n.read_at) || [];
+    // LF-100354 — a 1.ª notificação mostrada (as por ler vêm primeiro) não pode
+    // ficar por baixo do aviso de cookies em repouso (CookieConsentBanner).
+    const firstShownId = (unreadNotifications[0] ?? readNotifications[0])?.id;
     const hasBothTypes = unreadNotifications.length > 0 && readNotifications.length > 0;
 
     return (
@@ -629,7 +712,7 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
                 user={auth.user}
                 news={false}
                 header={
-                    <h2 className="font-semibold text-xl text-gray-800 leading-tight">
+                    <h2 className="font-semibold text-xl text-neutral-900 leading-tight">
                         Notificações
                     </h2>
                 }
@@ -651,44 +734,44 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
                                         </div>
                                     </div>
                                 ) : (
-                                    <p className="text-gray-500 text-sm">
+                                    <p className="text-neutral-600 text-sm">
                                         Todas as notificações foram lidas
                                     </p>
                                 )}
                             </div>
                             {unreadCount > 0 && (
-                                <button
+                                <Button variant="dark"
                                     type="button"
                                     onClick={handleMarkAllAsRead}
-                                    className="inline-flex items-center gap-2 px-4 py-2 bg-primary text-white text-sm font-medium rounded-lg hover:bg-primary/90 transition-colors"
                                 >
                                     Marcar todas como lidas
-                                </button>
+                                </Button>
                             )}
                         </div>
 
                         <div className="bg-white rounded-lg shadow-sm overflow-hidden">
                             {notifications.data && notifications.data.length > 0 ? (
-                                <div className="divide-y divide-gray-200">
+                                <div className="divide-y divide-neutral-100">
                                     {/* Unread notifications first */}
                                     {unreadNotifications.map((notification) => (
                                         <div
                                             key={notification.id}
                                             id={`notification-${notification.id}`}
+                                            data-lf-keep-above-cookies={notification.id === firstShownId ? '' : undefined}
                                             onClick={() => handleNotificationClick(notification)}
                                             className={`p-6 transition-all duration-200 cursor-pointer border-l-4 ${
                                                 notification.id === highlightId ? 'ring-2 ring-inset ring-primary ' : ''
                                             }${
                                                 !notification.read_at
-                                                    ? 'bg-gradient-to-r from-blue-50 to-white !border-primary hover:from-blue-100 hover:shadow-md'
-                                                    : 'bg-white border-transparent hover:bg-gray-50 hover:border-gray-200'
+                                                    ? 'bg-gradient-to-r from-blue-50 to-white !border-primary hover:from-blue-100 hover:shadow-lg'
+                                                    : 'bg-white border-transparent hover:bg-neutral-50 hover:border-neutral-100'
                                             }`}
                                         >
                                             <div className="flex items-start justify-between">
                                                 <div className="flex-1">
                                                     <div className="flex items-center gap-3 mb-2">
                                                         <h3 className={`text-lg font-semibold ${
-                                                            !notification.read_at ? 'text-primary' : 'text-gray-800'
+                                                            !notification.read_at ? 'text-primary' : 'text-neutral-900'
                                                         }`}>
                                                             {getNotificationTitle(notification)}
                                                         </h3>
@@ -700,12 +783,12 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
                                                         )}
                                                     </div>
                                                     <p className={`mb-2 ${
-                                                        !notification.read_at ? 'text-gray-800' : 'text-gray-600'
+                                                        !notification.read_at ? 'text-neutral-900' : 'text-neutral-700'
                                                     }`}>
                                                         {getNotificationMessage(notification)}
                                                     </p>
                                                     <div className="flex items-center justify-between">
-                                                        <p className="text-sm text-gray-500">
+                                                        <p className="text-sm text-neutral-600">
                                                             {formatDate(notification.created_at)}
                                                         </p>
                                                         {/* {!notification.read_at && (
@@ -721,13 +804,13 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
 
                                     {/* Separator between unread and read notifications */}
                                     {hasBothTypes && (
-                                        <div className="px-6 py-3 bg-gray-50 border-t border-gray-200">
+                                        <div className="px-6 py-3 bg-neutral-50 border-t border-neutral-100">
                                             <div className="flex items-center gap-3">
-                                                <div className="flex-1 h-px bg-gray-300"></div>
-                                                <span className="text-xs font-medium text-gray-500 uppercase tracking-wide">
+                                                <div className="flex-1 h-px bg-neutral-200"></div>
+                                                <span className="text-xs font-medium text-neutral-600 uppercase tracking-wide">
                                                     Notificações Anteriores
                                                 </span>
-                                                <div className="flex-1 h-px bg-gray-300"></div>
+                                                <div className="flex-1 h-px bg-neutral-200"></div>
                                             </div>
                                         </div>
                                     )}
@@ -737,23 +820,24 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
                                         <div
                                             key={notification.id}
                                             id={`notification-${notification.id}`}
+                                            data-lf-keep-above-cookies={notification.id === firstShownId ? '' : undefined}
                                             onClick={() => handleNotificationClick(notification)}
-                                            className={`p-6 transition-all duration-200 cursor-pointer border-l-4 bg-white border-transparent hover:bg-gray-50 hover:border-gray-200${
+                                            className={`p-6 transition-all duration-200 cursor-pointer border-l-4 bg-white border-transparent hover:bg-neutral-50 hover:border-neutral-100${
                                                 notification.id === highlightId ? ' ring-2 ring-inset ring-primary' : ''
                                             }`}
                                         >
                                             <div className="flex items-start justify-between">
                                                 <div className="flex-1">
                                                     <div className="flex items-center gap-3 mb-2">
-                                                        <h3 className="text-lg font-semibold text-gray-800">
+                                                        <h3 className="text-lg font-semibold text-neutral-900">
                                                             {getNotificationTitle(notification)}
                                                         </h3>
                                                     </div>
-                                                    <p className="text-gray-600 mb-2">
+                                                    <p className="text-neutral-700 mb-2">
                                                         {getNotificationMessage(notification)}
                                                     </p>
                                                     <div className="flex items-center justify-between">
-                                                        <p className="text-sm text-gray-500">
+                                                        <p className="text-sm text-neutral-600">
                                                             {formatDate(notification.created_at)}
                                                         </p>
                                                     </div>
@@ -764,17 +848,17 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
 
                                     {/* Pagination */}
                                     {notifications.links && notifications.links.length > 3 && (
-                                        <div className="px-6 py-4 border-t border-gray-200 flex justify-center gap-2">
+                                        <div className="px-6 py-4 border-t border-neutral-100 flex justify-center gap-2">
                                             {notifications.links.map((link, index) => (
                                                 <Link
                                                     key={index}
                                                     href={link.url || '#'}
-                                                    className={`px-3 py-1 rounded ${
+                                                    className={`px-3 py-1 rounded-full ${
                                                         link.active
                                                             ? 'bg-primary text-white'
                                                             : link.url
-                                                            ? 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-                                                            : 'bg-gray-50 text-gray-400 cursor-not-allowed'
+                                                            ? 'bg-neutral-50 text-neutral-800 hover:bg-neutral-100'
+                                                            : 'bg-neutral-50 text-neutral-600 cursor-not-allowed'
                                                     }`}
                                                     dangerouslySetInnerHTML={{ __html: link.label }}
                                                 />
@@ -784,17 +868,17 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
                                 </div>
                             ) : (
                                 <div className="p-16 text-center">
-                                    <div className="mx-auto w-24 h-24 bg-gray-100 rounded-full flex items-center justify-center mb-4">
-                                        <svg className="w-12 h-12 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <div className="mx-auto w-24 h-24 bg-neutral-50 rounded-full flex items-center justify-center mb-4">
+                                        <svg className="w-12 h-12 text-neutral-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M15 17h5l-5 5v-5z"></path>
                                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M15 7v5l-5 5V7h5z"></path>
                                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M12 2a10 10 0 100 20 10 10 0 000-20z"></path>
                                         </svg>
                                     </div>
-                                    <h3 className="text-lg font-medium text-gray-900 mb-1">
+                                    <h3 className="text-lg font-medium text-neutral-900 mb-1">
                                         Sem notificações
                                     </h3>
-                                    <p className="text-gray-500">
+                                    <p className="text-neutral-600">
                                         Não tem notificações neste momento.
                                     </p>
                                 </div>

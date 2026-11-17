@@ -6,6 +6,8 @@ import { IoDownloadOutline } from "react-icons/io5";
 import { IoChevronForward } from "react-icons/io5";
 import { IoSearch, IoClose } from "react-icons/io5";
 import { router } from "@inertiajs/react";
+import { pressable, PRESSABLE_FOCUS } from "@/lib/pressable";
+import { useSessionFilter } from "@/Utils/useSessionFilter";
 
 const capitalizeFirstLetter = (str) => {
     if (!str) return ""; // Handle empty strings
@@ -32,7 +34,7 @@ const getFileNameWithoutExtension = (filePath) => {
 
 const formatDate = (carbonDate) => {
     const date = new Date(carbonDate); // Convert the Carbon value to a JS Date object
-    return date.toLocaleDateString(); // Return only the date part
+    return date.toLocaleDateString('pt-PT'); // LF-100369 G12 — sempre pt-PT, qualquer que seja o browser
 };
 
 // Helper function to build a file tree from file paths
@@ -89,7 +91,8 @@ const DocumentDisplay = ({ auth, documents }) => {
     // LF-251: os documentos estavam todos juntos e difíceis de encontrar. Barra
     // de pesquisa que filtra por nome sobre TODOS os documentos, ignorando a
     // navegação por pastas enquanto há um termo escrito.
-    const [search, setSearch] = useState("");
+    // LF-279 — o termo mantém-se até o browser fechar.
+    const [search, setSearch] = useSessionFilter("search", "");
 
     // Build the file tree whenever documents prop changes
     useEffect(() => {
@@ -188,43 +191,43 @@ const DocumentDisplay = ({ auth, documents }) => {
             <div className="mt-5">
                 {/* LF-251: barra de pesquisa sobre todos os documentos. */}
                 <div className="mb-4 relative">
-                    <IoSearch className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400" size={18} />
+                    <IoSearch className="absolute left-4 top-1/2 -translate-y-1/2 text-neutral-600" size={18} />
                     <input
                         type="text"
                         value={search}
                         onChange={(e) => setSearch(e.target.value)}
                         placeholder="Pesquisar documentos por nome…"
-                        className="w-full rounded-full border border-gray-200 bg-white pl-11 pr-11 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-accent"
+                        className="w-full rounded-full border border-neutral-100 bg-white pl-11 pr-11 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-accent"
                     />
                     {search && (
                         <button
                             type="button"
                             onClick={() => setSearch("")}
                             title="Limpar pesquisa"
-                            className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-400 hover:text-primary"
+                            className="absolute right-4 top-1/2 -translate-y-1/2 text-neutral-600 hover:text-primary"
                         >
                             <IoClose size={18} />
                         </button>
                     )}
                 </div>
                 {!isSearching && currentPath.length > 0 && (
-                    <div className="mb-4 bg-gray-50 rounded-lg px-4 py-3 border border-gray-200">
+                    <div className="mb-4 bg-neutral-50 rounded-lg px-4 py-3 border border-neutral-100">
                         <nav className="flex items-center space-x-2 text-sm">
                             <button
                                 onClick={goUpOneLevel}
-                                className="text-accent hover:text-primary font-semibold transition-colors duration-200 flex items-center"
+                                className="text-accent-ink hover:text-primary font-semibold transition-colors duration-200 flex items-center"
                             >
                                 Documentos
                             </button>
                             {currentPath.map((folder, index) => (
                                 <React.Fragment key={index}>
-                                    <IoChevronForward className="text-gray-400 flex-shrink-0" size={16} />
+                                    <IoChevronForward className="text-neutral-600 flex-shrink-0" size={16} />
                                     <button
                                         onClick={() => navigateToPath(index)}
                                         className={`${
                                             index === currentPath.length - 1
-                                                ? 'text-gray-700 font-semibold'
-                                                : 'text-accent hover:text-primary'
+                                                ? 'text-neutral-800 font-semibold'
+                                                : 'text-accent-ink hover:text-primary'
                                         } transition-colors duration-200`}
                                     >
                                         {folder}
@@ -234,19 +237,19 @@ const DocumentDisplay = ({ auth, documents }) => {
                         </nav>
                     </div>
                 )}
-                <div className="px-4 sm:px-8 lg:px-20 py-8 lg:py-12 bg-white rounded-3xl">
+                <div className="px-4 sm:px-8 lg:px-20 py-8 lg:py-12 bg-white rounded-2xl">
                     <div className="space-y-5">
                         {isSearching ? (
                             searchResults.length === 0 ? (
                                 <div className="text-center py-12">
-                                    <IoSearch className="mx-auto text-gray-300" size={64} />
-                                    <p className="text-gray-500 text-lg mt-4">
+                                    <IoSearch className="mx-auto text-neutral-600" size={64} />
+                                    <p className="text-neutral-600 text-lg mt-4">
                                         Nenhum documento encontrado para “{search}”.
                                     </p>
                                 </div>
                             ) : (
                                 <>
-                                    <p className="text-xs text-gray-400">
+                                    <p className="text-xs text-neutral-600">
                                         {searchResults.length} resultado{searchResults.length === 1 ? "" : "s"} para “{search}”
                                     </p>
                                     <div className="grid grid-cols-[1fr_auto] sm:grid-cols-4 gap-4">
@@ -264,7 +267,7 @@ const DocumentDisplay = ({ auth, documents }) => {
                                                 <IoDocumentTextSharp className="text-accent shrink-0" size="40" />
                                                 <div className="flex flex-col min-w-0">
                                                     <span className="text-sm truncate">{itemData.name}</span>
-                                                    <span className="text-gray-400 text-xs">{itemData.extension}</span>
+                                                    <span className="text-neutral-600 text-xs">{itemData.extension}</span>
                                                 </div>
                                             </div>
                                             <span className="hidden sm:block text-sm text-center">{itemData.updated_date}</span>
@@ -284,11 +287,11 @@ const DocumentDisplay = ({ auth, documents }) => {
                             )
                         ) : Object.keys(currentFolderContents).length === 0 ? (
                             <div className="text-center py-12">
-                                <IoDocumentTextSharp className="mx-auto text-gray-300" size={64} />
-                                <p className="text-gray-500 text-lg mt-4">
+                                <IoDocumentTextSharp className="mx-auto text-neutral-600" size={64} />
+                                <p className="text-neutral-600 text-lg mt-4">
                                     Não há documentos disponíveis.
                                 </p>
-                                <p className="text-gray-400 text-sm mt-1">
+                                <p className="text-neutral-600 text-sm mt-1">
                                     Os documentos atribuídos a si aparecerão aqui quando estiverem disponíveis.
                                 </p>
                             </div>
@@ -317,14 +320,14 @@ const DocumentDisplay = ({ auth, documents }) => {
                                     >
                                         <div className="inline-flex items-center space-x-2 min-w-0">
                                             <IoDocumentTextSharp
-                                                className="text-accent shrink-0"
+                                                className="text-accent-ink shrink-0"
                                                 size="40"
                                             />
                                             <div className="flex flex-col min-w-0">
                                                 <span className="text-sm truncate">
                                                     {itemData.name || getFileNameWithoutExtension(item)}
                                                 </span>
-                                                <span className="text-gray-400 text-xs">
+                                                <span className="text-neutral-600 text-xs">
                                                     {itemData.extension}
                                                 </span>
                                             </div>
@@ -341,7 +344,7 @@ const DocumentDisplay = ({ auth, documents }) => {
                                         <div className="flex justify-center">
                                             <button
                                                 onClick={() => handleDownload(itemData.id)}
-                                                className="p-2 text-accent hover:text-primary transition-colors"
+                                                className="p-2 text-accent-ink hover:text-primary transition-colors"
                                                 title="Descarregar"
                                             >
                                                 <IoDownloadOutline size="20" />
@@ -353,19 +356,19 @@ const DocumentDisplay = ({ auth, documents }) => {
                                 return (
                                     <div
                                         key={item}
-                                        className="cursor-pointer grid grid-cols-[1fr_auto] sm:grid-cols-4 gap-4 items-center"
-                                        onClick={() => enterFolder(item)}
+                                        className={`cursor-pointer grid grid-cols-[1fr_auto] sm:grid-cols-4 gap-4 items-center rounded-lg ${PRESSABLE_FOCUS}`}
+                                        {...pressable(() => enterFolder(item), `Abrir a pasta ${item}`)}
                                     >
                                         <div className="inline-flex items-center space-x-2 min-w-0">
                                             <IoMdFolder
-                                                className="text-accent shrink-0"
+                                                className="text-accent-ink shrink-0"
                                                 size="40"
                                             />
                                             <div className="flex flex-col">
                                                 <span className="text-sm">
                                                     {item}
                                                 </span>
-                                                <span className="text-xs text-gray-400">
+                                                <span className="text-xs text-neutral-600">
                                                     Pasta
                                                 </span>
                                             </div>

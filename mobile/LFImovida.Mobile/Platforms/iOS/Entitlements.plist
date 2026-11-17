@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Universal Links, verified against
+	     https://lfimovida.pt/.well-known/apple-app-site-association. The App ID
+	     needs the Associated Domains capability BEFORE the App Store profile is
+	     created, or signing fails (docs/mobile/README.md). -->
+	<key>com.apple.developer.associated-domains</key>
+	<array>
+		<string>applinks:lfimovida.pt</string>
+	</array>
+	<!-- Push notifications (OneSignal, APNs production). The App ID has the
+	     Push Notifications capability and the App Store profile carries it;
+	     the pipeline checks the profile has it (iosRequiredEntitlements). -->
+	<key>aps-environment</key>
+	<string>production</string>
+</dict>
+</plist>

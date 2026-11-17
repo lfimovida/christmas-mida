@@ -5,6 +5,7 @@ namespace App\Services\Mida;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
+use SensitiveParameter;
 
 /**
  * Wraps the Azure OpenAI embeddings endpoint (text-embedding-3-small) used by
@@ -49,7 +50,7 @@ class MidaEmbedder
         return $this->embed([$input])[0] ?? [];
     }
 
-    private function embedBatch(array $batch): array
+    private function embedBatch(#[SensitiveParameter] array $batch): array
     {
         $azure = config('services.mida.azure');
 
@@ -75,16 +76,16 @@ class MidaEmbedder
             if ($response->status() === 429 && $attempt < self::MAX_ATTEMPTS) {
                 $retryAfter = (int) ($response->header('Retry-After') ?: ($attempt * 5));
                 usleep(max(1, $retryAfter) * 1_000_000);
+
                 continue;
             }
 
             if (! $response->successful()) {
                 Log::error('Mida Azure OpenAI embeddings error', [
                     'status' => $response->status(),
-                    'body' => mb_substr($response->body(), 0, 1000),
                 ]);
 
-                throw new RuntimeException('Falha ao gerar embeddings (HTTP ' . $response->status() . ').');
+                throw new RuntimeException('Falha ao gerar embeddings (HTTP '.$response->status().').');
             }
 
             // Azure returns data items carrying their input index; sort by it so

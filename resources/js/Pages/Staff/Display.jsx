@@ -1,10 +1,19 @@
-import PrimaryButton from "@/Components/PrimaryButton";
+import Pagination from "@/Components/Pagination";
+import { Button } from "@/Components/ui/button";
 import SearchInput from "@/Components/SearchInput";
 import SimpleDropdown from "@/Components/SimpleDropdown";
 import TeamDisplay from "@/Components/Staff/TeamDisplay";
+import StaffBulkChange from "@/Components/Staff/StaffBulkChange";
+import { handleToast } from "@/Components/toast";
 import GenericResponsibilityLayout from "@/Layouts/GenericResponsibilityLayout";
-import { Link, usePage } from "@inertiajs/react";
-import { useState } from "react";
+import { Link, router, usePage } from "@inertiajs/react";
+import { useEffect, useRef, useState } from "react";
+import { paginate, readPageParam, withPageParam } from "@/lib/clientPagination";
+import { replaceUrlKeepingInertia } from "@/lib/inertiaUrl";
+import { useSessionFilter } from "@/Utils/useSessionFilter";
+
+// LF-100369 F6 — 24 pessoas por página (divide as grelhas de 2, 3 e 4 colunas).
+const STAFF_PAGE_SIZE = 24;
 
 export default function Display({
     auth,
@@ -28,6 +37,8 @@ export default function Display({
     trainees,
     trainers,
     designers,
+    canSeeTeamCommissions,
+    bulkChange = null,
 }) {
     // Ensure all arrays are defined
     const safeArray = (arr) => arr || [];
@@ -85,31 +96,61 @@ export default function Display({
         (r) => (typeof r === 'string' ? r : r?.name) === 'CreditTeamManager'
     ) ?? false;
 
-    const [selectedCategoryIndex, setSelectedCategoryIndex] = useState(0);
-    const [searchQuery, setSearchQuery] = useState("");
+    // LF-279 — categoria, pesquisa e filtro PDEADS mantêm-se até o browser
+    // fechar. Guarda-se o texto escrito (não o normalizado), para a caixa de
+    // pesquisa voltar a mostrar o que a pessoa escreveu.
+    const [selectedCategoryIndex, setSelectedCategoryIndex] = useSessionFilter("category", 0);
+    const [searchText, setSearchText] = useSessionFilter("search", "");
+    // LF-1411 — 0 = todos, 1 = já fizeram o curso PDEADS, 2 = ainda não fizeram.
+    const [pdeadsFilter, setPdeadsFilter] = useSessionFilter("pdeads", 0);
+    // LF-100369 F6 — página atual, lida da URL (?pagina=N) ao abrir, para o
+    // recarregar e o «voltar» manterem a página.
+    const [page, setPage] = useState(() =>
+        typeof window === "undefined" ? 1 : readPageParam(window.location.search)
+    );
+    const listTopRef = useRef(null);
 
-    const normalize = (str) =>
-        str?.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "") ?? "";
-
-    const handleSearch = (query) => {
-        setSearchQuery(normalize(query));
+    // LF-1394 — alteração em massa: só aparece a quem o servidor deixa
+    // (bulkChange). A seleção guarda o nome para o diálogo e sobrevive à
+    // mudança de página e de filtro.
+    const [selecting, setSelecting] = useState(false);
+    const [selected, setSelected] = useState(() => new Map());
+    const [bulkOpen, setBulkOpen] = useState(false);
+    const selection = selecting
+        ? {
+              isSelected: (id) => selected.has(id),
+              toggle: (person) =>
+                  setSelected((prev) => {
+                      const next = new Map(prev);
+                      if (next.has(person.id)) next.delete(person.id);
+                      else next.set(person.id, person.name);
+                      return next;
+                  }),
+          }
+        : null;
+    const stopSelecting = () => {
+        setSelecting(false);
+        setSelected(new Map());
     };
 
-    const renderTeamSection = (title, members, categoryIndex) => {
-        const membersArray = members || [];
-        const filtered = membersArray.filter((person) =>
-            normalize(person.name).includes(searchQuery)
-        );
-        
-        if (filtered.length === 0) return null;
+    const normalize = (str) =>
+        str?.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "") ?? "";
 
-        return (
-            <TeamDisplay
-                title={title}
-                people={filtered}
-                currentUser={auth.user}
-            />
-        );
+    const searchQuery = normalize(searchText);
+
+    const handleSearch = (query) => {
+        setSearchText(query ?? "");
+        setPage(1);
+    };
+
+    const handlePdeadsFilter = (value) => {
+        setPdeadsFilter(value);
+        setPage(1);
+    };
+
+    const handleCategorySelect = (index) => {
+        setSelectedCategoryIndex(index);
+        setPage(1);
     };
 
     const shouldShowCategory = (categoryIndex) => {
@@ -120,6 +161,57 @@ export default function Display({
     const visibleCategories = memberCategories.filter(
         (cat, idx) => idx === 0 || cat.members.length > 0
     );
+
+    // As secções, pela ordem de sempre (índice = posição em memberCategories).
+    // Achatadas numa lista (secção, pessoa) para paginar; depois cada página
+    // volta a ser agrupada pela secção, com o título por cima.
+    const sectionTitles = {
+        1: "Os membros da equipa interna",
+    };
+    const entries = memberCategories.flatMap((category, categoryIndex) => {
+        if (categoryIndex === 0 || !shouldShowCategory(categoryIndex)) return [];
+        const title = sectionTitles[categoryIndex] ?? category.label;
+        return category.members
+            .filter((person) => normalize(person.name).includes(searchQuery))
+            .filter((person) =>
+                pdeadsFilter === 0 || (pdeadsFilter === 1) === (person.pdeads_course_done === true)
+            )
+            .map((person) => ({ categoryIndex, title, person }));
+    });
+
+    const pageData = paginate(entries, page, STAFF_PAGE_SIZE);
+    const pageGroups = pageData.items.reduce((groups, entry) => {
+        const lastGroup = groups[groups.length - 1];
+        if (lastGroup && lastGroup.categoryIndex === entry.categoryIndex) {
+            lastGroup.people.push(entry.person);
+        } else {
+            groups.push({ categoryIndex: entry.categoryIndex, title: entry.title, people: [entry.person] });
+        }
+        return groups;
+    }, []);
+
+    // A URL segue a página (replaceState: sem uma entrada no histórico por
+    // clique). Guarda o estado do Inertia que já está no histórico. Se a lista
+    // encolheu e a página pedida já não existe, escreve a página corrigida.
+    useEffect(() => {
+        if (typeof window === "undefined") return;
+        const next = withPageParam(window.location.href, pageData.page);
+        if (next !== window.location.href) {
+            // Pelo router do Inertia: só com o history, a visita seguinte
+            // (p. ex. «Editar») repunha o URL sem ?pagina= e o «voltar» caía
+            // na página 1 (lib/inertiaUrl).
+            replaceUrlKeepingInertia(next, router);
+        }
+    }, [pageData.page]);
+
+    const handlePageChange = (next) => {
+        setPage(next);
+        const top = listTopRef.current;
+        if (top?.scrollIntoView) {
+            const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+            top.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
+        }
+    };
 
     return (
         <GenericResponsibilityLayout
@@ -135,68 +227,116 @@ export default function Display({
                             id: memberCategories.indexOf(category),
                             name: category.label,
                         }))}
-                        optionSelectCallback={setSelectedCategoryIndex}
+                        optionSelectCallback={handleCategorySelect}
+                        selectedValue={selectedCategoryIndex}
                     />
+
+                    <SimpleDropdown
+                        text="Curso PDEADS"
+                        options={[
+                            { id: 0, name: "Curso PDEADS: todos" },
+                            { id: 1, name: "Já fizeram o curso" },
+                            { id: 2, name: "Ainda não fizeram o curso" },
+                        ]}
+                        optionSelectCallback={handlePdeadsFilter}
+                        selectedValue={pdeadsFilter}
+                    />
+
+                    {/* LF-1399 — DE, DDJ e Coordenador Nacional: comissões e carteira da estrutura. */}
+                    {canSeeTeamCommissions === true && (
+                        <Button variant="secondary" className="uppercase" asChild>
+                            <Link href={route("commissions.team")}>Comissões da equipa</Link>
+                        </Button>
+                    )}
+
+                    {bulkChange && (
+                        <Button variant={selecting ? "secondary" : "dark"} className="uppercase" type="button"
+                            onClick={() => (selecting ? stopSelecting() : setSelecting(true))}>
+                            {selecting ? "Cancelar seleção" : "Alteração em massa"}
+                        </Button>
+                    )}
 
                     {/* LF-100308 — só a quem a rota /equipa/criar deixa passar. */}
                     {canRegisterStaff && (
-                        <Link href={route("staff.create")}>
-                            <button className="inline-flex items-center bg-primary rounded-lg px-4 py-2 uppercase font-semibold text-white">
-                                Criar user
-                            </button>
-                        </Link>
+                        <Button variant="dark" className="uppercase" asChild>
+                            <Link href={route("staff.create")}>Criar user</Link>
+                        </Button>
                     )}
                 </div>
 
                 <SearchInput
                     placeholder="Procura aqui um utilizador..."
                     onSearch={handleSearch}
+                    initialValue={searchText}
                 />
             </div>
 
-            <div className="py-10 flex flex-col gap-10">
-                {shouldShowCategory(1) && renderTeamSection("Os membros da equipa interna", safeArray(internal_members), 1)}
-                {shouldShowCategory(2) && renderTeamSection("Consultores", safeArray(consultants), 2)}
-                {shouldShowCategory(3) && renderTeamSection("Diretores de Equipa", safeArray(team_directors), 3)}
-                {shouldShowCategory(4) && renderTeamSection("Diretores de Distrito Júnior", safeArray(junior_district_directors), 4)}
-                {shouldShowCategory(5) && renderTeamSection("Coordenadores", safeArray(coordinators), 5)}
-                {shouldShowCategory(6) && renderTeamSection("Coordenadores Norte", safeArray(north_coordinators), 6)}
-                {shouldShowCategory(7) && renderTeamSection("Coordenadores Sul", safeArray(south_coordinators), 7)}
-                {shouldShowCategory(8) && renderTeamSection("CEO", safeArray(ceos), 8)}
-                {shouldShowCategory(9) && renderTeamSection("Diretores de Operações", safeArray(operations_directors), 9)}
-                {shouldShowCategory(10) && renderTeamSection("Coordenadores Nacionais", safeArray(national_coordinators), 10)}
-                {shouldShowCategory(11) && renderTeamSection("Diretores Financeiros", safeArray(financial_directors), 11)}
-                {shouldShowCategory(12) && renderTeamSection("Coordenadores Administrativos", safeArray(administrative_coordinators), 12)}
-                {shouldShowCategory(13) && renderTeamSection("Diretores de Marketing", safeArray(marketing_directors), 13)}
-                {shouldShowCategory(14) && renderTeamSection("Diretores da Academia", safeArray(academy_directors), 14)}
-                {shouldShowCategory(15) && renderTeamSection("Super Gestor(a) de Crédito", safeArray(credit_managers), 15)}
-                {shouldShowCategory(16) && renderTeamSection("Gestor(a) de Crédito", safeArray(credit_team_managers), 16)}
-                {shouldShowCategory(17) && renderTeamSection("Formadores", safeArray(trainers), 17)}
-                {shouldShowCategory(18) && renderTeamSection("Formandos", safeArray(trainees), 18)}
-                {shouldShowCategory(19) && renderTeamSection("Inativos", safeArray(inactive_members), 19)}
-                {shouldShowCategory(20) && renderTeamSection("Designers 3D", safeArray(designers), 20)}
+            {selecting && (
+                <div className="sticky top-2 z-20 mt-4 flex flex-wrap items-center gap-3 rounded-2xl border border-neutral-100 bg-white p-3 shadow-sm">
+                    <span className="text-sm font-semibold text-neutral-800">
+                        {selected.size === 1 ? "1 pessoa selecionada" : `${selected.size} pessoas selecionadas`}
+                    </span>
+                    <Button variant="secondary" size="sm" type="button"
+                        onClick={() => setSelected((prev) => {
+                            const next = new Map(prev);
+                            pageData.items.forEach(({ person }) => person?.id != null && next.set(person.id, person.name));
+                            return next;
+                        })}>
+                        Selecionar esta página
+                    </Button>
+                    <Button variant="secondary" size="sm" type="button" disabled={selected.size === 0} onClick={() => setSelected(new Map())}>
+                        Limpar
+                    </Button>
+                    <Button variant="primary" size="sm" type="button" disabled={selected.size === 0} onClick={() => setBulkOpen(true)}>
+                        Alterar cargo / supervisor
+                    </Button>
+                </div>
+            )}
+
+            <div ref={listTopRef} className="scroll-mt-6 py-8 flex flex-col gap-8">
+                {pageData.total > 0 && (
+                    <p className="text-sm text-neutral-700">
+                        A mostrar {pageData.from}–{pageData.to} de {pageData.total} utilizadores
+                    </p>
+                )}
+
+                {pageGroups.map((group) => (
+                    <TeamDisplay
+                        key={`${group.categoryIndex}-${pageData.page}`}
+                        title={group.title}
+                        people={group.people}
+                        currentUser={auth.user}
+                        selection={selection}
+                    />
+                ))}
 
                 {/* Show "No users found" if nothing matches the search */}
-                {selectedCategoryIndex !== 0 &&
-                    memberCategories[selectedCategoryIndex].members.filter(
-                        (person) =>
-                            normalize(person.name).includes(searchQuery)
-                    ).length === 0 && (
-                        <div className="text-center text-primary font-bold">
-                            Nenhum utilizador encontrado.
-                        </div>
-                    )}
+                {pageData.total === 0 && (
+                    <div className="text-center text-primary font-bold">
+                        Nenhum utilizador encontrado.
+                    </div>
+                )}
 
-                {selectedCategoryIndex === 0 &&
-                    memberCategories[0].members.filter(
-                        (person) =>
-                            normalize(person.name).includes(searchQuery)
-                    ).length === 0 && (
-                        <div className="text-center text-primary font-bold">
-                            Nenhum utilizador encontrado.
-                        </div>
-                    )}
+                <Pagination
+                    page={pageData.page}
+                    pageCount={pageData.pageCount}
+                    onPageChange={handlePageChange}
+                />
             </div>
+            {bulkChange && (
+                <StaffBulkChange
+                    show={bulkOpen}
+                    onClose={() => setBulkOpen(false)}
+                    ids={[...selected.keys()]}
+                    bulkChange={bulkChange}
+                    onDone={(message) => {
+                        setBulkOpen(false);
+                        stopSelecting();
+                        handleToast({ message, type: "success" });
+                        router.reload({ preserveScroll: true });
+                    }}
+                />
+            )}
         </GenericResponsibilityLayout>
     );
 }

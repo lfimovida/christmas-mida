@@ -169,16 +169,24 @@ const MARKER_ROLES = (() => {
  * passava nos três separadores — e `scope=equipa` não é resolvido por ninguém,
  * por isso o link abria o quadro inteiro do papel, que é o defeito original.
  */
-const namesItsAudience = (href) => {
+const namesItsAudience = (href, tabNetworkRole = null) => {
     const params = new URLSearchParams((href.split('?')[1] ?? ''));
-
-    if (params.get('scope') === 'network' && MARKER_ROLES.includes(params.get('network_role'))) {
-        return true;
-    }
-
     const entry = ENUMERATED_BY_DESTINATION.find(([pattern]) => pattern.test(href));
 
     assert.ok(entry, `destino desconhecido nesta rede, e por isso não verificado: ${href}`);
+
+    // LF-100292 — o ramo do marcador era cego: devolvia `true` para QUALQUER
+    // destino e QUALQUER dos três papéis. Um `scope=network&network_role=
+    // TeamDirector` num cartão que conta consultores passava, e abria a lista
+    // de outro conjunto. O marcador só nomeia a audiência quando (a) o destino
+    // é um dos que o sabem resolver (os mesmos que a tabela acima lista) e (b)
+    // o papel que nomeia é o de que O SEPARADOR fala — o do payload da rede,
+    // que não é o que o link diz de si próprio.
+    if (params.get('scope') === 'network') {
+        return tabNetworkRole !== null
+            && MARKER_ROLES.includes(params.get('network_role'))
+            && params.get('network_role') === tabNetworkRole;
+    }
 
     return entry[1].some((key) => {
         const value = params.get(key);
@@ -238,18 +246,20 @@ const teamPayload = (extra = {}) => ({
 
 // --- a rede -----------------------------------------------------------------
 
+// O 4.º valor é o papel de que o separador fala (null fora da rede): é contra
+// ele, e não contra o que o link diz de si, que o marcador é confrontado.
 const TABS = [
-    ['Pessoal', 'people', personal],
-    ['Equipa', 'team', teamPayload()],
+    ['Pessoal', 'people', personal, null],
+    ['Equipa', 'team', teamPayload(), null],
     // A rede do Coordenador Nacional: aqui a audiência viaja como marcador em
     // vez de lista de ids, e tem de continuar a contar como audiência.
-    ['Rede', 'team', teamPayload({ network: true, network_role: 'Consultant' })],
+    ['Rede', 'team', teamPayload({ network: true, network_role: 'Consultant' }), 'Consultant'],
 ];
 
 let checked = 0;
 let exemptions = 0;
 
-for (const [tabName, reference, resultados] of TABS) {
+for (const [tabName, reference, resultados, tabNetworkRole] of TABS) {
     for (const [sectorName, search] of [['seguros', ''], ['financiamentos', '?sector=fundings']]) {
         const cards = drilldowns(render(reference, resultados, search));
 
@@ -262,7 +272,7 @@ for (const [tabName, reference, resultados] of TABS) {
             }
 
             assert.ok(
-                namesItsAudience(href),
+                namesItsAudience(href, tabNetworkRole),
                 `${tabName} · ${sectorName}: o «Mais >>» de «${name}» não diz de quem é a lista que abre — `
                 + `abre o âmbito por omissão da página de destino, que é outro conjunto.\n  ${href}`,
             );
@@ -292,4 +302,24 @@ console.log(`ok - ${checked} «Mais >>» verificados, ${exemptions} isenções (
         'Equipa · Financiamentos: «Pendentes» voltou a abrir o quadro sem as pessoas do contador (LF-1374)',
     );
     console.log('ok - Equipa · Financiamentos: «Pendentes» leva as pessoas do contador');
+}
+
+// O predicado em si, com os casos que a varredura acima não gera sozinha — sem
+// isto uma regressão do ramo do marcador só se veria com um defeito de produção.
+{
+    const processes = '/__route__/processes';
+    const review = '/__route__/proposal.review';
+    const marker = (base, role) => `${base}?scope=network&network_role=${role}`;
+
+    assert.ok(namesItsAudience(marker(processes, 'Consultant'), 'Consultant'), 'o marcador certo vale');
+    assert.ok(namesItsAudience(marker(review, 'Consultant'), 'Consultant'), 'nos dois destinos que o resolvem');
+    assert.ok(!namesItsAudience(marker(processes, 'TeamDirector'), 'Consultant'),
+        'outro dos três papéis, num separador que conta consultores, abre a lista de outro conjunto');
+    assert.ok(!namesItsAudience(marker(processes, 'CEO'), 'Consultant'), 'um papel que não é de marcador');
+    assert.ok(!namesItsAudience(marker(processes, 'Consultant'), null),
+        'um marcador num separador que não é de rede não nomeia ninguém');
+    assert.ok(namesItsAudience(`${processes}?consultant_ids=1,2`, null), 'a lista enumerada continua a valer');
+    assert.throws(() => namesItsAudience(marker('/__route__/unknown.page', 'Consultant'), 'Consultant'),
+        /destino desconhecido/, 'um destino que não resolve o marcador não passa por ter o parâmetro');
+    console.log('ok - o ramo do marcador confronta destino e papel do separador');
 }

@@ -103,7 +103,7 @@ test("2.ª pessoa segura: a data só é obrigatória com 2 pessoas — número o
     for (const n of [2, "2"]) {
         const r = validateVpForm(valid({ numberOfInsurances: n }), { now: NOW });
         assert.equal(r.errors.birthDay2Insurance, REQUIRED, `numberOfInsurances=${JSON.stringify(n)}`);
-        assert.match(r.toast.description, /2º titular/);
+        assert.match(r.toast.description, /2.ª pessoa segura/);
     }
     assert.equal(validateVpForm(valid({ numberOfInsurances: 2, birthDay2Insurance: "1990-01-01" }), { now: NOW }).isValid, true);
 });
@@ -112,7 +112,7 @@ test("todos os erros de uma vez, pela ordem do ecrã, e o toast é o do primeiro
     const r = validateVpForm(valid({ birthDay1Insurance: "", capital: "", parcel: "", date: "" }), { now: NOW });
     assert.deepEqual(Object.keys(r.errors), ["birthDay1Insurance", "capital", "parcel", "date"]);
     assert.equal(r.firstField, "birthDay1Insurance");
-    assert.match(r.toast.description, /1º titular/);
+    assert.match(r.toast.description, /1.ª pessoa segura/);
     assert.deepEqual(erroredFieldLabels(r.errors), [
         VP_FIELD_LABELS.birthDay1Insurance,
         VP_FIELD_LABELS.capital,
@@ -225,7 +225,7 @@ test("PaymentSplittingSelector: a mensagem sai debaixo do campo Fracionamento, e
     const withError = html(Sel, { paymentSplittings: SPLITTINGS, onChange() {}, errorMessage: REQUIRED });
     assert.equal(count(text(withError), REQUIRED), 1, "a mensagem aparece exactamente uma vez");
     assert.ok(text(withError).indexOf("Fracionamento") < text(withError).indexOf(REQUIRED), "a mensagem vem depois do rótulo");
-    assert.match(withError, /<input[^>]*border-red-500/, "o campo fica com contorno vermelho");
+    assert.match(withError, /<select[^>]*border-red-500/, "o campo fica com contorno vermelho");
     const clean = html(Sel, { paymentSplittings: SPLITTINGS, onChange() {} });
     assert.equal(count(text(clean), REQUIRED), 0);
     assert.doesNotMatch(clean, /border-red-500/);
@@ -236,7 +236,7 @@ test("DateInput com errorPositionBottom: a mensagem sai debaixo do input, uma ve
     const h = html(DateInput, { name: "date", value: "", onChange() {}, errorMessage: REQUIRED, errorPositionBottom: true });
     assert.equal(count(text(h), REQUIRED), 1);
     assert.ok(h.indexOf("<input") < h.indexOf(REQUIRED), "a mensagem vem depois do input");
-    assert.match(h, /<input[^>]*border-red-500/);
+    assert.match(h, /<input[^>]*aria-invalid="true"[^>]*border-danger/, "o campo fica com contorno vermelho (estilo único dos campos)");
     const above = html(DateInput, { name: "date", value: "", onChange() {}, errorMessage: REQUIRED });
     assert.equal(count(text(above), REQUIRED), 1, "sem a flag continua a sair uma vez (por cima, como sempre)");
     assert.ok(above.indexOf(REQUIRED) < above.indexOf("<input"));
@@ -249,7 +249,7 @@ test("InsuredPeople: a data de cada pessoa segura mostra o seu erro", async () =
     assert.equal(count(h, REQUIRED), 2);
     const only1 = text(html(InsuredPeople, { formData, onChange() {}, errors: { birthDay1Insurance: REQUIRED } }));
     assert.equal(count(only1, REQUIRED), 1);
-    assert.ok(only1.indexOf("1º Pessoa Segura") < only1.indexOf(REQUIRED) && only1.indexOf(REQUIRED) < only1.indexOf("2º Pessoa Segura"), "o erro fica no bloco da 1.ª pessoa");
+    assert.ok(only1.indexOf("1.ª Pessoa Segura") < only1.indexOf(REQUIRED) && only1.indexOf(REQUIRED) < only1.indexOf("2.ª Pessoa Segura"), "o erro fica no bloco da 1.ª pessoa");
     assert.equal(count(text(html(InsuredPeople, { formData, onChange() {} })), REQUIRED), 0, "sem `errors` fica como estava");
 });
 
@@ -271,7 +271,7 @@ const submit = src.slice(src.indexOf("const handleSubmit = async (e) => {"), src
 test("SimulatorVP: um único return de validação no handleSubmit, e guarda os erros por campo antes de sair", () => {
     assert.ok(submit.length > 0, "handleSubmit encontrado");
     assert.equal((submit.match(/\breturn;/g) || []).length, 1, "exactamente um `return;` antes de setLoading(true)");
-    assert.match(submit, /const validation = validateVpForm\(formData, \{ validRisk52Codes: getValidRisk52Codes\(\) \}\);\s*setFieldErrors\(validation\.errors\);\s*if \(!validation\.isValid\) \{\s*handleToast\(\{ type: 'warning', \.\.\.validation\.toast \}\);\s*return;\s*\}/);
+    assert.match(submit, /const validation = validateVpForm\(formData, \{ validRisk52Codes: getValidRisk52Codes\(\) \}\);\s*setFieldErrors\(validation\.errors\);\s*if \(!validation\.isValid\) \{\s*handleToast\(\{ type: 'warning', \.\.\.validation\.toast \}\);[\s\S]*?querySelector\?\.\('\[aria-invalid="true"\]'\)[\s\S]*?return;\s*\}/);
     assert.equal(count(submit, "Campo obrigatório"), 0, "os toasts inline de campo obrigatório saíram do componente");
     assert.equal(count(src, "'Campo obrigatório'"), 0);
     // `serverFieldErrors` juntou-se ao import com o LOW-1 da revisão do #337

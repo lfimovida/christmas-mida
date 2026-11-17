@@ -46,5 +46,6 @@ test('o seletor não desaparece com um titular sem consentimento escolhido (esta
     assert.match(composer, /whatsappDisabled && holderId !== defaultRecipientId/);
     // E o motivo aparece junto do seletor, com o titular nomeado.
     assert.match(composer, /data-testid="note-recipient-hint"/);
-    assert.match(composer, /WhatsApp indisponível para o \{selectedRecipient\.label\}: \{whatsappReplyHint\(selectedRecipient\)\}/);
+    // LF-1494: the hint also takes the process's holder nouns («sócio-gerente»).
+    assert.match(composer, /WhatsApp indisponível para o \{selectedRecipient\.label\}: \{whatsappReplyHint\(selectedRecipient(, holderNouns)?\)\}/);
 });

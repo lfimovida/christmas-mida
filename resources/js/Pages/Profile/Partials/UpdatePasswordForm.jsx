@@ -39,9 +39,9 @@ export default function UpdatePasswordForm({ className = '' }) {
     return (
         <section className={className}>
             <header>
-                <h2 className="text-lg font-medium text-gray-900">Atualizar Palavra-passe</h2>
+                <h2 className="text-lg font-medium text-neutral-900">Atualizar Palavra-passe</h2>
 
-                <p className="mt-1 text-sm text-gray-600">
+                <p className="mt-1 text-sm text-neutral-700">
                     Certifique-se de que a sua conta está a usar uma palavra-passe longa e aleatória para se manter segura.
                 </p>
             </header>
@@ -104,7 +104,7 @@ export default function UpdatePasswordForm({ className = '' }) {
                         leave="transition ease-in-out"
                         leaveTo="opacity-0"
                     >
-                        <p className="text-sm text-gray-600">Guardado.</p>
+                        <p className="text-sm text-neutral-700">Guardado.</p>
                     </Transition>
                 </div>
             </form>

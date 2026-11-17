@@ -2,6 +2,7 @@ import React from "react";
 import Chart2 from "@/Components/Chart2";
 import WeeklyDoughnutChart from "@/Components/WeeklyDoughnutChart";
 import CardBigNumbers from "@/Components/Dashboard/Card";
+import { unpadCount } from "@/lib/formatPt";
 
 // The ⓘ texts of this tab, in one place so docs/dashboards/administrativa.md
 // and the screen cannot drift apart (LF-1390 method). Each says WHAT is
@@ -51,10 +52,10 @@ export default function AnalyseDashboard({ resultados, showEmissions = true }) {
     const noRecoveriesRecorded =
         recuperadosData.length > 0 && recuperadosData.every((value) => Number(value) === 0);
     const EMPTY_NOTE =
-        "Este ano ainda não há recuperações registadas. Uma apólice que volte a estar ativa só entra aqui se a reativação ficar no histórico da apólice — ver LF-100262.";
+        "Este ano ainda não há recuperações registadas. «Recuperadas» são as apólices canceladas que voltaram a estar ativas; só entram aqui quando a reativação fica registada no histórico da apólice.";
 
     return (
-        <div className="py-6 sm:py-8 md:py-12 px-4 sm:px-6 md:px-12 lg:px-20 bg-white rounded-3xl rounded-tr-none flex flex-col space-y-6 sm:space-y-8 md:space-y-10">
+        <div className="py-6 sm:py-8 md:py-12 px-4 sm:px-6 md:px-12 lg:px-20 bg-white rounded-2xl rounded-tr-none flex flex-col space-y-6 sm:space-y-8 md:space-y-10">
             {/* Gráficos de Cancelados e Recuperados */}
             <div className="flex flex-col xl:flex-row justify-center items-stretch gap-6 sm:gap-8">
                 <div className="w-full xl:w-1/2 min-w-0">
@@ -112,7 +113,7 @@ export default function AnalyseDashboard({ resultados, showEmissions = true }) {
                     <div className="flex flex-col sm:flex-row items-stretch w-full gap-3 sm:gap-4">
                         {bigNumbers.map((item, index) => (
                             <div key={index} className="flex-1 min-w-0">
-                                <CardBigNumbers title={item.label} value={item.value} />
+                                <CardBigNumbers title={item.label} value={unpadCount(item.value)} />
                             </div>
                         ))}
                     </div>

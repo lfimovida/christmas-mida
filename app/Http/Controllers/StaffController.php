@@ -24,7 +24,10 @@ use App\Services\ProcessAssignmentService;
 use App\Services\UserPasswordService;
 use App\Models\RoleHistory;
 use App\Models\WalletThresholdHistory;
+use App\Support\SupervisionHistory;
 use App\Support\VisualDesignerAccess;
+use App\Support\CommissionMonthLock;
+use App\Support\PayFlags;
 
 class StaffController extends Controller
 {
@@ -97,6 +100,8 @@ class StaffController extends Controller
         'taxpayer_number' => null,
         'agent_code' => null,
         'is_interno' => false,
+        // LF-1393 — sem salário pela plataforma, como o is_interno acima.
+        'receives_salary' => false,
         'supervisor_id' => null,
         'default_credit_manager_id' => null,
     ];
@@ -115,12 +120,16 @@ class StaffController extends Controller
 
         $currentRank = self::ROLE_RANKS[$currentRole] ?? PHP_INT_MAX;
 
+        // LF-1506 (revisão) — «Inativo» é arquivar, e arquivar é só do CEO
+        // (archive()); o Coordenador Nacional não o atribui pelo campo do cargo.
+        $excluded = $currentRole === 'NationalCoordinator' ? ['Inactive'] : [];
+
         // LF-1437 — o 3D Designer publica a Mida que toda a gente vê: só o CEO
         // e o SuperAdmin (os únicos que gerem os assets sem a permissão) o
         // atribuem, nunca uma direção pelo nível.
         return array_keys(array_filter(
             self::ROLE_RANKS,
-            fn ($rank, $name) => $rank > $currentRank && $name !== VisualDesignerAccess::ROLE,
+            fn ($rank, $name) => $rank > $currentRank && $name !== VisualDesignerAccess::ROLE && !in_array($name, $excluded, true),
             ARRAY_FILTER_USE_BOTH
         ));
     }
@@ -132,26 +141,46 @@ class StaffController extends Controller
      */
     private function assertCanManageRoleFor(User $target): void
     {
+        $refusal = $this->roleHistoryRefusal($target);
+        if ($refusal !== null) {
+            abort(403, $refusal);
+        }
+    }
+
+    /**
+     * Why the authenticated user may NOT write the role history of $target, or
+     * null when they may. Shared by the role-history routes (403) and the edit
+     * page (canManageRoleHistory), so the page never offers what the route refuses.
+     */
+    private function roleHistoryRefusal(User $target): ?string
+    {
         $authUser = Auth::user();
         if ($authUser->hasAnyRole(['CEO', 'SuperAdmin'])) {
-            return;
+            return null;
         }
 
         if ($authUser->hasRole('AdministrativeCoordinator')) {
-            if (!$this->targetIsBelowCurrentUserRank($target)) {
-                abort(403, 'Não tem permissão para gerir cargos deste utilizador.');
-            }
-            return;
+            return $this->targetIsBelowCurrentUserRank($target)
+                ? null
+                : 'Não tem permissão para gerir cargos deste utilizador.';
+        }
+
+        // LF-1506 (revisão) — o Coordenador Nacional muda o cargo pelo campo
+        // da ficha (applyRoleChange escreve a linha do histórico com a data de
+        // hoje), mas não escreve histórico à mão: uma linha com data antiga
+        // muda as comissões já calculadas (CommissionGenerator lê o cargo à
+        // data de cada apólice).
+        if ($this->isNationalCoordinatorRestricted($authUser)) {
+            return 'Não tem permissão para gerir o histórico de cargos.';
         }
 
         if ($authUser->hasAnyRole(['JuniorDistrictDirector', 'TeamDirector'])) {
-            if (!$authUser->getTeamMembers()->contains('id', $target->id)) {
-                abort(403, 'Só pode alterar cargos de membros da sua equipa.');
-            }
-            return;
+            return $authUser->getTeamMembers()->contains('id', $target->id)
+                ? null
+                : 'Só pode alterar cargos de membros da sua equipa.';
         }
 
-        abort(403, 'Não tem permissão para gerir cargos.');
+        return 'Não tem permissão para gerir cargos.';
     }
 
     /**
@@ -171,11 +200,82 @@ class StaffController extends Controller
         }
     }
 
+    /**
+     * O interruptor de cargo da ficha (fora do CEO/SuperAdmin). Mudar o cargo
+     * é EDITAR: o DE/DDJ só nos da sua equipa de edição (getTeamMembers — os
+     * diretos de um DE), nunca na equipa de ver (LF-100264). Extraído para o
+     * teste o poder fixar: a ficha de um 2.º nível nem abre (:169), por isso
+     * pela página a regra não se vê.
+     */
+    private function canEditRoleOf(User $authUser, User $target): bool
+    {
+        if ($authUser->hasRole('AdministrativeCoordinator')) {
+            return $this->targetIsBelowCurrentUserRank($target);
+        }
+        if ($this->isNationalCoordinatorRestricted($authUser)) {
+            // LF-1506 — só a sua rede (ver nationalCoordinatorCanChangeRoleOf).
+            return $this->nationalCoordinatorCanChangeRoleOf($target);
+        }
+        if ($authUser->hasAnyRole(['JuniorDistrictDirector', 'TeamDirector'])) {
+            return $authUser->getTeamMembers()->contains('id', $target->id);
+        }
+
+        return false;
+    }
+
     /** DE/DDJ sem CEO/SuperAdmin acumulado (união de papéis, hasAnyRole). */
-    private function isTeamRestricted(User $authUser): bool
+    public function isTeamRestricted(User $authUser): bool
     {
         return $authUser->hasAnyRole(['JuniorDistrictDirector', 'TeamDirector'])
             && !$authUser->hasAnyRole(['CEO', 'SuperAdmin']);
+    }
+
+    /**
+     * LF-1506 (revisão 2) — o nível de um utilizador é o do seu cargo MAIS
+     * ALTO (o menor número em ROLE_RANKS), não o do primeiro por id: um
+     * [Consultor + Diretor de Equipa] passava como Consultor, e o syncRoles do
+     * applyRoleChange tirava-lhe o outro cargo. Sem cargo conhecido: o mais
+     * baixo possível (PHP_INT_MAX).
+     */
+    public static function highestRank(User $user): int
+    {
+        return $user->getRoleNames()
+            ->map(fn ($name) => self::ROLE_RANKS[$name] ?? PHP_INT_MAX)
+            ->min() ?? PHP_INT_MAX;
+    }
+
+    /** Coordenador(a) Nacional sem CEO/SuperAdmin acumulado. */
+    private function isNationalCoordinatorRestricted(User $authUser): bool
+    {
+        return $authUser->hasRole('NationalCoordinator')
+            && !$authUser->hasAnyRole(['CEO', 'SuperAdmin']);
+    }
+
+    /**
+     * LF-1506 (ticket TK-6, André 22/10) — o Coordenador Nacional promove e
+     * despromove só na SUA rede: quem está abaixo dele na árvore de
+     * supervisor_id (getAllSubordinates, todos os níveis), nunca ele próprio, e
+     * só quem tem um cargo abaixo do dele. O cargo novo continua limitado aos
+     * cargos abaixo do dele (getAllowedRolesToRegister). É a MESMA regra para
+     * desenhar o campo (edit → canEditRole), para gravar (update) e para o
+     * histórico de cargos (assertCanManageRoleFor).
+     */
+    private function nationalCoordinatorCanChangeRoleOf(User $target, ?array $networkIds = null): bool
+    {
+        $authUser = Auth::user();
+
+        // LF-1394 — a alteração em massa calcula a rede uma vez e passa-a aqui
+        // ($networkIds); a ficha calcula-a na hora. A regra é a mesma.
+        $inNetwork = $networkIds !== null
+            ? in_array((int) $target->id, $networkIds, true)
+            : $authUser->getAllSubordinates()->contains('id', $target->id);
+
+        // Um utilizador arquivado (Inactive) só volta pelo CEO (archive()).
+        // Nível pelo cargo mais alto de cada um (highestRank).
+        return (int) $target->id !== (int) $authUser->id
+            && !$target->hasRole('Inactive')
+            && self::highestRank($target) > self::highestRank($authUser)
+            && $inNetwork;
     }
 
     /**
@@ -204,6 +304,7 @@ class StaffController extends Controller
         }
 
         $this->assertNoActivePoliciesForDesigner($user, $newRoleName);
+        $this->assertNoPendingConsultantContract($user, $oldRoleName, $newRoleName);
 
         $user->syncRoles([$newRoleName]);
 
@@ -237,17 +338,23 @@ class StaffController extends Controller
             'changed_by_user_id' => Auth::id(),
         ]);
 
-        try {
-            \App\Services\EmailNotificationService::send('user_role_changed', [
-                'user_id' => $user->id,
-                'user_name' => $user->name,
-                'user_email' => $user->email,
-                'old_role' => $oldRoleName,
-                'new_role' => $newRoleName,
-            ], $user);
-        } catch (\Exception $e) {
-            Log::warning('Failed to send user role changed notification: ' . $e->getMessage());
-        }
+        // LF-1394 — depois do commit: numa alteração em massa (uma transação)
+        // ninguém recebe o email de uma mudança que foi desfeita. Fora de uma
+        // transação (a ficha, o arquivo) corre logo, como antes.
+        $payload = [
+            'user_id' => $user->id,
+            'user_name' => $user->name,
+            'user_email' => $user->email,
+            'old_role' => $oldRoleName,
+            'new_role' => $newRoleName,
+        ];
+        DB::afterCommit(function () use ($payload, $user) {
+            try {
+                \App\Services\EmailNotificationService::send('user_role_changed', $payload, $user);
+            } catch (\Exception $e) {
+                Log::warning('Failed to send user role changed notification: ' . $e->getMessage());
+            }
+        });
     }
 
     /**
@@ -281,6 +388,36 @@ class StaffController extends Controller
         if (($newRank > $oldRank || $newRoleName === VisualDesignerAccess::ROLE)
             && !in_array($newRoleName, self::SUPERVISOR_CAPABLE_ROLES, true)) {
             $this->detachAsSupervisor($user);
+        }
+    }
+
+    /**
+     * LF-100652 — dar o cargo de Consultor / DE / DDJ a um Formando converte-o
+     * sem a conferência dos ficheiros do contrato. Com um contrato em curso
+     * (não validado) recusa-se em TODOS os caminhos que dão o cargo: a ficha,
+     * a alteração em massa, o desarquivar e o Histórico de Cargos. Vale para
+     * quem ainda não tem um destes cargos (Formando, Inativo, ...), para o
+     * desvio por Inativo não o contornar. Sem contrato fica o caminho de sempre.
+     * Só enquanto a formação não está concluída: um formando já convertido à
+     * mão (status completed) com um contrato antigo por validar não fica preso.
+     */
+    private function assertNoPendingConsultantContract(User $user, ?string $oldRoleName, string $newRoleName): void
+    {
+        if (!in_array($newRoleName, AcademyTrainee::POST_TRAINEE_ROLES, true)
+            || in_array($oldRoleName, AcademyTrainee::POST_TRAINEE_ROLES, true)) {
+            return;
+        }
+
+        $traineeIds = AcademyTrainee::where('user_id', $user->id)->where('status', '!=', 'completed')->pluck('id');
+        $pending = $traineeIds->isNotEmpty() && \App\Models\AcademyConsultantContract::whereIn('trainee_id', $traineeIds)
+            ->whereNull('contract_purged_at')
+            ->where('status', '!=', \App\Models\AcademyConsultantContract::STATUS_VALIDATED)
+            ->exists();
+
+        if ($pending) {
+            throw ValidationException::withMessages([
+                'role_change' => 'Este formando tem um contrato de consultor em curso: conclua-o pela validação do contrato.',
+            ]);
         }
     }
 
@@ -388,8 +525,9 @@ class StaffController extends Controller
      * PersonSelectorInput): o resto da ficha (NIF, data de nascimento,
      * telemóvel, morada, email, relação `roles`, …) fica no servidor.
      * `wallet_value` e `candidate_id` são acrescentados depois, por quem pode.
+     * `pdeads_course_done` (LF-1411) é o que o filtro «Curso PDEADS» lê.
      */
-    private const MEMBER_LIST_FIELDS = ['id', 'name', 'photo', 'agent_code', 'role', 'wallet_value', 'candidate_id'];
+    private const MEMBER_LIST_FIELDS = ['id', 'name', 'photo', 'agent_code', 'role', 'wallet_value', 'candidate_id', 'pdeads_course_done'];
 
     private function getMembersFromRoles($roles)
     {
@@ -480,39 +618,12 @@ class StaffController extends Controller
 
     /**
      * Close the open supervision period and open a new one — but only when the
-     * supervisor actually changes.
-     *
-     * The staff form always posts the current supervisor, so an unrelated save
-     * (toggling "Acesso a seguros", fixing an IBAN) used to end the open period
-     * and immediately open an identical one. That left the supervision history
-     * full of same-day "Anterior" rows that record no real change and explain
-     * nothing to whoever reads them afterwards.
+     * supervisor actually changes. LF-1394: the rule lives in SupervisionHistory,
+     * shared with the organograma and the bulk changes.
      */
     private function recordSupervisionChange(User $user, $supervisorId): void
     {
-        if (!$supervisorId) {
-            return;
-        }
-
-        $existingSupervision = Supervision::where('user_id', $user->id)
-            ->whereNull('end_date')
-            ->first();
-
-        // Same supervisor as the open period → nothing changed, leave it alone.
-        if ($existingSupervision && (int) $existingSupervision->supervisor_id === (int) $supervisorId) {
-            return;
-        }
-
-        if ($existingSupervision) {
-            $existingSupervision->update(['end_date' => Carbon::now()]);
-        }
-
-        Supervision::create([
-            'user_id' => $user->id,
-            'supervisor_id' => $supervisorId,
-            'start_date' => Carbon::now(),
-            'end_date' => null,
-        ]);
+        SupervisionHistory::record($user, $supervisorId);
     }
 
     private function getAllowedSupervisors()
@@ -794,6 +905,10 @@ class StaffController extends Controller
             'trainees' => $trainees,
             'trainers' => $trainers,
             'designers' => $designers,
+            // LF-1399 — o botão «Comissões da equipa» (a mesma regra do `role:` da rota).
+            'canSeeTeamCommissions' => \App\Support\HierarchyFinanceScope::allows($user),
+            // LF-1394 — a alteração em massa (null = este papel não muda nada).
+            'bulkChange' => $this->bulkChangeProps($user),
         ]);
         //
     }
@@ -875,6 +990,11 @@ class StaffController extends Controller
             'register_date' => $request->register_date,
             'agent_code' => $request->agent_code,
             'is_interno' => $request->has('is_interno') ? (bool) $request->is_interno : false,
+            // LF-1393 — a pessoa criada como «Interno (pagamento de salário)»
+            // entra nos Pagamentos internos como hoje: o valor inicial de
+            // «recebe salário» é essa caixa. Depois muda só pelo interruptor da
+            // ficha (com histórico). «Recebe comissões» começa ligado (default).
+            'receives_salary' => $request->has('is_interno') ? (bool) $request->is_interno : false,
             // Defaults to true so insurance access is unchanged unless the admin
             // explicitly creates a credit-only user (e.g. under a Gestor de Crédito).
             'can_access_insurance' => $request->has('can_access_insurance') ? (bool) $request->can_access_insurance : true,
@@ -965,6 +1085,10 @@ class StaffController extends Controller
         $this->assertTeamDirectorReachesTarget($user, 'Só pode consultar membros da sua equipa.');
 
         $user->role = $user->getRoleNames()->first();
+        // LF-1493 — a ficha só precisa de saber se há cartão e se o pode gerir;
+        // o ficheiro vai pela rota autenticada.
+        $user->setAttribute('has_business_card', (bool) $user->business_card_path);
+        $user->setAttribute('can_manage_business_card', BusinessCardController::canManage(Auth::user(), $user));
 
         // Get supervisors and responsible persons, excluding the current user
         // Convert $id to integer for proper comparison
@@ -973,6 +1097,21 @@ class StaffController extends Controller
         $possibleSupervisors = $this->getAllowedSupervisors()->filter(function($supervisor) use ($userId) {
             return (int) $supervisor->id !== $userId;
         })->values();
+
+        // LF-1397 — o supervisor já atribuído tem de existir como opção do
+        // seletor, qualquer que seja o cargo dele. A lista só leva os cargos que
+        // podem liderar equipa; quem tem outro (consultor, Diretor Financeiro,
+        // cargo mudado depois) deixava o <select> sem opção para o valor e a
+        // ficha mostrava «Sem Supervisor(a)» ao lado de um histórico com essa
+        // pessoa como atual.
+        if ($user->supervisor_id && (int) $user->supervisor_id !== $userId && ! $possibleSupervisors->contains(fn ($p) => (int) $p->id === (int) $user->supervisor_id)) {
+            $assigned = User::with('roles')->find($user->supervisor_id);
+            if ($assigned) {
+                $assigned->role = $assigned->roles->pluck('display_name')->first();
+                $assigned->setVisible(self::MEMBER_LIST_FIELDS);
+                $possibleSupervisors = $possibleSupervisors->push($assigned)->values();
+            }
+        }
 
         // getAllowedResponsiblePersons returns an array, so convert to collection first
         $possibleResponsiblePersons = collect($this->getAllowedResponsiblePersons())
@@ -1043,14 +1182,7 @@ class StaffController extends Controller
         // DDJ/TD can change the role of their own subordinates; AdministrativeCoordinator
         // can change the role of anyone ranked below them. In both cases the new role
         // is further filtered by hierarchy on submit.
-        $canEditRole = $hasFullEdit;
-        if (!$canEditRole) {
-            if ($authUser->hasRole('AdministrativeCoordinator')) {
-                $canEditRole = $this->targetIsBelowCurrentUserRank($user);
-            } elseif ($authUser->hasAnyRole(['JuniorDistrictDirector', 'TeamDirector'])) {
-                $canEditRole = $authUser->getTeamMembers()->contains('id', $user->id);
-            }
-        }
+        $canEditRole = $hasFullEdit || $this->canEditRoleOf($authUser, $user);
 
         // Load supervision history
         $supervisionHistory = Supervision::where('user_id', $user->id)
@@ -1075,7 +1207,8 @@ class StaffController extends Controller
         if ($restrictedToTeam) {
             $possibleSupervisors = collect();
             $possibleResponsiblePersons = collect();
-            $user->makeHidden(['iban']);
+            // LF-1393 — nem os interruptores de pagamento (payFlags vai a null).
+            $user->makeHidden(['iban', 'receives_salary', 'receives_commissions']);
         }
 
         return Inertia::render("Staff/Edit", [
@@ -1096,6 +1229,14 @@ class StaffController extends Controller
             'canEditAgentCode' => $canEditAgentCode,
             'canViewProfessional' => $canViewProfessional,
             'canEditRole' => $canEditRole,
+            // LF-1506 (revisão) — o histórico de cargos é editável só quando as
+            // rotas staff.role-history.* deixam (roleHistoryRefusal).
+            'canManageRoleHistory' => $this->roleHistoryRefusal($user) === null,
+            'pdeadsCourse' => $this->pdeadsCoursePayload($user),
+            // LF-1393 — «recebe comissões» / «recebe salário» com histórico.
+            // DE/DDJ limitados à equipa não veem a parte salarial.
+            'payFlags' => $restrictedToTeam ? null : PayFlags::payload($user, $authUser),
+            'emailVerification' => $this->emailVerificationPayload($user, $hasFullEdit),
             'readOnly' => $readOnly,
             // LF-336: the confirmation popup only asks about this user's OWN supervisor,
             // so nothing on screen warns that saving is about to detach their whole team
@@ -1105,6 +1246,202 @@ class StaffController extends Controller
             'teamSize' => User::where('supervisor_id', $user->id)->count(),
             'demotingRoleIds' => $this->demotingRoleIdsFor($user),
         ]);
+    }
+
+    /**
+     * LF-1411 — quem pode marcar «já fez o curso PDEADS»: quem gere a equipa
+     * e, desde o LF-1654 (André 09/11), a Diretora Financeira, que renova o
+     * curso todos os anos e grava a nova data. A rota já exige o acesso a
+     * /equipa; a Gestora de Crédito fica de fora (vê a ficha, não a altera), e
+     * o DE e o DDJ só marcam quem é da sua equipa (a mesma regra de abrir a ficha).
+     */
+    private const PDEADS_COURSE_ROLES = [
+        'CEO',
+        'SuperAdmin',
+        'OperationsDirector',
+        'NationalCoordinator',
+        'AdministrativeCoordinator',
+        'TeamDirector',
+        'JuniorDistrictDirector',
+        'FinancialDirector',
+    ];
+
+    private function canMarkPdeadsCourse(User $target): bool
+    {
+        $authUser = Auth::user();
+        if (!$authUser || !$authUser->hasAnyRole(self::PDEADS_COURSE_ROLES)) {
+            return false;
+        }
+        if ($this->isTeamRestricted($authUser)) {
+            return $authUser->getTeamMembers()->contains('id', $target->id);
+        }
+
+        return true;
+    }
+
+    private function pdeadsCoursePayload(User $user): array
+    {
+        return [
+            'done' => (bool) $user->pdeads_course_done,
+            'on' => $user->pdeads_course_on?->format('Y-m-d'),
+            'marked_by_name' => $user->pdeads_course_marked_by_id
+                ? User::whereKey($user->pdeads_course_marked_by_id)->value('name')
+                : null,
+            'marked_at' => $user->pdeads_course_marked_at?->format('d/m/Y H:i'),
+            'can_edit' => $this->canMarkPdeadsCourse($user),
+        ];
+    }
+
+    /**
+     * LF-1411 — grava «fez o curso PDEADS» (sim/não e data opcional) e quem o
+     * marcou. Rota própria: a ficha completa continua só do CEO.
+     */
+    public function updatePdeadsCourse(Request $request, string $id)
+    {
+        $user = User::findOrFail($id);
+
+        if (!$this->canMarkPdeadsCourse($user)) {
+            abort(403, 'Não tem permissão para alterar o curso PDEADS desta pessoa.');
+        }
+
+        $validated = $request->validate([
+            'done' => ['required', 'boolean'],
+            'on' => ['nullable', 'date', 'before_or_equal:today'],
+        ], [
+            'on.date' => 'Indique uma data válida.',
+            'on.before_or_equal' => 'A data do curso não pode ser futura.',
+        ]);
+
+        $done = (bool) $validated['done'];
+        $user->forceFill([
+            'pdeads_course_done' => $done,
+            // Sem curso feito não há data a guardar.
+            'pdeads_course_on' => $done ? ($validated['on'] ?? null) : null,
+            'pdeads_course_marked_by_id' => Auth::id(),
+            'pdeads_course_marked_at' => now(),
+        ])->save();
+
+        return redirect()->back()->with('success', 'Curso PDEADS atualizado com sucesso!');
+    }
+
+    /**
+     * LF-1393 — liga/desliga «recebe comissões» ou «recebe salário» a partir
+     * de um mês. Fica no histórico (user_pay_flag_changes): antes, depois, mês,
+     * quem e quando. Rota própria, como o curso PDEADS: a ficha completa
+     * continua só do CEO, e isto é do CEO e da Diretora Financeira
+     * (PayFlags::EDITOR_ROLES), as mesmas pessoas dos salários e da carteira.
+     *
+     * Recusas, todas antes de escrever:
+     *  - outro papel: 403;
+     *  - a própria pessoa: 403 (ninguém liga o seu próprio pagamento);
+     *  - mês anterior ao mês passado: só se mexe no mês que se está a fechar
+     *    e para a frente — os anteriores já foram gerados e pagos;
+     *  - comissões num mês já pago (CommissionMonthLock): o pagamento não
+     *    volta atrás, a ficha não pode dizer o contrário;
+     *  - o valor já é esse nesse mês: nada a registar.
+     */
+    public function updatePayFlag(Request $request, string $id)
+    {
+        $actor = Auth::user();
+        // Antes de procurar a pessoa: quem não pode, não fica a saber que ids existem.
+        if (!PayFlags::canEdit($actor)) {
+            abort(403, 'Apenas o CEO e a Direção Financeira podem alterar «recebe comissões» e «recebe salário».');
+        }
+        $target = User::findOrFail($id);
+        if ((int) $actor->id === (int) $target->id) {
+            abort(403, 'Não pode alterar os seus próprios interruptores de comissões e salário.');
+        }
+
+        $minFrom = Carbon::now()->startOfMonth()->subMonthNoOverflow();
+        $validated = $request->validate([
+            'flag' => ['required', Rule::in(PayFlags::FLAGS)],
+            'value' => ['required', 'boolean'],
+            'from' => ['required', 'date_format:Y-m'],
+        ], [
+            'from.required' => 'Indique o mês a partir do qual vale.',
+            'from.date_format' => 'Indique o mês no formato AAAA-MM.',
+        ]);
+
+        $from = Carbon::createFromFormat('Y-m-d', $validated['from'] . '-01')->startOfDay();
+        if ($from->lt($minFrom)) {
+            throw ValidationException::withMessages([
+                'from' => 'O mês não pode ser anterior a ' . $minFrom->format('m/Y') . '.',
+            ]);
+        }
+
+        $flag = $validated['flag'];
+        $value = (bool) $validated['value'];
+
+        if ($flag === PayFlags::COMMISSIONS) {
+            for ($m = $from->copy(); $m->lte(Carbon::now()->startOfMonth()); $m->addMonthNoOverflow()) {
+                if (CommissionMonthLock::isLocked($m->year, $m->month)) {
+                    throw ValidationException::withMessages([
+                        'from' => 'As comissões de ' . $m->format('m/Y') . ' já foram pagas: escolha um mês seguinte.',
+                    ]);
+                }
+            }
+        }
+
+        // Nada a registar só se já é esse o valor E não há nada agendado
+        // depois que esta alteração viesse sobrepor (LOW-4 do #822).
+        if (!PayFlags::wouldChange($target, $flag, $from, $value)) {
+            throw ValidationException::withMessages([
+                'value' => 'Já está ' . ($value ? 'ligado' : 'desligado') . ' em ' . $from->format('m/Y') . '.',
+            ]);
+        }
+
+        PayFlags::set($target, $flag, $value, $from, $actor);
+
+        Log::info('LF-1393 pay flag changed', [
+            'target_user' => $target->id,
+            'flag' => $flag,
+            'value' => $value,
+            'from' => $from->toDateString(),
+            'changed_by' => $actor->id,
+        ]);
+
+        return redirect()->back()->with('success', 'Interruptor atualizado com sucesso!');
+    }
+
+    /**
+     * LF-100154 — o estado da verificação do email na ficha. Só para quem tem
+     * edição total (CEO/SuperAdmin): é também quem pode marcar.
+     */
+    private function emailVerificationPayload(User $user, bool $hasFullEdit): ?array
+    {
+        if (!$hasFullEdit) {
+            return null;
+        }
+
+        return [
+            'verified_at' => $user->email_verified_at?->format('d/m/Y H:i'),
+            'pending_email' => $user->pending_email,
+        ];
+    }
+
+    /**
+     * LF-100154 — marca o email da conta como verificado e descarta um email
+     * novo por confirmar. O caminho de volta de quem ficou por verificar
+     * (link que não chega, endereço mal escrito). Só CEO e SuperAdmin.
+     */
+    public function markEmailVerified(string $id)
+    {
+        if (!Auth::user()?->hasAnyRole(['CEO', 'SuperAdmin'])) {
+            abort(403, 'Só o CEO ou o SuperAdmin podem marcar um email como verificado.');
+        }
+
+        $user = User::findOrFail($id);
+        $user->forceFill([
+            'email_verified_at' => $user->email_verified_at ?? now(),
+            'pending_email' => null,
+        ])->save();
+
+        Log::info('LF-100154: email marcado como verificado por um administrador.', [
+            'user_id' => $user->id,
+            'by_user_id' => Auth::id(),
+        ]);
+
+        return redirect()->back()->with('success', 'Email marcado como verificado.');
     }
 
     /**
@@ -1191,9 +1528,46 @@ class StaffController extends Controller
             return redirect()->back()->with('success', 'Utilizador atualizado com sucesso!');
         }
 
-        // NationalCoordinator and OperationsDirector can only edit the agent_code field.
-        // AdministrativeCoordinator is handled above (role + agent_code).
-        $agentCodeOnlyRoles = ['NationalCoordinator', 'OperationsDirector'];
+        // LF-1506 — NationalCoordinator: agent_code for anyone (as before), and the
+        // role only for people in their own network (nationalCoordinatorCanChangeRoleOf).
+        // The form always sends the current role back, so only an actual change
+        // is checked: outside the network it is refused with 403 and nothing is saved.
+        if ($this->isNationalCoordinatorRestricted($authUser)) {
+            $currentRoleId = Role::where('name', $user->getRoleNames()->first())->value('id');
+            $wantsRoleChange = $request->filled('role') && (string) $request->role !== (string) $currentRoleId;
+
+            if ($wantsRoleChange && !$this->nationalCoordinatorCanChangeRoleOf($user)) {
+                abort(403, 'Só pode alterar cargos de pessoas da sua rede.');
+            }
+
+            $rules = [
+                'agent_code' => ['nullable', 'string', 'max:50', Rule::unique('users', 'agent_code')->ignore($user->id)],
+            ];
+            if ($wantsRoleChange) {
+                $allowedRolesForChange = $this->getAllowedRolesToRegister();
+                $rules['role'] = ['required', Rule::in($allowedRolesForChange->pluck('id')->map(fn ($id) => (string) $id)->toArray())];
+            }
+            $request->validate($rules);
+
+            $newAgentCode = $request->agent_code === '' ? null : $request->agent_code;
+            if ($request->has('agent_code') && $user->agent_code !== $newAgentCode) {
+                $user->agent_code = $newAgentCode;
+                $user->save();
+            }
+
+            if ($wantsRoleChange) {
+                $newRoleName = Role::where('id', $request->role)->first()?->name;
+                if ($newRoleName) {
+                    $this->applyRoleChange($user, $newRoleName);
+                }
+            }
+
+            return redirect()->back()->with('success', 'Utilizador atualizado com sucesso!');
+        }
+
+        // OperationsDirector can only edit the agent_code field.
+        // AdministrativeCoordinator and NationalCoordinator are handled above.
+        $agentCodeOnlyRoles = ['OperationsDirector'];
         if ($authUser->hasAnyRole($agentCodeOnlyRoles) && !$authUser->hasAnyRole(['CEO', 'SuperAdmin'])) {
             $request->validate([
                 'agent_code' => ['nullable', 'string', 'max:50', Rule::unique('users', 'agent_code')->ignore($user->id)],
@@ -1342,6 +1716,10 @@ class StaffController extends Controller
 
         // Antes de gravar a ficha: uma recusa aqui não pode deixar metade feita.
         $this->assertNoActivePoliciesForDesigner($user, Role::where('id', $request->role)->value('name'));
+        // LF-100652 — idem: a recusa do contrato antes de gravar a ficha.
+        if ($request->filled('role')) {
+            $this->assertNoPendingConsultantContract($user, $user->getRoleNames()->first(), (string) Role::where('id', $request->role)->value('name'));
+        }
 
         Log::info('Validation passed successfully!');
 
@@ -1449,6 +1827,298 @@ class StaffController extends Controller
         return redirect()->back()->with('success', 'Utilizador atualizado com sucesso!');
     }
 
+    /** LF-1394 — o máximo de pessoas numa alteração em massa. */
+    public const BULK_MAX = 500;
+
+    /** LF-1394 — a mesma frase para um id que não existe e um id fora do alcance (sem IDOR). */
+    private const BULK_OUT_OF_REACH = 'Pessoa não encontrada ou fora do seu alcance.';
+
+    /**
+     * LF-1394 — quem muda o CARGO em massa: exatamente quem o muda na ficha
+     * (update()), pela mesma ordem dos ramos: CEO/SuperAdmin; DE/DDJ na sua
+     * equipa; Coordenadora Administrativa abaixo do seu nível; Coordenador
+     * Nacional na sua rede. Diretor de Operações e Direção Financeira não mudam
+     * cargos na ficha, e em massa também não.
+     */
+    private function canBulkChangeRole(User $authUser): bool
+    {
+        return $authUser->hasAnyRole(['CEO', 'SuperAdmin'])
+            || $this->isTeamRestricted($authUser)
+            || $authUser->hasRole('AdministrativeCoordinator')
+            || $this->isNationalCoordinatorRestricted($authUser);
+    }
+
+    /**
+     * LF-1394 — o SUPERIOR na ficha só o CEO/SuperAdmin o muda (o popup de
+     * confirmação e a ficha completa); em massa é igual.
+     */
+    private function canBulkChangeSupervisor(User $authUser): bool
+    {
+        return $authUser->hasAnyRole(['CEO', 'SuperAdmin']);
+    }
+
+    /**
+     * Porque é que o utilizador autenticado NÃO pode mudar o cargo de $target,
+     * ou null. Os mesmos ramos de update(); $reach é a equipa/rede calculada
+     * uma vez para o lote inteiro.
+     */
+    private function bulkRoleRefusal(User $authUser, User $target, array $reach): ?string
+    {
+        if ($authUser->hasAnyRole(['CEO', 'SuperAdmin'])) {
+            return null;
+        }
+        if ($this->isTeamRestricted($authUser)) {
+            return in_array((int) $target->id, $reach, true) ? null : self::BULK_OUT_OF_REACH;
+        }
+        if ($authUser->hasRole('AdministrativeCoordinator')) {
+            return $this->targetIsBelowCurrentUserRank($target)
+                ? null
+                : 'Não tem permissão para mudar o cargo desta pessoa.';
+        }
+        if ($this->isNationalCoordinatorRestricted($authUser)) {
+            return $this->nationalCoordinatorCanChangeRoleOf($target, $reach)
+                ? null
+                : 'Só pode alterar cargos de pessoas da sua rede.';
+        }
+
+        return 'Não tem permissão para alterar cargos.';
+    }
+
+    /**
+     * LF-1394 — o que a página dos Registos Internos precisa para a alteração
+     * em massa: o que este papel pode mudar, os cargos que pode atribuir e os
+     * superiores possíveis. null quando não pode mudar nada.
+     */
+    private function bulkChangeProps(User $authUser): ?array
+    {
+        if (!\App\Http\Middleware\StaffManagementAccess::canOpenRecords($authUser)) {
+            return null;
+        }
+
+        $canRole = $this->canBulkChangeRole($authUser);
+        $canSupervisor = $this->canBulkChangeSupervisor($authUser);
+        if (!$canRole && !$canSupervisor) {
+            return null;
+        }
+
+        return [
+            'canRole' => $canRole,
+            'canSupervisor' => $canSupervisor,
+            'roles' => $canRole
+                ? $this->getAllowedRolesToRegister()->map(fn (Role $r) => [
+                    'id' => $r->id,
+                    'name' => $r->name,
+                    'display_name' => $r->display_name ?? $r->name,
+                ])->values()
+                : [],
+            'supervisors' => $canSupervisor
+                ? $this->getAllowedSupervisors()->unique('id')->map(fn (User $u) => [
+                    'id' => $u->id,
+                    'name' => $u->name,
+                    'role' => $u->role,
+                ])->sortBy('name')->values()
+                : [],
+        ];
+    }
+
+    /**
+     * LF-1394 — alteração em massa do cargo e/ou do superior (Registos Internos).
+     *
+     * Produz o mesmo que N alterações na ficha, pessoa a pessoa: o cargo passa
+     * por applyRoleChange (histórico de cargos, Formando, LF-336 desfaz a
+     * equipa numa despromoção, email pelo EmailNotificationSetting) e o
+     * superior por SupervisionHistory (linha em `supervisions` + supervisor_id).
+     *
+     * Tudo ou nada. Primeiro valida o lote inteiro sem escrever nada (o DEV
+     * tem tabelas MyISAM, onde a transação não desfaz); só depois escreve,
+     * dentro de uma transação. Com `dry_run` devolve o relatório sem escrever —
+     * é o que o ecrã mostra para confirmar.
+     *
+     * Responde JSON: { message, rows: [{id, name, ok, error, changes, warnings}],
+     * errors? }. 422 quando alguma linha (ou o pedido) falha; nada foi gravado.
+     */
+    public function bulkUpdate(Request $request)
+    {
+        $authUser = Auth::user();
+
+        $request->validate([
+            'user_ids' => ['required', 'array', 'min:1', 'max:' . self::BULK_MAX],
+            'user_ids.*' => ['required', 'integer', 'distinct'],
+            'role' => ['nullable', 'integer'],
+            'change_supervisor' => ['sometimes', 'boolean'],
+            'supervisor' => ['nullable', 'integer'],
+            'dry_run' => ['sometimes', 'boolean'],
+        ]);
+
+        $roleId = $request->filled('role') ? (int) $request->role : null;
+        $changeSupervisor = $request->boolean('change_supervisor');
+        $newSupervisorId = $changeSupervisor && $request->filled('supervisor') ? (int) $request->supervisor : null;
+        $ids = array_map('intval', $request->input('user_ids'));
+
+        if ($roleId === null && !$changeSupervisor) {
+            throw ValidationException::withMessages(['role' => 'Escolha o cargo novo e/ou o supervisor novo.']);
+        }
+        if ($roleId !== null && !$this->canBulkChangeRole($authUser)) {
+            abort(403, 'Não tem permissão para alterar cargos.');
+        }
+        if ($changeSupervisor && !$this->canBulkChangeSupervisor($authUser)) {
+            abort(403, 'Só o CEO muda o supervisor nos Registos Internos.');
+        }
+
+        // O cargo novo: só um que este papel pode atribuir (nunca acima do seu).
+        $newRole = null;
+        if ($roleId !== null) {
+            $newRole = $this->getAllowedRolesToRegister()->firstWhere('id', $roleId);
+            if (!$newRole) {
+                throw ValidationException::withMessages(['role' => 'Não pode atribuir este cargo.']);
+            }
+        }
+
+        // O superior novo: um dos que a ficha oferece, fora do próprio lote.
+        $newSupervisor = null;
+        if ($newSupervisorId !== null) {
+            $newSupervisor = $this->getAllowedSupervisors()->firstWhere('id', $newSupervisorId);
+            if (!$newSupervisor) {
+                throw ValidationException::withMessages(['supervisor' => 'Este supervisor não pode ser escolhido.']);
+            }
+            if (in_array($newSupervisorId, $ids, true)) {
+                throw ValidationException::withMessages(['supervisor' => 'O supervisor novo não pode estar entre as pessoas selecionadas.']);
+            }
+        }
+
+        // A equipa (DE/DDJ) ou a rede (Coordenador Nacional), uma vez para o lote.
+        $reach = [];
+        if ($roleId !== null && $this->isTeamRestricted($authUser)) {
+            $reach = $authUser->getTeamMembers()->pluck('id')->map(fn ($id) => (int) $id)->all();
+        } elseif ($roleId !== null && $this->isNationalCoordinatorRestricted($authUser)) {
+            $reach = $authUser->getAllSubordinates()->pluck('id')->map(fn ($id) => (int) $id)->all();
+        }
+
+        $users = User::with('roles', 'supervisor')->whereIn('id', $ids)->get()->keyBy('id');
+        $hidesNames = $this->isTeamRestricted($authUser);
+
+        $rows = [];
+        foreach ($ids as $id) {
+            $user = $users->get($id);
+            $row = ['id' => $id, 'name' => null, 'ok' => true, 'error' => null, 'changes' => [], 'warnings' => []];
+
+            if (!$user || ($hidesNames && !in_array($id, $reach, true))) {
+                $rows[] = ['ok' => false, 'error' => self::BULK_OUT_OF_REACH] + $row;
+                continue;
+            }
+            $row['name'] = $user->name;
+
+            if ($id === (int) $authUser->id) {
+                $rows[] = ['ok' => false, 'error' => 'Não pode alterar-se a si próprio(a) numa alteração em massa.'] + $row;
+                continue;
+            }
+
+            $oldRoleName = $user->getRoleNames()->first();
+            if ($newRole && $oldRoleName !== $newRole->name) {
+                $refusal = $this->bulkRoleRefusal($authUser, $user, $reach);
+                if ($refusal === null) {
+                    try {
+                        $this->assertNoActivePoliciesForDesigner($user, $newRole->name);
+                        // LF-100652 — antes de escrever: o role_history é MyISAM
+                        // e uma recusa a meio do lote deixaria as linhas gravadas.
+                        $this->assertNoPendingConsultantContract($user, $oldRoleName, $newRole->name);
+                    } catch (ValidationException $e) {
+                        $refusal = collect($e->errors())->flatten()->first();
+                    }
+                }
+                if ($refusal !== null) {
+                    $rows[] = ['ok' => false, 'error' => $refusal] + $row;
+                    continue;
+                }
+
+                $oldDisplay = $user->roles->first()?->display_name ?? $oldRoleName ?? '—';
+                $row['changes'][] = sprintf('Cargo: %s → %s', $oldDisplay, $newRole->display_name ?? $newRole->name);
+
+                // LF-336 — a despromoção desfaz a equipa (os que vão para outro
+                // superior neste mesmo lote não ficam sem ninguém).
+                if (in_array($newRole->id, $this->demotingRoleIdsFor($user), true)) {
+                    $team = User::where('supervisor_id', $user->id)
+                        ->when($changeSupervisor, fn ($q) => $q->whereNotIn('id', $ids))
+                        ->count();
+                    if ($team > 0) {
+                        $row['warnings'][] = $team === 1
+                            ? 'A despromoção desfaz a equipa: 1 pessoa deixa de ter supervisor.'
+                            : sprintf('A despromoção desfaz a equipa: %d pessoas deixam de ter supervisor.', $team);
+                    }
+                }
+            }
+
+            if ($changeSupervisor && (int) $user->supervisor_id !== (int) $newSupervisorId) {
+                // Nunca um ciclo: o superior novo não pode estar abaixo da pessoa.
+                if ($newSupervisorId !== null && in_array($newSupervisorId, SupervisionHistory::descendantIds($user->id), true)) {
+                    $rows[] = ['ok' => false, 'error' => 'Não é possível: o supervisor novo está abaixo desta pessoa (criaria um ciclo).', 'changes' => []] + $row;
+                    continue;
+                }
+                $row['changes'][] = sprintf(
+                    'Supervisor: %s → %s',
+                    $user->supervisor?->name ?? 'Sem supervisor',
+                    $newSupervisor?->name ?? 'Sem supervisor'
+                );
+            }
+
+            if ($row['changes'] === []) {
+                $row['warnings'][] = 'Sem alterações: já tem este cargo e este supervisor.';
+            }
+
+            $rows[] = $row;
+        }
+
+        $failed = collect($rows)->where('ok', false)->count();
+        if ($failed > 0) {
+            return response()->json([
+                'message' => $failed === 1
+                    ? '1 pessoa não pode ser alterada. Nada foi gravado.'
+                    : sprintf('%d pessoas não podem ser alteradas. Nada foi gravado.', $failed),
+                'rows' => $rows,
+            ], 422);
+        }
+
+        $toChange = collect($rows)->filter(fn ($r) => $r['changes'] !== [])->pluck('id')->all();
+
+        if ($request->boolean('dry_run')) {
+            return response()->json([
+                'message' => sprintf('%d de %d pessoas vão ser alteradas.', count($toChange), count($rows)),
+                'rows' => $rows,
+            ]);
+        }
+
+        DB::transaction(function () use ($toChange, $newRole, $changeSupervisor, $newSupervisorId) {
+            foreach ($toChange as $id) {
+                // Sempre da base de dados: uma despromoção anterior no lote
+                // (LF-336) pode já ter mexido no supervisor_id desta pessoa.
+                $user = User::findOrFail($id);
+
+                if ($newRole) {
+                    $this->applyRoleChange($user, $newRole->name);
+                }
+
+                if ($changeSupervisor) {
+                    SupervisionHistory::assign($user->fresh(), $newSupervisorId);
+                }
+            }
+        });
+
+        Log::info('LF-1394: alteração em massa', [
+            'by' => $authUser->id,
+            'user_ids' => $toChange,
+            'role' => $newRole?->name,
+            'supervisor_changed' => $changeSupervisor,
+            'supervisor_id' => $newSupervisorId,
+        ]);
+
+        return response()->json([
+            'message' => count($toChange) === 1
+                ? '1 pessoa alterada com sucesso.'
+                : sprintf('%d pessoas alteradas com sucesso.', count($toChange)),
+            'rows' => $rows,
+        ]);
+    }
+
     /**
      * Archive the specified user (CEO only).
      */
@@ -1507,6 +2177,8 @@ class StaffController extends Controller
         // ROLLBACK, por isso a transação abaixo é só uma segunda rede (InnoDB).
         if (!$request->end_date) {
             $this->assertNoActivePoliciesForDesigner($user, $request->role_name);
+            // LF-100652 — uma linha aberta dá o cargo: o mesmo bloqueio da ficha.
+            $this->assertNoPendingConsultantContract($user, $user->getRoleNames()->first(), $request->role_name);
         }
 
         DB::transaction(function () use ($request, $user) {
@@ -1555,6 +2227,7 @@ class StaffController extends Controller
         // necessário, o que é o lado seguro.
         if (!$request->end_date) {
             $this->assertNoActivePoliciesForDesigner($user, $request->role_name);
+            $this->assertNoPendingConsultantContract($user, $user->getRoleNames()->first(), $request->role_name);
         }
 
         DB::transaction(function () use ($request, $user, $roleHistory) {
@@ -1673,6 +2346,9 @@ class StaffController extends Controller
                 if ($toDesigner) {
                     $this->assertNoActivePoliciesForDesigner($user, $currentRoleHistory->role_name);
                 }
+                // LF-100652 — segunda rede (o apagar também chega aqui): com um
+                // contrato em curso, o histórico não dá o cargo de Consultor.
+                $this->assertNoPendingConsultantContract($user, $currentRole, $currentRoleHistory->role_name);
 
                 $user->syncRoles([$currentRoleHistory->role_name]);
 

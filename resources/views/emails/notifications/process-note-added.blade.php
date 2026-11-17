@@ -42,9 +42,6 @@
                         @if(!empty($data['proposal_number']) || isset($data['proposal_id']))
                         <strong>Número do Processo:</strong> {{ !empty($data['proposal_number']) ? $data['proposal_number'] : '#'.$data['proposal_id'] }}<br>
                         @endif
-                        @if(!empty($data['client_name']))
-                        <strong>Cliente:</strong> {{ $data['client_name'] }}<br>
-                        @endif
                         @include('emails.partials.consultant-info', ['paragraph' => true])
                         @if(!empty($data['author_name']))
                         <strong>Adicionada por:</strong> {{ $data['author_name'] }}

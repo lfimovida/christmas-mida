@@ -16,6 +16,17 @@ Na Página Inicial, na área **Gestão Financeira**, abra o cartão **Gerar comi
 5. Na secção **Comissões Geradas**, clique num mês para validar os resultados e consultar o número de comissões e o total líquido.
 6. Utilize **Publicar** para disponibilizar o mês à equipa ou **Despublicar** para o retirar.
 
+## Meses publicados e meses pagos
+- **Mês publicado** — ao escolher um mês já publicado, o ecrã mostra *"Este mês já está publicado."* e o botão passa a **Mês publicado — despublicar primeiro**. Para regenerar, despublique primeiro o mês em **Comissões Geradas**.
+- **Mês pago** — se o mês já tem comissões pagas ou recibos carregados, o ecrã mostra *"Este mês já foi pago."* e o botão passa a **Mês pago — não pode ser regenerado**. Aqui não há forma de regenerar: isso repunha as comissões em «Pendente de Recibo» e apagava os recibos dos agentes.
+
+## Comissão de coordenação nacional
+A comissão de rede do Coordenador(a) Nacional é calculada sobre a produção de **toda a empresa** no mês, com as taxas definidas para o Coordenador Nacional em **Configurações de Comissões** (base e complementar). Ficam fora da base:
+- as apólices do próprio coordenador, que lhe são pagas como agente;
+- as apólices de **todos** os Coordenadores Nacionais desse mês — os coordenadores não ganham uns sobre os outros.
+
+Conta como Coordenador(a) Nacional de um mês quem tem esse cargo no **último dia do mês**. Como qualquer apólice muda esta base, a geração inclui sempre os Coordenadores Nacionais.
+
 ## Dicas
 - Os ficheiros são identificados pelo nome e, quando o nome não chega, pelo conteúdo — não é preciso renomeá-los.
 - Cada mês na lista indica o estado (Por publicar ou Publicada), o que facilita o acompanhamento do que já foi disponibilizado.

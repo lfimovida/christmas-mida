@@ -19,6 +19,9 @@ phpunit.xml
 *.sql
 *.sql.gz
 project-files
-deploy.sh
-SHARED_HOSTING_SETUP.md
 .dockerignore
+mobile
+
+# LF-100638 — docs/ inteira fora da imagem: tem folhas e notas com dados de clientes (csv, xlsx, html, md, json) e nenhum codigo em runtime a le
+docs
+docs/**

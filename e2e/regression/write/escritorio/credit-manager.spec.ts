@@ -5,6 +5,7 @@ import { expectNoPageErrors } from '../../../helpers/page-errors.helper';
 import { fieldByTitle } from '../../../helpers/form.helper';
 import { credentials } from '../../../helpers/env';
 import { displayNameOf } from '../../../helpers/session.helper';
+import { openDetailTab } from '../../../helpers/process-detail.helper';
 import { birthDateForAge, e2eEmail, e2eName, e2ePhone } from '../../../helpers/test-data.helper';
 
 // Fluxos das Gestoras de Crédito sobre UM processo criado aqui:
@@ -37,12 +38,18 @@ const phone = e2ePhone();
 /** /processos/detalhe/<id> do processo criado no 1.º teste. */
 let detailPath = '';
 
-/** O cartão (mobile e desktop desenham ambos; só um está visível) com este título. */
+/**
+ * O cartão (mobile e desktop desenham ambos; só um está visível) com este
+ * título. Desde o LF-100369 (paleta única, separadores) os cartões são
+ * `bg-white rounded-2xl … shadow-sm` e o da etapa tem um <h2>, os
+ * intervenientes um <h3>: o nível não conta, o cartão é o primeiro antepassado
+ * branco arredondado.
+ */
 function card(page: Page, title: string): Locator {
   return page
-    .getByRole('heading', { level: 3, name: title, exact: true })
+    .getByRole('heading', { name: title, exact: true })
     .locator('visible=true')
-    .locator('xpath=ancestor::div[contains(@class,"shadow-below")][1]');
+    .locator('xpath=ancestor::div[contains(@class,"rounded-2xl") and contains(@class,"bg-white")][1]');
 }
 
 /** A caixa (sr-only, com nome) de uma etapa no cartão «Em que etapa se encontra o processo?». */
@@ -63,12 +70,13 @@ test.describe.configure({ mode: 'serial' });
 test.describe('Super Gestora de Crédito — cria, esbarra no RGPD, atribui', () => {
   test.use({ role: 'creditManager' });
 
-  test('cria um processo em nome do Consultor em /processos/criar e ele persiste', async ({ page, pageErrors }) => {
+  test('cria um processo em nome do Consultor em /processos/criar e ele persiste', { tag: '@predeploy' }, async ({ page, pageErrors }) => {
     const consultant = credentials('consultant', 'write');
     test.skip(!consultant, 'Sem credenciais do Consultor (o processo é associado a ele)');
 
     await gotoReady(page, '/processos/criar');
-    await expect(page.getByText('CRIAR NOVO PROCESSO DE CRÉDITO')).toBeVisible();
+    // LF-100693: o texto também está na migalha de pão; afirma-se o título.
+    await expect(page.getByRole('heading', { level: 1, name: 'CRIAR NOVO PROCESSO DE CRÉDITO' })).toBeVisible();
 
     // «Associar Agente»: a lista traz nome + email. Procura-se pelo email da
     // conta de teste (lido do ambiente) — um só resultado, sem depender do nome.
@@ -97,13 +105,17 @@ test.describe('Super Gestora de Crédito — cria, esbarra no RGPD, atribui', ()
     await waitForInertiaReady(page);
     // O flash «Processo criado com sucesso!» do store não é desenhado (nenhum
     // layout lê flash.success — a família do D1); a prova é a página seguinte.
+    // Os campos do titular estão no separador «Titulares» (LF-100369 F6).
+    await openDetailTab(page, 'Titulares');
     await expect(page.getByRole('textbox', { name: 'Nome completo' })).toHaveValue(client);
 
-    // Persistência: depois de recarregar, o titular, o capital e o agente.
+    // Persistência: depois de recarregar (o separador fica no ?tab=), o
+    // titular; no «Resumo», o capital e o agente.
     await page.reload();
     await waitForInertiaReady(page);
     await expect(page.getByRole('textbox', { name: 'Nome completo' })).toHaveValue(client);
     await expect(page.getByRole('textbox', { name: 'cliente@email.pt' })).toHaveValue(clientEmail);
+    await openDetailTab(page, 'Resumo');
     await expect(page.getByText('180000.00€')).toBeVisible();
     // Criador = responsável = o agente escolhido: um só cartão com os dois papéis.
     await expect(card(page, 'Responsável / Submetido por').getByText(agentName, { exact: true })).toBeVisible();
@@ -114,7 +126,7 @@ test.describe('Super Gestora de Crédito — cria, esbarra no RGPD, atribui', ()
     expectNoPageErrors(pageErrors);
   });
 
-  test('o portão RGPD recusa avançar para «Crédito Aprovado» e a etapa não muda', async ({ page, pageErrors }) => {
+  test('o portão RGPD recusa avançar para «Crédito Aprovado» e a etapa não muda', { tag: '@predeploy' }, async ({ page, pageErrors }) => {
     test.skip(!detailPath, 'O processo do 1.º teste não foi criado');
     await gotoReady(page, detailPath);
     await expect(stageBox(page, 'RGPD enviado')).toBeChecked();
@@ -177,7 +189,8 @@ test.describe('Super Gestora de Crédito — cria, esbarra no RGPD, atribui', ()
     await gc.getByRole('button', { name: 'Guardar' }).click();
     expect((await assign).status()).toBeLessThan(400);
     await expect(
-      page.getByRole('region', { name: /Notifications/ }).getByText('Gestor(a) de Crédito atualizada'),
+      // LF-1622: the server flash wins over the page's own toast.
+      page.getByRole('region', { name: /Notifications/ }).getByText(/^Gestor\(a\) de Crédito atribuída: .+\.$/),
     ).toBeVisible();
     // Sem responsável, a página ofereceria a GC também como responsável — aqui
     // o responsável é o Consultor, e a pergunta não aparece.
@@ -237,7 +250,9 @@ test.describe('Gestora de Crédito — vê os processos atribuídos a ela', () =
     await page.waitForURL(/\/processos\/detalhe\/\d+/);
     await waitForInertiaReady(page);
 
+    await openDetailTab(page, 'Titulares');
     await expect(page.getByRole('textbox', { name: 'Nome completo' })).toHaveValue(client);
+    await openDetailTab(page, 'Resumo');
     const gc = card(page, 'Gestor(a) de Crédito');
     await expect(gc).toBeVisible();
     // canAssignGc: só CEO / Super Gestora / DDJ — ela vê-se como GC, sem «Alterar».
@@ -249,7 +264,8 @@ test.describe('Gestora de Crédito — vê os processos atribuídos a ela', () =
 test.describe('Super Gestora de Crédito — fecha o processo', () => {
   test.use({ role: 'creditManager' });
 
-  test('descontinua o processo com motivo e a etapa fica gravada', async ({ page, pageErrors }) => {
+  // LF-100700 (validation): tagged too, so the pre-deploy smoke closes the process it creates.
+  test('descontinua o processo com motivo e a etapa fica gravada', { tag: '@predeploy' }, async ({ page, pageErrors }) => {
     test.skip(!detailPath, 'O processo do 1.º teste não foi criado');
     await gotoReady(page, detailPath);
     await expect(stageBox(page, 'RGPD enviado')).toBeChecked();

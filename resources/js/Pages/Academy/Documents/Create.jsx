@@ -7,6 +7,8 @@ import TextInput from '@/Components/TextInput';
 import InputError from '@/Components/InputError';
 import { handleToast } from '@/Components/toast';
 import { maybeCompressImage } from '@/lib/compressImage';
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 export default function Create({ auth, categories, academyUsers, isTrainer = false }) {
     const [selectedUsers, setSelectedUsers] = useState([]);
@@ -144,10 +146,8 @@ export default function Create({ auth, categories, academyUsers, isTrainer = fal
                 <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
                     {/* Header */}
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
-                        <h2 className="font-semibold text-2xl text-gray-800 leading-tight">Carregar Documento</h2>
-                        <Link href={isTrainer ? route('academy.trainer.documents.index') : route('academy.documents.index')}>
-                            <SecondaryButton>Voltar</SecondaryButton>
-                        </Link>
+                        <h2 className="font-semibold text-2xl text-neutral-900 leading-tight">Carregar Documento</h2>
+                        <SecondaryButton href={isTrainer ? route('academy.trainer.documents.index') : route('academy.documents.index')}>Voltar</SecondaryButton>
                     </div>
 
                     {/* Form */}
@@ -171,9 +171,9 @@ export default function Create({ auth, categories, academyUsers, isTrainer = fal
                                             setIsPdf(false);
                                         }
                                     }}
-                                    className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                                    className="rounded-none border-neutral-200 text-blue-600 focus:ring-blue-500"
                                 />
-                                <label htmlFor="upload_file" className="text-sm font-medium text-gray-700 cursor-pointer">
+                                <label htmlFor="upload_file" className="text-sm font-medium text-neutral-800 cursor-pointer">
                                     Fazer upload de ficheiro
                                 </label>
                             </div>
@@ -181,7 +181,7 @@ export default function Create({ auth, categories, academyUsers, isTrainer = fal
                             {/* URL Input (shown by default) */}
                             {!uploadFile && (
                                 <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                                    <label className="block text-sm font-medium text-neutral-800 mb-2">
                                         Link do Documento *
                                     </label>
                                     <TextInput
@@ -192,7 +192,7 @@ export default function Create({ auth, categories, academyUsers, isTrainer = fal
                                         placeholder="https://drive.google.com/... ou https://sharepoint.com/..."
                                         required={!uploadFile}
                                     />
-                                    <p className="mt-1 text-xs text-gray-500">
+                                    <p className="mt-1 text-xs text-neutral-600">
                                         Cole o link externo do documento (Google Drive, SharePoint, Dropbox, etc.)
                                     </p>
                                     <InputError message={errors.url} />
@@ -202,15 +202,15 @@ export default function Create({ auth, categories, academyUsers, isTrainer = fal
                             {/* File Upload (shown when checkbox is checked) */}
                             {uploadFile && (
                                 <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                                    <label className="block text-sm font-medium text-neutral-800 mb-2">
                                         Ficheiro *
                                     </label>
-                                <div className="mt-1 flex justify-center px-6 pt-5 pb-6 border-2 border-gray-300 border-dashed rounded-lg hover:border-blue-500 transition-colors relative">
+                                <div className="mt-1 flex justify-center px-6 pt-5 pb-6 border-2 border-neutral-200 border-dashed rounded-lg hover:border-blue-500 transition-colors relative">
                                     <div className="space-y-1 text-center">
                                         {data.file ? (
-                                            <div className="text-sm text-gray-600">
+                                            <div className="text-sm text-neutral-700">
                                                 <p className="font-medium">{data.file.name}</p>
-                                                <p className="text-xs text-gray-500">
+                                                <p className="text-xs text-neutral-600">
                                                     {(data.file.size / 1024 / 1024).toFixed(2)} MB
                                                 </p>
                                                 {/* File Preview */}
@@ -218,29 +218,29 @@ export default function Create({ auth, categories, academyUsers, isTrainer = fal
                                                     <img
                                                         src={filePreview}
                                                         alt="Preview"
-                                                        className="mt-2 mx-auto max-w-xs h-32 object-contain rounded border border-gray-200"
+                                                        className="mt-2 mx-auto max-w-xs h-32 object-contain rounded-lg border border-neutral-100"
                                                     />
                                                 )}
                                                 {isPdf && (
-                                                    <div className="mt-2 mx-auto w-32 h-32 flex items-center justify-center bg-gray-100 rounded border border-gray-200">
+                                                    <div className="mt-2 mx-auto w-32 h-32 flex items-center justify-center bg-neutral-50 rounded-lg border border-neutral-100">
                                                         <div className="text-center">
                                                             <svg className="mx-auto h-10 w-10 text-red-500" fill="currentColor" viewBox="0 0 24 24">
                                                                 <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zm-1 2l5 5h-5V4zm-1 7v6h-2v-6h2zm4 0v6h-2v-6h2z"/>
                                                             </svg>
-                                                            <p className="text-xs text-gray-600 mt-1">PDF</p>
+                                                            <p className="text-xs text-neutral-700 mt-1">PDF</p>
                                                         </div>
                                                     </div>
                                                 )}
                                             </div>
                                         ) : (
                                             <>
-                                                <svg className="mx-auto h-12 w-12 text-gray-400" stroke="currentColor" fill="none" viewBox="0 0 48 48">
+                                                <svg className="mx-auto h-12 w-12 text-neutral-600" stroke="currentColor" fill="none" viewBox="0 0 48 48">
                                                     <path d="M28 8H12a4 4 0 00-4 4v20m32-12v8m0 0v8a4 4 0 01-4 4H12a4 4 0 01-4-4v-4m32-4l-3.172-3.172a4 4 0 00-5.656 0L28 28M8 32l9.172-9.172a4 4 0 015.656 0L28 28m0 0l4 4m4-24h8m-4-4v8m-12 4h.02" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
                                                 </svg>
-                                                <p className="text-sm text-gray-600">
+                                                <p className="text-sm text-neutral-700">
                                                     Arraste e solte ou <span className="text-blue-600">selecione um ficheiro</span>
                                                 </p>
-                                                <p className="text-xs text-gray-500">PDF, DOC, XLS, PNG, JPG</p>
+                                                <p className="text-xs text-neutral-600">PDF, DOC, XLS, PNG, JPG</p>
                                             </>
                                         )}
                                         <input
@@ -252,7 +252,7 @@ export default function Create({ auth, categories, academyUsers, isTrainer = fal
                                     </div>
                                 </div>
                                 {progress && (
-                                    <div className="mt-2 bg-gray-200 rounded-full h-2">
+                                    <div className="mt-2 bg-neutral-100 rounded-full h-2">
                                         <div
                                             className="bg-blue-600 h-2 rounded-full transition-all"
                                             style={{ width: `${progress.percentage}%` }}
@@ -265,7 +265,7 @@ export default function Create({ auth, categories, academyUsers, isTrainer = fal
 
                             {/* Name */}
                             <div>
-                                <label className="block text-sm font-medium text-gray-700 mb-2">
+                                <label className="block text-sm font-medium text-neutral-800 mb-2">
                                     Nome do Documento
                                 </label>
                                 <TextInput
@@ -279,14 +279,14 @@ export default function Create({ auth, categories, academyUsers, isTrainer = fal
 
                             {/* Category */}
                             <div>
-                                <label className="block text-sm font-medium text-gray-700 mb-2">
+                                <label className="block text-sm font-medium text-neutral-800 mb-2">
                                     Categoria *
                                 </label>
                                 <select
                                     value={data.category}
                                     onChange={(e) => setData('category', e.target.value)}
                                     required
-                                    className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+                                    className={cn(fieldClass(), "pr-10 w-full")}
                                 >
                                     <option value="">Selecionar categoria</option>
                                     {categories?.map((cat) => (
@@ -298,14 +298,14 @@ export default function Create({ auth, categories, academyUsers, isTrainer = fal
 
                             {/* Assigned Role - disabled when specific users are selected */}
                             <div>
-                                <label className="block text-sm font-medium text-gray-700 mb-2">
+                                <label className="block text-sm font-medium text-neutral-800 mb-2">
                                     Visível para
                                 </label>
                                 <select
                                     value={hasSpecificUsers ? '' : data.assigned_role}
                                     onChange={(e) => setData('assigned_role', e.target.value)}
                                     disabled={hasSpecificUsers}
-                                    className={`w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 ${hasSpecificUsers ? 'bg-gray-100 cursor-not-allowed opacity-75' : ''}`}
+                                    className={`w-full rounded-full border-neutral-200 shadow-sm focus:border-blue-500 focus:ring-blue-500 ${hasSpecificUsers ? 'bg-neutral-50 cursor-not-allowed opacity-75' : ''}`}
                                 >
                                     <option value="">Todos da Academia</option>
                                     <option value="AcademyDirector">Diretores da academia</option>
@@ -322,22 +322,22 @@ export default function Create({ auth, categories, academyUsers, isTrainer = fal
 
                             {/* Assign to specific users */}
                             <div>
-                                <label className="block text-sm font-medium text-gray-700 mb-2">
+                                <label className="block text-sm font-medium text-neutral-800 mb-2">
                                     Atribuir a utilizadores específicos (opcional)
                                 </label>
                                 <div className="border rounded-lg p-4 max-h-48 overflow-y-auto">
                                     {academyUsers && academyUsers.length > 0 ? (
                                         <div className="space-y-2">
                                             {academyUsers.map((user) => (
-                                                <label key={user.id} className="flex items-center gap-2 cursor-pointer hover:bg-gray-50 p-1 rounded">
+                                                <label key={user.id} className="flex items-center gap-2 cursor-pointer hover:bg-neutral-50 p-1 rounded-lg">
                                                     <input
                                                         type="checkbox"
                                                         checked={selectedUsers.includes(user.id)}
                                                         onChange={() => handleUserSelect(user.id)}
-                                                        className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                                                        className="rounded-none border-neutral-200 text-blue-600 focus:ring-blue-500"
                                                     />
                                                     <span className="text-sm">{user.name}</span>
-                                                    <span className={`text-xs px-2 py-0.5 rounded ${
+                                                    <span className={`text-xs px-2 py-0.5 rounded-lg ${
                                                         user.type === 'trainee' ? 'bg-blue-100 text-blue-800' : 'bg-green-100 text-green-800'
                                                     }`}>
                                                         {user.type === 'trainee' ? 'Formando' : 'Formador'}
@@ -346,10 +346,10 @@ export default function Create({ auth, categories, academyUsers, isTrainer = fal
                                             ))}
                                         </div>
                                     ) : (
-                                        <p className="text-gray-500 text-sm">Nenhum utilizador disponível</p>
+                                        <p className="text-neutral-600 text-sm">Nenhum utilizador disponível</p>
                                     )}
                                 </div>
-                                <p className="text-xs text-gray-500 mt-1">
+                                <p className="text-xs text-neutral-600 mt-1">
                                     Se selecionar utilizadores específicos, apenas eles terão acesso ao documento. O campo &quot;Visível para&quot; deixa de ser aplicado.
                                 </p>
                             </div>

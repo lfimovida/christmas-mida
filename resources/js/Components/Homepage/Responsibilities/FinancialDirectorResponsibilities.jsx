@@ -4,6 +4,7 @@ import PaymentsDashboardCard from "../ResponsibilityCards/PaymentsDashboard";
 import CommissionsCard from "../ResponsibilityCards/Commissions";
 import DashboardCard from "../ResponsibilityCards/Dashboard";
 import ConsultantPaymentsCard from "../ResponsibilityCards/ConsultantPayments";
+import ConsultantContractsCard from "../ResponsibilityCards/ConsultantContracts";
 import InternalPaymentsCard from "../ResponsibilityCards/InternalPayments";
 import DocumentsCard from "../ResponsibilityCards/Documents";
 import CalendarCard from "../ResponsibilityCards/Calendar";
@@ -21,6 +22,8 @@ import SincronizacaoRVSCard from "../ResponsibilityCards/SincronizacaoRVS";
 import PoliciesAtRiskCard from "../ResponsibilityCards/PoliciesAtRisk";
 import NationalRankingCard from "../ResponsibilityCards/NationalRanking";
 import SimulateCard from "../ResponsibilityCards/Simulate";
+import OrganizationalChartCard from "../ResponsibilityCards/OrganizationalChart";
+import AccountingCard from "../ResponsibilityCards/Accounting";
 
 export default function FinancialDirectorResponsibilities() {
     const getExpensesDashboardTitle = () => (
@@ -78,8 +81,12 @@ export default function FinancialDirectorResponsibilities() {
             <InternalPaymentsCard 
                 title={getStaffPaymentsTitle()} 
                 invertColors 
-                specificRoute="payments.internal" 
+                specificRoute="payments.internal"
             />
+            {/* LF-1653 — guarda-se sozinho (routeAccess.consultantContracts). */}
+            <ConsultantContractsCard invertColors />
+            {/* LF-1656 — guarda-se sozinho (routeAccess.accounting, flag desligada por omissão). */}
+            <AccountingCard invertColors />
             <ReviewProposalsCard invertColors />
             <RealEstateProcessesCard invertColors />
             <NationalRankingCard invertColors />
@@ -96,6 +103,8 @@ export default function FinancialDirectorResponsibilities() {
                 specificRoute="dashboard.wallets"
             />}
             <StaffRegistrationsCard invertColors />
+            {/* LF-100195 — guarda-se sozinho (routeAccess.organograma). */}
+            <OrganizationalChartCard invertColors />
             <GenerateCommissionsCard invertColors />
             <SincronizacaoRVSCard invertColors />
             <PoliciesAtRiskCard invertColors />

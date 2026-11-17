@@ -1,13 +1,12 @@
 import React, { useState } from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
+import { Head, Link, router, useForm } from '@inertiajs/react';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 import TextAreaInput from '@/Components/TextAreaInput';
 import { handleToast } from '@/Components/toast';
 
 export default function ShowSubmission({ auth, submission, questions, notes, isViewer }) {
-    const { flash } = usePage().props;
 
     const [noteText, setNoteText] = useState('');
 
@@ -30,7 +29,7 @@ export default function ShowSubmission({ auth, submission, questions, notes, isV
             reviewed: 'Revisado',
         };
         return (
-            <span className={`px-2 py-1 rounded-full text-xs font-semibold ${colors[status] || 'bg-gray-100 text-gray-800'}`}>
+            <span className={`px-2 py-1 rounded-full text-xs font-semibold ${colors[status] || 'bg-neutral-50 text-neutral-900'}`}>
                 {labels[status] || status}
             </span>
         );
@@ -42,7 +41,7 @@ export default function ShowSubmission({ auth, submission, questions, notes, isV
             preserveScroll: true,
             onSuccess: () => {
                 setNoteText('');
-                handleToast('success', 'Nota adicionada com sucesso.');
+                handleToast({ type: 'success', message: 'Nota adicionada com sucesso.' });
             },
         });
     };
@@ -52,20 +51,12 @@ export default function ShowSubmission({ auth, submission, questions, notes, isV
             router.post(route('post-training-followup.mark-reviewed', submission.id), {}, {
                 preserveScroll: true,
                 onSuccess: () => {
-                    handleToast('success', 'Submissão marcada como revisada.');
+                    handleToast({ type: 'success', message: 'Submissão marcada como revista.' });
                 },
             });
         }
     };
 
-    React.useEffect(() => {
-        if (flash?.success) {
-            handleToast('success', flash.success);
-        }
-        if (flash?.error) {
-            handleToast('error', flash.error);
-        }
-    }, [flash]);
 
     return (
         <AuthenticatedLayout user={auth.user}>
@@ -74,11 +65,9 @@ export default function ShowSubmission({ auth, submission, questions, notes, isV
             <div className="py-6 sm:py-12">
                 <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
                     <div className="mb-6">
-                        <Link href={route('post-training-followup.index')}>
-                            <SecondaryButton className="mb-4">← Voltar</SecondaryButton>
-                        </Link>
+                        <SecondaryButton href={route('post-training-followup.index')} className="mb-4">← Voltar</SecondaryButton>
                         <div className="flex justify-between items-center">
-                            <h2 className="font-semibold text-2xl text-gray-800 leading-tight">
+                            <h2 className="font-semibold text-2xl text-neutral-900 leading-tight">
                                 Submissão - {submission.user.name}
                             </h2>
                             {!isViewer && submission.status !== 'reviewed' && (
@@ -93,37 +82,37 @@ export default function ShowSubmission({ auth, submission, questions, notes, isV
                     <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-6 mb-6">
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
                             <div>
-                                <label className="block text-sm font-medium text-gray-700">Utilizador</label>
-                                <p className="text-sm text-gray-900">{submission.user.name}</p>
-                                <p className="text-sm text-gray-500">{submission.user.email}</p>
+                                <label className="block text-sm font-medium text-neutral-800">Utilizador</label>
+                                <p className="text-sm text-neutral-900">{submission.user.name}</p>
+                                <p className="text-sm text-neutral-600">{submission.user.email}</p>
                             </div>
                             <div>
-                                <label className="block text-sm font-medium text-gray-700">Estado</label>
+                                <label className="block text-sm font-medium text-neutral-800">Estado</label>
                                 <div className="mt-1">{getStatusBadge(submission.status)}</div>
                             </div>
                             <div>
-                                <label className="block text-sm font-medium text-gray-700">Data de Envio</label>
-                                <p className="text-sm text-gray-900">
+                                <label className="block text-sm font-medium text-neutral-800">Data de Envio</label>
+                                <p className="text-sm text-neutral-900">
                                     {submission.sent_at ? new Date(submission.sent_at).toLocaleString('pt-PT') : '-'}
                                 </p>
                             </div>
                             <div>
-                                <label className="block text-sm font-medium text-gray-700">Data de Submissão</label>
-                                <p className="text-sm text-gray-900">
+                                <label className="block text-sm font-medium text-neutral-800">Data de Submissão</label>
+                                <p className="text-sm text-neutral-900">
                                     {submission.submitted_at ? new Date(submission.submitted_at).toLocaleString('pt-PT') : '-'}
                                 </p>
                             </div>
                             <div>
-                                <label className="block text-sm font-medium text-gray-700">Questionário</label>
-                                <p className="text-sm text-gray-900">{submission.question_set.name}</p>
+                                <label className="block text-sm font-medium text-neutral-800">Questionário</label>
+                                <p className="text-sm text-neutral-900">{submission.question_set.name}</p>
                             </div>
                             <div>
-                                <label className="block text-sm font-medium text-gray-700">Versão</label>
-                                <p className="text-sm text-gray-900">Versão {submission.version.version_number}</p>
+                                <label className="block text-sm font-medium text-neutral-800">Versão</label>
+                                <p className="text-sm text-neutral-900">Versão {submission.version.version_number}</p>
                             </div>
                             {submission.atendeu !== null && submission.atendeu !== undefined && (
                                 <div>
-                                    <label className="block text-sm font-medium text-gray-700">Atendeu?</label>
+                                    <label className="block text-sm font-medium text-neutral-800">Atendeu?</label>
                                     <div className="mt-1">
                                         <span className={`px-2 py-1 rounded-full text-xs font-semibold ${submission.atendeu ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'}`}>
                                             {submission.atendeu ? 'Sim' : 'Não'}
@@ -133,15 +122,15 @@ export default function ShowSubmission({ auth, submission, questions, notes, isV
                             )}
                             {submission.filled_by && (
                                 <div>
-                                    <label className="block text-sm font-medium text-gray-700">Registado por</label>
-                                    <p className="text-sm text-gray-900">{submission.filled_by.name}</p>
+                                    <label className="block text-sm font-medium text-neutral-800">Registado por</label>
+                                    <p className="text-sm text-neutral-900">{submission.filled_by.name}</p>
                                 </div>
                             )}
                         </div>
                         {submission.observacoes && (
                             <div className="mt-2">
-                                <label className="block text-sm font-medium text-gray-700">Observações</label>
-                                <p className="text-sm text-gray-900 bg-gray-50 p-3 rounded-md whitespace-pre-wrap">{submission.observacoes}</p>
+                                <label className="block text-sm font-medium text-neutral-800">Observações</label>
+                                <p className="text-sm text-neutral-900 bg-neutral-50 p-3 rounded-lg whitespace-pre-wrap">{submission.observacoes}</p>
                             </div>
                         )}
                     </div>
@@ -151,25 +140,25 @@ export default function ShowSubmission({ auth, submission, questions, notes, isV
                         <h3 className="font-semibold text-lg mb-4">Perguntas e Respostas</h3>
                         <div className="space-y-6">
                             {questions.map((question, index) => (
-                                <div key={question.id} className="border-b border-gray-200 pb-4 last:border-b-0">
+                                <div key={question.id} className="border-b border-neutral-100 pb-4 last:border-b-0">
                                     <div className="mb-2">
-                                        <span className="text-sm font-medium text-gray-500">
+                                        <span className="text-sm font-medium text-neutral-600">
                                             Pergunta {index + 1}:
                                         </span>
-                                        <p className="text-base font-medium text-gray-900 mt-1">
+                                        <p className="text-base font-medium text-neutral-900 mt-1">
                                             {question.question_text}
                                         </p>
                                     </div>
                                     <div className="mt-3">
-                                        <label className="block text-sm font-medium text-gray-700 mb-1">
+                                        <label className="block text-sm font-medium text-neutral-800 mb-1">
                                             Resposta:
                                         </label>
                                         {question.answer ? (
-                                            <p className="text-sm text-gray-900 bg-gray-50 p-3 rounded-md whitespace-pre-wrap">
+                                            <p className="text-sm text-neutral-900 bg-neutral-50 p-3 rounded-lg whitespace-pre-wrap">
                                                 {question.answer.answer_text}
                                             </p>
                                         ) : (
-                                            <p className="text-sm text-gray-400 italic">Sem resposta</p>
+                                            <p className="text-sm text-neutral-600 italic">Sem resposta</p>
                                         )}
                                     </div>
                                 </div>
@@ -206,10 +195,10 @@ export default function ShowSubmission({ auth, submission, questions, notes, isV
                         <div className="space-y-4">
                             {notes && notes.length > 0 ? (
                                 notes.map((note) => (
-                                    <div key={note.id} className={`border rounded-md p-4 ${note.is_director ? 'border-blue-200 bg-blue-50' : 'border-gray-200 bg-gray-50'}`}>
+                                    <div key={note.id} className={`border rounded-lg p-4 ${note.is_director ? 'border-blue-200 bg-blue-50' : 'border-neutral-100 bg-neutral-50'}`}>
                                         <div className="flex justify-between items-start mb-2">
                                             <div>
-                                                <p className="text-sm font-medium text-gray-900">
+                                                <p className="text-sm font-medium text-neutral-900">
                                                     {note.user.name}
                                                     {note.is_director && (
                                                         <span className="ml-2 text-xs px-2 py-1 rounded-full bg-blue-100 text-blue-800">
@@ -217,21 +206,21 @@ export default function ShowSubmission({ auth, submission, questions, notes, isV
                                                         </span>
                                                     )}
                                                     {!note.is_director && (
-                                                        <span className="ml-2 text-xs px-2 py-1 rounded-full bg-gray-100 text-gray-800">
+                                                        <span className="ml-2 text-xs px-2 py-1 rounded-full bg-neutral-50 text-neutral-900">
                                                             Utilizador
                                                         </span>
                                                     )}
                                                 </p>
-                                                <p className="text-xs text-gray-500">
+                                                <p className="text-xs text-neutral-600">
                                                     {new Date(note.created_at).toLocaleString('pt-PT')}
                                                 </p>
                                             </div>
                                         </div>
-                                        <p className="text-sm text-gray-700 whitespace-pre-wrap">{note.note}</p>
+                                        <p className="text-sm text-neutral-800 whitespace-pre-wrap">{note.note}</p>
                                     </div>
                                 ))
                             ) : (
-                                <p className="text-sm text-gray-500 italic">Nenhuma nota adicionada ainda.</p>
+                                <p className="text-sm text-neutral-600 italic">Nenhuma nota adicionada ainda.</p>
                             )}
                         </div>
                     </div>

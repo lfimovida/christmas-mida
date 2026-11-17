@@ -1,0 +1,90 @@
+// All configuration comes from the environment (README.md lists every variable). Nothing secret has a default.
+const env = (k, d = '') => process.env[k] ?? d;
+const flag = (k) => env(k).trim() === '1';
+const list = (k) => env(k).split(',').map((v) => v.trim().replace(/\/$/, '')).filter(Boolean);
+// A blank variable (Coolify keeps empty ones) means "unset": Number('') would be 0 and turn polling off,
+// remove retry delays or pick a random port. Non-numeric or negative values also fall back to the default.
+export const num = (k, d) => {
+    const raw = String(process.env[k] ?? '').trim();
+    if (raw === '') return d;
+    const v = Number(raw);
+    return Number.isFinite(v) && v >= 0 ? v : d;
+};
+
+export const config = {
+    port: num('PORT', 3000),
+    dataDir: env('DATA_DIR', './data'),
+    assetsDir: env('ASSETS_DIR', './assets'),
+    publicUrl: env('PUBLIC_URL', 'http://localhost:3000').replace(/\/$/, ''),
+    // Bearer the platform sends on /api/*. Callbacks to the platform carry the per-meeting callback_token
+    // the platform gave at creation (in phase 1 the platform sends this same shared token there).
+    workerToken: env('MIDA_MEET_WORKER_TOKEN'),
+    legacyAdmin: flag('MIDA_MEET_LEGACY_ADMIN'),
+    invites: flag('MIDA_MEET_INVITES'),
+    admin: { user: env('ADMIN_USER', 'andre'), password: env('ADMIN_PASSWORD') },
+    webhookSecret: env('WEBHOOK_SECRET'),
+    allowUnsignedRecall: flag('MIDA_MEET_ALLOW_UNSIGNED_RECALL'),
+    botName: env('BOT_NAME', 'Mida (LF)'),
+    // Start capture by itself once in the call (the platform still decides); '0' restores the button-only flow.
+    autoCapture: env('MIDA_MEET_AUTO_CAPTURE', '1').trim() !== '0',
+    recall: {
+        base: env('RECALL_BASE', 'https://eu-central-1.recall.ai/api/v1').replace(/\/$/, ''),
+        key: env('RECALL_API_KEY'),
+        capacityRetries: num('RECALL_CAPACITY_RETRIES', 10),
+        capacityRetryMs: num('RECALL_CAPACITY_RETRY_MS', 30000),
+    },
+    azure: {
+        endpoint: env('MIDA_AZURE_ENDPOINT').replace(/\/$/, ''),
+        key: env('MIDA_AZURE_API_KEY'),
+        deployment: env('MIDA_AZURE_DEPLOYMENT'),
+        apiVersion: env('MIDA_AZURE_API_VERSION', '2024-10-21'),
+        embeddingDeployment: env('MIDA_AZURE_EMBEDDING_DEPLOYMENT'),
+    },
+    speech: {
+        key: env('MIDA_SPEECH_KEY'),
+        region: env('MIDA_SPEECH_REGION', 'swedencentral'),
+        voice: env('MIDA_SPEECH_VOICE', 'pt-PT-RaquelNeural'),
+        sttLanguage: env('MIDA_STT_LANGUAGE', 'pt-PT'),
+        ttsTimeoutMs: num('MIDA_TTS_TIMEOUT_MS', 15000) || 15000,
+    },
+    callbacks: {
+        batchMs: num('MIDA_MEET_CALLBACK_BATCH_MS', 2000),
+        maxBatch: num('MIDA_MEET_CALLBACK_MAX_BATCH', 50),
+        retryBaseMs: num('MIDA_MEET_CALLBACK_RETRY_MS', 1000),
+        retryMaxMs: num('MIDA_MEET_CALLBACK_RETRY_MAX_MS', 5 * 60 * 1000),
+        timeoutMs: num('MIDA_MEET_CALLBACK_TIMEOUT_MS', 15000),
+        giveUpMs: num('MIDA_MEET_CALLBACK_GIVE_UP_MS', 6 * 60 * 60 * 1000),
+        clientErrorAttempts: num('MIDA_MEET_CALLBACK_CLIENT_ERROR_ATTEMPTS', 3),
+    },
+    // Meetings in ended|failed older than this are deleted from DATA_DIR by the daily sweep.
+    retentionDays: num('MIDA_MEET_RETENTION_DAYS', 30),
+    // Meetings joining or live at once; one more create answers 503.
+    maxMeetings: num('MIDA_MEET_MAX_MEETINGS', 5),
+    // http:// callback/join URLs only for 127.0.0.1/localhost, and only with this flag (local dev, tests).
+    allowHttp: flag('MIDA_MEET_ALLOW_HTTP'),
+    callbackOrigins: list('MIDA_MEET_CALLBACK_ORIGINS'),
+    mediaHosts: list('MIDA_MEET_MEDIA_HOSTS'),
+    pollMs: num('MIDA_MEET_POLL_MS', 20000), // 0 = no automatic Recall polling (tests drive it by hand)
+    // After Recall says "done", wait this long for its pt transcript before writing the minutes from live STT.
+    transcriptWaitMs: num('MIDA_MEET_TRANSCRIPT_WAIT_MS', 20 * 60 * 1000),
+    recordingRecovery: {
+        maxAttempts: num('MIDA_MEET_RECORDING_MAX_ATTEMPTS', 96),
+        windowMs: num('MIDA_MEET_RECORDING_RECOVERY_MS', 24 * 60 * 60 * 1000),
+        retryMs: num('MIDA_MEET_RECORDING_RETRY_MS', 15 * 60 * 1000),
+    },
+    joinNotice: 'Olá, sou a Mida, assistente da L&F. Esta reunião está a ser gravada e transcrita a pedido do organizador. Se não concordar, avise o organizador.',
+    greeting: 'Olá, sou a Mida, assistente virtual da LF. Esta reunião está a ser gravada e transcrita para a ata.',
+    proactive: { minConfidence: 0.85, cooldownMs: 3 * 60 * 1000, everyNFinals: 4 },
+    followUpWindowMs: 8000,
+};
+
+export function assertConfig(c = config) {
+    const missing = [];
+    if (!c.workerToken) missing.push('MIDA_MEET_WORKER_TOKEN');
+    if (c.legacyAdmin && !c.admin.password) missing.push('ADMIN_PASSWORD (MIDA_MEET_LEGACY_ADMIN=1)');
+    if (!c.webhookSecret) missing.push('WEBHOOK_SECRET');
+    if (!c.recall.key) missing.push('RECALL_API_KEY');
+    if (!c.azure.endpoint || !c.azure.key || !c.azure.deployment) missing.push('MIDA_AZURE_*');
+    if (!c.speech.key) missing.push('MIDA_SPEECH_KEY');
+    if (missing.length) throw new Error('Missing env: ' + missing.join(', '));
+}

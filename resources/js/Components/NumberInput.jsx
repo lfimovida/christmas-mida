@@ -1,6 +1,8 @@
-import { forwardRef, useEffect, useRef } from "react";
+import { forwardRef, useId, useEffect, useRef } from "react";
 import InputError from "./InputError";
 import TitleWithErrorInput from "./TitleWithErrorInput";
+import { cn } from "@/lib/utils";
+import { fieldClass } from "@/lib/fieldStyles";
 
 export default forwardRef(function NumberInput(
     {
@@ -20,6 +22,11 @@ export default forwardRef(function NumberInput(
     ref
 ) {
     const input = ref ? ref : useRef();
+    // LF-100369 C1 — o título sai como <label htmlFor> e o erro fica ligado ao
+    // campo (aria-describedby): sem isto o input não tinha nome acessível.
+    const autoId = useId();
+    const fieldId = props.id ?? autoId;
+    const errorId = `${fieldId}-error`;
 
     useEffect(() => {
         if (isFocused) {
@@ -61,6 +68,8 @@ export default forwardRef(function NumberInput(
     return (
         <div className="flex flex-col">
             <TitleWithErrorInput
+                htmlFor={fieldId}
+                errorId={errorId}
                 title={title}
                 errorMessage={errorMessage}
                 optional={optional}
@@ -71,25 +80,20 @@ export default forwardRef(function NumberInput(
             />
             <input
                 {...props}
+                id={fieldId}
+                aria-invalid={errorMessage ? true : props["aria-invalid"]}
+                aria-describedby={errorMessage ? errorId : props["aria-describedby"]}
+                // E3 — teclado numérico no telemóvel; type fica "text" para o filtro.
+                inputMode={props.inputMode ?? "decimal"}
                 type={type}
-                className={
-                    "focus:ring-0 rounded-3xl min-h-[3rem] h-12 mt-1 block w-full bg-primary-light text-black " +
-                    (errorMessage
-                        ? "border border-red-500 focus:border-red-500 focus:ring-0 " // Keep red border on focus
-                        : className.includes('border')
-                            ? "focus:ring-0 "
-                            : "border-none focus:border-none focus:ring-0 ") +
-                    (disabled ? " opacity-50 cursor-not-allowed " : " ") +
-                    " " +
-                    className
-                }
+                className={cn(fieldClass({ size: "lg", invalid: !!errorMessage }), "mt-1", className)}
                 ref={input}
                 onChange={handleInputChange}
                 disabled={disabled}
             />
 
             {errorPositionBottom &&
-                <InputError message={errorMessage} />
+                <InputError id={errorId} message={errorMessage} />
             }
         </div>
     );

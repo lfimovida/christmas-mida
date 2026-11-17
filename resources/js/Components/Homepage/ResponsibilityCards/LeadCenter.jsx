@@ -8,6 +8,7 @@ export default function LeadCenterCard({ ...props }) {
     return (
         <ResponsibilityCard
             Icon={PeopleIcon}
+            tourId="card-lead-centre"
             title="Centro de Leads"
             onClick={route("leads.index")}
             {...props}

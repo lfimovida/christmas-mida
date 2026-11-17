@@ -4,6 +4,7 @@ import { FaCheck, FaChevronDown, FaExclamationTriangle, FaFileAlt, FaInbox, FaLo
 import { handleToast, toastFlash } from "@/Components/toast";
 import { useAskDialog } from "@/Components/AskDialog";
 import { hasReachedStage } from "@/lib/realEstateProcess";
+import { Button } from "@/Components/ui/button";
 
 /**
  * «Requisição de Documentos do Imóvel» (LF-100242, LF-100383).
@@ -65,10 +66,10 @@ function FileLine({ file, canManage, selectable, checked, onToggle, onRemove, on
     const status = STATUS[file.status] || STATUS.pending;
 
     return (
-        <li className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 rounded-lg bg-gray-50 px-3 py-2">
+        <li className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 rounded-lg bg-neutral-50 px-3 py-2">
             <div className="flex items-start gap-2 min-w-0 flex-1">
                 {selectable ? (
-                    <input type="checkbox" checked={checked} onChange={onToggle} className="mt-0.5 w-4 h-4 rounded text-accent focus:ring-accent flex-shrink-0" aria-label={`Selecionar ${file.name}`} />
+                    <input type="checkbox" checked={checked} onChange={onToggle} className="mt-0.5 w-4 h-4 rounded-lg text-accent focus:ring-accent flex-shrink-0" aria-label={`Selecionar ${file.name}`} />
                 ) : (
                     <span className="w-4 flex-shrink-0" />
                 )}
@@ -76,21 +77,21 @@ function FileLine({ file, canManage, selectable, checked, onToggle, onRemove, on
                     <p className="text-xs text-black break-all">
                         <a href={file.url} target="_blank" rel="noopener noreferrer" className="font-bold hover:underline">{file.name}</a>
                     </p>
-                    <p className="text-[11px] text-gray-500 mt-0.5">
+                    <p className="text-xs text-neutral-600 mt-0.5">
                         {file.staff_upload ? `Equipa${file.uploaded_by ? ` · ${file.uploaded_by}` : ""}` : "Proprietário"} · {file.uploaded_at_formatted}
                     </p>
-                    {file.status === "rejected" && file.note && <p className="text-[11px] text-red-700 mt-0.5">Motivo: {file.note}</p>}
+                    {file.status === "rejected" && file.note && <p className="text-xs text-red-700 mt-0.5">Motivo: {file.note}</p>}
                 </div>
             </div>
             <div className="flex items-center gap-2 pl-6 sm:pl-0 flex-shrink-0">
-                <span className={`text-[10px] font-bold uppercase tracking-wide px-2 py-0.5 rounded-full ${status.cls}`}>{status.label}</span>
+                <span className={`text-xs font-bold uppercase tracking-wide px-2 py-0.5 rounded-full ${status.cls}`}>{status.label}</span>
                 {canManage && onInvalidate && (
-                    <button type="button" onClick={onInvalidate} disabled={busy} className="text-[11px] font-bold text-red-700 px-3 py-1 rounded-full bg-red-50 hover:bg-red-100 disabled:opacity-50 inline-flex items-center gap-1">
+                    <button type="button" onClick={onInvalidate} disabled={busy} className="text-xs font-bold text-red-700 px-3 py-1 rounded-full bg-red-50 hover:bg-red-100 disabled:opacity-50 inline-flex items-center gap-1">
                         <FaUndo className="w-2.5 h-2.5" />Invalidar
                     </button>
                 )}
                 {canManage && (
-                    <button type="button" onClick={onRemove} disabled={busy} className="text-gray-400 hover:text-red-600 p-1 disabled:opacity-50" title="Remover ficheiro" aria-label={`Remover ${file.name}`}>
+                    <button type="button" onClick={onRemove} disabled={busy} className="text-neutral-600 hover:text-red-600 p-1 disabled:opacity-50" title="Remover ficheiro" aria-label={`Remover ${file.name}`}>
                         <FaTrash className="w-3.5 h-3.5" />
                     </button>
                 )}
@@ -140,9 +141,9 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
 
     if (items.length === 0) {
         return (
-            <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
+            <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-sm">
                 <h3 className="text-primary font-extrabold text-lg sm:text-xl">Documentos do Imóvel</h3>
-                <p className="text-gray-500 text-sm mt-2">
+                <p className="text-neutral-600 text-sm mt-2">
                     Ainda não há checklist de documentos definida para este tipo de imóvel. Define-a em
                     Administração &rsaquo; Documentos Exigidos.
                 </p>
@@ -266,13 +267,13 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
     const requiredCount = current.filter((i) => i.is_required).length;
 
     return (
-        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
+        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-sm">
             {askDialog}
             <div className="flex items-center justify-between gap-3 mb-4">
                 <div className="min-w-0">
                     <h3 className="text-primary font-extrabold text-lg sm:text-xl">
                         Documentos do Imóvel
-                        <span className="ml-2 text-gray-400 text-sm font-normal" title="Documentos obrigatórios com ficheiro aprovado">
+                        <span className="ml-2 text-neutral-600 text-sm font-normal" title="Documentos obrigatórios com ficheiro aprovado">
                             ({approvedCount}/{requiredCount})
                         </span>
                     </h3>
@@ -284,7 +285,7 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
                         Privados — só quem tem acesso a este processo os consegue abrir.
                     </p>
                 </div>
-                <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent p-1" title={collapsed ? "Expandir" : "Recolher"}>
+                <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent-ink p-1" title={collapsed ? "Expandir" : "Recolher"}>
                     <FaChevronDown className={`transition-transform ${collapsed ? "-rotate-90" : ""}`} />
                 </button>
             </div>
@@ -294,7 +295,7 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
                     {/* The round's state. For whoever can close it, the closing
                         block below says it (with the button) — not repeated here. */}
                     {(approvedRound || !canManage) && (
-                        <div className={`rounded-xl px-4 py-2.5 mb-4 text-sm flex items-start gap-2 ${approvedRound ? "bg-green-50 text-green-800" : "bg-yellow-50 text-amber-800"}`}>
+                        <div className={`rounded-2xl px-4 py-2.5 mb-4 text-sm flex items-start gap-2 ${approvedRound ? "bg-green-50 text-green-800" : "bg-yellow-50 text-amber-800"}`}>
                             {approvedRound ? <FaCheck className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" /> : <FaExclamationTriangle className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />}
                             <span>
                                 {approvedRound
@@ -309,9 +310,9 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
                     {/* The owner's link: when it went out, and a way to send it
                         again (same token, so a link he already has keeps working). */}
                     {(inDocumentsStage || docsRequest) && (
-                        <div className="rounded-xl px-4 py-2.5 mb-4 text-sm bg-gray-50 flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-3">
-                            <span className="flex items-start gap-2 text-gray-700">
-                                <FaPaperPlane className="w-3.5 h-3.5 mt-0.5 flex-shrink-0 text-accent" />
+                        <div className="rounded-2xl px-4 py-2.5 mb-4 text-sm bg-neutral-50 flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-3">
+                            <span className="flex items-start gap-2 text-neutral-800">
+                                <FaPaperPlane className="w-3.5 h-3.5 mt-0.5 flex-shrink-0 text-accent-ink" />
                                 <span>
                                     {docsRequest && (approvedRound || !inDocumentsStage)
                                         ? `Documentos pedidos ao proprietário por link em ${docsRequest.sent_at_formatted || "—"}. Pedido concluído — o link já não aceita envios.`
@@ -323,10 +324,10 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
                                 </span>
                             </span>
                             {canManage && inDocumentsStage && !approvedRound && (
-                                <button type="button" onClick={resendRequest} disabled={requesting} className="w-full sm:w-auto text-xs font-bold text-accent px-4 py-1.5 rounded-full bg-accent/10 hover:bg-accent/20 disabled:opacity-50 inline-flex items-center justify-center gap-2">
+                                <Button variant="secondary" size="sm" type="button" onClick={resendRequest} disabled={requesting} className="w-full sm:w-auto">
                                     {requesting && <FaSpinner className="animate-spin w-3 h-3" />}
                                     {docsRequest && !docsRequest.email_failed ? "Reenviar pedido de documentos" : "Enviar pedido de documentos"}
-                                </button>
+                                </Button>
                             )}
                         </div>
                     )}
@@ -335,7 +336,7 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
                         until «Devolver». On top, not only at the bottom of the
                         list, so it is not forgotten (Ricardo, 28/09/2026). */}
                     {canManage && !approvedRound && round.ready === "return" && (
-                        <div className="rounded-xl px-4 py-3 mb-4 text-sm bg-red-50 ring-1 ring-red-200 text-red-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div className="rounded-2xl px-4 py-3 mb-4 text-sm bg-red-50 ring-1 ring-red-200 text-red-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                             <span className="flex items-start gap-2">
                                 <FaExclamationTriangle className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />
                                 <span>
@@ -358,7 +359,7 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
                         not available yet. Hidden while rejections wait to be
                         returned — the red alert above is then the next step. */}
                     {canManage && !approvedRound && round.ready !== "return" && (
-                        <div className={`rounded-xl px-4 py-3 mb-4 text-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${readyToConclude ? "bg-green-50 ring-1 ring-green-200 text-green-900" : "bg-gray-50 text-gray-700"}`}>
+                        <div className={`rounded-2xl px-4 py-3 mb-4 text-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${readyToConclude ? "bg-green-50 ring-1 ring-green-200 text-green-900" : "bg-neutral-50 text-neutral-800"}`}>
                             <span>
                                 {readyToConclude
                                     ? "Tudo validado. Concluir fecha o link do proprietário e leva o processo para «Marketing do Imóvel»."
@@ -376,7 +377,7 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
                     )}
 
                     {!approvedRound && round.return_open && round.returned_at_formatted && (
-                        <div className="rounded-xl px-4 py-2.5 mb-4 text-sm bg-red-50 text-red-800 flex items-start gap-2">
+                        <div className="rounded-2xl px-4 py-2.5 mb-4 text-sm bg-red-50 text-red-800 flex items-start gap-2">
                             <FaUndo className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />
                             <span className="min-w-0">
                                 <strong>Devolvidos ao proprietário em {round.returned_at_formatted}.</strong>
@@ -386,7 +387,7 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
                     )}
 
                     {awaitingReview > 0 && (
-                        <div className="rounded-xl px-4 py-2.5 mb-4 text-sm bg-amber-50 ring-1 ring-amber-200 text-amber-900 flex items-start gap-2">
+                        <div className="rounded-2xl px-4 py-2.5 mb-4 text-sm bg-amber-50 ring-1 ring-amber-200 text-amber-900 flex items-start gap-2">
                             <FaInbox className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />
                             <span>
                                 <strong>{awaitingReview} {awaitingReview === 1 ? "documento recebido" : "documentos recebidos"} do proprietário por validar.</strong>{" "}
@@ -396,8 +397,8 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
                     )}
 
                     {canManage && selectableIds.size > 0 && (
-                        <div className="sticky top-2 z-10 rounded-xl px-4 py-2.5 mb-4 bg-white ring-1 ring-gray-200 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                            <span className="text-sm text-gray-700">
+                        <div className="sticky top-2 z-10 rounded-2xl px-4 py-2.5 mb-4 bg-white ring-1 ring-neutral-100 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                            <span className="text-sm text-neutral-800">
                                 {picked.length === 0 ? "Seleciona os documentos por validar." : picked.length === 1 ? "1 documento selecionado." : `${picked.length} documentos selecionados.`}
                             </span>
                             <div className="flex flex-col sm:flex-row gap-2">
@@ -408,7 +409,7 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
                     )}
 
                     {rejectOpen && (
-                        <div className="rounded-xl p-4 mb-4 bg-red-50 ring-1 ring-red-200">
+                        <div className="rounded-2xl p-4 mb-4 bg-red-50 ring-1 ring-red-200">
                             <div className="flex items-start justify-between gap-3">
                                 <p className="text-sm font-bold text-red-900">Rejeitar {pickedFiles.length === 1 ? "1 documento" : `${pickedFiles.length} documentos`}</p>
                                 <button type="button" onClick={() => setRejectOpen(false)} className="text-red-700 p-1" aria-label="Fechar"><FaTimes className="w-3 h-3" /></button>
@@ -416,27 +417,27 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
                             <p className="text-xs text-red-800 mt-1">O proprietário lê estes motivos no email da devolução.</p>
                             {pickedFiles.length > 1 && (
                                 <>
-                                    <label htmlFor="rejeitar-todos" className="block text-[11px] font-bold text-red-900 mt-3 mb-1">Aplicar a todos</label>
+                                    <label htmlFor="rejeitar-todos" className="block text-xs font-bold text-red-900 mt-3 mb-1">Aplicar a todos</label>
                                     <input id="rejeitar-todos" type="text" value={allNote} onChange={(e) => setAllNote(e.target.value)} className="w-full rounded-lg border-none ring-1 ring-red-200 text-sm px-3 py-2 focus:ring-2 focus:ring-accent" placeholder="Ex.: a fotografia está desfocada, não se lê." />
                                 </>
                             )}
                             <ul className="mt-3 space-y-2">
                                 {pickedFiles.map((f) => (
                                     <li key={f.id}>
-                                        <label htmlFor={`rejeitar-${f.id}`} className="block text-[11px] font-bold text-red-900 mb-1 break-all">{f.rowTitle} — {f.name}</label>
+                                        <label htmlFor={`rejeitar-${f.id}`} className="block text-xs font-bold text-red-900 mb-1 break-all">{f.rowTitle} — {f.name}</label>
                                         <textarea id={`rejeitar-${f.id}`} rows={2} value={notes[f.id] ?? ""} onChange={(e) => setNotes((n) => ({ ...n, [f.id]: e.target.value }))} placeholder={allNote || "Ex.: a fotografia está desfocada, não se lê."} className="w-full rounded-lg border-none ring-1 ring-red-200 text-sm px-3 py-2 focus:ring-2 focus:ring-accent" />
                                     </li>
                                 ))}
                             </ul>
                             <div className="mt-3 flex flex-col sm:flex-row sm:justify-end gap-2">
-                                <button type="button" onClick={() => setRejectOpen(false)} className="w-full sm:w-auto text-xs font-bold text-gray-700 px-4 py-1.5 rounded-full bg-white">Anular</button>
+                                <button type="button" onClick={() => setRejectOpen(false)} className="w-full sm:w-auto text-xs font-bold text-neutral-800 px-4 py-1.5 rounded-full bg-white">Anular</button>
                                 <button type="button" onClick={rejectSelected} disabled={busy || !rejectReady} className="w-full sm:w-auto text-xs font-bold text-white px-4 py-1.5 rounded-full bg-red-600 hover:bg-red-700 disabled:opacity-50">Rejeitar</button>
                             </div>
                         </div>
                     )}
 
                     {invalidating && (
-                        <div className="rounded-xl p-4 mb-4 bg-red-50 ring-1 ring-red-200">
+                        <div className="rounded-2xl p-4 mb-4 bg-red-50 ring-1 ring-red-200">
                             <p className="text-sm font-bold text-red-900 break-all">Invalidar «{invalidating.name}»</p>
                             <p className="text-xs text-red-800 mt-1">
                                 O documento passa a rejeitado, com este motivo. O proprietário é avisado quando carregares em «Devolver ao proprietário».
@@ -444,7 +445,7 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
                             </p>
                             <textarea rows={2} value={invalidateNote} onChange={(e) => setInvalidateNote(e.target.value)} aria-label="Motivo da invalidação" placeholder="Ex.: a certidão já passou do prazo de validade." className="mt-2 w-full rounded-lg border-none ring-1 ring-red-200 text-sm px-3 py-2 focus:ring-2 focus:ring-accent" />
                             <div className="mt-2 flex flex-col sm:flex-row sm:justify-end gap-2">
-                                <button type="button" onClick={() => setInvalidating(null)} className="w-full sm:w-auto text-xs font-bold text-gray-700 px-4 py-1.5 rounded-full bg-white">Anular</button>
+                                <button type="button" onClick={() => setInvalidating(null)} className="w-full sm:w-auto text-xs font-bold text-neutral-800 px-4 py-1.5 rounded-full bg-white">Anular</button>
                                 <button type="button" onClick={invalidate} disabled={busy || invalidateNote.trim().length < 3} className="w-full sm:w-auto text-xs font-bold text-white px-4 py-1.5 rounded-full bg-red-600 hover:bg-red-700 disabled:opacity-50">Invalidar</button>
                             </div>
                         </div>
@@ -455,17 +456,17 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
                             const files = visibleFiles(item);
 
                             return (
-                                <li key={item.id} className="border border-gray-100 rounded-xl p-3 sm:p-4">
+                                <li key={item.id} className="border border-neutral-50 rounded-2xl p-3 sm:p-4">
                                     <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                                         <div className="min-w-0">
                                             <p className="font-bold text-black text-sm flex items-center gap-2 flex-wrap">
                                                 {item.document
                                                     ? <FaCheck className="w-3.5 h-3.5 text-green-600 flex-shrink-0" />
-                                                    : <FaFileAlt className="w-3.5 h-3.5 text-gray-400 flex-shrink-0" />}
+                                                    : <FaFileAlt className="w-3.5 h-3.5 text-neutral-600 flex-shrink-0" />}
                                                 {item.title}
-                                                {!item.is_required && <span className="text-[10px] font-bold uppercase tracking-wide px-2 py-0.5 rounded-full bg-gray-100 text-gray-600">Opcional</span>}
+                                                {!item.is_required && <span className="text-xs font-bold uppercase tracking-wide px-2 py-0.5 rounded-full bg-neutral-50 text-neutral-700">Opcional</span>}
                                             </p>
-                                            {item.subtitle && <p className="text-xs text-gray-500 mt-0.5 ml-5">{item.subtitle}</p>}
+                                            {item.subtitle && <p className="text-xs text-neutral-600 mt-0.5 ml-5">{item.subtitle}</p>}
                                         </div>
                                         {canManage && (
                                             <div className="flex-shrink-0">
@@ -479,7 +480,7 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
                                                 />
                                                 <label
                                                     htmlFor={`doc-imovel-${item.id}`}
-                                                    className="cursor-pointer w-full sm:w-auto justify-center text-xs font-bold text-white px-4 py-1.5 rounded-full bg-accent hover:bg-accent-hover inline-flex items-center gap-2"
+                                                    className="cursor-pointer w-full sm:w-auto justify-center text-xs font-bold text-accent-foreground px-4 py-1.5 rounded-full bg-accent hover:bg-accent-hover inline-flex items-center gap-2"
                                                 >
                                                     {uploadingRow === item.id ? <FaSpinner className="animate-spin w-3 h-3" /> : null}
                                                     {files.length ? "Acrescentar ficheiro" : "Carregar"}
@@ -513,12 +514,12 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
                     </ul>
 
                     {delivered.length > 0 && (
-                        <div className="mt-5 pt-4 border-t border-gray-100">
+                        <div className="mt-5 pt-4 border-t border-neutral-50">
                             <p className="text-sm font-bold text-black">
                                 Já entregues, fora da checklist atual
-                                <span className="ml-2 text-gray-400 text-xs font-normal">({delivered.length})</span>
+                                <span className="ml-2 text-neutral-600 text-xs font-normal">({delivered.length})</span>
                             </p>
-                            <p className="text-xs text-gray-500 mt-0.5 mb-3">
+                            <p className="text-xs text-neutral-600 mt-0.5 mb-3">
                                 O proprietário entregou estes documentos quando a checklist deste imóvel era outra.
                                 Continuam guardados e não contam para a checklist de agora.
                             </p>
@@ -527,16 +528,16 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
                                     const file = (item.files || [])[0];
 
                                     return (
-                                        <li key={`entregue-${item.id}-${file?.id}`} className="flex flex-wrap items-center justify-between gap-3 bg-gray-50 rounded-xl px-4 py-2.5">
+                                        <li key={`entregue-${item.id}-${file?.id}`} className="flex flex-wrap items-center justify-between gap-3 bg-neutral-50 rounded-2xl px-4 py-2.5">
                                             <div className="min-w-0">
-                                                <p className="text-sm font-bold text-gray-700 break-words">{item.title}</p>
-                                                <p className="text-[11px] text-gray-500 break-all">
+                                                <p className="text-sm font-bold text-neutral-800 break-words">{item.title}</p>
+                                                <p className="text-xs text-neutral-600 break-all">
                                                     {file?.name} · {file?.uploaded_by ? `carregado por ${file.uploaded_by}` : "enviado pelo proprietário"} em {file?.uploaded_at_formatted}
                                                 </p>
                                                 {/* Títulos que só diferem em acentos não são cruzados de
                                                     propósito — mas quem olha tem de ver a parecença. */}
                                                 {item.near_match_title && (
-                                                    <p className="text-[11px] text-amber-700 mt-1 flex items-start gap-1.5">
+                                                    <p className="text-xs text-amber-700 mt-1 flex items-start gap-1.5">
                                                         <FaExclamationTriangle className="w-3 h-3 mt-0.5 flex-shrink-0" />
                                                         <span>
                                                             Parecido com «{item.near_match_title}», que continua por aprovar.
@@ -556,7 +557,7 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
                         </div>
                     )}
 
-                    <p className="text-[11px] text-gray-400 mt-4">
+                    <p className="text-xs text-neutral-600 mt-4">
                         Esta lista é gerida em Administração &rsaquo; Documentos Exigidos.
                         {process.property_documents_initial_list ? " Lista inicial, a confirmar pela L&F." : ""}
                     </p>

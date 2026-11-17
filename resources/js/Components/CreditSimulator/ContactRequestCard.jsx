@@ -60,7 +60,7 @@ export default function ContactRequestCard({ contactRequest = {}, marketingConse
     if (submitted) {
         return (
             <div className="bg-secondary rounded-2xl p-6 sm:p-8 text-center space-y-3">
-                <FaCheckCircle className="w-10 h-10 text-accent mx-auto" aria-hidden="true" />
+                <FaCheckCircle className="w-10 h-10 text-accent-ink mx-auto" aria-hidden="true" />
                 <h2 className="text-2xl sm:text-3xl font-black text-neutral-900">Pedido registado</h2>
                 <p className="text-neutral-700 max-w-xl mx-auto">
                     {flash?.success ||
@@ -70,12 +70,12 @@ export default function ContactRequestCard({ contactRequest = {}, marketingConse
                                     ? "Enviámos a simulação para o seu email."
                                     : "Registámos o seu pedido para receber a simulação por email."
                                 : null,
-                            requestCall ? "Um gestor de crédito vai contactá-lo em breve." : null,
+                            requestCall ? "Registámos o seu pedido de contacto." : null,
                         ]
                             .filter(Boolean)
                             .join(" ")}
                 </p>
-                <p className="text-sm text-neutral-500">
+                <p className="text-sm text-neutral-600">
                     Pode continuar a explorar os cenários acima ou fazer uma nova simulação.
                 </p>
             </div>
@@ -98,8 +98,8 @@ export default function ContactRequestCard({ contactRequest = {}, marketingConse
                     onClick={() => choose("email")}
                     className={`inline-flex justify-center items-center gap-2 px-6 py-3 rounded-full font-bold transition-colors ${
                         chosen === "email"
-                            ? "bg-accent text-white"
-                            : "bg-accent hover:bg-accent-dark text-white"
+                            ? "bg-accent text-accent-foreground"
+                            : "bg-accent hover:bg-accent-dark text-accent-foreground"
                     }`}
                 >
                     <FaEnvelope aria-hidden="true" />
@@ -141,7 +141,7 @@ export default function ContactRequestCard({ contactRequest = {}, marketingConse
                                 type="checkbox"
                                 checked={data.request_email}
                                 onChange={(e) => setData("request_email", e.target.checked)}
-                                className="mt-1 h-4 w-4 rounded border-gray-300 text-accent focus:ring-accent cursor-pointer"
+                                className="mt-1 h-4 w-4 rounded-none border-neutral-200 text-accent-ink focus:ring-accent cursor-pointer"
                             />
                             <span className="text-sm text-neutral-800">Enviar-me esta simulação por email</span>
                         </label>
@@ -150,7 +150,7 @@ export default function ContactRequestCard({ contactRequest = {}, marketingConse
                                 type="checkbox"
                                 checked={data.request_call}
                                 onChange={(e) => setData("request_call", e.target.checked)}
-                                className="mt-1 h-4 w-4 rounded border-gray-300 text-accent focus:ring-accent cursor-pointer"
+                                className="mt-1 h-4 w-4 rounded-none border-neutral-200 text-accent-ink focus:ring-accent cursor-pointer"
                             />
                             <span className="text-sm text-neutral-800">Quero que um gestor de crédito me contacte</span>
                         </label>
@@ -192,7 +192,7 @@ export default function ContactRequestCard({ contactRequest = {}, marketingConse
                         </div>
                         <div className="sm:col-span-2">
                             <label htmlFor="client_name" className="block text-sm font-medium text-neutral-900 mb-2">
-                                Nome <span className="text-neutral-500 font-normal">(opcional)</span>
+                                Nome <span className="text-neutral-600 font-normal">(opcional)</span>
                             </label>
                             <input
                                 type="text"
@@ -215,7 +215,7 @@ export default function ContactRequestCard({ contactRequest = {}, marketingConse
                                 id="data_consent"
                                 checked={data.data_consent}
                                 onChange={(e) => setData("data_consent", e.target.checked)}
-                                className="mt-1 h-4 w-4 rounded border-gray-300 text-accent focus:ring-accent cursor-pointer"
+                                className="mt-1 h-4 w-4 rounded-none border-neutral-200 text-accent-ink focus:ring-accent cursor-pointer"
                                 required
                             />
                             <label htmlFor="data_consent" className="text-sm text-neutral-700 leading-relaxed cursor-pointer">
@@ -230,7 +230,7 @@ export default function ContactRequestCard({ contactRequest = {}, marketingConse
                                 id="privacy_consent"
                                 checked={data.privacy_consent}
                                 onChange={(e) => setData("privacy_consent", e.target.checked)}
-                                className="mt-1 h-4 w-4 rounded border-gray-300 text-accent focus:ring-accent cursor-pointer"
+                                className="mt-1 h-4 w-4 rounded-none border-neutral-200 text-accent-ink focus:ring-accent cursor-pointer"
                                 required
                             />
                             <label htmlFor="privacy_consent" className="text-sm text-neutral-700 leading-relaxed cursor-pointer">
@@ -251,7 +251,7 @@ export default function ContactRequestCard({ contactRequest = {}, marketingConse
                                 id="marketing_consent"
                                 checked={data.marketing_consent}
                                 onChange={(e) => setData("marketing_consent", e.target.checked)}
-                                className="mt-1 h-4 w-4 rounded border-gray-300 text-accent focus:ring-accent cursor-pointer"
+                                className="mt-1 h-4 w-4 rounded-none border-neutral-200 text-accent-ink focus:ring-accent cursor-pointer"
                             />
                             <label htmlFor="marketing_consent" className="text-sm text-neutral-700 leading-relaxed cursor-pointer">
                                 {marketingConsentText}
@@ -261,7 +261,7 @@ export default function ContactRequestCard({ contactRequest = {}, marketingConse
                         {consentError && <p className="text-sm text-red-600">{consentError}</p>}
                         <InputError message={errors.data_consent || errors.privacy_consent} />
 
-                        <p className="text-xs text-neutral-500 leading-relaxed pt-1">
+                        <p className="text-xs text-neutral-600 leading-relaxed pt-1">
                             Usamos os contactos apenas para o que pediu aqui. Pode pedir o apagamento dos seus dados a
                             qualquer momento.
                         </p>

@@ -2,6 +2,7 @@ import React from "react";
 import { Link } from "@inertiajs/react";
 import { FaExclamationTriangle, FaTimes, FaSyncAlt } from "react-icons/fa";
 import InfoTip from "@/Components/InfoTip";
+import { formatMoneyPt, formatCountPt, pluralise } from "@/lib/formatPt";
 
 /**
  * "Cobranças" tab for commercial roles (Consultant / DE / DDJ) — XD screen 39.
@@ -119,7 +120,7 @@ function CardTip({ name, children }) {
     return (
         <InfoTip
             label={`O que conta em "${name}"`}
-            className="text-gray-400 hover:text-accent transition-colors flex-shrink-0"
+            className="text-neutral-600 hover:text-accent-ink transition-colors flex-shrink-0"
             contentClassName="text-left font-normal normal-case"
         >
             {children}
@@ -127,11 +128,9 @@ function CardTip({ name, children }) {
     );
 }
 
-const fmtMoney = (v) =>
-    new Intl.NumberFormat("pt-PT", { style: "currency", currency: "EUR", useGrouping: "always" })
-        .format(Number(v) || 0);
+const fmtMoney = (v) => formatMoneyPt(Number(v) || 0);
 
-const fmtNumber = (v) => new Intl.NumberFormat("pt-PT").format(Number(v) || 0);
+const fmtNumber = (v) => formatCountPt(Number(v) || 0);
 
 const fmtDateTime = (d) => {
     if (!d) return null;
@@ -148,13 +147,13 @@ const atRiskUrl = (card) => route("reminders.at-risk", { card });
 
 function SectionTitle({ children, hint }) {
     return (
-        <span className="text-accent text-base lg:text-2xl font-bold uppercase text-center inline-flex items-center gap-2">
+        <span className="text-accent-ink text-base lg:text-2xl font-bold uppercase text-center inline-flex items-center gap-2">
             {children}
             {hint && (
                 <InfoTip
                     label={`Como funciona "${children}"`}
                     size={14}
-                    className="text-gray-400 hover:text-accent transition-colors flex-shrink-0"
+                    className="text-neutral-600 hover:text-accent-ink transition-colors flex-shrink-0"
                     contentClassName="normal-case font-normal text-left"
                 >
                     {hint}
@@ -176,7 +175,7 @@ function SummaryCard({ card, data, hint }) {
             <span className="inline-flex items-center gap-1.5">
                 <Link
                     href={atRiskUrl(card)}
-                    className="bg-accent text-white text-sm font-bold rounded-full px-5 py-2 text-center whitespace-nowrap group-hover:shadow-lg transition-shadow"
+                    className="bg-accent text-accent-foreground text-sm font-bold rounded-full px-5 py-2 text-center whitespace-nowrap group-hover:shadow-lg transition-shadow"
                     aria-label={`${SUMMARY_TITLES[card]} — abrir a lista`}
                 >
                     {SUMMARY_TITLES[card]}
@@ -191,8 +190,8 @@ function SummaryCard({ card, data, hint }) {
                     ["Valor", fmtMoney(data?.amount ?? 0)],
                 ].map(([label, value]) => (
                     <div key={label} className="flex items-center justify-between gap-3">
-                        <dt className="text-gray-600">{label}</dt>
-                        <dd className="bg-gray-100 rounded-full px-3 py-0.5 font-semibold text-black min-w-[72px] text-center">
+                        <dt className="text-neutral-700">{label}</dt>
+                        <dd className="bg-neutral-50 rounded-full px-3 py-0.5 font-semibold text-black min-w-[72px] text-center">
                             {value}
                         </dd>
                     </div>
@@ -209,7 +208,7 @@ function PriorityFunnel({ faded }) {
     return (
         <div className="flex flex-col items-center justify-center space-y-1.5">
             {widths.map((width, i) => (
-                <div key={i} className={`${width} h-3 rounded ${i < faded ? "bg-white/50" : "bg-white"}`}></div>
+                <div key={i} className={`${width} h-3 rounded-lg ${i < faded ? "bg-white/50" : "bg-white"}`}></div>
             ))}
         </div>
     );
@@ -223,8 +222,8 @@ function PriorityCard({ priorityKey, label, bg, faded, count, hint }) {
         <div className="flex flex-col items-center w-full" data-dashboard-card={name}>
             <Link
                 href={route("reminders.at-risk", { card: "overdue", priority: priorityKey })}
-                className={`${bg} rounded-2xl sm:rounded-3xl shadow-below w-full aspect-square max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px] flex flex-col items-center justify-center cursor-pointer hover:shadow-lg transition-shadow`}
-                aria-label={`Prioridade ${label}: ${fmtNumber(count)} apólices em atraso`}
+                className={`${bg} rounded-2xl sm:rounded-2xl shadow-sm w-full aspect-square max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px] flex flex-col items-center justify-center cursor-pointer hover:shadow-lg transition-shadow`}
+                aria-label={`Prioridade ${label}: ${pluralise(count, "apólice", "apólices", { format: fmtNumber })} em atraso`}
             >
                 <PriorityFunnel faded={faded} />
             </Link>
@@ -232,7 +231,7 @@ function PriorityCard({ priorityKey, label, bg, faded, count, hint }) {
                 {label}
                 <CardTip name={name}>{hint}</CardTip>
             </span>
-            <span className="text-gray-600 text-center text-xs">{fmtNumber(count)} apólices</span>
+            <span className="text-neutral-700 text-center text-xs">{pluralise(count, "apólice", "apólices", { format: fmtNumber })}</span>
         </div>
     );
 }
@@ -245,10 +244,10 @@ function StageCircle({ card, label, count, hint }) {
         <div className="flex flex-col items-center" data-dashboard-card={name}>
             <Link
                 href={atRiskUrl(card)}
-                className="bg-accent rounded-full w-16 h-16 sm:w-20 sm:h-20 md:w-24 md:h-24 flex items-center justify-center shadow-below cursor-pointer hover:scale-105 transition-transform flex-shrink-0"
-                aria-label={`${label}: ${fmtNumber(count)} apólices`}
+                className="bg-accent rounded-full w-16 h-16 sm:w-20 sm:h-20 md:w-24 md:h-24 flex items-center justify-center shadow-sm cursor-pointer hover:scale-105 transition-transform flex-shrink-0"
+                aria-label={`${label}: ${pluralise(count, "apólice", "apólices", { format: fmtNumber })}`}
             >
-                <span className="text-white font-bold text-lg sm:text-xl md:text-2xl">{fmtNumber(count)}</span>
+                <span className="text-accent-foreground font-bold text-lg sm:text-xl md:text-2xl">{fmtNumber(count)}</span>
             </Link>
             <span className="mt-3 inline-flex items-center justify-center gap-1 text-black font-normal text-center text-xs sm:text-sm max-w-[120px] sm:max-w-[140px] md:max-w-[160px] leading-tight">
                 {label}
@@ -266,7 +265,7 @@ function ConcludedCard({ card, label, Icon, iconClass }) {
         <div className="flex flex-col items-center w-full" data-dashboard-card={name}>
             <Link
                 href={atRiskUrl(card)}
-                className="bg-white rounded-2xl sm:rounded-3xl shadow-below w-full aspect-square max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px] flex flex-col items-center justify-center cursor-pointer hover:shadow-lg transition-shadow"
+                className="bg-white rounded-2xl sm:rounded-2xl shadow-sm w-full aspect-square max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px] flex flex-col items-center justify-center cursor-pointer hover:shadow-lg transition-shadow"
                 aria-label={`${label} — abrir a lista`}
             >
                 <Icon className={`w-10 h-10 sm:w-12 sm:h-12 ${iconClass}`} />
@@ -296,15 +295,15 @@ export default function CollectionsPanel({ resultados }) {
     const PRIORITY_HINTS = priorityHints(SNAPSHOT_NOTE);
 
     return (
-        <div className="py-6 sm:py-8 md:py-12 px-4 sm:px-6 md:px-12 lg:px-20 bg-white rounded-3xl rounded-tr-none flex flex-col space-y-10 sm:space-y-12">
+        <div className="py-6 sm:py-8 md:py-12 px-4 sm:px-6 md:px-12 lg:px-20 bg-white rounded-2xl rounded-tr-none flex flex-col space-y-10 sm:space-y-12">
             {/* Freshness + sync shortcut, top-right like the Apólices em Risco
                 header — it is the first thing whoever doubts the numbers looks
                 for. The button only goes to CEO/FinancialDirector (rvs.sync). */}
             {(lastSync || canSync || resultados?.scope_label) && (
                 <div className="flex flex-wrap items-center justify-end gap-3 -mb-4 sm:-mb-6">
                     {lastSync && (
-                        <p className="text-xs text-gray-500">
-                            Atualizado a <span className="font-semibold text-gray-700">{lastSync}</span> · dados da carteira Real Vida
+                        <p className="text-xs text-neutral-600">
+                            Atualizado a <span className="font-semibold text-neutral-800">{lastSync}</span> · dados da carteira Real Vida
                         </p>
                     )}
                     {/* Whose book, on screen and not only in the ⓘ — a Diretor
@@ -314,14 +313,14 @@ export default function CollectionsPanel({ resultados }) {
                         the consultant, where there is only one possible answer
                         and the line would be noise. */}
                     {resultados?.scope_label && resultados.scope_label !== DEFAULT_SCOPE_LABEL && (
-                        <p className="text-xs text-gray-500">
+                        <p className="text-xs text-neutral-600">
                             · números {resultados.scope_label}
                         </p>
                     )}
                     {canSync && (
                         <Link
                             href={route("rvs.sync")}
-                            className="inline-flex items-center gap-2 bg-accent text-white px-3 py-1.5 rounded-lg text-xs font-bold hover:bg-accent/90 transition-colors"
+                            className="inline-flex items-center gap-2 bg-accent text-accent-foreground px-3 py-1.5 rounded-lg text-xs font-bold hover:bg-accent/90 transition-colors"
                         >
                             <FaSyncAlt className="w-3 h-3" />
                             Sincronizar dados

@@ -1,4 +1,4 @@
-// LF-100333 — inventário do código morto de comissões e propostas que saiu.
+// LF-100333 + LF-100357 — inventário do código morto de comissões e propostas que saiu.
 //
 //   npm run test:js
 //
@@ -51,6 +51,15 @@ const APAGADOS_POR_NOME = [
     "cardGroup.jsx",
     "viewMoreGroup.jsx",
     "dialogDeleteGroup.jsx",
+    // LF-100357
+    "ApolicesPessoal.jsx",
+    "InvoiceReceiptAcademy.jsx",
+    "ZipProcessingModal.jsx",
+    "SuccessPopup.jsx",
+    "ResponsiveNavLink.jsx",
+    "CoveragesSelector.jsx",
+    "RowCheckbox.jsx",
+    "useEscapeKey.jsx",
     "delete-comission-group.js",
     "get-comission-group-by-id.js",
 ];
@@ -60,6 +69,28 @@ const APAGADOS_POR_CAMINHO = [
     "services/uploadReceiptGroup/delete-receipt.js",
     "services/uploadReceiptGroup/get-receipt.js",
     "services/uploadReceiptGroup/upload-receipt.js",
+    // LF-100357: sem nenhum importador (grafo desde app.jsx + Pages/** por
+    // import.meta.glob, import() dinâmicos e tests/js). Os genéricos, pelo caminho.
+    "services/comissions/get-all-comissions.js",
+    "services/comissions-group/patch-status-comission-group.js",
+    "services/comissions-group/update-comission-group.js",
+    "services/uploadReceipt/delete-receipt.js",
+    "services/uploadReceipt/get-receipt.js",
+    "services/uploadReceipt/upload-receipt.js",
+    "Components/ui/popover.jsx",
+    "Components/ui/tooltip.jsx",
+    "Components/Hooks/useAuth.jsx",
+    "Components/Hooks/useCan.jsx",
+    "Components/Hooks/useHasRole.jsx",
+    "Utils/StorageHandler.jsx",
+    "Utils/featureFlags.js",
+    "lib/zipProcessor.js",
+    "Components/Dashboard/Maps.jsx",
+    "Components/Homepage/ResponsibilityCards/Candidates.jsx",
+    "Components/Homepage/ResponsibilityCards/Payments.jsx",
+    "Components/Homepage/ResponsibilityCards/Performance.jsx",
+    "Components/Homepage/ResponsibilityCards/Clients.jsx",
+    "Components/Homepage/ResponsibilityCards/SimulationComparison.jsx",
 ];
 // Especificadores de import que deixaram de ter destino — nas três formas:
 // `from "…"`, `import "…"` (só efeito) e `import("…")` (dinâmico, lazy).
@@ -72,7 +103,7 @@ test("âncora: a leitura vê resources/js e os vizinhos vivos existem", () => {
         "Components/Comissoes/viewMoreCommission.jsx",  // o «ver mais» que os ecrãs de comissões montam
         "Components/Comissoes/ComissaoMonth.jsx",       // quem importava o separador de grupos
         "Pages/Proposal/BusinessSector.jsx",           // onde vive a escolha do criador (d915be68a)
-        "services/uploadReceipt/get-receipt.js",        // o homónimo que NÃO pode ser confundido
+        "services/comissions-group/create-comission-group.js", // o que o ComissaoMonth ainda importa (mock, LF-100357 aguarda decisão)
     ]) {
         assert.ok(rel.has(vivo), `${vivo} desapareceu — a âncora deste inventário deixou de valer`);
     }
@@ -98,4 +129,99 @@ test("nenhum ficheiro importa um módulo apagado no LF-100333", () => {
             .map((l, i) => (IMPORTS_MORTOS.test(l) ? `${relative(JS_ROOT, f)}:${i + 1}: ${l.trim()}` : null))
             .filter(Boolean));
     assert.deepEqual(ofensas, []);
+});
+
+// ── Alcançabilidade (LF-100357) ─────────────────────────────────────────────
+// A lista acima só protege o que já se apagou. Isto apanha o próximo: parte de
+// app.jsx e de Pages/** (o app.jsx resolve páginas com import.meta.glob) e segue
+// os imports estáticos e dinâmicos (`@/…` e relativos). Um ficheiro que nada
+// alcança é código morto; entra na lista abaixo só com razão escrita.
+const EXTENSOES = ["", ".js", ".jsx", ".mjs", ".ts", ".tsx", ".json", "/index.js", "/index.jsx", "/index.ts", "/index.tsx"];
+const IMPORT = /(?:\bfrom|\bimport|\brequire)\s*\(?\s*["']([^"']+)["']/g;
+
+function resolver(spec, de) {
+    let base;
+    if (spec.startsWith("@/")) base = join(JS_ROOT, spec.slice(2));
+    else if (spec.startsWith(".")) base = join(dirname(de), spec);
+    else return null;
+    for (const ext of EXTENSOES) if (todos.includes(base + ext)) return base + ext;
+    return null;
+}
+
+// Um `// import X` ou `/* import X */` não liga nada: tira-se antes de procurar
+// imports (senão um import comentado mantinha vivo um ficheiro morto). Só conta
+// `//` no início da linha e `/*` depois de espaço, `{` ou início — nunca dentro
+// de um URL ou de uma glob como 'Pages/**/*.jsx'.
+const semComentarios = (t) => t
+    .replace(/(^|[\s{])\/\*[\s\S]*?\*\//g, "$1")
+    .replace(/^\s*\/\/.*$/gm, "");
+
+function alcancaveis() {
+    const raizes = todos.filter((f) => f === join(JS_ROOT, "app.jsx") || relative(JS_ROOT, f).split(sep)[0] === "Pages");
+    const vistos = new Set(raizes);
+    const pilha = [...raizes];
+    while (pilha.length) {
+        const f = pilha.pop();
+        for (const m of semComentarios(readFileSync(f, "utf8")).matchAll(IMPORT)) {
+            const destino = resolver(m[1], f);
+            if (destino && !vistos.has(destino)) { vistos.add(destino); pilha.push(destino); }
+        }
+    }
+    return vistos;
+}
+
+// Sem importador no código da app, mantidos de propósito.
+const INALCANCAVEIS_PERMITIDOS = {
+    "ziggy.js": "gerado por ziggy:generate, não é importado",
+    "Components/Homepage/Responsibilities/CoordinatorResponsibilities.jsx": "tests/js/staffRegistrationsCard.test.mjs monta-o",
+    "Components/Homepage/ResponsibilityCards/EvaluationAnalysis.jsx": "só o CoordinatorResponsibilities (acima) o importa",
+};
+
+// Pastas inteiras que podem ter ficheiros que nenhuma página alcança ainda.
+// Só para um kit que chega antes dos ecrãs que o usam; cada peça é coberta
+// pelos seus próprios testes. A pasta sai daqui quando já nada nela estiver
+// por usar (o teste abaixo obriga).
+const PASTAS_INALCANCAVEIS_PERMITIDAS = {
+    "Components/ui/v2/": "kit da Plataforma 2.0 (LF-1680, fase A): os componentes entram antes dos ecrãs; cobertos pelos testes uiV2* e pelo designTokensGuard; os ecrãs ligam-nos a partir da fase B",
+};
+
+export function permitidoPorPasta(r, pastas = PASTAS_INALCANCAVEIS_PERMITIDAS) {
+    return Object.keys(pastas).some((p) => r.startsWith(p));
+}
+
+test("alcançabilidade: a âncora segue imports e dinâmicos, e não sobra código morto", () => {
+    const vivos = alcancaveis();
+    // Âncora positiva: o percurso passa por cadeias reais (import estático via
+    // alias e relativo), senão «nada inalcançável» seria um percurso vazio.
+    assert.ok(vivos.size >= 400, `o percurso só chegou a ${vivos.size} ficheiros — o leitor de imports partiu`);
+    assert.ok(vivos.has(join(JS_ROOT, "Components/Comissoes/pdfGenerator.jsx")), "pdfGenerator.jsx devia ser alcançável via viewMoreCommission");
+    const mortos = todos
+        .map((f) => relative(JS_ROOT, f).split(sep).join("/"))
+        .filter((r) => !vivos.has(join(JS_ROOT, r)) && !(r in INALCANCAVEIS_PERMITIDOS) && !permitidoPorPasta(r));
+    assert.deepEqual(mortos, [], "Ficheiros que nenhuma página alcança (LF-100357). Apagar, ou ligar a uma página, ou listar com razão em INALCANCAVEIS_PERMITIDOS.");
+    // As exceções têm de continuar a ser verdadeiras.
+    for (const r of Object.keys(INALCANCAVEIS_PERMITIDOS)) {
+        assert.ok(rel.has(r), `${r} já não existe — tirar da lista de permitidos`);
+        assert.ok(!vivos.has(join(JS_ROOT, r)), `${r} passou a ser alcançável — tirar da lista de permitidos`);
+    }
+    for (const p of Object.keys(PASTAS_INALCANCAVEIS_PERMITIDAS)) {
+        const dentro = [...rel].filter((r) => r.startsWith(p));
+        assert.ok(dentro.length > 0, `a pasta ${p} já não existe — tirar das pastas permitidas`);
+        assert.ok(dentro.some((r) => !vivos.has(join(JS_ROOT, r))), `já tudo em ${p} é alcançável — tirar das pastas permitidas`);
+    }
+});
+
+test("alcançabilidade: a pasta permitida é só essa pasta", () => {
+    const pastas = { "Components/ui/v2/": "x" };
+    assert.ok(permitidoPorPasta("Components/ui/v2/card.jsx", pastas));
+    assert.ok(permitidoPorPasta("Components/ui/v2/sub/x.jsx", pastas));
+    assert.ok(!permitidoPorPasta("Components/ui/v2x/card.jsx", pastas));
+    assert.ok(!permitidoPorPasta("Components/ui/card.jsx", pastas));
+    assert.ok(!permitidoPorPasta("Pages/Components/ui/v2/card.jsx", pastas));
+});
+
+test("alcançabilidade: um import comentado não liga nada", () => {
+    const txt = '// import X from "@/Utils/orfao";\n/* import Y from "@/Utils/orfao2"; */\n{/* import Z from "@/Utils/orfao3" */}\nimport W from "@/Utils/real";\nconst g = import.meta.glob("./Pages/**/*.jsx"); import V from "@/Utils/real2";';
+    const specs = [...semComentarios(txt).matchAll(IMPORT)].map((m) => m[1]);
+    assert.deepEqual(specs, ["@/Utils/real", "@/Utils/real2"]);
 });

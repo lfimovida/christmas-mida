@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "synthetic": true,
+  "source": "fixture://lf-100513",
+  "records": [
+    {"kind":"invoice","provider":"recall-synthetic","account":"mida-meetings","service":"bot","external_id":"inv-oct-1","version":1,"from":"2026-10-01T00:00:00Z","until":"2026-11-01T00:00:00Z","currency":"EUR","payload":{"amount":"12.00","complete":true}},
+    {"kind":"usage","provider":"recall-synthetic","account":"mida-meetings","service":"bot","external_id":"usage-oct-1","version":1,"from":"2026-10-01T00:00:00Z","until":"2026-11-01T00:00:00Z","currency":null,"payload":{"quantity":"3600","unit":"second","complete":true,"observed":"3600","billable":"3000","estimated":"0","eligible":"3000"}},
+    {"kind":"credit","provider":"recall-synthetic","account":"mida-meetings","service":"bot","external_id":"credit-oct-1","version":1,"from":"2026-10-01T00:00:00Z","until":"2026-11-01T00:00:00Z","currency":null,"payload":{"granted":"8","balance":"2","unit":"hour","balance_status":"synthetic_confirmed","conditions":"Synthetic opening balance at validity start; bot seconds eligible only"}},
+    {"kind":"limit","provider":"*","account":"mida-meetings","service":"*","external_id":"limit-oct-eur","version":1,"from":"2026-10-01T00:00:00Z","until":"2026-11-01T00:00:00Z","currency":"EUR","payload":{"threshold":"10","basis":"estimated"}}
+  ]
+}

@@ -148,8 +148,8 @@ test('o rótulo do botão e a pergunta do modal existem num sítio só', () => {
 
 const MODAL_STUB = `
 import React from 'react';
-export default function Modal({ show, children }) {
-    return show ? React.createElement('dialog', null, children) : null;
+export default function Modal({ show, children, labelledBy, onEscape }) {
+    return show ? React.createElement('dialog', { 'aria-labelledby': labelledBy, onEscape }, children) : null;
 }
 `;
 const HEADLESS_STUB = `
@@ -235,6 +235,16 @@ const contactButton = (tree) => findAll(tree, (n) => n.type === 'button' && /Que
 const click = (node) => act(async () => { await node.props.onClick(); });
 const tick = (ms) => act(() => { mock.timers.tick(ms); });
 
+
+// LF-100369 D12 — o «Sim» confirmado mostra um passo de agradecimento; é o
+// «Fechar» dele que responde (fecha o modal e marca «Pedido registado»).
+async function agradecimentoEFechar(tree) {
+    assert.equal(heading(tree), 'Pedido registado', 'o agradecimento aparece depois de confirmar');
+    const status = findAll(dialog(tree), (n) => n.props?.role === 'status')[0];
+    assert.match(textOf(status), /Obrigado/);
+    await click(button(tree, 'Fechar'));
+}
+
 let setToken;
 function Outer({ initial }) {
     const [token, set] = React.useState(initial);
@@ -304,6 +314,7 @@ test('depois de «Não» o botão reabre no passo 1; depois de «Sim» confirmad
     const email = findAll(tree, (n) => n.type === 'input' && n.props.name === 'contact_email')[0];
     await act(() => email.props.onChange({ target: { value: 'ana@example.com' } }));
     await click(button(tree, 'Confirmar'));
+    await agradecimentoEFechar(tree);
     assertClosed(tree);
     assert.equal(posts.length, 2);
     assert.equal(posts[1].url, '/simulations.update-contact/tok-xyz', 'o «Sim» grava contra a mesma simulação');
@@ -332,6 +343,7 @@ test('uma nova simulação (token novo) recomeça o temporizador e a resposta', 
     const phone = findAll(tree, (n) => n.type === 'input' && n.props.name === 'contact_phone')[0];
     await act(() => phone.props.onChange({ target: { value: '912345678' } }));
     await click(button(tree, 'Confirmar'));
+    await agradecimentoEFechar(tree);
     assert.equal(textOf(contactButton(tree)), 'Pedido registado');
 
     await act(() => setToken('tok-2'));
@@ -536,6 +548,7 @@ test('passo 2: falha no «Confirmar» mostra a mensagem, deixa fechar e deixa te
 
     respond = OK;
     await click(button(tree, 'Confirmar'));
+    await agradecimentoEFechar(tree);
     assertClosed(tree);
     assert.equal(posts.at(-1).payload.email, 'ana@example.com');
     assert.equal(textOf(contactButton(tree)), 'Pedido registado');
@@ -655,3 +668,34 @@ test('uma nova simulação depois de «Fechar» volta a ter temporizador', async
     await tick(CONTACT_PROMPT_DELAY_MS);
     assert.equal(heading(tree), 'Deseja ser contactado?', 'o «Fechar» era da simulação anterior');
 });
+
+// ── LF-100369 D12 ───────────────────────────────────────────────────────────
+test('D12: o diálogo tem nome (o título do passo), e Esc no passo 1 é «Não, obrigado»', async () => {
+    const tree = await abrirPasso1('tok-d12');
+    const d = dialog(tree);
+    const titleId = d.props['aria-labelledby'];
+    assert.ok(titleId, 'âncora: aria-labelledby definido');
+    const titles = findAll(d, (n) => n.type === 'h2' && n.props.id === titleId);
+    assert.equal(titles.length, 1);
+    assert.equal(textOf(titles[0]), 'Deseja ser contactado?');
+
+    await act(async () => { await d.props.onEscape(); });
+    assert.deepEqual(posts.at(-1).payload, { wants_contact: false });
+    assertClosed(tree, 'Esc respondeu «Não» e fechou');
+});
+
+test('D12: sem email nem telefone, a mensagem fica junto aos campos e os dois ficam aria-invalid', async () => {
+    const tree = await abrirPasso1('tok-d12b');
+    await click(button(tree, 'Sim, contacte-me'));
+    const n = posts.length;
+    await click(button(tree, 'Confirmar'));
+    assert.equal(posts.length, n, 'validação local: nada foi enviado');
+    const inputs = ['contact_email', 'contact_phone'].map((name) => findAll(tree, (x) => x.type === 'input' && x.props.name === name)[0]);
+    for (const i of inputs) {
+        assert.equal(i.props['aria-invalid'], true);
+        assert.equal(i.props['aria-describedby'], 'contact-pref-error');
+    }
+    const err = findAll(tree, (x) => x.props?.id === 'contact-pref-error')[0];
+    assert.match(textOf(err), /email ou um telefone/);
+});
+

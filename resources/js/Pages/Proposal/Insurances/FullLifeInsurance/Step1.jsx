@@ -3,7 +3,7 @@ import { useForm, router } from "@inertiajs/react";
 import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";
 import { handleToast } from "@/Components/toast";
-import { saveDraftFromSession, isLocalStorageAvailable } from "@/Utils/draftStorage";
+import { saveDraftFromSession } from "@/Utils/draftStorage";
 import TextInput from "@/Components/TextInput";
 import DateInput from "@/Components/DateInput";
 import NotesInput from "@/Components/Proposals/NotesInput";
@@ -53,6 +53,7 @@ export default function FullLifeInsuranceStep1Form({
                         type="text"
                         name="insured_amount"
                         title="CAPITAL SEGURO"
+                        value={data.insured_amount}
                         onChange={(e) =>
                             setData("insured_amount", e.target.value)
                         }
@@ -66,6 +67,7 @@ export default function FullLifeInsuranceStep1Form({
                         type="text"
                         name="iban"
                         title="IBAN"
+                        value={data.iban}
                         onChange={(e) => setData("iban", e.target.value)}
                         errorMessage={errors.iban && "Insira o IBAN"}
                     />
@@ -76,7 +78,7 @@ export default function FullLifeInsuranceStep1Form({
                         </label>
                         <DateInput
                             name="start_date"
-                            className={`bg-gray-200 text-primary p-4 ${
+                            className={`bg-neutral-100 text-primary p-4 ${
                                 data.start_date !== "" && "font-semibold"
                             }`}
                             value={data.start_date}
@@ -97,6 +99,7 @@ export default function FullLifeInsuranceStep1Form({
                     <SingleSelectionInput
                         options={payment_splittings}
                         title="Fracionamento"
+                        value={data.payment_splitting}
                         errorMessage={
                             errors.payment_splitting &&
                             "Escolha um dos fracionamentos"
@@ -117,7 +120,7 @@ export default function FullLifeInsuranceStep1Form({
                         eloquent
                     />
 
-                    <NotesInput onChange={(data) => setData("notes", data)} />
+                    <NotesInput value={data.notes} onChange={(data) => setData("notes", data)} />
                 </div>
 
                 <div className="flex flex-wrap gap-2 mt-5">
@@ -126,18 +129,10 @@ export default function FullLifeInsuranceStep1Form({
                         type="button" 
                         onClick={async (e) => {
                             e.preventDefault();
-                            if (!isLocalStorageAvailable()) {
-                                handleToast({
-                                    message: 'O armazenamento local não está disponível. Não é possível guardar rascunhos.',
-                                    type: 'error',
-                                });
-                                return;
-                            }
-                            
                             try {
                                 await saveDraftFromSession(data, 'proposal.full-life-insurance-step-1');
                                 handleToast({
-                                    message: 'Rascunho guardado localmente com sucesso!',
+                                    message: 'Rascunho guardado na sua conta.',
                                     type: 'success',
                                 });
                             } catch (error) {

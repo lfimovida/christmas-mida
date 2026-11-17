@@ -28,6 +28,8 @@ class DatabaseSeeder extends Seeder
             HomeLifeInsuranceTypeSeeder::class,
             InsuranceRiskSeeder::class,
             RolesSeeder::class,
+            // LF-100495 — capacidades e atributos do papel (depois dos papéis).
+            CapabilitiesSeeder::class,
             MonthSeeder::class,
             InsurancePlanSeeder::class,
             HealthHospitalizationInsuranceCoverageSeeder::class,

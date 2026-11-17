@@ -346,9 +346,27 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
     ? (teamOverrideRatePct ? `PROCESSOS ATRIBUÍDOS (${teamOverrideRatePct}%)` : 'PROCESSOS ATRIBUÍDOS')
     : (teamOverrideRatePct ? `OVERRIDE DE EQUIPA (${teamOverrideRatePct}%)` : 'OVERRIDE DE EQUIPA');
 
-  // Total de comissão bruta apenas com apólices ativas (sem canceladas)
-  // For CreditTeamManager, teamOverrideTotal is > 0 and adds her management override.
-  const activeOnlyGrossCommission = personalTotalCommission + teamTotalCommission + walletTotalCommission + personalFundingCommission + teamFundingCommission + personalRoyal + teamRoyal + (bonusReceivable || 0) + teamOverrideTotal;
+  // Subtotal das linhas ativas (sem canceladas), cada uma já arredondada ao
+  // cêntimo. For CreditTeamManager, teamOverrideTotal is > 0 and adds her
+  // management override. É só o detalhe da tabela: NÃO é a comissão bruta.
+  const activeLinesSubtotal = personalTotalCommission + teamTotalCommission + walletTotalCommission + personalFundingCommission + teamFundingCommission + personalRoyal + teamRoyal + (bonusReceivable || 0) + teamOverrideTotal;
+
+  // LF-1599 — «Total de comissão bruta» é a bruta GRAVADA na geração, a mesma
+  // do ecrã e da Mida, de onde sai o líquido (bruta − retenção − desconto da
+  // dívida + ajustes). Já vem com as devoluções de canceladas e o rappel a
+  // devolver descontados, por isso essas linhas aparecem como informação e
+  // não se subtraem outra vez. A soma das linhas ficava abaixo do líquido
+  // (arredondamentos) e deixava as devoluções de fora.
+  const displayedGross = groupData?.gross_commission ?? activeLinesSubtotal;
+
+  // LF-1599 (validation) — the stored gross comes from unrounded amounts, the
+  // table subtotal from lines rounded to the cent, so they can differ by a few
+  // cents. Show that gap as its own line so the totals close on the page
+  // (subtotal − refunds − rappel to return + rounding = gross). Only a gap
+  // under 1 € is rounding; anything larger is not labelled as such.
+  const refundShown = groupData?.commission_refund_total ?? nonWalletRefundTotal;
+  const roundingGap = Math.round((displayedGross - (activeLinesSubtotal - refundShown - (bonusRefund || 0))) * 100) / 100;
+  const showRoundingGap = Math.abs(roundingGap) >= 0.01 && Math.abs(roundingGap) < 1;
 
   // Get user role label
   const userRole = groupData?.user?.role;
@@ -1011,10 +1029,10 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
 
             {/* TOTAL COMISSÃO BRUTA */}
             <View style={{ flexDirection: 'row', paddingVertical: 6, paddingHorizontal: 8, backgroundColor: '#333' }}>
-              <Text style={[styles.tableRowText, { width: '40%', fontWeight: 'bold', fontSize: 11 }]}>TOTAL COMISSÃO BRUTA</Text>
+              <Text style={[styles.tableRowText, { width: '40%', fontWeight: 'bold', fontSize: 11 }]}>SUBTOTAL DAS LINHAS ATIVAS</Text>
               <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right', fontWeight: 'bold' }]}>{formatarCurrency(personalTotalCharged + teamTotalCharged + walletTotalCharged)}</Text>
               <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right', fontWeight: 'bold' }]}>{formatarCurrency(grandTotalApi)}</Text>
-              <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right', fontWeight: 'bold', fontSize: 11 }]}>{formatarCurrency(activeOnlyGrossCommission)}</Text>
+              <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right', fontWeight: 'bold', fontSize: 11 }]}>{formatarCurrency(activeLinesSubtotal)}</Text>
             </View>
           </View>
 
@@ -1054,19 +1072,26 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
               </View>
               <View style={{ flexDirection: 'row', marginBottom: 3 }}>
                 <Text style={[styles.totalLabel, { width: '65%' }]}>Total de comissão bruta:</Text>
-                <Text style={[styles.totalValue, { width: '35%' }]}>{formatarCurrency(activeOnlyGrossCommission)}</Text>
+                <Text style={[styles.totalValue, { width: '35%' }]}>{formatarCurrency(displayedGross)}</Text>
               </View>
+              {showRoundingGap && (
+                <View style={{ flexDirection: 'row', marginBottom: 3 }}>
+                  <Text style={[styles.totalLabel, { width: '65%' }]}>Arredondamentos (já incluídos na bruta):</Text>
+                  <Text style={[styles.totalValue, { width: '35%' }]}>{roundingGap > 0 ? '+' : ''}{formatarCurrency(roundingGap)}</Text>
+                </View>
+              )}
               <View style={{ flexDirection: 'row', marginBottom: 3 }}>
-                <Text style={[styles.totalLabel, { width: '65%' }]}>Comissão a devolver:</Text>
-                {/* Show the full commission_refund_total (includes wallet
-                   cancellations) so the displayed math approximately reaches
-                   the Total Líquido below. Falls back to nonWalletRefundTotal
+                <Text style={[styles.totalLabel, { width: '65%' }]}>Comissão a devolver (já descontada na bruta):</Text>
+                {/* The full commission_refund_total (includes wallet
+                   cancellations). LF-1599: the gross above is the stored one,
+                   which already has it subtracted — shown for information,
+                   not to subtract again. Falls back to nonWalletRefundTotal
                    if the API didn't include the field. */}
                 <Text style={[styles.totalValue, { width: '35%' }]}>{formatarCurrency(groupData?.commission_refund_total ?? nonWalletRefundTotal)}</Text>
               </View>
               {bonusRefund > 0 && (
                 <View style={{ flexDirection: 'row', marginBottom: 3 }}>
-                  <Text style={[styles.totalLabel, { width: '65%' }]}>Rappel a devolver:</Text>
+                  <Text style={[styles.totalLabel, { width: '65%' }]}>Rappel a devolver (já descontado na bruta):</Text>
                   <Text style={[styles.totalValue, { width: '35%', color: '#FF6B6B' }]}>{formatarCurrency(bonusRefund)}</Text>
                 </View>
               )}
@@ -1245,29 +1270,27 @@ const ComissionPdfGenerator = ({ groupData, commissions, fundings = [], fundingT
         <div className="flex flex-col space-y-6">
           <div className="flex items-center justify-between">
             <h3 className="text-base font-semibold text-primary">Resumo de comissões</h3>
-            <span className="text-sm text-slate-500">
+            <span className="text-sm text-neutral-600">
               Total: {formatarCurrency(groupData?.total_value || 0)}
             </span>
           </div>
 
-          <div className="bg-slate-50 p-4 rounded-md border border-slate-200">
-            <p className="text-sm text-slate-600 mb-4">
+          <div className="bg-neutral-50 p-4 rounded-lg border border-neutral-100">
+            <p className="text-sm text-neutral-700 mb-4">
               Gere o resumo deste grupo de comissões em formato PDF para download, visualização ou salvamento no sistema.
             </p>
 
             <div className="flex flex-col items-start justify-start ">
               <div className="text-sm">
                 <p className="font-medium text-primary">Grupo: {groupData?.name}</p>
-                <p className="text-slate-500">Comissões: {commissions?.length || 0}</p>
-                <p className="text-slate-500">Data: {formatDatePt(groupData?.publication_date || new Date())}</p>
+                <p className="text-neutral-600">Comissões: {commissions?.length || 0}</p>
+                <p className="text-neutral-600">Data: {formatDatePt(groupData?.publication_date || new Date())}</p>
               </div>
 
               <div className="flex gap-2 flex-col w-full mt-4">
-                <Button
+                <Button variant="dark" size="sm"
                   onClick={handlePreviewPdf}
                   disabled={isGenerating}
-                  className="bg-primary hover:bg-blue-600 text-white"
-                  size="sm"
                 >
                   {isGenerating ? (
                     <>
@@ -1282,11 +1305,9 @@ const ComissionPdfGenerator = ({ groupData, commissions, fundings = [], fundingT
                   )}
                 </Button>
 
-                <Button
+                <Button variant="primary" size="sm"
                   onClick={handleDownloadPdf}
                   disabled={isGenerating}
-                  className="bg-green-600 hover:bg-green-700 text-white"
-                  size="sm"
                 >
                   <Download className="mr-2 h-4 w-4" />
                   Download
@@ -1296,12 +1317,12 @@ const ComissionPdfGenerator = ({ groupData, commissions, fundings = [], fundingT
             </div>
           </div>
 
-          <div className="bg-blue-50 p-4 rounded-md border border-blue-200">
+          <div className="bg-blue-50 p-4 rounded-lg border border-blue-200">
             <div className="flex items-start space-x-3">
 
               <div>
                 <h4 className="text-sm font-medium text-primary">Informação</h4>
-                <p className="text-xs text-slate-600 mt-1">
+                <p className="text-xs text-neutral-700 mt-1">
                   Este recibo contém todas as comissões agrupadas neste grupo. Após gerar o recibo,
                   você pode visualizá-lo, baixá-lo ou salvá-lo no sistema para referência futura.
                 </p>

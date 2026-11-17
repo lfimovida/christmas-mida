@@ -56,10 +56,10 @@ export default function Show({ auth, quiz, isAcademyDirector = false, isTrainer 
     // Determine creator display text
     const getCreatorDisplay = () => {
         if (quiz.is_created_by_current_user) {
-            return <span className="text-gray-700 font-medium">Eu</span>;
+            return <span className="text-neutral-800 font-medium">Eu</span>;
         }
         if (quiz.is_academy_director_quiz) {
-            return <span className="text-accent font-semibold">Diretor da Academia</span>;
+            return <span className="text-accent-ink font-semibold">Diretor da Academia</span>;
         }
         return quiz.trainer?.user?.name || '-';
     };
@@ -82,7 +82,7 @@ export default function Show({ auth, quiz, isAcademyDirector = false, isTrainer 
                     {/* Page Header */}
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
                         <div>
-                            <h2 className="font-semibold text-2xl text-gray-800 leading-tight">
+                            <h2 className="font-semibold text-2xl text-neutral-900 leading-tight">
                                 {quiz.titulo}
                                 {!quiz.is_active && (
                                     <span className="ml-3 px-3 py-1 rounded-full text-sm bg-amber-100 text-amber-800">
@@ -95,13 +95,9 @@ export default function Show({ auth, quiz, isAcademyDirector = false, isTrainer 
                             {(isAcademyDirector || (isTrainer && canEdit)) && (
                                 <>
                                     {quiz.is_active && (
-                                        <Link href={route(`${routePrefix}.assign-form`, quiz.id)}>
-                                            <PrimaryButton>Atribuir</PrimaryButton>
-                                        </Link>
+                                        <PrimaryButton href={route(`${routePrefix}.assign-form`, quiz.id)}>Atribuir</PrimaryButton>
                                     )}
-                                    <Link href={route(`${routePrefix}.edit`, quiz.id)}>
-                                        <SecondaryButton>Editar</SecondaryButton>
-                                    </Link>
+                                    <SecondaryButton href={route(`${routePrefix}.edit`, quiz.id)}>Editar</SecondaryButton>
                                     {/* Actions Dropdown */}
                                     <div className="relative" ref={menuRef}>
                                         <SecondaryButton
@@ -114,11 +110,11 @@ export default function Show({ auth, quiz, isAcademyDirector = false, isTrainer 
                                         </SecondaryButton>
 
                                         {showActionsMenu && (
-                                            <div className="absolute right-0 mt-2 w-48 bg-white rounded-md shadow-lg z-10 border border-gray-200">
+                                            <div className="absolute right-0 mt-2 w-48 bg-white rounded-lg shadow-lg z-10 border border-neutral-100">
                                                 <div className="py-1">
                                                     <button
                                                         onClick={handleToggleArchive}
-                                                        className="w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 flex items-center gap-2"
+                                                        className="w-full text-left px-4 py-2 text-sm text-neutral-800 hover:bg-neutral-50 flex items-center gap-2"
                                                     >
                                                         {quiz.is_active ? (
                                                             <>
@@ -152,9 +148,7 @@ export default function Show({ auth, quiz, isAcademyDirector = false, isTrainer 
                                     </div>
                                 </>
                             )}
-                            <Link href={route(`${routePrefix}.index`)}>
-                                <SecondaryButton>Voltar</SecondaryButton>
-                            </Link>
+                            <SecondaryButton href={route(`${routePrefix}.index`)}>Voltar</SecondaryButton>
                         </div>
                     </div>
 
@@ -163,26 +157,26 @@ export default function Show({ auth, quiz, isAcademyDirector = false, isTrainer 
                         <h3 className="text-lg font-semibold mb-4">Informações do Teste de Avaliação</h3>
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                             <div>
-                                <span className="text-sm text-gray-500">Módulo</span>
+                                <span className="text-sm text-neutral-600">Módulo</span>
                                 <p className="font-medium">{quiz.module?.nome || '-'}</p>
                             </div>
                             <div>
-                                <span className="text-sm text-gray-500">Formador</span>
+                                <span className="text-sm text-neutral-600">Formador</span>
                                 <p className="font-medium">
                                     {getCreatorDisplay()}
                                 </p>
                             </div>
                             <div>
-                                <span className="text-sm text-gray-500">Pontuação Máxima</span>
+                                <span className="text-sm text-neutral-600">Pontuação Máxima</span>
                                 <p className="font-medium">{quiz.pontuacao_maxima}</p>
                             </div>
                             <div>
-                                <span className="text-sm text-gray-500">Tempo Limite</span>
+                                <span className="text-sm text-neutral-600">Tempo Limite</span>
                                 <p className="font-medium">{quiz.tempo_limite ? `${quiz.tempo_limite} minutos` : 'Sem limite'}</p>
                             </div>
                             {quiz.descricao && (
                                 <div className="sm:col-span-2">
-                                    <span className="text-sm text-gray-500">Descrição</span>
+                                    <span className="text-sm text-neutral-600">Descrição</span>
                                     <p className="font-medium">{quiz.descricao}</p>
                                 </div>
                             )}
@@ -194,14 +188,14 @@ export default function Show({ auth, quiz, isAcademyDirector = false, isTrainer 
                         <h3 className="text-lg font-semibold mb-4">
                             Estrutura do Teste de Avaliação
                             {quiz.sections && quiz.sections.length > 0 && (
-                                <span className="ml-2 px-2 py-1 rounded text-sm bg-blue-100 text-blue-800">
+                                <span className="ml-2 px-2 py-1 rounded-lg text-sm bg-blue-100 text-blue-800">
                                     {quiz.sections.length} {quiz.sections.length === 1 ? 'secção' : 'secções'}
                                 </span>
                             )}
                         </h3>
 
                         {(!quiz.sections || quiz.sections.length === 0) && (!quiz.questions || quiz.questions.length === 0) ? (
-                            <p className="text-gray-500 text-center py-8">Nenhuma secção ou pergunta adicionada a este teste de avaliação.</p>
+                            <p className="text-neutral-600 text-center py-8">Nenhuma secção ou pergunta adicionada a este teste de avaliação.</p>
                         ) : (
                             <div className="space-y-6">
                                 {quiz.sections && quiz.sections.length > 0 ? (
@@ -229,14 +223,14 @@ export default function Show({ auth, quiz, isAcademyDirector = false, isTrainer 
                                                     {sectionQuestions.length > 0 ? (
                                                         <div className="space-y-4 mt-4">
                                                             {sectionQuestions.map((question, qIndex) => (
-                                                                <div key={question.id} className="border border-gray-200 rounded-lg p-4 bg-white">
+                                                                <div key={question.id} className="border border-neutral-100 rounded-lg p-4 bg-white">
                                                                     <div className="flex justify-between items-start mb-2">
-                                                                        <span className="text-sm text-gray-500">Pergunta {qIndex + 1}</span>
+                                                                        <span className="text-sm text-neutral-600">Pergunta {qIndex + 1}</span>
                                                                         <div className="flex gap-2">
-                                                                            <span className="text-xs bg-blue-100 text-blue-800 px-2 py-1 rounded">
+                                                                            <span className="text-xs bg-blue-100 text-blue-800 px-2 py-1 rounded-lg">
                                                                                 {getQuestionTypeLabel(question.tipo)}
                                                                             </span>
-                                                                            <span className="text-xs bg-gray-100 text-gray-800 px-2 py-1 rounded">
+                                                                            <span className="text-xs bg-neutral-50 text-neutral-900 px-2 py-1 rounded-lg">
                                                                                 {question.pontuacao} pts
                                                                             </span>
                                                                         </div>
@@ -248,12 +242,12 @@ export default function Show({ auth, quiz, isAcademyDirector = false, isTrainer 
                                                                             {question.options.map((option) => (
                                                                                 <div
                                                                                     key={option.id}
-                                                                                    className={`flex items-center gap-2 p-2 rounded ${
+                                                                                    className={`flex items-center gap-2 p-2 rounded-lg ${
                                                                                         option.is_other_option
                                                                                             ? 'bg-amber-50 border border-amber-300'
                                                                                             : option.is_correct
                                                                                                 ? 'bg-green-50 border border-green-200'
-                                                                                                : 'bg-gray-50'
+                                                                                                : 'bg-neutral-50'
                                                                                     }`}
                                                                                 >
                                                                                     {option.is_other_option ? (
@@ -266,7 +260,7 @@ export default function Show({ auth, quiz, isAcademyDirector = false, isTrainer 
                                                                                         </>
                                                                                     ) : (
                                                                                         <>
-                                                                                            <span className={`w-2 h-2 rounded-full ${option.is_correct ? 'bg-green-500' : 'bg-gray-300'}`}></span>
+                                                                                            <span className={`w-2 h-2 rounded-full ${option.is_correct ? 'bg-green-500' : 'bg-neutral-200'}`}></span>
                                                                                             <span className={option.is_correct ? 'text-green-800 font-medium' : ''}>{option.opcao}</span>
                                                                                             {option.is_correct && (
                                                                                                 <span className="text-xs text-green-600 ml-auto">Correta</span>
@@ -290,14 +284,14 @@ export default function Show({ auth, quiz, isAcademyDirector = false, isTrainer 
                                     // Fallback: show questions without sections (shouldn't happen with new logic, but keeping for safety)
                                     <div className="space-y-4">
                                         {quiz.questions && quiz.questions.map((question, index) => (
-                                            <div key={question.id} className="border border-gray-200 rounded-lg p-4">
+                                            <div key={question.id} className="border border-neutral-100 rounded-lg p-4">
                                                 <div className="flex justify-between items-start mb-2">
-                                                    <span className="text-sm text-gray-500">Pergunta {index + 1}</span>
+                                                    <span className="text-sm text-neutral-600">Pergunta {index + 1}</span>
                                                     <div className="flex gap-2">
-                                                        <span className="text-xs bg-blue-100 text-blue-800 px-2 py-1 rounded">
+                                                        <span className="text-xs bg-blue-100 text-blue-800 px-2 py-1 rounded-lg">
                                                             {getQuestionTypeLabel(question.tipo)}
                                                         </span>
-                                                        <span className="text-xs bg-gray-100 text-gray-800 px-2 py-1 rounded">
+                                                        <span className="text-xs bg-neutral-50 text-neutral-900 px-2 py-1 rounded-lg">
                                                             {question.pontuacao} pts
                                                         </span>
                                                     </div>
@@ -309,12 +303,12 @@ export default function Show({ auth, quiz, isAcademyDirector = false, isTrainer 
                                                         {question.options.map((option) => (
                                                             <div
                                                                 key={option.id}
-                                                                className={`flex items-center gap-2 p-2 rounded ${
+                                                                className={`flex items-center gap-2 p-2 rounded-lg ${
                                                                     option.is_other_option
                                                                         ? 'bg-amber-50 border border-amber-300'
                                                                         : option.is_correct
                                                                             ? 'bg-green-50 border border-green-200'
-                                                                            : 'bg-gray-50'
+                                                                            : 'bg-neutral-50'
                                                                 }`}
                                                             >
                                                                 {option.is_other_option ? (
@@ -327,7 +321,7 @@ export default function Show({ auth, quiz, isAcademyDirector = false, isTrainer 
                                                                     </>
                                                                 ) : (
                                                                     <>
-                                                                        <span className={`w-2 h-2 rounded-full ${option.is_correct ? 'bg-green-500' : 'bg-gray-300'}`}></span>
+                                                                        <span className={`w-2 h-2 rounded-full ${option.is_correct ? 'bg-green-500' : 'bg-neutral-200'}`}></span>
                                                                         <span className={option.is_correct ? 'text-green-800 font-medium' : ''}>{option.opcao}</span>
                                                                         {option.is_correct && (
                                                                             <span className="text-xs text-green-600 ml-auto">Correta</span>
@@ -352,8 +346,8 @@ export default function Show({ auth, quiz, isAcademyDirector = false, isTrainer 
             <Modal show={!!confirmState} onClose={() => setConfirmState(null)} maxWidth="md">
                 {confirmState && (
                     <div className="p-6">
-                        <h3 className="text-lg font-semibold text-gray-900 mb-4">{confirmState.title}</h3>
-                        <p className="text-gray-600 mb-6">{confirmState.message}</p>
+                        <h3 className="text-lg font-semibold text-neutral-900 mb-4">{confirmState.title}</h3>
+                        <p className="text-neutral-700 mb-6">{confirmState.message}</p>
                         <div className="flex justify-end gap-4">
                             <SecondaryButton onClick={() => setConfirmState(null)}>Cancelar</SecondaryButton>
                             {confirmState.danger ? (

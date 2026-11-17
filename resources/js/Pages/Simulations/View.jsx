@@ -46,7 +46,7 @@ export default function SimulationView({ auth, simulation, micrositeConsultorNam
             <AuthenticatedLayout
                 user={auth.user}
                 header={
-                    <h2 className="font-semibold text-xl text-gray-800 leading-tight">
+                    <h2 className="font-semibold text-xl text-neutral-900 leading-tight">
                         Detalhes da Simulação
                     </h2>
                 }
@@ -56,45 +56,45 @@ export default function SimulationView({ auth, simulation, micrositeConsultorNam
                         <div className="mb-6">
                             <Link
                                 href={route("simulations.index")}
-                                className="text-lf-blue hover:text-lf-orange font-bold"
+                                className="text-primary hover:text-accent-ink font-bold"
                             >
                                 ← Voltar à lista
                             </Link>
                         </div>
 
                         <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg">
-                            <div className="p-6 text-gray-900">
+                            <div className="p-6 text-neutral-900">
                                 <h1 className="text-3xl font-bold text-primary mb-6">
                                     {getSimulationTypeName(simulation.simulation_type)}
                                 </h1>
                                 
                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
                                     <div>
-                                        <p className="text-sm text-gray-600 mb-1">Data da Simulação</p>
+                                        <p className="text-sm text-neutral-700 mb-1">Data da Simulação</p>
                                         <p className="font-semibold text-primary">
                                             {formatDate(simulation.created_at)}
                                         </p>
                                     </div>
                                     {simulation.email && (
                                         <div>
-                                            <p className="text-sm text-gray-600 mb-1">Email</p>
+                                            <p className="text-sm text-neutral-700 mb-1">Email</p>
                                             <p className="font-semibold text-primary">{simulation.email}</p>
                                         </div>
                                     )}
                                     {simulation.phone && (
                                         <div>
-                                            <p className="text-sm text-gray-600 mb-1">Telefone</p>
+                                            <p className="text-sm text-neutral-700 mb-1">Telefone</p>
                                             <p className="font-semibold text-primary">{simulation.phone}</p>
                                         </div>
                                     )}
                                     {simulation.is_public && (
                                         <div>
-                                            <p className="text-sm text-gray-600 mb-1">Deseja ser contactado?</p>
+                                            <p className="text-sm text-neutral-700 mb-1">Deseja ser contactado?</p>
                                             <p className="font-semibold text-primary">
                                                 {simulation.wants_contact ? (
                                                     <span className="text-green-600">✓ Sim</span>
                                                 ) : (
-                                                    <span className="text-gray-500">✗ Não</span>
+                                                    <span className="text-neutral-600">✗ Não</span>
                                                 )}
                                             </p>
                                         </div>
@@ -107,16 +107,16 @@ export default function SimulationView({ auth, simulation, micrositeConsultorNam
                                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                             {simulation.premium_total && (
                                                 <div>
-                                                    <p className="text-sm text-gray-600 mb-1">Prémio Total Anual</p>
-                                                    <p className="text-xl font-bold text-lf-blue">
+                                                    <p className="text-sm text-neutral-700 mb-1">Prémio Total Anual</p>
+                                                    <p className="text-xl font-bold text-primary">
                                                         {formatCurrency(simulation.premium_total)}
                                                     </p>
                                                 </div>
                                             )}
                                             {simulation.premium_fractioned && (
                                                 <div>
-                                                    <p className="text-sm text-gray-600 mb-1">Prémio Fracionado</p>
-                                                    <p className="text-xl font-bold text-lf-blue">
+                                                    <p className="text-sm text-neutral-700 mb-1">Prémio Fracionado</p>
+                                                    <p className="text-xl font-bold text-primary">
                                                         {formatCurrency(simulation.premium_fractioned)}
                                                     </p>
                                                 </div>
@@ -130,11 +130,11 @@ export default function SimulationView({ auth, simulation, micrositeConsultorNam
                                     numa linha própria, fora dos dados do cliente. */}
                                 {micrositeConsultorName && (
                                     <div className="border-t pt-6 mb-6">
-                                        <p className="text-sm text-gray-600 mb-1">Consultor do microsite</p>
+                                        <p className="text-sm text-neutral-700 mb-1">Consultor do microsite</p>
                                         <p className="font-semibold text-primary">
                                             {micrositeConsultorName}
                                             {!micrositeConsultorActive && (
-                                                <span className="ml-1 font-normal text-gray-500">(já não é consultor)</span>
+                                                <span className="ml-1 font-normal text-neutral-600">(já não é consultor)</span>
                                             )}
                                         </p>
                                     </div>
@@ -142,7 +142,7 @@ export default function SimulationView({ auth, simulation, micrositeConsultorNam
 
                                 <div className="border-t pt-6">
                                     <h3 className="text-lg font-bold text-primary mb-4">Dados do Formulário</h3>
-                                    <div className="bg-gray-50 rounded-lg p-4">
+                                    <div className="bg-neutral-50 rounded-lg p-4">
                                         {Object.keys(formData).length > 0 ? (
                                             <div className="space-y-3">
                                                 {Object.entries(formData).map(([key, value]) => {
@@ -182,11 +182,11 @@ export default function SimulationView({ auth, simulation, micrositeConsultorNam
                                                     };
                                                     
                                                     return (
-                                                        <div key={key} className="border-b border-gray-200 pb-2 last:border-b-0">
-                                                            <p className="text-sm font-semibold text-gray-700 mb-1">
+                                                        <div key={key} className="border-b border-neutral-100 pb-2 last:border-b-0">
+                                                            <p className="text-sm font-semibold text-neutral-800 mb-1">
                                                                 {formatKey(key)}:
                                                             </p>
-                                                            <p className="text-sm text-gray-900 ml-4">
+                                                            <p className="text-sm text-neutral-900 ml-4">
                                                                 {formatValue(value)}
                                                             </p>
                                                         </div>
@@ -194,7 +194,7 @@ export default function SimulationView({ auth, simulation, micrositeConsultorNam
                                                 })}
                                             </div>
                                         ) : (
-                                            <p className="text-sm text-gray-500">Nenhum dado disponível</p>
+                                            <p className="text-sm text-neutral-600">Nenhum dado disponível</p>
                                         )}
                                     </div>
                                 </div>
@@ -202,7 +202,7 @@ export default function SimulationView({ auth, simulation, micrositeConsultorNam
                                 {apiResponse && Object.keys(apiResponse).length > 0 && (
                                     <div className="border-t pt-6 mt-6">
                                         <h3 className="text-lg font-bold text-primary mb-4">Resposta da API</h3>
-                                        <div className="bg-gray-50 rounded-lg p-4">
+                                        <div className="bg-neutral-50 rounded-lg p-4">
                                             <pre className="text-xs overflow-auto">
                                                 {JSON.stringify(apiResponse, null, 2)}
                                             </pre>

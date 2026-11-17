@@ -63,7 +63,7 @@ export default function NewsCreate({ auth, categories }) {
                 user={auth.user}
                 news={false}
                 header={
-                    <h2 className="font-semibold text-xl text-gray-800 leading-tight">
+                    <h2 className="font-semibold text-xl text-neutral-900 leading-tight">
                         Criar Nova Notícia
                     </h2>
                 }
@@ -113,14 +113,14 @@ export default function NewsCreate({ auth, categories }) {
                                     type="file"
                                     accept="image/*"
                                     onChange={handleImageChange}
-                                    className="rounded-3xl mt-1 block w-full bg-primary-light text-black border-none focus:border-none focus:ring-0"
+                                    className="rounded-full mt-1 block w-full bg-primary-light text-black border-none focus:border-none focus:ring-0"
                                 />
                                 {errors.image && (
                                     <span className="text-red-500 text-xs mt-1">{errors.image}</span>
                                 )}
                                 {data.image && (
                                     <div className="mt-2">
-                                        <p className="text-sm text-gray-600">
+                                        <p className="text-sm text-neutral-700">
                                             Ficheiro selecionado: {data.image.name}
                                         </p>
                                     </div>

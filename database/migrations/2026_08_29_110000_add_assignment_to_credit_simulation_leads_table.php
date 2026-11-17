@@ -40,10 +40,12 @@ return new class extends Migration
     public function down(): void
     {
         Schema::table('credit_simulation_leads', function (Blueprint $table) {
+            // LF-100189 — a FK primeiro: enquanto existe, o MariaDB usa este
+            // índice para ela e recusa apagá-lo (erro 1553).
+            $table->dropForeign(['assigned_user_id']);
             $table->dropIndex('csl_assigned_user_idx');
             $table->dropConstrainedForeignId('assigned_by');
-            $table->dropConstrainedForeignId('assigned_user_id');
-            $table->dropColumn('assigned_at');
+            $table->dropColumn(['assigned_user_id', 'assigned_at']);
         });
     }
 };

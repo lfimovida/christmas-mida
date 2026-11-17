@@ -83,6 +83,12 @@ class AcademyClass extends Model
         return $this->hasMany(AcademyClassEnrollment::class, 'class_id');
     }
 
+    /** LF-100440 — as inscrições que contam: exclui os formandos que desistiram. */
+    public function activeEnrollments()
+    {
+        return $this->enrollments()->active();
+    }
+
     public function schedules()
     {
         return $this->hasMany(AcademySchedule::class, 'class_id');

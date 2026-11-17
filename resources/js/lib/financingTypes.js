@@ -28,7 +28,32 @@ export const FINANCING_TYPES = [
     { value: "Crédito Pessoal", label: "Crédito Pessoal (Novo Banco)" },
     // Produto empresarial — sem banco exclusivo.
     { value: "Crédito ao Consumo", label: "Crédito ao Consumo (Empresarial)" },
+    // LF-1494: company credit secured by a mortgage. Back office only, credit
+    // management only; the holders are the managing partners.
+    { value: "Crédito Empresarial", label: "Crédito Empresarial (Hipotecário)", company: true, backOfficeOnly: true },
 ];
+
+/** Roles that may pick a backOfficeOnly type (FinancingType::BACK_OFFICE_ROLES). */
+export const BACK_OFFICE_FINANCING_ROLES = ["CreditManager", "CreditTeamManager", "CEO"];
+
+/**
+ * The types a dropdown may offer. The public form and the emission wizard pass
+ * no role and never get a backOfficeOnly type; the back office passes the
+ * user's role. `current` keeps a stored type selectable so a process of that
+ * type still renders its own value.
+ *
+ * @param {{ role?: ?string, current?: ?string }} [opts]
+ */
+export function financingTypesFor({ role = null, current = null } = {}) {
+    const canBackOffice = role !== null && BACK_OFFICE_FINANCING_ROLES.includes(role);
+
+    return FINANCING_TYPES.filter((t) => !t.backOfficeOnly || canBackOffice || t.value === current);
+}
+
+/** Is this stored type a company type (company data + sócios-gerentes)? */
+export function isCompanyFinancingType(value) {
+    return FINANCING_TYPES.some((t) => t.value === value && t.company);
+}
 
 /**
  * How to write a stored financing type on screen.

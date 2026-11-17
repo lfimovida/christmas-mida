@@ -22,6 +22,7 @@ import { format, parseISO, startOfMonth, endOfMonth } from "date-fns";
 import { formatDatePt } from "@/lib/formatPtDate";
 import FilterBadge from "@/Components/Dashboard/FilterBadge";
 import InfoTip from "@/Components/InfoTip";
+import { formatMoneyPt, formatNumberPt } from "@/lib/formatPt";
 
 // The ⓘ texts of this tab, in one place so the reference table in
 // docs/dashboards/consultor.md and the screen cannot drift apart (LF-1390).
@@ -30,11 +31,11 @@ const PERIOD_NOTE = "Por defeito conta o mês atual; «Desde sempre» retira o l
 
 const HINTS = {
     wallet:
-        "Soma da API (base + complementar) de todas as tuas apólices sem data de cancelamento, desde a data de início da tua carteira, sem limite de período. O valor à direita é o limiar de desbloqueio da carteira pessoal (20 000 API por defeito; pode ter um valor individual). O desbloqueio propriamente dito é calculado na geração de comissões sobre os 12 meses a partir dessa data — por isso a barra pode encher antes de a carteira desbloquear.",
+        "Soma da API (base + complementar) de todas as tuas apólices sem data de cancelamento, desde a data de início da tua carteira, sem limite de período. O valor à direita é o limiar de desbloqueio da carteira pessoal (20.000 API por defeito; pode ter um valor individual). O desbloqueio propriamente dito é calculado na geração de comissões sobre os 12 meses a partir dessa data — por isso a barra pode encher antes de a carteira desbloquear.",
     // Names the first day of the window when the server sends it (LF-1390:
     // 12 meses móveis, decided by André on 21/09/2026).
     fundingTarget: (from) =>
-        `Soma do valor das escrituras registadas pela Direção Financeira em teu nome nos últimos 12 meses (12 meses móveis${from ? `, desde ${formatDatePt(parseISO(from))}` : ""}), comparada com a meta de financiamentos da L&F para 12 meses (375 000 € por defeito). Cada escritura conta durante um ano a partir da sua data, por isso a barra não volta a zero em janeiro. Escrituras feitas mas ainda por registar não entram.`,
+        `Soma do valor das escrituras registadas pela Direção Financeira em teu nome nos últimos 12 meses (12 meses móveis${from ? `, desde ${formatDatePt(parseISO(from))}` : ""}), comparada com a meta de financiamentos da L&F para 12 meses (375.000 € por defeito). Cada escritura conta durante um ano a partir da sua data, por isso a barra não volta a zero em janeiro. Escrituras feitas mas ainda por registar não entram.`,
     activePolicies:
         `Apólices tuas no estado «Ativa» e sem data de cancelamento. Período pela data de início da apólice. ${PERIOD_NOTE}`,
     cancelledPolicies:
@@ -180,8 +181,8 @@ export default function PersonalDashboard({ resultados }) {
     // it defaults to the whole team, so a personal count of 5 opened a list of 6.
     // The status id pre-selects the list's own status filter, so "Canceladas"
     // lands on cancelled policies rather than on everything.
-    // No link where «Rever Propostas» refuses the viewer (the Coordenador
-    // Nacional — NationalCoordinatorBlockedRoutes): the counter stays, unlinked.
+    // No link where «Rever Propostas» refuses the viewer (ReviewProposalsAccess;
+    // the Coordenador Nacional is served again since LF-1503): the counter stays, unlinked.
     const canReview = usePage().props?.routeAccess?.reviewProposals !== false;
 
     const policiesLink = (policyStatusId = null) => canReview && route('proposal.review', {
@@ -249,7 +250,7 @@ export default function PersonalDashboard({ resultados }) {
     const objectiveDefaults = ["leads-crm", "leads", "at-risk", "calendar"];
 
     return (
-        <div className="py-6 sm:py-8 md:py-12 px-4 sm:px-6 md:px-12 lg:px-20 bg-white rounded-3xl rounded-tr-none flex flex-col">
+        <div className="py-6 sm:py-8 md:py-12 px-4 sm:px-6 md:px-12 lg:px-20 bg-white rounded-2xl rounded-tr-none flex flex-col">
             <div className="w-full h-full flex flex-col items-center" data-dashboard-card="Carteira pessoal">
                 {/* Both states are STATEMENTS, deliberately — not the question
                     this used to ask ("Quanto falta para o desbloqueio da tua
@@ -274,8 +275,8 @@ export default function PersonalDashboard({ resultados }) {
                     that is the only place it is shown. */}
                 <span className="inline-flex items-center gap-1.5">
                     {walletUnlocked ? (
-                        <span className="text-center text-xs text-green-600 font-bold">
-                            ✓ Carteira pessoal desbloqueada aos {maxValueAPI.toLocaleString("de-DE")} API
+                        <span className="text-center text-xs text-green-700 font-bold">
+                            ✓ Carteira pessoal desbloqueada aos {formatNumberPt(maxValueAPI)} API
                         </span>
                     ) : (
                         <span className="text-center text-xs">
@@ -296,9 +297,9 @@ export default function PersonalDashboard({ resultados }) {
                             figure printed inside it came out as "8…". Below a
                             quarter it moves outside, in dark text. */}
                         {percentageAPI >= 25 && (
-                            <div className="text-center absolute inset-0 flex justify-center items-center px-2 sm:px-4 text-white text-sm sm:text-lg md:text-xl font-bold">
+                            <div className="text-center absolute inset-0 flex justify-center items-center px-2 sm:px-4 text-accent-foreground text-sm sm:text-lg md:text-xl font-bold">
                                 <span className="truncate">
-                                    {currentValueAPI.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} API
+                                    {formatNumberPt(currentValueAPI, { min: 2, max: 2 })} API
                                 </span>
                             </div>
                         )}
@@ -310,7 +311,7 @@ export default function PersonalDashboard({ resultados }) {
                             style={{ left: `calc(${percentageAPI}% + 0.75rem)` }}
                         >
                             <span className="text-primary font-bold text-sm sm:text-lg md:text-xl whitespace-nowrap">
-                                {currentValueAPI.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} API
+                                {formatNumberPt(currentValueAPI, { min: 2, max: 2 })} API
                             </span>
                         </div>
                     )}
@@ -321,7 +322,7 @@ export default function PersonalDashboard({ resultados }) {
                     {!walletUnlocked && (
                         <div className="text-center absolute inset-0 flex justify-end items-center px-2 sm:px-4 text-white font-bold text-sm sm:text-lg md:text-xl">
                             <span className="text-primary truncate">
-                                {maxValueAPI.toLocaleString("de-DE")} API
+                                {formatNumberPt(maxValueAPI)} API
                             </span>
                         </div>
                     )}
@@ -343,11 +344,11 @@ export default function PersonalDashboard({ resultados }) {
                     exact fault the wallet caption had. */}
                 <span className="inline-flex items-center gap-1.5">
                     {fundingReached ? (
-                        <span className="text-center text-xs text-green-600 font-bold">
-                            ✓ Meta da L&amp;F de financiamentos dos últimos 12 meses atingida — {maxValueFunding.toLocaleString("de-DE")} €
+                        <span className="text-center text-xs text-green-700 font-bold">
+                            ✓ Meta da L&amp;F de financiamentos dos últimos 12 meses atingida — {formatMoneyPt(maxValueFunding)}
                         </span>
                     ) : (
-                        <span className="text-center text-xs">Quanto te falta para atingir a meta da L&amp;F de financiamentos dos últimos 12 meses</span>
+                        <span className="text-center text-xs">Financiamentos realizados face à meta da L&amp;F de financiamentos dos últimos 12 meses</span>
                     )}
                     <InfoTip label='O que conta em "Meta de financiamentos"' side="bottom">
                         {HINTS.fundingTarget(resultados?.funding?.from)}
@@ -361,9 +362,9 @@ export default function PersonalDashboard({ resultados }) {
                         <div className="w-full h-full bg-accent rounded-full" />
                         {/* Same reason as the wallet bar above. */}
                         {percentageFunding >= 25 && (
-                            <div className="text-center absolute inset-0 flex justify-center items-center px-2 sm:px-4 text-white text-sm sm:text-lg md:text-xl font-bold">
+                            <div className="text-center absolute inset-0 flex justify-center items-center px-2 sm:px-4 text-accent-foreground text-sm sm:text-lg md:text-xl font-bold">
                                 <span className="truncate">
-                                    {currentValueFunding.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €
+                                    {formatMoneyPt(currentValueFunding)}
                                 </span>
                             </div>
                         )}
@@ -375,7 +376,7 @@ export default function PersonalDashboard({ resultados }) {
                             style={{ left: `calc(${percentageFunding}% + 0.75rem)` }}
                         >
                             <span className="text-primary font-bold text-sm sm:text-lg md:text-xl whitespace-nowrap">
-                                {currentValueFunding.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €
+                                {formatMoneyPt(currentValueFunding)}
                             </span>
                         </div>
                     )}
@@ -385,7 +386,7 @@ export default function PersonalDashboard({ resultados }) {
                     {!fundingReached && (
                         <div className="text-center absolute inset-0 flex justify-end items-center px-2 sm:px-4 text-white font-bold text-sm sm:text-lg md:text-xl">
                             <span className="text-primary truncate">
-                                {maxValueFunding.toLocaleString("de-DE")} €
+                                {formatMoneyPt(maxValueFunding)}
                             </span>
                         </div>
                     )}
@@ -451,7 +452,7 @@ export default function PersonalDashboard({ resultados }) {
                             hint={HINTS.cancelledPolicies}
                             numberOfPolicies={resultados?.policies?.canceladas ?? 0}
                             plusHyperLinkRoute={policiesLink(resultados?.policies?.cancelled_status_id)}
-                            Icon={<MdCancel size="20" color="#FF0000" />}
+                            Icon={<MdCancel size="20" color="#B91C1C" />}
                         />
                     </div>
                     </div>
@@ -479,7 +480,7 @@ export default function PersonalDashboard({ resultados }) {
                             hint={HINTS.refusedProposals}
                             numberOfPolicies={resultados?.proposals_insurance?.negadas ?? 0}
 plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_status_id)}
-                            Icon={<MdCancel size="20" color="#FF0000" />}
+                            Icon={<MdCancel size="20" color="#B91C1C" />}
                         />
                         <PolicyStatusCounter
                             status="Pendentes"
@@ -619,14 +620,14 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                             hint={HINTS.discontinued}
                             numberOfPolicies={resultados?.proposals_funding?.descontinuados ?? 0}
                             plusHyperLinkRoute={creditLink("process.completed", { status: "descontinuados" })}
-                            Icon={<MdCancel size="20" color="#FF0000" />}
+                            Icon={<MdCancel size="20" color="#B91C1C" />}
                         />
                         <PolicyStatusCounter
                             status="Cancelados"
                             hint={HINTS.cancelledProcesses}
                             numberOfPolicies={resultados?.proposals_funding?.cancelados ?? 0}
                             plusHyperLinkRoute={creditLink("process.completed", { status: "cancelados" })}
-                            Icon={<MdCancel size="20" color="#FF0000" />}
+                            Icon={<MdCancel size="20" color="#B91C1C" />}
                         />
                         {/* "RGPD" leads deliberately. The label truncates in a
                             narrow track, and as "Recusados RGPD" the word that
@@ -640,7 +641,7 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                             hint={HINTS.rgpdRefused}
                             numberOfPolicies={resultados?.proposals_funding?.recusados_rgpd ?? 0}
                             plusHyperLinkRoute={creditLink("process.completed", { status: "recusados-rgpd" })}
-                            Icon={<MdCancel size="20" color="#FF0000" />}
+                            Icon={<MdCancel size="20" color="#B91C1C" />}
                         />
                         <PolicyStatusCounter
                             status="Pendentes"

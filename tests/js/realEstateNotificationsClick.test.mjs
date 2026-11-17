@@ -36,7 +36,7 @@ const entry = join(dir, 'entry.jsx');
 writeFileSync(
     entry,
     `import { createRoot } from 'react-dom/client';
-     import Page from '${join(root, 'tests/js/fixtures/realEstateNotificationsPage.jsx')}';
+     import Page from ${JSON.stringify(join(root, 'tests/js/fixtures/realEstateNotificationsPage.jsx'))};
      window.route = (name, params) => '/__route__/' + name + (params ? '/' + JSON.stringify(params) : '');
      createRoot(document.getElementById('app')).render(<Page />);`,
 );
@@ -135,6 +135,25 @@ await test('a linha por baixo diz quem, quanto e o que aconteceu, em vez de repe
     await page.close();
     assert.ok(text.includes('Proposta de compra de Ana Teste por 230 000,00 €, por registar — Processo LFI.09.009'), text.slice(0, 800));
     assert.ok(text.includes('Manuel Sousa Pinto recusou o RGPD — Processo LFI.09.009'), text.slice(0, 800));
+});
+
+await test('a notificação financeira abre a proposta persistida', async () => {
+    const visits = await clickOn('Alteração de variável financeira');
+    assert.deepStrictEqual(visits.map(v => v.url), ['/__route__/admin.dynamic-settings.index/{"proposal":79}']);
+});
+
+await test('a notificação distingue a Euribor de Vida Habitação', async () => {
+    const page = await browser.newPage();
+    await page.goto(urlBase, { waitUntil: 'load' });
+    assert.ok((await page.locator('main').innerText()).includes('Euribor padrão — Vida Habitação: 2.217% → 2.954%'));
+    await page.close();
+});
+
+await test('as notificações de tickets da main continuam a abrir o ticket', async () => {
+    for (const title of ['Novo Ticket', 'Nova Resposta num Ticket', 'Estado do Ticket Alterado']) {
+        const visits = await clickOn(title);
+        assert.deepStrictEqual(visits.map(v => v.url), ['/__route__/tickets.show/42']);
+    }
 });
 
 await browser.close();

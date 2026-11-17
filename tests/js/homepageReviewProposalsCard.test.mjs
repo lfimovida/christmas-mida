@@ -48,7 +48,7 @@ function walk(dir) {
 const users = walk(join(jsRoot, 'Components/Homepage'))
     .filter((p) => p.endsWith('.jsx') && !p.includes('/ResponsibilityCards/'))
     .filter((p) => /ResponsibilityCards\/ReviewProposals['"]/.test(readFileSync(p, 'utf8')))
-    .map((p) => relative(jsRoot, p))
+    .map((p) => relative(jsRoot, p).replaceAll('\\', '/'))
     .sort();
 
 test('há componentes da página inicial que desenham «Rever Propostas» (senão o teste é vazio)', () => {

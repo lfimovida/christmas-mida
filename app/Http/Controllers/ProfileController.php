@@ -21,9 +21,16 @@ class ProfileController extends Controller
         return Inertia::render('Profile/Edit', [
             'mustVerifyEmail' => $request->user() instanceof MustVerifyEmail,
             'status' => session('status'),
+            // LF-100154 — o endereço novo à espera do link (fora do auth.user).
+            'pendingEmail' => $request->user()->pending_email,
             // LF-100331 — o link do microsite vem do helper (hasLiveMicrosite),
             // não do slug cru: um slug antigo de quem saiu da venda abria 404.
             'micrositeUrl' => $request->user()->micrositeUrl(),
+            // LF-1493 — só o estado; o ficheiro sai por business-card.show.
+            'businessCard' => [
+                'userId' => $request->user()->id,
+                'has' => (bool) $request->user()->business_card_path,
+            ],
         ]);
     }
 
@@ -47,11 +54,42 @@ class ProfileController extends Controller
         
         $request->user()->fill($validated);
 
-        if ($request->user()->isDirty('email')) {
-            $request->user()->email_verified_at = null;
+        // LF-100154 — o endereço novo fica em `pending_email` até o link ser
+        // clicado; a conta continua no antigo, verificado. Um envio que falha
+        // nunca tranca ninguém, e o endereço novo não recebe nada além do link
+        // antes de confirmado. Com o tipo `email_verification` desligado nas
+        // Definições de Email não há link que possa chegar: o email muda logo,
+        // como antes desta correcção (enquanto não pode ser enviada, a
+        // verificação não pode ser exigida).
+        $user = $request->user();
+        if ($user->isDirty('email') && \App\Notifications\EmailVerificationNotification::canSend()) {
+            // Limite por pessoa (User::VERIFICATION_EMAILS_PER_HOUR): nada
+            // muda, nem o resto do formulário, para o ecrã não mentir.
+            if ($user->verificationEmailsExhausted()) {
+                return Redirect::route('profile.edit')->with('status', 'verification-link-throttled');
+            }
+
+            $newEmail = $user->email;
+            $user->email = $user->getOriginal('email');
+            $user->pending_email = $newEmail;
+            $user->save();
+
+            if (! $user->sendEmailVerificationNotification()) {
+                $user->forceFill(['pending_email' => null])->save();
+
+                return Redirect::route('profile.edit')->with('status', 'verification-link-failed');
+            }
+
+            return Redirect::route('profile.edit')->with('status', 'pending-email-sent');
         }
 
-        $request->user()->save();
+        // Um email mudado directamente (tipo desligado) anula um pedido
+        // anterior: o link antigo não pode depois levar a conta para lá.
+        if ($user->isDirty('email')) {
+            $user->pending_email = null;
+        }
+
+        $user->save();
 
         return Redirect::route('profile.edit');
     }

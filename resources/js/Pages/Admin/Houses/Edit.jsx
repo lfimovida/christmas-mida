@@ -1,5 +1,6 @@
 import { Head, useForm, router, usePage } from "@inertiajs/react";
 import { handleToast } from "@/Components/toast";
+import { approveToast } from "@/Utils/houseApproveToast";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import TextInput from "@/Components/TextInput";
 import TextAreaInput from "@/Components/TextAreaInput";
@@ -8,11 +9,14 @@ import NumberInput from "@/Components/NumberInput";
 import CheckboxInput from "@/Components/CheckboxInput";
 import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";
+import Modal from "@/Components/Modal";
 import { useState } from "react";
 import { maybeCompressImage, maybeCompressImages } from "@/lib/compressImage";
 import { hasHousingManagementAccess } from "@/Utils/permissions";
+import { Button } from "@/Components/ui/button";
+import { shiftCertificateIndex, ENERGY_CERTIFICATE_RULE, OVERRIDE_LABEL, overrideSummary } from "@/lib/energyCertificate";
 
-export default function HousesEdit({ auth, house, agents }) {
+export default function HousesEdit({ auth, house, agents, canManageHouses }) {
     const { errors: pageErrors } = usePage().props;
     const { data, setData, put, processing, errors: formErrors, delete: deleteMethod } = useForm({
         title: house.title || "",
@@ -62,12 +66,17 @@ export default function HousesEdit({ auth, house, agents }) {
     // Store document files separately since Inertia useForm might not handle File arrays well
     const [documentFiles, setDocumentFiles] = useState([]);
     const [showRejectModal, setShowRejectModal] = useState(false);
+    // LF-1502 — qual documento é o Certificado Energético: um que a casa já
+    // tem ({ existing: id }) ou um dos novos ({ newIndex }). E a exceção da
+    // gestão, que depois de registada fica (quem e quando).
+    const [energyCertificate, setEnergyCertificate] = useState(
+        house.energy_certificate_document_id ? { existing: house.energy_certificate_document_id } : null
+    );
+    const [energyCertificateOverride, setEnergyCertificateOverride] = useState(false);
+    const overrideRecorded = overrideSummary(house.energy_certificate_override);
 
-    // Check if user can approve/reject (only MarketingDirector and RealEstateManager)
-    const canApproveReject = auth.user?.roles?.some(role => {
-        const roleName = typeof role === 'string' ? role : role?.name;
-        return ['MarketingDirector', 'RealEstateManager', 'OperationsDirector'].includes(roleName);
-    });
+    // LF-100576: the server's HousePolicy decides who approves and rejects.
+    const canApproveReject = canManageHouses === true;
 
     // LF-100348: o servidor ignora o «Propriedade Ativa» de um agente numa casa
     // ainda não aprovada (pôr no ar é a aprovação, e é da gestão).
@@ -190,19 +199,21 @@ export default function HousesEdit({ auth, house, agents }) {
             });
         }
 
+        if (energyCertificate?.existing) {
+            formData.append('energy_certificate_document_id', String(energyCertificate.existing));
+        } else if (energyCertificate && energyCertificate.newIndex !== undefined && energyCertificate.newIndex < documentFiles.length) {
+            formData.append('energy_certificate_index', String(energyCertificate.newIndex));
+        }
+        if (canManageHouses && energyCertificateOverride && !overrideRecorded) {
+            formData.append('energy_certificate_override', '1');
+        }
+
         // Use post with _method=PUT for FormData compatibility
         // Laravel doesn't parse FormData body correctly with PUT method
         router.post(route("admin.houses.update", house.id), formData, {
             forceFormData: true,
             preserveState: false,
             preserveScroll: false,
-            onSuccess: () => {
-                handleToast({
-                    message: 'Casa atualizada com sucesso!',
-                    type: 'success',
-                    description: 'As alterações foram guardadas.'
-                });
-            },
             onError: (errors) => {
                 handleToast({
                     message: 'Erro ao atualizar casa',
@@ -325,6 +336,7 @@ export default function HousesEdit({ auth, house, agents }) {
         if (confirm("Tem certeza que deseja eliminar este documento?")) {
             setExistingDocuments(existingDocuments.filter(doc => doc.id !== documentId));
             setData("deleted_documents", [...(data.deleted_documents || []), documentId]);
+            if (energyCertificate?.existing === documentId) setEnergyCertificate(null);
         }
     };
 
@@ -337,6 +349,10 @@ export default function HousesEdit({ auth, house, agents }) {
         setData("document_names", newNames);
         setData("document_public", newPublic);
         setDocumentPreviews(newPreviews);
+        if (energyCertificate && energyCertificate.newIndex !== undefined) {
+            const next = shiftCertificateIndex(energyCertificate.newIndex, index);
+            setEnergyCertificate(next === null ? null : { newIndex: next });
+        }
     };
 
     const handleNewDocumentNameChange = (index, value) => {
@@ -455,12 +471,9 @@ export default function HousesEdit({ auth, house, agents }) {
         if (confirm('Tem certeza que deseja aprovar esta casa?')) {
             router.post(route('admin.houses.approve', house.id), {}, {
                 preserveScroll: false,
-                onSuccess: () => {
-                    handleToast({
-                        message: 'Casa aprovada com sucesso!',
-                        type: 'success',
-                        description: 'A casa foi aprovada e está agora ativa.'
-                    });
+                onSuccess: (page) => {
+                    // LF-1590 — a recusa (sem Certificado Energético) volta como flash `error`.
+                    handleToast(approveToast(page?.props?.flash));
                 },
             });
         }
@@ -643,7 +656,7 @@ export default function HousesEdit({ auth, house, agents }) {
                 user={auth.user}
                 news={false}
                 header={
-                    <h2 className="font-semibold text-xl text-gray-800 leading-tight">
+                    <h2 className="font-semibold text-xl text-neutral-900 leading-tight">
                         Editar Casa
                     </h2>
                 }
@@ -661,7 +674,7 @@ export default function HousesEdit({ auth, house, agents }) {
                                             house.status === 'pending_changes' ? 'bg-orange-100 text-orange-800' :
                                             house.status === 'approved' ? 'bg-green-100 text-green-800' :
                                             house.status === 'rejected' ? 'bg-red-100 text-red-800' :
-                                            'bg-gray-100 text-gray-800'
+                                            'bg-neutral-50 text-neutral-900'
                                         }`}>
                                             {house.status === 'pending' ? 'Pendente de Aprovação' :
                                              house.status === 'pending_changes' ? 'Alterações Pendentes' :
@@ -671,13 +684,13 @@ export default function HousesEdit({ auth, house, agents }) {
                                     </div>
                                 )}
                                 {house.rejection_reason && (
-                                    <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded">
+                                    <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-lg">
                                         <p className="text-sm font-semibold text-red-800 mb-1">Motivo da Rejeição:</p>
                                         <p className="text-sm text-red-700">{house.rejection_reason}</p>
                                     </div>
                                 )}
                                 {house.pending_changes && (
-                                    <div className="mb-4 p-3 bg-orange-50 border border-orange-200 rounded">
+                                    <div className="mb-4 p-3 bg-orange-50 border border-orange-200 rounded-lg">
                                         <p className="text-sm font-semibold text-orange-800 mb-2">Alterações Pendentes:</p>
                                         <ul className="text-sm text-orange-700 list-disc list-inside space-y-1">
                                             {Object.keys(house.pending_changes).map((field) => {
@@ -691,25 +704,23 @@ export default function HousesEdit({ auth, house, agents }) {
                                         </ul>
                                     </div>
                                 )}
-                                {/* Approve/Reject buttons for MarketingDirector and RealEstateManager */}
+                                {/* Approve/reject: whoever HousePolicy lets manage (LF-100576) */}
                                 {canApproveReject && (house.status === 'pending' || house.status === 'pending_changes') && (
-                                    <div className="mt-4 pt-4 border-t border-gray-200">
-                                        <p className="text-sm font-semibold text-gray-700 mb-3">Ações:</p>
+                                    <div className="mt-4 pt-4 border-t border-neutral-100">
+                                        <p className="text-sm font-semibold text-neutral-800 mb-3">Ações:</p>
                                         <div className="flex gap-3">
-                                            <button
+                                            <Button variant="primary"
                                                 type="button"
                                                 onClick={handleApprove}
-                                                className="bg-green-500 hover:bg-green-600 text-white px-6 py-2 rounded-full font-bold transition-colors"
                                             >
                                                 Aprovar
-                                            </button>
-                                            <button
+                                            </Button>
+                                            <Button variant="danger"
                                                 type="button"
                                                 onClick={handleReject}
-                                                className="bg-red-500 hover:bg-red-600 text-white px-6 py-2 rounded-full font-bold transition-colors"
                                             >
                                                 Rejeitar
-                                            </button>
+                                            </Button>
                                         </div>
                                     </div>
                                 )}
@@ -849,7 +860,7 @@ export default function HousesEdit({ auth, house, agents }) {
                             {(hasHousingManagementAccess(auth.user) || (house.agent_id && auth.user?.id === house.agent_id)) && (
                                 <div className="border-t pt-6">
                                     <h3 className="text-lg font-bold text-primary mb-4">Notas Privadas</h3>
-                                    <p className="text-sm text-gray-600 mb-4">
+                                    <p className="text-sm text-neutral-700 mb-4">
                                         Estas notas são visíveis apenas para si e para os gestores. Use-as para comunicar alterações necessárias ou informações importantes.
                                     </p>
                                     <TextAreaInput
@@ -867,7 +878,7 @@ export default function HousesEdit({ auth, house, agents }) {
                                 <h3 className="text-lg font-bold text-primary mb-4">Estado</h3>
                                 <div className="space-y-4">
                                     {agentCannotActivate ? (
-                                        <p className="text-sm text-gray-600">
+                                        <p className="text-sm text-neutral-700">
                                             A casa fica ativa quando um gestor a aprovar.
                                         </p>
                                     ) : (
@@ -877,10 +888,23 @@ export default function HousesEdit({ auth, house, agents }) {
                                                 checked={data.is_active}
                                                 onChange={(e) => setData("is_active", e.target.checked)}
                                             />
-                                            <p className="text-sm text-gray-600">
+                                            <p className="text-sm text-neutral-700">
                                                 Propriedades inativas não serão exibidas no site público.
                                             </p>
                                         </>
+                                    )}
+                                    {!house.has_energy_certificate && !overrideRecorded && (
+                                        <p className="text-sm text-neutral-700">{ENERGY_CERTIFICATE_RULE}</p>
+                                    )}
+                                    {overrideRecorded && (
+                                        <p className="text-sm text-neutral-700">{overrideRecorded}</p>
+                                    )}
+                                    {canManageHouses && !overrideRecorded && !house.has_energy_certificate && (
+                                        <CheckboxInput
+                                            name={OVERRIDE_LABEL}
+                                            checked={energyCertificateOverride}
+                                            onChange={(e) => setEnergyCertificateOverride(e.target.checked)}
+                                        />
                                     )}
                                 </div>
                             </div>
@@ -893,7 +917,7 @@ export default function HousesEdit({ auth, house, agents }) {
                                         checked={data.is_highlighted}
                                         onChange={(e) => setData("is_highlighted", e.target.checked)}
                                     />
-                                    <p className="text-sm text-gray-600">
+                                    <p className="text-sm text-neutral-700">
                                         Propriedades destacadas aparecem com destaque visual e uma mensagem especial.
                                     </p>
 
@@ -957,19 +981,19 @@ export default function HousesEdit({ auth, house, agents }) {
 
                             <div className="border-t pt-6">
                                 <h3 className="text-lg font-bold text-primary mb-4">Foto do Agente (Opcional)</h3>
-                                <p className="text-sm text-gray-600 mb-4">
+                                <p className="text-sm text-neutral-700 mb-4">
                                     Se não for adicionada uma foto, será utilizada automaticamente a foto do perfil do utilizador selecionado.
                                 </p>
 
                                 {((data.agent_photo_url && data.agent_photo_url !== "") && !data.agent_photo && !data.remove_agent_photo) && (
                                     <div className="mb-4">
-                                        <p className="text-sm text-gray-600 mb-2">Foto Existente:</p>
+                                        <p className="text-sm text-neutral-700 mb-2">Foto Existente:</p>
                                         <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                                             <div className="relative">
                                                 <img
                                                     src={data.agent_photo_url}
                                                     alt="Agent"
-                                                    className="w-full h-32 object-cover rounded"
+                                                    className="w-full h-32 object-cover rounded-lg"
                                                 />
                                                 <button
                                                     type="button"
@@ -1020,20 +1044,20 @@ export default function HousesEdit({ auth, house, agents }) {
                                                 setData("remove_agent_photo", false);
                                             }
                                         }}
-                                        className="rounded-3xl mt-1 block w-full bg-primary-light text-black border-none focus:border-none focus:ring-0"
+                                        className="rounded-full mt-1 block w-full bg-primary-light text-black border-none focus:border-none focus:ring-0"
                                     />
                                     {errors.agent_photo && (
                                         <span className="text-red-500 text-xs mt-1">{errors.agent_photo}</span>
                                     )}
                                     {data.agent_photo && (
                                         <div className="mt-4">
-                                            <p className="text-sm text-gray-600 mb-2">Nova Foto:</p>
+                                            <p className="text-sm text-neutral-700 mb-2">Nova Foto:</p>
                                             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                                                 <div className="relative">
                                                     <img
                                                         src={URL.createObjectURL(data.agent_photo)}
                                                         alt="Agent preview"
-                                                        className="w-full h-32 object-cover rounded"
+                                                        className="w-full h-32 object-cover rounded-lg"
                                                     />
                                                     <button
                                                         type="button"
@@ -1085,7 +1109,7 @@ export default function HousesEdit({ auth, house, agents }) {
 
                                 {existingImages.length > 0 && (
                                     <div className="mb-4">
-                                        <p className="text-sm text-gray-600 mb-2">Imagens Existentes (arraste para reordenar):</p>
+                                        <p className="text-sm text-neutral-700 mb-2">Imagens Existentes (arraste para reordenar):</p>
                                         <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                                             {existingImages.map((image, index) => (
                                                 <div
@@ -1106,7 +1130,7 @@ export default function HousesEdit({ auth, house, agents }) {
                                                     <img
                                                         src={image.image_path}
                                                         alt={`Imagem ${image.order + 1}`}
-                                                        className="w-full h-32 object-cover rounded cursor-move"
+                                                        className="w-full h-32 object-cover rounded-lg cursor-move"
                                                     />
                                                     <button
                                                         type="button"
@@ -1130,21 +1154,21 @@ export default function HousesEdit({ auth, house, agents }) {
                                         accept=".jpg,.jpeg,.png,.webp"
                                         multiple
                                         onChange={handleImageChange}
-                                        className="rounded-3xl mt-1 block w-full bg-primary-light text-black border-none focus:border-none focus:ring-0"
+                                        className="rounded-full mt-1 block w-full bg-primary-light text-black border-none focus:border-none focus:ring-0"
                                     />
                                     {errors.images && (
                                         <span className="text-red-500 text-xs mt-1">{errors.images}</span>
                                     )}
                                     {imagePreviews.length > 0 && (
                                         <div className="mt-4">
-                                            <p className="text-sm text-gray-600 mb-2">Novas Imagens:</p>
+                                            <p className="text-sm text-neutral-700 mb-2">Novas Imagens:</p>
                                             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                                                 {imagePreviews.map((preview, index) => (
                                                     <div key={index} className="relative">
                                                         <img
                                                             src={preview}
                                                             alt={`Preview ${index + 1}`}
-                                                            className="w-full h-32 object-cover rounded"
+                                                            className="w-full h-32 object-cover rounded-lg"
                                                         />
                                                         <button
                                                             type="button"
@@ -1171,10 +1195,10 @@ export default function HousesEdit({ auth, house, agents }) {
 
                                 {existingDocuments.length > 0 && (
                                     <div className="mb-4">
-                                        <p className="text-sm text-gray-600 mb-2">Documentos Existentes:</p>
+                                        <p className="text-sm text-neutral-700 mb-2">Documentos Existentes:</p>
                                         <div className="space-y-3">
                                             {existingDocuments.map((document) => (
-                                                <div key={document.id} className="border border-gray-200 rounded-lg p-4 bg-gray-50">
+                                                <div key={document.id} className="border border-neutral-100 rounded-lg p-4 bg-neutral-50">
                                                     <div className="flex items-start justify-between gap-4">
                                                         <div className="flex-1">
                                                             <TextInput
@@ -1183,14 +1207,14 @@ export default function HousesEdit({ auth, house, agents }) {
                                                                 onChange={(e) => handleDocumentNameChange(document.id, e.target.value)}
                                                                 className="mb-2"
                                                             />
-                                                            <p className="text-xs text-gray-500 mt-1">
+                                                            <p className="text-xs text-neutral-600 mt-1">
                                                                 {(document.size / 1024).toFixed(2)} KB
                                                             </p>
                                                             <a
                                                                 href={route('documents.view', document.id)}
                                                                 target="_blank"
                                                                 rel="noopener noreferrer"
-                                                                className="text-primary hover:text-accent text-sm mt-2 inline-block"
+                                                                className="text-primary hover:text-accent-ink text-sm mt-2 inline-block"
                                                             >
                                                                 Ver documento
                                                             </a>
@@ -1201,6 +1225,11 @@ export default function HousesEdit({ auth, house, agents }) {
                                                                 checked={document.is_public}
                                                                 onChange={(e) => handleDocumentPublicChange(document.id, e.target.checked)}
                                                             />
+                                                            <CheckboxInput
+                                                                name="Certificado Energético"
+                                                                checked={energyCertificate?.existing === document.id}
+                                                                onChange={(e) => setEnergyCertificate(e.target.checked ? { existing: document.id } : null)}
+                                                            />
                                                             <button
                                                                 type="button"
                                                                 onClick={() => handleDeleteDocument(document.id)}
@@ -1210,7 +1239,7 @@ export default function HousesEdit({ auth, house, agents }) {
                                                             </button>
                                                         </div>
                                                     </div>
-                                                    <p className="text-xs text-gray-600 mt-2">
+                                                    <p className="text-xs text-neutral-700 mt-2">
                                                         {document.is_public
                                                             ? "Este documento será visível no site público"
                                                             : "Este documento será privado (apenas visível no backoffice)"}
@@ -1230,9 +1259,9 @@ export default function HousesEdit({ auth, house, agents }) {
                                         accept=".pdf,.doc,.docx,.jpg,.jpeg,.png"
                                         multiple
                                         onChange={handleDocumentChange}
-                                        className="rounded-3xl mt-1 block w-full bg-primary-light text-black border-none focus:border-none focus:ring-0"
+                                        className="rounded-full mt-1 block w-full bg-primary-light text-black border-none focus:border-none focus:ring-0"
                                     />
-                                    <p className="text-xs text-gray-600 mt-2">
+                                    <p className="text-xs text-neutral-700 mt-2">
                                         Formatos aceites: PDF, DOC, DOCX, JPG, JPEG, PNG
                                     </p>
                                     {errors.documents && (
@@ -1241,7 +1270,7 @@ export default function HousesEdit({ auth, house, agents }) {
                                     {documentPreviews.length > 0 && (
                                         <div className="mt-4 space-y-3">
                                             {documentPreviews.map((preview, index) => (
-                                                <div key={index} className="border border-gray-200 rounded-lg p-4 bg-gray-50">
+                                                <div key={index} className="border border-neutral-100 rounded-lg p-4 bg-neutral-50">
                                                     <div className="flex items-start justify-between gap-4">
                                                         <div className="flex-1">
                                                             <TextInput
@@ -1250,7 +1279,7 @@ export default function HousesEdit({ auth, house, agents }) {
                                                                 onChange={(e) => handleNewDocumentNameChange(index, e.target.value)}
                                                                 placeholder={preview.name}
                                                             />
-                                                            <p className="text-xs text-gray-500 mt-1">
+                                                            <p className="text-xs text-neutral-600 mt-1">
                                                                 {(preview.size / 1024).toFixed(2)} KB
                                                             </p>
                                                         </div>
@@ -1259,6 +1288,11 @@ export default function HousesEdit({ auth, house, agents }) {
                                                                 name="Público"
                                                                 checked={data.document_public && data.document_public[index] ? true : false}
                                                                 onChange={(e) => handleNewDocumentPublicChange(index, e.target.checked)}
+                                                            />
+                                                            <CheckboxInput
+                                                                name="Certificado Energético"
+                                                                checked={energyCertificate?.newIndex === index}
+                                                                onChange={(e) => setEnergyCertificate(e.target.checked ? { newIndex: index } : null)}
                                                             />
                                                             <button
                                                                 type="button"
@@ -1269,7 +1303,7 @@ export default function HousesEdit({ auth, house, agents }) {
                                                             </button>
                                                         </div>
                                                     </div>
-                                                    <p className="text-xs text-gray-600 mt-2">
+                                                    <p className="text-xs text-neutral-700 mt-2">
                                                         {data.document_public && data.document_public[index]
                                                             ? "Este documento será visível no site público"
                                                             : "Este documento será privado (apenas visível no backoffice)"}
@@ -1297,18 +1331,26 @@ export default function HousesEdit({ auth, house, agents }) {
                 </div>
             </AuthenticatedLayout>
 
-            {/* Reject Modal */}
-            {showRejectModal && (
-                <div className="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full z-50">
-                    <div className="relative top-20 mx-auto p-5 border w-96 shadow-lg rounded-md bg-white">
-                        <div className="mt-3">
-                            <h3 className="text-lg font-bold text-primary mb-4">Rejeitar Casa</h3>
+            {/* Reject Modal — Modal partilhado (LF-100369 B4); Esc e clique fora = Cancelar */}
+            <Modal
+                show={showRejectModal}
+                onClose={() => {
+                    setShowRejectModal(false);
+                    resetReject();
+                }}
+                maxWidth="sm"
+                closeable={!rejecting}
+                labelledBy="reject-house-title"
+                panelClassName="mb-0 p-6"
+            >
+                            <h3 id="reject-house-title" className="text-lg font-bold text-primary mb-4">Rejeitar Casa</h3>
                             <form onSubmit={submitReject}>
                                 <div className="mb-4">
-                                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                                    <label htmlFor="reject-house-reason" className="block text-sm font-medium text-neutral-700 mb-2">
                                         Motivo da Rejeição *
                                     </label>
                                     <TextAreaInput
+                                        id="reject-house-reason"
                                         value={rejectData.rejection_reason}
                                         onChange={(e) => setRejectData('rejection_reason', e.target.value)}
                                         rows={4}
@@ -1330,10 +1372,7 @@ export default function HousesEdit({ auth, house, agents }) {
                                     </PrimaryButton>
                                 </div>
                             </form>
-                        </div>
-                    </div>
-                </div>
-            )}
+            </Modal>
         </>
     );
 }

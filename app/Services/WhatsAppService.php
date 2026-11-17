@@ -106,6 +106,103 @@ class WhatsAppService
         return in_array($setting->channel ?? 'email', ['whatsapp', 'both'], true);
     }
 
+    /** Ledger status of a message the test-environment guard kept from leaving (LF-1473). */
+    public const STATUS_NOT_SENT_TEST = 'not_sent_test';
+
+    /** Text shown on the ledger row / log for a message the guard dropped. */
+    public const NOT_SENT_TEST_NOTE = 'não enviado (ambiente de testes)';
+
+    /**
+     * LF-1473 — is this process allowed to message real clients at all?
+     *
+     * Only a production APP_ENV served from lfimovida.pt is. Everything else
+     * (DEV, the per-PR stagings — which can be APP_ENV=production on another
+     * host) runs against a prod dump full of real numbers, so it must never
+     * reach one. Read through config(), never env() (config:cache).
+     */
+    public static function isRealClientEnvironment(): bool
+    {
+        if (! app()->environment('production')) {
+            return false;
+        }
+
+        $host = strtolower((string) parse_url((string) config('app.url'), PHP_URL_HOST));
+
+        return $host === 'lfimovida.pt' || str_ends_with($host, '.lfimovida.pt');
+    }
+
+    /** Last 3 digits only: enough for the team to recognise a number, not to harvest it. */
+    public static function maskPhone(?string $phone): string
+    {
+        $digits = preg_replace('/\D+/', '', (string) $phone);
+
+        return '***' . substr($digits, -3);
+    }
+
+    /** @return list<string> E.164 numbers; entries that do not normalise are dropped. */
+    protected static function e164List(mixed $raw): array
+    {
+        $items = is_array($raw) ? $raw : explode(',', (string) $raw);
+
+        return array_values(array_filter(array_map(
+            fn ($n) => PhoneNumber::toE164(trim((string) $n)),
+            $items
+        )));
+    }
+
+    /**
+     * LF-1473 — the single decision every outbound WhatsApp (template, free
+     * text, media) goes through, mirroring MAIL_OVERRIDE_RECIPIENT for email.
+     *
+     * - real-client environment: untouched, sent to $phone.
+     * - otherwise, $phone in WHATSAPP_DEV_ALLOWED_RECIPIENTS: sent to $phone.
+     * - otherwise, WHATSAPP_DEV_OVERRIDE_RECIPIENT set: sent to that number.
+     * - otherwise: NOT sent.
+     *
+     * @return array{send: bool, to: string|null, redirected: bool}
+     */
+    public static function resolveRecipient(string $phone): array
+    {
+        // `dev_guard` is not env-backed: only the test suite's TestCase switches
+        // it off (the suite runs as APP_ENV=testing and fakes Meta everywhere).
+        if (self::isRealClientEnvironment() || config('services.whatsapp.dev_guard') === false) {
+            return ['send' => true, 'to' => $phone, 'redirected' => false];
+        }
+
+        if (in_array($phone, self::e164List(config('services.whatsapp.dev_allowed_recipients')), true)) {
+            return ['send' => true, 'to' => $phone, 'redirected' => false];
+        }
+
+        $override = self::e164List([config('services.whatsapp.dev_override_recipient')])[0] ?? null;
+        if ($override !== null) {
+            Log::info('WhatsApp (ambiente de testes) redirecionado para o número de teste', [
+                'original' => self::maskPhone($phone),
+            ]);
+
+            return ['send' => true, 'to' => $override, 'redirected' => true];
+        }
+
+        return ['send' => false, 'to' => null, 'redirected' => false];
+    }
+
+    /**
+     * Record what the guard kept from leaving, so the team sees it in the
+     * conversation. The number is stored masked: this row is never sent to.
+     *
+     * @param  array<string, mixed>  $attributes
+     */
+    protected static function recordNotSentInTestEnvironment(string $phone, string $what, array $attributes): WhatsAppMessage
+    {
+        Log::info("WhatsApp {$what} " . self::NOT_SENT_TEST_NOTE, ['to' => self::maskPhone($phone)]);
+
+        return WhatsAppMessage::create($attributes + [
+            'direction' => 'outbound',
+            'phone'     => self::maskPhone($phone),
+            'status'    => self::STATUS_NOT_SENT_TEST,
+            'error'     => self::NOT_SENT_TEST_NOTE,
+        ]);
+    }
+
     /** Meta-approved template name mapped to a notification type key. */
     public static function templateName(string $typeKey): ?string
     {
@@ -133,7 +230,7 @@ class WhatsAppService
      *
      * @return array{whatsapp: bool, reason: string|null}
      */
-    public static function deliveryPreviewFor(string $typeKey, ?\App\Models\AccountHolder $holder): array
+    public static function deliveryPreviewFor(string $typeKey, ?\App\Models\AccountHolder $holder, ?Proposal $proposal = null): array
     {
         if (! $holder
             || ! self::enabled()
@@ -142,6 +239,13 @@ class WhatsAppService
             || ! self::templateName($typeKey)
         ) {
             return ['whatsapp' => false, 'reason' => null];
+        }
+
+        // LF-1164 — a GC escolheu «Email» para as notificações automáticas
+        // deste processo: é uma causa que ela pode mudar, por isso tem nome.
+        $proposal ??= \App\Support\ProcessNotificationChannels::proposalOf($holder);
+        if (! \App\Support\ProcessNotificationChannels::allowsWhatsApp($proposal)) {
+            return ['whatsapp' => false, 'reason' => 'process_email_only'];
         }
 
         if (! $holder->whatsapp_opt_in) {
@@ -222,6 +326,19 @@ class WhatsAppService
             }
 
             $phone = PhoneNumber::toE164($rawPhone);
+
+            $route = self::resolveRecipient($phone);
+            if (! $route['send']) {
+                return self::recordNotSentInTestEnvironment($phone, "'{$typeKey}'", [
+                    'type_key'          => $typeKey,
+                    'template_name'     => $templateName,
+                    'body'              => $bodySnapshot,
+                    'proposal_id'       => $proposal?->id,
+                    'account_holder_id' => $accountHolderId,
+                    'user_id'           => $userId,
+                ]);
+            }
+            $phone = $route['to'];
 
             // Record the attempt up-front so a mid-send failure still leaves a trail.
             $message = WhatsAppMessage::create([
@@ -304,6 +421,18 @@ class WhatsAppService
         string $bodySnapshot
     ): ?WhatsAppMessage {
         if (! $holder) {
+            return null;
+        }
+
+        // LF-1164 — «canais do processo»: com «Email» escolhido para este
+        // processo nenhuma notificação automática sai por WhatsApp, haja ou não
+        // consentimento. Antes de tudo o resto, para nem sequer deixar rasto de
+        // tentativa. Só pode tirar o WhatsApp: as guardas de sempre seguem abaixo.
+        if (! \App\Support\ProcessNotificationChannels::allowsWhatsApp($proposal)) {
+            Log::debug("WhatsApp '{$typeKey}' not sent — the process chose email only", [
+                'proposal_id' => $proposal?->id,
+            ]);
+
             return null;
         }
 
@@ -584,6 +713,19 @@ class WhatsAppService
 
             $phone = PhoneNumber::toE164($rawPhone);
 
+            $route = self::resolveRecipient($phone);
+            if (! $route['send']) {
+                return self::recordNotSentInTestEnvironment($phone, 'free-text', [
+                    'type_key'          => self::MANUAL_REPLY_TYPE,
+                    'template_name'     => null,
+                    'body'              => $body,
+                    'proposal_id'       => $proposal?->id,
+                    'account_holder_id' => $accountHolderId,
+                    'user_id'           => $userId,
+                ]);
+            }
+            $phone = $route['to'];
+
             $message = WhatsAppMessage::create([
                 'direction'         => 'outbound',
                 'phone'             => $phone,
@@ -692,6 +834,21 @@ class WhatsAppService
             }
 
             $phone = PhoneNumber::toE164($rawPhone);
+
+            // LF-1473: before the file is stored or uploaded anywhere.
+            $route = self::resolveRecipient($phone);
+            if (! $route['send']) {
+                return self::recordNotSentInTestEnvironment($phone, 'media', [
+                    'type_key'          => self::MANUAL_REPLY_TYPE,
+                    'template_name'     => null,
+                    'body'              => null,
+                    'proposal_id'       => $proposal->id,
+                    'account_holder_id' => $accountHolderId,
+                    'user_id'           => $userId,
+                ]);
+            }
+            $phone = $route['to'];
+
             $displayName = WhatsAppMediaService::safeDisplayName($file->getClientOriginalName())
                 ?? ('documento.' . WhatsAppMediaService::extensionFor($mime));
             $path = WhatsAppMediaService::DIRECTORY . '/' . (int) $proposal->id . '/'

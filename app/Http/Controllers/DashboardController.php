@@ -628,7 +628,10 @@ class DashboardController extends Controller
         // «Recuperados» = policies that became active AGAIN: one row per
         // reactivation in policy_status_histories, written by
         // PolicyReactivationService for both the manual action and the RVS
-        // status sync, dated by effective_date.
+        // status sync, dated by effective_date (the business date).
+        // LF-100262: the RVS import's self-heal of a FALSE cancellation writes
+        // 'active', not 'reactivated' — a policy that never left is not a
+        // recovery, so it is not counted here (nor credited back by LF-150).
         //
         // Until LF-1375 this chart counted every non-cancelled policy by its
         // START month — new business under a heading that says "recovered".
@@ -766,35 +769,15 @@ class DashboardController extends Controller
      * the Leads CRM still shows them every lead. The CRM is not governed by
      * that setting; the gap is recorded on the PR as an open decision.
      */
-    private function leadsScopeIds(User $user, string $role): ?array
+    private function leadsScopeIds(User $user): ?array
     {
-        $companyWideRoles = [
-            'CEO',
-            'AdministrativeCoordinator',
-            'Coordinator',
-            'NationalCoordinator',
-            'OperationsDirector',
-            'FinancialDirector',
-            'MarketingDirector',
-            'CreditManager',
-        ];
+        // LF-100503 — a regra é a do Centro de Leads (Lead::visibleScopeIds,
+        // pela união dos papéis), não uma cópia que lia só o primeiro papel.
+        $scopeIds = Lead::visibleScopeIds($user);
 
-        if (in_array($role, $companyWideRoles, true)) {
-            // null for every company-wide role except a Diretor de Operações
-            // restricted to their own structure (LF-1380).
-            return $this->structureScopeIds($user);
-        }
-
-        if (in_array($role, ['Consultant', 'Trainee', 'RealEstateAgent'], true)) {
-            return [$user->id];
-        }
-
-        return $user->getAllSubordinates()
-            ->pluck('id')
-            ->push($user->id)
-            ->unique()
-            ->values()
-            ->all();
+        // null for every company-wide role except a Diretor de Operações
+        // restricted to their own structure (LF-1380).
+        return $scopeIds === null ? $this->structureScopeIds($user) : $scopeIds;
     }
 
     /** Portuguese label for a lead interest (mirrors LeadController). */
@@ -895,7 +878,7 @@ class DashboardController extends Controller
         // leadsScopeIds() (same visibility as the Leads CRM board/report). Every
         // count below goes through $leads() so the scope, interest filter and
         // period can never be forgotten on one of them.
-        $scopeIds = $this->leadsScopeIds($user, $user_role);
+        $scopeIds = $this->leadsScopeIds($user);
 
         // Interest filter maps to the lead's `interest`
         // (seguro / financiamento / imobiliário). Empty = all interests.
@@ -985,6 +968,8 @@ class DashboardController extends Controller
 
         $scopeLabel = match (true) {
             $scopeIds === null       => 'Todas as leads da L&F',
+            // LF-100640 — the trainee's scope is empty (training mode, no real lead).
+            $scopeIds === []         => 'Sem leads reais (modo de treino)',
             count($scopeIds) === 1   => 'Apenas as tuas leads',
             default                  => 'Tu e a tua equipa (' . count($scopeIds) . ' pessoas)',
         };
@@ -1343,6 +1328,9 @@ class DashboardController extends Controller
         return User::whereIn('id', $this->structure()->directReportIds($user->id))
             ->with('roles')
             ->orderBy('name')
+            // LF-100287 — desempate por id: duas pessoas com o mesmo nome não
+            // têm ordem definida, e members/roots/scope_ids seguem esta.
+            ->orderBy('id')
             ->get();
     }
 
@@ -1380,9 +1368,15 @@ class DashboardController extends Controller
      * TeamDirector keeps that property: there getTeamMembers() is
      * getDirectSubordinates(), a single query.
      *
-     * (The exposure is not gone from the app — Leads and Cobranças still walk
-     * getAllSubordinates() for a DDJ. It is gone from this tab, which is what
-     * the document claims. See LF-100264.)
+     * LF-100264 — the destination now narrows by getTeamViewScope(), which for
+     * a TeamDirector is the whole subtree, so this block walks
+     * getAllSubordinates() for him too. That walk carries its own cycle guard
+     * (User::getAllSubordinates keeps a $visited set, LF-1506), so a
+     * self-supervising viewer terminates; the cost is one query per node of the DE's tree.
+     * The warning stays: it is still due when the counted set outruns the
+     * list — the «rede inteira» visibility setting, or a person linked only
+     * through the supervisions table, which ProductionStructure follows and
+     * getAllSubordinates() (users.supervisor_id) does not.
      */
     private const DRILLDOWN_TEAM_SCOPED_ROLES = ['TeamDirector'];
 
@@ -1440,6 +1434,9 @@ class DashboardController extends Controller
             ->whereHas('roles', fn ($q) => $q->where('name', $role))
             ->with('roles')
             ->orderBy('name')
+            // LF-100287 — desempate por id: duas pessoas com o mesmo nome não
+            // têm ordem definida, e members/roots/scope_ids seguem esta.
+            ->orderBy('id')
             ->get();
     }
 
@@ -1476,6 +1473,9 @@ class DashboardController extends Controller
         return User::whereHas('roles', fn ($q) => $q->where('name', $role))
             ->with('roles')
             ->orderBy('name')
+            // LF-100287 — desempate por id: duas pessoas com o mesmo nome não
+            // têm ordem definida, e members/roots/scope_ids seguem esta.
+            ->orderBy('id')
             ->get();
     }
 
@@ -1522,20 +1522,28 @@ class DashboardController extends Controller
      */
     public static function readsWholeNetwork(?User $user): bool
     {
-        $role = str_replace(' ', '', $user?->getRoleNames()->first() ?? '');
+        // LF-100503 — pela união dos papéis, não pelo primeiro (a mesma regra
+        // encaixada de Lead::visibleScopeIds): um papel da rede chega; senão
+        // decide a definição de cada papel governado que o utilizador tenha.
+        $roles = self::roleNames($user);
 
-        if (in_array($role, self::NETWORK_WIDE_ROLES, true)) {
+        if ($roles->intersect(self::NETWORK_WIDE_ROLES)->isNotEmpty()) {
             return true;
         }
 
         // LF-1380 — para o Diretor de Operações quem decide é a definição de
         // backoffice (VisibilityScope), pela definição DO PAPEL do dashboard,
         // como team() faz para o DE/DDJ. Por omissão `rede_inteira`.
-        if (in_array($role, self::SCOPE_GOVERNED_NETWORK_ROLES, true)) {
-            return VisibilityScope::settingFor($role) === VisibilityScope::WHOLE_NETWORK;
-        }
+        return $roles->intersect(self::SCOPE_GOVERNED_NETWORK_ROLES)
+            ->contains(fn ($role) => VisibilityScope::settingFor($role) === VisibilityScope::WHOLE_NETWORK);
+    }
 
-        return false;
+    /** Os papéis do utilizador, sem espaços (como os nomes das páginas). */
+    private static function roleNames(?User $user): \Illuminate\Support\Collection
+    {
+        return ($user?->getRoleNames() ?? collect())
+            ->map(fn ($role) => str_replace(' ', '', (string) $role))
+            ->values();
     }
 
     /**
@@ -1570,9 +1578,11 @@ class DashboardController extends Controller
      */
     private function structureScopeIds(User $user): ?array
     {
-        $role = str_replace(' ', '', $user->getRoleNames()->first() ?? '');
-
-        if (! in_array($role, self::SCOPE_GOVERNED_NETWORK_ROLES, true) || self::readsWholeNetwork($user)) {
+        // LF-100503 — qualquer papel governado conta, não só o primeiro: um
+        // [Consultor + Diretor de Operações em `propria_estrutura`] ficava sem
+        // limite e o separador Leads mostrava-lhe a empresa toda.
+        if (self::roleNames($user)->intersect(self::SCOPE_GOVERNED_NETWORK_ROLES)->isEmpty()
+            || self::readsWholeNetwork($user)) {
             return null;
         }
 
@@ -1673,43 +1683,34 @@ class DashboardController extends Controller
         //
         // The counters here are built from $scopeIds. The lists they open are
         // not: ProposalsController intersects whatever ids the link carries
-        // with `getTeamMembers() + self` (ProposalsController.php:323), and for
-        // a TeamDirector getTeamMembers() is DIRECT reports only, while for a
-        // JuniorDistrictDirector it is the whole subtree. So a DE whose
-        // consultants have consultants of their own reads "Ativas 56" over a
-        // list of 27, and the switch's own tooltip promised the opposite.
+        // with `getTeamViewScope() + self`. Until LF-100264 that was
+        // getTeamMembers(), DIRECT reports only for a TeamDirector, so a DE
+        // whose consultants have consultants of their own read "Ativas 56"
+        // over a list of 27. André's decision (20/10/2026): for VIEWING a DE's
+        // team is the whole structure below him, so card and list agree; for
+        // EDITING (roles, the staff record, a process) it stays the directs.
         //
-        // It never over-shows — the list is always a subset of what was
-        // counted — so this is an honesty problem, not a visibility hole, and
-        // it is NOT fixed here. getTeamMembers() is the company's authorisation
-        // boundary (24 call sites: StaffController aborts 403 on it when a
-        // director edits somebody's role, and documents, commission receipts,
-        // credit processes and what Mida discloses all hang off it). Widening
-        // it for TeamDirector is a product decision, not a display fix — it is
-        // the three-definitions problem in docs/dashboards/de-ddj.md, open as
-        // LF-100264 and as question 6 of that document.
-        //
-        // What is fixed here is the promise: the tab now says, only when it is
-        // actually true, that the lists are narrower. Computed rather than
-        // written down, so it never appears for a DDJ (whose drill-through does
-        // match) nor for a DE with a flat team, and so it disappears by itself
-        // the day LF-100264 lands.
+        // The warning is still computed rather than dropped, because the two
+        // sets can still differ: the counters follow ProductionStructure (the
+        // supervisions table, else users.supervisor_id), the destination
+        // follows users.supervisor_id. It never over-shows — the list is
+        // always a subset of what was counted — and it appears only when it is
+        // actually true.
         //
         // The role gate is about COST, not correctness — see
-        // DRILLDOWN_TEAM_SCOPED_ROLES. getTeamMembers() is the unguarded
-        // recursion for every role above a Diretor de Equipa, and this tab is
-        // the one place that had defended itself against a supervisor_id cycle.
+        // DRILLDOWN_TEAM_SCOPED_ROLES.
         $drilldownLimited = false;
 
         if (!empty($scopeIds) && in_array($viewerRole, self::DRILLDOWN_TEAM_SCOPED_ROLES, true)) {
-            $drilldownIds = Auth::user()->getTeamMembers()->pluck('id')->push(Auth::id())->unique()->all();
+            // LF-100264: what the destination honours is the VIEW scope.
+            $drilldownIds = Auth::user()->getTeamViewScope()->pluck('id')->push(Auth::id())->unique()->all();
             $drilldownLimited = !empty(array_diff($scopeIds, $drilldownIds));
         }
 
         // LF-100309 — um separador de rede para quem as listas de destino NÃO
         // são de rede (o DE / DDJ a quem a definição deu a rede inteira): o
         // cartão conta a empresa, a lista continua limitada pela estrutura do
-        // papel (getTeamMembers(), LF-100264). O separador diz isso.
+        // papel (getTeamViewScope(), LF-100264). O separador diz isso.
         if (!empty($scopeIds) && $network && !self::readsWholeNetwork(Auth::user())) {
             $drilldownLimited = true;
         }
@@ -2085,7 +2086,7 @@ class DashboardController extends Controller
                 'scope_available' => $scopeAvailable,
                 // True when "Mais >>" opens a list SHORTER than the counter it
                 // sits under, because the destination narrows by
-                // getTeamMembers() and this tab does not. See $drilldownLimited
+                // getTeamViewScope() and this tab does not. See $drilldownLimited
                 // above and LF-100264 — the tab says so instead of pretending.
                 'drilldown_limited' => $drilldownLimited,
                 // What to call these people in a sentence ("os diretores de
@@ -2925,7 +2926,22 @@ class DashboardController extends Controller
      *
      * Presentation, not authorization — see the note on PAYMENTS_HIDDEN_ROLES.
      */
-    private const CHARGES_HIDDEN_ROLES = ['AdministrativeCoordinator'];
+    private const CHARGES_HIDDEN_ROLES = [
+        'AdministrativeCoordinator',
+        // LF-1485 — o painel da coordenação (Coordenador, Nacional, Norte, Sul)
+        // não desenha o separador «Cobranças», mas /painel/cobrancas respondia
+        // 200 com a página vazia. Vai para casa como os outros separadores
+        // fechados.
+        'Coordinator',
+        'NationalCoordinator',
+        'NorthCoordinator',
+        'SouthCoordinator',
+        // Idem: nem o painel do Marketing nem o do Super Gestor de Crédito
+        // desenham o separador (Pages/Dashboard/Index.jsx), e o do Marketing
+        // ignora `reference`, por isso a rota dava 200 com o painel errado.
+        'MarketingDirector',
+        'CreditManager',
+    ];
 
     /**
      * The Cobranças tab: the collection cycle read from the Real Vida

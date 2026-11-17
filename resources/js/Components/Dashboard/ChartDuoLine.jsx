@@ -11,6 +11,7 @@ import {
     PointElement,
     LineElement,
 } from 'chart.js';
+import "@/lib/chartPt";
 
 ChartJS.register(
     CategoryScale,

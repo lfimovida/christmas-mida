@@ -9,6 +9,7 @@ import SecondaryButton from "@/Components/SecondaryButton";
 import { useState } from "react";
 import { handleToast } from "@/Components/toast";
 import { maybeCompressImage } from "@/lib/compressImage";
+import { Button } from "@/Components/ui/button";
 
 export default function RealEstateSettings({ auth, settings, statistics }) {
     const { data, setData, put, processing, errors } = useForm({
@@ -26,12 +27,12 @@ export default function RealEstateSettings({ auth, settings, statistics }) {
         if (!file) return true; // No file is valid (optional field)
 
         // Validate file type
-        const validTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/gif'];
+        const validTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
         if (!validTypes.includes(file.type)) {
             handleToast({
                 message: 'Tipo de ficheiro inválido',
                 type: 'error',
-                description: 'Os formatos permitidos são JPG, PNG e GIF.',
+                description: 'Os formatos permitidos são JPG, JPEG, PNG e WEBP.',
             });
             return false;
         }
@@ -71,7 +72,7 @@ export default function RealEstateSettings({ auth, settings, statistics }) {
                 },
                 onError: (errors) => {
                     console.error('Error updating statistic:', Object.keys(errors ?? {}).join(', '));
-                    const errorMessage = errors.image?.[0] || errors.message || 'Ocorreu um erro ao atualizar a estatística. Por favor, tente novamente.';
+                    const errorMessage = errors.image || errors.message || 'Ocorreu um erro ao atualizar a estatística. Por favor, tente novamente.';
                     handleToast({
                         message: 'Erro ao atualizar estatística',
                         type: 'error',
@@ -83,7 +84,7 @@ export default function RealEstateSettings({ auth, settings, statistics }) {
     };
 
     const handleDeleteStatistic = (id) => {
-        if (confirm("Tem certeza que deseja eliminar esta estatística?")) {
+        if (confirm("Tem a certeza de que pretende eliminar esta estatística?")) {
             router.delete(route("admin.real-estate.statistics.destroy", id), {
                 onSuccess: () => router.reload(),
             });
@@ -121,7 +122,7 @@ export default function RealEstateSettings({ auth, settings, statistics }) {
                 },
                 onError: (errors) => {
                     console.error('Error creating statistic:', Object.keys(errors ?? {}).join(', '));
-                    const errorMessage = errors.image?.[0] || errors.message || 'Ocorreu um erro ao criar a estatística. Por favor, tente novamente.';
+                    const errorMessage = errors.image || errors.message || 'Ocorreu um erro ao criar a estatística. Por favor, tente novamente.';
                     handleToast({
                         message: 'Erro ao criar estatística',
                         type: 'error',
@@ -226,7 +227,7 @@ export default function RealEstateSettings({ auth, settings, statistics }) {
                 user={auth.user}
                 news={false}
                 header={
-                    <h2 className="font-semibold text-xl text-gray-800 leading-tight">
+                    <h2 className="font-semibold text-xl text-neutral-900 leading-tight">
                         Configurações Imobiliário
                     </h2>
                 }
@@ -246,7 +247,7 @@ export default function RealEstateSettings({ auth, settings, statistics }) {
                                         checked={data.is_simplified_mode}
                                         onChange={(e) => setData("is_simplified_mode", e.target.checked)}
                                     />
-                                    <p className="text-sm text-gray-600 mt-2">
+                                    <p className="text-sm text-neutral-700 mt-2">
                                         No modo simplificado, apenas a secção 'Novidades' é exibida, sem pesquisa ou filtros.
                                     </p>
                                 </div>
@@ -321,10 +322,10 @@ export default function RealEstateSettings({ auth, settings, statistics }) {
                                                         e.target.value = '';
                                                     }
                                                 }}
-                                                className="rounded-3xl mt-1 block w-full bg-primary-light text-black border-none focus:border-none focus:ring-0"
+                                                className="rounded-full mt-1 block w-full bg-primary-light text-black border-none focus:border-none focus:ring-0"
                                             />
-                                            <p className="text-sm text-gray-600 mt-1">
-                                                Formatos: JPG, PNG, GIF
+                                            <p className="text-sm text-neutral-700 mt-1">
+                                                Formatos: JPG, JPEG, PNG e WEBP
                                             </p>
                                         </div>
                                         <div className="flex gap-2">
@@ -350,10 +351,10 @@ export default function RealEstateSettings({ auth, settings, statistics }) {
                                         key={stat.id} 
                                         className={`border-2 rounded-lg p-4 transition-all ${
                                             draggedIndex === actualIndex 
-                                                ? 'opacity-50 bg-gray-100 border-gray-300' 
+                                                ? 'opacity-50 bg-neutral-50 border-neutral-200' 
                                                 : dragOverIndex === actualIndex
                                                 ? 'border-primary bg-primary-light'
-                                                : 'border-gray-200 bg-white'
+                                                : 'border-neutral-100 bg-white'
                                         } ${isEditing ? 'border-primary' : ''}`}
                                         onDragOver={(e) => {
                                             if (!isEditing) {
@@ -382,8 +383,8 @@ export default function RealEstateSettings({ auth, settings, statistics }) {
                                                 />
                                                 {stat.image_path && (
                                                     <div>
-                                                        <p className="text-sm text-gray-600 mb-2">Imagem atual:</p>
-                                                        <img src={stat.image_path} alt="Current" className="w-32 h-32 object-cover rounded" />
+                                                        <p className="text-sm text-neutral-700 mb-2">Imagem atual:</p>
+                                                        <img src={stat.image_path} alt="Current" className="w-32 h-32 object-cover rounded-lg" />
                                                     </div>
                                                 )}
                                                 <div>
@@ -414,10 +415,10 @@ export default function RealEstateSettings({ auth, settings, statistics }) {
                                                                 e.target.value = '';
                                                             }
                                                         }}
-                                                        className="rounded-3xl mt-1 block w-full bg-primary-light text-black border-none focus:border-none focus:ring-0"
+                                                        className="rounded-full mt-1 block w-full bg-primary-light text-black border-none focus:border-none focus:ring-0"
                                                     />
-                                                    <p className="text-sm text-gray-600 mt-1">
-                                                        Formatos: JPG, PNG, GIF
+                                                    <p className="text-sm text-neutral-700 mt-1">
+                                                        Formatos: JPG, JPEG, PNG e WEBP
                                                     </p>
                                                 </div>
                                                 <div className="flex flex-col">
@@ -440,7 +441,7 @@ export default function RealEstateSettings({ auth, settings, statistics }) {
                                             <div className="flex items-center justify-between">
                                                 <div className="flex items-center gap-4 flex-1">
                                                     <div 
-                                                        className="text-gray-400 cursor-move hover:text-gray-600 select-none"
+                                                        className="text-neutral-600 cursor-move hover:text-neutral-700 select-none"
                                                         draggable
                                                         onDragStart={(e) => {
                                                             e.stopPropagation();
@@ -455,39 +456,37 @@ export default function RealEstateSettings({ auth, settings, statistics }) {
                                                         </svg>
                                                     </div>
                                                     {stat.image_path && (
-                                                        <img src={stat.image_path} alt={stat.text} className="w-20 h-20 object-cover rounded" />
+                                                        <img src={stat.image_path} alt={stat.text} className="w-20 h-20 object-cover rounded-lg" />
                                                     )}
                                                     <div>
                                                         <p className="font-bold text-lg">{stat.text}</p>
-                                                        <p className="text-sm text-gray-500">Ordem: {stat.order}</p>
-                                                        <span className={`px-2 py-1 rounded text-xs font-semibold ${
-                                                            stat.is_active ? "bg-green-100 text-green-800" : "bg-gray-100 text-gray-800"
+                                                        <p className="text-sm text-neutral-600">Ordem: {stat.order}</p>
+                                                        <span className={`px-2 py-1 rounded-lg text-xs font-semibold ${
+                                                            stat.is_active ? "bg-green-100 text-green-800" : "bg-neutral-50 text-neutral-900"
                                                         }`}>
                                                             {stat.is_active ? "Ativa" : "Inativa"}
                                                         </span>
                                                     </div>
                                                 </div>
                                                 <div className="flex gap-2">
-                                                    <button
+                                                    <Button variant="dark"
                                                         onClick={(e) => {
                                                             e.stopPropagation();
                                                             e.preventDefault();
                                                             handleEditStatistic(stat);
                                                         }}
-                                                        className="bg-lf-blue hover:bg-lf-orange text-white px-4 py-2 rounded-full font-bold transition-colors text-sm"
                                                     >
                                                         Editar
-                                                    </button>
-                                                    <button
+                                                    </Button>
+                                                    <Button variant="danger"
                                                         onClick={(e) => {
                                                             e.stopPropagation();
                                                             e.preventDefault();
                                                             handleDeleteStatistic(stat.id);
                                                         }}
-                                                        className="bg-red-500 hover:bg-red-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-sm"
                                                     >
                                                         Eliminar
-                                                    </button>
+                                                    </Button>
                                                 </div>
                                             </div>
                                         )}

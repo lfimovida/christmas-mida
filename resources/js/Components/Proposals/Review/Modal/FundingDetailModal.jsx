@@ -1,47 +1,53 @@
 import React from "react";
 import { IoClose } from "react-icons/io5";
+import { Button } from "@/Components/ui/button";
 import InputReadOnly from "../InputReadOnly";
 import OptionsReadOnly from "../OptionsReadOnly";
 import { useEffect } from "react";
-import useEscapeKey from "@/Components/useEscapeKey";
+import Modal from "@/Components/Modal";
 import PersonInfo from "./InsurancePersonInfo";
 import AreaInputReadOnly from "../AreaInputReadOnly";
 import FundingHolderInfo from "./FundingHolderInfo";
 
+// Modal partilhado (LF-100369 B4): role=dialog com nome, Esc, foco preso e
+// devolvido a quem abriu, scroll da página bloqueado pelo Headless UI. O
+// painel continua escuro, como o ecrã inteiro de antes, para os campos só de
+// leitura (texto herdado) não mudarem.
 export default function FundingDetailModal({ proposal, isOpen, onClose }) {
-    useEscapeKey(onClose);
-
-    useEffect(() => {
-        if (isOpen) {
-            document.body.style.overflow = "hidden";
-        } else {
-            document.body.style.overflow = "";
-        }
-
-        return () => {
-            document.body.style.overflow = "";
-            window.scrollTo({ top: 0, behavior: "smooth" });
-        };
+    // Como antes: ao abrir e ao fechar, a página volta ao topo.
+    useEffect(() => () => {
+        window.scrollTo({ top: 0, behavior: "smooth" });
     }, [isOpen]);
 
-    if (!isOpen) return null;
+    return (
+        <Modal
+            show={Boolean(isOpen)}
+            onClose={onClose}
+            maxWidth="7xl"
+            labelledBy="funding-detail-modal-title"
+            panelClassName="mb-0 max-h-[calc(100dvh-3rem)] overflow-y-auto bg-primary text-white"
+        >
+            <FundingDetailModalContent {...{ proposal, isOpen, onClose }} />
+        </Modal>
+    );
+}
 
+function FundingDetailModalContent({ proposal, isOpen, onClose }) {
     return (
         <>
-            {/* Modal */}
-            {isOpen && (
-                <div className="fixed inset-0 flex justify-center text-white bg-primary overflow-auto z-50">
                     <div className="pt-12 px-10 scroll-m-4">
+                        <h2 id="funding-detail-modal-title" className="sr-only">Detalhes da proposta de financiamento</h2>
                         <div className="flex justify-end">
-                            <div
+                            <button
+                                type="button"
                                 onClick={onClose}
-                                className="flex cursor-pointer items-center space-x-2 "
+                                className="flex items-center space-x-2 rounded-full px-2 py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                             >
-                                <IoClose size={20} />
+                                <IoClose size={20} aria-hidden="true" />
                                 <span className="text-sm font-medium">
                                     Fechar
                                 </span>
-                            </div>
+                            </button>
                         </div>
 
                         <div className="flex flex-row">
@@ -98,16 +104,14 @@ export default function FundingDetailModal({ proposal, isOpen, onClose }) {
                         </div>
 
                         <div className="flex justify-center p-4 pb-14">
-                            <button
+                            <Button variant="dark" size="lg" className="uppercase"
+                                type="button"
                                 onClick={onClose}
-                                className="px-6 uppercase py-2 bg-accent text-white font-bold rounded-full hover:bg-accent-hover transition"
                             >
                                 Voltar
-                            </button>
+                            </Button>
                         </div>
                     </div>
-                </div>
-            )}
         </>
     );
 }

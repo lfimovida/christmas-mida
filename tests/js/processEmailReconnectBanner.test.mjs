@@ -37,7 +37,10 @@ const Inbox = await loadPage('ProcessEmail/Inbox.jsx');
 const pageHtml = (mailbox) => renderPage(Inbox, {
     auth: { user: { name: 'Gestora Teste', roles: [] } },
     mailbox: { connected: true, email: 'gc@lfimovida.pt', status: 'active', imap_host: 'mail.lfimovida.pt', ...mailbox },
-    days: [], onlyUnread: false, aiEnabled: false, aiNotice: '', inboxDays: 14,
+    // LF-100454: a página Email passou a ser a caixa inteira.
+    emails: { data: [], current_page: 1, last_page: 1, total: 0, prev_url: null, next_url: null },
+    selected: null, filters: { pasta: 'todos', q: '' }, unread: 0,
+    send: { allowed: true, reason: null, from: 'gc@lfimovida.pt' },
 });
 
 test('na página: caixa parada mostra a faixa e abre o campo da palavra-passe', () => {

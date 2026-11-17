@@ -22,8 +22,11 @@ const src = readFileSync(join(root, 'resources/js/Pages/ProcessManagement/Detail
 
 test('todos os cartões «Superior Hierárquico» ficam atrás do hasSuperior', () => {
     const sites = [...src.matchAll(/title="Superior Hierárquico"/g)].map((m) => m.index);
-    // Âncora positiva: os quatro sítios existem (se um sair, o teste tem de ser revisto).
-    assert.equal(sites.length, 4, `esperava 4 cartões do superior, há ${sites.length}`);
+    // Âncora positiva: os dois sítios existem (se um sair, o teste tem de ser revisto).
+    // LF-100369 F6: os cartões das pessoas passaram do cabeçalho (uma cópia para o
+    // móvel e outra para o ecrã largo) para uma só grelha no separador «Resumo»:
+    // ficam dois — submissão pelo site e submissão por um consultor.
+    assert.equal(sites.length, 2, `esperava 2 cartões do superior, há ${sites.length}`);
     for (const at of sites) {
         // O `{hasSuperior && (` imediatamente antes do <ContactCard …> deste título.
         const before = src.slice(Math.max(0, at - 250), at);
@@ -45,4 +48,10 @@ test('Manual: grelha de artigos com 3 colunas em desktop e contentor largo', () 
     assert.match(manual, /grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3/);
     assert.match(manual, /max-w-7xl mx-auto/);
     assert.doesNotMatch(manual, /md:grid-cols-2/);
+});
+
+test('LF-289: os dois cartões do superior recebem as linhas DE e DDJ', () => {
+    assert.equal([...src.matchAll(/extraPeople=\{superiorExtraPeople\}/g)].length, 2);
+    assert.match(src, /label: 'DE'/);
+    assert.match(src, /label: 'DDJ'/);
 });

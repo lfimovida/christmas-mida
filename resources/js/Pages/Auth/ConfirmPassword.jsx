@@ -20,15 +20,15 @@ export default function ConfirmPassword() {
 
     return (
         <GuestLayout>
-            <Head title="Confirmar Password" />
+            <Head title="Confirmar palavra-passe" />
 
-            <div className="mb-4 text-sm text-gray-600">
+            <div className="mb-4 text-sm text-neutral-700">
                 Esta é uma área segura da aplicação. Por favor, confirme a sua password antes de continuar.
             </div>
 
             <form onSubmit={submit}>
                 <div className="mt-4">
-                    <InputLabel htmlFor="password" value="Password" />
+                    <InputLabel htmlFor="password" value="Palavra-passe" />
 
                     <TextInput
                         id="password"
@@ -40,7 +40,7 @@ export default function ConfirmPassword() {
                         onChange={(e) => setData('password', e.target.value)}
                     />
 
-                    <InputError message={errors.password} className="mt-2" />
+                    <InputError message={errors.password} className="mt-2 text-red-400" />
                 </div>
 
                 <div className="flex items-center justify-end mt-4">

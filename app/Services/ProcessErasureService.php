@@ -35,6 +35,10 @@ class ProcessErasureService
         'proposal_bank_responses',
         'bank_send_drafts',
         'scheduled_bank_sends',
+        // LF-1560: the portal robot's audit (holder id + sha256 of their tax documents).
+        'portal_robot_runs',
+        // LF-1560 slice 2: the streamed login sessions (holder id, portal, consent).
+        'portal_robot_sessions',
     ];
 
     /**
@@ -54,6 +58,10 @@ class ProcessErasureService
      */
     public static function collectFor(int $proposalId): array
     {
+        // Do not delete discovery/consent evidence while a withdrawal is incomplete.
+        RgpdConsentWithdrawalService::reconcileWithdrawal($proposalId);
+        $proposal = \App\Models\Proposal::findOrFail($proposalId);
+        $midaToken = app(\App\Services\Mida\MidaFragmentStore::class)->beginErasure($proposal);
         $rows = [];
         foreach (self::TABLES_BY_PROPOSAL_ID as $table) {
             if (Schema::hasTable($table)) {
@@ -61,13 +69,27 @@ class ProcessErasureService
             }
         }
 
+        // Os sinos da equipa sobre o processo (LF-100516): `notifications` não tem
+        // proposal_id, aponta pelo JSON — o mesmo par que o
+        // deleteStaffNotifications() da retirada apaga. Sem isto ficavam na lista
+        // de notificações, depois do processo, com o número e o nome do cliente.
+        $rows['notifications'] = DB::table('notifications')
+            ->where(function ($q) use ($proposalId) {
+                $q->where('data->related_model_type', \App\Models\Proposal::class)
+                  ->where('data->related_model_id', $proposalId);
+            })
+            ->orWhere('data->data->proposal_id', $proposalId)
+            ->pluck('id')
+            ->all();
+
         return [
-            'rows'        => $rows,
+            'mida' => ['proposal_id' => $proposalId, 'token' => $midaToken],
+            'rows' => $rows,
             'consent_ids' => ProposalRgpdConsent::where('proposal_id', $proposalId)
                 ->whereNull('rejected_at')
                 ->pluck('id')
                 ->all(),
-            'fine_paths'  => ProcessManagementController::fineFilePathsOutsideDirectory($proposalId),
+            'fine_paths' => ProcessManagementController::fineFilePathsOutsideDirectory($proposalId),
         ];
     }
 
@@ -83,6 +105,10 @@ class ProcessErasureService
     public static function deleteRowsFor(array $collected): void
     {
         foreach ($collected['rows'] as $table => $ids) {
+            if ($table === 'mida_message_proposals') {
+                // Discovery survives until the durable post-commit cleanup has completed.
+                continue;
+            }
             foreach (array_chunk($ids, 500) as $chunk) {
                 DB::table($table)->whereIn('id', $chunk)->delete();
             }
@@ -90,11 +116,20 @@ class ProcessErasureService
 
         $consentIds = $collected['consent_ids'];
         if ($consentIds !== []) {
-            MarketingConsent::query()
+            $creditRows = MarketingConsent::query()
                 ->where('source', MarketingConsent::SOURCE_CREDIT_PROCESS)
                 ->where('consentable_type', (new ProposalRgpdConsent)->getMorphClass())
-                ->whereIn('consentable_id', $consentIds)
-                ->delete();
+                ->whereIn('consentable_id', $consentIds);
+            $affectedEmails = (clone $creditRows)->pluck('email')->all();
+            $creditRows->delete();
+
+            // LF-1648 — o consentimento apagado podia estar a dispensar o email
+            // de confirmação de um pedido posterior do mesmo endereço. Só depois
+            // do commit: com um rollback não sai email por um apagamento que não
+            // aconteceu (nem fica o SMTP a correr com as linhas bloqueadas).
+            // Só no apagamento do processo, não na retirada RGPD: aí o email
+            // pode ser um endereço antigo da pessoa que acabou de retirar.
+            DB::afterCommit(fn () => MarketingConsent::sendHeldConfirmations($affectedEmails));
 
             ProposalRgpdConsent::whereIn('id', $consentIds)->delete();
         }
@@ -111,7 +146,7 @@ class ProcessErasureService
 
         foreach (['private', 'public'] as $diskName) {
             foreach (['proposals', 'bank-attachments', 'client-report-insurance'] as $root) {
-                self::deleteDirectory($diskName, $root . '/' . $proposalId, $proposalId);
+                self::deleteDirectory($diskName, $root.'/'.$proposalId, $proposalId);
             }
         }
     }
@@ -126,15 +161,15 @@ class ProcessErasureService
             if (! $disk->deleteDirectory($directory) || ! $disk->directoryMissing($directory)) {
                 Log::error('Eliminar processo: a pasta do processo NÃO saiu do disco', [
                     'proposal_id' => $proposalId,
-                    'disk'        => $diskName,
-                    'directory'   => $directory,
+                    'disk' => $diskName,
+                    'directory' => $directory,
                 ]);
             }
         } catch (\Throwable $e) {
             Log::error('Eliminar processo: erro a apagar a pasta do processo', [
                 'proposal_id' => $proposalId,
-                'disk'        => $diskName,
-                'error'       => $e->getMessage(),
+                'disk' => $diskName,
+                'error_class' => $e::class,
             ]);
         }
     }

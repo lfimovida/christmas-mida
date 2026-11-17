@@ -157,7 +157,8 @@ class ComissoesController extends Controller
                         'year' => $commission->year,
                         'status' => $commission->commissionStatus->slug ?? 'pending-receipt',
                         'total_api' => (float) $commission->total_api,
-                        'gross_commission' => $commission->getActiveOnlyGrossCommission(),
+                        // LF-1599: the stored gross, the one the net comes from.
+                        'gross_commission' => $commission->displayedGross(),
                         // Trust stored net_amount + adjustments.
                         'net_amount' => (float) $commission->net_amount + (float) $commission->adjustments->sum('amount'),
                         'retention_fund' => (float) $commission->retention_fund,
@@ -172,8 +173,7 @@ class ComissoesController extends Controller
         }
 
         $debtBalance = \App\Models\CancellationDebtBalance::latestBalanceFor($user->id);
-        $retentionFundTotal = (float) ($user->opening_retention_fund ?? 0)
-            + (float) Commission::where('user_id', $user->id)->sum('retention_fund');
+        $retentionFundTotal = \App\Support\RetentionFund::forUser($user);
 
         // Optional deep link used by Mida; keep the existing visibility/publication scope.
         //
@@ -196,6 +196,7 @@ class ComissoesController extends Controller
         }
 
         return Inertia::render('Comissoes/Consultor', [
+            'unpublishedNotice' => $period === null ? $this->unpublishedNotice($isPrivilegedUser, $publishedMonths) : null,
             'period' => $period,
             'commissionPolicies' => $transformedData,
             'pendingReceipt' => $pendingReceipt,
@@ -204,7 +205,38 @@ class ComissoesController extends Controller
             'monthlySummaries' => $monthlySummaries,
             'debtBalance' => round((float) $debtBalance, 2),
             'retentionFundTotal' => round((float) $retentionFundTotal, 2),
+            // LF-1492 — a ligação ao painel de comissões, a quem a rota deixa entrar.
+            'canOpenCommissionsDashboard' => CommissionsDashboardController::canOpen($user),
+            // LF-1651 — a ligação a «Comissões a guardar», a quem a rota deixa entrar.
+            'canOpenCommissionSavings' => CommissionSavingsController::canOpen($user),
         ]);
+    }
+
+    private const MONTHS_PT = [
+        1 => 'janeiro', 2 => 'fevereiro', 3 => 'março', 4 => 'abril', 5 => 'maio', 6 => 'junho',
+        7 => 'julho', 8 => 'agosto', 9 => 'setembro', 10 => 'outubro', 11 => 'novembro', 12 => 'dezembro',
+    ];
+
+    /**
+     * LF-1472 — quem não é CEO/Direção Financeira só vê meses publicados; com o
+     * mês anterior ainda por publicar (e nenhum extrato visível) a página ficava
+     * vazia, sem explicação. Devolve a frase a mostrar, ou null. Só diz o nome
+     * do mês: não revela se existe extrato nem valores por publicar.
+     */
+    private function unpublishedNotice(bool $isPrivilegedUser, ?array $publishedMonths): ?string
+    {
+        if ($isPrivilegedUser) {
+            return null;
+        }
+
+        $previous = now()->subMonthNoOverflow();
+        foreach ($publishedMonths ?? [] as $pm) {
+            if ((int) ($pm['year'] ?? 0) === $previous->year && (int) ($pm['month'] ?? 0) === $previous->month) {
+                return null;
+            }
+        }
+
+        return 'Se tiver comissões em '.self::MONTHS_PT[$previous->month].', o extrato fica disponível quando a gestão o publicar.';
     }
 
     public function last()
@@ -227,7 +259,7 @@ class ComissoesController extends Controller
         
         // Financial role and CEO can access
         if (! self::canOpenFinancial($user)) {
-            abort(403, 'Only financial role and CEO can access this page');
+            abort(403, 'Apenas a Direção Financeira e o CEO têm acesso a esta página.');
         }
 
         // Get filters from request
@@ -342,7 +374,8 @@ class ComissoesController extends Controller
                 $personalTotals = $commission->commissionInsuranceTotals->where('type', 'P')->first();
                 $teamTotals = $commission->commissionInsuranceTotals->where('type', 'T')->first();
 
-                $activeGross = $commission->getActiveOnlyGrossCommission();
+                // LF-1599: the stored gross, the one the net comes from.
+                $activeGross = $commission->displayedGross();
 
                 return [
                     'id' => $commission->id,
@@ -408,6 +441,11 @@ class ComissoesController extends Controller
                 'search' => $search,
                 'sort' => $sort,
             ],
+            'canOpenCommissionsDashboard' => CommissionsDashboardController::canOpen($user),
+            // LF-1651 — a ligação a «Comissões a guardar», a quem a rota deixa entrar.
+            'canOpenCommissionSavings' => CommissionSavingsController::canOpen($user),
+            // LF-1652 — a ligação aos prémios em atraso, só a quem a rota deixa entrar.
+            'canOpenOverduePremiums' => $user->hasAnyRole(['CEO', 'FinancialDirector']),
         ]);
     }
 
@@ -417,7 +455,7 @@ class ComissoesController extends Controller
 
         // Only CEO and Financial Director roles can access
         if (!$user->hasAnyRole(['CEO', 'FinancialDirector'])) {
-            abort(403, 'Only CEO and Financial Director roles can access this page');
+            abort(403, 'Apenas o CEO e a Direção Financeira têm acesso a esta página.');
         }
 
         // Get filters from request
@@ -470,7 +508,8 @@ class ComissoesController extends Controller
         // Aggregated totals — sum stored net_amount + adjustments. See
         // getCommissionSummary() for why we trust the stored value.
         $allForTotals = (clone $query)->with(['commissionInsuranceTotals', 'adjustments'])->get();
-        $totalActiveGross = $allForTotals->sum(fn($c) => $c->getActiveOnlyGrossCommission());
+        // LF-1599: the stored gross, the one the net comes from.
+        $totalActiveGross = $allForTotals->sum(fn($c) => $c->displayedGross());
         $totalRetention = (float) $allForTotals->sum('retention_fund');
         $totalRefund = (float) $allForTotals->sum('commission_refund_total');
         $totalBonusRefund = (float) $allForTotals->sum(fn($c) => $c->commissionInsuranceTotals->sum('bonus_refund'));
@@ -506,7 +545,7 @@ class ComissoesController extends Controller
                 'status' => $status?->slug ?? 'pending-receipt',
                 'status_name' => $status?->name ?? 'Pendente de Recibo',
                 'total_api' => (float) $c->total_api,
-                'gross_commission' => $c->getActiveOnlyGrossCommission(),
+                'gross_commission' => $c->displayedGross(),
                 // Stored net_amount + adjustments.
                 'net_amount' => (float) $c->net_amount + (float) $c->adjustments->sum('amount'),
                 'retention_fund' => (float) $c->retention_fund,
@@ -548,12 +587,18 @@ class ComissoesController extends Controller
         ]);
     }
 
+    /**
+     * LF-1652 — «Prémios em atraso». Soma o PRÉMIO comercial (`premium_commercial`)
+     * dos recibos em atraso / em cobrança / em anulação / anulados, por agente da
+     * apólice. NÃO são as comissões devidas aos agentes: as comissões a guardar
+     * são outro ecrã (LF-1651); este mostra o valor das apólices em dívida.
+     */
     public function overdueReport()
     {
         $user = Auth::user();
 
         if (!$user->hasAnyRole(['CEO', 'FinancialDirector'])) {
-            abort(403, 'Only CEO and Financial Director roles can access this page');
+            abort(403, 'Apenas o CEO e a Direção Financeira têm acesso a esta página.');
         }
 
         $startDate = request()->get('start_date');
@@ -570,12 +615,10 @@ class ComissoesController extends Controller
             $query->where('period_from', '<=', $endDate);
         }
 
-        try {
-            $payments = $query->get();
-        } catch (\Exception $e) {
-            $payments = collect();
-            \Illuminate\Support\Facades\Log::error("Overdue report query failed: " . $e->getMessage());
-        }
+        // LF-1652 — sem try/catch: uma consulta falhada rebenta (500, fica no log)
+        // em vez de aparecer como «0 € em atraso», que a Direção Financeira leria
+        // como «está tudo pago».
+        $payments = $query->get();
 
         // Group by user
         $byUser = $payments->groupBy(function ($payment) {

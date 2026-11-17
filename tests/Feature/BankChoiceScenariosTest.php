@@ -11,6 +11,7 @@ use App\Models\ProposalStatus;
 use App\Models\User;
 use App\Services\SimulationMapService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Inertia\Testing\AssertableInertia as Assert;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
@@ -512,6 +513,108 @@ class BankChoiceScenariosTest extends TestCase
         $this->assertNull($proposal->fresh()->selected_bank_name);
     }
 
+    public function test_the_fingerprint_of_an_untyped_scenario_never_carries_its_name(): void
+    {
+        // LF-100522: o nome do separador pode ser o do cliente.
+        $scenario = ['index' => 0, 'name' => '  Joana Martins ', 'banks' => []];
+        $fp = SimulationMapService::scenarioFingerprint($scenario);
+
+        $this->assertStringNotContainsString('Joana', $fp);
+        $this->assertSame('name#' . hash('sha256', 'Joana Martins'), $fp);
+        // Estável: o mesmo nome (com espaços a mais) dá a mesma impressão; outro nome, outra.
+        $this->assertSame($fp, SimulationMapService::scenarioFingerprint(['name' => 'Joana Martins']));
+        $this->assertNotSame($fp, SimulationMapService::scenarioFingerprint(['name' => 'Outro']));
+        // Cenários com tipo mantêm a forma de sempre.
+        $this->assertSame('type:fixa', SimulationMapService::scenarioFingerprint(['type' => 'fixa', 'name' => 'Joana']));
+    }
+
+    public function test_fingerprint_matching_accepts_the_legacy_name_form(): void
+    {
+        $scenario = ['name' => 'Multiopções A'];
+
+        $this->assertTrue(SimulationMapService::fingerprintMatches('name:Multiopções A', $scenario));
+        $this->assertTrue(SimulationMapService::fingerprintMatches(SimulationMapService::scenarioFingerprint($scenario), $scenario));
+        $this->assertFalse(SimulationMapService::fingerprintMatches('name:Outra', $scenario));
+        $this->assertFalse(SimulationMapService::fingerprintMatches('name#' . hash('sha256', 'Outra'), $scenario));
+        // O formato antigo só vale para cenários SEM tipo.
+        $this->assertFalse(SimulationMapService::fingerprintMatches('name:Multiopções A', ['type' => 'fixa', 'name' => 'Multiopções A']));
+    }
+
+    public function test_the_page_recognises_a_sent_untyped_scenario_in_both_forms(): void
+    {
+        foreach (['name:Opção B', 'name#' . hash('sha256', 'Opção B')] as $stored) {
+            $proposal = $this->makeProcess([
+                ['index' => 0, 'name' => 'Opção A', 'banks' => [$this->filledBank('BPI')]],
+                ['index' => 1, 'name' => 'Opção B', 'banks' => [$this->filledBank('CGD')]],
+            ], sentIndex: 1);
+            $proposal->forceFill(['bank_choice_scenario_fingerprint' => $stored])->save();
+
+            $this->get(route('public.bank-choice.show', ['token' => $proposal->bank_choice_token]))
+                ->assertOk()
+                ->assertInertia(fn (Assert $page) => $page
+                    ->where('scenarioUnavailable', false)
+                    ->where('defaultScenarioIndex', 1));
+        }
+    }
+
+    public function test_the_page_refuses_a_renumbered_untyped_scenario(): void
+    {
+        $proposal = $this->makeProcess([
+            ['index' => 1, 'name' => 'Opção C', 'banks' => [$this->filledBank('CGD')]],
+        ], sentIndex: 1);
+        $proposal->forceFill(['bank_choice_scenario_fingerprint' => 'name#' . hash('sha256', 'Opção B')])->save();
+
+        $this->get(route('public.bank-choice.show', ['token' => $proposal->bank_choice_token]))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->where('scenarioUnavailable', true));
+    }
+
+    public function test_the_migration_hashes_stored_name_fingerprints_and_is_idempotent(): void
+    {
+        $proposal = $this->makeProcess([
+            ['index' => 0, 'name' => 'Opção A', 'banks' => [$this->filledBank('BPI')]],
+        ]);
+        $typed = $this->makeProcess([
+            ['index' => 0, 'type' => 'fixa', 'banks' => [$this->filledBank('BPI')]],
+        ]);
+        $proposal->forceFill([
+            'bank_choice_scenario_fingerprint'   => 'name: Joana Martins ',
+            'bank_selected_scenario_fingerprint' => 'name:Joana Martins',
+        ])->save();
+        $typed->forceFill(['bank_choice_scenario_fingerprint' => 'type:fixa'])->save();
+
+        $migration = require base_path('database/migrations/2026_10_20_120000_hash_name_scenario_fingerprints_on_proposals.php');
+        $migration->up();
+        $migration->up();
+
+        $expected = 'name#' . hash('sha256', 'Joana Martins');
+        $fresh = $proposal->fresh();
+        $this->assertSame($expected, $fresh->bank_choice_scenario_fingerprint);
+        $this->assertSame($expected, $fresh->bank_selected_scenario_fingerprint);
+        $this->assertSame('type:fixa', $typed->fresh()->bank_choice_scenario_fingerprint);
+    }
+
+    public function test_the_migration_rewrites_every_row_across_several_pages(): void
+    {
+        $now = now();
+        $status = new ProposalStatus();
+        $status->forceFill(['slug' => 'mig-test', 'name' => 'Mig', 'business_sector_id' => 2])->save();
+        for ($i = 1; $i <= 11; $i++) {
+            DB::table('proposals')->insert([
+                'business_sector_id' => 2, 'proposal_status_id' => $status->id, 'stage' => 'x', 'priority' => 'media', 'number' => 'MIG-' . $i,
+                'bank_choice_scenario_fingerprint' => 'name:Cliente ' . $i,
+                'created_at' => $now, 'updated_at' => $now,
+            ]);
+        }
+
+        $migration = require base_path('database/migrations/2026_10_20_120000_hash_name_scenario_fingerprints_on_proposals.php');
+        $migration->chunk = 3;
+        $migration->up();
+
+        $this->assertSame(0, DB::table('proposals')->where('number', 'like', 'MIG-%')->where('bank_choice_scenario_fingerprint', 'like', 'name:%')->count());
+        $this->assertSame(11, DB::table('proposals')->where('number', 'like', 'MIG-%')->where('bank_choice_scenario_fingerprint', 'like', 'name#%')->count());
+    }
+
     public function test_the_sent_scenario_still_there_is_shown_normally(): void
     {
         // Contraprova: com a impressão digital a bater certo nada muda.
@@ -589,6 +692,9 @@ class BankChoiceScenariosTest extends TestCase
         // O cenário que o cliente escolheu (1), distinto do enviado (0).
         $this->assertSame(1, (int) $fresh->bank_selected_scenario_index);
         $this->assertSame(0, (int) $fresh->bank_choice_scenario_index);
+        // LF-1109: and WHICH scenario that position held, so a later renumbering
+        // cannot move the map highlight onto another offer.
+        $this->assertSame('type:variavel_6m', $fresh->bank_selected_scenario_fingerprint);
 
         $history = \App\Models\ProposalStatusHistory::where('proposal_id', $proposal->id)->latest('id')->first();
         $this->assertStringContainsString('Taxa variável 6 meses', (string) $history?->description);

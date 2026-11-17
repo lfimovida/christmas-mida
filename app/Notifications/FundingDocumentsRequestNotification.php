@@ -6,7 +6,9 @@ class FundingDocumentsRequestNotification extends BaseNotification
 {
     protected function getSubject(): string
     {
-        $type = $this->data['financing_type'] ?? 'financiamento';
+        // The screen label («Crédito Empresarial (Hipotecário)», «Crédito Pessoal
+        // (Novo Banco)»), not the stored value; legacy free-text types as they are.
+        $type = \App\Support\FinancingType::labelOrGeneric($this->data['financing_type'] ?? null, 'financiamento');
         return "Documentos necessários — {$type}";
     }
 

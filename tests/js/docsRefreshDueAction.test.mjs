@@ -18,7 +18,7 @@ import { loadModule } from './renderPage.mjs';
 
 globalThis.window = globalThis.window ?? { localStorage: { getItem: () => null, setItem() {} } };
 
-const mod = await loadModule('Components/ProcessManagement/ClientSubmittedDocsCard.jsx');
+const mod = await loadModule('Components/ProcessManagement/ClientSubmittedDocsCard.jsx', { stubModal: true });
 const Card = mod.default;
 const NOTE = mod.REFRESH_INVALIDATE_NOTE;
 

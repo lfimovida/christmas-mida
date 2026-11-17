@@ -167,6 +167,37 @@ class RgpdConsentEvidenceTest extends TestCase
         $this->assertNotSame((string) $proposal->id, (string) $proof['process_gc']);
     }
 
+    public function test_the_proof_names_the_assigned_credit_manager_and_never_the_consultant(): void
+    {
+        // LF-1476: a prova vai para os bancos; o consultor não é intermediário
+        // de crédito. O payload leva só o nome da gestora atribuída.
+        [$proposal, $holder] = $this->makeProcessWithHolder();
+        $gestora = User::factory()->create(['name' => 'Gestora Atribuída']);
+        $gestora->assignRole('CreditManager');
+        $proposal->forceFill(['credit_manager_id' => $gestora->id])->save();
+
+        ProposalRgpdConsent::create([
+            'proposal_id'       => $proposal->id,
+            'account_holder_id' => $holder->id,
+            'client_email'      => $holder->email,
+            'client_name'       => $holder->name,
+            'consultant_id'     => $this->creditManager->id,
+            'sent_at'           => now()->subDay(),
+            'signed_at'         => now(),
+            'signed_ip'         => '203.0.113.9',
+        ]);
+
+        $proof = $this->proofForHolder($proposal, $holder);
+
+        $this->assertNotNull($proof);
+        $this->assertSame('Gestora Atribuída', $proof['credit_manager_name']);
+        $this->assertArrayNotHasKey('consultant_name', $proof);
+
+        // Sem gestora atribuída: a chave existe e vem vazia.
+        $proposal->forceFill(['credit_manager_id' => null])->save();
+        $this->assertNull($this->proofForHolder($proposal, $holder)['credit_manager_name']);
+    }
+
     // ——— What a withdrawal may and may not rewrite ———
 
     public function test_a_withdrawal_leaves_a_never_asked_consent_as_never_asked(): void

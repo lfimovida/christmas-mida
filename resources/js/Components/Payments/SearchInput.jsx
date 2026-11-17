@@ -31,13 +31,13 @@ export default forwardRef(function SearchInput(
                 optional={optional}
                 titleColor={titleColor}
             />
-            <SearchIcon className="absolute right-5 top-5 text-accent" />
+            <SearchIcon className="absolute right-5 top-5 text-accent-ink" />
             <input
                 {...props}
                 type={type}
                 className={
                     className +
-                    " rounded-3xl h-full mt-1 p-4 block w-full bg-white text-black placeholder:text-gray-300" +
+                    " rounded-full h-full mt-1 p-4 block w-full bg-white text-black placeholder:text-neutral-600" +
                     " " +
                     (errorMessage
                         ? "border border-red-500 focus:border-red-500 focus:ring-0 "

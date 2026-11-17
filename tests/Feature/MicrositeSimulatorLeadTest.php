@@ -230,8 +230,11 @@ class MicrositeSimulatorLeadTest extends TestCase
         $this->assertSame('microsite', $lead->source);
         $this->assertSame($agent->id, (int) $lead->owner_id);
         $this->assertSame($agent->id, (int) $lead->assigned_consultant_id);
-        // O dono é avisado da lead nova, como o consultor de uma lead do centro.
-        Notification::assertSentTo($agent, NewLeadCreatedNotification::class);
+        // O dono é avisado. LF-100369 D13: uma só notificação por pessoa e por
+        // pedido — o «quer ser contactado» deste mesmo pedido já o avisa, por
+        // isso o «Nova Lead» não se soma.
+        Notification::assertSentToTimes($agent, \App\Notifications\LeadWantsContactNotification::class, 1);
+        Notification::assertNotSentTo($agent, NewLeadCreatedNotification::class);
     }
 
     // --- (a) + cartões: a página do microsite -------------------------------
@@ -243,8 +246,10 @@ class MicrositeSimulatorLeadTest extends TestCase
         $page = $this->get(route('microsite.show', $agent->microsite_slug))->assertOk()->viewData('page');
 
         $this->assertSame('351912345678', $page['props']['agent']['whatsapp']);
+        // LF-1594: o papel sai como rótulo (nunca o nome interno do papel).
+        $this->assertSame('Consultor Exclusivo', $page['props']['agent']['roleLabel']);
         // Nenhum outro campo do utilizador sai para a página pública.
-        $this->assertSame(['name', 'photo', 'slug', 'whatsapp'], array_keys($page['props']['agent']));
+        $this->assertSame(['name', 'photo', 'slug', 'roleLabel', 'whatsapp'], array_keys($page['props']['agent']));
     }
 
     public function test_microsite_whatsapp_keeps_an_international_number_and_drops_the_00(): void

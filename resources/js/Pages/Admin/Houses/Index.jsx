@@ -3,14 +3,17 @@ import { useState } from "react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";
+import Modal from "@/Components/Modal";
 import TextInput from "@/Components/TextInput";
 import TextAreaInput from "@/Components/TextAreaInput";
 import SelectInput from "@/Components/SelectInput";
-import { hasHousingManagementAccess } from "@/Utils/permissions";
 import { roomCountLabel } from "@/lib/propertyDisplay";
+import { Button } from "@/Components/ui/button";
+import { useSessionFilter } from "@/Utils/useSessionFilter";
 
-export default function HousesIndex({ auth, houses: initialHouses, agents }) {
-    const [activeTab, setActiveTab] = useState("ativas"); // "ativas", "inativas", or "pendentes"
+export default function HousesIndex({ auth, houses: initialHouses, agents, canManageHouses }) {
+    // LF-279 — o separador e os filtros mantêm-se até o browser fechar.
+    const [activeTab, setActiveTab] = useSessionFilter("tab", "ativas"); // "ativas", "inativas", or "pendentes"
     const [showRejectModal, setShowRejectModal] = useState(false);
     const [rejectingHouseId, setRejectingHouseId] = useState(null);
 
@@ -18,11 +21,10 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
         rejection_reason: '',
     });
 
-    const isManager = hasHousingManagementAccess(auth.user) &&
-        auth.user?.roles?.some(role => {
-            const roleName = typeof role === 'string' ? role : role?.name;
-            return ['CEO', 'SuperAdmin', 'AdministrativeCoordinator', 'MarketingDirector', 'RealEstateManager'].includes(roleName);
-        });
+    // LF-100576: who manages houses (sees «Pendentes», approves and rejects)
+    // comes from the server's HousePolicy, not from role lists kept here.
+    const isManager = canManageHouses === true;
+    const missingCertificateCount = initialHouses.filter((h) => h.energy_certificate_missing).length;
 
     // Check if user is RealEstateAgent
     const isRealEstateAgent = auth.user?.roles?.some(role => {
@@ -30,16 +32,10 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
         return roleName === 'RealEstateAgent';
     });
 
-    // Check if user can approve/reject (only MarketingDirector and RealEstateManager)
-    const canApproveReject = auth.user?.roles?.some(role => {
-        const roleName = typeof role === 'string' ? role : role?.name;
-        return ['MarketingDirector', 'RealEstateManager', 'OperationsDirector'].includes(roleName);
-    });
-
-    const [searchTerm, setSearchTerm] = useState("");
-    const [filterListingType, setFilterListingType] = useState("");
-    const [filterCity, setFilterCity] = useState("");
-    const [filterPropertyType, setFilterPropertyType] = useState("");
+    const [searchTerm, setSearchTerm] = useSessionFilter("search", "");
+    const [filterListingType, setFilterListingType] = useSessionFilter("listingType", "");
+    const [filterCity, setFilterCity] = useSessionFilter("city", "");
+    const [filterPropertyType, setFilterPropertyType] = useSessionFilter("propertyType", "");
     const formatDate = (dateString) => {
         if (!dateString) return "N/A";
         try {
@@ -67,6 +63,17 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
 
         if (confirm(message)) {
             router.patch(route("admin.houses.toggle-active", id), {}, {
+                preserveScroll: true,
+            });
+        }
+    };
+
+    // LF-100650 — a casa está fora do site porque um processo suspendeu o
+    // anúncio; a gestão fica com a decisão e o processo deixa de a poder
+    // voltar a publicar.
+    const handleKeepOff = (id, location) => {
+        if (confirm(`Manter desligada a casa "${location}"? O processo deixa de poder voltar a publicá-la; só a gestão a poderá ativar.`)) {
+            router.patch(route("admin.houses.keep-off", id), {}, {
                 preserveScroll: true,
             });
         }
@@ -163,7 +170,7 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
                 user={auth.user}
                 news={false}
                 header={
-                    <h2 className="font-semibold text-xl text-gray-800 leading-tight">
+                    <h2 className="font-semibold text-xl text-neutral-900 leading-tight">
                         Gerir Casas
                     </h2>
                 }
@@ -172,19 +179,27 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
                     <div className="max-w-7xl mx-auto sm:px-6 lg:px-8">
                         <div className="mb-6 flex justify-between items-center">
                             <h1 className="text-3xl font-bold text-primary">Casas</h1>
-                            <Link href={route("admin.houses.create")}>
-                                <PrimaryButton>Criar Nova Casa</PrimaryButton>
-                            </Link>
+                            <PrimaryButton href={route("admin.houses.create")}>Criar Nova Casa</PrimaryButton>
                         </div>
 
+                        {/* LF-1502 — as casas já no ar sem certificado ficam como estão, listadas à gestão. */}
+                        {isManager && missingCertificateCount > 0 && (
+                            <p className="mb-6 rounded-lg bg-yellow-100 text-yellow-800 px-4 py-3 text-sm">
+                                {missingCertificateCount === 1
+                                    ? "1 casa está no site público sem Certificado Energético."
+                                    : `${missingCertificateCount} casas estão no site público sem Certificado Energético.`}
+                                {" "}Estão marcadas na lista; carregue o certificado na ficha ou registe a exceção da gestão.
+                            </p>
+                        )}
+
                         {/* Tabs */}
-                        <div className="mb-6 flex gap-2 border-b border-gray-200">
+                        <div className="mb-6 flex gap-2 border-b border-neutral-100">
                             <button
                                 onClick={() => setActiveTab("ativas")}
                                 className={`px-4 py-2 font-medium transition-colors ${
                                     activeTab === "ativas"
                                         ? "border-b-2 border-primary text-primary"
-                                        : "text-gray-600 hover:text-gray-900"
+                                        : "text-neutral-700 hover:text-neutral-900"
                                 }`}
                             >
                                 Ativas ({
@@ -199,7 +214,7 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
                                 className={`px-4 py-2 font-medium transition-colors ${
                                     activeTab === "inativas"
                                         ? "border-b-2 border-primary text-primary"
-                                        : "text-gray-600 hover:text-gray-900"
+                                        : "text-neutral-700 hover:text-neutral-900"
                                 }`}
                             >
                                 Inativas ({
@@ -215,7 +230,7 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
                                     className={`px-4 py-2 font-medium transition-colors ${
                                         activeTab === "pendentes"
                                             ? "border-b-2 border-primary text-primary"
-                                            : "text-gray-600 hover:text-gray-900"
+                                            : "text-neutral-700 hover:text-neutral-900"
                                     }`}
                                 >
                                     Pendentes ({
@@ -265,7 +280,7 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
                                         {filteredHouses.map((house) => (
                                             <div
                                                 key={house.id}
-                                                className="border-2 border-gray-200 rounded-lg p-4 hover:border-primary transition-colors"
+                                                className="border-2 border-neutral-100 rounded-lg p-4 hover:border-primary transition-colors"
                                             >
                                                 <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
                                                     <Link
@@ -277,35 +292,40 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
                                                                 <img
                                                                     src={house.main_image}
                                                                     alt={house.location}
-                                                                    className="w-20 h-20 object-cover rounded"
+                                                                    className="w-20 h-20 object-cover rounded-lg"
                                                                     onError={(e) => {
                                                                         e.target.style.display = 'none';
                                                                     }}
                                                                 />
                                                             )}
                                                             <div className="flex-1">
-                                                                <h3 className="font-bold text-lg text-primary hover:text-accent transition-colors">
+                                                                <h3 className="font-bold text-lg text-primary hover:text-accent-ink transition-colors">
                                                                     {house.location}
                                                                 </h3>
                                                                 {house.title && (
-                                                                    <p className="text-sm text-gray-600">{house.title}</p>
+                                                                    <p className="text-sm text-neutral-700">{house.title}</p>
                                                                 )}
                                                             </div>
-                                                            <span className="px-2 py-1 rounded text-xs font-semibold bg-blue-100 text-blue-800">
+                                                            <span className="px-2 py-1 rounded-lg text-xs font-semibold bg-blue-100 text-blue-800">
                                                                 {getListingTypeLabel(house.listing_type)}
                                                             </span>
                                                             {house.is_highlighted && (
-                                                                <span className="px-2 py-1 rounded text-xs font-semibold bg-accent text-white">
+                                                                <span className="px-2 py-1 rounded-lg text-xs font-semibold bg-accent text-accent-foreground">
                                                                     {house.highlight_message || "Destaque"}
                                                                 </span>
                                                             )}
+                                                            {isManager && house.energy_certificate_missing && (
+                                                                <span className="px-2 py-1 rounded-lg text-xs font-semibold bg-yellow-100 text-yellow-800" title="Publicada antes da regra do Certificado Energético (LF-1502): carregue-o na ficha da casa ou registe a exceção.">
+                                                                    No ar sem Certificado Energético
+                                                                </span>
+                                                            )}
                                                             {house.status && (
-                                                                <span className={`px-2 py-1 rounded text-xs font-semibold ${
+                                                                <span className={`px-2 py-1 rounded-lg text-xs font-semibold ${
                                                                     house.status === 'pending' ? 'bg-yellow-100 text-yellow-800' :
                                                                     house.status === 'pending_changes' ? 'bg-orange-100 text-orange-800' :
                                                                     house.status === 'approved' ? 'bg-green-100 text-green-800' :
                                                                     house.status === 'rejected' ? 'bg-red-100 text-red-800' :
-                                                                    'bg-gray-100 text-gray-800'
+                                                                    'bg-neutral-50 text-neutral-900'
                                                                 }`}>
                                                                     {house.status === 'pending' ? 'Pendente' :
                                                                      house.status === 'pending_changes' ? 'Alterações Pendentes' :
@@ -314,7 +334,7 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
                                                                 </span>
                                                             )}
                                                         </div>
-                                                        <div className="flex flex-wrap gap-4 text-sm text-gray-600 mb-2">
+                                                        <div className="flex flex-wrap gap-4 text-sm text-neutral-700 mb-2">
                                                             <span>{house.property_type}</span>
                                                             {/* Sem preço o acessor devolve null (LF-100295): sem isto
                                                                 a célula ficava em branco, indistinguível de um preço
@@ -338,7 +358,7 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
                                                                 ? <span>{roomCountLabel(house.bathrooms)} casas de banho</span>
                                                                 : <span className="italic text-amber-600">Casas de banho não definidas</span>}
                                                         </div>
-                                                        <div className="flex flex-wrap gap-4 text-xs text-gray-500">
+                                                        <div className="flex flex-wrap gap-4 text-xs text-neutral-600">
                                                             {house.agent_name && (
                                                                 <span>Agente: {house.agent_name}</span>
                                                             )}
@@ -346,26 +366,24 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
                                                         </div>
                                                     </Link>
                                                     <div className="flex flex-col sm:flex-row gap-2" onClick={(e) => e.stopPropagation()}>
-                                                        {/* Only MarketingDirector and RealEstateManager can approve/reject */}
-                                                        {canApproveReject && (house.status === 'pending' || house.status === 'pending_changes') && (
+                                                        {/* Approve/reject: whoever HousePolicy lets manage (LF-100576) */}
+                                                        {isManager && (house.status === 'pending' || house.status === 'pending_changes') && (
                                                             <>
-                                                                <button
+                                                                <Button variant="primary"
                                                                     onClick={() => handleApprove(house.id)}
-                                                                    className="bg-green-500 hover:bg-green-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
                                                                 >
                                                                     Aprovar
-                                                                </button>
-                                                                <button
+                                                                </Button>
+                                                                <Button variant="danger"
                                                                     onClick={() => handleReject(house.id)}
-                                                                    className="bg-red-500 hover:bg-red-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
                                                                 >
                                                                     Rejeitar
-                                                                </button>
+                                                                </Button>
                                                             </>
                                                         )}
                                                         <Link
                                                             href={route("admin.houses.edit", house.id)}
-                                                            className="bg-accent hover:bg-accent-dark text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
+                                                            className="bg-accent hover:bg-accent-dark text-accent-foreground px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
                                                         >
                                                             Editar
                                                         </Link>
@@ -382,14 +400,22 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
                                                                 {house.is_active ? "Desativar" : "Ativar"}
                                                             </button>
                                                         )}
+                                                        {isManager && house.suspended_by_process && (
+                                                            <button
+                                                                onClick={() => handleKeepOff(house.id, house.location)}
+                                                                title="Suspensa por um processo. Manter desligada: o processo deixa de poder voltar a publicar."
+                                                                className="px-4 py-2 rounded-full font-bold transition-colors text-center text-sm bg-neutral-200 hover:bg-neutral-300 text-neutral-800"
+                                                            >
+                                                                Manter desligada
+                                                            </button>
+                                                        )}
                                                         {/* RealEstateAgent cannot delete houses */}
                                                         {!isRealEstateAgent && (
-                                                            <button
+                                                            <Button variant="danger"
                                                                 onClick={() => handleDelete(house.id, house.location)}
-                                                                className="bg-red-500 hover:bg-red-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
                                                             >
                                                                 Eliminar
-                                                            </button>
+                                                            </Button>
                                                         )}
                                                     </div>
                                                 </div>
@@ -398,7 +424,7 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
                                     </div>
                                 ) : (
                                     <div className="text-center py-12">
-                                        <p className="text-gray-500 text-lg">
+                                        <p className="text-neutral-600 text-lg">
                                             {activeTab === "ativas"
                                                 ? "Não há casas ativas com os filtros selecionados."
                                                 : activeTab === "inativas"
@@ -426,18 +452,27 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
                 </div>
             </AuthenticatedLayout>
 
-            {/* Reject Modal */}
-            {showRejectModal && (
-                <div className="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full z-50">
-                    <div className="relative top-20 mx-auto p-5 border w-96 shadow-lg rounded-md bg-white">
-                        <div className="mt-3">
-                            <h3 className="text-lg font-bold text-primary mb-4">Rejeitar Casa</h3>
+            {/* Reject Modal — Modal partilhado (LF-100369 B4); Esc e clique fora = Cancelar */}
+            <Modal
+                show={showRejectModal}
+                onClose={() => {
+                    setShowRejectModal(false);
+                    setRejectingHouseId(null);
+                    resetReject();
+                }}
+                maxWidth="sm"
+                closeable={!rejecting}
+                labelledBy="reject-house-title"
+                panelClassName="mb-0 p-6"
+            >
+                            <h3 id="reject-house-title" className="text-lg font-bold text-primary mb-4">Rejeitar Casa</h3>
                             <form onSubmit={submitReject}>
                                 <div className="mb-4">
-                                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                                    <label htmlFor="reject-house-reason" className="block text-sm font-medium text-neutral-700 mb-2">
                                         Motivo da Rejeição *
                                     </label>
                                     <TextAreaInput
+                                        id="reject-house-reason"
                                         value={rejectData.rejection_reason}
                                         onChange={(e) => setRejectData('rejection_reason', e.target.value)}
                                         rows={4}
@@ -460,10 +495,7 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
                                     </PrimaryButton>
                                 </div>
                             </form>
-                        </div>
-                    </div>
-                </div>
-            )}
+            </Modal>
         </>
     );
 }

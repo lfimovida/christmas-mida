@@ -49,7 +49,18 @@ return [
             'encryption' => EnvDefault::get('MAIL_ENCRYPTION', 'tls'),
             'username' => env('MAIL_USERNAME'),
             'password' => env('MAIL_PASSWORD'),
-            'timeout' => null,
+            // HOTFIX 10.2 / LF-100506: um servidor de email inalcançável falha depressa em vez
+            // de prender o pedido (ou o scheduler) até ao timeout TCP. É o tempo máximo
+            // de ligar e de cada leitura do socket (Symfony SocketStream), em segundos. 15 e não 5:
+            // a leitura da resposta ao DATA conta, e anexos de ~15 MB num relay que analisa conteúdo
+            // demoram a ser aceites (um erro falso levaria a reenvio duplicado).
+            'timeout' => max(1, (int) EnvDefault::get('MAIL_TIMEOUT', 15)),
+            // LF-100519: a single authentication method per send (login, plain,
+            // cram-md5, xoauth2). Symfony tried every method the server
+            // advertises, and each refused attempt counts towards the mail
+            // host's IP ban (5 in an hour). Also used by the managers' own
+            // SMTP (ProcessEmailSender::smtpConfig).
+            'auth_mode' => EnvDefault::get('MAIL_AUTH_MODE', \App\Support\SmtpAuthMode::DEFAULT),
             'local_domain' => env('MAIL_EHLO_DOMAIN', parse_url(env('APP_URL', 'http://localhost'), PHP_URL_HOST)),
         ],
 

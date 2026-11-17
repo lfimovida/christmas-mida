@@ -145,58 +145,10 @@ textarea::placeholder {
     line-height: normal; /* Reset this if needed */
 }
 
-.popup-overlay {
-    position: fixed;
-    top: 0;
-    left: 0;
-    width: 100%;
-    height: 100%;
-    background-color: rgba(0, 0, 0, 0.5);
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    z-index: 1000;
-}
-
-.popup {
-    background-color: white;
-    padding: 20px;
-    border-radius: 8px;
-    box-shadow: 0 4px 8px rgba(0, 0, 0, 0.2);
-    text-align: center;
-}
-
-/* Modal Overlay (Background) */
-.modal-overlay {
-    position: fixed;
-    top: 0;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    background: rgba(0, 0, 0, 0.6); /* Dark background */
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    z-index: 50; /* Ensures it is above other elements */
-}
-
-/* Modal Content */
-.modal-content {
-    background: white;
-    padding: 20px;
-    width: 90%;
-    max-width: 800px;
-    border-radius: 8px;
-    box-shadow: 0 4px 10px rgba(0, 0, 0, 0.2);
-    max-height: 90vh;
-    overflow-y: auto; /* Allows scrolling inside modal */
-    z-index: 100; /* Ensures modal is on top of overlay */
-    position: relative;
-}
 @layer base {
   :root {
-        --radius: 0.5rem;
-        color: rgb(33, 33, 33);
+        --radius: 8px;
+        color: theme('colors.neutral.900');
     }
 }
 
@@ -311,6 +263,31 @@ html.lf-cookie-notice-open .min-h-screen {
     }
 }
 
+/* LF-100354 — a página de início de sessão não é curta: o botão «Entrar» fica
+   em 640–686 px e o documento passa os 681 px de uma janela de portátil, por
+   isso o `min-h-screen` encolhido da regra de cima não o sobe (o conteúdo é
+   que manda na altura) e em repouso o botão nascia por baixo do aviso.
+   Enquanto o aviso está aberto, e de 640 px de largura para cima, o topo gasta
+   menos (recuo de cima, logótipo, intervalo antes do título: ~130 px), o que
+   chega para o botão ficar acima do aviso na maioria das janelas. Não há
+   limiar de altura de propósito: a altura do aviso muda com a largura e com
+   «Personalizar», e o que sobra — janelas mais baixas do que a página
+   compactada — resolve o próprio aviso (CookieConsentBanner: o elemento
+   marcado com data-lf-keep-above-cookies desce até ficar acima dele). */
+@media (min-width: 640px) {
+    html.lf-cookie-notice-open .lf-login-compact-above-cookies {
+        padding-top: 1rem;
+    }
+
+    html.lf-cookie-notice-open .lf-login-compact-logo img {
+        height: 3rem;
+    }
+
+    html.lf-cookie-notice-open .lf-login-compact-title {
+        margin-top: 1rem;
+    }
+}
+
 /* LF-100298 — o que a reserva de cima NÃO alcança: elementos `position: fixed`
    ancorados ao fundo (o botão da Mida, os toasts, a barra «Guardar» das
    definições, o botão do WhatsApp). São posicionados contra a JANELA, não
@@ -371,9 +348,31 @@ html.lf-cookie-notice-open .lf-fit-above-cookies {
    compositor para fora da Sheet, por baixo do aviso. Enquanto o aviso está à
    vista o cabeçalho cede primeiro — corta-se por baixo (o avatar), o título e
    o fecho ficam no topo. Sem aviso nada muda. */
-html.lf-cookie-notice-open .lf-fit-above-cookies > .lf-shrink-above-cookies {
+html .lf-fit-above-cookies > .lf-shrink-above-cookies {
     min-height: 0;
     overflow: hidden;
+}
+
+/* LF-100368 (revisão) — o corte por baixo apanhava «+ Nova conversa» e o erro de
+   voz, que vêm DEPOIS do avatar (a 844×390 sem aviso: cabeçalho até 169 px, botão
+   a 269). Quem cede é só o avatar: o invólucro do cabeçalho é uma coluna que pode
+   encolher, e tudo o que não é o avatar guarda o seu tamanho. O avatar tem a
+   altura em `style` (220/150 px), por isso o encolhimento é por flexbox, não por
+   altura. */
+html .lf-fit-above-cookies > .lf-shrink-above-cookies > div {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    flex: 1 1 auto;
+}
+
+html .lf-fit-above-cookies > .lf-shrink-above-cookies > div > * {
+    flex-shrink: 0;
+}
+
+html .lf-fit-above-cookies > .lf-shrink-above-cookies > div > .lf-avatar-shrink {
+    flex-shrink: 1;
+    min-height: 0;
 }
 
 /* LF-100327 — a área de mensagens não cede abaixo de 40 % da Sheet enquanto o
@@ -396,18 +395,25 @@ html.lf-cookie-notice-open .lf-fit-above-cookies > .lf-shrink-above-cookies {
    do conteúdo, empurrando o compositor para fora outra vez. Com a contenção a
    altura deles vem só do flexbox e do piso; o conteúdo continua a rolar lá
    dentro. */
-html.lf-cookie-notice-open .lf-fit-above-cookies .lf-keep-above-cookies {
-    min-height: calc(var(--lf-fit-height) * 0.4);
+html .lf-fit-above-cookies .lf-keep-above-cookies {
+    min-height: calc(var(--lf-fit-height, 100dvh) * 0.4);
     contain: size;
 }
 
-html.lf-cookie-notice-open .lf-fit-above-cookies > .lf-hold-above-cookies {
+html .lf-fit-above-cookies > .lf-hold-above-cookies {
     min-height: auto;
 }
 
-html.lf-cookie-notice-open .lf-fit-above-cookies > .lf-hold-above-cookies > .lf-drawer-above-cookies {
+html .lf-fit-above-cookies > .lf-hold-above-cookies > .lf-drawer-above-cookies {
     contain: size;
 }
+
+/* LF-100368 — o mesmo piso SEM o aviso de cookies. A 844×390, sem aviso, o
+   compositor ficava a 4 px do fundo da Sheet e as mensagens só tinham o padding
+   (32 px). As quatro regras acima já não dependem de `html.lf-cookie-notice-open`:
+   sem aviso `--lf-fit-height` não existe e o piso lê-se sobre a altura da Sheet
+   (`100dvh`, a que o MidaWidget lhe dá). Com espaço de sobra nada muda: o
+   cabeçalho só cede quando compositor + 40 % não cabem. */
 
 /* Toasts (sonner). Não são nossos: o sonner põe `--offset-bottom` (e
    `--mobile-offset-bottom` até 600 px) inline no <ol> e posiciona com
@@ -459,5 +465,30 @@ html.lf-cookie-notice-open [data-sonner-toaster][data-y-position='bottom'] {
                 0.75rem +
                 var(--lf-cookie-notice-height, 0px)
         );
+    }
+}
+
+/* LF-100369 E3 — em ecrãs de toque, campos abaixo de 16 px fazem o iOS dar
+   zoom ao focar (o backoffice tem inputs a 14 px e um select a 11 px). Só em
+   `pointer: coarse`: no rato mantém-se o tamanho compacto do backoffice. */
+@media (pointer: coarse) {
+    input:not([type='checkbox']):not([type='radio']):not([type='range']),
+    select,
+    textarea {
+        font-size: max(16px, 1em);
+    }
+}
+
+/* LF-100369 D11 — quem pede menos movimento no sistema deixa de ter os
+   deslizes da Sheet, os zooms dos diálogos, o `hover:scale` dos botões e o
+   carrossel de novidades a animar. */
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
     }
 }

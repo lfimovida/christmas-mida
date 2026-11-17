@@ -10,8 +10,9 @@ import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";
 import { useState, useEffect } from "react";
 import { maybeCompressImage, maybeCompressImages } from "@/lib/compressImage";
+import { shiftCertificateIndex, ENERGY_CERTIFICATE_RULE, OVERRIDE_LABEL } from "@/lib/energyCertificate";
 
-export default function HousesCreate({ auth, agents }) {
+export default function HousesCreate({ auth, agents, canManageHouses = false }) {
     const { errors: pageErrors } = usePage().props;
     const { data, setData, post, processing, errors: formErrors } = useForm({
         title: "",
@@ -51,6 +52,10 @@ export default function HousesCreate({ auth, agents }) {
     const [documentPreviews, setDocumentPreviews] = useState([]);
     // Store document files separately since Inertia useForm might not handle File arrays well
     const [documentFiles, setDocumentFiles] = useState([]);
+    // LF-1502 — qual dos documentos novos é o Certificado Energético, e a
+    // exceção da gestão (o servidor só a aceita a quem gere imóveis).
+    const [energyCertificateIndex, setEnergyCertificateIndex] = useState(null);
+    const [energyCertificateOverride, setEnergyCertificateOverride] = useState(false);
 
     // Merge errors from page props and form errors (pageErrors take precedence)
     const rawErrors = { ...formErrors, ...(pageErrors || {}) };
@@ -126,11 +131,20 @@ export default function HousesCreate({ auth, agents }) {
             });
         }
 
+        if (energyCertificateIndex !== null && energyCertificateIndex < documentFiles.length) {
+            formData.append('energy_certificate_index', String(energyCertificateIndex));
+        }
+        if (canManageHouses && energyCertificateOverride) {
+            formData.append('energy_certificate_override', '1');
+        }
+
         // Use router.post instead of useForm's post method to avoid circular reference issues
         router.post(route("admin.houses.store"), formData, {
             forceFormData: true,
             preserveScroll: false,
-            onSuccess: () => {
+            onSuccess: (page) => {
+                // LF-1502 — «criada, mas fora do ar» chega como aviso do servidor.
+                if (page?.props?.flash?.warning) return;
                 handleToast({
                     message: 'Casa criada com sucesso!',
                     type: 'success',
@@ -315,6 +329,7 @@ export default function HousesCreate({ auth, agents }) {
         setData("document_names", newNames);
         setData("document_public", newPublic);
         setDocumentPreviews(newPreviews);
+        setEnergyCertificateIndex(shiftCertificateIndex(energyCertificateIndex, index));
     };
 
     const handleDocumentNameChange = (index, value) => {
@@ -380,7 +395,7 @@ export default function HousesCreate({ auth, agents }) {
                 user={auth.user}
                 news={false}
                 header={
-                    <h2 className="font-semibold text-xl text-gray-800 leading-tight">
+                    <h2 className="font-semibold text-xl text-neutral-900 leading-tight">
                         Criar Nova Casa
                     </h2>
                 }
@@ -389,7 +404,7 @@ export default function HousesCreate({ auth, agents }) {
                     <div className="max-w-4xl mx-auto sm:px-6 lg:px-8">
                         <div className="mb-6">
                             <Link href={route("admin.houses.index")}>
-                                <button className="text-primary hover:text-accent font-medium flex items-center gap-2">
+                                <button className="text-primary hover:text-accent-ink font-medium flex items-center gap-2">
                                     <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
                                     </svg>
@@ -534,9 +549,17 @@ export default function HousesCreate({ auth, agents }) {
                                         checked={data.is_active !== undefined ? data.is_active : true}
                                         onChange={(e) => setData("is_active", e.target.checked)}
                                     />
-                                    <p className="text-sm text-gray-600">
+                                    <p className="text-sm text-neutral-700">
                                         Propriedades inativas não serão exibidas no site público.
                                     </p>
+                                    <p className="text-sm text-neutral-700">{ENERGY_CERTIFICATE_RULE}</p>
+                                    {canManageHouses && (
+                                        <CheckboxInput
+                                            name={OVERRIDE_LABEL}
+                                            checked={energyCertificateOverride}
+                                            onChange={(e) => setEnergyCertificateOverride(e.target.checked)}
+                                        />
+                                    )}
                                 </div>
                             </div>
 
@@ -548,7 +571,7 @@ export default function HousesCreate({ auth, agents }) {
                                         checked={data.is_highlighted}
                                         onChange={(e) => setData("is_highlighted", e.target.checked)}
                                     />
-                                    <p className="text-sm text-gray-600">
+                                    <p className="text-sm text-neutral-700">
                                         Propriedades destacadas aparecem com destaque visual e uma mensagem especial.
                                     </p>
 
@@ -612,7 +635,7 @@ export default function HousesCreate({ auth, agents }) {
 
                             <div className="border-t pt-6">
                                 <h3 className="text-lg font-bold text-primary mb-4">Foto do Agente (Opcional)</h3>
-                                <p className="text-sm text-gray-600 mb-4">
+                                <p className="text-sm text-neutral-700 mb-4">
                                     Se não for adicionada uma foto, será utilizada automaticamente a foto do perfil do utilizador selecionado.
                                 </p>
 
@@ -646,20 +669,20 @@ export default function HousesCreate({ auth, agents }) {
                                                 setAgentPhotoPreview(null);
                                             }
                                         }}
-                                        className="rounded-3xl mt-1 block w-full bg-primary-light text-black border-none focus:border-none focus:ring-0"
+                                        className="rounded-full mt-1 block w-full bg-primary-light text-black border-none focus:border-none focus:ring-0"
                                     />
                                     {errors.agent_photo && (
                                         <span className="text-red-500 text-xs mt-1">{errors.agent_photo}</span>
                                     )}
                                     {agentPhotoPreview && (
                                         <div className="mt-4">
-                                            <p className="text-sm text-gray-600 mb-2">Nova Foto:</p>
+                                            <p className="text-sm text-neutral-700 mb-2">Nova Foto:</p>
                                             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                                                 <div className="relative">
                                                     <img
                                                         src={agentPhotoPreview}
                                                         alt="Agent preview"
-                                                        className="w-full h-32 object-cover rounded"
+                                                        className="w-full h-32 object-cover rounded-lg"
                                                     />
                                                     <button
                                                         type="button"
@@ -718,14 +741,14 @@ export default function HousesCreate({ auth, agents }) {
                                         accept=".jpg,.jpeg,.png,.webp"
                                         multiple
                                         onChange={handleImageChange}
-                                        className="rounded-3xl mt-1 block w-full bg-primary-light text-black border-none focus:border-none focus:ring-0"
+                                        className="rounded-full mt-1 block w-full bg-primary-light text-black border-none focus:border-none focus:ring-0"
                                     />
                                     {errors.images && (
                                         <span className="text-red-500 text-xs mt-1">{errors.images}</span>
                                     )}
                                     {imagePreviews.length > 0 && (
                                         <div className="mt-4">
-                                            <p className="text-sm text-gray-600 mb-2">Pré-visualização (arraste para reordenar):</p>
+                                            <p className="text-sm text-neutral-700 mb-2">Pré-visualização (arraste para reordenar):</p>
                                             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                                                 {imagePreviews.map((preview, index) => (
                                                     <div
@@ -746,7 +769,7 @@ export default function HousesCreate({ auth, agents }) {
                                                         <img
                                                             src={preview}
                                                             alt={`Preview ${index + 1}`}
-                                                            className="w-full h-32 object-cover rounded cursor-move"
+                                                            className="w-full h-32 object-cover rounded-lg cursor-move"
                                                         />
                                                         <button
                                                             type="button"
@@ -774,9 +797,9 @@ export default function HousesCreate({ auth, agents }) {
                                         accept=".pdf,.doc,.docx,.jpg,.jpeg,.png"
                                         multiple
                                         onChange={handleDocumentChange}
-                                        className="rounded-3xl mt-1 block w-full bg-primary-light text-black border-none focus:border-none focus:ring-0"
+                                        className="rounded-full mt-1 block w-full bg-primary-light text-black border-none focus:border-none focus:ring-0"
                                     />
-                                    <p className="text-xs text-gray-600 mt-2">
+                                    <p className="text-xs text-neutral-700 mt-2">
                                         Formatos aceites: PDF, DOC, DOCX, JPG, JPEG, PNG
                                     </p>
                                     {errors.documents && (
@@ -785,7 +808,7 @@ export default function HousesCreate({ auth, agents }) {
                                     {documentPreviews.length > 0 && (
                                         <div className="mt-4 space-y-3">
                                             {documentPreviews.map((preview, index) => (
-                                                <div key={index} className="border border-gray-200 rounded-lg p-4 bg-gray-50">
+                                                <div key={index} className="border border-neutral-100 rounded-lg p-4 bg-neutral-50">
                                                     <div className="flex items-start justify-between gap-4">
                                                         <div className="flex-1">
                                                             <TextInput
@@ -794,7 +817,7 @@ export default function HousesCreate({ auth, agents }) {
                                                                 onChange={(e) => handleDocumentNameChange(index, e.target.value)}
                                                                 placeholder={preview.name}
                                                             />
-                                                            <p className="text-xs text-gray-500 mt-1">
+                                                            <p className="text-xs text-neutral-600 mt-1">
                                                                 {(preview.size / 1024).toFixed(2)} KB
                                                             </p>
                                                         </div>
@@ -803,6 +826,11 @@ export default function HousesCreate({ auth, agents }) {
                                                                 name="Público"
                                                                 checked={data.document_public && data.document_public[index] ? true : false}
                                                                 onChange={(e) => handleDocumentPublicChange(index, e.target.checked)}
+                                                            />
+                                                            <CheckboxInput
+                                                                name="Certificado Energético"
+                                                                checked={energyCertificateIndex === index}
+                                                                onChange={(e) => setEnergyCertificateIndex(e.target.checked ? index : null)}
                                                             />
                                                             <button
                                                                 type="button"
@@ -813,7 +841,7 @@ export default function HousesCreate({ auth, agents }) {
                                                             </button>
                                                         </div>
                                                     </div>
-                                                    <p className="text-xs text-gray-600 mt-2">
+                                                    <p className="text-xs text-neutral-700 mt-2">
                                                         {data.document_public && data.document_public[index]
                                                             ? "Este documento será visível no site público"
                                                             : "Este documento será privado (apenas visível no backoffice)"}

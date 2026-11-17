@@ -14,6 +14,9 @@ import Modal from "@/Components/Modal";
 
 export default function DocumentsEdit({ auth, document, users, roles = [] }) {
     const [showPreview, setShowPreview] = useState(false);
+    // LF-100575: an <img> cannot show the server's sentence for a missing or
+    // unreadable file, so a failed image preview says it here instead.
+    const [previewFailed, setPreviewFailed] = useState(false);
 
     const { data, setData, processing, errors } = useForm({
         name: document.name || "",
@@ -104,7 +107,7 @@ export default function DocumentsEdit({ auth, document, users, roles = [] }) {
                 user={auth.user}
                 news={false}
                 header={
-                    <h2 className="font-semibold text-xl text-gray-800 leading-tight">
+                    <h2 className="font-semibold text-xl text-neutral-900 leading-tight">
                         Editar Documento
                     </h2>
                 }
@@ -120,8 +123,8 @@ export default function DocumentsEdit({ auth, document, users, roles = [] }) {
                                     <div className="mb-2">
                                         <button
                                             type="button"
-                                            onClick={() => setShowPreview(true)}
-                                            className="bg-gray-500 hover:bg-gray-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
+                                            onClick={() => { setPreviewFailed(false); setShowPreview(true); }}
+                                            className="bg-neutral-500 hover:bg-neutral-700 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
                                         >
                                             Pré-visualizar ficheiro atual
                                         </button>
@@ -140,7 +143,7 @@ export default function DocumentsEdit({ auth, document, users, roles = [] }) {
                                 <input
                                     type="file"
                                     onChange={handleFileChange}
-                                    className={`rounded-3xl mt-1 block w-full bg-primary-light text-black border-none focus:border-none focus:ring-0 ${errors.file ? 'border-red-500' : ''}`}
+                                    className={`rounded-full mt-1 block w-full bg-primary-light text-black border-none focus:border-none focus:ring-0 ${errors.file ? 'border-red-500' : ''}`}
                                 />
                                 <InputError
                                     message={errors.file ? (Array.isArray(errors.file) ? errors.file[0] : errors.file) : null}
@@ -148,7 +151,7 @@ export default function DocumentsEdit({ auth, document, users, roles = [] }) {
                                 />
                                 {data.file && (
                                     <div className="mt-2">
-                                        <p className="text-sm text-gray-600">
+                                        <p className="text-sm text-neutral-700">
                                             Novo ficheiro selecionado: {data.file.name}
                                         </p>
                                     </div>
@@ -226,10 +229,10 @@ export default function DocumentsEdit({ auth, document, users, roles = [] }) {
                 <Modal show={showPreview} onClose={() => setShowPreview(false)} maxWidth="2xl">
                     <div className="p-6">
                         <div className="flex justify-between items-center mb-4">
-                            <h3 className="text-lg font-semibold text-gray-900">{document.name}</h3>
+                            <h3 className="text-lg font-semibold text-neutral-900">{document.name}</h3>
                             <button
                                 onClick={() => setShowPreview(false)}
-                                className="text-gray-400 hover:text-gray-600"
+                                className="text-neutral-600 hover:text-neutral-700"
                             >
                                 <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12" />
@@ -240,14 +243,19 @@ export default function DocumentsEdit({ auth, document, users, roles = [] }) {
                             {isPdfFile(document) ? (
                                 <iframe
                                     src={route('documents.view', document.id)}
-                                    className="w-full h-[70vh] border rounded"
+                                    className="w-full h-[70vh] border rounded-lg"
                                     title={document.name}
                                 />
+                            ) : previewFailed ? (
+                                <p className="py-12 text-center text-sm text-neutral-600">
+                                    Não foi possível mostrar este ficheiro. Contacte o suporte.
+                                </p>
                             ) : (
                                 <img
                                     src={route('documents.view', document.id)}
                                     alt={document.name}
-                                    className="max-w-full max-h-[70vh] object-contain rounded"
+                                    onError={() => setPreviewFailed(true)}
+                                    className="max-w-full max-h-[70vh] object-contain rounded-lg"
                                 />
                             )}
                         </div>
@@ -260,7 +268,7 @@ export default function DocumentsEdit({ auth, document, users, roles = [] }) {
                             </a>
                             <button
                                 onClick={() => setShowPreview(false)}
-                                className="bg-gray-500 hover:bg-gray-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
+                                className="bg-neutral-500 hover:bg-neutral-700 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
                             >
                                 Fechar
                             </button>

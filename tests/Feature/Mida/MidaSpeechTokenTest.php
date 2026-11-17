@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Mida;
 
+use App\Models\GeneralSetting;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
@@ -297,6 +298,74 @@ class MidaSpeechTokenTest extends TestCase
 
         $this->actingAs($outro)->postJson('/web-api/mida/speech/token')->assertNotFound();
         Http::assertNothingSent();
+    }
+
+    /**
+     * LF-100553 — a voz é a opção escolhida em Definições Gerais, e o catálogo
+     * passou a ter vozes cujo locale próprio NÃO é pt-PT (a Ava é en-US a falar
+     * português europeu como locale secundário). O browser decide pelo prefixo
+     * do nome se embrulha o texto em <lang xml:lang="pt-PT">, por isso o nome
+     * tem de chegar tal e qual.
+     */
+    public function test_a_opcao_escolhida_em_definicoes_gerais_chega_ao_browser(): void
+    {
+        $this->fakeAzure();
+
+        GeneralSetting::setValue('mida_speech_voice', 'ava');
+        $r = $this->pedir();
+        $this->assertSame('en-US-Ava:DragonHDLatestNeural', $r['voice']);
+        $this->assertSame('0%', $r['rate']);
+        $this->assertSame('0%', $r['pitch']);
+        $this->assertNull($r['style']);
+
+        GeneralSetting::setValue('mida_speech_voice', 'fernanda_warm');
+        $r = $this->pedir();
+        $this->assertSame('pt-PT-FernandaNeural', $r['voice']);
+        $this->assertSame('-4%', $r['rate'], 'as opções antigas mantêm a prosódia afinada ao ouvido');
+    }
+
+    /** Sem definição, ou com uma opção que já não existe, manda a primeira do catálogo. */
+    public function test_sem_opcao_valida_a_primeira_do_catalogo_e_a_ava(): void
+    {
+        $this->fakeAzure();
+
+        $this->assertSame('ava', array_key_first(config('services.mida.speech.voices')));
+
+        GeneralSetting::setValue('mida_speech_voice', '');
+        $this->assertSame('en-US-Ava:DragonHDLatestNeural', $this->pedir()['voice']);
+
+        GeneralSetting::setValue('mida_speech_voice', 'opcao-que-ja-nao-existe');
+        $this->assertSame('en-US-Ava:DragonHDLatestNeural', $this->pedir()['voice']);
+
+        // Um nome de voz cru (o que a definição guardava antes de haver opções) continua a ser tolerado.
+        GeneralSetting::setValue('mida_speech_voice', 'pt-PT-RaquelNeural');
+        $this->assertSame('pt-PT-RaquelNeural', $this->pedir()['voice']);
+    }
+
+    /** LF-100580 — a Harper (MAI-Voice) foi retirada: uma definição guardada com «harper_flash» cai na Ava. */
+    public function test_definicao_harper_flash_guardada_cai_na_primeira_opcao(): void
+    {
+        $this->fakeAzure();
+
+        $this->assertArrayNotHasKey('harper_flash', config('services.mida.speech.voices'));
+
+        GeneralSetting::setValue('mida_speech_voice', 'harper_flash');
+        $r = $this->pedir();
+        $this->assertSame('en-US-Ava:DragonHDLatestNeural', $r['voice']);
+        $this->assertSame('0%', $r['rate']);
+    }
+
+    /** Cada opção do catálogo tem tudo o que o speechToken e a página de definições leem. */
+    public function test_todas_as_opcoes_do_catalogo_estao_completas(): void
+    {
+        foreach (config('services.mida.speech.voices') as $id => $meta) {
+            foreach (['label', 'voice', 'rate', 'pitch', 'styles'] as $k) {
+                $this->assertArrayHasKey($k, $meta, "opção {$id} sem {$k}");
+            }
+            $this->assertMatchesRegularExpression('/^[+-]?\d{1,2}%$/', $meta['rate'], "rate de {$id}");
+            $this->assertMatchesRegularExpression('/^[+-]?\d{1,2}%$/', $meta['pitch'], "pitch de {$id}");
+            $this->assertIsArray($meta['styles']);
+        }
     }
 
     private function expClaim(string $jwt): int

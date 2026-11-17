@@ -46,8 +46,22 @@ trait MakesProcessEmailFixtures
             'process_email.poll_minutes' => 5,
         ]);
 
+        // LF-100454 (deploy 11): por omissão só o CEO vê a caixa. Estes testes
+        // são sobre a regra dos Bancos Mutuantes com os três cargos — a lista
+        // é posta EXPLICITAMENTE, como o CEO a deixará quando alargar.
+        $this->processEmailRoles(\App\Support\ProcessEmailAccess::ROLES);
+
         $this->imap = new FakeMailboxConnector();
         $this->app->instance(MailboxConnector::class, $this->imap);
+    }
+
+    /** «Quem vê a caixa de email» (Definições). */
+    protected function processEmailRoles(array $roles): void
+    {
+        \App\Models\GeneralSetting::updateOrCreate(
+            ['key' => \App\Support\ProcessEmailAccess::SETTING_KEY],
+            ['value' => json_encode(array_values($roles)), 'type' => 'json']
+        );
     }
 
     protected function staff(string $role, string $email): User

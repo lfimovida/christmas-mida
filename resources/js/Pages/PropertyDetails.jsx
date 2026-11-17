@@ -1,6 +1,6 @@
 import { Link, router } from "@inertiajs/react";
 import { useState } from "react";
-import { FaUser, FaChevronLeft, FaChevronRight, FaHeart } from "react-icons/fa";
+import { FaChevronLeft, FaChevronRight, FaHeart } from "react-icons/fa";
 import { FaWhatsapp } from "react-icons/fa";
 import ApplicationLogo from "@/Components/ApplicationLogo";
 import GuestFooter from "@/Components/Guest/GuestFooter";
@@ -8,8 +8,11 @@ import PrimaryButton from "@/Components/PrimaryButton";
 import SeoHead from "@/Components/SeoHead";
 import PropertyMap from "@/Components/PropertyMap";
 import ImageLightbox from "@/Components/ImageLightbox";
+import PropertyVirtualTours from "@/Components/VirtualTours/PropertyVirtualTours";
 import { HouseIcon, BedIcon, ShowerIcon } from "@/Components/PropertyIcons";
 import { areaLabel, lotSizeLabel, priceLabel, roomCountLabel } from "@/lib/propertyDisplay";
+import LoginIconLink from "@/Components/Guest/LoginIconLink";
+import { Button } from "@/Components/ui/button";
 
 // wa.me needs the number in international form with no «+», spaces or «00».
 // Agents' phones are stored as typed (usually 9 digits), which sent the
@@ -171,9 +174,7 @@ export default function PropertyDetails({ property }) {
                             className="w-auto h-12 sm:h-16 lg:h-20"
                         />
                     </Link>
-                    <Link href={route("login")}>
-                        <FaUser className="w-6 h-6 sm:w-[30px] sm:h-[30px] text-neutral-900 hover:text-primary transition-colors" />
-                    </Link>
+                    <LoginIconLink iconClassName="w-6 h-6 sm:w-[30px] sm:h-[30px] text-neutral-900 hover:text-primary transition-colors" />
                 </header>
 
                 {/* Main Content */}
@@ -196,7 +197,7 @@ export default function PropertyDetails({ property }) {
                                     {/* Highlight Banner */}
                                     {property.is_highlighted && (
                                         <div className="absolute bottom-0 left-0 bg-accent px-6 py-3 shadow-lg z-10 pointer-events-none">
-                                            <span className="text-white font-bold text-sm sm:text-base">
+                                            <span className="text-accent-foreground font-bold text-sm sm:text-base">
                                                 {property.highlight_message || "Destaque"}
                                             </span>
                                         </div>
@@ -210,7 +211,7 @@ export default function PropertyDetails({ property }) {
                                         className="absolute top-4 right-4 bg-white rounded-full p-3 hover:bg-primary-light transition-colors z-10"
                                     >
                                         <FaHeart className={`w-5 h-5 sm:w-6 sm:h-6 transition-colors ${
-                                            favorites.has(property.id) ? "text-accent fill-accent" : "text-neutral-600"
+                                            favorites.has(property.id) ? "text-accent-ink fill-accent" : "text-neutral-600"
                                         }`} />
                                     </button>
                                     {/* Click indicator overlay */}
@@ -238,7 +239,7 @@ export default function PropertyDetails({ property }) {
                                                     onClick={() => selectThumbnail(index)}
                                                     className={`flex-shrink-0 w-20 h-20 sm:w-24 sm:h-24 rounded-lg overflow-hidden border-2 transition-all cursor-pointer ${
                                                         selectedThumbnailIndex === index
-                                                            ? "border-primary shadow-md"
+                                                            ? "border-primary shadow-sm"
                                                             : "border-neutral-200 hover:border-neutral-300"
                                                     }`}
                                                 >
@@ -268,16 +269,16 @@ export default function PropertyDetails({ property }) {
                                     href={route("real-estate")}
                                     className="inline-block"
                                 >
-                                    <button className="bg-primary hover:bg-neutral-700 text-white px-6 py-2.5 rounded-lg font-medium transition-colors w-full sm:w-auto">
+                                    <Button variant="dark" className="w-full sm:w-auto">
                                         Voltar
-                                    </button>
+                                    </Button>
                                 </Link>
 
                                 {/* Light Gray Content Box */}
                                 <div className="bg-primary-light rounded-2xl p-4 sm:p-6 lg:p-8 space-y-4 sm:space-y-6 relative z-10 lg:max-h-[640px] lg:flex lg:flex-col">
                                     {/* Price and Type */}
                                     <div>
-                                        <h1 className="text-3xl sm:text-4xl lg:text-5xl xl:text-6xl font-bold text-accent mb-2">
+                                        <h1 className="text-3xl sm:text-4xl lg:text-5xl xl:text-6xl font-bold text-accent-ink mb-2">
                                             {priceLabel(property)}
                                         </h1>
                                         <h2 className="text-2xl sm:text-3xl lg:text-4xl xl:text-5xl font-bold text-neutral-900 mb-2">
@@ -367,6 +368,9 @@ export default function PropertyDetails({ property }) {
                     </div>
                 </main>
 
+                {/* LF-1554 — visitas virtuais publicadas (vazio com a flag desligada). */}
+                <PropertyVirtualTours tours={property.virtual_tours || []} />
+
                 {/* Bottom Section: Details and Location */}
                 {(property.description || property.location_description) && (
                     <section className="bg-primary-light py-8 sm:py-12 lg:py-16 px-4 sm:px-6 lg:px-8 xl:px-12">
@@ -440,17 +444,17 @@ export default function PropertyDetails({ property }) {
                                                         href={route('documents.public.download', document.id)}
                                                         target="_blank"
                                                         rel="noopener noreferrer"
-                                                        className="flex items-center justify-between p-4 bg-white border border-neutral-200 rounded-lg hover:border-primary hover:shadow-md transition-all group"
+                                                        className="flex items-center justify-between p-4 bg-white border border-neutral-200 rounded-lg hover:border-primary hover:shadow-lg transition-all group"
                                                     >
                                                         <div className="flex items-center gap-3">
-                                                            <svg className="w-6 h-6 text-primary group-hover:text-accent transition-colors" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                            <svg className="w-6 h-6 text-primary group-hover:text-accent-ink transition-colors" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                                                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z" />
                                                             </svg>
                                                             <span className="text-neutral-700 font-medium group-hover:text-primary transition-colors">
                                                                 {document.name}
                                                             </span>
                                                         </div>
-                                                        <svg className="w-5 h-5 text-neutral-400 group-hover:text-primary transition-colors" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                        <svg className="w-5 h-5 text-neutral-600 group-hover:text-primary transition-colors" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
                                                         </svg>
                                                     </a>

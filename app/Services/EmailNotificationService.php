@@ -45,14 +45,23 @@ class EmailNotificationService
      * @param Model|null $relatedModel Related model (e.g., Proposal, Simulation) for user-related recipients
      * @param string|null $dynamicEmail Dynamic email address for 'form_email' recipient type
      * @param int|null $excludeUserId Optional user ID to exclude from recipients (e.g., to avoid notifying the actor)
+     * @param array<int,string> $skipRecipientKeys LF-100369 D13 — recipients (as
+     *              returned by recipientKeys()) that another notification of the
+     *              SAME request already reaches: they are left out here, so one
+     *              request never lands twice on the same person.
      * @return bool True only when the notification actually left the system:
      *              false if no recipient could be reached, and false if a
      *              $dynamicEmail (the client) was supplied and that specific
      *              recipient failed — even when the internal copies went out.
      *              Never throws exceptions.
      */
-    public static function send(string $typeKey, array $data = [], ?Model $relatedModel = null, ?string $dynamicEmail = null, ?int $excludeUserId = null): bool
+    public static function send(string $typeKey, array $data = [], ?Model $relatedModel = null, ?string $dynamicEmail = null, ?int $excludeUserId = null, array $skipRecipientKeys = []): bool
     {
+        // Financial alert delivery is held until policy and recipients are approved.
+        if ($typeKey === \App\Services\MidaMeet\Finance\EmailSettingsFinancialAlertDelivery::TYPE) {
+            Log::notice("Email notification '{$typeKey}' is hard-disabled pending approval");
+            return false;
+        }
         try {
             // Get notification type
             $notificationType = EmailNotificationType::where('key', $typeKey)
@@ -107,6 +116,12 @@ class EmailNotificationService
             // loadMissing para o warning de papéis em falta poder nomear o tipo (LF-100169).
             $setting->loadMissing('notificationType');
             $recipients = self::getRecipients($setting, $relatedModel, $dynamicEmail, $excludeUserId);
+            if ($skipRecipientKeys !== []) {
+                $recipients = array_values(array_filter(
+                    $recipients,
+                    fn ($recipient) => ! in_array(self::recipientKey($recipient), $skipRecipientKeys, true)
+                ));
+            }
 
             if (empty($recipients)) {
                 Log::warning("No recipients found for email notification '{$typeKey}'");
@@ -120,11 +135,20 @@ class EmailNotificationService
                 return false;
             }
 
+            // LF-252: every email to the client of a credit or real-estate
+            // process carries his withdrawal link. Added here, for the client's
+            // own copy only, so a sender that forgot it is still covered and
+            // staff copies never get the client's link.
+            $clientWithdrawUrl = $dynamicAddress !== null && empty($data['rgpd_withdraw_url'])
+                ? self::clientWithdrawUrl($typeKey, $relatedModel, $dynamicAddress)
+                : null;
+
             // Send notifications
             $delivered = 0;
             $failed = 0;
             $dynamicFailed = $dynamicInvalid;
             $dynamicAddressed = false;
+            $skippedDown = 0;
 
             foreach ($recipients as $recipient) {
                 $address = $recipient instanceof User
@@ -135,14 +159,18 @@ class EmailNotificationService
                     && mb_strtolower(trim($address)) === $dynamicAddress;
                 $dynamicAddressed = $dynamicAddressed || $isDynamic;
 
+                $payload = ($isDynamic && $clientWithdrawUrl !== null)
+                    ? $data + ['rgpd_withdraw_url' => $clientWithdrawUrl]
+                    : $data;
+
                 try {
                     if ($recipient instanceof User) {
                         // Send to User model (supports both email and in-app)
-                        $recipient->notify(new $notificationClass($data, $relatedModel));
+                        $recipient->notify(new $notificationClass($payload, $relatedModel));
                     } elseif (is_string($recipient) && filter_var($recipient, FILTER_VALIDATE_EMAIL)) {
                         // Send to email address directly (email only)
                         Notification::route('mail', $recipient)
-                            ->notify(new $notificationClass($data, $relatedModel));
+                            ->notify(new $notificationClass($payload, $relatedModel));
                     } else {
                         // Não é um destinatário endereçável — não conta como entregue.
                         $failed++;
@@ -169,9 +197,26 @@ class EmailNotificationService
                             );
                         }
                     }
+                    // LF-100506: com o disjuntor armado não houve tentativa — uma
+                    // linha no fim (só ids), não uma por destinatário.
+                    if ($e instanceof \App\Mail\Transport\MailServerUnavailable) {
+                        $skippedDown++;
+                        continue;
+                    }
                     Log::error("Failed to send notification '{$typeKey}' to recipient: " . ($recipient instanceof User ? $recipient->email : $recipient), [
                         'error' => $e->getMessage(),
                     ]);
+                }
+            }
+
+            if ($skippedDown > 0) {
+                Log::warning("Email notification '{$typeKey}' not attempted: " . \App\Support\MailCircuitBreaker::reason(), [
+                    'related_type' => $relatedModel ? class_basename($relatedModel) : null,
+                    'related_id' => $relatedModel?->getKey(),
+                    'recipients' => $skippedDown,
+                ]);
+                if ($delivered === 0) {
+                    return false;
                 }
             }
 
@@ -412,6 +457,16 @@ class EmailNotificationService
                     && !($relatedModel instanceof User && $relatedModel->is($recipient))) {
                     continue;
                 }
+                // LF-100653 — quem foi arquivado (papel Inactive) deixa de receber
+                // dados de clientes por email, venha como cargo, campo do registo,
+                // responsável hierárquico, atribuído ou gestora de crédito. Mesma
+                // regra da plataforma (EnsureUserIsActive::isInactive). Os emails
+                // escritos à mão (strings) não passam por aqui; só os emails sobre
+                // a própria pessoa (o modelo relacionado é ela) lhe chegam.
+                if (\App\Http\Middleware\EnsureUserIsActive::isInactive($recipient)
+                    && !($relatedModel instanceof User && $relatedModel->is($recipient))) {
+                    continue;
+                }
                 if (!in_array($recipient->email, $seenEmails)) {
                     $uniqueRecipients[] = $recipient;
                     $seenEmails[] = $recipient->email;
@@ -425,6 +480,114 @@ class EmailNotificationService
         }
 
         return $uniqueRecipients;
+    }
+
+    /**
+     * LF-100369 D13 — who a type WOULD reach right now, as stable keys
+     * ("user:12", "mail:a@b.pt"). Empty when the type is missing, inactive or
+     * switched off. Used to hand a second notification of the same request
+     * the people the first one already reaches (send()'s $skipRecipientKeys).
+     *
+     * @return array<int,string>
+     */
+    public static function recipientKeys(string $typeKey, ?Model $relatedModel = null, ?int $excludeUserId = null): array
+    {
+        try {
+            $notificationType = EmailNotificationType::where('key', $typeKey)
+                ->where('is_active', true)
+                ->first();
+            $setting = $notificationType?->setting;
+            if (! $setting || ! $setting->is_enabled) {
+                return [];
+            }
+
+            return array_values(array_filter(array_map(
+                fn ($recipient) => self::recipientKey($recipient),
+                self::getRecipients($setting, $relatedModel, null, $excludeUserId)
+            )));
+        } catch (\Throwable $e) {
+            Log::warning("Could not resolve recipients of '{$typeKey}': " . $e->getMessage());
+
+            return [];
+        }
+    }
+
+    /**
+     * LF-100188 — quem recebe CÓPIA de um tipo cujo destinatário principal é
+     * escolhido pelo próprio envio (EmailNotificationType::FIXED_PRIMARY_RECIPIENT_KEYS):
+     * os bancos de um processo, o cliente. É a configuração da página, lida
+     * como em qualquer outro tipo (funções, emails, utilizador relacionado,
+     * responsável, Gestora de Crédito), sem o endereço dinâmico — esse é o
+     * principal e o envio trata dele. Vazio quando o tipo está desligado, não
+     * admite cópias, ou a resolução falha (as cópias nunca bloqueiam o envio).
+     *
+     * @param  array<int,string>  $exclude  endereços que já recebem (o principal)
+     * @return array<int, array{email: string, name: string}>
+     */
+    public static function copyRecipients(string $typeKey, ?Model $relatedModel = null, array $exclude = []): array
+    {
+        try {
+            $type = EmailNotificationType::where('key', $typeKey)->where('is_active', true)->first();
+            $setting = $type?->setting;
+            if (! $type || ! $type->allowsCopies() || ! $setting || ! $setting->is_enabled) {
+                return [];
+            }
+
+            $seen = array_map(fn ($e) => mb_strtolower(trim((string) $e)), $exclude);
+            $copies = [];
+            foreach (self::getRecipients($setting->loadMissing('notificationType'), $relatedModel) as $recipient) {
+                $email = $recipient instanceof User ? $recipient->email : (is_string($recipient) ? $recipient : null);
+                $key = $email ? mb_strtolower(trim($email)) : null;
+                if (! $key || ! filter_var($email, FILTER_VALIDATE_EMAIL) || in_array($key, $seen, true)) {
+                    continue;
+                }
+                $seen[] = $key;
+                $copies[] = ['email' => $email, 'name' => $recipient instanceof User ? $recipient->name : $email];
+            }
+
+            return $copies;
+        } catch (\Throwable $e) {
+            Log::warning("Could not resolve copy recipients of '{$typeKey}': " . $e->getMessage());
+
+            return [];
+        }
+    }
+
+    /**
+     * LF-252 — the withdrawal link for a client-facing email of a credit or
+     * real-estate process, resolved by the RECIPIENT's address: the consent of
+     * the titular/owner the email goes to, and nobody else's (#819 review — a
+     * co-holder used to get the 1st titular's page, with his NIF, email and
+     * phone). No exact match, or an address shared by two titulares: no link.
+     * Null for any other type or model; the confirmation of a
+     * refusal/withdrawal (rgpd_consent_rejected) does not get one.
+     */
+    private static function clientWithdrawUrl(string $typeKey, ?Model $relatedModel, string $recipient): ?string
+    {
+        if (! EmailNotificationType::isClientFacingKey($typeKey) || $typeKey === 'rgpd_consent_rejected') {
+            return null;
+        }
+
+        try {
+            return match (true) {
+                $relatedModel instanceof \App\Models\Proposal => \App\Models\ProposalRgpdConsent::withdrawUrlForRecipient($relatedModel, $recipient),
+                $relatedModel instanceof \App\Models\RealEstateProcess => \App\Models\RealEstateRgpdConsent::withdrawUrlForProcess($relatedModel, $recipient),
+                default => null,
+            };
+        } catch (\Throwable $e) {
+            Log::warning("Could not resolve the RGPD withdrawal link of '{$typeKey}': " . $e::class);
+
+            return null;
+        }
+    }
+
+    private static function recipientKey(mixed $recipient): ?string
+    {
+        if ($recipient instanceof User) {
+            return 'user:' . $recipient->id;
+        }
+
+        return is_string($recipient) ? 'mail:' . mb_strtolower(trim($recipient)) : null;
     }
 
     /**
@@ -453,6 +616,9 @@ class EmailNotificationService
      */
     public static function isEnabled(string $typeKey): bool
     {
+        if ($typeKey === \App\Services\MidaMeet\Finance\EmailSettingsFinancialAlertDelivery::TYPE) {
+            return false;
+        }
         $notificationType = EmailNotificationType::where('key', $typeKey)
             ->where('is_active', true)
             ->first();

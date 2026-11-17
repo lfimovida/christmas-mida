@@ -5,6 +5,8 @@ import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 import TextInput from '@/Components/TextInput';
 import Modal from '@/Components/Modal';
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 export default function Attempt({ auth, quiz, attempt }) {
     const { data, setData, post, processing, errors } = useForm({
@@ -22,6 +24,7 @@ export default function Attempt({ auth, quiz, attempt }) {
             const initialAnswers = quiz.questions.map(question => ({
                 question_id: question.id,
                 selected_option_id: null,
+                selected_option_ids: [],
                 text_answer: '',
             }));
             setData('answers', initialAnswers);
@@ -67,6 +70,20 @@ export default function Attempt({ auth, quiz, attempt }) {
                 return { ...answer, [field]: value };
             }
             return answer;
+        });
+        setData('answers', updatedAnswers);
+    };
+
+    // LF-100225 — pergunta com várias respostas certas: caixas de seleção. Uma
+    // caixa ligada/desligada atualiza o conjunto escolhido.
+    const handleToggleOption = (questionId, optionId, checked) => {
+        const updatedAnswers = data.answers.map(answer => {
+            if (answer.question_id !== questionId) return answer;
+            const current = answer.selected_option_ids || [];
+            const next = checked
+                ? Array.from(new Set([...current, optionId]))
+                : current.filter(id => id !== optionId);
+            return { ...answer, selected_option_ids: next };
         });
         setData('answers', updatedAnswers);
     };
@@ -131,6 +148,7 @@ export default function Attempt({ auth, quiz, attempt }) {
         return data.answers.find(a => a.question_id === questionId) || {
             question_id: questionId,
             selected_option_id: null,
+            selected_option_ids: [],
             text_answer: '',
         };
     };
@@ -145,9 +163,9 @@ export default function Attempt({ auth, quiz, attempt }) {
                     <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-6 mb-6">
                         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
                             <div>
-                                <h2 className="font-semibold text-2xl text-gray-800 leading-tight">{quiz.titulo}</h2>
+                                <h2 className="font-semibold text-2xl text-neutral-900 leading-tight">{quiz.titulo}</h2>
                                 {quiz.descricao && (
-                                    <p className="text-gray-600 mt-1">{quiz.descricao}</p>
+                                    <p className="text-neutral-700 mt-1">{quiz.descricao}</p>
                                 )}
                             </div>
                             {timeRemaining && (
@@ -163,14 +181,14 @@ export default function Attempt({ auth, quiz, attempt }) {
                         {totalSections > 1 && (
                             <div className="mt-4">
                                 <div className="flex items-center justify-between mb-2">
-                                    <span className="text-sm text-gray-600">
+                                    <span className="text-sm text-neutral-700">
                                         Secção {currentSectionIndex + 1} de {totalSections}
                                     </span>
-                                    <span className="text-sm text-gray-600">
+                                    <span className="text-sm text-neutral-700">
                                         {Math.round(((currentSectionIndex + 1) / totalSections) * 100)}% completo
                                     </span>
                                 </div>
-                                <div className="w-full bg-gray-200 rounded-full h-2">
+                                <div className="w-full bg-neutral-100 rounded-full h-2">
                                     <div
                                         className="bg-blue-600 h-2 rounded-full transition-all duration-300"
                                         style={{ width: `${((currentSectionIndex + 1) / totalSections) * 100}%` }}
@@ -204,20 +222,25 @@ export default function Attempt({ auth, quiz, attempt }) {
                                             const answer = getAnswerForQuestion(question.id);
 
                                             return (
-                                                <div key={question.id} className="border border-gray-200 rounded-lg p-4 bg-white">
+                                                <div key={question.id} className="border border-neutral-100 rounded-lg p-4 bg-white">
                                                     <div className="mb-3">
                                                         <div className="flex items-start justify-between mb-2">
-                                                            <span className="text-sm text-gray-500">Pergunta {qIndex + 1}</span>
+                                                            <span className="text-sm text-neutral-600">Pergunta {qIndex + 1}</span>
                                                             <div className="flex gap-2">
-                                                                <span className="text-xs bg-blue-100 text-blue-800 px-2 py-1 rounded">
+                                                                <span className="text-xs bg-blue-100 text-blue-800 px-2 py-1 rounded-lg">
                                                                     {getQuestionTypeLabel(question.tipo)}
                                                                 </span>
-                                                                <span className="text-xs bg-gray-100 text-gray-800 px-2 py-1 rounded">
+                                                                <span className="text-xs bg-neutral-50 text-neutral-900 px-2 py-1 rounded-lg">
                                                                     {question.pontuacao} pts
                                                                 </span>
                                                             </div>
                                                         </div>
                                                         <p className="font-medium mb-3">{question.pergunta}</p>
+                                                        {question.allows_multiple && (
+                                                            <p className="text-sm text-neutral-700 mb-3">
+                                                                Escolha todas as respostas certas.
+                                                            </p>
+                                                        )}
                                                     </div>
 
                                                     {/* Answer Input */}
@@ -226,7 +249,7 @@ export default function Attempt({ auth, quiz, attempt }) {
                                                             <textarea
                                                                 value={answer.text_answer || ''}
                                                                 onChange={(e) => handleAnswerChange(question.id, 'text_answer', e.target.value)}
-                                                                className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+                                                                className={cn(fieldClass({ multiline: true }), "w-full")}
                                                                 rows={4}
                                                                 placeholder="Escreva a sua resposta aqui..."
                                                             />
@@ -234,19 +257,25 @@ export default function Attempt({ auth, quiz, attempt }) {
                                                     ) : (
                                                         <div className="space-y-2 ml-4">
                                                             {question.options && question.options.sort((a, b) => a.ordem - b.ordem).map((option) => {
-                                                                const isOtherOptionSelected = answer.selected_option_id === option.id && option.is_other_option;
+                                                                const isMulti = !!question.allows_multiple;
+                                                                const isChosen = isMulti
+                                                                    ? (answer.selected_option_ids || []).includes(option.id)
+                                                                    : answer.selected_option_id === option.id;
+                                                                const isOtherOptionSelected = isChosen && option.is_other_option;
 
                                                                 return (
                                                                     <div key={option.id} className="space-y-2">
                                                                         <label
-                                                                            className="flex items-center p-3 border border-gray-200 rounded-lg hover:bg-gray-50 cursor-pointer"
+                                                                            className="flex items-center p-3 border border-neutral-100 rounded-lg hover:bg-neutral-50 cursor-pointer"
                                                                         >
                                                                             <input
-                                                                                type="radio"
+                                                                                type={isMulti ? 'checkbox' : 'radio'}
                                                                                 name={`question_${question.id}`}
                                                                                 value={option.id}
-                                                                                checked={answer.selected_option_id === option.id}
-                                                                                onChange={(e) => handleAnswerChange(question.id, 'selected_option_id', parseInt(e.target.value), question)}
+                                                                                checked={isChosen}
+                                                                                onChange={(e) => isMulti
+                                                                                    ? handleToggleOption(question.id, option.id, e.target.checked)
+                                                                                    : handleAnswerChange(question.id, 'selected_option_id', parseInt(e.target.value), question)}
                                                                                 className="mr-3 text-blue-600 focus:ring-blue-500"
                                                                             />
                                                                             <span className="flex-1">{option.opcao}</span>
@@ -258,7 +287,7 @@ export default function Attempt({ auth, quiz, attempt }) {
                                                                                 <textarea
                                                                                     value={answer.text_answer || ''}
                                                                                     onChange={(e) => handleAnswerChange(question.id, 'text_answer', e.target.value)}
-                                                                                    className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+                                                                                    className={cn(fieldClass({ multiline: true }), "w-full")}
                                                                                     rows={3}
                                                                                     placeholder="Por favor, especifique..."
                                                                                 />
@@ -278,6 +307,12 @@ export default function Attempt({ auth, quiz, attempt }) {
 
                             {/* Navigation and Submit */}
                             <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-6">
+                                {/* LF-100401: a recusa do servidor (fora da janela, já submetido) tem de se ver. */}
+                                {errors.error && (
+                                    <div role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+                                        {errors.error}
+                                    </div>
+                                )}
                                 <div className="flex flex-col sm:flex-row justify-between gap-4">
                                     <div className="flex gap-2">
                                         {currentSectionIndex > 0 && (
@@ -317,8 +352,8 @@ export default function Attempt({ auth, quiz, attempt }) {
             <Modal show={!!confirmState} onClose={() => setConfirmState(null)} maxWidth="md">
                 {confirmState && (
                     <div className="p-6">
-                        <h3 className="text-lg font-semibold text-gray-900 mb-4">{confirmState.title}</h3>
-                        <p className="text-gray-600 mb-6">{confirmState.message}</p>
+                        <h3 className="text-lg font-semibold text-neutral-900 mb-4">{confirmState.title}</h3>
+                        <p className="text-neutral-700 mb-6">{confirmState.message}</p>
                         <div className="flex justify-end gap-4">
                             <SecondaryButton onClick={() => setConfirmState(null)}>Cancelar</SecondaryButton>
                             <PrimaryButton

@@ -1,9 +1,10 @@
 import ApplicationLogo from "@/Components/ApplicationLogo";
 import Dropdown from "@/Components/Dropdown";
+import { logOut } from "@/lib/logout";
 import { Link, usePage } from "@inertiajs/react";
 import { AiOutlineMenu } from "react-icons/ai";
-import { FaUser } from "react-icons/fa";
 import { VscSearch } from "react-icons/vsc";
+import LoginIconLink from "@/Components/Guest/LoginIconLink";
 
 export default function GuestLayout({ title, children }) {
     const { auth } = usePage().props;
@@ -30,7 +31,7 @@ export default function GuestLayout({ title, children }) {
                             <div className="inline-flex items-center space-x-6">
                                 {isAuthenticated ? (
                                     <Dropdown>
-                                        <Dropdown.Trigger>
+                                        <Dropdown.Trigger label="Menu da conta">
                                             <AiOutlineMenu className="w-6 h-6 sm:w-[30px] sm:h-[30px] text-white cursor-pointer" />
                                         </Dropdown.Trigger>
 
@@ -42,25 +43,25 @@ export default function GuestLayout({ title, children }) {
                                                 href={route("logout")}
                                                 method="post"
                                                 as="button"
-                                                onClick={() => {}}
+                                                onClick={logOut}
                                             >
                                                 Terminar Sessão
                                             </Dropdown.Link>
                                         </Dropdown.Content>
                                     </Dropdown>
                                 ) : (
-                                    <Link href={route("login")}>
-                                        <FaUser className="w-[30px] h-[30px] text-white" />
-                                    </Link>
+                                    <LoginIconLink iconClassName="w-[30px] h-[30px] text-white" />
                                 )}
                             </div>
                         </div>
                     </div>
                     {title && (
                         <div className="flex justify-center">
-                            <span className="uppercase font-black text-3xl sm:text-4xl md:text-5xl lg:text-6xl text-white text-center">
+                            {/* LF-100369 F1/F2/E2 — é o título da página (h1) e parte
+                                a palavra com texto grande em vez de sair do ecrã. */}
+                            <h1 lang="pt-PT" className="uppercase font-black text-3xl sm:text-4xl md:text-5xl lg:text-6xl text-white text-center break-words hyphens-auto">
                                 {title}
-                            </span>
+                            </h1>
                         </div>
                     )}
                 </div>

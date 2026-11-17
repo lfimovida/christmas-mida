@@ -445,7 +445,7 @@ export default function TeamAnalysis({
     };
 
     return (
-        <div className="p-6 lg:py-12 lg:px-12 bg-white rounded-3xl rounded-tr-none">
+        <div className="p-6 lg:py-12 lg:px-12 bg-white rounded-2xl rounded-tr-none">
             {viewingMember ? (
                 <TeamMemberIndividualView
                     selectedMember={viewingMember}
@@ -502,8 +502,8 @@ export default function TeamAnalysis({
                                     </button>
                                 )}
                             </div>
-                            <h2 className="text-2xl font-bold text-gray-900">{getPhaseTitle()}</h2>
-                            <p className="text-sm text-gray-600">{getPhaseDescription()}</p>
+                            <h2 className="text-2xl font-bold text-neutral-900">{getPhaseTitle()}</h2>
+                            <p className="text-sm text-neutral-700">{getPhaseDescription()}</p>
                         </div>
 
                         {/* Search Input */}
@@ -518,7 +518,7 @@ export default function TeamAnalysis({
 
                     {/* Team Cards with React Multi Carousel */}
                     {filteredTeamMembers.length === 0 ? (
-                        <div className="p-8 rounded-2xl border border-dashed border-gray-300 text-center text-gray-500 min-h-[600px] flex items-center justify-center">
+                        <div className="p-8 rounded-2xl border border-dashed border-neutral-200 text-center text-neutral-600 min-h-[600px] flex items-center justify-center">
                             {searchQuery.trim() ?
                                 `Nenhum ${getSubordinateTitle()} encontrado para "${searchQuery}".` :
                                 'Nenhum membro da equipa encontrado.'
@@ -543,7 +543,7 @@ export default function TeamAnalysis({
                                             disabled={shouldDisableLeftArrow()}
                                             className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
                                                 shouldDisableLeftArrow()
-                                                    ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
+                                                    ? 'bg-neutral-50 text-neutral-600 cursor-not-allowed'
                                                     : 'bg-primary text-white hover:bg-primary-hover'
                                             }`}
                                         >
@@ -551,7 +551,7 @@ export default function TeamAnalysis({
                                             Anterior
                                         </button>
 
-                                        <span className="text-sm text-gray-600">
+                                        <span className="text-sm text-neutral-700">
                                             {currentSlide + 1} de {Math.ceil(filteredTeamMembers.length / getItemsPerScreen(deviceType))}
                                         </span>
 
@@ -560,7 +560,7 @@ export default function TeamAnalysis({
                                             disabled={shouldDisableRightArrow()}
                                             className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
                                                 shouldDisableRightArrow()
-                                                    ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
+                                                    ? 'bg-neutral-50 text-neutral-600 cursor-not-allowed'
                                                     : 'bg-primary text-white hover:bg-primary-hover'
                                             }`}
                                         >

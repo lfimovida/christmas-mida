@@ -205,9 +205,12 @@ for (const file of ["SimulatorHealth.jsx"]) {
 
     test(`${file}: desmarcar o agregado esvazia houseHolders no estado`, () => {
         assert.match(src, /const toggleHousehold = \(\) => \{[\s\S]*?houseHolders: clearedHousehold\(\)[\s\S]*?setHouseholdSelected\(!householdSelected\);[\s\S]*?\};/);
-        // O Checkbox e a linha que o envolve chamam a MESMA função.
-        assert.equal((src.match(/onClick=\{toggleHousehold\}/g) || []).length, 1, "a linha do agregado chama toggleHousehold");
+        // LF-100369 C2 — a linha é um <label> à volta do Checkbox: o clique no
+        // texto chega à caixa pelo browser, e o onChange é o ÚNICO handler (um
+        // onClick na linha voltaria a chamar o toggle duas vezes por clique).
         assert.equal((src.match(/onChange=\{toggleHousehold\}/g) || []).length, 1, "o Checkbox chama toggleHousehold");
+        assert.equal((src.match(/onClick=\{toggleHousehold\}/g) || []).length, 0, "a linha não tem handler próprio");
+        assert.match(src, /<label className="flex items-center cursor-pointer">\s*<Checkbox[\s\S]*?onChange=\{toggleHousehold\}[\s\S]*?<\/label>/, "o texto do agregado está no <label> da caixa");
         assert.doesNotMatch(src, /setHouseholdSelected\(\s*!householdSelected\s*\);\s*\}\}/, "há um toggle inline antigo que não limpa o agregado");
     });
 

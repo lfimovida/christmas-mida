@@ -149,18 +149,41 @@ class ProcessManagementAccessMatrixTest extends TestCase
      */
     public function test_the_door_reads_the_first_role_not_any_role(): void
     {
-        $user = User::factory()->create();
-        // A ordem vem do id do papel (o RolesSeeder cria o SuperAdmin primeiro
-        // e o CEO em 11.º), não da ordem em que se atribuem.
-        $user->assignRole('SuperAdmin');
-        $user->assignRole('CEO');
-        $user = $user->fresh();
+        // A premissa é «o 1.º papel do utilizador está fora da lista e o 2.º
+        // dentro». Quem fica em 1.º depende da ordem dos ids dos papéis, e essa
+        // depende da suite: um teste anterior que crie o CEO antes do
+        // RolesSeeder põe-no à frente do SuperAdmin. Por isso o par não é fixo:
+        // procura-se, entre os papéis fora da lista que a porta recusa com 404,
+        // um que fique MESMO em 1.º ao lado de um papel da lista, e afirma-se a
+        // premissa no utilizador real antes de bater à porta.
+        $inside = array_values(array_diff(ProcessManagementAccess::ROLES, ['Trainee']));
+        // Fora da lista e recusados pela própria porta (o Inativo e o 3D
+        // Designer são parados antes dela, por outras guardas).
+        $outside = Role::whereNotIn('name', [...ProcessManagementAccess::ROLES, 'Inactive', \App\Support\VisualDesignerAccess::ROLE])
+            ->orderBy('name')->pluck('name')->all();
+        $this->assertContains('SuperAdmin', $outside);
 
-        // As duas premissas, afirmadas: primeiro papel fora da lista, segundo
-        // dentro. Se a ordenação mudar, isto fica vermelho em vez de vazio.
-        $this->assertSame('SuperAdmin', $user->getRoleNames()->first());
-        $this->assertNotContains('SuperAdmin', ProcessManagementAccess::ROLES);
+        $user = null;
+        foreach ($outside as $out) {
+            foreach ($inside as $in) {
+                $candidate = User::factory()->create();
+                $candidate->assignRole($out);
+                $candidate->assignRole($in);
+                $candidate = $candidate->fresh();
+                if ($candidate->getRoleNames()->first() === $out) {
+                    $user = $candidate;
+                    break 2;
+                }
+                $candidate->delete();
+            }
+        }
+        $this->assertNotNull($user, 'nenhum par (fora da lista, dentro da lista) com o de fora em 1.º: o teste não provaria nada');
+
+        // As duas premissas, afirmadas no utilizador que vai bater à porta.
+        $first = $user->getRoleNames()->first();
+        $this->assertNotContains($first, ProcessManagementAccess::ROLES);
         $this->assertTrue($user->hasAnyRole(ProcessManagementAccess::ROLES));
+        $this->assertCount(2, $user->getRoleNames());
 
         $this->actingAs($user)->get('/processos')->assertNotFound();
     }

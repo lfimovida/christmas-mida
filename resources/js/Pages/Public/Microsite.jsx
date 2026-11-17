@@ -10,6 +10,7 @@ import SeoHead from "@/Components/SeoHead";
 import TextAreaInput from "@/Components/TextAreaInput";
 import TextInput from "@/Components/TextInput";
 import UserAvatar from "@/Components/UserAvatar";
+import MicrositeRecruitmentSection from "@/Components/Microsite/MicrositeRecruitmentSection";
 
 import { FaWhatsapp, FaCloudRain, FaEuroSign, FaCheckCircle } from "react-icons/fa";
 import { FaPersonFalling } from "react-icons/fa6";
@@ -47,9 +48,11 @@ const PRODUCTS = [
  * agent (LF-100313); the others pre-select the interest and scroll to the
  * contact form. Both paths become CRM leads owned by the agent.
  */
-export default function Microsite({ agent, simulatorUrls = {} }) {
+export default function Microsite({ agent, simulatorUrls = {}, recruitment = null }) {
     const { flash } = usePage().props;
     const formRef = useRef(null);
+    // LF-1138 — «Junta-te à minha equipa», só no microsite de um diretor.
+    const recruitmentRef = useRef(null);
 
     const form = useForm({
         name: "",
@@ -64,6 +67,9 @@ export default function Microsite({ agent, simulatorUrls = {} }) {
 
     const scrollToForm = () =>
         formRef.current?.scrollIntoView({ behavior: "smooth" });
+
+    const scrollToRecruitment = () =>
+        recruitmentRef.current?.scrollIntoView({ behavior: "smooth" });
 
     const pickProduct = (key) => {
         form.setData("product", key);
@@ -82,37 +88,47 @@ export default function Microsite({ agent, simulatorUrls = {} }) {
     return (
         <>
             <SeoHead
-                title={`${agent.name} | Consultor Exclusivo Grupo L&F`}
+                title={`Consultor(a) ${agent.name}`}
                 description={`Fale com ${agent.name}, consultor exclusivo do Grupo L&F: seguros de vida, saúde, acidentes pessoais e intermediação de crédito habitação.`}
                 canonical={`/consultor/${agent.slug}`}
-                ogImage="/img/logo.png"
             />
 
             <div className="min-h-screen flex flex-col bg-white overflow-x-hidden">
                 {/* Header — logo + agent identity + nav (XD: GRUPO L&F | CONTACTE-ME) */}
-                <header className="px-4 sm:px-6 md:px-8 lg:px-12 py-4 sm:py-5 flex items-center justify-between gap-4">
-                    <div className="flex items-center gap-3 sm:gap-4 min-w-0">
+                {/* LF-100369 E6 — com texto grande a navegação passa para a linha de
+                    baixo em vez de esmagar o nome do consultor (min-w de 60 %). */}
+                <header className="px-4 sm:px-6 md:px-8 lg:px-12 py-4 sm:py-5 flex flex-wrap items-center justify-between gap-4">
+                    <div className="flex items-center gap-3 sm:gap-4 min-w-[60%] flex-1">
                         <ApplicationLogo className="h-10 sm:h-14 w-auto flex-shrink-0" />
                         <div className="min-w-0">
-                            <p className="text-neutral-700 text-xs sm:text-sm uppercase tracking-wide truncate">
+                            <p className="text-neutral-700 text-xs sm:text-sm uppercase tracking-wide break-words">
                                 {agent.name}
                             </p>
                             <p className="font-black text-neutral-900 uppercase text-sm sm:text-lg leading-tight">
-                                Consultor Exclusivo
+                                {agent.roleLabel || "Consultor Exclusivo"}
                             </p>
                         </div>
                     </div>
-                    <nav className="flex items-center gap-4 sm:gap-6 text-[11px] sm:text-sm font-semibold uppercase tracking-wide text-neutral-800 flex-shrink-0">
+                    <nav className="flex items-center gap-4 sm:gap-6 text-xs sm:text-sm font-semibold uppercase tracking-wide text-neutral-800 flex-shrink-0">
                         <a
                             href="/inicio"
-                            className="hover:text-accent transition-colors hidden sm:inline"
+                            className="hover:text-accent-ink transition-colors hidden sm:inline"
                         >
                             Grupo L&F
                         </a>
+                        {recruitment && (
+                            <button
+                                type="button"
+                                onClick={scrollToRecruitment}
+                                className="hover:text-accent-ink transition-colors uppercase font-semibold py-3"
+                            >
+                                Junta-te à equipa
+                            </button>
+                        )}
                         <button
                             type="button"
                             onClick={scrollToForm}
-                            className="hover:text-accent transition-colors uppercase font-semibold"
+                            className="hover:text-accent-ink transition-colors uppercase font-semibold py-3"
                         >
                             Contacte-me
                         </button>
@@ -177,16 +193,16 @@ export default function Microsite({ agent, simulatorUrls = {} }) {
                             href={`https://wa.me/${agent.whatsapp}`}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="absolute -bottom-6 right-2 sm:right-6 md:right-10 flex items-center gap-3 bg-white rounded-full shadow-lg pl-2 pr-4 sm:pr-5 py-2 max-w-[85%] hover:shadow-xl transition-shadow"
+                            className="absolute -bottom-6 right-2 sm:right-6 md:right-10 flex items-center gap-3 bg-white rounded-full shadow-lg pl-2 pr-4 sm:pr-5 py-2 max-w-[calc(100%-1rem)] sm:max-w-[85%] hover:shadow-lg transition-shadow"
                         >
-                            <span className="bg-[#25D366] rounded-full p-2.5 sm:p-3 flex-shrink-0">
+                            <span className="bg-brand-whatsapp rounded-full p-2.5 sm:p-3 flex-shrink-0">
                                 <FaWhatsapp className="w-5 h-5 sm:w-6 sm:h-6 text-white" />
                             </span>
                             <span className="leading-tight">
                                 <span className="block font-black text-neutral-900 text-xs sm:text-sm uppercase">
                                     Descomplique!
                                 </span>
-                                <span className="block text-neutral-600 text-[11px] sm:text-xs">
+                                <span className="block text-neutral-600 text-xs">
                                     Basta uma chamada para encontrar a solução
                                     que procura
                                 </span>
@@ -220,15 +236,15 @@ export default function Microsite({ agent, simulatorUrls = {} }) {
                                     {...cardProps}
                                     className={`flex flex-col items-center justify-center gap-3 rounded-lg px-3 py-6 sm:py-8 text-center transition-all duration-300 hover:scale-105 focus:outline-none focus:ring-2 focus:ring-accent ${
                                         highlight || selected
-                                            ? "bg-accent text-white shadow-md"
+                                            ? "bg-accent text-accent-foreground shadow-sm"
                                             : "bg-neutral-100 text-neutral-800 hover:bg-neutral-200"
                                     }`}
                                 >
                                     <Icon
                                         className={`size-8 sm:size-10 ${
                                             highlight || selected
-                                                ? "text-white"
-                                                : "text-accent"
+                                                ? "text-accent-foreground"
+                                                : "text-accent-ink"
                                         }`}
                                     />
                                     <span className="text-xs sm:text-sm font-semibold leading-snug">
@@ -278,6 +294,7 @@ export default function Microsite({ agent, simulatorUrls = {} }) {
                                 }
                                 errorMessage={form.errors.name}
                                 autoComplete="name"
+                                required
                             />
                             <TextInput
                                 title="Telefone"
@@ -289,6 +306,7 @@ export default function Microsite({ agent, simulatorUrls = {} }) {
                                 }
                                 errorMessage={form.errors.phone}
                                 autoComplete="tel"
+                                required
                             />
                             <TextInput
                                 title="Email"
@@ -300,6 +318,7 @@ export default function Microsite({ agent, simulatorUrls = {} }) {
                                 }
                                 errorMessage={form.errors.email}
                                 autoComplete="email"
+                                required
                                 className="sm:col-span-1"
                             />
                             <SelectInput
@@ -315,6 +334,7 @@ export default function Microsite({ agent, simulatorUrls = {} }) {
                                     name: label,
                                 }))}
                                 placeholder="Selecione o produto..."
+                                required
                             />
                             <div className="sm:col-span-2">
                                 <TextAreaInput
@@ -352,6 +372,14 @@ export default function Microsite({ agent, simulatorUrls = {} }) {
                         </form>
                     </div>
                 </section>
+
+                {recruitment && (
+                    <MicrositeRecruitmentSection
+                        ref={recruitmentRef}
+                        agent={agent}
+                        recruitment={recruitment}
+                    />
+                )}
 
                 <GuestFooter />
             </div>

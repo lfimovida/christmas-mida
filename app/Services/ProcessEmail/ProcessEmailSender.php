@@ -52,7 +52,11 @@ class ProcessEmailSender
      *
      * @throws ValidationException
      */
-    public function send(User $user, Proposal $proposal, array $to, array $cc, string $subject, string $body, ?ProcessEmail $replyTo = null): ?ProcessEmail
+    /**
+     * @param  array<int, array{content: string, name: string, mime: string}>  $files  anexos guardados de
+     *         um email encaminhado da caixa (LF-100454)
+     */
+    public function send(User $user, Proposal $proposal, array $to, array $cc, string $subject, string $body, ?ProcessEmail $replyTo = null, array $files = []): ?ProcessEmail
     {
         $fail = fn (string $field, string $message) => throw ValidationException::withMessages([$field => $message]);
 
@@ -93,7 +97,7 @@ class ProcessEmailSender
         $messageId = BankEmailCorrelation::messageId($proposal);
         [$inReplyTo, $references] = self::threadHeaders($replyTo);
 
-        $mailable = (new ProcessEmailMessage($body, $messageId, $inReplyTo, $references))
+        $mailable = (new ProcessEmailMessage($body, $messageId, $inReplyTo, $references, $files))
             ->from($mailbox->email, $user->name)
             ->to($to)
             ->subject($finalSubject);
@@ -132,7 +136,9 @@ class ProcessEmailSender
             cc: array_map(fn ($e) => ['email' => $e, 'name' => null], $cc),
             date: new \DateTimeImmutable(),
             text: $body,
-            attachments: [],
+            // O que seguiu (um encaminhamento): fica no processo como saiu —
+            // a cópia dos Enviados é depois descartada como repetida.
+            attachments: array_map(fn ($f) => ['filename' => $f['name'], 'mime' => $f['mime'], 'content' => $f['content']], $files),
         ), ProcessEmail::DIRECTION_OUT, ProcessEmail::MATCHED_BY_PLATFORM, ['folder' => ProcessEmail::FOLDER_PLATFORM]);
         } catch (\Throwable $e) {
             // The email already left: reporting a failure here makes her send
@@ -257,10 +263,14 @@ class ProcessEmailSender
             'port'        => $port,
             'username'    => $email,
             'password'    => $password,
-            'timeout'     => max(5, (int) config('process_email.timeout')),
+            'timeout'     => max(1, (int) config('process_email.smtp.timeout')),
             // Nunca AUTH em claro: no 587 sem STARTTLS o envio falha.
             'require_tls' => true,
             'verify_peer' => (bool) config('process_email.tls_verify'),
+            // LF-100519: one authentication method per send (see config/mail.php);
+            // 'name' tags the managers' SMTP in the login-guard log.
+            'auth_mode'   => config('mail.mailers.smtp.auth_mode'),
+            'name'        => 'mailbox',
         ];
     }
 

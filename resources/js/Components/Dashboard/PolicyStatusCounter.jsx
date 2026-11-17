@@ -31,7 +31,7 @@ export default function PolicyStatusCounter({
                     {hint && (
                         <InfoTip
                             label={`O que conta em "${status}"`}
-                            className="text-gray-400 hover:text-accent transition-colors flex-shrink-0"
+                            className="text-neutral-600 hover:text-accent-ink transition-colors flex-shrink-0"
                         >
                             {hint}
                         </InfoTip>
@@ -43,7 +43,7 @@ export default function PolicyStatusCounter({
             <div className="flex items-center justify-between gap-2">
                 {/* Gold, per the XD: the figure is the thing being read, and the
                     label above it already carries the black. */}
-                <span className="text-accent text-2xl sm:text-3xl md:text-4xl font-black">
+                <span className="text-accent-ink text-2xl sm:text-3xl md:text-4xl font-black">
                     {numberOfPolicies}
                 </span>
 

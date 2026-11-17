@@ -8,6 +8,8 @@ import TextInput from '@/Components/TextInput';
 import InputError from '@/Components/InputError';
 import Modal from '@/Components/Modal';
 import { handleToast } from '@/Components/toast';
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 // Stable client-side id for questions. New questions have no DB id, so matching
 // the edited question by `id` made `undefined === undefined` true for every
@@ -55,7 +57,7 @@ function QuestionItem({
                     <button
                             type="button"
                             onClick={onCancelEdit}
-                            className="text-gray-500 hover:text-gray-700"
+                            className="text-neutral-600 hover:text-neutral-800"
                     >
                         <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
@@ -65,11 +67,11 @@ function QuestionItem({
 
                     {/* Question Text */}
                     <div>
-                        <label className="block text-sm font-medium text-gray-700 mb-1">Pergunta *</label>
+                        <label className="block text-sm font-medium text-neutral-800 mb-1">Pergunta *</label>
                         <textarea
                             value={localQuestion.pergunta || ''}
                             onChange={(e) => setLocalQuestion({ ...localQuestion, pergunta: e.target.value })}
-                            className="w-full rounded-md border-gray-300 shadow-sm"
+                            className={cn(fieldClass({ multiline: true }), "w-full")}
                             rows={2}
                             required
                         />
@@ -77,11 +79,11 @@ function QuestionItem({
 
                     {/* Question Type */}
                     <div>
-                        <label className="block text-sm font-medium text-gray-700 mb-1">Tipo de Pergunta *</label>
+                        <label className="block text-sm font-medium text-neutral-800 mb-1">Tipo de Pergunta *</label>
                         <select
                             value={localQuestion.tipo || 'multiple_choice'}
                             onChange={(e) => handleTypeChange(e.target.value, localQuestion, setLocalQuestion)}
-                            className="w-full rounded-md border-gray-300 shadow-sm"
+                            className={cn(fieldClass(), "pr-10 w-full")}
                         >
                             <option value="multiple_choice">Escolha Múltipla</option>
                             <option value="true_false">Verdadeiro/Falso</option>
@@ -91,12 +93,12 @@ function QuestionItem({
 
                     {/* Points */}
                     <div>
-                        <label className="block text-sm font-medium text-gray-700 mb-1">Pontuação *</label>
+                        <label className="block text-sm font-medium text-neutral-800 mb-1">Pontuação *</label>
                         <input
                             type="number"
                             value={localQuestion.pontuacao || 10}
                             onChange={(e) => setLocalQuestion({ ...localQuestion, pontuacao: parseFloat(e.target.value) || 10 })}
-                            className="w-full rounded-md border-gray-300 shadow-sm"
+                            className={cn(fieldClass(), "w-full")}
                             min="1"
                             step="0.5"
                             required
@@ -127,10 +129,10 @@ function QuestionItem({
                                             setLocalQuestion({ ...localQuestion, options: newOptions });
                                         }
                                     }}
-                                    className="rounded border-gray-300 mt-0.5"
+                                    className="rounded-none border-neutral-200 mt-0.5"
                                 />
                                 <div>
-                                    <span className="text-sm font-medium text-gray-700">Incluir opção "Outro" (resposta aberta)</span>
+                                    <span className="text-sm font-medium text-neutral-800">Incluir opção "Outro" (resposta aberta)</span>
                                     <p className="text-xs text-amber-700 mt-1">
                                         Permite que os formandos escrevam uma resposta personalizada. Sempre requer avaliação manual.
                                     </p>
@@ -142,11 +144,11 @@ function QuestionItem({
                     {/* Section Selector */}
                     {sections && sections.length > 0 && (
                         <div>
-                            <label className="block text-sm font-medium text-gray-700 mb-1">Secção/Página *</label>
+                            <label className="block text-sm font-medium text-neutral-800 mb-1">Secção/Página *</label>
                             <select
                                 value={localQuestion.section_id || ''}
                                 onChange={(e) => setLocalQuestion({ ...localQuestion, section_id: parseInt(e.target.value) })}
-                                className="w-full rounded-md border-gray-300 shadow-sm"
+                                className={cn(fieldClass(), "pr-10 w-full")}
                                 required
                             >
                                 <option value="">Selecione uma secção</option>
@@ -162,10 +164,10 @@ function QuestionItem({
                     {/* Options (for multiple choice and true/false) */}
                     {localQuestion.tipo !== 'text' && (
                         <div>
-                            <label className="block text-sm font-medium text-gray-700 mb-2">Opções *</label>
+                            <label className="block text-sm font-medium text-neutral-800 mb-2">Opções *</label>
                             <div className="space-y-2">
                                 {localQuestion.options && localQuestion.options.map((opt, i) => (
-                                    <div key={i} className={opt.is_other_option ? 'bg-amber-50 border border-amber-200 rounded p-3' : 'flex items-center gap-2'}>
+                                    <div key={i} className={opt.is_other_option ? 'bg-amber-50 border border-amber-200 rounded-lg p-3' : 'flex items-center gap-2'}>
                                         {opt.is_other_option ? (
                                             // Special layout for "Other" option
                                             <div className="space-y-2">
@@ -175,7 +177,7 @@ function QuestionItem({
                                                         type="text"
                                                         value={opt.opcao || ''}
                                                         onChange={(e) => updateOption(i, 'opcao', e.target.value, localQuestion, setLocalQuestion)}
-                                                        className="flex-1 rounded-md border-gray-300 shadow-sm bg-white"
+                                                        className={cn(fieldClass(), "flex-1")}
                                                         placeholder="Outro (especifique)"
                                                     />
                                                 </div>
@@ -193,7 +195,7 @@ function QuestionItem({
                                                     type="text"
                                                     value={opt.opcao || ''}
                                                     onChange={(e) => updateOption(i, 'opcao', e.target.value, localQuestion, setLocalQuestion)}
-                                                    className="flex-1 rounded-md border-gray-300 shadow-sm"
+                                                    className={cn(fieldClass(), "flex-1")}
                                                     placeholder={`Opção ${i + 1}`}
                                                 />
                                                 <label className="flex items-center gap-1 cursor-pointer">
@@ -201,9 +203,9 @@ function QuestionItem({
                                                         type="checkbox"
                                                         checked={opt.is_correct || false}
                                                         onChange={(e) => updateOption(i, 'is_correct', e.target.checked, localQuestion, setLocalQuestion)}
-                                                        className="rounded border-gray-300"
+                                                        className="rounded-none border-neutral-200"
                                                     />
-                                                    <span className="text-sm text-gray-700">Correta</span>
+                                                    <span className="text-sm text-neutral-800">Correta</span>
                                                 </label>
                                                 {localQuestion.options.length > 2 && (
                                                     <button
@@ -251,7 +253,7 @@ function QuestionItem({
     }
 
     return (
-        <div className="border border-gray-200 rounded-lg p-3 sm:p-4 bg-gray-50">
+        <div className="border border-neutral-100 rounded-lg p-3 sm:p-4 bg-neutral-50">
             <div className="flex flex-col sm:flex-row sm:justify-between sm:items-start gap-2 sm:gap-0 mb-2">
                 <div className="flex items-center gap-2 flex-wrap">
                     <div className="flex flex-col gap-1">
@@ -259,7 +261,7 @@ function QuestionItem({
                             type="button"
                             onClick={onMoveUp}
                             disabled={!canMoveUp}
-                            className={`text-gray-400 hover:text-gray-600 disabled:opacity-30 disabled:cursor-not-allowed`}
+                            className={`text-neutral-600 hover:text-neutral-700 disabled:opacity-30 disabled:cursor-not-allowed`}
                             title="Mover para cima"
                         >
                             <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -270,7 +272,7 @@ function QuestionItem({
                             type="button"
                             onClick={onMoveDown}
                             disabled={!canMoveDown}
-                            className={`text-gray-400 hover:text-gray-600 disabled:opacity-30 disabled:cursor-not-allowed`}
+                            className={`text-neutral-600 hover:text-neutral-700 disabled:opacity-30 disabled:cursor-not-allowed`}
                             title="Mover para baixo"
                         >
                             <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -279,10 +281,10 @@ function QuestionItem({
                         </button>
                     </div>
                     <div className="flex flex-wrap gap-1 sm:gap-2">
-                        <span className="text-xs bg-blue-100 text-blue-800 px-2 py-1 rounded">
+                        <span className="text-xs bg-blue-100 text-blue-800 px-2 py-1 rounded-lg">
                             {getQuestionTypeLabel(question.tipo)}
                         </span>
-                        <span className="text-xs bg-gray-100 text-gray-800 px-2 py-1 rounded">
+                        <span className="text-xs bg-neutral-50 text-neutral-900 px-2 py-1 rounded-lg">
                             {question.pontuacao} pts
                         </span>
                     </div>
@@ -302,7 +304,7 @@ function QuestionItem({
             </div>
             <p className="font-medium">{question.pergunta}</p>
             {question.options && question.options.length > 0 && (
-                <ul className="mt-2 ml-4 text-sm text-gray-600">
+                <ul className="mt-2 ml-4 text-sm text-neutral-700">
                     {question.options.map((opt, i) => (
                         <li key={i} className={opt.is_other_option ? 'text-amber-600 font-medium' : opt.is_correct ? 'text-green-600 font-medium' : ''}>
                             • {opt.opcao} {opt.is_correct && '✓'}
@@ -365,7 +367,7 @@ function SectionItem({
                             type="button"
                             onClick={onMoveUp}
                             disabled={!canMoveUp || isCurrentlyEditing}
-                            className={`text-gray-400 hover:text-gray-600 disabled:opacity-30 disabled:cursor-not-allowed`}
+                            className={`text-neutral-600 hover:text-neutral-700 disabled:opacity-30 disabled:cursor-not-allowed`}
                             title="Mover secção para cima"
                         >
                             <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -376,7 +378,7 @@ function SectionItem({
                             type="button"
                             onClick={onMoveDown}
                             disabled={!canMoveDown || isCurrentlyEditing}
-                            className={`text-gray-400 hover:text-gray-600 disabled:opacity-30 disabled:cursor-not-allowed`}
+                            className={`text-neutral-600 hover:text-neutral-700 disabled:opacity-30 disabled:cursor-not-allowed`}
                             title="Mover secção para baixo"
                         >
                             <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -388,21 +390,21 @@ function SectionItem({
                         {isCurrentlyEditing ? (
                             <div className="space-y-2">
                                 <div>
-                                    <label className="block text-xs font-medium text-gray-700 mb-1">Título da Secção *</label>
+                                    <label className="block text-xs font-medium text-neutral-800 mb-1">Título da Secção *</label>
                                     <input
                                         type="text"
                                         value={localSection.titulo || ''}
                                         onChange={(e) => setLocalSection({ ...localSection, titulo: e.target.value })}
-                                        className="w-full rounded-md border-gray-300 shadow-sm text-base sm:text-lg font-semibold"
+                                        className={cn(fieldClass({ size: "lg" }), "w-full")}
                                         placeholder="Ex: Parte 1 - Conceitos Básicos"
                                     />
                                 </div>
                                 <div>
-                                    <label className="block text-xs font-medium text-gray-700 mb-1">Descrição (opcional)</label>
+                                    <label className="block text-xs font-medium text-neutral-800 mb-1">Descrição (opcional)</label>
                                     <textarea
                                         value={localSection.descricao || ''}
                                         onChange={(e) => setLocalSection({ ...localSection, descricao: e.target.value })}
-                                        className="w-full rounded-md border-gray-300 shadow-sm"
+                                        className={cn(fieldClass({ multiline: true }), "w-full")}
                                         rows={2}
                                         placeholder="Descrição da secção..."
                                     />
@@ -1075,7 +1077,7 @@ export default function Edit({ auth, modules, trainer, quiz, isDraft = false }) 
                     {/* Page Header */}
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
                         <div>
-                            <h2 className="font-semibold text-2xl text-gray-800 leading-tight">
+                            <h2 className="font-semibold text-2xl text-neutral-900 leading-tight">
                                 {isDraft ? 'Editar Rascunho' : 'Editar Teste de Avaliação'}
                             </h2>
                             {isDraft && (
@@ -1086,9 +1088,7 @@ export default function Edit({ auth, modules, trainer, quiz, isDraft = false }) 
                                 </div>
                             )}
                         </div>
-                        <Link href={route(`${routePrefix}.index`)}>
-                            <SecondaryButton>Voltar</SecondaryButton>
-                        </Link>
+                        <SecondaryButton href={route(`${routePrefix}.index`)}>Voltar</SecondaryButton>
                     </div>
 
                     <form onSubmit={handleSubmit}>
@@ -1097,7 +1097,7 @@ export default function Edit({ auth, modules, trainer, quiz, isDraft = false }) 
                             <h3 className="text-lg font-semibold mb-4">Informações do Teste de Avaliação</h3>
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                 <div className="sm:col-span-2">
-                                    <label className="block text-sm font-medium text-gray-700 mb-2">Título *</label>
+                                    <label className="block text-sm font-medium text-neutral-800 mb-2">Título *</label>
                                     <TextInput
                                         value={data.titulo}
                                         onChange={(e) => setData('titulo', e.target.value)}
@@ -1107,14 +1107,14 @@ export default function Edit({ auth, modules, trainer, quiz, isDraft = false }) 
                                     <InputError message={errors.titulo} />
                                 </div>
                                 <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                                    <label className="block text-sm font-medium text-neutral-800 mb-2">
                                         Módulo *
-                                        {isDraft && <span className="text-xs text-gray-500 font-normal ml-1">(opcional, pode definir mais tarde)</span>}
+                                        {isDraft && <span className="text-xs text-neutral-600 font-normal ml-1">(opcional, pode definir mais tarde)</span>}
                                     </label>
                                     <select
                                         value={data.module_id}
                                         onChange={(e) => setData('module_id', e.target.value)}
-                                        className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+                                        className={cn(fieldClass(), "pr-10 w-full")}
                                     >
                                         <option value="">Selecione um módulo</option>
                                         {modules?.map((module) => (
@@ -1129,7 +1129,7 @@ export default function Edit({ auth, modules, trainer, quiz, isDraft = false }) 
                                     )}
                                 </div>
                                 <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-2">Pontuação Máxima *</label>
+                                    <label className="block text-sm font-medium text-neutral-800 mb-2">Pontuação Máxima *</label>
                                     <TextInput
                                         type="number"
                                         value={data.pontuacao_maxima}
@@ -1153,11 +1153,11 @@ export default function Edit({ auth, modules, trainer, quiz, isDraft = false }) 
                                     )}
                                 </div>
                                 <div className="sm:col-span-2">
-                                    <label className="block text-sm font-medium text-gray-700 mb-2">Descrição</label>
+                                    <label className="block text-sm font-medium text-neutral-800 mb-2">Descrição</label>
                                     <textarea
                                         value={data.descricao}
                                         onChange={(e) => setData('descricao', e.target.value)}
-                                        className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+                                        className={cn(fieldClass({ multiline: true }), "w-full")}
                                         rows={3}
                                         placeholder="Descrição opcional do teste de avaliação..."
                                     />
@@ -1172,7 +1172,7 @@ export default function Edit({ auth, modules, trainer, quiz, isDraft = false }) 
                                 <h3 className="text-lg font-semibold">
                                     Estrutura do Teste de Avaliação
                                     {data.sections.length > 0 && (
-                                        <span className="ml-2 px-2 py-1 rounded text-sm bg-blue-100 text-blue-800">
+                                        <span className="ml-2 px-2 py-1 rounded-lg text-sm bg-blue-100 text-blue-800">
                                             {data.sections.length} {data.sections.length === 1 ? 'secção' : 'secções'}
                                         </span>
                                     )}
@@ -1185,10 +1185,10 @@ export default function Edit({ auth, modules, trainer, quiz, isDraft = false }) 
                                     >
                                         {showAddSectionForm ? 'Cancelar' : '+ Adicionar Secção'}
                                     </PrimaryButton>
-                                    <span className="text-xs text-gray-500">(opcional)</span>
+                                    <span className="text-xs text-neutral-600">(opcional)</span>
                                 </div>
                             </div>
-                            <p className="text-sm text-gray-600 mb-4">
+                            <p className="text-sm text-neutral-700 mb-4">
                                 As secções são opcionais — pode adicionar perguntas diretamente. Crie secções apenas se quiser dividir o teste por páginas/temas.
                             </p>
 
@@ -1206,7 +1206,7 @@ export default function Edit({ auth, modules, trainer, quiz, isDraft = false }) 
                                     <h4 className="font-semibold mb-3">Nova Secção/Página</h4>
                                     <div className="space-y-3">
                                         <div>
-                                            <label className="block text-sm font-medium text-gray-700 mb-1">Título da Secção</label>
+                                            <label className="block text-sm font-medium text-neutral-800 mb-1">Título da Secção</label>
                                             <TextInput
                                                 value={currentSection.titulo}
                                                 onChange={(e) => setCurrentSection({ ...currentSection, titulo: e.target.value })}
@@ -1214,11 +1214,11 @@ export default function Edit({ auth, modules, trainer, quiz, isDraft = false }) 
                                             />
                                         </div>
                                         <div>
-                                            <label className="block text-sm font-medium text-gray-700 mb-1">Descrição (opcional)</label>
+                                            <label className="block text-sm font-medium text-neutral-800 mb-1">Descrição (opcional)</label>
                                             <textarea
                                                 value={currentSection.descricao}
                                                 onChange={(e) => setCurrentSection({ ...currentSection, descricao: e.target.value })}
-                                                className="w-full rounded-md border-gray-300 shadow-sm"
+                                                className={cn(fieldClass({ multiline: true }), "w-full")}
                                                 rows={2}
                                                 placeholder="Descrição da secção..."
                                             />
@@ -1319,11 +1319,11 @@ export default function Edit({ auth, modules, trainer, quiz, isDraft = false }) 
                                 {/* Section selector (only when sections exist) */}
                                 {data.sections.length > 0 && (
                                     <div>
-                                        <label className="block text-sm font-medium text-gray-700 mb-2">Secção/Página</label>
+                                        <label className="block text-sm font-medium text-neutral-800 mb-2">Secção/Página</label>
                                         <select
                                             value={currentQuestion.section_id || ''}
                                             onChange={(e) => setCurrentQuestion({ ...currentQuestion, section_id: e.target.value })}
-                                            className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+                                            className={cn(fieldClass(), "pr-10 w-full")}
                                         >
                                             <option value="">Selecione uma secção</option>
                                             {data.sections.map((section) => (
@@ -1332,29 +1332,29 @@ export default function Edit({ auth, modules, trainer, quiz, isDraft = false }) 
                                                 </option>
                                             ))}
                                         </select>
-                                        <p className="text-xs text-gray-500 mt-1">
+                                        <p className="text-xs text-neutral-600 mt-1">
                                             Selecione uma secção para adicionar a pergunta.
                                         </p>
                                     </div>
                                 )}
 
                                 <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-2">Pergunta</label>
+                                    <label className="block text-sm font-medium text-neutral-800 mb-2">Pergunta</label>
                                     <textarea
                                         value={currentQuestion.pergunta}
                                         onChange={(e) => setCurrentQuestion({ ...currentQuestion, pergunta: e.target.value })}
-                                        className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+                                        className={cn(fieldClass({ multiline: true }), "w-full")}
                                         rows={2}
                                         placeholder="Escreva a pergunta..."
                                     />
                                 </div>
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                     <div>
-                                        <label className="block text-sm font-medium text-gray-700 mb-2">Tipo</label>
+                                        <label className="block text-sm font-medium text-neutral-800 mb-2">Tipo</label>
                                         <select
                                             value={currentQuestion.tipo}
                                             onChange={(e) => handleTypeChange(e.target.value)}
-                                            className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+                                            className={cn(fieldClass(), "pr-10 w-full")}
                                         >
                                             <option value="multiple_choice">Escolha Múltipla</option>
                                             <option value="true_false">Verdadeiro/Falso</option>
@@ -1362,7 +1362,7 @@ export default function Edit({ auth, modules, trainer, quiz, isDraft = false }) 
                                         </select>
                                     </div>
                                     <div>
-                                        <label className="block text-sm font-medium text-gray-700 mb-2">Pontuação</label>
+                                        <label className="block text-sm font-medium text-neutral-800 mb-2">Pontuação</label>
                                         <TextInput
                                             type="number"
                                             value={currentQuestion.pontuacao}
@@ -1396,10 +1396,10 @@ export default function Edit({ auth, modules, trainer, quiz, isDraft = false }) 
                                                         setCurrentQuestion({ ...currentQuestion, options: newOptions });
                                                     }
                                                 }}
-                                                className="rounded border-gray-300 mt-0.5"
+                                                className="rounded-none border-neutral-200 mt-0.5"
                                             />
                                             <div>
-                                                <span className="text-sm font-medium text-gray-700">Incluir opção "Outro" (resposta aberta)</span>
+                                                <span className="text-sm font-medium text-neutral-800">Incluir opção "Outro" (resposta aberta)</span>
                                                 <p className="text-xs text-amber-700 mt-1">
                                                     Permite que os formandos escrevam uma resposta personalizada. Sempre requer avaliação manual.
                                                 </p>
@@ -1411,10 +1411,10 @@ export default function Edit({ auth, modules, trainer, quiz, isDraft = false }) 
                                 {/* Options (for multiple choice and true/false) */}
                                 {currentQuestion.tipo !== 'text' && (
                                     <div>
-                                        <label className="block text-sm font-medium text-gray-700 mb-2">Opções</label>
+                                        <label className="block text-sm font-medium text-neutral-800 mb-2">Opções</label>
                                         <div className="space-y-2">
                                             {currentQuestion.options.map((option, index) => (
-                                                <div key={index} className={option.is_other_option ? 'bg-amber-50 border border-amber-200 rounded p-3' : 'flex items-center gap-2'}>
+                                                <div key={index} className={option.is_other_option ? 'bg-amber-50 border border-amber-200 rounded-lg p-3' : 'flex items-center gap-2'}>
                                                     {option.is_other_option ? (
                                                         // Special layout for "Other" option
                                                         <div className="space-y-2">
@@ -1441,7 +1441,7 @@ export default function Edit({ auth, modules, trainer, quiz, isDraft = false }) 
                                                                 type="checkbox"
                                                                 checked={option.is_correct}
                                                                 onChange={(e) => updateOption(index, 'is_correct', e.target.checked)}
-                                                                className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                                                                className="rounded-none border-neutral-200 text-blue-600 focus:ring-blue-500"
                                                                 title="Marcar como correta"
                                                             />
                                                             <TextInput
@@ -1474,11 +1474,11 @@ export default function Edit({ auth, modules, trainer, quiz, isDraft = false }) 
                                                 + Adicionar opção
                                             </button>
                                         )}
-                                        <p className="text-xs text-gray-500 mt-1">Marque a checkbox para indicar a(s) resposta(s) correta(s)</p>
+                                        <p className="text-xs text-neutral-600 mt-1">Marque a checkbox para indicar a(s) resposta(s) correta(s)</p>
                                     </div>
                                 )}
 
-                                <div className="pt-4 border-t border-gray-200">
+                                <div className="pt-4 border-t border-neutral-100">
                                     <PrimaryButton type="button" onClick={addQuestion} className="w-full sm:w-auto justify-center">
                                         <svg className="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6v6m0 0v6m0-6h6m-6 0H6" />
@@ -1510,9 +1510,7 @@ export default function Edit({ auth, modules, trainer, quiz, isDraft = false }) 
                             )}
                             <div className="flex flex-col sm:flex-row justify-between gap-4">
                                 <div className="flex gap-4">
-                                    <Link href={route(`${routePrefix}.index`)}>
-                                        <SecondaryButton>Cancelar</SecondaryButton>
-                                    </Link>
+                                    <SecondaryButton href={route(`${routePrefix}.index`)}>Cancelar</SecondaryButton>
                                     {isDraft ? (
                                         <>
                                             <PrimaryButton
@@ -1551,8 +1549,8 @@ export default function Edit({ auth, modules, trainer, quiz, isDraft = false }) 
             <Modal show={!!confirmState} onClose={() => setConfirmState(null)} maxWidth="md">
                 {confirmState && (
                     <div className="p-6">
-                        <h3 className="text-lg font-semibold text-gray-900 mb-4">{confirmState.title}</h3>
-                        <p className="text-gray-600 mb-6">{confirmState.message}</p>
+                        <h3 className="text-lg font-semibold text-neutral-900 mb-4">{confirmState.title}</h3>
+                        <p className="text-neutral-700 mb-6">{confirmState.message}</p>
                         <div className="flex justify-end gap-4">
                             <SecondaryButton onClick={() => setConfirmState(null)}>Cancelar</SecondaryButton>
                             {confirmState.danger ? (

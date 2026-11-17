@@ -10,6 +10,8 @@ use App\Models\ProposalRgpdConsent;
 use App\Models\ProposalStatusHistory;
 use App\Models\User;
 use App\Services\DocumentStorageService;
+use App\Services\Mida\MidaFragmentStore;
+use App\Support\ProcessNotificationLinks;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
@@ -90,6 +92,16 @@ class SecondHolderService
     public const MAX_HOLDERS = 2;
 
     /**
+     * How many titulares this process may carry. A company process (LF-1494)
+     * holds its managing partners, as many as the company has: its documents
+     * are paused, so the 1º/2º-only surfaces above never come into play.
+     */
+    public static function maxHoldersFor(FundingProposal $details): ?int
+    {
+        return \App\Support\FinancingType::isCompany($details->financing_type) ? null : self::MAX_HOLDERS;
+    }
+
+    /**
      * Add a titular to a running process, dispatch his RGPD request and rewind
      * the process to the step he still owes.
      *
@@ -156,7 +168,8 @@ class SecondHolderService
             // part of the app (1º/2º everywhere) can render.
             $existing = $details->accountHolders()->lockForUpdate()->get();
 
-            if ($existing->count() >= self::MAX_HOLDERS) {
+            $max = self::maxHoldersFor($details);
+            if ($max !== null && $existing->count() >= $max) {
                 throw ValidationException::withMessages([
                     'titular' => 'Este processo já tem dois titulares.',
                 ]);
@@ -176,8 +189,11 @@ class SecondHolderService
 
             if ($duplicate) {
                 throw ValidationException::withMessages([
-                    'titular' => 'Estes dados já são do titular ' . $duplicate->name
-                        . ' neste processo. O 2.º titular tem de ser outra pessoa, com email e NIF próprios.',
+                    'titular' => \App\Support\FinancingType::isCompany($details->financing_type)
+                        ? 'Estes dados já são do sócio-gerente ' . $duplicate->name
+                            . ' neste processo. Cada sócio-gerente tem de ter email e NIF próprios.'
+                        : 'Estes dados já são do titular ' . $duplicate->name
+                            . ' neste processo. O 2.º titular tem de ser outra pessoa, com email e NIF próprios.',
                 ]);
             }
 
@@ -338,6 +354,8 @@ class SecondHolderService
      * palavra comum…): texto livre é trabalho da retirada de consentimento.
      * O email é trocado em qualquer linha mas só com fronteiras (ana@x.pt não
      * toca em joana@x.pt). Corre antes de $holder->delete().
+     * LF-1628: also the portal robot's entry row, which names the holder whose
+     * portal account it used («Robô dos portais: entrou … (titular <nome>) …»).
      * Seguimento: guardar account_holder_id em proposal_status_histories.
      */
     private static function purgeHistoryAndEmailLogs(Proposal $proposal, AccountHolder $holder): void
@@ -371,19 +389,38 @@ class SecondHolderService
             ->whereRaw('LOWER(TRIM(name)) = ?', [mb_strtolower($name)])
             ->exists();
 
-        $addLine = $name !== '' && $email !== ''
-            ? '2.º titular adicionado: ' . $name . ' (' . $email . ').'
-            : null;
+        // LF-1494: a managing partner's add line opens with «Sócio-gerente
+        // adicionado:» (historyDescription), not «2.º titular adicionado:».
+        $addPrefixes = ['2.º titular adicionado: ', 'Sócio-gerente adicionado: '];
         $replyPrefix = $name !== '' ? $name . ' respondeu ao email «' : null;
 
-        $scrubHistory = function (?string $text) use ($scrubEmail, $addLine, $replyPrefix, $name, $placeholder, $homonym) {
+        $scrubHistory = function (?string $text) use ($scrubEmail, $addPrefixes, $replyPrefix, $name, $email, $placeholder, $homonym) {
             if ($text === null) {
                 return $text;
             }
-            if ($addLine !== null && str_starts_with($text, $addLine)) {
-                $text = '2.º titular adicionado: ' . $placeholder . ' (' . $placeholder . ').' . substr($text, strlen($addLine));
+            $addPrefix = null;
+            if ($name !== '' && $email !== '') {
+                foreach ($addPrefixes as $prefix) {
+                    if (str_starts_with($text, $prefix . $name . ' (' . $email . ').')) {
+                        $addPrefix = $prefix;
+                        break;
+                    }
+                }
+            }
+            if ($addPrefix !== null) {
+                $addLine = $addPrefix . $name . ' (' . $email . ').';
+                $text = $addPrefix . $placeholder . ' (' . $placeholder . ').' . substr($text, strlen($addLine));
             } elseif (!$homonym && $replyPrefix !== null && str_starts_with($text, $replyPrefix)) {
                 $text = $placeholder . substr($text, strlen($name));
+            } elseif (!$homonym && $name !== '' && str_starts_with($text, \App\Services\PortalRobot\PortalRobotHistory::PREFIX . 'entrou ')) {
+                // LF-1628: the robot's entry row names the holder whose portal account it used
+                foreach ([' (titular ' . $name . ') às ', ' (titular ' . $name . '); '] as $who) {
+                    $pos = strpos($text, $who);
+                    if ($pos !== false) {
+                        $text = substr($text, 0, $pos) . str_replace($name, $placeholder, $who) . substr($text, $pos + strlen($who));
+                        break;
+                    }
+                }
             }
 
             return $scrubEmail($text);
@@ -422,6 +459,158 @@ class SecondHolderService
                     'updated_at'      => now(),
                 ]);
             });
+    }
+
+    /**
+     * As chaves do `data` de um sino que guardam o nome de um cliente/titular
+     * (client_name, holder_name, titular_name, second_holder_name,
+     * recipient_name, clientName, name). As outras chaves acabadas em «name»
+     * são da equipa ou de coisas (consultant_name, author_name, bank_name…).
+     */
+    private const CLIENT_NAME_KEY = '/^(name|.*(client|holder|titular|recipient).*name)$/i';
+
+    /**
+     * LF-100517: os sinos da equipa que o nomeiam. «RGPD assinado» guarda o
+     * nome, o email, o NIF e o telefone dele (RgpdConsentController), o pedido
+     * RGPD e os lembretes o nome e o email, «documentos submetidos» por resposta
+     * assinada o nome (ProcessClientEmailReplyController), e qualquer outro tipo
+     * pode trazê-lo no título. A retirada apaga TODOS os sinos do processo
+     * (deleteStaffNotifications); aqui o processo continua, por isso saem só os
+     * que o nomeiam e os do 1.º titular ficam.
+     *
+     * Um sino sai quando algum valor do seu JSON (título incluído) traz o email,
+     * o NIF ou o telefone dele, quando um campo de cliente/titular
+     * (CLIENT_NAME_KEY) é o nome dele, ou quando um texto traz o nome completo
+     * dele por palavra inteira. Os campos de nome da equipa (consultant_name,
+     * author_name…) nunca contam: um 2.º titular com o nome do consultor não
+     * leva os sinos do processo. O que ele partilha com um titular que fica (o
+     * email do casal, o telefone, um homónimo) não decide nada, e uma ocorrência
+     * do nome dele só não conta quando está toda dentro do nome de quem fica —
+     * «Maria Santos» não apanha «Ana Maria Santos», mas «Pedro João Silva»
+     * apanha-se mesmo com um «João Silva» no processo.
+     *
+     * Aceite (LF-100517, revisão B LOW-1): sem acentos («Joao») ou só o primeiro
+     * nome não é reconhecido.
+     */
+    private static function deleteHolderNotifications(Proposal $proposal, AccountHolder $holder): void
+    {
+        $consents = ProposalRgpdConsent::where('proposal_id', $proposal->id)->get(['account_holder_id', 'client_name', 'client_email', 'client_nif', 'client_phone']);
+        $others = AccountHolder::where('funding_proposal_id', $holder->funding_proposal_id)
+            ->where('id', '!=', $holder->id)
+            ->get(['id', 'name', 'email', 'nif', 'phone_number']);
+
+        $mine = $consents->where('account_holder_id', $holder->id);
+        $theirs = $consents->where('account_holder_id', '!=', $holder->id);
+
+        $norm = fn ($v) => mb_strtolower(trim((string) $v));
+        $digits = fn ($v) => substr(preg_replace('/\D/', '', (string) $v), -9);
+        // O marcador de expurgo não é de ninguém: um titular já anonimizado não apaga nada por ele.
+        $purged = $norm(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER);
+        $set = fn (iterable $values, callable $f, int $min) => collect($values)
+            ->map($f)->filter(fn ($v) => mb_strlen($v) >= $min && $v !== $purged)->unique()->values();
+
+        $otherNames  = $set($others->pluck('name')->merge($theirs->pluck('client_name')), $norm, 2);
+        $otherEmails = $set($others->pluck('email')->merge($theirs->pluck('client_email')), $norm, 3);
+        $otherNums   = $set($others->pluck('nif')->merge($others->pluck('phone_number'))
+            ->merge($theirs->pluck('client_nif'))->merge($theirs->pluck('client_phone')), $digits, 9);
+
+        $names  = $set([$holder->name, ...$mine->pluck('client_name')], $norm, 2)->diff($otherNames)->values();
+        $emails = $set([$holder->email, ...$mine->pluck('client_email')], $norm, 3)->diff($otherEmails)->values();
+        $nums   = $set([$holder->nif, $holder->phone_number, ...$mine->pluck('client_nif'), ...$mine->pluck('client_phone')], $digits, 9)
+            ->diff($otherNums)->values();
+
+        if ($names->isEmpty() && $emails->isEmpty() && $nums->isEmpty()) {
+            return;
+        }
+
+        $word = fn (string $needle) => '/(?<![\p{L}\p{N}])' . preg_quote($needle, '/') . '(?![\p{L}\p{N}])/iu';
+        $otherNamePatterns = $otherNames->map($word)->all();
+
+        // No meio de um texto, só o nome completo (duas palavras ou mais): um
+        // «Sá» ou um «Banco» sozinhos apanhariam sinos de outra coisa. Como
+        // valor inteiro de um campo de cliente, qualquer nome.
+        $namePatterns  = $names->filter(fn ($n) => str_contains($n, ' '))->map($word)->all();
+        $exactNames    = $names->flip()->all();
+        $emailPatterns = $emails->map(fn ($e) => '/(?<![\p{L}\p{N}._%+-])' . preg_quote($e, '/') . '(?![\p{L}\p{N}_-]|\.[\p{L}\p{N}])/iu')->all();
+        $numbers       = $nums->flip()->all();
+
+        // Uma ocorrência do nome dele que não esteja toda dentro do nome de um
+        // titular que fica.
+        $mentionsHim = function (string $text) use ($namePatterns, $otherNamePatterns): bool {
+            $theirs = [];
+            foreach ($otherNamePatterns as $pattern) {
+                if (preg_match_all($pattern, $text, $m, PREG_OFFSET_CAPTURE)) {
+                    foreach ($m[0] as [$hit, $at]) {
+                        $theirs[] = [$at, $at + strlen($hit)];
+                    }
+                }
+            }
+            foreach ($namePatterns as $pattern) {
+                if (! preg_match_all($pattern, $text, $m, PREG_OFFSET_CAPTURE)) {
+                    continue;
+                }
+                foreach ($m[0] as [$hit, $at]) {
+                    $end = $at + strlen($hit);
+                    $inside = false;
+                    foreach ($theirs as [$from, $to]) {
+                        if ($from <= $at && $end <= $to) {
+                            $inside = true;
+                            break;
+                        }
+                    }
+                    if (! $inside) {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        };
+
+        $namesHim = function (string $key, string $value) use ($exactNames, $emailPatterns, $numbers, $mentionsHim, $digits, $norm): bool {
+            foreach ($emailPatterns as $pattern) {
+                if (preg_match($pattern, $value)) {
+                    return true;
+                }
+            }
+            // Um NIF ou um telefone é um valor só de algarismos (com espaços, +, -).
+            if (preg_match('/^[\d\s+().\-]+$/', $value) && isset($numbers[$digits($value)])) {
+                return true;
+            }
+            if (preg_match(self::CLIENT_NAME_KEY, $key)) {
+                return isset($exactNames[$norm($value)]) || $mentionsHim($value);
+            }
+            // O nome de alguém da equipa: nunca é o titular, mesmo homónimo.
+            if (preg_match('/name$/i', $key)) {
+                return false;
+            }
+
+            return $mentionsHim($value);
+        };
+
+        $doomed = [];
+        ProcessNotificationLinks::whereLinkedTo(DB::table('notifications'), [$proposal->id])
+            ->select(['id', 'data'])
+            ->orderBy('id')
+            ->each(function ($row) use ($namesHim, &$doomed) {
+                $data = json_decode((string) $row->data, true);
+                if (! is_array($data)) {
+                    return;
+                }
+                $hit = false;
+                array_walk_recursive($data, function ($value, $key) use ($namesHim, &$hit) {
+                    if (! $hit && is_scalar($value) && ! is_bool($value)) {
+                        $hit = $namesHim((string) $key, (string) $value);
+                    }
+                });
+                if ($hit) {
+                    $doomed[] = $row->id;
+                }
+            });
+
+        foreach (array_chunk($doomed, 500) as $batch) {
+            DB::table('notifications')->whereIn('id', $batch)->delete();
+        }
     }
 
     /**
@@ -467,73 +656,87 @@ class SecondHolderService
         // deletion so the consents of the titular leaving don't count.
         $restoredTo = null;
 
-        DB::transaction(function () use ($proposal, $holder, $actor, $holderName, &$restoredTo) {
-            // A linha do PROCESSO primeiro, sempre: o RgpdConsentWithdrawalService
-            // bloqueia-a à entrada da retirada e só depois mexe nos titulares.
-            // Esta transação fazia o contrário (titulares primeiro, processo no
-            // fim) — dois bloqueios sobre as mesmas duas tabelas em ordem oposta,
-            // que é um ciclo de deadlock: o InnoDB desfaz uma das transações, e
-            // se a vítima fosse a retirada o apagamento do titular falhava
-            // (revisão de 11/09).
-            // Relida debaixo do bloqueio: o stageAfterRemoval() e a reposição da
-            // etapa decidem sobre ESTE estado, não sobre o do início do pedido.
-            // (setRawAttributes e não refresh(): o proposalDetails é uma relação
-            // posta à mão, que o refresh() não sabe recarregar.)
-            $proposal->setRawAttributes(Proposal::whereKey($proposal->id)->lockForUpdate()->first()->getAttributes(), true);
+        $store = app(MidaFragmentStore::class);
+        $store->invalidateProcess($proposal, function () use ($proposal, $holder, $actor, &$restoredTo): void {
+            DB::transaction(function () use ($proposal, $holder, $actor, &$restoredTo): void {
+                // A linha do PROCESSO primeiro, sempre: o RgpdConsentWithdrawalService
+                // bloqueia-a à entrada da retirada e só depois mexe nos titulares.
+                // Esta transação fazia o contrário (titulares primeiro, processo no
+                // fim) — dois bloqueios sobre as mesmas duas tabelas em ordem oposta,
+                // que é um ciclo de deadlock: o InnoDB desfaz uma das transações, e
+                // se a vítima fosse a retirada o apagamento do titular falhava
+                // (revisão de 11/09).
+                // Relida debaixo do bloqueio: o stageAfterRemoval() e a reposição da
+                // etapa decidem sobre ESTE estado, não sobre o do início do pedido.
+                // (setRawAttributes e não refresh(): o proposalDetails é uma relação
+                // posta à mão, que o refresh() não sabe recarregar.)
+                $proposal->setRawAttributes(Proposal::whereKey($proposal->id)->lockForUpdate()->first()->getAttributes(), true);
 
-            foreach (Document::where('account_holder_id', $holder->id)->get() as $document) {
-                DocumentStorageService::deleteDocument($document);
-            }
+                foreach (Document::where('account_holder_id', $holder->id)->get() as $document) {
+                    // LF-100724 — um disco que recusa apagar devolve false. Seguir
+                    // em frente apagava o titular e deixava a linha do documento
+                    // sem processo nem titular: nenhum purge a voltava a encontrar.
+                    if (! DocumentStorageService::deleteDocument($document)) {
+                        throw ValidationException::withMessages([
+                            'titular' => 'Não foi possível apagar um ficheiro deste titular, por isso não foi removido. Tente novamente; se voltar a acontecer, contacte o suporte.',
+                        ]);
+                    }
+                }
 
-            ProposalRgpdConsent::where('proposal_id', $proposal->id)
-                ->where('account_holder_id', $holder->id)
-                ->delete();
+                // LF-100517: before deleting consent, where the holder's
+                // submitted NIF and phone may still be needed for matching.
+                self::deleteHolderNotifications($proposal, $holder);
 
-            self::anonymiseWhatsAppMessages($proposal, $holder);
+                ProposalRgpdConsent::where('proposal_id', $proposal->id)
+                    ->where('account_holder_id', $holder->id)
+                    ->delete();
 
-            self::purgeClientEmailTraces($proposal, $holder);
+                self::anonymiseWhatsAppMessages($proposal, $holder);
 
-            // LF-100488: o resto do rasto dele neste processo — as linhas de
-            // histórico que o nomeiam e os logs de email de qualquer tipo
-            // que lhe foram endereçados.
-            self::purgeHistoryAndEmailLogs($proposal, $holder);
+                self::purgeClientEmailTraces($proposal, $holder);
 
-            // LF-1459: os links «Responder com o documento assinado» deste
-            // titular morrem com ele — sem titular, o que ali entrasse não
-            // teria dono. Só se fecham; o registo do envio fica.
-            \App\Models\ProcessClientEmailLink::where('proposal_id', $proposal->id)
-                ->where('account_holder_id', $holder->id)
-                ->update([
-                    'token'           => null,
-                    'recipient_email' => RgpdConsentWithdrawalService::PURGED_PLACEHOLDER,
-                    'recipient_name'  => RgpdConsentWithdrawalService::PURGED_PLACEHOLDER,
-                    'closed_at'       => DB::raw('COALESCE(closed_at, NOW())'),
-                    'updated_at'      => now(),
+                // LF-100488: o resto do rasto dele neste processo — as linhas de
+                // histórico que o nomeiam e os logs de email de qualquer tipo
+                // que lhe foram endereçados.
+                self::purgeHistoryAndEmailLogs($proposal, $holder);
+
+                // LF-1459: os links «Responder com o documento assinado» deste
+                // titular morrem com ele — sem titular, o que ali entrasse não
+                // teria dono. Só se fecham; o registo do envio fica.
+                \App\Models\ProcessClientEmailLink::where('proposal_id', $proposal->id)
+                    ->where('account_holder_id', $holder->id)
+                    ->update([
+                        'token'           => null,
+                        'recipient_email' => RgpdConsentWithdrawalService::PURGED_PLACEHOLDER,
+                        'recipient_name'  => RgpdConsentWithdrawalService::PURGED_PLACEHOLDER,
+                        'closed_at'       => DB::raw('COALESCE(closed_at, NOW())'),
+                        'updated_at'      => now(),
+                    ]);
+
+                $holder->delete();
+
+                // Um processo fechado (ex.: expurgado por retirada) fica fechado:
+                // remover o titular acrescentado apaga os dados dele, mas nunca
+                // tira o processo de «Recusado RGPD».
+                $restoredTo = in_array($proposal->stage, self::CLOSED_STAGES, true)
+                    ? null
+                    : self::stageAfterRemoval($proposal);
+                if ($restoredTo !== null && $restoredTo !== $proposal->stage) {
+                    $proposal->stage = $restoredTo;
+                    $proposal->save();
+                } else {
+                    $restoredTo = null;
+                }
+
+                ProposalStatusHistory::create([
+                    'proposal_id'        => $proposal->id,
+                    'proposal_status_id' => $proposal->proposal_status_id,
+                    'user_id'            => $actor->id,
+                    'description'        => 'Titular acrescentado removido. Os documentos e o consentimento RGPD dele foram apagados.'
+                        . ($restoredTo ? ' Processo reposto em «' . $restoredTo . '».' : ''),
                 ]);
-
-            $holder->delete();
-
-            // Um processo fechado (ex.: expurgado por retirada) fica fechado:
-            // remover o titular acrescentado apaga os dados dele, mas nunca
-            // tira o processo de «Recusado RGPD».
-            $restoredTo = in_array($proposal->stage, self::CLOSED_STAGES, true)
-                ? null
-                : self::stageAfterRemoval($proposal);
-            if ($restoredTo !== null && $restoredTo !== $proposal->stage) {
-                $proposal->stage = $restoredTo;
-                $proposal->save();
-            } else {
-                $restoredTo = null;
-            }
-
-            ProposalStatusHistory::create([
-                'proposal_id'        => $proposal->id,
-                'proposal_status_id' => $proposal->proposal_status_id,
-                'user_id'            => $actor->id,
-                'description'        => 'Titular acrescentado removido. Os documentos e o consentimento RGPD dele foram apagados.'
-                    . ($restoredTo ? ' Processo reposto em «' . $restoredTo . '».' : ''),
-            ]);
-        });
+            });
+        }, $holder);
 
         return ['holder_name' => $holderName, 'restored_to' => $restoredTo];
     }
@@ -569,8 +772,12 @@ class SecondHolderService
      */
     private static function historyDescription(AccountHolder $holder, string $oldStage, bool $rewound): string
     {
-        $base = '2.º titular adicionado: ' . $holder->name . ' (' . $holder->email . ').'
-            . ' Pedido de RGPD enviado ao novo titular.';
+        $isCompany = \App\Support\FinancingType::isCompany($holder->fundingProposal?->financing_type);
+        $base = $isCompany
+            ? 'Sócio-gerente adicionado: ' . $holder->name . ' (' . $holder->email . ').'
+                . ' Pedido de RGPD enviado ao novo sócio-gerente.'
+            : '2.º titular adicionado: ' . $holder->name . ' (' . $holder->email . ').'
+                . ' Pedido de RGPD enviado ao novo titular.';
 
         if (!$rewound) {
             return $base;
@@ -578,7 +785,7 @@ class SecondHolderService
 
         return $base
             . ' Processo recuado de «' . $oldStage . '» para «RGPD enviado»'
-            . ' — a documentação já submetida e as validações do 1.º titular mantêm-se.';
+            . ($isCompany ? '.' : ' — a documentação já submetida e as validações do 1.º titular mantêm-se.');
     }
 
     /**

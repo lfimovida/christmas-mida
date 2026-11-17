@@ -95,7 +95,7 @@ return [
     'not_in' => 'O campo ":attribute" selecionado é inválido.',
     'not_regex' => 'O campo ":attribute" possui um formato inválido.',
     'numeric' => 'O campo ":attribute" deve ser um número.',
-    'password' => 'A senha está incorreta.',
+    'password' => 'A palavra-passe está incorreta.',
     'present' => 'O campo ":attribute" deve estar presente.',
     'regex' => 'O campo ":attribute" tem um formato inválido.',
     'required' => 'O campo ":attribute" é obrigatório.',
@@ -158,5 +158,8 @@ return [
         'income_1' => 'rendimento do 1.º tomador',
         'income_2' => 'rendimento do 2.º tomador',
         'financing_type' => 'tipo de financiamento',
+        // LF-1640: the Manual image upload now shows the server message,
+        // which read «O campo "image" ...» with the English field name.
+        'image' => 'imagem',
     ],
 ];

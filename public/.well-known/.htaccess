@@ -1,0 +1,6 @@
+# App móvel (LF-100395): iOS só aceita o apple-app-site-association (sem
+# extensão) servido como JSON. O assetlinks.json tem os SHA-256 da chave de
+# assinatura da app (Play) e da chave de upload: ver docs/mobile/README.md.
+<Files "apple-app-site-association">
+    ForceType application/json
+</Files>

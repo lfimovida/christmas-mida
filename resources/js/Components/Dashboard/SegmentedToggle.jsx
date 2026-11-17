@@ -40,7 +40,7 @@ export default function SegmentedToggle({ label, options, value, onChange, hint,
         // max-w-full + overflow-x-auto: a long pill row (e.g. the 4 interest options
         // on the Leads tab) scrolls inside the toggle instead of widening the page.
         <div className="flex max-w-full items-center gap-1.5 self-start overflow-x-auto">
-            {label && <span className="text-xs text-gray-500 mr-0.5">{label}</span>}
+            {label && <span className="text-xs text-neutral-600 mr-0.5">{label}</span>}
 
             <div
                 role="group"
@@ -61,10 +61,10 @@ export default function SegmentedToggle({ label, options, value, onChange, hint,
                             className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${
                                 active
                                     ? "bg-white text-primary shadow-sm"
-                                    : "text-neutral-500 hover:text-primary"
+                                    : "text-neutral-600 hover:text-primary"
                             }`}
                         >
-                            {Icon && <Icon size={14} className={active ? "text-accent" : ""} />}
+                            {Icon && <Icon size={14} className={active ? "text-accent-ink" : ""} />}
                             <span className={keepLabels ? "" : "hidden sm:inline"}>{option.label}</span>
                         </button>
                     );
@@ -74,7 +74,7 @@ export default function SegmentedToggle({ label, options, value, onChange, hint,
             {hint && (
                 <InfoTip
                     label={hintLabel || "O que isto muda"}
-                    className="text-gray-400 hover:text-accent transition-colors flex-shrink-0"
+                    className="text-neutral-600 hover:text-accent-ink transition-colors flex-shrink-0"
                 >
                     {hint}
                 </InfoTip>

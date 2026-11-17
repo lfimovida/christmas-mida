@@ -11,6 +11,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  */
 class SupportTicketComment extends Model
 {
+    protected $casts = ['mida_provenance' => 'array'];
+
     protected $fillable = [
         'support_ticket_id',
         'user_id',

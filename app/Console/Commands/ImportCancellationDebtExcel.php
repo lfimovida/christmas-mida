@@ -4,6 +4,8 @@ namespace App\Console\Commands;
 
 use App\Models\CancellationDebtBalance;
 use App\Models\User;
+use App\Support\SpreadsheetSavedValues;
+use App\Support\UnsavedFormulaException;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -14,8 +16,15 @@ use PhpOffice\PhpSpreadsheet\IOFactory;
  * DIFFERENT concepts — do not conflate them:
  *
  *  - Comissoes em atraso 2026.xlsx    -> DÍVIDA de cancelados
- *      Per-agent commissions in arrears ("o agente deve ao LF"). Imported into
+ *      Per-agent commissions in arrears. Imported into
  *      `cancellation_debt_balances` with entry_type='imported'.
+ *      DESATUALIZADO (LF-1651): este comando grava o valor como DÍVIDA
+ *      (positivo, «o agente deve ao LF»), mas um valor positivo neste Excel é
+ *      comissão que a empresa ainda deve ao consultor. A 11/06 as entradas
+ *      importadas foram corrigidas para CRÉDITO (valor negativo, «a empresa
+ *      deve ao consultor»); só a dívida real de cancelados (o 2.º bloco do
+ *      Excel) ficou positiva. A página «Comissões a guardar» lê o crédito
+ *      assim. Não voltar a correr sem rever o sinal.
  *
  *  - Saldos dos Canselados 2026.xlsx  -> FUNDO DE RETENÇÃO histórico
  *      Per-agent accumulated retention fund (5% withheld every month, capped at
@@ -31,12 +40,22 @@ class ImportCancellationDebtExcel extends Command
                             {atraso : Path to Comissoes em atraso workbook (source of DÍVIDA)}
                             {saldos? : Path to Saldos dos Canselados workbook (source of FUNDO DE RETENÇÃO)}
                             {--dry-run : Show what would be imported without saving}
-                            {--force : Skip confirmation prompt}';
+                            {--force : Skip confirmation prompt}
+                            {--sign-reviewed : LF-100722 — required to write. WARNING: still writes Atraso values as DEBT and deletes every imported row, including the consultants\' CREDITS (LF-1651). Fix the sign first}';
 
     protected $description = "Import opening dívida (from Comissoes em atraso) and opening retention fund (from Saldos dos Canselados) for all mediadores";
 
     public function handle(): int
     {
+        // LF-100722 — grava como DÍVIDA o que no Excel é CRÉDITO do consultor e
+        // substitui as entradas importadas (corrigidas a 11/06, LF-1651). O
+        // --force não chega: só corre com --sign-reviewed, depois de rever o sinal.
+        if (! $this->option('dry-run') && ! $this->option('sign-reviewed')) {
+            $this->error('Recusado (LF-100722): este comando grava o crédito do consultor como dívida e substitui o que foi corrigido. Rever o sinal e correr com --sign-reviewed (ou --dry-run para ver).');
+
+            return Command::FAILURE;
+        }
+
         $atrasoPath = $this->argument('atraso');
         $saldosPath = $this->argument('saldos');
 
@@ -49,17 +68,28 @@ class ImportCancellationDebtExcel extends Command
             return Command::FAILURE;
         }
 
-        // --- DÍVIDA source: Comissões em atraso ---
-        $this->info("Parsing Atraso workbook (dívida): {$atrasoPath}");
-        $dividaByCode = $this->parseAtrasoWorkbook($atrasoPath);
-        $this->info("  Found " . count($dividaByCode) . " non-zero dívida entries.");
+        // Both workbooks are read in full before anything is written. A formula
+        // whose file carries no saved result (LF-1140: the engine is never run)
+        // stops the import here, naming the sheet and the cell, rather than
+        // turning a SUBTOTAL into a silent 0 in someone's opening balance.
+        try {
+            // --- DÍVIDA source: Comissões em atraso ---
+            $this->info("Parsing Atraso workbook (dívida): {$atrasoPath}");
+            $dividaByCode = $this->parseAtrasoWorkbook($atrasoPath);
+            $this->info("  Found " . count($dividaByCode) . " non-zero dívida entries.");
 
-        // --- RETENTION FUND source: Saldos dos Canselados ---
-        $retentionByCode = [];
-        if ($saldosPath) {
-            $this->info("Parsing Saldos workbook (retention fund): {$saldosPath}");
-            $retentionByCode = $this->parseSaldosWorkbook($saldosPath);
-            $this->info("  Found " . count($retentionByCode) . " non-zero retention fund entries.");
+            // --- RETENTION FUND source: Saldos dos Canselados ---
+            $retentionByCode = [];
+            if ($saldosPath) {
+                $this->info("Parsing Saldos workbook (retention fund): {$saldosPath}");
+                $retentionByCode = $this->parseSaldosWorkbook($saldosPath);
+                $this->info("  Found " . count($retentionByCode) . " non-zero retention fund entries.");
+            }
+        } catch (UnsavedFormulaException $e) {
+            $this->error($e->getMessage());
+            Log::warning('ImportCancellationDebtExcel refused: ' . $e->getMessage());
+
+            return Command::FAILURE;
         }
 
         // Normalize codes (strip leading zeros) so "022" and "22" collapse into the same bucket.
@@ -230,8 +260,13 @@ class ImportCancellationDebtExcel extends Command
     {
         $spreadsheet = IOFactory::load($path);
         $sheet = $spreadsheet->getActiveSheet();
-        // calcFormulas=true (so SUBTOTAL rows return numbers), formatData=false (no currency formatting)
-        $rows = $sheet->toArray(null, true, false, true);
+        // LF-1140: a Total/SUBTOTAL saved as 0 over non-zero inputs is the
+        // placeholder of a book written without recalculation — refuse it
+        // (the caller stores nothing) instead of wiping a balance to 0.
+        SpreadsheetSavedValues::assertNoZeroPlaceholders($sheet);
+        // SUBTOTAL rows read as the number the workbook saved (LF-1140: the
+        // formula is never run here); no currency formatting.
+        $rows = SpreadsheetSavedValues::toArray($sheet, cellRef: true, strict: true);
 
         // Find the header row by locating "Mediadores:" in column A
         $headerRow = [];
@@ -293,7 +328,11 @@ class ImportCancellationDebtExcel extends Command
     {
         $spreadsheet = IOFactory::load($path);
         $sheet = $spreadsheet->getActiveSheet();
-        $rows = $sheet->toArray(null, true, false, true);
+        // LF-1140: a Total/SUBTOTAL saved as 0 over non-zero inputs is the
+        // placeholder of a book written without recalculation — refuse it
+        // (the caller stores nothing) instead of wiping a balance to 0.
+        SpreadsheetSavedValues::assertNoZeroPlaceholders($sheet);
+        $rows = SpreadsheetSavedValues::toArray($sheet, cellRef: true, strict: true);
 
         // Find header row(s) by looking for "Dezembro" in column B
         // and record the column indices of Total and 2025 relative to that header.

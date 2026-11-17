@@ -114,7 +114,7 @@ export default function PerformanceAnalysisPage({
 
             {/* Team Tab Content */}
             {activeTab === 'team' && (
-                <div className="bg-white rounded-3xl rounded-tr-none">
+                <div className="bg-white rounded-2xl rounded-tr-none">
                     {isLoading ? (
                         <div className="flex flex-col items-center justify-center py-20 min-h-[600px]">
                             <div className="animate-spin rounded-full h-16 w-16 border-t-4 border-primary border-solid mb-4"></div>
@@ -144,7 +144,7 @@ export default function PerformanceAnalysisPage({
 
             {/* Personal Tab Content */}
             {activeTab === 'personal' && (
-                <div className="p-6 lg:py-12 lg:px-12 bg-white rounded-3xl rounded-tr-none">
+                <div className="p-6 lg:py-12 lg:px-12 bg-white rounded-2xl rounded-tr-none">
                     <PersonalAnalysis
                         currentAnalysis={currentAnalysis}
                         currentMonth={currentMonth}

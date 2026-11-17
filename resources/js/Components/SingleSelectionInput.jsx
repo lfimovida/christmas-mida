@@ -36,11 +36,11 @@ export default function SingleSelectionInput({
     return (
         <div className={`flex flex-col ${disabled ? 'opacity-60' : ''}`}>
             <div className="inline-flex items-center gap-2">
-                <span className={`text-primary uppercase font-bold ${disabled ? 'text-gray-500' : ''}`}>
+                <span className={`text-primary uppercase font-bold ${disabled ? 'text-neutral-600' : ''}`}>
                     {title}
                 </span>
                 {!optional && (
-                    <span className="text-accent uppercase font-bold">
+                    <span className="text-accent-ink uppercase font-bold">
                         *
                     </span>
                 )}

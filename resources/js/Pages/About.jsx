@@ -8,7 +8,7 @@ import InputError from "@/Components/InputError";
 import SeoHead from "@/Components/SeoHead";
 import RGPDConsentCheckbox from "@/Components/RGPDConsentCheckbox";
 import MarketingConsentCheckbox from "@/Components/MarketingConsentCheckbox";
-import { FaUser } from "react-icons/fa";
+import LoginIconLink from "@/Components/Guest/LoginIconLink";
 
 const StatsContainer = ({ img, lefText, firstText, secondText, thirdText }) => {
     return (
@@ -136,9 +136,8 @@ export default function AboutUsPage() {
         <>
             <SeoHead
                 title="Sobre Nós"
-                description="Conheça a LF Seguros - uma equipa experiente dedicada a cuidar do que é mais importante: a sua vida e a segurança dos seus entes queridos. Oferecemos soluções personalizadas de seguros."
+                description="Conheça a Grupo L&F - uma equipa experiente dedicada a cuidar do que é mais importante: a sua vida e a segurança dos seus entes queridos. Oferecemos soluções personalizadas de seguros."
                 canonical="/sobre"
-                ogImage="/img/logo.png"
             />
 
             <div className="relative min-h-screen flex flex-col">
@@ -172,9 +171,7 @@ export default function AboutUsPage() {
                                 </Dropdown.Content>
                             </Dropdown> */}
 
-                            <Link href={route("login")}>
-                                <FaUser className="w-[30px] h-[30px] text-white" />
-                            </Link>
+                            <LoginIconLink iconClassName="w-[30px] h-[30px] text-white" />
 
                             {/* <Dropdown>
                                 <Dropdown.Trigger>
@@ -218,7 +215,9 @@ export default function AboutUsPage() {
                         </div>
                     </div>
                     <div className="flex justify-center mt-6 sm:mt-8 md:mt-10">
-                        <Link href={`${route("coming-soon")}?feature=${encodeURIComponent("Candidatura")}`} className="inline-flex items-center rounded-full text-white font-bold bg-lf-blue px-6 sm:px-8 md:px-[30px] py-2 sm:py-[10px] text-sm sm:text-base uppercase hover:px-8 sm:hover:px-10 md:hover:px-[40px] transition-all duration-500 ease-in-out">
+                        {/* LF-100369 G2 — era invisível (bg-lf-blue não existe) e levava a
+                            «/em-breve», uma rota com login. O recrutamento público é /recrutamento. */}
+                        <Link href={route("recrutamento")} className="inline-flex items-center rounded-full text-white font-bold bg-primary hover:bg-primary-hover px-6 sm:px-8 md:px-[30px] py-3 text-sm sm:text-base uppercase transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2">
                             Candidata-te
                         </Link>
                     </div>
@@ -279,7 +278,7 @@ export default function AboutUsPage() {
                 {/* Contact Form Section */}
                 <section id="contact" ref={contactFormRef} className="py-8 sm:py-12 md:py-16 lg:py-20 px-4 sm:px-6 md:px-8 lg:px-12 xl:px-20 bg-secondary">
                     <div className="max-w-2xl mx-auto">
-                        <h2 className="text-3xl sm:text-4xl md:text-5xl font-black text-accent mb-8 sm:mb-10 md:mb-12 text-center">
+                        <h2 className="text-3xl sm:text-4xl md:text-5xl font-black text-accent-ink mb-8 sm:mb-10 md:mb-12 text-center">
                             Fale Connosco
                         </h2>
 
@@ -412,17 +411,17 @@ export default function AboutUsPage() {
                             </p>
                             <p>
                                 <span className="font-semibold">Email:</span>{" "}
-                                <a href="mailto:geral@lfimovida.pt" className="text-accent hover:underline">geral@lfimovida.pt</a>
+                                <a href="mailto:geral@lfimovida.pt" className="text-accent-ink hover:underline">geral@lfimovida.pt</a>
                             </p>
                             <p>
                                 <span className="font-semibold">Telefone:</span>{" "}
-                                <a href="tel:+351912653866" className="text-accent hover:underline">+351 912 653 866</a>
+                                <a href="tel:+351912653866" className="text-accent-ink hover:underline">+351 912 653 866</a>
                             </p>
                         </div>
                         <div className="mt-6 sm:mt-8 pt-6 border-t border-neutral-300 space-y-3 text-xs sm:text-sm text-neutral-600 leading-relaxed">
                             <p>
                                 O &quot;Grupo L&F&quot; é uma marca titulada pelo Grupo Liberdade Financeira, Unipessoal LDA, registada na Autoridade de Supervisão de Seguros e Fundos de Pensões, com a categoria de Agente de Seguros, sob o n.º 419555048, com autorização para os Ramos Vida e Não Vida, verificável em{" "}
-                                <a href="https://www.asf.com.pt" target="_blank" rel="noopener noreferrer" className="text-accent hover:underline">https://www.asf.com.pt</a>
+                                <a href="https://www.asf.com.pt" target="_blank" rel="noopener noreferrer" className="text-accent-ink hover:underline">https://www.asf.com.pt</a>
                             </p>
                             <p>O Grupo L&F atua como intermediária de seguros da Real Vida Seguros.</p>
                             <p className="italic">A presente informação não dispensa a leitura da documentação pré-contratual e contratual legalmente exigida.</p>

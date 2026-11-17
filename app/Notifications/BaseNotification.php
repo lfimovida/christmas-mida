@@ -41,6 +41,7 @@ abstract class BaseNotification extends Notification implements ShouldQueue
         'funding_documents_reminder',
         'funding_property_documents_request',
         'funding_property_documents_reminder',
+        'funding_additional_docs_request',
         'funding_documents_expired',
         'funding_documents_rejected',
         'funding_document_removed_client',
@@ -48,6 +49,7 @@ abstract class BaseNotification extends Notification implements ShouldQueue
         'funding_approved_client',
         'funding_cancelled_client',
         'funding_deeded_client',
+        'funding_deed_scheduled_client', // LF-1112
     ];
 
     protected $data;
@@ -79,6 +81,9 @@ abstract class BaseNotification extends Notification implements ShouldQueue
         'rgpd_consent_rejected',
         'rgpd_consent_expired',
         'funding_cancelled_client',
+        // LF-252: o aviso aos bancos que receberam o dossier sai precisamente
+        // porque o processo foi retirado.
+        'rgpd_withdrawal_bank_notice',
     ];
 
     /**
@@ -97,7 +102,12 @@ abstract class BaseNotification extends Notification implements ShouldQueue
         // Only send database notifications to User models
         // Email addresses (strings) only get email notifications
         if ($notifiable instanceof \App\Models\User) {
-            $channels = ['mail', 'database'];
+            // LF-100506: o sininho ANTES do email. Com a fila sync cada canal é
+            // um envio à vez; se o email falhar (servidor em baixo, disjuntor)
+            // a excepção pára os canais seguintes — com o email primeiro o
+            // sininho perdia-se. A excepção continua a chegar a quem chamou
+            // (EmailNotificationService conta-a como falha).
+            $channels = ['database', 'mail'];
             // LF-1468: push em último, para nunca atrasar email nem sininho.
             if ($this->pushEnabledForType()) {
                 $channels[] = \App\Notifications\Channels\OneSignalChannel::class;
@@ -186,6 +196,15 @@ abstract class BaseNotification extends Notification implements ShouldQueue
      */
     public function shouldSend($notifiable, string $channel): bool
     {
+        // LF-100653 — um utilizador arquivado (Inactive) não recebe notificações
+        // de negócio, nem por notify() directo nem por job já em fila (este
+        // método corre no envio). Só as que são sobre ele próprio lhe chegam.
+        if ($notifiable instanceof \App\Models\User
+            && \App\Http\Middleware\EnsureUserIsActive::isInactive($notifiable)
+            && ! ($this->relatedModel instanceof \App\Models\User && $this->relatedModel->is($notifiable))) {
+            return false;
+        }
+
         return ! $this->blockedByRgpdWithdrawal();
     }
 

@@ -9,6 +9,8 @@ import {
 } from "chart.js";
 import RankingTeam from "@/Components/Dashboard/RankingTeam";
 import { router } from "@inertiajs/react";
+import { formatMoneyPt } from "@/lib/formatPt";
+import "@/lib/chartPt";
 
 // Register Chart.js components
 ChartJS.register(
@@ -76,13 +78,13 @@ export default function CreditPanel({ resultados }) {
     };
 
     const fundingsCardClass = canOpenProduction
-        ? "bg-lf-light-blue rounded-lg p-4 sm:p-6 cursor-pointer hover:opacity-90 transition-opacity"
-        : "bg-lf-light-blue rounded-lg p-4 sm:p-6";
+        ? " rounded-lg p-4 sm:p-6 cursor-pointer hover:opacity-90 transition-opacity"
+        : " rounded-lg p-4 sm:p-6";
 
     return (
-        <div className="py-6 sm:py-8 md:py-12 px-4 sm:px-6 md:px-12 lg:px-20 bg-white rounded-3xl rounded-tr-none flex flex-col">
+        <div className="py-6 sm:py-8 md:py-12 px-4 sm:px-6 md:px-12 lg:px-20 bg-white rounded-2xl rounded-tr-none flex flex-col">
             {scopeWho && (
-                <p className="text-xs sm:text-sm text-gray-600 mb-4" data-credit-scope>
+                <p className="text-xs sm:text-sm text-neutral-600 mb-4" data-credit-scope>
                     Financiamentos e processos {scopeWho}. As listas que os cartões abrem mostram todos os processos que podes ver.
                 </p>
             )}
@@ -92,69 +94,73 @@ export default function CreditPanel({ resultados }) {
                     className={fundingsCardClass}
                     onClick={handleFundingsClick}
                 >
-                    <div className="text-xs sm:text-sm text-gray-600 mb-2">Total Financiamentos</div>
+                    <div className="text-xs sm:text-sm text-neutral-700 mb-2">Total Financiamentos</div>
                     <div className="text-2xl sm:text-3xl font-bold text-primary">{fundings.total || 0}</div>
                 </div>
                 <div
                     className={fundingsCardClass}
                     onClick={handleFundingsClick}
                 >
-                    <div className="text-xs sm:text-sm text-gray-600 mb-2">Valor Total</div>
+                    <div className="text-xs sm:text-sm text-neutral-700 mb-2">Valor Total</div>
                     <div className="text-2xl sm:text-3xl font-bold text-primary">
-                        {fundings.total_amount?.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) || '0,00'}€
+                        {formatMoneyPt(fundings.total_amount ?? 0)}
                     </div>
                 </div>
                 <div
-                    className="bg-lf-light-blue rounded-lg p-4 sm:p-6 cursor-pointer hover:opacity-90 transition-opacity"
+                    className=" rounded-lg p-4 sm:p-6 cursor-pointer hover:opacity-90 transition-opacity"
                     onClick={() => handleProposalStatusClick('deeded')}
                 >
-                    <div className="text-xs sm:text-sm text-gray-600 mb-2">Propostas Escrituradas</div>
+                    <div className="text-xs sm:text-sm text-neutral-700 mb-2">Propostas Escrituradas</div>
                     <div className="text-2xl sm:text-3xl font-bold text-primary">{proposals.deeded || 0}</div>
                 </div>
             </div>
+            {/* LF-1485 — os dois números contam coisas diferentes (registos de financiamento vs processos na fase «Escriturado»). */}
+            <p className="text-xs text-gray-500 -mt-4 mb-6 sm:mb-8">
+                «Total Financiamentos» conta os registos de financiamento; «Propostas Escrituradas» conta os processos na fase «Escriturado». Não são o mesmo conjunto, por isso os números podem não coincidir.
+            </p>
 
             {/* Proposal Status Cards */}
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 sm:gap-4 mb-6 sm:mb-8">
                 <div
-                    className="bg-white border border-gray-200 rounded-lg p-3 sm:p-4 cursor-pointer hover:border-primary hover:shadow-md transition-all"
+                    className="bg-white border border-neutral-100 rounded-lg p-3 sm:p-4 cursor-pointer hover:border-primary hover:shadow-lg transition-all"
                     onClick={() => handleProposalStatusClick('pending_deed')}
                 >
-                    <div className="text-xs text-gray-600 mb-1">Pendentes Escritura</div>
+                    <div className="text-xs text-neutral-700 mb-1">Pendentes Escritura</div>
                     <div className="text-lg sm:text-xl font-bold text-primary">{proposals.pending_deed || 0}</div>
                 </div>
                 <div
-                    className="bg-white border border-gray-200 rounded-lg p-3 sm:p-4 cursor-pointer hover:border-primary hover:shadow-md transition-all"
+                    className="bg-white border border-neutral-100 rounded-lg p-3 sm:p-4 cursor-pointer hover:border-primary hover:shadow-lg transition-all"
                     onClick={() => handleProposalStatusClick('pending_validation')}
                 >
-                    <div className="text-xs text-gray-600 mb-1">Pendentes Validação</div>
+                    <div className="text-xs text-neutral-700 mb-1">Pendentes Validação</div>
                     <div className="text-lg sm:text-xl font-bold text-primary">{proposals.pending_validation || 0}</div>
                 </div>
                 <div
-                    className="bg-white border border-gray-200 rounded-lg p-3 sm:p-4 cursor-pointer hover:border-primary hover:shadow-md transition-all"
+                    className="bg-white border border-neutral-100 rounded-lg p-3 sm:p-4 cursor-pointer hover:border-primary hover:shadow-lg transition-all"
                     onClick={() => handleProposalStatusClick('pending_acceptance')}
                 >
-                    <div className="text-xs text-gray-600 mb-1">Pendentes Aceitação</div>
+                    <div className="text-xs text-neutral-700 mb-1">Pendentes Aceitação</div>
                     <div className="text-lg sm:text-xl font-bold text-primary">{proposals.pending_acceptance || 0}</div>
                 </div>
                 <div
-                    className="bg-white border border-gray-200 rounded-lg p-3 sm:p-4 cursor-pointer hover:border-primary hover:shadow-md transition-all"
+                    className="bg-white border border-neutral-100 rounded-lg p-3 sm:p-4 cursor-pointer hover:border-primary hover:shadow-lg transition-all"
                     onClick={() => handleProposalStatusClick('discontinued')}
                 >
-                    <div className="text-xs text-gray-600 mb-1">Descontinuadas</div>
+                    <div className="text-xs text-neutral-700 mb-1">Descontinuadas</div>
                     <div className="text-lg sm:text-xl font-bold text-primary">{proposals.discontinued || 0}</div>
                 </div>
                 <div
-                    className="bg-white border border-gray-200 rounded-lg p-3 sm:p-4 cursor-pointer hover:border-primary hover:shadow-md transition-all"
+                    className="bg-white border border-neutral-100 rounded-lg p-3 sm:p-4 cursor-pointer hover:border-primary hover:shadow-lg transition-all"
                     onClick={() => handleProposalStatusClick('refused')}
                 >
-                    <div className="text-xs text-gray-600 mb-1">Recusadas</div>
+                    <div className="text-xs text-neutral-700 mb-1">Recusadas</div>
                     <div className="text-lg sm:text-xl font-bold text-primary">{proposals.refused || 0}</div>
                 </div>
                 <div
-                    className="bg-white border border-gray-200 rounded-lg p-3 sm:p-4 cursor-pointer hover:border-primary hover:shadow-md transition-all"
+                    className="bg-white border border-neutral-100 rounded-lg p-3 sm:p-4 cursor-pointer hover:border-primary hover:shadow-lg transition-all"
                     onClick={() => handleProposalStatusClick('deeded')}
                 >
-                    <div className="text-xs text-gray-600 mb-1">Escrituradas</div>
+                    <div className="text-xs text-neutral-700 mb-1">Escrituradas</div>
                     <div className="text-lg sm:text-xl font-bold text-primary">{proposals.deeded || 0}</div>
                 </div>
             </div>
@@ -167,7 +173,7 @@ export default function CreditPanel({ resultados }) {
                             Financiamentos Mensais
                         </span>
                     </div>
-                    <div className="bg-primary-light rounded-3xl p-3 sm:p-4 h-64">
+                    <div className="bg-primary-light rounded-2xl p-3 sm:p-4 h-64">
                         <Bar
                             data={{
                                 labels: monthlyFundings.labels || [],
@@ -191,7 +197,7 @@ export default function CreditPanel({ resultados }) {
                                     tooltip: {
                                         callbacks: {
                                             label: function (tooltipItem) {
-                                                return `${tooltipItem.raw?.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€`;
+                                                return formatMoneyPt(tooltipItem.raw ?? 0);
                                             }
                                         }
                                     }
@@ -219,7 +225,7 @@ export default function CreditPanel({ resultados }) {
                                                 weight: "bold",
                                             },
                                             callback: function(value) {
-                                                return value.toLocaleString("de-DE") + '€';
+                                                return formatMoneyPt(value);
                                             }
                                         },
                                         beginAtZero: true,

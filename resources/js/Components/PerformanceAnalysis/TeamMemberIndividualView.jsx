@@ -86,7 +86,7 @@ export default function TeamMemberIndividualView({
     };
 
     return (
-        <div className="p-6 lg:py-12 lg:px-12 bg-white rounded-3xl rounded-tr-none flex flex-col">
+        <div className="p-6 lg:py-12 lg:px-12 bg-white rounded-2xl rounded-tr-none flex flex-col">
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-12">
                 {/* Left Side - Individual Performance */}
                 <div className="space-y-6 lg:col-span-6">

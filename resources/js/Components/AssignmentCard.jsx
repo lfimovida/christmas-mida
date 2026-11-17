@@ -4,6 +4,9 @@ import { FaSpinner } from "react-icons/fa";
 import { BiChevronDown } from "react-icons/bi";
 import { matchesPersonQuery } from "@/lib/personSearch";
 import { handleToast } from "@/Components/toast";
+import { Button } from "@/Components/ui/button";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 /**
  * AssignmentCard Component - for reassigning process/proposal to another user
@@ -97,39 +100,38 @@ export default function AssignmentCard({
     };
 
     return (
-        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
+        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-sm">
             <h3 className="text-primary font-extrabold text-base sm:text-lg mb-4 uppercase">
                 {title}
             </h3>
             <div className="space-y-4">
                 <div>
-                    <label className="block text-sm font-bold text-gray-700 mb-2">
+                    <label className="block text-sm font-bold text-neutral-800 mb-2">
                         {currentAssignedId ? 'Novo Responsável' : 'Responsável'}
                     </label>
                     <div className="relative" ref={dropdownRef}>
-                        <button
+                        <Button variant="secondary" className="w-full text-left flex justify-between"
                             type="button"
                             onClick={() => setIsOpen((open) => !open)}
-                            className="w-full px-4 py-2 border border-gray-300 rounded-lg text-sm bg-white text-left flex items-center justify-between gap-2 focus:outline-none focus:ring-2 focus:ring-accent focus:border-transparent"
                         >
-                            <span className={selectedUser ? "text-gray-700 truncate" : "text-gray-500"}>
+                            <span className={selectedUser ? "text-neutral-800 truncate" : "text-neutral-600"}>
                                 {selectedUser ? labelFor(selectedUser) : 'Selecione um utilizador...'}
                             </span>
                             <BiChevronDown
-                                className={`text-accent flex-shrink-0 transition-transform ${isOpen ? "rotate-180" : ""}`}
+                                className={`text-accent-ink flex-shrink-0 transition-transform ${isOpen ? "rotate-180" : ""}`}
                                 size="20"
                             />
-                        </button>
+                        </Button>
 
                         {isOpen && (
-                            <div className="absolute z-50 w-full mt-1 bg-white border border-gray-300 rounded-lg shadow-lg overflow-hidden">
-                                <div className="p-2 border-b border-gray-200">
+                            <div className="absolute z-50 w-full mt-1 bg-white border border-neutral-200 rounded-lg shadow-lg overflow-hidden">
+                                <div className="p-2 border-b border-neutral-100">
                                     <input
                                         type="text"
                                         placeholder="Pesquisar por nome ou email..."
                                         value={searchTerm}
                                         onChange={(e) => setSearchTerm(e.target.value)}
-                                        className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-accent"
+                                        className={cn(fieldClass(), "w-full")}
                                         autoFocus
                                     />
                                 </div>
@@ -148,7 +150,7 @@ export default function AssignmentCard({
                                             </button>
                                         ))
                                     ) : (
-                                        <div className="px-4 py-3 text-gray-500 text-sm">
+                                        <div className="px-4 py-3 text-neutral-600 text-sm">
                                             Nenhum utilizador encontrado
                                         </div>
                                     )}
@@ -157,10 +159,9 @@ export default function AssignmentCard({
                         )}
                     </div>
                 </div>
-                <button
+                <Button variant="primary" className="w-full sm:w-auto flex"
                     onClick={handleAssign}
                     disabled={!selectedUserId || String(selectedUserId) === String(currentAssignedId) || isSaving}
-                    className="w-full sm:w-auto bg-accent text-black px-6 py-2 rounded-lg text-sm font-medium hover:bg-accent/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
                 >
                     {isSaving ? (
                         <>
@@ -170,7 +171,7 @@ export default function AssignmentCard({
                     ) : (
                         currentAssignedId ? 'Reatribuir' : 'Atribuir'
                     )}
-                </button>
+                </Button>
             </div>
         </div>
     );

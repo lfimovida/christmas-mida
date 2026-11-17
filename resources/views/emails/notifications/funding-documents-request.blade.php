@@ -51,6 +51,12 @@
                 'pill'  => 'Análise de Crédito',
                 'intro' => 'Para avançarmos com a análise do teu crédito ao consumo, solicitamos o envio dos seguintes documentos.',
             ],
+            // LF-1494: crédito a empresa com hipoteca; os documentos são da
+            // empresa e dos sócios-gerentes.
+            'Crédito Empresarial' => [
+                'pill'  => 'Análise de Crédito',
+                'intro' => 'Para avançarmos com a análise do crédito da empresa junto das Instituições Bancárias, solicitamos o envio dos seguintes documentos.',
+            ],
         ];
         $cfg       = $byType[$financingType] ?? $fallback;
         $pillLabel = $cfg['pill'];
@@ -61,7 +67,9 @@
         // Lido do tipo EXATO, nunca do $cfg: o $cfg cai no texto por omissão
         // quando o tipo não está no mapa, e um cabeçalho herdado por essa via
         // poria o nome do produto errado no email de um processo antigo.
-        $headingType = $byType[$financingType]['heading'] ?? $financingType;
+        // The screen label («Crédito Empresarial (Hipotecário)», «Crédito ao Consumo
+        // (Empresarial)»…); legacy free-text types read as stored.
+        $headingType = $byType[$financingType]['heading'] ?? \App\Support\FinancingType::labelOrGeneric($financingType, 'Financiamento');
         $intro     = $cfg['intro'];
     @endphp
 
@@ -94,14 +102,23 @@
         </td>
     </tr>
 
-    @if(!empty($data['has_second_holder']) && !empty($data['second_holder_name']))
-        {{-- ============ NOTA 2º TITULAR ============ --}}
+    @php
+        // Every holder's name (LF-1494: a company process has N managing
+        // partners); older payloads only carry the 2º titular's name.
+        $holderNames = array_values(array_filter($data['holder_names'] ?? [], fn ($n) => trim((string) $n) !== ''));
+        if (count($holderNames) < 2 && !empty($data['has_second_holder']) && !empty($data['second_holder_name'])) {
+            $holderNames = array_values(array_filter([$data['client_name'] ?? null, $data['second_holder_name']]));
+        }
+        $holderNounPlural = $data['holder_noun_plural'] ?? 'titulares';
+    @endphp
+    @if(count($holderNames) > 1)
+        {{-- ============ NOTA VÁRIOS TITULARES ============ --}}
         <tr>
             <td style="padding: 14px 32px 0;">
                 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border: 1px solid #E2A90C; border-radius: 12px;">
                     <tr>
                         <td style="padding: 12px 18px; color: #000000; font-size: 13px; line-height: 1.5;">
-                            Esta proposta tem <strong>2 titulares</strong>. Vais precisar de carregar os documentos do <strong>1º titular</strong> e do <strong>2º titular ({{ $data['second_holder_name'] }})</strong>.
+                            Esta proposta tem <strong>{{ count($holderNames) }} {{ $holderNounPlural }}</strong>. Vais precisar de carregar os documentos de cada um: <strong>{!! implode('</strong>, <strong>', array_map('e', $holderNames)) !!}</strong>.
                         </td>
                     </tr>
                 </table>

@@ -14,7 +14,9 @@ use App\Models\CommissionPolicy;
 use App\Models\CommissionStatus;
 use App\Models\ImportConflict;
 use App\Services\Commissions\CommissionGenerator;
+use App\Support\ExecutionTime;
 use App\Support\CommissionMonthLock;
+use App\Support\PayFlags;
 use App\Exceptions\CommissionMonthPaidException;
 use App\Services\WalletUnlock\WalletUnlockVerifier;
 use App\Services\MockModeService;
@@ -24,6 +26,7 @@ use App\Services\Rvs\RvsSnapshotSync;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\DB;
 use Carbon\Carbon;
 use Inertia\Inertia;
 use Maatwebsite\Excel\Facades\Excel;
@@ -70,7 +73,7 @@ class CommissionController extends Controller
 
     public function generateCommissionsPost(Request $request) {
         $this->assertCanGenerateCommissions();
-        set_time_limit(300); // 5 minutes for large XLS files + commission generation
+        ExecutionTime::extend(300); // 5 minutes for large XLS files + commission generation
         Log::info("Commission generation request received", ['month' => $request->input('month'), 'year' => $request->input('year')]);
 
         $request->validate([
@@ -301,22 +304,9 @@ class CommissionController extends Controller
                 $creditProducerIds,
                 $creditManagerIds
             )));
-            $currentIds = $affectedUserIds;
-            for ($depth = 0; $depth < 5; $depth++) {
-                $supervisorIds = User::whereIn('id', $currentIds)
-                    ->whereNotNull('supervisor_id')
-                    ->pluck('supervisor_id')
-                    ->toArray();
-                $newIds = array_values(array_diff($supervisorIds, $affectedUserIds));
-                if (empty($newIds)) break;
-                $affectedUserIds = array_merge($affectedUserIds, $newIds);
-                $currentIds = $newIds;
-            }
-
-            $users = User::whereIn('id', $affectedUserIds)
-                ->whereHas('roles', function($query) use ($commissionRoles) {
-                    $query->whereIn('name', $commissionRoles);
-                })->get();
+            // Supervisores (até 5 níveis) e, LF-1470, sempre os Coordenadores
+            // Nacionais: a base deles é a produção da empresa inteira.
+            $users = CommissionGenerator::usersAffectedByFiles($affectedUserIds, $commissionRoles);
 
             Log::info("RVS import matched " . count($matchedPolicyUserIds) . " policy owner(s), "
                 . count($creditProducerIds) . " credit producer(s), " . count($creditManagerIds)
@@ -338,6 +328,11 @@ class CommissionController extends Controller
             \App\Models\CommissionSetting::$useCurrentRates = true;
             Log::info("Using CURRENT commission rates (ignoring historical audit trail)");
         }
+
+        // LF-1393 — quem tem «recebe comissões» desligado no mês continua a
+        // passar pelo gerador (a dívida de cancelados é registada), mas sem
+        // pagamento. Diz-se quem, para a Financeira ver.
+        $flagOff = $users->reject(fn ($u) => PayFlags::receivesCommissions($u, (int) $year, (int) $month))->values();
 
         $generatedCount = 0;
         $errors = [];
@@ -366,6 +361,10 @@ class CommissionController extends Controller
         \App\Models\CommissionSetting::$useCurrentRates = false;
 
         $message = "Comissões geradas com sucesso para {$generatedCount} utilizadores.";
+        if ($flagOff->isNotEmpty()) {
+            $message .= ' Sem pagamento («recebe comissões» desligado; só a dívida de cancelados): '
+                . $flagOff->pluck('name')->implode(', ') . '.';
+        }
         if ($useCurrentRates) {
             $message .= " (Taxas atuais aplicadas, ignorando histórico.)";
         }
@@ -529,11 +528,18 @@ class CommissionController extends Controller
                 'error' => 'Invalid user provided',
             ], 500);
         }
+        // LF-1393 — com «recebe comissões» desligado nesse mês gera-se sem
+        // pagamento (só a dívida de cancelados), e diz-se.
+        $payoutOff = ! PayFlags::receivesCommissions($user, (int) $request->input('year'), (int) $request->input('month'));
+
         try {
             $this->commission_generator->generateCommission($user, $request->month, $request->year);
             return response()->json([
                 'success' => true,
-                'message' => "Comissão gerada com sucesso para {$user->name}",
+                'payout_off' => $payoutOff,
+                'message' => $payoutOff
+                    ? "{$user->name} não recebe comissões em {$request->input('month')}/{$request->input('year')} («recebe comissões» desligado na ficha): sem pagamento, só a dívida de cancelados."
+                    : "Comissão gerada com sucesso para {$user->name}",
             ]);
         } catch (CommissionMonthPaidException $e) {
             // O mês fechou entre a guarda de cima e a gravação.
@@ -744,7 +750,7 @@ class CommissionController extends Controller
             if (!$user->hasRole('CEO')) {
                 return response()->json([
                     'success' => false,
-                    'error' => 'Unauthorized',
+                    'error' => 'Não tem permissão para esta ação.',
                 ], 403);
             }
 
@@ -832,7 +838,7 @@ class CommissionController extends Controller
                             'policy_number' => $policyModel->number ?? '',
                             'start_date' => $policyModel->start_date ?? null,
                             'cancel_date' => null,
-                            'nif' => $policyModel->taxpayer_number ?? '',
+                            'nif' => array_key_exists('nif', $policyData) ? $policyData['nif'] : ($policyModel->taxpayer_number ?? ''),
                             'insurance_type' => $policyModel->insuranceType->acronym ?? ($policyModel->insuranceType->name ?? ''),
                             'payment_splitting' => $policyModel->paymentSplitting->name ?? 'N/A',
                             'total_api' => (float) ($policyData['total_api'] ?? 0),
@@ -860,7 +866,7 @@ class CommissionController extends Controller
                             'policy_number' => $policyModel->number ?? '',
                             'start_date' => $policyModel->start_date ?? null,
                             'cancel_date' => $policyModel->cancel_date ?? null,
-                            'nif' => $policyModel->taxpayer_number ?? '',
+                            'nif' => array_key_exists('nif', $policyData) ? $policyData['nif'] : ($policyModel->taxpayer_number ?? ''),
                             'insurance_type' => $policyModel->insuranceType->acronym ?? ($policyModel->insuranceType->name ?? ''),
                             'payment_splitting' => $policyModel->paymentSplitting->name ?? 'N/A',
                             'total_api' => (float) ($policyData['total_api'] ?? 0),
@@ -879,19 +885,10 @@ class CommissionController extends Controller
                     }
                 }
 
-                // Calculate active-only gross (matching PDF logic)
-                $personalFunding = $commissionSummary->getPersonalFunding();
-                $teamFunding = $commissionSummary->getTeamFunding();
-                $activeOnlyGross = round(
-                    $policies->where('status', 'A')->sum('total_commission')
-                    + $personalFunding->commission_receivable
-                    + $teamFunding->commission_receivable
-                    + $personalFunding->royal_receivable
-                    + $teamFunding->royal_receivable
-                    + ($personalTotals->bonus_receivable ?? 0)
-                    + ($teamTotals->bonus_receivable ?? 0),
-                    2
-                );
+                // LF-1599: the gross the calculator computed the net from,
+                // as the stored commission shows it once generated (the line
+                // sum re-added rounded lines and left refunds out).
+                $activeOnlyGross = round((float) $commissionSummary->gross_commission, 2);
 
                 return response()->json([
                     'id' => $commissionId,
@@ -1071,7 +1068,12 @@ class CommissionController extends Controller
             ->where('status', 'C')->sum('total_commission');
         $exclusionsAdjustment = -$excludedActiveCommission + $excludedCancelledCommission;
 
-        $adjustedGross = $commission->getActiveOnlyGrossCommission();
+        // LF-1599: the stored gross, the one the net is computed from (the
+        // line sum re-added rounded lines and dropped cancelled ones, so it
+        // could show a gross below the net). An exclusion made after the
+        // generation moves gross and net together at the next generation;
+        // until then `exclusions_pending` says so.
+        $adjustedGross = $commission->displayedGross();
         $adjustedRefundTotal = (float) $commission->commission_refund_total;
         $adjustedRetention = (float) $commission->retention_fund;
         // Trust the stored net_amount (the calculator already netted gross of
@@ -1100,6 +1102,12 @@ class CommissionController extends Controller
             'net_amount' => (float) $adjustedNet,
             'commission_refund_total' => (float) $adjustedRefundTotal,
             'total_charged' => (float) $commission->total_charged,
+            // LF-100574: a line was excluded/restored after the last generation;
+            // the stored net only follows at the next «Gerar comissões».
+            'exclusions_pending' => $commission->hasExclusionChangesSinceGeneration(),
+            // A closed month (receipt uploaded or paid, LF-100421) is never
+            // generated again: the notice must not tell anyone to do so.
+            'month_locked' => CommissionMonthLock::isLocked((int) $commission->year, (int) $commission->month),
             'cancellation_debt_created' => (float) ($commission->cancellation_debt_created ?? 0),
             'cancellation_debt_deducted' => (float) ($commission->cancellation_debt_deducted ?? 0),
             'debt_balance' => round((float) $debtBalance, 2),
@@ -1266,15 +1274,30 @@ class CommissionController extends Controller
             return response()->json(['error' => 'Não é possível restaurar linhas de um mês de comissões já pago ou com recibos carregados.'], 400);
         }
 
-        $policy->excluded_at = null;
-        $policy->excluded_by = null;
-        $policy->exclusion_reason = null;
-        $policy->save();
+        // LF-100574: a line that was already excluded when the commission was
+        // generated is out of the stored totals; restoring it leaves them stale
+        // until the next generation. Undoing an exclusion made after the
+        // generation changes nothing stored, so it is not marked.
+        $excludedAtGeneration = $policy->commission?->wasExcludedAtGeneration($policy) ?? false;
+
+        DB::transaction(function () use ($policy, $excludedAtGeneration) {
+            $policy->excluded_at = null;
+            $policy->excluded_by = null;
+            $policy->exclusion_reason = null;
+            $policy->save();
+
+            if ($excludedAtGeneration) {
+                // Query update: the commission's own updated_at must not move,
+                // no amount was recalculated.
+                Commission::whereKey($policy->commission_id)->toBase()->update(['exclusions_restored_at' => now()]);
+            }
+        });
 
         Log::info("CommissionPolicy {$policy->id} restored by user {$user->id}");
 
         return response()->json(['success' => true, 'policy' => $policy]);
     }
+
 
     // --- Commission Month Publishing (CEO/FD only) ---
 
@@ -1329,7 +1352,7 @@ class CommissionController extends Controller
                     // Trust stored net_amount + add adjustments. See note in
                     // getCommissionSummary().
                     'net_amount' => (float) $c->net_amount + (float) $c->adjustments->sum('amount'),
-                    'gross_commission' => $c->getActiveOnlyGrossCommission(),
+                    'gross_commission' => $c->displayedGross(),
                     'retention_fund' => (float) $c->retention_fund,
                     'commission_refund_total' => (float) $c->commission_refund_total,
                     'total_api' => (float) $c->total_api,

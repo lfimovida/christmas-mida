@@ -5,31 +5,58 @@ import TextInput from "@/Components/TextInput";
 import { useState } from "react";
 import { Button } from "@headlessui/react";
 
-export default function PublicSimulationsIndex() {
+export default function PublicSimulationsIndex({ simulations: grantedSimulations = null, accessPending = false, accessLinkInvalid = false, accessNeedsCookies = false }) {
     const [email, setEmail] = useState("");
-    const [phone, setPhone] = useState("");
-    const [simulations, setSimulations] = useState(null);
+    // LF-100637 — a lista só chega depois de usado o link enviado por email
+    // (ou, ao voltar de um detalhe, o que esta sessão já abriu).
+    const [simulations, setSimulations] = useState(
+        grantedSimulations && grantedSimulations.length > 0 ? grantedSimulations : null
+    );
     const [loading, setLoading] = useState(false);
-    const [error, setError] = useState("");
+    const [error, setError] = useState(
+        accessNeedsCookies
+            ? "Para abrir o link, o seu navegador tem de aceitar cookies deste site. Ative os cookies e abra novamente o link do email."
+            : accessLinkInvalid ? "Este link já foi usado ou expirou. Peça um novo link abaixo." : ""
+    );
+    const [message, setMessage] = useState("");
+    const [pendingLink, setPendingLink] = useState(accessPending);
 
     const handleSearch = async (e) => {
         e.preventDefault();
         setLoading(true);
         setError("");
+        setMessage("");
 
         try {
-            const response = await window.axios.post(route("simulations.public"), { email, phone });
+            const response = await window.axios.post(route("simulations.public"), { email });
 
             const result = response.data;
 
             if (result.success) {
-                setSimulations(result.simulations || []);
+                setMessage(result.message || "");
             } else {
-                setError(result.error || "Erro ao buscar simulações");
+                setError(result.error || "Erro ao pedir o link de acesso.");
             }
         } catch (err) {
-            setError(err.response?.data?.error || "Erro ao buscar simulações. Tente novamente.");
+            setError(err.response?.data?.error || "Erro ao pedir o link de acesso. Tente novamente.");
         } finally {
+            setLoading(false);
+        }
+    };
+
+    // LF-100637 — abrir o link não o gasta (os leitores de email abrem-no
+    // antes da pessoa); é este botão que o usa.
+    const handleUseLink = async () => {
+        setLoading(true);
+        setError("");
+
+        try {
+            const response = await window.axios.post(route("simulations.public.access.use"));
+            setSimulations(response.data.simulations || []);
+        } catch (err) {
+            setError(err.response?.data?.error || "Erro ao abrir as simulações. Tente novamente.");
+        } finally {
+            setPendingLink(false);
             setLoading(false);
         }
     };
@@ -64,32 +91,36 @@ export default function PublicSimulationsIndex() {
             <Head title="Consultar Simulações" />
             <GuestLayout title="Consultar Simulações">
                 <div className="pt-6 md:pt-12 px-4 md:px-8 lg:px-40">
-                    <section className="flex justify-center mb-8">
-                        <div className="w-full flex justify-between items-center">
-                            <span className="uppercase font-black text-2xl md:text-4xl lg:text-5xl text-primary">
-                                CONSULTAR SIMULAÇÕES
-                            </span>
+                    {/* LF-100369 F2 — o título é o <h1> do GuestLayout; o repetido saiu. */}
+
+                    {pendingLink && (
+                        <div className="bg-white rounded-2xl p-6 md:p-8 mb-8 text-center">
+                            <p className="text-neutral-700 mb-6">
+                                Clique no botão para ver as simulações associadas ao seu email.
+                            </p>
+                            <Button
+                                type="button"
+                                onClick={handleUseLink}
+                                disabled={loading}
+                                className="bg-accent hover:bg-accent-hover text-accent-foreground p-3 md:p-4 text-lg md:text-2xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto disabled:opacity-50"
+                            >
+                                {loading ? "A ABRIR..." : "VER AS MINHAS SIMULAÇÕES"}
+                            </Button>
                         </div>
-                    </section>
+                    )}
 
                     <form onSubmit={handleSearch} className="mb-8">
-                        <div className="bg-white rounded-3xl p-6 md:p-8">
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
+                        <div className="bg-white rounded-2xl p-6 md:p-8">
+                            {/* LF-100637 — só o email: é para ele que vai o link de acesso. */}
+                            <div className="mb-6">
                                 <TextInput
                                     name="email"
                                     title="EMAIL"
-                                    className="bg-gray-200 text-primary p-4"
+                                    className="bg-neutral-100 text-primary p-4"
                                     value={email}
                                     onChange={(e) => setEmail(e.target.value)}
                                     type="email"
-                                />
-                                <TextInput
-                                    name="phone"
-                                    title="TELEFONE"
-                                    className="bg-gray-200 text-primary p-4"
-                                    value={phone}
-                                    onChange={(e) => setPhone(e.target.value)}
-                                    type="tel"
+                                    required
                                 />
                             </div>
                             {error && (
@@ -97,42 +128,47 @@ export default function PublicSimulationsIndex() {
                                     {error}
                                 </div>
                             )}
+                            {message && (
+                                <div className="mb-4 p-4 bg-neutral-100 text-primary rounded-lg" role="status">
+                                    {message}
+                                </div>
+                            )}
                             <div className="flex justify-center">
                                 <Button
                                     type="submit"
                                     disabled={loading}
-                                    className="bg-lf-orange hover:bg-lf-blue text-white p-3 md:p-4 text-lg md:text-2xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto disabled:opacity-50"
+                                    className="bg-accent hover:bg-accent-hover text-accent-foreground p-3 md:p-4 text-lg md:text-2xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto disabled:opacity-50"
                                 >
-                                    {loading ? "A PROCURAR..." : "PROCURAR"}
+                                    {loading && !pendingLink ? "A ENVIAR..." : "RECEBER LINK DE ACESSO"}
                                 </Button>
                             </div>
                         </div>
                     </form>
 
                     {simulations && (
-                        <div className="bg-white rounded-3xl p-6 md:p-8">
+                        <div className="bg-white rounded-2xl p-6 md:p-8">
                             <h2 className="text-xl md:text-2xl font-bold text-primary mb-6">
                                 Simulações Encontradas ({simulations.length})
                             </h2>
                             {simulations.length === 0 ? (
-                                <p className="text-gray-600">Nenhuma simulação encontrada com os dados fornecidos.</p>
+                                <p className="text-neutral-700">Nenhuma simulação encontrada para este email.</p>
                             ) : (
                                 <div className="space-y-4">
                                     {simulations.map((simulation) => (
                                         <div
                                             key={simulation.id}
-                                            className="border-2 border-gray-200 rounded-lg p-4 hover:border-lf-blue transition-colors"
+                                            className="border-2 border-neutral-100 rounded-lg p-4 hover:border-primary transition-colors"
                                         >
                                             <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
                                                 <div>
                                                     <h3 className="font-bold text-lg text-primary">
                                                         {getSimulationTypeName(simulation.simulation_type)}
                                                     </h3>
-                                                    <p className="text-sm text-gray-600">
+                                                    <p className="text-sm text-neutral-700">
                                                         Criada em: {formatDate(simulation.created_at)}
                                                     </p>
                                                     {simulation.premium_fractioned && (
-                                                        <p className="text-sm text-gray-600">
+                                                        <p className="text-sm text-neutral-700">
                                                             Prémio: {new Intl.NumberFormat("pt-PT", {
                                                                 style: "currency",
                                                                 currency: "EUR",
@@ -146,7 +182,7 @@ export default function PublicSimulationsIndex() {
                                                     consulta. */}
                                                 <Link
                                                     href={route("simulations.public.lookup-view", simulation.id)}
-                                                    className="bg-lf-blue hover:bg-lf-orange text-white px-6 py-2 rounded-full font-bold transition-colors"
+                                                    className="bg-primary hover:bg-primary-hover text-white px-6 py-2 rounded-full font-bold transition-colors"
                                                 >
                                                     VER DETALHES
                                                 </Link>

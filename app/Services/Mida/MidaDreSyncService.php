@@ -3,6 +3,7 @@
 namespace App\Services\Mida;
 
 use App\Models\MidaDreDocument;
+use App\Models\MidaDataSource;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
 use Throwable;
@@ -18,6 +19,11 @@ class MidaDreSyncService
 
     /** @return array{found: int, ingested: int, skipped: int, failed: int, documents: list<array<string, mixed>>} */
     public function sync(int $limit = 10, bool $dryRun = false, bool $force = false, ?string $manifest = null): array
+    {
+        return MidaSourceState::run('dre', $dryRun, fn () => $this->syncInternal($limit, $dryRun, $force, $manifest));
+    }
+
+    private function syncInternal(int $limit = 10, bool $dryRun = false, bool $force = false, ?string $manifest = null): array
     {
         $limit = min(max($limit, 1), 50);
         $items = $manifest === null
@@ -53,6 +59,9 @@ class MidaDreSyncService
     /** @return array<string, mixed> */
     private function syncItem(array $item, bool $dryRun, bool $force): array
     {
+        if (! $dryRun && ! MidaDataSource::isEnabled('dre')) {
+            return $this->result('skipped', $item, 0, null, 0);
+        }
         $path = null;
         try {
             $path = $this->feed->downloadPdf($item['official_url']);
@@ -95,6 +104,10 @@ class MidaDreSyncService
             ));
             if (count($vectors) !== count($chunks) || in_array([], $vectors, true)) {
                 throw new RuntimeException('O serviço de embeddings não devolveu um vetor por excerto DRE.');
+            }
+
+            if (! MidaDataSource::isEnabled('dre')) {
+                return $this->result('skipped', $item, 0, $extracted['page_count'], $bytes);
             }
 
             DB::transaction(function () use ($item, $checksum, $extracted, $chunks, $vectors) {

@@ -5,9 +5,9 @@ import { usePage } from "@inertiajs/react";
 function PriorityHighIcon({ className = "" }) {
     return (
         <div className={`flex flex-col items-center justify-center space-y-1.5 ${className}`}>
-            <div className="w-16 h-3 bg-primary rounded"></div>
-            <div className="w-14 h-3 bg-primary rounded"></div>
-            <div className="w-12 h-3 bg-primary rounded"></div>
+            <div className="w-16 h-3 bg-primary rounded-lg"></div>
+            <div className="w-14 h-3 bg-primary rounded-lg"></div>
+            <div className="w-12 h-3 bg-primary rounded-lg"></div>
         </div>
     );
 }
@@ -15,9 +15,9 @@ function PriorityHighIcon({ className = "" }) {
 function PriorityMediumIcon({ className = "" }) {
     return (
         <div className={`flex flex-col items-center justify-center space-y-1.5 ${className}`}>
-            <div className="w-16 h-3 bg-primary-light rounded"></div>
-            <div className="w-14 h-3 bg-primary rounded"></div>
-            <div className="w-12 h-3 bg-primary rounded"></div>
+            <div className="w-16 h-3 bg-primary-light rounded-lg"></div>
+            <div className="w-14 h-3 bg-primary rounded-lg"></div>
+            <div className="w-12 h-3 bg-primary rounded-lg"></div>
         </div>
     );
 }
@@ -25,26 +25,26 @@ function PriorityMediumIcon({ className = "" }) {
 function PriorityLowIcon({ className = "" }) {
     return (
         <div className={`flex flex-col items-center justify-center space-y-1.5 ${className}`}>
-            <div className="w-16 h-3 bg-primary-light rounded"></div>
-            <div className="w-14 h-3 bg-primary-light rounded"></div>
-            <div className="w-12 h-3 bg-primary rounded"></div>
+            <div className="w-16 h-3 bg-primary-light rounded-lg"></div>
+            <div className="w-14 h-3 bg-primary-light rounded-lg"></div>
+            <div className="w-12 h-3 bg-primary rounded-lg"></div>
         </div>
     );
 }
 
 // Completed Status Icon Components
 function EscrituradosIcon({ className = "" }) {
-    return <FaStar className={`w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 text-accent ${className}`} />;
+    return <FaStar className={`w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 text-accent-ink ${className}`} />;
 }
 
 function DescontinuadosIcon({ className = "" }) {
-    return <FaTimes className={`w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 text-accent ${className}`} />;
+    return <FaTimes className={`w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 text-accent-ink ${className}`} />;
 }
 
 function CanceladosIcon({ className = "" }) {
     return (
         <div className={`relative flex items-center justify-center ${className}`}>
-            <FaExclamationTriangle className="w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 text-accent" />
+            <FaExclamationTriangle className="w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 text-accent-ink" />
             <span className="absolute text-white font-bold text-lg sm:text-xl leading-none">
                 !
             </span>
@@ -119,7 +119,7 @@ export default function DropZone({ onDrop, draggedOverZone, setDraggedOverZone, 
 
     return (
         <section className="mt-8 sm:mt-10 md:mt-12">
-            <p className="text-gray-600 text-base sm:text-lg md:text-xl text-left mb-6 sm:mb-8">
+            <p className="text-neutral-700 text-base sm:text-lg md:text-xl text-left mb-6 sm:mb-8">
                 Arrasta o cartão se quiseres alterar a prioridade ou o estado
             </p>
 

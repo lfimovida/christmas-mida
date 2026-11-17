@@ -85,6 +85,18 @@ class HousePolicy
             : Response::deny('Apenas gestores podem ativar casas.');
     }
 
+    /**
+     * LF-100650 — «Manter desligada» uma casa que um processo suspendeu: a
+     * gestão fica com a decisão e o processo deixa de a poder retomar. Só a
+     * gestão (o agente dono pode tirar do ar, não vetar o processo).
+     */
+    public function keepOff(User $user, House $house): Response
+    {
+        return self::isManager($user)
+            ? Response::allow()
+            : Response::deny('Apenas gestores podem manter casas desligadas.');
+    }
+
     public function approve(User $user, House $house): Response
     {
         return self::isManager($user)

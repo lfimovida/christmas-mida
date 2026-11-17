@@ -1,5 +1,6 @@
 import { FaUser, FaPlus, FaHome, FaFileAlt, FaUsers } from 'react-icons/fa';
 import UserAvatar from '../UserAvatar';
+import { Button } from "@/Components/ui/button";
 
 export default function TeamCard({
     member,
@@ -110,13 +111,13 @@ export default function TeamCard({
                     <h4 className="text-sm sm:text-base font-bold text-lg-black mb-2">Produção Pessoal:</h4>
                     <div className="space-y-1">
                         <div className="flex items-center justify-center gap-2">
-                            <FaPlus className="w-3 h-3 text-accent" />
+                            <FaPlus className="w-3 h-3 text-accent-ink" />
                             <span className="text-sm text-primary">
                                 {individualApiValue.toLocaleString('pt-PT')} API
                             </span>
                         </div>
                         <div className="flex items-center justify-center gap-2">
-                            <FaHome className="w-3 h-3 text-accent" />
+                            <FaHome className="w-3 h-3 text-accent-ink" />
                             <span className="text-sm text-primary">
                                 {individualCreditsValue.toLocaleString('pt-PT')} €
                             </span>
@@ -129,13 +130,13 @@ export default function TeamCard({
                     <h4 className="text-sm sm:text-base font-bold text-lg-black mb-2">Produção de Equipa:</h4>
                     <div className="space-y-1">
                         <div className="flex items-center justify-center gap-2">
-                            <FaPlus className="w-3 h-3 text-accent" />
+                            <FaPlus className="w-3 h-3 text-accent-ink" />
                             <span className="text-sm text-primary">
                                 {teamApiValue.toLocaleString('pt-PT')} API
                             </span>
                         </div>
                         <div className="flex items-center justify-center gap-2">
-                            <FaHome className="w-3 h-3 text-accent" />
+                            <FaHome className="w-3 h-3 text-accent-ink" />
                             <span className="text-sm text-primary">
                                 {teamCreditsValue.toLocaleString('pt-PT')} €
                             </span>
@@ -146,22 +147,20 @@ export default function TeamCard({
 
             {/* Action Buttons - Pushed to bottom */}
             <div className="flex gap-2 mt-auto">
-                <button
+                <Button variant="dark" className="flex-1 flex gap-1"
                     onClick={() => onViewPersonalAnalysis(member.id)}
-                    className="flex-1 bg-primary text-white py-2 px-3 rounded-lg text-sm font-medium hover:bg-primary-hover transition-colors duration-200 flex items-center justify-center gap-1"
                 >
                     <FaFileAlt className="w-3 h-3" />
                     <span className="text-xs text-white">Ver análise</span>
-                </button>
+                </Button>
 
                 {member.role_name !== 'Consultant' && (
-                    <button
+                    <Button variant="dark" className="flex-1 flex gap-1"
                         onClick={() => onViewTeam(member.id)}
-                        className="flex-1 bg-primary text-white py-2 px-3 rounded-lg text-sm font-medium hover:bg-primary-hover transition-colors duration-200 flex items-center justify-center gap-1"
                     >
                         <FaUsers className="w-3 h-3" />
                         <span className="text-xs text-white">Ver equipa</span>
-                    </button>
+                    </Button>
                 )}
             </div>
         </div>

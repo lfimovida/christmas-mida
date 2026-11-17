@@ -1,5 +1,7 @@
 import { useState, useMemo } from "react";
 import UserAvatar from "@/Components/UserAvatar";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 // The expandable per-director drill-down that used to live here was removed:
 // buildRanking() never wrote the `team` key it depended on, so `expandable` was
@@ -18,7 +20,7 @@ const formatValue = (value, unit) => {
 // Medal accent for the top three positions; plain for the rest.
 const RANK_STYLE = {
     1: { ring: "ring-2 ring-amber-400", badge: "bg-amber-400 text-white", glow: "bg-amber-50" },
-    2: { ring: "ring-2 ring-gray-300", badge: "bg-gray-300 text-gray-800", glow: "bg-gray-50" },
+    2: { ring: "ring-2 ring-neutral-200", badge: "bg-neutral-200 text-neutral-900", glow: "bg-neutral-50" },
     3: { ring: "ring-2 ring-orange-300", badge: "bg-orange-300 text-white", glow: "bg-orange-50" },
 };
 const DEFAULT_RANK_STYLE = { ring: "", badge: "bg-primary text-white", glow: "bg-white" };
@@ -63,7 +65,7 @@ export default function RankingList({ items = [], unit = "€", hideValues = fal
 
     if (!items.length) {
         return (
-            <div className="flex flex-col items-center justify-center py-16 text-center text-gray-400">
+            <div className="flex flex-col items-center justify-center py-16 text-center text-neutral-600">
                 <div className="text-4xl mb-2">🏆</div>
                 <p className="text-sm">Sem produção registada neste período.</p>
             </div>
@@ -80,12 +82,12 @@ export default function RankingList({ items = [], unit = "€", hideValues = fal
                     onChange={handleQuery}
                     placeholder="Pesquisar por nome ou email…"
                     aria-label="Pesquisar consultor por nome ou email"
-                    className="w-full sm:w-72 rounded-lg border border-gray-300 text-sm px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-accent"
+                    className={cn(fieldClass(), "w-full sm:w-72")}
                 />
             )}
 
             {filtered.length === 0 ? (
-                <div className="flex flex-col items-center justify-center py-12 text-center text-gray-400">
+                <div className="flex flex-col items-center justify-center py-12 text-center text-neutral-600">
                     <p className="text-sm">Nenhum resultado para &ldquo;{query}&rdquo;.</p>
                 </div>
             ) : (
@@ -100,7 +102,7 @@ export default function RankingList({ items = [], unit = "€", hideValues = fal
                             return (
                                 <div
                                     key={item.id}
-                                    className={`rounded-xl border ${isViewer ? "border-accent ring-1 ring-accent" : "border-gray-200"} ${style.glow} ${style.ring}`}
+                                    className={`rounded-2xl border ${isViewer ? "border-accent ring-1 ring-accent" : "border-neutral-100"} ${style.glow} ${style.ring}`}
                                 >
                                     <div className="flex items-center gap-3 sm:gap-4 p-3 sm:p-4">
                                         <div
@@ -119,11 +121,11 @@ export default function RankingList({ items = [], unit = "€", hideValues = fal
                                             <div className="text-primary text-xs sm:text-sm font-bold truncate">
                                                 {item.name}
                                                 {isViewer && (
-                                                    <span className="ml-1 font-normal text-accent">(tu)</span>
+                                                    <span className="ml-1 font-normal text-accent-ink">(tu)</span>
                                                 )}
                                             </div>
                                             {item.email && (
-                                                <div className="text-lf-light-blue text-[11px] sm:text-xs truncate">
+                                                <div className="text-neutral-600 text-xs truncate">
                                                     {item.email}
                                                 </div>
                                             )}
@@ -141,8 +143,8 @@ export default function RankingList({ items = [], unit = "€", hideValues = fal
 
                     {/* Pagination */}
                     {totalPages > 1 && (
-                        <div className="flex items-center justify-between border-t border-gray-200 px-4 py-3 mt-2">
-                            <p className="text-sm text-gray-500">
+                        <div className="flex items-center justify-between border-t border-neutral-100 px-4 py-3 mt-2">
+                            <p className="text-sm text-neutral-600">
                                 {(safePage - 1) * PER_PAGE + 1}–{Math.min(safePage * PER_PAGE, filtered.length)} de {filtered.length}
                             </p>
                             <div className="flex gap-1">
@@ -150,20 +152,20 @@ export default function RankingList({ items = [], unit = "€", hideValues = fal
                                     onClick={() => setPage((p) => Math.max(1, p - 1))}
                                     disabled={safePage === 1}
                                     aria-label="Página anterior"
-                                    className="px-3 py-1 text-sm border rounded-lg disabled:opacity-40 hover:bg-gray-100"
+                                    className="px-3 py-1 text-sm border rounded-lg disabled:opacity-40 hover:bg-neutral-50"
                                 >
                                     Anterior
                                 </button>
                                 {displayPages.map((item) =>
                                     item.type === "ellipsis" ? (
-                                        <span key={item.key} className="px-2 py-1 text-sm text-gray-400">...</span>
+                                        <span key={item.key} className="px-2 py-1 text-sm text-neutral-600">...</span>
                                     ) : (
                                         <button
                                             key={item.key}
                                             onClick={() => setPage(item.value)}
                                             aria-label={`Página ${item.value}`}
                                             aria-current={safePage === item.value ? "page" : undefined}
-                                            className={`px-3 py-1 text-sm border rounded-lg ${safePage === item.value ? "bg-primary text-white border-primary" : "hover:bg-gray-100"}`}
+                                            className={`px-3 py-1 text-sm border rounded-lg ${safePage === item.value ? "bg-primary text-white border-primary" : "hover:bg-neutral-50"}`}
                                         >
                                             {item.value}
                                         </button>
@@ -173,7 +175,7 @@ export default function RankingList({ items = [], unit = "€", hideValues = fal
                                     onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
                                     disabled={safePage === totalPages}
                                     aria-label="Página seguinte"
-                                    className="px-3 py-1 text-sm border rounded-lg disabled:opacity-40 hover:bg-gray-100"
+                                    className="px-3 py-1 text-sm border rounded-lg disabled:opacity-40 hover:bg-neutral-50"
                                 >
                                     Seguinte
                                 </button>

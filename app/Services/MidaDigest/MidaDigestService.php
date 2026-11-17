@@ -10,6 +10,7 @@ use App\Models\Lead;
 use App\Models\Proposal;
 use App\Models\User;
 use App\Services\Reminders\AtRiskPolicyService;
+use App\Support\ProcessManagementAccess;
 use App\Support\VisualDesignerAccess;
 use Illuminate\Support\Facades\Cache;
 
@@ -51,26 +52,6 @@ class MidaDigestService
 
     /** A training session this close is worth mentioning. */
     public const TRAINING_WINDOW_DAYS = 7;
-
-    /**
-     * Roles that can open /processos at all — mirrors
-     * ProcessManagementController::checkAccess(). Anyone else never gets the
-     * documents item.
-     */
-    private const PROCESS_VIEW_ROLES = [
-        'CreditManager', 'CreditTeamManager', 'CEO', 'Consultant', 'TeamDirector',
-        'JuniorDistrictDirector', 'Coordinator', 'NationalCoordinator',
-        'AdministrativeCoordinator', 'OperationsDirector', 'FinancialDirector',
-    ];
-
-    /**
-     * Roles that see every credit process; everyone else is narrowed below.
-     * Mirrors MidaToolRegistry::visibleProposalsQuery().
-     */
-    private const PROCESS_ALL_ROLES = ['CreditManager', 'CEO', 'OperationsDirector', 'FinancialDirector'];
-
-    /** Roles whose credit processes are only their own (no team underneath). */
-    private const PROCESS_SELF_ROLES = ['Consultant', 'AdministrativeCoordinator'];
 
     /**
      * @return list<array{key: string, text: string, url: string, severity: string}>
@@ -243,7 +224,7 @@ class MidaDigestService
             if (! $user->hasRole('Trainee')) {
                 return null; // no calendar route they can open
             }
-            $classIds = $trainee->enrollments()->pluck('class_id')->all();
+            $classIds = $trainee->activeEnrollments()->pluck('class_id')->all();
             $query->where(fn ($q) => $q->where('trainee_id', $trainee->id)->orWhereIn('class_id', $classIds));
             $url = route('academy.trainee.schedule');
         } else {
@@ -290,35 +271,18 @@ class MidaDigestService
     // ---------------------------------------------------------------- SCOPING --
 
     /**
-     * The credit processes this user may see, mirroring
-     * MidaToolRegistry::visibleProposalsQuery() (itself a mirror of
-     * ProcessManagementController). Null when the role has no access at all.
+     * The credit processes this user may see: the same query /processos lists
+     * with (ProcessManagementAccess::proposalsQuery), for the roles the Mida
+     * shows processes to (midaRoles). LF-100350: was a copy that gave the
+     * Gestora de Equipa de Crédito her team instead of her assigned cases.
+     * Null when the role has no access at all.
      */
     private function visibleProposalsQuery(User $user)
     {
-        $role = $user->getRoleNames()->first();
-
-        if (! in_array($role, self::PROCESS_VIEW_ROLES, true)) {
+        if (! in_array($user->getRoleNames()->first(), ProcessManagementAccess::midaRoles(), true)) {
             return null;
         }
 
-        $base = Proposal::where('business_sector_id', 2);
-
-        if (in_array($role, self::PROCESS_ALL_ROLES, true)) {
-            return $base;
-        }
-
-        if (in_array($role, self::PROCESS_SELF_ROLES, true)) {
-            return $base->where(fn ($q) => $q
-                ->where('creator_id', $user->id)
-                ->orWhere('assigned_id', $user->id));
-        }
-
-        $teamIds = $user->getTeamMembers()->pluck('id')->toArray();
-        $teamIds[] = $user->id;
-
-        return $base->where(fn ($q) => $q
-            ->whereIn('creator_id', $teamIds)
-            ->orWhereIn('assigned_id', $teamIds));
+        return ProcessManagementAccess::proposalsQuery($user);
     }
 }

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             x:Class="LFImovida.Mobile.MainPage"
+             BackgroundColor="{StaticResource Surface}">
+
+    <Grid>
+        <WebView x:Name="Browser" BackgroundColor="White" />
+
+        <Grid x:Name="Loading" IsVisible="False" BackgroundColor="{StaticResource Surface}">
+            <ActivityIndicator IsRunning="True" Color="{StaticResource Accent}"
+                               WidthRequest="48" HeightRequest="48"
+                               HorizontalOptions="Center" VerticalOptions="Center" />
+        </Grid>
+
+        <Grid x:Name="Failure" IsVisible="False" BackgroundColor="{StaticResource Surface}" Padding="32">
+            <VerticalStackLayout Spacing="16" HorizontalOptions="Center" VerticalOptions="Center">
+                <Label Text="Não foi possível abrir a plataforma"
+                       FontSize="20" FontAttributes="Bold" TextColor="{StaticResource Primary}"
+                       HorizontalTextAlignment="Center" />
+                <Label Text="Verifique a ligação à internet e tente novamente."
+                       FontSize="15" TextColor="#666666" HorizontalTextAlignment="Center" />
+                <Button Text="Tentar novamente" Clicked="OnRetryClicked"
+                        BackgroundColor="{StaticResource Primary}" TextColor="White"
+                        CornerRadius="8" Padding="28,12" HorizontalOptions="Center" />
+            </VerticalStackLayout>
+        </Grid>
+    </Grid>
+</ContentPage>

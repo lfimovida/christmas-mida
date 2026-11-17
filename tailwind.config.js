@@ -1,9 +1,9 @@
 import defaultTheme from "tailwindcss/defaultTheme";
 import forms from "@tailwindcss/forms";
+import { legacy, semantic } from "./design-tokens.js";
 
 /** @type {import('tailwindcss').Config} */
 export default {
-    darkMode: ["class"],
     content: [
         "./vendor/laravel/framework/src/Illuminate/Pagination/resources/views/*.blade.php",
         "./storage/framework/views/*.php",
@@ -28,47 +28,36 @@ export default {
                 ]
     		},
     		colors: {
-    			// Design Tokens - Cores Semânticas (use estas para novo código)
-                primary: {
-                    DEFAULT: '#333333',
-                    hover: '#404040',
-                    light: '#F5F5F5',
-                },
-                secondary: {
-                    DEFAULT: '#E6E6E6',
-                    hover: '#D4D4D4',
-                    light: '#F0F0F0',
-                },
-    			accent: {
-    				DEFAULT: '#EAB849',
-    				hover: '#D4A43F',
-    				light: '#F8E9B8',
+    			// LF-100710 (Plataforma 2.0, A1): os valores vivem em design-tokens.js.
+    			// `legacy` = os nomes de antes (primary, accent, neutral, success…),
+    			// mantidos como aliases; `semantic` = os tokens 2.0 do Figma
+    			// (surface-*, fg-*, line-*, action-*, status-*, chart-*, icon-*).
+    			// Código novo usa os 2.0. Regras: DESIGN.md.
+    			...legacy,
+    			...semantic,
+    			// Cores de marcas de terceiros (logótipos, botões de partilha) e do
+    			// folheto impresso: únicas cores fora da paleta, com nome, para a
+    			// guarda de `[#…]` não ter excepções (LF-100369 F7).
+    			brand: {
+    				whatsapp: '#25D366',
+    				'whatsapp-hover': '#20BA5A',
+    				linkedin: '#0A66C2',
+    				multibanco: '#003DA5',
+    				navy: '#1B2A4A',
     			},
-    			neutral: {
-    				900: '#212121',
-    				800: '#333333',
-    				700: '#4A4A4A',
-    				600: '#616161',
-    				500: '#787878',
-    				400: '#9E9E9E',
-    				300: '#BDBDBD',
-    				200: '#D4D4D4',
-    				100: '#E6E6E6',
-    				50: '#F5F5F5',
-    			},
-    			white: '#FFFFFF',
-    			success: '#00FF00',
-    			warning: '#FE690A',
-    			error: '#FF0000',
     		},
-    		boxShadow: {
-    			right: '10px 0 15px -3px rgba(0, 0, 0, 0.1)',
-    			below: '0 10px 15px -3px rgba(0, 0, 0, 0.1)'
+    		// O BwModelica não tem ficheiro 600: `font-semibold` era desenhado com
+    		// o 700 na mesma. Declarado aqui para a escala dizer a verdade.
+    		fontWeight: {
+    			semibold: '700',
     		},
+    		// 4 raios (DESIGN-proposta §4): none (tabelas), lg 8 px (células,
+    		// menus), 2xl 16 px (cartões, modais), full (botões, campos, badges).
+    		// 2 sombras (§5): sm (cartões) e lg (modais, menus, toasts). As antigas
+    		// `below`/`right` (83 cartões) passaram a sm. A guarda
+    		// tests/js/designTokensGuard recusa as outras (LF-100369 F7).
     		borderRadius: {
     			lg: 'var(--radius)',
-    			md: 'calc(var(--radius) - 2px)',
-    			sm: 'calc(var(--radius) - 4px)'
     		}
     	}
     },

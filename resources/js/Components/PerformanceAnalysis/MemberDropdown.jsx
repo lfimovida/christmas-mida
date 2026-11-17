@@ -72,12 +72,12 @@ export default function MemberDropdown({
                 className={`px-4 py-2 bg-primary-light rounded-full text-neutral-900 font-medium text-sm flex items-center gap-2 hover:bg-secondary transition-colors focus:outline-none focus:ring-2 focus:ring-primary focus:ring-opacity-50 ${fullWidth ? 'w-full justify-between' : ''}`}
             >
                 <span className="truncate">{selectedMemberName}</span>
-                <FaUser className="w-4 h-4 text-accent flex-shrink-0" />
+                <FaUser className="w-4 h-4 text-accent-ink flex-shrink-0" />
             </button>
 
             {/* Member Dropdown */}
             {isOpen && (
-                <div className="absolute top-full left-0 mt-2 w-full min-w-56 bg-white border border-secondary rounded-xl shadow-xl z-50 overflow-hidden">
+                <div className="absolute top-full left-0 mt-2 w-full min-w-56 bg-white border border-secondary rounded-2xl shadow-lg z-50 overflow-hidden">
                     <div className="p-4">
                         {/* Header */}
                         <div className="text-center text-base font-bold text-neutral-900 mb-4 border-b border-secondary pb-2">
@@ -92,7 +92,7 @@ export default function MemberDropdown({
                                     onClick={() => handleMemberSelect(member)}
                                     className={`w-full px-4 py-3 text-sm font-medium rounded-lg transition-all duration-200 text-left flex items-center gap-3 ${
                                         selectedMember?.id === member.id
-                                            ? 'bg-primary text-white shadow-md transform scale-105'
+                                            ? 'bg-primary text-white shadow-sm transform scale-105'
                                             : 'text-neutral-900 hover:bg-primary-light hover:text-neutral-900 hover:shadow-sm'
                                     }`}
                                 >

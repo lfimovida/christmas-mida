@@ -11,8 +11,26 @@ class Lead extends Model
 {
     use HasFactory;
 
+    /**
+     * LF-100637 — não é coluna: esta captura pública casou com a lead por um
+     * contacto sem os restantes, por isso a lead não mudou e os contactos da
+     * submissão não estão confirmados. Os avisos à equipa têm de o dizer.
+     */
+    public bool $captureContactsUnconfirmed = false;
+
     /** Pipeline stages, in display order. */
     public const STATUSES = ['novo', 'contactado', 'qualificado', 'proposta', 'ganho', 'perdido'];
+
+    /**
+     * LF-100376: a frase da recusa quando a lead (ou o pedido do site
+     * imobiliário que a trouxe) é de um processo «Recusado RGPD».
+     *
+     * LF-100570: the stage is reached three ways — consent never signed
+     * (rgpd:check-expired), refused on the public page, or withdrawn after
+     * signing — and only the withdrawal purges the lead. The sentence names
+     * the stage only, so it is true in all three.
+     */
+    public const RGPD_REFUSED_EDIT_REFUSAL = 'Este processo está em «Recusado RGPD»: os dados desta lead já não podem ser editados.';
 
     /**
      * Estados FECHADOS do pipeline: a lead deixou de ser trabalhada (ganha ou
@@ -92,6 +110,13 @@ class Lead extends Model
      * Metadata only; does not affect visibility (LF-100251).
      */
     public const CHANNEL_SITE_INSURANCE_SIMULATOR = 'site_simulador_seguro';
+
+    /**
+     * LF-100054 — `capture_channel` for leads that came from a Meta lead ad
+     * (Facebook/Instagram), through the webhook + meta-leads:process. Source
+     * stays centro_lf (a paid-campaign lead is a Lead Centre lead).
+     */
+    public const CHANNEL_META_LEAD_ADS = 'meta_lead_ads';
 
     /**
      * Pool lifecycle for Centro de Leads da L&F:
@@ -300,13 +325,26 @@ class Lead extends Model
             return [];
         }
 
-        $role = $user->getRoleNames()->first() ?? '';
+        // LF-100640 — o Formando está sempre em modo de treino
+        // (MockModeService::isMockModeEnabled() é hasRole('Trainee')) e só chega
+        // a dados fictícios: não vê nenhuma lead real, nem da bolsa nem sem dono.
+        if ($user->hasRole('Trainee')) {
+            return [];
+        }
 
-        if (in_array($role, self::COMPANY_WIDE_ROLES, true)) {
+        // LF-100503 — decide pela UNIÃO dos papéis (o `assignRole` acumula),
+        // não pelo primeiro: `getRoleNames()->first()` sai pela ordem do id do
+        // papel, e um [Consultor + Super Gestor(a) de Crédito] ficava só com as
+        // suas. Os três âmbitos estão encaixados (empresa ⊇ estrutura ⊇ o
+        // próprio), por isso a união é o âmbito do papel mais lato: um papel da
+        // empresa chega; só se fica nas suas quando TODOS os papéis são desses.
+        $roles = $user->getRoleNames();
+
+        if ($roles->intersect(self::COMPANY_WIDE_ROLES)->isNotEmpty()) {
             return null;
         }
 
-        if (in_array($role, self::OWN_ONLY_ROLES, true)) {
+        if ($roles->isNotEmpty() && $roles->diff(self::OWN_ONLY_ROLES)->isEmpty()) {
             return [$user->id];
         }
 
@@ -333,6 +371,12 @@ class Lead extends Model
             return $query;
         }
 
+        // LF-100640 — âmbito vazio (o Formando, ou sem utilizador) = nenhuma
+        // lead; sem isto a bolsa e as leads sem dono continuavam a entrar.
+        if ($scopeIds === []) {
+            return $query->whereRaw('1 = 0');
+        }
+
         return $query->where(function ($q) use ($scopeIds) {
             $q->whereIn('owner_id', $scopeIds)
                 ->orWhereIn('assigned_consultant_id', $scopeIds)
@@ -351,6 +395,31 @@ class Lead extends Model
     public function proposal()
     {
         return $this->belongsTo(Proposal::class, 'proposal_id');
+    }
+
+    /**
+     * LF-100376: algum destes processos está numa etapa trancada pela retirada
+     * de consentimento (Proposal::WRITE_LOCKED_STAGES)? Com `$lock`, lê a etapa
+     * debaixo do mesmo bloqueio da linha do processo que a retirada usa
+     * (lockForUpdate, dentro da transação de quem chama): uma edição que corra
+     * ao lado da retirada ou vê a etapa nova, ou grava antes de o expurgo a
+     * apagar.
+     *
+     * @param iterable<int|null> $proposalIds
+     */
+    public static function anyProcessRgpdLocked(iterable $proposalIds, bool $lock = false): bool
+    {
+        $ids = collect($proposalIds)->filter()->map(fn ($id) => (int) $id)->unique()->values();
+        if ($ids->isEmpty()) {
+            return false;
+        }
+
+        $query = Proposal::whereIn('id', $ids->all());
+        if ($lock) {
+            $query->lockForUpdate();
+        }
+
+        return $query->pluck('stage')->contains(fn ($stage) => in_array($stage, Proposal::WRITE_LOCKED_STAGES, true));
     }
 
     /** LF-100249 — public insurance simulations that created or updated this lead. */
@@ -403,42 +472,97 @@ class Lead extends Model
      *   'pending'   — carregou na caixa mas nunca confirmou o duplo opt-in;
      *   'withdrawn' — retirou, pelo link de cancelamento ou pelo painel;
      *   'declined'  — respondeu que não;
+     *   'no_email'  — carregou na caixa mas a lead só tem telefone
+     *                 (LF-100180): o duplo opt-in é por email, por isso não
+     *                 há confirmação possível. Não autoriza envio nenhum e
+     *                 não fica «pendente» para sempre;
      *   'unknown'   — nunca foi perguntado (lead sem passo de contacto do
      *                 simulador e sem linha no registo).
      *
-     * Lê-se a linha mais recente do email — o critério do latestFor() do
-     * #195/#209 — em vez da caixa gravada na simulação, porque a caixa
-     * congela a submissão e não acompanha nem a confirmação nem a retirada.
+     * Lê-se a linha que decide o email (MarketingConsent::decidingFor) em vez
+     * da caixa gravada na simulação, porque a caixa congela a submissão e não
+     * acompanha nem a confirmação nem a retirada. LF-100569: an active row
+     * decides over a newer unconfirmed one or a newer «no», as
+     * MarketingConsent::hasActiveConsent() does for sends; otherwise the most
+     * recent answer (latestFor(), #195/#209).
      * Sem email (lead só com telefone) ou sem linha no registo, a caixa da
      * simulação é a única prova: um «sim» sem confirmação vale «por
-     * confirmar», nunca «Sim».
+     * confirmar», nunca «Sim» — e, sem email, «sem email para confirmar».
      */
     public function marketingState(): string
     {
-        $simulation = $this->relationLoaded('creditSimulation') ? $this->creditSimulation : $this->creditSimulation()->first();
-        $flag = $simulation?->marketing_consent;
-        $fromFlag = $flag === null ? 'unknown' : ($flag ? 'pending' : 'declined');
+        $fromFlag = $this->marketingStateFallback();
 
         $email = mb_strtolower(trim((string) $this->email));
         if ($email === '') {
             return $fromFlag;
         }
 
-        $consent = MarketingConsent::latestFor($email);
-        if (! $consent) {
-            return $fromFlag;
+        return self::marketingStateFrom(MarketingConsent::decidingFor($email), $fromFlag);
+    }
+
+    /**
+     * LF-1402 — a mesma decisão do marketingState() a partir da linha que
+     * decide, já carregada (a lista do Centro de Leads carrega-as todas de uma
+     * vez, MarketingConsent::decidingForEmails). `$fallback` é o que vale sem
+     * linha no registo: a caixa da simulação, ou 'unknown'.
+     */
+    public static function marketingStateFrom(?MarketingConsent $consent, string $fallback = 'unknown'): string
+    {
+        return $consent ? $consent->leadCentreState() : $fallback;
+    }
+
+    /**
+     * LF-1402 — o marketingState() com as linhas do registo já carregadas
+     * (MarketingConsent::decidingForEmails, chave = email em minúsculas).
+     */
+    public function marketingStateUsing(\Illuminate\Support\Collection $decidingByEmail): string
+    {
+        $email = mb_strtolower(trim((string) $this->email));
+
+        return self::marketingStateFrom(
+            $email === '' ? null : $decidingByEmail->get($email),
+            $this->marketingStateFallback()
+        );
+    }
+
+    /**
+     * LF-1402 — o estado lido só das linhas ligadas a esta lead
+     * (MarketingConsent::decidingLinkedToLeads, chave = id da lead). É o que vê
+     * quem não tem o registo inteiro: nada que venha de outro formulário com o
+     * mesmo email.
+     */
+    public function marketingStateLinked(\Illuminate\Support\Collection $linkedByLeadId): string
+    {
+        return self::marketingStateFrom($linkedByLeadId->get($this->id), $this->marketingStateFallback());
+    }
+
+    /**
+     * O que vale sem linha no registo: a caixa da simulação, ou 'unknown'.
+     * LF-100180 — um «sim» numa lead sem email é 'no_email', não 'pending':
+     * sem email não há duplo opt-in, e o pendente nunca se resolvia. Fica
+     * aqui, e não só no marketingState(), porque a lista, o detalhe e o filtro
+     * do Centro de Leads (LeadConsentController::marketingStates) passam por
+     * marketingStateUsing()/marketingStateLinked(), não pelo marketingState().
+     */
+    private function marketingStateFallback(): string
+    {
+        $simulation = $this->relationLoaded('creditSimulation') ? $this->creditSimulation : $this->creditSimulation()->first();
+        $flag = $simulation?->marketing_consent;
+
+        if ($flag === null) {
+            return 'unknown';
         }
 
-        if (! $consent->consented) {
+        if (! $flag) {
             return 'declined';
         }
 
-        if ($consent->withdrawn_at !== null) {
-            return 'withdrawn';
-        }
-
-        return $consent->confirmed_at !== null ? 'confirmed' : 'pending';
+        return trim((string) $this->email) === '' ? 'no_email' : 'pending';
     }
+
+    /** LF-1402 — os valores do filtro «Marketing» do Centro de Leads. */
+    public const MARKETING_STATES = ['confirmed', 'pending', 'no_email', 'withdrawn', 'declined', 'unknown'];
 
     /** Como se escreve cada marketingState() em português (ecrã e CSV). */
     public static function marketingStateLabel(string $state): string
@@ -446,6 +570,7 @@ class Lead extends Model
         return match ($state) {
             'confirmed' => 'Sim (confirmado)',
             'pending' => 'Pendente de confirmação',
+            'no_email' => 'Sem email para confirmar',
             'withdrawn' => 'Retirado',
             'declined' => 'Não',
             default => 'Sem registo',
@@ -567,11 +692,18 @@ class Lead extends Model
         return $prefix . ' ' . str_pad((string) $this->id, 4, '0', STR_PAD_LEFT);
     }
 
+    /**
+     * Os `pool_state` de uma lead que está no centro à espera de quem a apanhe.
+     * Uma lista só, para isAvailableInPool(), scopeAvailableInPool() e o
+     * separador Centro LF (scopeInLeadCentreTab) não discordarem (LF-100481).
+     */
+    public const POOL_AVAILABLE_STATES = ['pool', 'resgatada'];
+
     /** True when the lead is available in the central pool for anyone to take. */
     public function isAvailableInPool(): bool
     {
         return $this->assigned_consultant_id === null
-            && in_array($this->pool_state, ['pool', 'resgatada'], true);
+            && in_array($this->pool_state, self::POOL_AVAILABLE_STATES, true);
     }
 
     public function isResgatada(): bool
@@ -617,7 +749,22 @@ class Lead extends Model
     public function scopeAvailableInPool($query)
     {
         return $query->whereNull('assigned_consultant_id')
-            ->whereIn('pool_state', ['pool', 'resgatada']);
+            ->whereIn('pool_state', self::POOL_AVAILABLE_STATES);
+    }
+
+    /**
+     * LF-100481 — o separador «Centro de Leads da L&F»: as leads que vieram do
+     * Centro LF e, de qualquer origem, as resgatadas que estão de volta ao
+     * centro para serem apanhadas. Sem a segunda parte, uma resgatada contava
+     * como disponível (scopeAvailableInPool, «Apanhar») mas só aparecia em
+     * «Todas», e as mensagens do resgate diziam «devolvida ao centro».
+     * O «está no centro» é o MESMO scopeAvailableInPool, não uma cópia.
+     */
+    public function scopeInLeadCentreTab($query)
+    {
+        return $query->where(fn ($q) => $q
+            ->where('source', 'centro_lf')
+            ->orWhere(fn ($r) => $r->whereNotNull('resgatada_at')->availableInPool()));
     }
 
     /**

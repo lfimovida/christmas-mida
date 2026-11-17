@@ -30,7 +30,7 @@ class AcademyTraineesController extends Controller
         // Filter by class (turma)
         if ($request->has('class_id') && $request->class_id) {
             $query->whereHas('enrollments', function ($q) use ($request) {
-                $q->where('class_id', $request->class_id);
+                $q->active()->where('class_id', $request->class_id);
             });
         }
 
@@ -78,7 +78,7 @@ class AcademyTraineesController extends Controller
 
         // Get trainees enrolled in trainer's classes
         $query = AcademyTrainee::whereHas('enrollments', function ($q) use ($trainerClassIds) {
-            $q->whereIn('class_id', $trainerClassIds);
+            $q->active()->whereIn('class_id', $trainerClassIds);
         })->with(['candidate:id,nome_completo,email', 'user:id,name,email']);
 
         // Filter by status
@@ -133,7 +133,7 @@ class AcademyTraineesController extends Controller
 
             // Check if trainee is enrolled in any of the trainer's classes
             $trainee = AcademyTrainee::whereHas('enrollments', function ($q) use ($trainerClassIds) {
-                $q->whereIn('class_id', $trainerClassIds);
+                $q->active()->whereIn('class_id', $trainerClassIds);
             })
             ->with([
                 // LF-100410 — só o que a ficha mostra (antes: NIF, CC, morada, IBAN…).
@@ -190,6 +190,8 @@ class AcademyTraineesController extends Controller
                 ->with(['validator:id,name', 'rejecter:id,name'])
                 ->first()
             : null;
+        // LF-100652 — o que o revisor viu: o Validar devolve-o e o servidor recusa se mudou.
+        $contract?->setAttribute('review_token', $contract->reviewToken());
         // LF-262 — surface the Formulário de Acompanhamento records on the
         // formando detail. DA-facing only; trainers don't see call records.
         $canSeeAcompanhamentos = $authUser->hasAnyRole(['CEO', 'SuperAdmin', 'AcademyDirector']);
@@ -406,7 +408,7 @@ class AcademyTraineesController extends Controller
             ],
             'modules' => $modulesPayload,
             'attempts' => $attemptsPayload,
-            'enrollments' => $trainee->enrollments->map(fn ($e) => [
+            'enrollments' => $trainee->enrollments->where('status', '!=', AcademyClassEnrollment::STATUS_DROPPED)->map(fn ($e) => [
                 'id' => $e->id,
                 'turma' => $e->academyClass?->nome,
                 'attendance_count' => $e->attendance_count,
@@ -432,6 +434,16 @@ class AcademyTraineesController extends Controller
 
         if (in_array($trainee->status, ['completed', 'failed'])) {
             return redirect()->back()->withErrors(['error' => 'Este formando já concluiu ou reprovou a formação.']);
+        }
+
+        // LF-100652 — com um contrato em curso a conversão é a validação (com os
+        // ficheiros revistos); a via manual fica só para quem não tem contrato.
+        $pending = AcademyConsultantContract::where('trainee_id', $trainee->id)
+            ->whereNull('contract_purged_at')
+            ->where('status', '!=', AcademyConsultantContract::STATUS_VALIDATED)
+            ->exists();
+        if ($pending) {
+            return redirect()->back()->withErrors(['error' => 'Este formando tem um contrato de consultor em curso: conclua-o pela validação do contrato.']);
         }
 
         $request->validate([

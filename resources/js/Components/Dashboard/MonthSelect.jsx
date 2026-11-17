@@ -62,7 +62,7 @@ const MonthSelect = ({ onRangeSelect, className, value }) => {
     return (
         <div className="relative inline-block" >
             <div
-                className={"inline-flex items-center cursor-pointer w-full rounded-3xl bg-white py-1 px-2 text-gray-700 text-sm " + className}
+                className={"inline-flex items-center cursor-pointer w-full rounded-2xl bg-white py-1 px-2 text-neutral-800 text-sm " + className}
                 style={{
                     boxShadow: "3px 3px 2px #00000059",
                 }}
@@ -76,7 +76,7 @@ const MonthSelect = ({ onRangeSelect, className, value }) => {
             {show && (
                 <div className="absolute z-50 bg-white p-4">
                     {months.map((item) => (
-                        <p key={item.label} onClick={() => handleSelect(item.label)} className="cursor-pointer text-xs mb-2 hover:text-accent">
+                        <p key={item.label} onClick={() => handleSelect(item.label)} className="cursor-pointer text-xs mb-2 hover:text-accent-ink">
                             {item.label}
                         </p>
                     ))}

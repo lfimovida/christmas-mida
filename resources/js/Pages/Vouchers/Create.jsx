@@ -108,7 +108,7 @@ export default function VouchersCreate({ auth, users }) {
                 user={auth.user}
                 news={false}
                 header={
-                    <h2 className="font-semibold text-xl text-gray-800 leading-tight">
+                    <h2 className="font-semibold text-xl text-neutral-900 leading-tight">
                         Criar Novo Voucher
                     </h2>
                 }
@@ -124,7 +124,7 @@ export default function VouchersCreate({ auth, users }) {
                                     type="file"
                                     name="file"
                                     onChange={handleFileChange}
-                                    className="rounded-3xl mt-1 block w-full bg-primary-light text-black border-none focus:border-none focus:ring-0"
+                                    className="rounded-full mt-1 block w-full bg-primary-light text-black border-none focus:border-none focus:ring-0"
                                     required
                                 />
                                 {errors.file && (
@@ -132,7 +132,7 @@ export default function VouchersCreate({ auth, users }) {
                                 )}
                                 {data.file && (
                                     <div className="mt-2">
-                                        <p className="text-sm text-gray-600">
+                                        <p className="text-sm text-neutral-700">
                                             Ficheiro selecionado: {data.file.name}
                                         </p>
                                     </div>

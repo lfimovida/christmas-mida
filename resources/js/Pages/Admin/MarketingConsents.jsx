@@ -1,11 +1,14 @@
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Head, Link, router } from "@inertiajs/react";
 import { useState } from "react";
+import { Button } from "@/Components/ui/button";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 const STATUS_META = {
     active: { label: "Ativo", className: "bg-green-100 text-green-800" },
     pending: { label: "Por confirmar", className: "bg-yellow-100 text-yellow-800" },
-    declined: { label: "Recusado", className: "bg-gray-100 text-gray-700" },
+    declined: { label: "Recusado", className: "bg-neutral-50 text-neutral-800" },
     withdrawn: { label: "Retirado", className: "bg-red-100 text-red-800" },
 };
 
@@ -20,10 +23,18 @@ const SOURCE_LABELS = {
     credit_process: "Processo de crédito",
 };
 
+// Os filtros aplicados que a exportação leva (sem chaves vazias no URL).
+export function exportParams(filters) {
+    const params = {};
+    if (filters?.search) params.search = filters.search;
+    if (filters?.status) params.status = filters.status;
+    return params;
+}
+
 function StatusBadge({ status }) {
     const meta = STATUS_META[status] || {
         label: status,
-        className: "bg-gray-100 text-gray-700",
+        className: "bg-neutral-50 text-neutral-800",
     };
     return (
         <span
@@ -34,7 +45,7 @@ function StatusBadge({ status }) {
     );
 }
 
-export default function MarketingConsents({ auth, consents, filters, stats, confirmationEmailEnabled = true }) {
+export default function MarketingConsents({ auth, consents, filters, stats, confirmationEmailEnabled = true, can = {} }) {
     const items = consents.data ?? [];
     const [search, setSearch] = useState(filters?.search ?? "");
     const [status, setStatus] = useState(filters?.status ?? "");
@@ -67,7 +78,7 @@ export default function MarketingConsents({ auth, consents, filters, stats, conf
             <AuthenticatedLayout
                 user={auth.user}
                 header={
-                    <h2 className="font-semibold text-xl text-gray-800 leading-tight">
+                    <h2 className="font-semibold text-xl text-neutral-900 leading-tight">
                         Consentimentos de Marketing
                     </h2>
                 }
@@ -78,7 +89,7 @@ export default function MarketingConsents({ auth, consents, filters, stats, conf
                             <h1 className="text-3xl font-bold text-primary mb-1">
                                 Consentimentos de Marketing
                             </h1>
-                            <p className="text-gray-500 text-sm">
+                            <p className="text-neutral-600 text-sm">
                                 Estado de cada consentimento de marketing. Os recolhidos nos formulários públicos só contam como ativos depois de confirmados (double opt-in); os recolhidos na assinatura do RGPD de um processo de crédito ficam ativos de imediato, porque aí a caixa de correio já foi provada pela ligação que levou o titular à página. Em qualquer dos casos, deixam de contar quando forem retirados.
                             </p>
                         </div>
@@ -92,23 +103,23 @@ export default function MarketingConsents({ auth, consents, filters, stats, conf
                         <div className="grid grid-cols-2 md:grid-cols-5 gap-4 mb-6">
                             <div className="bg-white rounded-lg shadow-sm p-4">
                                 <div className="text-2xl font-bold text-green-700">{stats?.active ?? 0}</div>
-                                <div className="text-xs text-gray-500 uppercase">Ativos</div>
+                                <div className="text-xs text-neutral-600 uppercase">Ativos</div>
                             </div>
                             <div className="bg-white rounded-lg shadow-sm p-4">
                                 <div className="text-2xl font-bold text-yellow-600">{stats?.pending ?? 0}</div>
-                                <div className="text-xs text-gray-500 uppercase">Por confirmar</div>
+                                <div className="text-xs text-neutral-600 uppercase">Por confirmar</div>
                             </div>
                             <div className="bg-white rounded-lg shadow-sm p-4">
                                 <div className="text-2xl font-bold text-red-700">{stats?.withdrawn ?? 0}</div>
-                                <div className="text-xs text-gray-500 uppercase">Retirados</div>
+                                <div className="text-xs text-neutral-600 uppercase">Retirados</div>
                             </div>
                             <div className="bg-white rounded-lg shadow-sm p-4">
-                                <div className="text-2xl font-bold text-gray-600">{stats?.declined ?? 0}</div>
-                                <div className="text-xs text-gray-500 uppercase">Recusados</div>
+                                <div className="text-2xl font-bold text-neutral-700">{stats?.declined ?? 0}</div>
+                                <div className="text-xs text-neutral-600 uppercase">Recusados</div>
                             </div>
                             <div className="bg-white rounded-lg shadow-sm p-4">
-                                <div className="text-2xl font-bold text-gray-800">{stats?.total ?? 0}</div>
-                                <div className="text-xs text-gray-500 uppercase">Total</div>
+                                <div className="text-2xl font-bold text-neutral-900">{stats?.total ?? 0}</div>
+                                <div className="text-xs text-neutral-600 uppercase">Total</div>
                             </div>
                         </div>
 
@@ -118,12 +129,12 @@ export default function MarketingConsents({ auth, consents, filters, stats, conf
                                 value={search}
                                 onChange={(e) => setSearch(e.target.value)}
                                 placeholder="Pesquisar por email ou nome"
-                                className="flex-1 px-4 py-2 rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-accent"
+                                className={cn(fieldClass(), "flex-1")}
                             />
                             <select
                                 value={status}
                                 onChange={(e) => setStatus(e.target.value)}
-                                className="px-4 py-2 rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-accent"
+                                className={cn(fieldClass(), "pr-10")}
                             >
                                 <option value="">Todos os estados</option>
                                 <option value="active">Ativos</option>
@@ -131,38 +142,43 @@ export default function MarketingConsents({ auth, consents, filters, stats, conf
                                 <option value="withdrawn">Retirados</option>
                                 <option value="declined">Recusados</option>
                             </select>
-                            <button
+                            <Button variant="dark"
                                 type="submit"
-                                className="px-6 py-2 rounded-lg bg-primary text-white font-semibold hover:bg-primary-hover"
                             >
                                 Filtrar
-                            </button>
+                            </Button>
+                            {/* LF-1141: leva os filtros APLICADOS (os do URL), não o que está escrito e ainda não foi filtrado. */}
+                            {can.export && (
+                                <Button variant="secondary" asChild>
+                                    <a href={route("admin.marketing-consents.export", exportParams(filters))}>Exportar CSV</a>
+                                </Button>
+                            )}
                         </form>
 
                         <div className="bg-white rounded-lg shadow-sm overflow-hidden">
                             {items.length > 0 ? (
                                 <div className="overflow-x-auto">
-                                    <table className="min-w-full divide-y divide-gray-200">
-                                        <thead className="bg-gray-50">
+                                    <table className="min-w-full divide-y divide-neutral-100">
+                                        <thead className="bg-neutral-50">
                                             <tr>
-                                                <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Email</th>
-                                                <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Nome</th>
-                                                <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Origem</th>
-                                                <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Estado</th>
-                                                <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Confirmado</th>
-                                                <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Recolhido</th>
-                                                <th className="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Ações</th>
+                                                <th className="px-4 py-3 text-left text-xs font-medium text-neutral-600 uppercase tracking-wider">Email</th>
+                                                <th className="px-4 py-3 text-left text-xs font-medium text-neutral-600 uppercase tracking-wider">Nome</th>
+                                                <th className="px-4 py-3 text-left text-xs font-medium text-neutral-600 uppercase tracking-wider">Origem</th>
+                                                <th className="px-4 py-3 text-left text-xs font-medium text-neutral-600 uppercase tracking-wider">Estado</th>
+                                                <th className="px-4 py-3 text-left text-xs font-medium text-neutral-600 uppercase tracking-wider">Confirmado</th>
+                                                <th className="px-4 py-3 text-left text-xs font-medium text-neutral-600 uppercase tracking-wider">Recolhido</th>
+                                                <th className="px-4 py-3 text-right text-xs font-medium text-neutral-600 uppercase tracking-wider">Ações</th>
                                             </tr>
                                         </thead>
-                                        <tbody className="bg-white divide-y divide-gray-200">
+                                        <tbody className="bg-white divide-y divide-neutral-100">
                                             {items.map((c) => (
-                                                <tr key={c.id} className="hover:bg-gray-50">
-                                                    <td className="px-4 py-4 whitespace-nowrap text-sm font-medium text-gray-900">{c.email}</td>
-                                                    <td className="px-4 py-4 whitespace-nowrap text-sm text-gray-500">{c.name || "—"}</td>
-                                                    <td className="px-4 py-4 whitespace-nowrap text-sm text-gray-500">{SOURCE_LABELS[c.source] || c.source}</td>
+                                                <tr key={c.id} className="hover:bg-neutral-50">
+                                                    <td className="px-4 py-4 whitespace-nowrap text-sm font-medium text-neutral-900">{c.email}</td>
+                                                    <td className="px-4 py-4 whitespace-nowrap text-sm text-neutral-600">{c.name || "—"}</td>
+                                                    <td className="px-4 py-4 whitespace-nowrap text-sm text-neutral-600">{SOURCE_LABELS[c.source] || c.source}</td>
                                                     <td className="px-4 py-4 whitespace-nowrap"><StatusBadge status={c.status} /></td>
-                                                    <td className="px-4 py-4 whitespace-nowrap text-sm text-gray-500">{c.confirmed_at || "—"}</td>
-                                                    <td className="px-4 py-4 whitespace-nowrap text-sm text-gray-500">{c.created_at || "—"}</td>
+                                                    <td className="px-4 py-4 whitespace-nowrap text-sm text-neutral-600">{c.confirmed_at || "—"}</td>
+                                                    <td className="px-4 py-4 whitespace-nowrap text-sm text-neutral-600">{c.created_at || "—"}</td>
                                                     <td className="px-4 py-4 whitespace-nowrap text-right text-sm">
                                                         {c.can_withdraw ? (
                                                             <button
@@ -172,7 +188,7 @@ export default function MarketingConsents({ auth, consents, filters, stats, conf
                                                                 Retirar
                                                             </button>
                                                         ) : (
-                                                            <span className="text-gray-300">—</span>
+                                                            <span className="text-neutral-600">—</span>
                                                         )}
                                                     </td>
                                                 </tr>
@@ -181,7 +197,7 @@ export default function MarketingConsents({ auth, consents, filters, stats, conf
                                     </table>
                                 </div>
                             ) : (
-                                <div className="p-8 text-center text-gray-500">
+                                <div className="p-8 text-center text-neutral-600">
                                     Nenhum consentimento encontrado.
                                 </div>
                             )}
@@ -194,12 +210,12 @@ export default function MarketingConsents({ auth, consents, filters, stats, conf
                                         key={i}
                                         href={link.url || "#"}
                                         preserveState
-                                        className={`px-3 py-1 rounded text-sm ${
+                                        className={`px-3 py-1 rounded-full text-sm ${
                                             link.active
                                                 ? "bg-primary text-white"
                                                 : link.url
-                                                ? "bg-white text-gray-700 hover:bg-gray-100"
-                                                : "bg-white text-gray-300 cursor-not-allowed"
+                                                ? "bg-white text-neutral-800 hover:bg-neutral-50"
+                                                : "bg-white text-neutral-600 cursor-not-allowed"
                                         }`}
                                         dangerouslySetInnerHTML={{ __html: link.label }}
                                     />

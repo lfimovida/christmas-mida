@@ -1,13 +1,12 @@
 import React, { useState } from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
+import { Head, Link, router, useForm } from '@inertiajs/react';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 import TextAreaInput from '@/Components/TextAreaInput';
 import { handleToast } from '@/Components/toast';
 
 export default function Form({ auth, submission, questions, notes = [] }) {
-    const { flash } = usePage().props;
     const [answers, setAnswers] = useState(() => {
         const initialAnswers = {};
         questions.forEach((q) => {
@@ -58,19 +57,11 @@ export default function Form({ auth, submission, questions, notes = [] }) {
             preserveScroll: true,
             onSuccess: () => {
                 setNoteText('');
-                handleToast('success', 'Nota adicionada com sucesso.');
+                handleToast({ type: 'success', message: 'Nota adicionada com sucesso.' });
             },
         });
     };
 
-    React.useEffect(() => {
-        if (flash?.success) {
-            handleToast('success', flash.success);
-        }
-        if (flash?.error) {
-            handleToast('error', flash.error);
-        }
-    }, [flash]);
 
     return (
         <AuthenticatedLayout user={auth.user}>
@@ -79,10 +70,10 @@ export default function Form({ auth, submission, questions, notes = [] }) {
             <div className="py-6 sm:py-12">
                 <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
                     <div className="mb-6">
-                        <Link href={route('my-post-training-followup.index')} className="inline-flex items-center text-sm text-gray-500 hover:text-gray-700 mb-4">
+                        <Link href={route('my-post-training-followup.index')} className="inline-flex items-center text-sm text-neutral-600 hover:text-neutral-800 mb-4">
                             ← Voltar
                         </Link>
-                        <h2 className="font-semibold text-2xl text-gray-800 leading-tight mb-2">
+                        <h2 className="font-semibold text-2xl text-neutral-900 leading-tight mb-2">
                             {submission.question_set.name}
                         </h2>
                     </div>
@@ -90,8 +81,8 @@ export default function Form({ auth, submission, questions, notes = [] }) {
                     <form onSubmit={handleSubmit} className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-6">
                         <div className="space-y-6">
                             {questions.map((question, index) => (
-                                <div key={question.id} className="border-b border-gray-200 pb-6 last:border-0">
-                                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                                <div key={question.id} className="border-b border-neutral-100 pb-6 last:border-0">
+                                    <label className="block text-sm font-medium text-neutral-800 mb-2">
                                         Pergunta {index + 1}: {question.question_text}
                                     </label>
                                     <TextAreaInput
@@ -157,10 +148,10 @@ export default function Form({ auth, submission, questions, notes = [] }) {
                         <div className="space-y-4">
                             {notes && notes.length > 0 ? (
                                 notes.map((note) => (
-                                    <div key={note.id} className={`border rounded-md p-4 ${note.is_director ? 'border-blue-200 bg-blue-50' : 'border-gray-200 bg-gray-50'}`}>
+                                    <div key={note.id} className={`border rounded-lg p-4 ${note.is_director ? 'border-blue-200 bg-blue-50' : 'border-neutral-100 bg-neutral-50'}`}>
                                         <div className="flex justify-between items-start mb-2">
                                             <div>
-                                                <p className="text-sm font-medium text-gray-900">
+                                                <p className="text-sm font-medium text-neutral-900">
                                                     {note.user.name}
                                                     {note.is_director && (
                                                         <span className="ml-2 text-xs px-2 py-1 rounded-full bg-blue-100 text-blue-800">
@@ -168,16 +159,16 @@ export default function Form({ auth, submission, questions, notes = [] }) {
                                                         </span>
                                                     )}
                                                 </p>
-                                                <p className="text-xs text-gray-500">
+                                                <p className="text-xs text-neutral-600">
                                                     {new Date(note.created_at).toLocaleString('pt-PT')}
                                                 </p>
                                             </div>
                                         </div>
-                                        <p className="text-sm text-gray-700 whitespace-pre-wrap">{note.note}</p>
+                                        <p className="text-sm text-neutral-800 whitespace-pre-wrap">{note.note}</p>
                                     </div>
                                 ))
                             ) : (
-                                <p className="text-sm text-gray-500 italic">Nenhuma nota adicionada ainda.</p>
+                                <p className="text-sm text-neutral-600 italic">Nenhuma nota adicionada ainda.</p>
                             )}
                         </div>
                     </div>

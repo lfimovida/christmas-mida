@@ -54,6 +54,17 @@ class FundingDocumentRequestService
             return false;
         }
 
+        // Documentos Exigidos: the type's documents are paused. Nothing goes
+        // out, property documents included, and the process stays where it is;
+        // the credit team moves it on by hand.
+        if (\App\Support\FundingDocumentsMode::paused($details->financing_type)) {
+            Log::info('Docs request skipped — documents paused for this financing type', [
+                'proposal_id'    => $proposal->id,
+                'financing_type' => $details->financing_type,
+            ]);
+            return false;
+        }
+
         $firstHolder = $details->accountHolders()->where('first_holder', true)->first()
             ?? $details->accountHolders()->first();
 
@@ -62,9 +73,12 @@ class FundingDocumentRequestService
             return false;
         }
 
-        $secondHolder = $details->accountHolders()
-            ->where('first_holder', false)
-            ->first();
+        // Every other holder — the 2º titular, or managing partners 2..N
+        // (LF-1494). The request goes to the 1st holder and names whose
+        // documents it covers.
+        $otherHolders = $details->accountHolders()->where('first_holder', false)->orderBy('id')->get();
+        $secondHolder = $otherHolders->first();
+        $isCompany = FinancingType::isCompany($details->financing_type);
 
         // Generate or reuse the upload token (idempotent — a resend uses the same URL).
         if (empty($proposal->docs_request_token)) {
@@ -95,13 +109,9 @@ class FundingDocumentRequestService
             $proposal->docs_request_sent_at = now();
         }
 
-        $documents = FundingRequiredDocument::forType($details->financing_type ?? '')->get();
-        // Same fallback as the public page — if the proposal has no
-        // financing_type (legacy / partially-filled), fall back to the
-        // baseline "Crédito Pessoal" doc list so the email isn't sent empty.
-        if ($documents->isEmpty()) {
-            $documents = FundingRequiredDocument::forType('Crédito Pessoal')->get();
-        }
+        // The same list as the public page, by the mode chosen on Documentos
+        // Exigidos (own list, or the «Crédito Pessoal» one).
+        $documents = \App\Support\FundingDocumentsMode::rows($details->financing_type);
 
         // LF-1133: o endereço segue tal como está no titular. Se não validar,
         // é o serviço que regista a falha no histórico do processo (com o
@@ -112,9 +122,12 @@ class FundingDocumentRequestService
                 'client_name'        => $firstHolder->name,
                 'second_holder_name' => $secondHolder?->name,
                 'has_second_holder'  => $secondHolder !== null,
+                'holder_names'       => collect([$firstHolder])->merge($otherHolders)->pluck('name')->all(),
+                'holder_noun'        => $isCompany ? 'sócio-gerente' : 'titular',
+                'holder_noun_plural' => $isCompany ? 'sócios-gerentes' : 'titulares',
                 'financing_type'     => $details->financing_type,
                 'proposal_id'        => $proposal->id,
-                'upload_url'         => route('public.docs.show', ['token' => $proposal->docs_request_token]),
+                'upload_url'         => \App\Support\AppUrl::route('public.docs.show', ['token' => $proposal->docs_request_token]),
                 'documents'          => $documents->map(fn ($d) => [
                     'title'    => $d->title,
                     'subtitle' => $d->subtitle,
@@ -137,7 +150,7 @@ class FundingDocumentRequestService
         // Also send the docs request via WhatsApp when the channel is enabled +
         // the 1st holder opted in (LF-152). Best-effort, fully gated inside the
         // service — never affects the email flow or the stage transition.
-        $uploadUrl = route('public.docs.show', ['token' => $proposal->docs_request_token]);
+        $uploadUrl = \App\Support\AppUrl::route('public.docs.show', ['token' => $proposal->docs_request_token]);
 
         // The financing type goes through the label rule, like every other
         // surface that shows it to a client — the email's Blade and both public
@@ -257,7 +270,11 @@ class FundingDocumentRequestService
         Proposal $proposal,
         FundingRequiredDocument $requiredDoc,
         ?int $accountHolderId,
-        ?string $ccSide = null
+        ?string $ccSide = null,
+        // LF-1104: the holder's identity document when it is not a CC
+        // (passport, título de residência, other) — recorded on the upload so
+        // it is labelled and counted as that type, and never read as a CC.
+        ?string $identityType = null
     ): Document {
         // Unique suffix so several files in the same slot (uploaded within the
         // same second) don't collide on the storage path.
@@ -308,6 +325,7 @@ class FundingDocumentRequestService
             'funding_required_document_id'  => $requiredDoc->id,
             'document_type'                 => 'funding_required',
             'document_side'                 => $ccSide, // 'front'/'back' for the CC slot
+            'identity_document_type'        => $identityType,
             'is_sensitive'                  => true,
             'encrypted'                     => true,
         ]);
@@ -382,7 +400,7 @@ class FundingDocumentRequestService
                     'documents_count'         => $summary['filled'],
                     'documents_total'         => $summary['total'],
                     'is_resubmission'         => $isResubmission,
-                    'proposal_detail_url'     => url("/processos/detalhe/{$proposal->id}"),
+                    'proposal_detail_url'     => url("/processos/detalhe/{$proposal->detailKey()}"),
                 ],
                 $proposal,
                 null,
@@ -590,10 +608,15 @@ class FundingDocumentRequestService
      *
      * Returns null when the action is not on offer at all: the documentation is
      * already submitted or approved, the process is outside "Documentos
-     * requisitados", or a required document is still missing — the normal
-     * request/reminder flow applies. Otherwise returns ['blocker' => ?string]:
-     * null means the action can run; a string is the reason it cannot yet,
-     * worded for the credit manager.
+     * requisitados", or the financing type asks for no documents. Otherwise
+     * returns ['blocker' => ?string]: null means the action can run; a string
+     * is the reason it cannot yet, worded for the credit manager. When the
+     * reason is missing documents, 'missing' lists them grouped by holder and
+     * 'multi_holder' says whether the groups need their holder headings.
+     *
+     * LF-1516 — a missing required document is a blocker, not "not on offer":
+     * hiding the button there left a credit manager who had filed everything
+     * she had with no way to tell what was in the way.
      *
      * The blockers keep the one rule the shortcut must not break: nothing the
      * CLIENT sent is approved without having been seen. Uploads still waiting
@@ -609,9 +632,30 @@ class FundingDocumentRequestService
             return null;
         }
 
-        $slots = $proposal->fundingDocumentSlotSummary(true);
-        if ($slots['total'] === 0 || $slots['filled'] < $slots['total']) {
+        if ($proposal->fundingDocumentSlotSummary(true)['total'] === 0) {
             return null;
+        }
+
+        if ($proposal->documentsBlockedByPendingRgpd()) {
+            return ['blocker' => 'Falta a assinatura do RGPD de ' . implode(', ', $proposal->pendingRgpdHolderNames()) . '.'];
+        }
+
+        // LF-1516 — slots with no file at all, the client's uploads still
+        // waiting for his "Submeter" included: those are not asked for again
+        // here, the next check covers them. The list travels with the blocker,
+        // grouped by holder, because the panel hides empty categories before
+        // the client submits — the note is the only place that names them.
+        $missing = $proposal->fundingMissingDocumentSlots(false);
+        if ($missing !== []) {
+            return [
+                'blocker' => count($missing) === 1
+                    ? 'Falta 1 documento obrigatório para avançar.'
+                    : 'Faltam ' . count($missing) . ' documentos obrigatórios para avançar.',
+                'missing' => self::missingDocumentsByHolder($proposal, $missing),
+                // Whose documents they are has to show on any process with more
+                // than one holder, even when only one of them still owes some.
+                'multi_holder' => $proposal->proposalDetails->accountHolders()->count() > 1,
+            ];
         }
 
         return ['blocker' => self::staffAdvanceBlocker($proposal)];
@@ -619,13 +663,6 @@ class FundingDocumentRequestService
 
     private static function staffAdvanceBlocker(Proposal $proposal): ?string
     {
-        if ($proposal->documentsBlockedByPendingRgpd()) {
-            return 'Falta a assinatura do RGPD de ' . implode(', ', $proposal->pendingRgpdHolderNames()) . '.';
-        }
-        if (!$proposal->ccRequirementMet()) {
-            return 'Falta a frente ou o verso do Cartão de Cidadão de um titular.';
-        }
-
         // Client uploads not yet published: they only reach the team when he
         // presses "Submeter documentos" (submitForReview).
         $unsubmitted = Document::where('proposal_id', $proposal->id)
@@ -640,11 +677,46 @@ class FundingDocumentRequestService
                 : "O cliente tem {$unsubmitted} documentos carregados no link por submeter — pede-lhe para carregar em «Submeter documentos».";
         }
 
+        if (!$proposal->ccRequirementMet()) {
+            return 'Falta o documento de identificação de um titular (do Cartão de Cidadão, a frente e o verso).';
+        }
+
         if (self::clientDocumentsStillOpen($proposal)->isNotEmpty()) {
             return 'Há documentos enviados pelo cliente que foram devolvidos ou ficaram por validar — o cliente tem de voltar a submeter.';
         }
 
         return null;
+    }
+
+    /**
+     * LF-1516 — the missing slots grouped the way the credit manager files
+     * them: one group per holder, in the panel's order and with its label
+     * («1º Titular», «Sócio-gerente 2»), then the documents shared by the
+     * process (holder null). Titles without the holder suffix — the group
+     * already says whose they are.
+     *
+     * @return list<array{holder: ?string, name: ?string, documents: list<string>}>
+     */
+    private static function missingDocumentsByHolder(Proposal $proposal, array $missing): array
+    {
+        $proposal->loadProposalDetails();
+        $labels = \App\Support\HolderLabel::map($proposal->proposalDetails, 'title');
+
+        $groups = [];
+        foreach (array_keys($labels) as $holderId) {
+            $groups[$holderId] = ['holder' => $labels[$holderId], 'name' => null, 'documents' => []];
+        }
+        $groups['shared'] = ['holder' => null, 'name' => null, 'documents' => []];
+
+        foreach ($missing as $slot) {
+            $key = $slot['account_holder_id'] && isset($groups[$slot['account_holder_id']])
+                ? $slot['account_holder_id']
+                : 'shared';
+            $groups[$key]['name'] ??= $slot['holder_name'] ? trim((string) $slot['holder_name']) : null;
+            $groups[$key]['documents'][] = $slot['title'];
+        }
+
+        return array_values(array_filter($groups, fn ($group) => $group['documents'] !== []));
     }
 
     /**
@@ -672,16 +744,16 @@ class FundingDocumentRequestService
         return $slotFiles->merge($rejectedCc);
     }
 
-    /** The holders' Cartão de Cidadão on file (identity documents, both sides). */
+    /**
+     * The holders' identity documents on file (both sides of a CC). LF-1104:
+     * the document of each holder's own type (a passport for a passport holder).
+     */
     private static function identityCcQuery(Proposal $proposal)
     {
         $proposal->loadProposalDetails();
-        $holderIds = $proposal->proposalDetails?->accountHolders()->pluck('id') ?? collect();
+        $holders = $proposal->proposalDetails?->accountHolders()->get(['id', 'identity_document_type']) ?? collect();
 
-        return Document::whereIn('account_holder_id', $holderIds)
-            ->where('document_type', 'cc')
-            ->where('is_sensitive', true)
-            ->where(fn ($q) => $q->where('identity_document_type', 'cc')->orWhereNull('identity_document_type'))
+        return \App\Support\HolderIdentity::onFileQuery($holders)
             ->whereNull('purged_at');
     }
 
@@ -730,7 +802,7 @@ class FundingDocumentRequestService
             $locked = Proposal::whereKey($proposal->id)->lockForUpdate()->first();
             $state = $locked ? self::staffAdvanceState($locked) : null;
             if ($state === null) {
-                return 'A documentação já não está à espera do cliente, ou falta algum documento obrigatório.';
+                return 'Esta ação só está disponível com o processo em «Documentos requisitados», antes de o cliente submeter.';
             }
             if ($state['blocker'] !== null) {
                 return $state['blocker'];
@@ -918,7 +990,7 @@ class FundingDocumentRequestService
                 $sentToClient = EmailNotificationService::send(
                     'funding_documents_rejected',
                     $sharedPayload + [
-                        'upload_url'        => route('public.docs.show', ['token' => $proposal->docs_request_token]),
+                        'upload_url'        => \App\Support\AppUrl::route('public.docs.show', ['token' => $proposal->docs_request_token]),
                         'rgpd_withdraw_url' => ProposalRgpdConsent::withdrawUrlForProposal($proposal),
                     ],
                     $proposal,
@@ -937,7 +1009,7 @@ class FundingDocumentRequestService
         // and Meta rejects parameters containing newlines. The link carries it —
         // the public upload page renders the note at the top.
         $financingLabel = FinancingType::labelOrGeneric($details?->financing_type);
-        $uploadUrl = route('public.docs.show', ['token' => $proposal->docs_request_token]);
+        $uploadUrl = \App\Support\AppUrl::route('public.docs.show', ['token' => $proposal->docs_request_token]);
 
         WhatsAppService::sendToHolder(
             $firstHolder,
@@ -955,7 +1027,7 @@ class FundingDocumentRequestService
             EmailNotificationService::send(
                 'funding_documents_rejected_consultant',
                 $sharedPayload + [
-                    'proposal_detail_url' => url("/processos/detalhe/{$proposal->id}"),
+                    'proposal_detail_url' => url("/processos/detalhe/{$proposal->detailKey()}"),
                 ],
                 $proposal
             );
@@ -1025,7 +1097,7 @@ class FundingDocumentRequestService
                     // The client re-submits through the same upload page the docs
                     // request used, when it is still open.
                     'upload_url'      => $proposal->docs_request_token
-                        ? route('public.docs.show', ['token' => $proposal->docs_request_token])
+                        ? \App\Support\AppUrl::route('public.docs.show', ['token' => $proposal->docs_request_token])
                         : null,
                     'rgpd_withdraw_url' => ProposalRgpdConsent::withdrawUrlForProposal($proposal),
                 ],
@@ -1116,16 +1188,13 @@ class FundingDocumentRequestService
     }
 
     /**
-     * The required-document rows of the analysis list a type is served. A type
-     * with no list of its own («Crédito ao Consumo», legacy free-text types) gets
-     * the «Crédito Pessoal» list, exactly as the client page, the validation
-     * summary and the request email do.
+     * The required-document rows of the analysis list a type is served, by the
+     * mode chosen on Documentos Exigidos — exactly as the client page, the
+     * validation summary and the request email do.
      */
     public static function requiredRowsForType(?string $financingType): \Illuminate\Support\Collection
     {
-        $rows = FundingRequiredDocument::forType((string) $financingType)->get();
-
-        return $rows->isEmpty() ? FundingRequiredDocument::forType('Crédito Pessoal')->get() : $rows;
+        return \App\Support\FundingDocumentsMode::rows($financingType);
     }
 
     /**
@@ -1146,6 +1215,7 @@ class FundingDocumentRequestService
         $foreignSlotIds = Document::where('proposal_id', $proposal->id)
             ->whereNotNull('funding_required_document_id')
             ->outsidePropertySlots()
+            ->outsideExtraSlots() // LF-1101: os pedidos do processo não são de tipo nenhum
             ->whereNotIn('funding_required_document_id', $currentIds)
             ->pluck('funding_required_document_id')
             ->unique()
@@ -1166,7 +1236,8 @@ class FundingDocumentRequestService
      * exclusive to the other type is deleted ($deleteExclusive, the type-change
      * flow) or kept as an ad-hoc attachment with no slot (the LF-100475 repair:
      * nobody chose to discard those files there). Property documents (LF-1460)
-     * never depend on the type and are never touched. Ad-hoc attachments
+     * and the process's «Outros documentos» requests (LF-1101) never depend on
+     * the type and are never touched. Ad-hoc attachments
      * (no slot) are always kept.
      *
      * Only database writes happen here, so the caller can run it inside its
@@ -1184,6 +1255,7 @@ class FundingDocumentRequestService
         $slotDocs = Document::where('proposal_id', $proposal->id)
             ->whereNotNull('funding_required_document_id')
             ->outsidePropertySlots()
+            ->outsideExtraSlots() // LF-1101: nem se re-ligam nem se apagam
             ->whereNotIn('funding_required_document_id', $newRows->pluck('id')->all())
             ->get();
 

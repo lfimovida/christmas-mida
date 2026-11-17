@@ -26,11 +26,32 @@ export const Link = () => null;
 export const Head = () => null;
 `;
 
+// LF-100369 B4: o pop-up é o `@/Components/Modal` (Headless UI), que monta num
+// portal e sem DOM não desenha nada. Aqui entra um duplo que cumpre o CONTRATO
+// do Modal — `show` falso = nada; role="dialog" + aria-modal com o nome do
+// `labelledBy`; Esc → `onClose` (ou `onEscape` se não for `closeable`);
+// `initialFocus` recebe o foco ao abrir. O que se testa é o pop-up.
+const MODAL_STUB = `
+import React, { useEffect } from 'react';
+export default function Modal({ show = false, children, closeable = true, onClose = () => {}, onEscape, labelledBy, initialFocus }) {
+    useEffect(() => {
+        if (!show || typeof document === 'undefined' || typeof document.addEventListener !== 'function') return undefined;
+        const onKey = (e) => { if (e.key === 'Escape') { if (closeable) onClose(); else if (onEscape) onEscape(); } };
+        document.addEventListener('keydown', onKey);
+        return () => document.removeEventListener('keydown', onKey);
+    }, [show, closeable, onClose, onEscape]);
+    useEffect(() => { if (show) initialFocus?.current?.focus?.(); }, [show]);
+    return show ? React.createElement('div', { role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': labelledBy }, children) : null;
+}
+`;
+
 globalThis.route = (name) => '/__route__/' + name;
 
 const dir = bundleDir('atrisk-list-');
 const stub = join(dir, 'inertia-stub.js');
 writeFileSync(stub, INERTIA_STUB);
+const modalStub = join(dir, 'modal-stub.jsx');
+writeFileSync(modalStub, MODAL_STUB);
 const out = join(dir, 'popup.mjs');
 
 await build({
@@ -43,7 +64,7 @@ await build({
     logLevel: 'silent',
     define: { 'import.meta.env': '{}' },
     external: ['react', 'react-dom', 'react/jsx-runtime'],
-    alias: { '@': join(root, 'resources/js'), '@inertiajs/react': stub },
+    alias: { '@': join(root, 'resources/js'), '@inertiajs/react': stub, '@/Components/Modal': modalStub },
     loader: { '.jsx': 'jsx', '.js': 'jsx' },
 });
 
@@ -135,8 +156,14 @@ test('cada linha tem a cor do seu nível; a caixa não herda o vermelho do cance
     assert.ok(!late.props.style.background.includes(RED), 'o atraso inicial não é vermelho');
     assert.notStrictEqual(late21.props.style.background, late.props.style.background, 'níveis diferentes, cores diferentes');
 
+    // A caixa é o elemento com fundo próprio que contém o título (as linhas
+    // também têm fundo, mas não contêm o título) — dentro do diálogo, seja ele
+    // o próprio painel ou um invólucro lá dentro.
     const dialog = all(tree, (n) => n.props?.role === 'dialog')[0];
-    assert.ok(!dialog.props.style.background.includes(RED), 'a caixa da lista é neutra');
+    const boxes = [dialog, ...all(dialog, () => true)]
+        .filter((n) => n.props?.style?.background && all(n, (c) => c.type === 'h2').length > 0);
+    assert.strictEqual(boxes.length, 1, 'âncora: uma caixa com fundo à volta do título');
+    assert.ok(!boxes[0].props.style.background.includes(RED), 'a caixa da lista é neutra');
 });
 
 test('as fechadas hoje não voltam', () => {

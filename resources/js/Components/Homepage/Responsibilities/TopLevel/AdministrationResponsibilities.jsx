@@ -12,8 +12,9 @@ import RequiredDocumentsCard from "../../ResponsibilityCards/RequiredDocuments";
 import PostTrainingFollowupCard from "../../ResponsibilityCards/PostTrainingFollowup";
 import NationalRankingCard from "../../ResponsibilityCards/NationalRanking";
 import ResponsibilityCard from "../../ResponsibilityCard";
-import { FaCube } from "react-icons/fa";
+import { FaCube, FaDatabase } from "react-icons/fa";
 import { usePage } from "@inertiajs/react";
+import MidaMeetingsCard from "../../ResponsibilityCards/MidaMeetings";
 
 export default function AdministrationResponsibilities({ isOpen, user, userRole }) {
     const { canManageMidaVisualAssets = false } = usePage().props;
@@ -28,6 +29,11 @@ export default function AdministrationResponsibilities({ isOpen, user, userRole 
         return roleName === 'CEO' || roleName === 'SuperAdmin';
     });
 
+    const isSuperAdmin = user?.roles?.some(role => {
+        const roleName = typeof role === 'string' ? role : role?.name;
+        return roleName === 'SuperAdmin';
+    });
+
     const canManageHomepageContent = user?.roles?.some(role => {
         const roleName = typeof role === 'string' ? role : role?.name;
         return roleName === 'CEO' || roleName === 'SuperAdmin' || roleName === 'MarketingDirector';
@@ -37,6 +43,7 @@ export default function AdministrationResponsibilities({ isOpen, user, userRole 
 
     return (
         <ResponsibilityContainer isOpen={isOpen}>
+            <MidaMeetingsCard />
             {<DashboardCard
                 title={getAdministrationDashboardTile()}
                 specificRoute="dashboard.analyse"
@@ -53,6 +60,7 @@ export default function AdministrationResponsibilities({ isOpen, user, userRole 
             {canManageHomepageContent && <MarketingConsentsCard />}
             {canManageHomepageContent && <HomepageContentCard />}
             {isCEO && <GeneralSettingsCard />}
+            {isSuperAdmin && <ResponsibilityCard Icon={FaDatabase} title="Fontes da Mida" onClick={route("admin.mida.sources.index")} />}
             {canManageMidaVisualAssets && <ResponsibilityCard Icon={FaCube} title="Assets visuais da Mida" onClick={route("admin.mida-assets.index")} />}
             {isCEO && <CreditSimulatorSettingsCard />}
             {/* Stays here, and not under Gestão Imobiliário, because the screen

@@ -173,10 +173,8 @@ export default function Create({ auth, allUsers = [], teamDirectors = [], junior
                 <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
                     {/* Page Header */}
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 mb-6">
-                        <h2 className="font-semibold text-2xl text-gray-800 leading-tight">Criar Novo Candidato</h2>
-                        <Link href={route('academy.candidates.index')}>
-                            <SecondaryButton>Voltar</SecondaryButton>
-                        </Link>
+                        <h2 className="font-semibold text-2xl text-neutral-900 leading-tight">Criar Novo Candidato</h2>
+                        <SecondaryButton href={route('academy.candidates.index')}>Voltar</SecondaryButton>
                     </div>
 
                     <form onSubmit={handleSubmit}>
@@ -396,7 +394,7 @@ export default function Create({ auth, allUsers = [], teamDirectors = [], junior
                                             <option key={role} value={role}>{role}</option>
                                         ))}
                                     </SelectInput>
-                                    <p className="mt-1 text-xs text-neutral-500">
+                                    <p className="mt-1 text-xs text-neutral-600">
                                         Ao seu nível pode recrutar para: {allowedTargetRoles.length > 0 ? allowedTargetRoles.join(', ') : 'nenhum cargo'}.
                                     </p>
                                     <InputError message={errors.cargo_pretendido} />

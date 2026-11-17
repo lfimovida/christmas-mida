@@ -13,6 +13,7 @@ import CheckboxInput from "@/Components/CheckboxInput";
 import SingleSelectionInput from "@/Components/SingleSelectionInput";
 import PhotoUpload from "@/Components/PhotoUpload";
 import { format } from 'date-fns';
+import { scrollToFirstError } from "@/lib/scrollToFirstError";
 
 
 const ChooseRoleContainer = ({ data, roles, handleRoleChoice, errors, onPhotoChange }) => {
@@ -98,8 +99,11 @@ export default function Create({
 
     const submit = (e) => {
         e.preventDefault();
+        const form = e.currentTarget;
         post(route("staff.store"), {
             forceFormData: true,
+            // LF-100787 — no telemóvel o erro do cargo fica longe do «Submeter».
+            onError: () => scrollToFirstError(form),
         });
     };
 
@@ -211,7 +215,7 @@ export default function Create({
                                 <PhoneNumberInput
                                     id="phone_number"
                                     name="phone_number"
-                                    title="Contato Telefónico"
+                                    title="Contacto telefónico"
                                     onChange={(e) =>
                                         setData("phone_number", e.target.value)
                                     }
@@ -342,7 +346,7 @@ export default function Create({
                                                 optional={true}
                                                 errorMessage={errors.default_credit_manager}
                                             />
-                                            <p className="text-xs text-gray-500 mt-1">
+                                            <p className="text-xs text-neutral-600 mt-1">
                                                 Os processos de crédito criados por este agente ficam automaticamente atribuídos a esta Gestor(a) de Crédito. Não altera processos já existentes.
                                             </p>
                                         </div>

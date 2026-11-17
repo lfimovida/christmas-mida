@@ -22,6 +22,10 @@ import ContactPreferenceModal, { useContactPreference } from "./ContactPreferenc
 import { fetchWithCsrfRetry } from "@/lib/fetchWithCsrfRetry";
 import InputError from "../InputError";
 import { validateVpForm, erroredFieldLabels, serverFieldErrors } from "@/lib/vpFormRules";
+import { simulatorFailureContact } from "@/lib/simulatorFailureContact";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
+import { pushUrlKeepingPage } from "@/lib/historyGuard";
 
 export default function SimulatorVP({
     paymentSplittings,
@@ -96,7 +100,7 @@ export default function SimulatorVP({
     // the heading stays at the same pixel across the swap (123 → 128 before).
     const resultsSlotProps = {
         align: "left",
-        wrapperClassName: "mt-8 mb-12 pt-8 md:pt-16 lg:pt-32 px-4 md:px-8 lg:px-40 bg-gradient-to-br from-lf-blue to-lf-light-blue",
+        wrapperClassName: "mt-8 mb-12 pt-8 md:pt-16 lg:pt-32 px-4 md:px-8 lg:px-40 bg-gradient-to-br",
     };
     useEffect(() => {
         if (resultsSlot === "loading" && resultsRef.current) {
@@ -153,6 +157,14 @@ export default function SimulatorVP({
         setFieldErrors(validation.errors);
         if (!validation.isValid) {
             handleToast({ type: 'warning', ...validation.toast });
+            // LF-100369 D15 — o foco ficava no «Simular»; vai para o primeiro
+            // campo assinalado (os campos base marcam-se com aria-invalid).
+            const form = e.currentTarget;
+            setTimeout(() => {
+                const el = form?.querySelector?.('[aria-invalid="true"]');
+                el?.focus();
+                el?.scrollIntoView?.({ block: "center", behavior: "smooth" });
+            }, 0);
             return;
         }
 
@@ -272,7 +284,7 @@ export default function SimulatorVP({
 
             // Update URL for Google Analytics tracking (public simulator only)
             if (isPublic) {
-                window.history.pushState({}, '', '/simulacao-concluida-vida-pleno');
+                pushUrlKeepingPage('/simulacao-concluida-vida-pleno');
             }
 
             // Track conversion for public simulator
@@ -560,7 +572,7 @@ export default function SimulatorVP({
             <div className={`w-full mt-2 pb-2 flex justify-between ${isDisabled ? 'opacity-75' : ''}`}>
                 <CheckboxInput
                     name={labelText}
-                    labelTextColor={isDisabled ? "text-gray-500" : "text-primary"}
+                    labelTextColor={isDisabled ? "text-neutral-600" : "text-primary"}
                     onChange={() => {
                         if (!isDisabled) {
                             handleCoveragesChange(String(coverageCode));
@@ -582,13 +594,7 @@ export default function SimulatorVP({
             {loading && <Loader></Loader>}
             <GuestLayout title="Simulador Vida Pleno">
                 <div className="pt-16 sm:pt-20 md:pt-12 px-4 md:px-8 lg:px-40">
-                    <section className="flex justify-center">
-                        <div className="w-full flex justify-between items-center">
-                            <span className="uppercase font-black text-2xl md:text-4xl lg:text-5xl text-primary">
-                                SIMULADOR VIDA PLENO
-                            </span>
-                        </div>
-                    </section>
+                    {/* LF-100369 F2 — o título já é o <h1> do GuestLayout; o repetido saiu. */}
 
                     <form onSubmit={handleSubmit}>
                         {isPublic && (
@@ -634,19 +640,19 @@ export default function SimulatorVP({
                                 ageLimits={ageLimits}
                             />
                         </section>
-                        <div className="w-full flex flex-col md:flex-row p-4 md:p-8 bg-white rounded-3xl">
+                        <div className="w-full flex flex-col md:flex-row p-4 md:p-8 bg-white rounded-2xl">
                             <div className="w-full md:w-1/2 p-2 md:p-4">
                                 <div className="w-full pb-2 text-primary flex flex-col md:flex-row justify-between gap-2 md:gap-0">
                                     <div className="pt-2 md:pt-4 pb-2 md:pb-4">
                                         Capital Seguro
                                     </div>
                                     <div className="w-full md:w-2/4 relative">
-                                        <span className="absolute right-3 top-2/4 transform -translate-y-2/4 text-lf-bold font-bold">
+                                        <span className="absolute right-3 top-2/4 transform -translate-y-2/4 font-bold">
                                             €
                                         </span>
                                         <NumberInput
                                             name="capital"
-                                            className={`bg-gray-200 text-primary p-4 font-semibold placeholder:font-light placeholder:text-primary`}
+                                            className={`bg-neutral-100 text-primary p-4 font-semibold placeholder:font-light placeholder:text-primary`}
                                             placeholder="0"
                                             onChange={handleInputChange}
                                             value={formData.capital}
@@ -654,7 +660,7 @@ export default function SimulatorVP({
                                             errorPositionBottom
                                         ></NumberInput>
                                         {minCapital && (
-                                            <small className="text-gray-500 text-xs mt-1 block">
+                                            <small className="text-neutral-600 text-xs mt-1 block">
                                                 Mínimo: {new Intl.NumberFormat("pt-PT").format(minCapital)} €
                                             </small>
                                         )}
@@ -679,7 +685,7 @@ export default function SimulatorVP({
                                     <div className="w-full md:w-2/4 relative">
                                         <DateInput
                                             name="date"
-                                            className={`bg-gray-200 text-primary p-4 ${
+                                            className={`bg-neutral-100 text-primary p-4 ${
                                                 formData.date !== "" &&
                                                 "font-semibold"
                                             }`}
@@ -705,10 +711,10 @@ export default function SimulatorVP({
                                             return (
                                                 <ButtonStyle1
                                                     key={index}
-                                                    styleDefault={`bg-gray-200 ${
+                                                    styleDefault={`bg-neutral-100 ${
                                                         isActive
                                                             ? "bg-blue-500 text-white"
-                                                            : "text-gray-700 text-primary"
+                                                            : "text-neutral-800 text-primary"
                                                     }`}
                                                     click={() =>
                                                         handleChange(
@@ -726,10 +732,10 @@ export default function SimulatorVP({
                                 </div>
                             </div>
                         </div>
-                        <div className="w-full flex p-2 pt-8 font-bold text-primary rounded-3xl">
+                        <div className="w-full flex p-2 pt-8 font-bold text-primary rounded-2xl">
                             <p>Coberturas</p>
                         </div>
-                        <div className="w-full mb-12 flex flex-col md:flex-row bg-white rounded-3xl">
+                        <div className="w-full mb-12 flex flex-col md:flex-row bg-white rounded-2xl">
                             <div className="p-4 md:p-6 w-full md:w-1/2">
                                 <div>
                                     {[
@@ -756,7 +762,7 @@ export default function SimulatorVP({
                                         }
                                     >
                                         <Checkbox
-                                            className="bg-gray-100 p-3 checked:bg-primary cursor-pointer"
+                                            className="bg-neutral-50 p-3 checked:bg-primary cursor-pointer"
                                             onChange={() =>
                                                 handleCoveragesChange(
                                                     getValueFromCoverage(
@@ -783,7 +789,7 @@ export default function SimulatorVP({
                                         }
                                     >
                                         <Checkbox
-                                            className="bg-gray-100 p-3 checked:bg-primary cursor-pointer"
+                                            className="bg-neutral-50 p-3 checked:bg-primary cursor-pointer"
                                             onChange={() =>
                                                 handleCoveragesChange(
                                                     getValueFromCoverage(
@@ -826,12 +832,12 @@ export default function SimulatorVP({
                                 <div className="text-primary pb-2 flex flex-col md:flex-row justify-between items-start md:items-center gap-2 md:gap-0">
                                     <CheckBoxItem item="Subsídio Diário por Hospitalização por Acidente" />
                                     <div className="relative w-full md:w-1/3 flex items-center">
-                                        <span className="absolute right-3 top-2/4 transform -translate-y-2/4 text-lf-bold font-bold">
+                                        <span className="absolute right-3 top-2/4 transform -translate-y-2/4 font-bold">
                                             €
                                         </span>
                                         <NumberInput
                                             name={"risk18value"}
-                                            className={`bg-gray-200 text-primary p-4 font-semibold placeholder:font-light placeholder:text-primary`}
+                                            className={`bg-neutral-100 text-primary p-4 font-semibold placeholder:font-light placeholder:text-primary`}
                                             placeholder="0"
                                             onChange={handleInputChange}
                                             value={formData.risk18value}
@@ -852,7 +858,7 @@ export default function SimulatorVP({
                                                 name="risk52Value"
                                                 value={formData.risk52Value || ''}
                                                 onChange={handleInputChange}
-                                                className="bg-gray-200 text-primary p-4 font-semibold w-full rounded-lg"
+                                                className={cn(fieldClass({ size: "lg" }), "pr-10 w-full")}
                                             >
                                                 <option value="">Selecione %</option>
                                                 {getValidRisk52Codes().map((code) => {
@@ -931,7 +937,7 @@ export default function SimulatorVP({
                         <div className="w-full pb-8 md:pb-12 flex justify-center">
                             <Button
                                 type="submit"
-                                className="bg-accent hover:bg-lf-blue text-white p-3 md:p-4 text-lg md:text-2xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
+                                className="bg-accent hover:bg-accent-hover text-accent-foreground p-3 md:p-4 text-lg md:text-2xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
                             >
                                 Simular
                             </Button>
@@ -940,7 +946,9 @@ export default function SimulatorVP({
                 </div>
                 <div ref={resultsRef}>
                 {resultsSlot === "loading" && <SimulatorResultSkeleton {...resultsSlotProps} />}
-                {resultsSlot === "error" && <SimulatorResultError {...resultsSlotProps} />}
+                {/* LF-100369 D14 — a razão do servidor (ex.: recusa da seguradora)
+                    no painel, como no Vida Habitação; antes era a genérica. */}
+                {resultsSlot === "error" && <SimulatorResultError contact={simulatorFailureContact({ isPublic, consultor, aboutUrl: route("about") })} {...resultsSlotProps} message={simulationError?.message || undefined} />}
                 {resultsSlot === "results" && (
                     <div className="mt-8 pb-12">
                         <CapitalAdjustmentNotice adjustment={capitalAdjustment} className="mx-4 md:mx-8 lg:mx-40 mb-4" />
@@ -955,7 +963,7 @@ export default function SimulatorVP({
                                 setResultData(null);
                                 // Restore original URL for Google Analytics tracking (public simulator only)
                                 if (isPublic) {
-                                    window.history.pushState({}, '', '/publico/simular/vida-pleno');
+                                    pushUrlKeepingPage('/publico/simular/vida-pleno');
                                 }
                             }}
                             ref={printRef} 

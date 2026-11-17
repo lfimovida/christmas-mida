@@ -6,7 +6,7 @@ import SecondaryButton from "@/Components/SecondaryButton";
 import SingleSelectionInput from "@/Components/SingleSelectionInput";
 import BackButton from "@/Components/BackButton";
 import { handleToast } from "@/Components/toast";
-import { saveDraftFromSession, isLocalStorageAvailable } from "@/Utils/draftStorage";
+import { saveDraftFromSession } from "@/Utils/draftStorage";
 
 const boolToDisplayValue = (val) => {
     if (val === true) return "Sim";
@@ -58,7 +58,7 @@ export default function PolicyholderQuestion({ auth, stepData, previousRoute }) 
                         errors.is_first_insured && "Escolha uma das opções"
                     }
                 />
-                <p className="mt-2 text-xs text-gray-500">
+                <p className="mt-2 text-xs text-neutral-600">
                     Responda "Sim" apenas se o tomador for uma pessoa singular que se vai segurar a si próprio. Caso contrário, responda "Não".
                 </p>
 
@@ -68,18 +68,10 @@ export default function PolicyholderQuestion({ auth, stepData, previousRoute }) 
                         type="button" 
                         onClick={async (e) => {
                             e.preventDefault();
-                            if (!isLocalStorageAvailable()) {
-                                handleToast({
-                                    message: 'O armazenamento local não está disponível. Não é possível guardar rascunhos.',
-                                    type: 'error',
-                                });
-                                return;
-                            }
-                            
                             try {
                                 await saveDraftFromSession(data, 'proposal.policyholder-question');
                                 handleToast({
-                                    message: 'Rascunho guardado localmente com sucesso!',
+                                    message: 'Rascunho guardado na sua conta.',
                                     type: 'success',
                                 });
                             } catch (error) {

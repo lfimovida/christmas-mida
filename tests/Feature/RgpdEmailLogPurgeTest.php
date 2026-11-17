@@ -90,6 +90,12 @@ class RgpdEmailLogPurgeTest extends TestCase
         $this->assertSame(RgpdConsentWithdrawalService::RESULT_OK, $result);
 
         $rows = DB::table('proposal_email_logs')->where('proposal_id', $proposal->id)->get();
+
+        // LF-1598: o aviso aos bancos está ligado de origem e este processo
+        // enviou a um banco, por isso há UMA linha do aviso (a do serviço, não
+        // uma segunda do listener). As 2 linhas de antes mantêm-se.
+        $this->assertCount(1, $rows->where('email_type_key', RgpdConsentWithdrawalService::BANK_NOTICE_KEY));
+        $rows = $rows->where('email_type_key', '!=', RgpdConsentWithdrawalService::BANK_NOTICE_KEY);
         $this->assertCount(2, $rows);
 
         foreach ($rows as $row) {
@@ -391,6 +397,24 @@ class RgpdEmailLogPurgeTest extends TestCase
     }
 
     /** @return array{0: Proposal, 1: ProposalRgpdConsent} */
+    public function test_withdrawal_clears_both_scenario_fingerprints(): void
+    {
+        // LF-100522: num cenário sem tipo a impressão era o nome livre do
+        // separador (o GC pode tê-lo posto com o nome do cliente).
+        [$proposal, $consent] = $this->makeConsentedProcess();
+        $proposal->forceFill([
+            'bank_choice_scenario_fingerprint'   => 'name:Joana Martins',
+            'bank_selected_scenario_fingerprint' => 'name:Joana Martins',
+        ])->save();
+
+        $result = RgpdConsentWithdrawalService::withdraw($consent, '245678913', Request::create('/', 'POST'));
+        $this->assertSame(RgpdConsentWithdrawalService::RESULT_OK, $result);
+
+        $fresh = $proposal->fresh();
+        $this->assertNull($fresh->bank_choice_scenario_fingerprint);
+        $this->assertNull($fresh->bank_selected_scenario_fingerprint);
+    }
+
     private function makeConsentedProcess(): array
     {
         // Both statuses the flow needs: the one the process starts on, and the

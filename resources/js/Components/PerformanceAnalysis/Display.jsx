@@ -19,7 +19,7 @@ export default function PerformanceAnalysis({ team, teamObjectives }) {
     };
 
     return (
-        <div className="py-12 px-12 bg-white rounded-3xl rounded-tr-none flex flex-col">
+        <div className="py-12 px-12 bg-white rounded-2xl rounded-tr-none flex flex-col">
             <form onSubmit={submit}>
                 <div className={`grid grid-cols-2`}>
                     <div>
@@ -48,14 +48,14 @@ export default function PerformanceAnalysis({ team, teamObjectives }) {
                             <p>
                                 <b>QUAL O OBJETIVO, EM API, DA SUA EQUIPA</b>
                             </p>
-                            <p className="text-accent font-bold text-4xl">
+                            <p className="text-accent-ink font-bold text-4xl">
                                 {teamObjectives.api} APIs
                             </p>
                             <br />
                             <p>
                                 <b>QUAL O OBJETIVO, EM ROYALS, DA SUA EQUIPA</b>
                             </p>
-                            <p className="text-accent font-bold text-4xl">
+                            <p className="text-accent-ink font-bold text-4xl">
                                 {teamObjectives.rgpds} RGPDs
                             </p>
                             <br />

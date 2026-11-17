@@ -47,26 +47,26 @@ export default function PolicyPriceHistory({ priceHistory }) {
     if (!priceHistory || priceHistory.length === 0) return null;
 
     return (
-        <div className="mt-4 border border-gray-200 rounded-xl overflow-hidden">
+        <div className="mt-4 border border-neutral-100 rounded-2xl overflow-hidden">
             <button
                 type="button"
                 onClick={() => setOpen((v) => !v)}
-                className="w-full flex items-center justify-between px-4 py-3 bg-gray-50 hover:bg-gray-100 transition-colors text-left"
+                className="w-full flex items-center justify-between px-4 py-3 bg-neutral-50 hover:bg-neutral-100 transition-colors text-left"
             >
-                <span className="text-sm font-semibold text-gray-700">
+                <span className="text-sm font-semibold text-neutral-800">
                     Histórico de Preços ({priceHistory.length} {priceHistory.length === 1 ? "entrada" : "entradas"})
                 </span>
                 {open ? (
-                    <IoChevronUp className="text-gray-500 shrink-0" />
+                    <IoChevronUp className="text-neutral-600 shrink-0" />
                 ) : (
-                    <IoChevronDown className="text-gray-500 shrink-0" />
+                    <IoChevronDown className="text-neutral-600 shrink-0" />
                 )}
             </button>
 
             {open && (
                 <div className="overflow-x-auto">
                     <table className="w-full text-sm">
-                        <thead className="text-xs text-gray-500 uppercase bg-gray-50 border-b border-gray-200">
+                        <thead className="text-xs text-neutral-600 uppercase bg-neutral-50 border-b border-neutral-100">
                             <tr>
                                 <th className="px-4 py-2 text-left">Data Efetiva</th>
                                 <th className="px-4 py-2 text-right">API Base</th>
@@ -75,17 +75,17 @@ export default function PolicyPriceHistory({ priceHistory }) {
                                 <th className="px-4 py-2 text-left">Fonte</th>
                             </tr>
                         </thead>
-                        <tbody className="divide-y divide-gray-100">
+                        <tbody className="divide-y divide-neutral-50">
                             {priceHistory.map((entry, i) => {
                                 const base = parseFloat(entry.base_api || 0);
                                 const comp = parseFloat(entry.complementary_api || 0);
                                 return (
-                                    <tr key={i} className="hover:bg-gray-50">
-                                        <td className="px-4 py-2 text-gray-700">{fmtDate(entry.effective_date)}</td>
+                                    <tr key={i} className="hover:bg-neutral-50">
+                                        <td className="px-4 py-2 text-neutral-800">{fmtDate(entry.effective_date)}</td>
                                         <td className="px-4 py-2 text-right font-mono">{fmt(base)}</td>
                                         <td className="px-4 py-2 text-right font-mono">{fmt(comp)}</td>
                                         <td className="px-4 py-2 text-right font-mono font-semibold">{fmt(base + comp)}</td>
-                                        <td className="px-4 py-2 text-gray-500 text-xs">
+                                        <td className="px-4 py-2 text-neutral-600 text-xs">
                                             {sourceLabel(entry.source)}
                                         </td>
                                     </tr>

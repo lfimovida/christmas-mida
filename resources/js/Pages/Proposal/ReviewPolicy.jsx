@@ -4,14 +4,18 @@ import { Head, Link, router } from "@inertiajs/react";
 import InputReadOnly from "@/Components/Proposals/Review/InputReadOnly";
 import PolicyPriceHistory from "@/Components/PolicyPriceHistory";
 import PolicyNumberHistory from "@/Components/PolicyNumberHistory";
+import MbReceiptsTable from "@/Components/MbReceiptsTable";
 import { handleToast } from "@/Components/toast";
 import { Pencil } from "lucide-react";
+import Modal from "@/Components/Modal";
+import { Button } from "@/Components/ui/button";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
+import { POLICY_STATUS_TONE, statusBadge } from "@/lib/statusStyles";
 
-const statusColors = {
-    active: "bg-green-100 text-green-800",
-    cancelled: "bg-red-100 text-red-800",
-    suspended: "bg-yellow-100 text-yellow-800",
-};
+const statusColors = Object.fromEntries(
+    Object.keys(POLICY_STATUS_TONE).map((k) => [k, statusBadge(POLICY_STATUS_TONE, k)]),
+);
 
 function formatDate(dateStr) {
     if (!dateStr) return "—";
@@ -27,7 +31,7 @@ function formatCurrency(value) {
     }) + " €";
 }
 
-export default function ReviewPolicy({ auth, policy, userRole, numberHistory = [], clientContact = null }) {
+export default function ReviewPolicy({ auth, policy, userRole, numberHistory = [], clientContact = null, mbReceipts = [] }) {
     if (!policy) return null;
 
     // Only CEO and AdministrativeCoordinator can rename a policy. The rule is
@@ -75,7 +79,7 @@ export default function ReviewPolicy({ auth, policy, userRole, numberHistory = [
     const splitting = policy.payment_splitting;
     const meta = policy.import_metadata;
     const statusKey = status?.slug || "active";
-    const statusColor = statusColors[statusKey] || "bg-gray-100 text-gray-800";
+    const statusColor = statusColors[statusKey] || "bg-neutral-50 text-neutral-900";
 
     return (
         <AuthenticatedLayout user={auth.user}>
@@ -87,11 +91,11 @@ export default function ReviewPolicy({ auth, policy, userRole, numberHistory = [
                     <div className="flex items-center gap-4">
                         <button
                             onClick={() => window.history.back()}
-                            className="text-accent hover:text-accent/80 text-sm font-medium"
+                            className="text-accent-ink hover:text-accent-ink/80 text-sm font-medium"
                         >
                             &larr; Voltar
                         </button>
-                        <h1 className="text-2xl font-bold text-accent">
+                        <h1 className="text-2xl font-bold text-accent-ink">
                             Detalhes da Apólice
                         </h1>
                     </div>
@@ -101,23 +105,22 @@ export default function ReviewPolicy({ auth, policy, userRole, numberHistory = [
                 </div>
 
                 {/* Policy info */}
-                <div className="bg-white rounded-xl shadow p-6 mb-6">
-                    <h2 className="text-lg font-semibold text-accent mb-4">Informação da Apólice</h2>
+                <div className="bg-white rounded-2xl shadow-sm p-6 mb-6">
+                    <h2 className="text-lg font-semibold text-accent-ink mb-4">Informação da Apólice</h2>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div className="flex items-end gap-2">
                             <div className="flex-1">
                                 <InputReadOnly title="Número da Apólice" value={policy.number || "—"} />
                             </div>
                             {canEditNumber && (
-                                <button
+                                <Button variant="secondary" size="sm" className="mb-1 gap-1.5"
                                     type="button"
                                     onClick={() => { setNewNumber(policy.number || ""); setEditError(""); setIsEditOpen(true); }}
                                     title="Editar número da apólice"
-                                    className="mb-1 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-accent border border-accent/40 bg-accent/5 rounded-md hover:bg-accent/10 hover:border-accent transition-colors"
                                 >
                                     <Pencil size={14} />
                                     Editar número
-                                </button>
+                                </Button>
                             )}
                         </div>
                         <InputReadOnly title="Estado" value={status?.name || "—"} />
@@ -139,8 +142,8 @@ export default function ReviewPolicy({ auth, policy, userRole, numberHistory = [
                 </div>
 
                 {/* API values */}
-                <div className="bg-white rounded-xl shadow p-6 mb-6">
-                    <h2 className="text-lg font-semibold text-accent mb-4">Valores API</h2>
+                <div className="bg-white rounded-2xl shadow-sm p-6 mb-6">
+                    <h2 className="text-lg font-semibold text-accent-ink mb-4">Valores API</h2>
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                         <InputReadOnly title="API Base" value={formatCurrency(policy.base_api)} />
                         <InputReadOnly title="API Complementar" value={formatCurrency(policy.complementary_api)} />
@@ -155,8 +158,8 @@ export default function ReviewPolicy({ auth, policy, userRole, numberHistory = [
 
                 {/* Agent info */}
                 {agent && (
-                    <div className="bg-white rounded-xl shadow p-6 mb-6">
-                        <h2 className="text-lg font-semibold text-accent mb-4">Consultor</h2>
+                    <div className="bg-white rounded-2xl shadow-sm p-6 mb-6">
+                        <h2 className="text-lg font-semibold text-accent-ink mb-4">Consultor</h2>
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                             <InputReadOnly title="Nome" value={agent.name || "—"} />
                             <InputReadOnly title="Email" value={agent.email || "—"} />
@@ -167,22 +170,31 @@ export default function ReviewPolicy({ auth, policy, userRole, numberHistory = [
 
                 {/* Price History */}
                 {policy.price_history && policy.price_history.length > 0 && (
-                    <div className="bg-white rounded-xl shadow p-6 mb-6">
-                        <h2 className="text-lg font-semibold text-accent mb-4">Evolução de Preço</h2>
+                    <div className="bg-white rounded-2xl shadow-sm p-6 mb-6">
+                        <h2 className="text-lg font-semibold text-accent-ink mb-4">Evolução de Preço</h2>
                         <PolicyPriceHistory priceHistory={policy.price_history} />
+                    </div>
+                )}
+
+                {/* LF-1140 — receipts Real Vida still has open, with the Multibanco
+                    reference the consultant passes to the client. */}
+                {mbReceipts.length > 0 && (
+                    <div className="bg-white rounded-2xl shadow-sm p-6 mb-6">
+                        <h2 className="text-lg font-semibold text-accent-ink mb-4">Recibos por pagar e referências Multibanco</h2>
+                        <MbReceiptsTable rows={mbReceipts} />
                     </div>
                 )}
 
                 {/* Number-change history */}
                 {numberHistory.length > 0 && (
-                    <div className="bg-white rounded-xl shadow p-6 mb-6">
+                    <div className="bg-white rounded-2xl shadow-sm p-6 mb-6">
                         <PolicyNumberHistory numberHistory={numberHistory} />
                     </div>
                 )}
 
                 {/* Import metadata */}
                 {meta && (
-                    <div className="bg-blue-50 border border-blue-200 rounded-xl p-4 text-sm text-blue-800">
+                    <div className="bg-blue-50 border border-blue-200 rounded-2xl p-4 text-sm text-blue-800">
                         Apólice importada
                         {meta.imported_at && ` em ${formatDate(meta.imported_at)}`}
                         {meta.source_sheet && ` — Folha: ${meta.source_sheet}`}
@@ -190,70 +202,68 @@ export default function ReviewPolicy({ auth, policy, userRole, numberHistory = [
                 )}
             </div>
 
-            {isEditOpen && (
-                <div
-                    className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4"
-                    onClick={() => !saving && setIsEditOpen(false)}
-                >
-                    <div
-                        className="w-full max-w-md bg-white rounded-2xl shadow-xl p-6"
-                        onClick={(e) => e.stopPropagation()}
-                    >
-                        <h3 className="text-lg font-semibold text-accent mb-1">Editar número da apólice</h3>
-                        <p className="text-xs text-gray-500 mb-4">
+            {/* Modal partilhado (LF-100369 B4): Esc e clique fora = Cancelar, nunca a meio do pedido */}
+            <Modal
+                show={isEditOpen}
+                onClose={() => setIsEditOpen(false)}
+                closeable={!saving}
+                maxWidth="md"
+                labelledBy="edit-policy-number-title"
+                panelClassName="mb-0 p-6"
+            >
+                        <h3 id="edit-policy-number-title" className="text-lg font-semibold text-accent-ink mb-1">Editar número da apólice</h3>
+                        <p className="text-xs text-neutral-600 mb-4">
                             A alteração também atualiza as comissões existentes ligadas a este número e fica registada no histórico.
                         </p>
                         <form onSubmit={submitEdit} className="space-y-3">
                             <div>
-                                <label className="block text-xs font-medium text-gray-700 mb-1">Número actual</label>
-                                <div className="text-sm text-gray-800">{policy.number || "—"}</div>
+                                <p className="block text-xs font-medium text-neutral-700 mb-1">Número actual</p>
+                                <div className="text-sm text-neutral-800">{policy.number || "—"}</div>
                             </div>
                             <div>
-                                <label className="block text-xs font-medium text-gray-700 mb-1" htmlFor="policy-new-number">Novo número</label>
+                                <label className="block text-xs font-medium text-neutral-700 mb-1" htmlFor="policy-new-number">Novo número</label>
                                 <input
                                     id="policy-new-number"
                                     type="text"
                                     value={newNumber}
                                     onChange={(e) => setNewNumber(e.target.value)}
                                     autoFocus
-                                    className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-accent focus:border-accent"
+                                    data-autofocus
+                                    className={cn(fieldClass(), "w-full")}
                                 />
                             </div>
                             <div>
-                                <label className="block text-xs font-medium text-gray-700 mb-1" htmlFor="policy-edit-reason">Motivo (opcional)</label>
+                                <label className="block text-xs font-medium text-neutral-700 mb-1" htmlFor="policy-edit-reason">Motivo (opcional)</label>
                                 <input
                                     id="policy-edit-reason"
                                     type="text"
                                     value={reason}
                                     onChange={(e) => setReason(e.target.value)}
                                     placeholder="Ex.: correção de erro na importação, renumeração da seguradora"
-                                    className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-accent focus:border-accent"
+                                    className={cn(fieldClass(), "w-full")}
                                 />
                             </div>
                             {editError && (
-                                <div className="text-sm text-red-600">{editError}</div>
+                                <div role="alert" className="text-sm text-danger">{editError}</div>
                             )}
                             <div className="flex justify-end gap-2 pt-2">
-                                <button
+                                <Button variant="secondary"
                                     type="button"
                                     onClick={() => setIsEditOpen(false)}
                                     disabled={saving}
-                                    className="px-4 py-2 text-sm border border-gray-300 rounded-lg hover:bg-gray-50"
                                 >
                                     Cancelar
-                                </button>
-                                <button
+                                </Button>
+                                <Button
                                     type="submit"
+                                    variant="primary"
                                     disabled={saving}
-                                    className="px-4 py-2 text-sm bg-accent text-white rounded-lg hover:bg-accent/90 disabled:opacity-60"
                                 >
                                     {saving ? "A guardar..." : "Guardar"}
-                                </button>
+                                </Button>
                             </div>
                         </form>
-                    </div>
-                </div>
-            )}
+            </Modal>
         </AuthenticatedLayout>
     );
 }

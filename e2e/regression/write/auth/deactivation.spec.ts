@@ -34,9 +34,9 @@ async function loginAsTarget(browser: Browser): Promise<{ ctx: BrowserContext; p
   return { ctx, page, login };
 }
 
-/** Secção da lista /equipa pelo título («Consultores», «Inativos»). */
+/** Secção da lista /equipa pelo título («Consultores», «Inativos»): um <section> com <h2> (TeamDisplay). */
 function staffSection(page: Page, title: string) {
-  return page.locator(`xpath=//span[normalize-space()="${title}"]/..`);
+  return page.locator('section').filter({ has: page.getByRole('heading', { level: 2, name: title, exact: true }) });
 }
 
 /** Cartão de uma pessoa numa secção (o nome é um span solto; sobe ao cartão). */
@@ -56,11 +56,8 @@ async function searchStaff(page: Page, name: string): Promise<void> {
  */
 async function restoreConsultant(page: Page, editPath: string, onlyIfArchived = false): Promise<void> {
   await gotoReady(page, editPath);
-  const roleBox = (label: string) =>
-    page
-      .locator('div.inline-flex')
-      .filter({ has: page.getByText(label, { exact: true }) })
-      .locator('input[type="checkbox"]');
+  // Cada cargo é um CheckboxInput: <label> à volta da caixa (LF-100369 C2).
+  const roleBox = (label: string) => page.getByRole('checkbox', { name: label, exact: true });
   const consultant = roleBox('Consultor(a)');
   // Rede de segurança: o arquivo pode não ter chegado a gravar.
   if (onlyIfArchived && !(await roleBox('Inativo(a)').isChecked())) return;

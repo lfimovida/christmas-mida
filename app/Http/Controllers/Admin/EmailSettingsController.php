@@ -20,6 +20,14 @@ use Inertia\Response;
 
 class EmailSettingsController extends Controller
 {
+    private const FINANCIAL_ALERT_KEY = 'mida_finance_alert';
+
+    private function rejectFinancialAlertMutation(EmailNotificationType $type): void
+    {
+        if ($type->key === self::FINANCIAL_ALERT_KEY) {
+            throw ValidationException::withMessages(['is_enabled' => 'Os alertas financeiros estão desativados até aprovação operacional.']);
+        }
+    }
     /**
      * Check if user has access to email settings
      */
@@ -54,6 +62,11 @@ class EmailSettingsController extends Controller
                     // LF-100152: o ecrã bloqueia o destinatário «form_email»
                     // nos tipos que servem o cliente.
                     'is_client_facing' => $type->isClientFacing(),
+                    // LF-100188: destinatário principal escolhido pelo envio
+                    // (banco, cliente, o próprio utilizador). A configuração
+                    // define só as cópias — ou nada, quando não as admite.
+                    'fixed_primary_recipient' => $type->fixedPrimaryRecipient(),
+                    'allows_copies' => $type->allowsCopies(),
                     // Whether a WhatsApp template is actually mapped for this
                     // type (LF-152). Without it the page offered "Canal de
                     // Envio" on all 61 enabled types while only two can ever
@@ -101,6 +114,17 @@ class EmailSettingsController extends Controller
             // LF-100383: accessor on RealEstateProcess — the consultant the card
             // shows (assigned, else creator), else the CEO.
             'responsible_consultant_id' => 'Consultor Responsável (atribuído → criador → CEO)',
+            // LF-100445 + LF-100512: both AcademyVideoGeneration (video asked of Mida)
+            // and MidaMeeting (Mida sent to a meeting) keep the requester in
+            // `requested_by`; the key is the model column the recipient is read
+            // from, so it cannot be renamed. One key, one label naming both —
+            // a duplicate array key silently kept only the last one. Without the
+            // entry the page shows the stored field as "no field chosen" and an
+            // edit silently drops the recipient (same trap as LF-148).
+            'requested_by' => 'Quem pediu (vídeo da Mida / Mida à reunião)',
+            // LF-1138: o diretor dono do candidato (AcademyCandidate) — a
+            // candidatura feita no microsite dele.
+            'owner_id' => 'Diretor Dono do Candidato',
             'form_email' => 'Email do Formulário (dinâmico)', // Only shown for recruitment_candidate_confirmation in frontend
         ];
 
@@ -255,6 +279,7 @@ class EmailSettingsController extends Controller
         ]);
 
         $notificationType = EmailNotificationType::findOrFail($id);
+        $this->rejectFinancialAlertMutation($notificationType);
 
         if ($error = $this->clientRecipientError($notificationType, $validated)) {
             throw ValidationException::withMessages(['user_related_field' => $error]);
@@ -265,6 +290,8 @@ class EmailSettingsController extends Controller
             $setting = new EmailNotificationSetting();
             $setting->email_notification_type_id = $notificationType->id;
         }
+
+        $validated = self::withoutWhatTheSendIgnores($notificationType, $validated);
 
         $setting->is_enabled = $validated['is_enabled'];
         $setting->channel = $validated['channel'] ?? 'email';
@@ -292,6 +319,7 @@ class EmailSettingsController extends Controller
         $this->checkAccess();
 
         $notificationType = EmailNotificationType::findOrFail($id);
+        $this->rejectFinancialAlertMutation($notificationType);
         $mailDriver = config('mail.default');
 
         // Check if mail driver is configured
@@ -383,6 +411,7 @@ class EmailSettingsController extends Controller
         ]);
 
         $notificationType = EmailNotificationType::findOrFail($id);
+        $this->rejectFinancialAlertMutation($notificationType);
         $mailDriver = config('mail.default');
 
         // Check if mail driver is configured
@@ -536,6 +565,9 @@ class EmailSettingsController extends Controller
         $errors = [];
         foreach ($validated['settings'] as $index => $settingData) {
             $type = $types->get($settingData['id']);
+            if ($type?->key === self::FINANCIAL_ALERT_KEY) {
+                $errors["settings.{$index}.is_enabled"] = 'Os alertas financeiros estão desativados até aprovação operacional.';
+            }
             if ($type && ($error = $this->clientRecipientError($type, $settingData))) {
                 $errors["settings.{$index}.user_related_field"] = $error;
             }
@@ -551,6 +583,7 @@ class EmailSettingsController extends Controller
         DB::transaction(function () use ($validated) {
             foreach ($validated['settings'] as $settingData) {
                 $notificationType = EmailNotificationType::findOrFail($settingData['id']);
+                $settingData = self::withoutWhatTheSendIgnores($notificationType, $settingData);
                 $setting = $notificationType->setting;
 
                 if (!$setting) {
@@ -587,6 +620,45 @@ class EmailSettingsController extends Controller
      * contactado. Devolve a mensagem a mostrar ao admin, ou null se está tudo
      * bem. Tipos só de staff passam sempre.
      */
+    /**
+     * LF-100188 — o email de definir password leva um link pessoal: nunca há
+     * cópias, venha o pedido de onde vier (a página nem mostra os campos).
+     * Grava-se o que o envio faz — só o próprio utilizador.
+     * Fixed-recipient types also never store a push switch (see below).
+     */
+    private static function withoutWhatTheSendIgnores(EmailNotificationType $type, array $data): array
+    {
+        // These types are sent directly, never through BaseNotification, so a
+        // push switch saved here would never fire.
+        if ($type->fixedPrimaryRecipient()) {
+            $data['push_enabled'] = false;
+        }
+
+        // LF-1526: no relatório ao cliente o consultor é a opção
+        // include_assigned; o campo do utilizador relacionado não é lido nem
+        // mostrado, por isso não se grava.
+        if ($type->key === 'client_report_sent') {
+            $data['user_related_field'] = null;
+            if (($data['recipient_type'] ?? null) === 'user_related') {
+                $data['recipient_type'] = 'emails';
+            }
+        }
+
+        if ($type->allowsCopies()) {
+            return $data;
+        }
+
+        return array_merge($data, [
+            'recipient_type' => 'user_related',
+            'user_related_field' => 'form_email',
+            'recipient_roles' => null,
+            'recipient_emails' => [],
+            'include_supervisor' => false,
+            'include_assigned' => false,
+            'include_credit_manager' => false,
+        ]);
+    }
+
     private function clientRecipientError(EmailNotificationType $type, array $data): ?string
     {
         if (!$type->isClientFacing()) {

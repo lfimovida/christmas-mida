@@ -14,6 +14,10 @@ class MidaMemory extends Model
 {
     use HasFactory;
 
+    // retention_started_at is a UTC DATETIME maintained by database triggers,
+    // including for bulk/legacy writers. Generic timestamps and recall never
+    // advance it. Refresh after a write if its generated value is needed.
+
     protected $guarded = [];
 
     protected $casts = [

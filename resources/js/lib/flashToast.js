@@ -32,3 +32,77 @@ export function flashToastPayload(page, fallback) {
 
     return { type: 'success', message: flash.success || fallback };
 }
+
+/**
+ * LF-100369 D1 — páginas que desenham o flash no próprio ecrã (caixa verde,
+ * aviso fixo). Para estas o toast global não repete o que já está à vista.
+ * A chave é o nome do componente Inertia (`page.component`).
+ */
+export const INLINE_FLASH = Object.freeze({
+    'Leads/Index': ['success'],
+    'Leads/Show': ['success'],
+    'Public/Microsite': ['success'],
+    'Public/RealEstatePropertyDocuments': ['success'],
+    'Public/SimularCreditoResultados': ['success', 'warning', 'error'],
+    'About': ['success'],
+    'Admin/CreditSimulatorSettings': ['warning'],
+    'Admin/RequiredDocuments': ['warning'],
+    // LF-1622 — since the flash also shows after a back() (router `success`),
+    // these pages, which draw it in a box, would otherwise get box + toast.
+    'Recrutamento': ['success'],
+    'Financiamento': ['success'],
+    'Academy/Trainee/Contract': ['success'],
+    'Academy/Trainee/Quizzes': ['success', 'error'],
+    'Admin/DynamicSettings': ['success', 'warning'],
+    'Admin/Mida/Sources/Show': ['success', 'error'],
+    'Admin/Mida/Sources/Index': ['success'],
+    // LF-1656 — os redirects voltam ao MESMO URL (o Inertia não dispara
+    // `navigate` e o toast global não sai): as páginas desenham o flash.
+    'Accounting/Index': ['success', 'warning', 'error'],
+    'Accounting/Month': ['success', 'warning', 'error'],
+});
+
+/**
+ * LF-100369 D1 — o que o toast GLOBAL mostra depois de cada navegação.
+ *
+ * Porquê: 30 grupos de rotas (RoleMiddleware) e 20 redirecionamentos da
+ * Academia mandam o utilizador para a página inicial com `flash.error`, e
+ * nenhum layout o desenhava — o «não tem permissão» nunca se via. O mesmo para
+ * os ~200 `->with('success')` em páginas que não o liam.
+ *
+ * Regras:
+ *  - `error` sai sempre (salvo páginas que o desenham elas próprias);
+ *  - `warning`/`success` seguem `flashToastPayload`: o aviso é o título e o
+ *    «guardado» desce a descrição — nunca dois toasts para a mesma resposta;
+ *  - cada toast leva um `id` derivado do tipo e do texto: as páginas que já
+ *    faziam `handleToast` com o mesmo flash não o duplicam (o sonner troca o
+ *    toast com o mesmo id em vez de empilhar outro).
+ *
+ * @returns {Array<{type: string, message: string, description?: string, id: string}>}
+ */
+export function globalFlashToasts(page) {
+    const flash = page?.props?.flash || {};
+    const inline = INLINE_FLASH[page?.component] || [];
+    const out = [];
+
+    if (flash.error && !inline.includes('error')) {
+        out.push({ type: 'error', message: flash.error });
+    }
+
+    const wantWarning = flash.warning && !inline.includes('warning');
+    const wantSuccess = flash.success && !inline.includes('success');
+    if (wantWarning || wantSuccess) {
+        const payload = flashToastPayload(
+            { props: { flash: { warning: wantWarning ? flash.warning : null, success: wantSuccess ? flash.success : null } } },
+            undefined,
+        );
+        if (payload.message) out.push(payload);
+    }
+
+    return out.map((t) => ({ ...t, id: toastId(t) }));
+}
+
+/** Id estável de um toast: o mesmo tipo com o mesmo texto é o mesmo toast. */
+export function toastId({ type, message }) {
+    return `${type}:${message}`;
+}

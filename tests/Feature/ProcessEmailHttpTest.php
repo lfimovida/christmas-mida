@@ -155,24 +155,33 @@ class ProcessEmailHttpTest extends TestCase
                 ->where('routeAccess.processEmail', true));
     }
 
+    /**
+     * LF-100454: the envelope counts what the «Por ler» filter of her mailbox
+     * shows — the whole mailbox, with or without a process — and the process
+     * number and link only appear for a process she still manages.
+     */
     public function test_the_envelope_counts_only_what_her_inbox_shows(): void
     {
         $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
         $otherGc = $this->staff('CreditTeamManager', 'outra.gc@lfimovida.pt');
         [$mine] = $this->creditProcess($gc, '5001');
         [$reassigned] = $this->creditProcess($otherGc, '5002', 'Rui Costa', '123456789');
+        $this->connectMailbox($gc);
         $this->storeEmail($gc, $mine, []);
         // Na caixa dela, mas de um processo que entretanto passou para outra gestora.
-        $this->storeEmail($gc, $reassigned, []);
-        // Mais antigo do que a caixa inteligente mostra.
-        $this->storeEmail($gc, $mine, ['sent_at' => now()->subDays(20)]);
+        $this->storeEmail($gc, $reassigned, ['sent_at' => now()->subMinute()]);
+        // Mais antigo, já lido.
+        $this->storeEmail($gc, $mine, ['sent_at' => now()->subDays(20), 'read_at' => now()]);
+        // Na caixa da OUTRA gestora: nunca conta para ela.
+        $this->storeEmail($otherGc, $reassigned, []);
 
         $this->actingAs($gc)->get(route('process-email.inbox'))
             ->assertInertia(fn (Assert $page) => $page
-                ->where('processEmailUnread', 1)
-                ->has('days', 1)
-                ->has('days.0.processes', 1)
-                ->where('days.0.processes.0.proposal_id', $mine->id));
+                ->where('processEmailUnread', 2)
+                ->has('emails.data', 3)
+                ->where('emails.data.0.process.number', '5001')
+                ->where('emails.data.1.process', null)
+                ->where('emails.data.1.linked', true));
     }
 
     public function test_the_thread_is_split_by_who_each_email_is_with(): void
@@ -621,7 +630,94 @@ class ProcessEmailHttpTest extends TestCase
         $this->assertSame(1, ProcessEmailSummary::where('proposal_id', $proposal->id)->count());
     }
 
-    public function test_on_a_busy_day_the_summary_reads_the_latest_emails_and_goes_stale_on_a_new_one(): void
+    /**
+     * LF-100609 — the timeline puts the summarize answer straight on screen, so
+     * it must be the same per-day payload the timeline and the thread read on
+     * load: with it, «N emails analisados.» shows right after the click, not
+     * only after a reload.
+     */
+    public function test_the_summarize_answer_is_the_day_payload_the_timeline_reads(): void
+    {
+        $provider = $this->fakeDaySummaryProvider();
+
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '5001');
+        $day = now()->startOfDay();
+        $this->storeEmail($gc, $proposal, ['body_text' => 'Segue a FINE.', 'sent_at' => $day->copy()->addHours(10)]);
+        $this->storeEmail($gc, $proposal, ['body_text' => 'Falta o IRS.', 'sent_at' => $day->copy()->addHours(11)]);
+
+        $answer = $this->actingAs($gc)->postJson(route('process.email.summarize', ['id' => $proposal->id]), ['day' => $day->toDateString()])
+            ->assertOk()->json();
+
+        $this->assertSame($day->toDateString(), $answer['day']);
+        $this->assertSame('completed', $answer['status']);
+        $this->assertSame('Resumo 1.', $answer['text']);
+        $this->assertSame(2, $answer['coverage']['total'] ?? null);
+        $this->assertSame(2, $answer['coverage']['selected'] ?? null);
+        $this->assertSame([], $answer['missing'] ?? null);
+
+        $onLoad = $this->actingAs($gc)->getJson(route('process.email.thread', ['id' => $proposal->id]))->json('summaries.' . $day->toDateString());
+        unset($answer['day']);
+        $this->assertEquals($onLoad, $answer);
+        $this->assertCount(1, $provider->calls);
+    }
+
+    /**
+     * LF-100609 — while a new summary of a busy day is being prepared (202), the
+     * answer keeps the last one («Último resumo do dia da MIDA»), as on load.
+     */
+    public function test_the_pending_summarize_answer_keeps_the_last_summary_of_the_day(): void
+    {
+        $this->fakeDaySummaryProvider();
+
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '5001');
+        $day = now()->startOfDay();
+        $this->storeEmail($gc, $proposal, ['body_text' => 'mensagem número 0.', 'sent_at' => $day->copy()->addMinutes(5)]);
+        $ask = fn () => $this->actingAs($gc)->postJson(route('process.email.summarize', ['id' => $proposal->id]), ['day' => $day->toDateString()]);
+        $ask()->assertOk()->assertJsonPath('text', 'Resumo 1.');
+
+        for ($i = 1; $i <= \App\Services\ProcessEmail\ProcessEmailSummarizer::MAX_EMAILS; $i++) {
+            $this->storeEmail($gc, $proposal, ['body_text' => "mensagem número {$i}.", 'sent_at' => $day->copy()->addMinutes(5 + 10 * $i)]);
+        }
+
+        \App\Services\ProcessEmail\EmailSummaryBatcher::$pauser = function (int $ms) {};
+        try {
+            $ask()->assertStatus(202)
+                ->assertJsonPath('day', $day->toDateString())
+                ->assertJsonPath('status', 'pending')
+                ->assertJsonPath('text', null)
+                ->assertJsonPath('previous', 'Resumo 1.');
+        } finally {
+            \App\Services\ProcessEmail\EmailSummaryBatcher::$pauser = null;
+        }
+    }
+
+    /** A fake model answering «Resumo N.» on its N-th call. */
+    private function fakeDaySummaryProvider(): MidaProvider
+    {
+        config(['process_email.ai_summaries' => true, 'services.mida.azure.endpoint' => 'https://ia.test', 'services.mida.azure.api_key' => 'k']);
+        $provider = new class implements MidaProvider {
+            public array $calls = [];
+
+            public function chat(array $messages, array $tools = []): array
+            {
+                $this->calls[] = $messages;
+
+                return ['content' => 'Resumo ' . count($this->calls) . '.', 'tool_calls' => [], 'finish_reason' => 'stop', 'prompt_tokens' => 0, 'completion_tokens' => 0, 'total_tokens' => 0];
+            }
+
+            public function name(): string
+            {
+                return 'fake';
+            }
+        };
+        $this->app->instance(MidaProvider::class, $provider);
+
+        return $provider;
+    }
+
+    public function test_on_a_busy_day_the_summary_reads_every_email_in_batches_and_goes_stale_on_a_new_one(): void
     {
         config(['process_email.ai_summaries' => true, 'services.mida.azure.endpoint' => 'https://ia.test', 'services.mida.azure.api_key' => 'k']);
         $provider = new class implements MidaProvider {
@@ -649,12 +745,35 @@ class ProcessEmailHttpTest extends TestCase
             $this->storeEmail($gc, $proposal, ['body_text' => "mensagem número {$i}.", 'sent_at' => $day->copy()->addMinutes(10 * $i)]);
         }
 
-        $this->actingAs($gc)->postJson(route('process.email.summarize', ['id' => $proposal->id]), ['day' => $day->toDateString()])->assertOk();
+        $pauses = [];
+        \App\Services\ProcessEmail\EmailSummaryBatcher::$pauser = function (int $ms) use (&$pauses) { $pauses[] = $ms; };
+        try {
+            // LF-1550 (MED-2) — more than one batch is never generated inside the
+            // request: 202 «pending», the batches run after the response.
+            $this->actingAs($gc)->postJson(route('process.email.summarize', ['id' => $proposal->id]), ['day' => $day->toDateString()])
+                ->assertStatus(202)->assertJsonPath('status', 'pending')->assertJsonPath('text', null);
+        } finally {
+            \App\Services\ProcessEmail\EmailSummaryBatcher::$pauser = null;
+        }
+        // LOW-2 — a pause before the 2nd batch and before the reduce, none before the 1st.
+        $this->assertSame([1500, 1500], $pauses);
 
-        // The model reads the most recent ones: the newest is in, the first is out.
-        $sent = $provider->calls[0][1]['content'];
-        $this->assertStringContainsString('mensagem número ' . ($max + 1) . '.', $sent);
-        $this->assertStringNotContainsString('mensagem número 1.', $sent);
+        // LF-1550 — no email is left out: two batches (20 + 1), then one reduce
+        // of the two partial summaries.
+        $this->assertCount(3, $provider->calls);
+        $batches = $provider->calls[0][1]['content'] . "\n" . $provider->calls[1][1]['content'];
+        for ($i = 1; $i <= $max + 1; $i++) {
+            $this->assertSame(1, substr_count($batches, "mensagem número {$i}."), "email {$i}");
+        }
+        $this->assertSame(\App\Services\ProcessEmail\EmailSummaryBatcher::REDUCE_PROMPT, $provider->calls[2][0]['content']);
+        $this->assertCount(2, json_decode($provider->calls[2][1]['content'], true));
+
+        $thread = $this->actingAs($gc)->getJson(route('process.email.thread', ['id' => $proposal->id]))->json('summaries.' . $day->toDateString());
+        $this->assertSame('completed', $thread['status']);
+        $this->assertSame('Resumo do dia.', $thread['text']);
+        $this->assertSame(21, $thread['coverage']['selected']);
+        $this->assertSame(21, $thread['coverage']['total']);
+        $this->assertSame([], $thread['missing']);
 
         $stale = fn () => $this->actingAs($gc)->getJson(route('process.email.thread', ['id' => $proposal->id]))
             ->json('summaries.' . $day->toDateString() . '.stale');
@@ -663,6 +782,420 @@ class ProcessEmailHttpTest extends TestCase
         // One more email that day: the summary says there is something new.
         $this->storeEmail($gc, $proposal, ['body_text' => 'mais uma.', 'sent_at' => $day->copy()->addHours(23)]);
         $this->assertTrue($stale());
+    }
+
+    public function test_a_failed_batch_of_a_busy_day_gives_a_partial_summary_that_lists_the_missed_emails(): void
+    {
+        config(['process_email.ai_summaries' => true, 'services.mida.azure.endpoint' => 'https://ia.test', 'services.mida.azure.api_key' => 'k',
+            'process_email.summary_batch_pause_ms' => 0]);
+        $provider = new class implements MidaProvider {
+            public int $calls = 0;
+
+            public function chat(array $messages, array $tools = []): array
+            {
+                if (++$this->calls === 2) {
+                    throw new \App\Services\Mida\MidaProviderException('synthetic 500', 500);
+                }
+
+                return ['content' => 'Resumo do dia.', 'tool_calls' => [], 'finish_reason' => 'stop'];
+            }
+
+            public function name(): string
+            {
+                return 'fake';
+            }
+        };
+        $this->app->instance(MidaProvider::class, $provider);
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '5001');
+        $day = now()->startOfDay();
+        for ($i = 1; $i <= 45; $i++) {
+            $this->storeEmail($gc, $proposal, ['subject' => "[LF-{$proposal->number}] assunto {$i}", 'body_text' => "mensagem {$i}.", 'sent_at' => $day->copy()->addMinutes(10 * $i)]);
+        }
+
+        $this->actingAs($gc)->postJson(route('process.email.summarize', ['id' => $proposal->id]), ['day' => $day->toDateString()])->assertStatus(202);
+
+        $summary = $this->actingAs($gc)->getJson(route('process.email.thread', ['id' => $proposal->id]))->json('summaries.' . $day->toDateString());
+        $this->assertSame('completed', $summary['status']);
+        $this->assertSame(25, $summary['coverage']['selected']);
+        $this->assertSame(20, $summary['coverage']['failed']);
+        $this->assertCount(20, $summary['missing']);
+        $this->assertSame('assunto 21', $summary['missing'][0]['subject']); // the token is not shown
+        $this->assertSame(4, $provider->calls); // 3 batches (one failed) + 1 reduce
+    }
+
+    public function test_re_asking_a_stale_busy_day_keeps_the_previous_summary_when_every_batch_fails(): void
+    {
+        config(['process_email.ai_summaries' => true, 'services.mida.azure.endpoint' => 'https://ia.test', 'services.mida.azure.api_key' => 'k',
+            'process_email.summary_batch_pause_ms' => 0]);
+        $provider = new class implements MidaProvider {
+            public bool $fail = false;
+
+            public function chat(array $messages, array $tools = []): array
+            {
+                if ($this->fail) {
+                    throw new \App\Services\Mida\MidaProviderException('synthetic 500', 500);
+                }
+
+                return ['content' => 'RESUMO_ANTERIOR do dia.', 'tool_calls' => [], 'finish_reason' => 'stop'];
+            }
+
+            public function name(): string
+            {
+                return 'fake';
+            }
+        };
+        $this->app->instance(MidaProvider::class, $provider);
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '5001');
+        $day = now()->startOfDay();
+        for ($i = 1; $i <= 25; $i++) {
+            $this->storeEmail($gc, $proposal, ['body_text' => "mensagem {$i}.", 'sent_at' => $day->copy()->addMinutes(10 * $i)]);
+        }
+        $ask = fn () => $this->actingAs($gc)->postJson(route('process.email.summarize', ['id' => $proposal->id]), ['day' => $day->toDateString()])->assertStatus(202);
+        $read = fn () => $this->actingAs($gc)->getJson(route('process.email.thread', ['id' => $proposal->id]))->json('summaries.' . $day->toDateString());
+        $ask();
+        $this->assertSame('completed', $read()['status']);
+
+        // A new email makes it stale; re-asking fails in every batch.
+        $this->storeEmail($gc, $proposal, ['body_text' => 'mais uma.', 'sent_at' => $day->copy()->addHours(23)]);
+        $this->assertTrue($read()['stale']);
+        $provider->fail = true;
+        $ask();
+
+        $summary = $read();
+        $this->assertSame('failed', $summary['status']);
+        $this->assertNull($summary['text']);
+        $this->assertSame('RESUMO_ANTERIOR do dia.', $summary['previous']);
+        $row = \App\Models\ProcessEmailSummary::where('proposal_id', $proposal->id)->firstOrFail();
+        $this->assertSame('RESUMO_ANTERIOR do dia.', $row->summary);
+        $this->assertSame(25, (int) $row->email_count); // the counts it was made from, not the new day
+    }
+
+    /** #787 review — a provider that counts its calls and answers each with a short synthetic text. */
+    private function countingProvider(?\Closure $during = null): MidaProvider
+    {
+        $provider = new class implements MidaProvider {
+            public int $calls = 0;
+
+            public ?\Closure $during = null;
+
+            public function chat(array $messages, array $tools = []): array
+            {
+                $this->calls++;
+                if ($this->during) {
+                    ($this->during)($this->calls);
+                }
+
+                return ['content' => 'Resumo sintético do dia.', 'tool_calls' => [], 'finish_reason' => 'stop'];
+            }
+
+            public function name(): string
+            {
+                return 'fake';
+            }
+        };
+        $provider->during = $during;
+        $this->app->instance(MidaProvider::class, $provider);
+        config(['process_email.ai_summaries' => true, 'services.mida.azure.endpoint' => 'https://ia.test', 'services.mida.azure.api_key' => 'k',
+            'process_email.summary_batch_pause_ms' => 0]);
+
+        return $provider;
+    }
+
+    private function busyDay($gc, $proposal, int $count, ?\Illuminate\Support\Carbon $day = null): \Illuminate\Support\Carbon
+    {
+        $day ??= now()->startOfDay();
+        for ($i = 1; $i <= $count; $i++) {
+            $this->storeEmail($gc, $proposal, ['subject' => "[LF-{$proposal->number}] assunto {$i}", 'body_text' => "mensagem {$i}.", 'sent_at' => $day->copy()->addMinutes(5 * $i)]);
+        }
+
+        return $day;
+    }
+
+    /**
+     * #787 review HIGH-1 — consent withdrawn during the first batch of a busy
+     * day: no further batch and no reduce reach the provider, and the purged
+     * summary row is not written back.
+     */
+    public function test_a_withdrawal_during_the_first_batch_of_a_busy_day_stops_every_further_call(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        [$proposal, , $consent] = $this->creditProcess($gc, '5001');
+        $provider = $this->countingProvider(function (int $call) use ($consent) {
+            if ($call === 1) {
+                \App\Services\RgpdConsentWithdrawalService::withdraw($consent, '245678913', \Illuminate\Http\Request::create('/', 'POST'));
+            }
+        });
+        $day = $this->busyDay($gc, $proposal, 45); // 3 batches + 1 reduce without the guard
+
+        $this->actingAs($gc)->postJson(route('process.email.summarize', ['id' => $proposal->id]), ['day' => $day->toDateString()])->assertStatus(202);
+
+        $this->assertSame('Recusado RGPD', $proposal->fresh()->stage);
+        $this->assertSame(1, $provider->calls);
+        $this->assertSame(0, ProcessEmailSummary::count());
+    }
+
+    /** HIGH-1 — the consent check stands on its own, and a row deleted mid-run (any purge) stops the run too. */
+    public function test_a_busy_day_stops_when_the_stage_turns_rgpd_or_the_row_disappears_mid_run(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '5001');
+        $day = $this->busyDay($gc, $proposal, 45);
+        $summarizer = fn () => app(\App\Services\ProcessEmail\ProcessEmailSummarizer::class);
+
+        $provider = $this->countingProvider(fn (int $call) => $call === 1 ? DB::table('process_email_summaries')->delete() : null);
+        $row = $summarizer()->summarize($proposal, $day->toDateString(), $gc);
+        $summarizer()->generate($row->id, $row->generation);
+        $this->assertSame(1, $provider->calls);
+        $this->assertSame(0, ProcessEmailSummary::count());
+
+        $provider = $this->countingProvider(fn (int $call) => $call === 1 ? DB::table('proposals')->where('id', $proposal->id)->update(['stage' => 'Recusado RGPD']) : null);
+        $row = $summarizer()->summarize($proposal, $day->toDateString(), $gc);
+        $summarizer()->generate($row->id, $row->generation);
+        $this->assertSame(1, $provider->calls);
+        $this->assertNull($row->fresh()->summary);
+    }
+
+    /**
+     * #787 re-review R1 — a 429, consent withdrawn during the wait: neither the
+     * batched day (after the response) nor the one-batch day (in the request)
+     * sends the same emails again.
+     */
+    public function test_consent_withdrawn_during_a_429_wait_is_not_followed_by_a_retry_on_a_day(): void
+    {
+        foreach ([45 => 202, 10 => 422] as $count => $status) {
+            $gc = $this->staff('CreditTeamManager', "gc.r1.{$count}@lfimovida.pt");
+            [$proposal, , $consent] = $this->creditProcess($gc, "50{$count}");
+            $provider = $this->countingProvider(function (int $call) {
+                if ($call === 1) {
+                    throw new \App\Services\Mida\MidaProviderException('synthetic 429', 429);
+                }
+            });
+            $day = $this->busyDay($gc, $proposal, $count);
+            \App\Services\ProcessEmail\EmailSummaryBatcher::$sleeper = function () use ($consent) {
+                \App\Services\RgpdConsentWithdrawalService::withdraw($consent, '245678913', \Illuminate\Http\Request::create('/', 'POST'));
+            };
+            try {
+                $this->actingAs($gc)->postJson(route('process.email.summarize', ['id' => $proposal->id]), ['day' => $day->toDateString()])->assertStatus($status);
+            } finally {
+                \App\Services\ProcessEmail\EmailSummaryBatcher::$sleeper = null;
+            }
+
+            $this->assertSame('Recusado RGPD', $proposal->fresh()->stage);
+            $this->assertSame(1, $provider->calls, "{$count} emails");
+            $this->assertSame(0, ProcessEmailSummary::where('proposal_id', $proposal->id)->count());
+        }
+    }
+
+    /** #787 re-review R4 — the process reassigned during the first batch of a busy day: nothing more is sent. */
+    public function test_losing_access_to_the_process_during_a_busy_day_stops_every_further_call(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        $other = $this->staff('CreditTeamManager', 'outra.gc@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '5001');
+        $provider = $this->countingProvider(function (int $call) use ($proposal, $other) {
+            if ($call === 1) {
+                $proposal->update(['creator_id' => $other->id, 'credit_manager_id' => $other->id, 'assigned_id' => $other->id]);
+            }
+        });
+        $day = $this->busyDay($gc, $proposal, 45);
+
+        $this->actingAs($gc)->postJson(route('process.email.summarize', ['id' => $proposal->id]), ['day' => $day->toDateString()])->assertStatus(202);
+
+        $this->assertSame(1, $provider->calls);
+        $this->assertNull(ProcessEmailSummary::sole()->summary);
+    }
+
+    /**
+     * #787 re-review round 3 (R4) — the requester archived (role Inactive, the
+     * credit role kept) mid-run: the platform answers her 403, and the day
+     * sends nothing more — batched (after the response) and one-batch with a
+     * 429 (the retry).
+     */
+    public function test_an_account_archived_mid_run_stops_every_further_call_on_a_batched_day(): void
+    {
+        $this->archivedMidRun(45, 202);
+    }
+
+    public function test_an_account_archived_during_a_429_wait_is_not_followed_by_a_retry_on_a_one_batch_day(): void
+    {
+        $this->archivedMidRun(10, 422);
+    }
+
+    private function archivedMidRun(int $count, int $status): void
+    {
+        $gc = $this->staff('CreditTeamManager', "gc.inactive.{$count}@lfimovida.pt");
+        [$proposal] = $this->creditProcess($gc, "51{$count}");
+        $archive = fn () => $gc->fresh()->assignRole(\App\Http\Middleware\EnsureUserIsActive::INACTIVE_ROLE);
+        $provider = $this->countingProvider(function (int $call) use ($count, $archive) {
+            if ($call === 1) {
+                if ($count > 20) {
+                    $archive();
+
+                    return;
+                }
+                throw new \App\Services\Mida\MidaProviderException('synthetic 429', 429);
+            }
+        });
+        $day = $this->busyDay($gc, $proposal, $count);
+        \App\Services\ProcessEmail\EmailSummaryBatcher::$sleeper = fn () => $archive();
+        try {
+            $this->actingAs($gc)->postJson(route('process.email.summarize', ['id' => $proposal->id]), ['day' => $day->toDateString()])->assertStatus($status);
+        } finally {
+            \App\Services\ProcessEmail\EmailSummaryBatcher::$sleeper = null;
+        }
+
+        $this->assertTrue($gc->fresh()->hasRole('CreditTeamManager'));
+        $this->actingAs($gc->fresh())->getJson(route('process.email.thread', ['id' => $proposal->id]))->assertForbidden();
+        $this->assertSame(1, $provider->calls, "{$count} emails");
+        $this->assertNull(ProcessEmailSummary::where('proposal_id', $proposal->id)->value('summary'));
+    }
+
+    /**
+     * #787 re-review R5 — an email deleted between the day count and the read:
+     * the coverage is what was read (44 of 44), never «1 over the limit».
+     */
+    public function test_an_email_deleted_between_the_count_and_the_read_is_not_reported_as_over_the_limit(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '5001');
+        $this->countingProvider();
+        $summarizer = app(\App\Services\ProcessEmail\ProcessEmailSummarizer::class);
+        $deleteAfterCount = function () use ($proposal) {
+            $armed = true;
+            DB::listen(function ($query) use (&$armed, $proposal) {
+                if ($armed && str_contains($query->sql, 'COUNT(*) AS c')) {
+                    $armed = false;
+                    DB::table('process_emails')->where('id', ProcessEmail::where('proposal_id', $proposal->id)->min('id'))->delete();
+                }
+            });
+        };
+
+        $day = $this->busyDay($gc, $proposal, 45);
+        $row = $summarizer->summarize($proposal, $day->toDateString(), $gc);
+        $deleteAfterCount();
+        $summarizer->generate($row->id, $row->generation);
+        $coverage = $row->fresh()->coverage;
+        $this->assertSame(44, $coverage['total']);
+        $this->assertSame(44, $coverage['selected']);
+        $this->assertSame(0, $coverage['over_limit']);
+        $this->assertFalse($coverage['partial']);
+
+        ProcessEmail::where('proposal_id', $proposal->id)->delete();
+        ProcessEmailSummary::query()->delete();
+        $quiet = $this->busyDay($gc, $proposal, 10);
+        $deleteAfterCount();
+        $synced = $summarizer->summarize($proposal, $quiet->toDateString(), $gc);
+        $this->assertSame(9, $synced->coverage['total']);
+        $this->assertSame(9, $synced->coverage['selected']);
+    }
+
+    /**
+     * #787 review MED-1 — 200 emails when asked, a 201st before the batches
+     * run: the summary says 200 of 201, partial, never full coverage.
+     */
+    public function test_an_email_past_the_daily_cap_arriving_before_generation_is_not_full_coverage(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '5001');
+        $this->countingProvider();
+        $day = now()->startOfDay();
+        for ($i = 1; $i <= 200; $i++) {
+            $this->storeEmail($gc, $proposal, ['body_text' => "mensagem {$i}.", 'sent_at' => $day->copy()->addSeconds(60 * $i)]);
+        }
+        $summarizer = app(\App\Services\ProcessEmail\ProcessEmailSummarizer::class);
+        $row = $summarizer->summarize($proposal, $day->toDateString(), $gc);
+        $this->storeEmail($gc, $proposal, ['body_text' => 'a 201.ª', 'sent_at' => $day->copy()->addHours(20)]);
+        $summarizer->generate($row->id, $row->generation);
+
+        $summary = $this->actingAs($gc)->getJson(route('process.email.thread', ['id' => $proposal->id]))->json('summaries.' . $day->toDateString());
+        $this->assertSame('completed', $summary['status']);
+        $this->assertSame(201, $summary['coverage']['total']);
+        $this->assertSame(200, $summary['coverage']['selected']);
+        $this->assertSame(1, $summary['coverage']['over_limit']);
+        $this->assertTrue($summary['coverage']['partial']);
+    }
+
+    /**
+     * #787 review MED-2 — a partial day summary (a failed batch) can be asked
+     * again with no new email: the whole day runs again.
+     */
+    public function test_a_partial_day_summary_can_be_retried_without_a_new_email(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '5001');
+        $this->countingProvider(function (int $call) {
+            if ($call === 2) {
+                throw new \App\Services\Mida\MidaProviderException('synthetic 500', 500);
+            }
+        });
+        $day = $this->busyDay($gc, $proposal, 45);
+        $ask = fn () => $this->actingAs($gc)->postJson(route('process.email.summarize', ['id' => $proposal->id]), ['day' => $day->toDateString()])->assertStatus(202);
+        $read = fn () => $this->actingAs($gc)->getJson(route('process.email.thread', ['id' => $proposal->id]))->json('summaries.' . $day->toDateString());
+        $ask();
+        $this->assertSame(20, $read()['coverage']['failed']);
+        $this->assertFalse($read()['stale']);
+
+        $ask();
+
+        $this->assertSame(0, $read()['coverage']['failed']);
+        $this->assertSame(45, $read()['coverage']['selected']);
+    }
+
+    /**
+     * #787 review MED-3 — a summary saved before LF-1550 read at most 20 emails
+     * of the day: on a busier day it reads as partial and stale, and can be
+     * summarised again.
+     */
+    public function test_a_legacy_summary_of_a_busy_day_reads_as_partial_and_can_be_regenerated(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '5001');
+        $provider = $this->countingProvider();
+        $quiet = $this->busyDay($gc, $proposal, 12, now()->startOfDay()->subDays(3));
+        $quietLast = ProcessEmail::max('id');
+        $day = $this->busyDay($gc, $proposal, 85);
+        $legacy = ['proposal_id' => $proposal->id, 'day' => $day->toDateString(), 'summary' => 'RESUMO_ANTIGO',
+            'email_count' => 85, 'last_email_id' => ProcessEmail::max('id'), 'generated_by' => $gc->id, 'created_at' => now(), 'updated_at' => now()];
+        DB::table('process_email_summaries')->insert($legacy);
+        // A legacy day of 12 emails was read whole.
+        DB::table('process_email_summaries')->insert(['day' => $quiet->toDateString(), 'email_count' => 12, 'last_email_id' => $quietLast] + $legacy);
+        $read = fn (string $d) => $this->actingAs($gc)->getJson(route('process.email.thread', ['id' => $proposal->id]))->json('summaries.' . $d);
+
+        $busy = $read($day->toDateString());
+        $this->assertSame('completed', $busy['status']);
+        $this->assertTrue($busy['stale']);
+        $this->assertTrue($busy['coverage']['legacy']);
+        $this->assertSame(85, $busy['coverage']['total']);
+        $this->assertSame(\App\Services\ProcessEmail\ProcessEmailSummarizer::MAX_EMAILS, $busy['coverage']['selected']);
+        $this->assertTrue($busy['coverage']['partial']);
+        $this->assertFalse($read($quiet->toDateString())['stale']);
+        $this->assertNull($read($quiet->toDateString())['coverage']);
+
+        $this->actingAs($gc)->postJson(route('process.email.summarize', ['id' => $proposal->id]), ['day' => $day->toDateString()])->assertStatus(202);
+        $again = $read($day->toDateString());
+        $this->assertSame(85, $again['coverage']['selected']);
+        $this->assertFalse($again['stale']);
+        $this->assertGreaterThan(0, $provider->calls);
+    }
+
+    /** #787 review LOW-1 — a regenerated day summary records who asked for the new one. */
+    public function test_a_regenerated_busy_day_records_who_regenerated_it(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        $other = $this->staff('CreditTeamManager', 'outra.gc@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '5001');
+        $this->countingProvider();
+        $day = $this->busyDay($gc, $proposal, 45);
+        $ask = fn ($who) => $this->actingAs($who)->postJson(route('process.email.summarize', ['id' => $proposal->id]), ['day' => $day->toDateString()])->assertStatus(202);
+        $ask($gc);
+        $this->assertSame($gc->id, (int) ProcessEmailSummary::sole()->generated_by);
+
+        $proposal->update(['creator_id' => $other->id, 'credit_manager_id' => $other->id, 'assigned_id' => $other->id]);
+        $ask($other);
+
+        $this->assertSame($other->id, (int) ProcessEmailSummary::sole()->generated_by);
     }
 
     public function test_a_summary_finished_after_a_withdrawal_is_not_kept(): void
@@ -705,6 +1238,29 @@ class ProcessEmailHttpTest extends TestCase
         $this->actingAs($gc)->post(route('process-email.sync'))
             ->assertSessionHasErrors(['sync' => 'A última leitura falhou (sem ligação ao servidor de email). A próxima tentativa é às ' . now()->addMinutes(30)->format('H:i') . '.']);
         $this->assertSame(0, $this->imap->opens);
+    }
+
+    /**
+     * LF-100454: «Atualizar agora» never reads the mailbox inside the web
+     * request (mod_php would hold the browser); it only brings the mailbox's
+     * turn forward, and the scheduler reads it.
+     */
+    public function test_sync_now_only_brings_the_turn_forward_and_the_scheduler_reads(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '5001');
+        $mailbox = $this->connectMailbox($gc);
+        $mailbox->forceFill(['next_poll_at' => now()->addMinutes(4)])->save();
+        $this->imap->deliver($gc->email, $this->rawEmail(['subject' => '[LF-5001] novo']));
+
+        $this->actingAs($gc)->post(route('process-email.sync'))->assertSessionHasNoErrors()->assertRedirect();
+
+        $this->assertSame(0, $this->imap->opens, 'o pedido web não abre a caixa');
+        $this->assertSame(0, ProcessEmail::count());
+        $this->assertFalse($mailbox->fresh()->next_poll_at->isFuture());
+
+        $this->artisan('process-email:poll')->assertSuccessful();
+        $this->assertSame(1, ProcessEmail::where('proposal_id', $proposal->id)->count());
     }
 
     public function test_with_ai_off_nothing_is_sent(): void

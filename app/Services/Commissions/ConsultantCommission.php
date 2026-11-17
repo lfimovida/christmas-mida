@@ -209,6 +209,9 @@ class ConsultantCommission implements CommissionInterface
                 'complementary_api' => $apiAt['complementary_api'],
                 'complementary_rate' => $complementaryCommissionRate,
                 'complementary_commission' => $policy->getWalletComplementaryCommissionAt($this->date, $complementaryCommissionRate),
+                // LF-100428: uma apólice reativada tem aqui DUAS linhas (esta e a
+                // de recuperação abaixo); a chave diz à exclusão da DF qual é a sua.
+                'line_key' => 'renewal',
             ];
 
             $personalWallet->addActivePolicy($policySummary);
@@ -258,6 +261,7 @@ class ConsultantCommission implements CommissionInterface
                     'complementary_commission' => $policy->getWalletComplementaryCommissionAt($this->date, $commissionRates['complementary']) * $catchUpMonthCount,
                     'months_paid' => $catchUpMonthCount,
                     'catch_up_note' => "Recuperação de {$catchUpMonthCount} meses em falta (" . implode(', ', $eligibleMonths) . ")",
+                    'line_key' => 'catchup',
                 ];
 
                 $personalWallet->addActivePolicy($policySummary);
@@ -893,6 +897,21 @@ class ConsultantCommission implements CommissionInterface
         $personalFunding->royal_receivable = $royalToReceive;
     }
 
+
+    /**
+     * Só a produção própria do mês (P): apólices novas, estornos e reposições,
+     * às taxas de consultor. Sem verificar/gravar o desbloqueio de carteira nem
+     * calcular a carteira — para quem é pago «como agente» noutro papel
+     * (Coordenador Nacional, LF-1470).
+     */
+    public function personalProductionSummary(): InsuranceCommissionDetail
+    {
+        $this->calculateTotalToReceiveInMonth();
+        $this->calculateTotalCancelledInMonth();
+        $this->calculateReversalsForReactivatedInMonth();
+
+        return $this->commissionsSummary->getPersonal();
+    }
 
     public function calculate()
     {

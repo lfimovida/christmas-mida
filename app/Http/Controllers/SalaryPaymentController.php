@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\SalaryPayment;
 use App\Models\User;
 use App\Services\DocumentStorageService;
+use App\Support\PayFlags;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -21,7 +22,7 @@ class SalaryPaymentController extends Controller
         // Only financial role can access
         $user = Auth::user();
         if (!$user->hasAnyRole(['FinancialDirector', 'CEO'])) {
-            abort(403, 'Only financial role can access salary payments');
+            abort(403, 'Apenas a Direção Financeira e o CEO podem aceder aos pagamentos de salários.');
         }
 
         $validated = $request->validate([
@@ -104,7 +105,7 @@ class SalaryPaymentController extends Controller
         // Only financial role can create
         $user = Auth::user();
         if (!$user->hasAnyRole(['FinancialDirector', 'CEO'])) {
-            abort(403, 'Only financial role can create salary payments');
+            abort(403, 'Apenas a Direção Financeira e o CEO podem criar pagamentos de salários.');
         }
 
         $validated = $request->validate([
@@ -125,6 +126,16 @@ class SalaryPaymentController extends Controller
             'amount.numeric' => 'Valor deve ser um número',
             'amount.min' => 'Valor deve ser maior que zero',
         ]);
+
+        // LF-1393 — só se lança salário a quem tem «recebe salário» ligado
+        // nesse mês. Os lançamentos que já existem não mudam.
+        $target = User::findOrFail($validated['user_id']);
+        if (!PayFlags::receivesSalary($target, (int) $validated['year'], (int) $validated['month'])) {
+            return response()->json([
+                'success' => false,
+                'message' => "{$target->name} não recebe salário em {$validated['month']}/{$validated['year']} («recebe salário» desligado na ficha).",
+            ], 422);
+        }
 
         try {
             DB::beginTransaction();
@@ -177,7 +188,7 @@ class SalaryPaymentController extends Controller
         // Only financial role can upload
         $user = Auth::user();
         if (!$user->hasAnyRole(['FinancialDirector', 'CEO'])) {
-            abort(403, 'Only financial role can upload salary receipts');
+            abort(403, 'Apenas a Direção Financeira e o CEO podem carregar recibos de salário.');
         }
 
         // Manually resolve the salary payment
@@ -317,7 +328,7 @@ class SalaryPaymentController extends Controller
         // Only financial role and CEO can view
         $user = Auth::user();
         if (!$user->hasAnyRole(['FinancialDirector', 'CEO'])) {
-            abort(403, 'Only financial role and CEO can view salary receipts');
+            abort(403, 'Apenas a Direção Financeira e o CEO podem ver recibos de salário.');
         }
 
         // Manually resolve the salary payment with receipt document
@@ -351,7 +362,7 @@ class SalaryPaymentController extends Controller
         // Only financial role and CEO can download
         $user = Auth::user();
         if (!$user->hasAnyRole(['FinancialDirector', 'CEO'])) {
-            abort(403, 'Only financial role and CEO can download salary receipts');
+            abort(403, 'Apenas a Direção Financeira e o CEO podem descarregar recibos de salário.');
         }
 
         // Manually resolve the salary payment with receipt document
@@ -385,7 +396,7 @@ class SalaryPaymentController extends Controller
         // Only financial role and CEO can delete
         $user = Auth::user();
         if (!$user->hasAnyRole(['FinancialDirector', 'CEO'])) {
-            abort(403, 'Only financial role and CEO can delete salary receipts');
+            abort(403, 'Apenas a Direção Financeira e o CEO podem eliminar recibos de salário.');
         }
 
         // Manually resolve the salary payment
@@ -408,8 +419,10 @@ class SalaryPaymentController extends Controller
             DB::beginTransaction();
 
             // Delete document and file
-            if ($salaryPayment->document_id) {
-                DocumentStorageService::deleteDocument($salaryPayment->receiptDocument);
+            // LF-100724 — recusado pelo disco: não se apaga a referência e diz-se.
+            if ($salaryPayment->document_id && $salaryPayment->receiptDocument
+                && ! DocumentStorageService::deleteDocument($salaryPayment->receiptDocument)) {
+                throw new \RuntimeException('Não foi possível apagar o ficheiro. Tente novamente; se voltar a acontecer, contacte o suporte.');
             }
 
             // Clear document reference
@@ -440,7 +453,7 @@ class SalaryPaymentController extends Controller
         // Only financial role can update
         $user = Auth::user();
         if (!$user->hasAnyRole(['FinancialDirector', 'CEO'])) {
-            abort(403, 'Only financial role can update salary payments');
+            abort(403, 'Apenas a Direção Financeira e o CEO podem atualizar pagamentos de salários.');
         }
 
         $validated = $request->validate([
@@ -474,7 +487,7 @@ class SalaryPaymentController extends Controller
         // Only financial role can mark as paid
         $user = Auth::user();
         if (!$user->hasAnyRole(['FinancialDirector', 'CEO'])) {
-            abort(403, 'Only financial role can mark salary payments as paid');
+            abort(403, 'Apenas a Direção Financeira e o CEO podem marcar pagamentos de salários como pagos.');
         }
 
         // Manually resolve the salary payment
@@ -512,7 +525,7 @@ class SalaryPaymentController extends Controller
         // Only financial role can mark as unpaid
         $user = Auth::user();
         if (!$user->hasAnyRole(['FinancialDirector', 'CEO'])) {
-            abort(403, 'Only financial role can mark salary payments as unpaid');
+            abort(403, 'Apenas a Direção Financeira e o CEO podem marcar pagamentos de salários como não pagos.');
         }
 
         try {
@@ -541,7 +554,7 @@ class SalaryPaymentController extends Controller
         // Only financial role can bulk mark as paid
         $user = Auth::user();
         if (!$user->hasAnyRole(['FinancialDirector', 'CEO'])) {
-            abort(403, 'Only financial role can bulk mark salary payments as paid');
+            abort(403, 'Apenas a Direção Financeira e o CEO podem marcar vários pagamentos de salários como pagos.');
         }
 
         $validated = $request->validate([
@@ -586,7 +599,7 @@ class SalaryPaymentController extends Controller
         // Only financial role can export receipts
         $user = Auth::user();
         if (!$user->hasAnyRole(['FinancialDirector', 'CEO'])) {
-            abort(403, 'Only financial role can export receipts');
+            abort(403, 'Apenas a Direção Financeira e o CEO podem exportar recibos.');
         }
 
         $validated = $request->validate([

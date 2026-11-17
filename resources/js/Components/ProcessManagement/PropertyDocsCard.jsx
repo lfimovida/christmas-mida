@@ -94,7 +94,7 @@ export default function PropertyDocsCard({ proposalId, request = {} }) {
 
     let status;
     if (!request.applies) {
-        status = <p className="text-gray-500">Este tipo de financiamento não tem imóvel a avaliar.</p>;
+        status = <p className="text-neutral-600">Este tipo de financiamento não tem imóvel a avaliar.</p>;
     } else if (request.send_failed) {
         status = <p className="text-red-600">O email do pedido não saiu{requestedAt ? ` (${requestedAt})` : ""}. Verifica o email do 1.º titular e reenvia.</p>;
     } else if (request.submitted_at_formatted) {
@@ -103,7 +103,7 @@ export default function PropertyDocsCard({ proposalId, request = {} }) {
         // Ronda 3: «A aguardar o cliente» só quando ainda se espera por ele —
         // com a avaliação pedida ou para lá de Banco Selecionado, diz porquê não.
         status = (
-            <p className="text-gray-600">
+            <p className="text-neutral-700">
                 Pedido enviado em <strong>{requestedAt}</strong>.{" "}
                 {request.can_remind || (!request.remind_refusal && missing.length === 0)
                     ? (missing.length ? `A aguardar o cliente (${missing.length} em falta).` : "")
@@ -112,7 +112,7 @@ export default function PropertyDocsCard({ proposalId, request = {} }) {
         );
     } else {
         status = (
-            <p className="text-gray-500">
+            <p className="text-neutral-600">
                 Ainda não foi pedido.{" "}
                 {request.auto_enabled
                     ? "Sai sozinho quando o cliente escolhe o banco."
@@ -123,11 +123,11 @@ export default function PropertyDocsCard({ proposalId, request = {} }) {
     }
 
     return (
-        <div className="bg-white rounded-2xl shadow-below p-4 sm:p-6">
+        <div className="bg-white rounded-2xl shadow-sm p-4 sm:p-6">
             <div className="flex items-start justify-between gap-4 flex-wrap">
                 <div>
-                    <h3 className="text-lg font-bold text-gray-900">Documentos do Imóvel</h3>
-                    <p className="text-sm text-gray-500 mt-1">Os documentos que o banco precisa para pedir a avaliação.</p>
+                    <h3 className="text-lg font-bold text-neutral-900">Documentos do Imóvel</h3>
+                    <p className="text-sm text-neutral-600 mt-1">Os documentos que o banco precisa para pedir a avaliação.</p>
                 </div>
                 {valuationAt && (
                     <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 text-emerald-800 text-xs font-bold px-3 py-1.5">
@@ -146,7 +146,7 @@ export default function PropertyDocsCard({ proposalId, request = {} }) {
                             type="button"
                             onClick={() => setConfirm(a.key)}
                             disabled={!!busy}
-                            className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-accent text-white text-sm font-bold hover:bg-accent-hover disabled:opacity-50"
+                            className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-accent text-accent-foreground text-sm font-bold hover:bg-accent-hover disabled:opacity-50"
                         >
                             {busy === a.key ? <><FaSpinner className="animate-spin" /> A enviar…</> : a.label}
                         </button>
@@ -158,7 +158,7 @@ export default function PropertyDocsCard({ proposalId, request = {} }) {
                 const a = actions.find((x) => x.key === confirm);
                 if (!a) return null;
                 return (
-                    <div role="dialog" className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 flex flex-wrap items-center gap-3">
+                    <div role="dialog" className="mt-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 flex flex-wrap items-center gap-3">
                         <span className="flex-1 min-w-[200px]">{a.question}</span>
                         {a.withDate && (
                             <label className="flex items-center gap-2 text-xs">
@@ -168,7 +168,7 @@ export default function PropertyDocsCard({ proposalId, request = {} }) {
                                     value={valuationOn}
                                     max={request.today || undefined}
                                     onChange={(e) => setValuationOn(e.target.value)}
-                                    className="rounded-lg border-gray-300 text-sm py-1"
+                                    className="rounded-lg border-neutral-200 text-sm py-1"
                                 />
                             </label>
                         )}
@@ -179,17 +179,17 @@ export default function PropertyDocsCard({ proposalId, request = {} }) {
             })()}
 
             {slots.length > 0 && (requestedAt || request.can_upload || slots.some((s) => (s.files || []).length)) && (
-                <div className="mt-5 border-t border-gray-100 pt-4 flex flex-col gap-3">
+                <div className="mt-5 border-t border-neutral-50 pt-4 flex flex-col gap-3">
                     {slots.map((slot) => (
-                        <div key={slot.required_document_id} className="rounded-xl border border-gray-100 p-3">
+                        <div key={slot.required_document_id} className="rounded-2xl border border-neutral-50 p-3">
                             <div className="flex items-baseline justify-between gap-2">
-                                <p className="font-semibold text-gray-800 text-sm">
+                                <p className="font-semibold text-neutral-900 text-sm">
                                     {slot.title}
-                                    {!slot.is_required && <span className="ml-2 text-[11px] font-normal text-gray-400">opcional</span>}
+                                    {!slot.is_required && <span className="ml-2 text-xs font-normal text-neutral-600">opcional</span>}
                                 </p>
                                 <span className="flex items-center gap-3 flex-shrink-0">
                                     {(slot.files || []).length === 0 && (
-                                        <span className={`text-xs ${slot.is_required ? "text-red-500" : "text-gray-400"}`}>Em falta</span>
+                                        <span className={`text-xs ${slot.is_required ? "text-red-500" : "text-neutral-600"}`}>Em falta</span>
                                     )}
                                     {request.can_upload && (
                                         <button
@@ -210,11 +210,11 @@ export default function PropertyDocsCard({ proposalId, request = {} }) {
                                         <li key={f.id} className="text-sm flex items-center gap-2 min-w-0">
                                             <FaCheck className="text-emerald-600 flex-shrink-0" />
                                             {f.purged || !f.url ? (
-                                                <span className="truncate text-gray-500">{f.name}</span>
+                                                <span className="truncate text-neutral-600">{f.name}</span>
                                             ) : (
-                                                <a href={f.url} target="_blank" rel="noopener noreferrer" className="truncate text-[#0a66c2] hover:underline">{f.name}</a>
+                                                <a href={f.url} target="_blank" rel="noopener noreferrer" className="truncate text-brand-linkedin hover:underline">{f.name}</a>
                                             )}
-                                            {f.uploaded_at_formatted && <span className="text-xs text-gray-400 flex-shrink-0">{f.uploaded_at_formatted}</span>}
+                                            {f.uploaded_at_formatted && <span className="text-xs text-neutral-600 flex-shrink-0">{f.uploaded_at_formatted}</span>}
                                         </li>
                                     ))}
                                 </ul>
@@ -228,7 +228,7 @@ export default function PropertyDocsCard({ proposalId, request = {} }) {
                         className="hidden"
                         onChange={(e) => uploadFile(e.target.files?.[0])}
                     />
-                    <p className="text-xs text-gray-400">
+                    <p className="text-xs text-neutral-600">
                         Para os enviar ao banco, anexa-os em «Comunicação com os Bancos» (categoria «Imóvel»).
                     </p>
                 </div>

@@ -3,6 +3,7 @@
 namespace App\Services\Mida;
 
 use App\Models\MidaExternalDocument;
+use App\Models\MidaDataSource;
 use App\Services\Mida\External\MidaExternalPdfExtractor;
 use App\Services\Mida\External\MidaExternalSource;
 use App\Services\Mida\External\MidaExternalSourceRegistry;
@@ -21,6 +22,14 @@ class MidaExternalDocumentSyncService
 
     /** @return array{source: string, found: int, ingested: int, skipped: int, failed: int, documents: list<array<string, mixed>>} */
     public function sync(string $sourceKey, int $limit = 5, bool $dryRun = false, bool $force = false): array
+    {
+        if (! in_array($sourceKey, ['dre', 'impic'], true)) {
+            return $this->syncInternal($sourceKey, $limit, $dryRun, $force);
+        }
+        return MidaSourceState::run($sourceKey, $dryRun, fn () => $this->syncInternal($sourceKey, $limit, $dryRun, $force));
+    }
+
+    private function syncInternal(string $sourceKey, int $limit = 5, bool $dryRun = false, bool $force = false): array
     {
         $source = $this->sources->get($sourceKey);
         $items = $source->discover(min(max($limit, 1), 10));
@@ -55,6 +64,9 @@ class MidaExternalDocumentSyncService
     /** @return array<string, mixed> */
     private function syncItem(MidaExternalSource $source, array $item, bool $dryRun, bool $force): array
     {
+        if (! $dryRun && in_array($item['source'], ['dre', 'impic'], true) && ! MidaDataSource::isEnabled($item['source'])) {
+            return $this->result('skipped', $item, 0, null);
+        }
         $path = null;
         try {
             $path = $source->downloadPdf($item['official_url']);
@@ -94,6 +106,10 @@ class MidaExternalDocumentSyncService
                 throw new RuntimeException('O serviço de embeddings não devolveu um vetor por excerto.');
             }
 
+            if (! $dryRun && in_array($item['source'], ['dre', 'impic'], true) && ! MidaDataSource::isEnabled($item['source'])) {
+                return $this->result('skipped', $item, 0, $extracted['page_count']);
+            }
+
             DB::transaction(function () use ($item, $checksum, $extracted, $chunks, $vectors) {
                 $document = MidaExternalDocument::where('source', $item['source'])
                     ->where('source_key', $item['source_key'])
@@ -112,7 +128,10 @@ class MidaExternalDocumentSyncService
                     'published_at' => $item['published_at'] ?? null,
                     'document_type' => $item['document_type'] ?? null,
                     'official_identifier' => $item['official_identifier'] ?? null,
-                    'checksum' => $checksum,
+                    // #844 — um OCR parcial (limite de páginas ou de tempo) não é dado
+                    // como lido: guarda-se o texto que há, com um checksum que nunca
+                    // coincide com o do ficheiro, e o sync seguinte volta a tentar.
+                    'checksum' => ($extracted['complete'] ?? true) ? $checksum : self::incompleteChecksum($checksum),
                     'page_count' => $extracted['page_count'],
                     'chunk_count' => count($chunks),
                     'last_seen_at' => now(),
@@ -137,6 +156,12 @@ class MidaExternalDocumentSyncService
                 @unlink($path);
             }
         }
+    }
+
+    /** The stored checksum of a document whose text is incomplete: never equal to a file's sha256. */
+    public static function incompleteChecksum(string $checksum): string
+    {
+        return hash('sha256', 'incomplete:'.$checksum);
     }
 
     /** @return array<string, mixed> */

@@ -1,16 +1,23 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { router } from "@inertiajs/react";
 import { navigationUrl } from "./navigation.js";
+import { midaPageContext } from "./pageContext.js";
+import { stashPrefill } from "./prefill.js";
+import { runBrowserTask, browserTaskSummary, sendToExtension } from "./browserTask.js";
+import BrowserOpenConfirm from "./BrowserOpenConfirm.jsx";
+import { getLivePage } from "@/lib/livePageProps";
+import { actionReferences, lastShownAnswerId } from "./confirmation.js";
 import { FaMicrophone, FaMicrophoneSlash, FaVolumeUp, FaVolumeMute, FaHeadset, FaExpand, FaCompress, FaHistory, FaPen, FaTrash } from "react-icons/fa";
 import { IoSend } from "react-icons/io5";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/Components/ui/sheet";
 import { apiUrl } from "@/Utils/apiUrl";
-import MidaMessage from "./MidaMessage";
+import MidaMessage, { MIDA_CLOSE_EVENT } from "./MidaMessage";
 import { useMidaVoice } from "./useMidaVoice";
 import { useMidaAzureVoice } from "./useMidaAzureVoice";
 import MidaAvatar from "./Avatar/MidaAvatar";
 import MidaProactive from "./MidaProactive";
+import { Button } from "@/Components/ui/button";
 
 /**
  * Mida — floating AI-agent widget. Mounted once at the app root so it appears
@@ -153,6 +160,13 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
         if (!nextOpen) setStage(false);
         setOpen(nextOpen);
     }, []);
+    // LF-1553 — o link «Ver visita guiada» de uma resposta fecha a Mida: a
+    // visita espera que não haja nenhum diálogo à frente da página.
+    useEffect(() => {
+        const onClose = () => handleOpenChange(false);
+        window.addEventListener(MIDA_CLOSE_EVENT, onClose);
+        return () => window.removeEventListener(MIDA_CLOSE_EVENT, onClose);
+    }, [handleOpenChange]);
     const [conversationId, setConversationId] = useState(null);
     const [conversations, setConversations] = useState([]);
     const [historyOpen, setHistoryOpen] = useState(false);
@@ -160,6 +174,8 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
     const [historyError, setHistoryError] = useState("");
     const historyLoadRef = useRef(0);
     const [messages, setMessages] = useState([]);
+    const messagesRef = useRef(messages);
+    messagesRef.current = messages;
     const [input, setInput] = useState("");
     const [loading, setLoading] = useState(false);
     // When on, Mida reads each reply aloud (Tier-1 browser TTS).
@@ -167,9 +183,51 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
     const speakRepliesRef = useRef(false);
     const scrollRef = useRef(null);
 
+    // LF-1676 fase 1 — a Mida a conduzir o separador da Real Vida (extensão).
+    const [browserTask, setBrowserTask] = useState(null);
+    const browserStopRef = useRef(false);
+    // t42: um «A Mida quer abrir» por responder quando o widget desmonta → «Cancelar» (a corrida não fica à espera).
+    const browserConfirmRef = useRef(null);
+    useEffect(() => {
+        return () => { browserConfirmRef.current?.(false); browserConfirmRef.current = null; };
+    }, []);
+    const startBrowserTask = useCallback(async (action) => {
+        if (!action?.run_id) return;
+        browserStopRef.current = false;
+        setBrowserTask({ status: "A preparar…" });
+        let final;
+        try {
+            final = await runBrowserTask(action, {
+                post: async (runId, path, body) => (await window.axios.post(apiUrl(`/web-api/mida/browser-runs/${runId}/${path}`), body)).data,
+                onStatus: (status) => setBrowserTask({ status }),
+                stopped: () => browserStopRef.current,
+                // LF-100716: web inteira → a pessoa vê o URL completo e carrega em «Abrir».
+                confirmOpen: (url) => new Promise((resolve) => {
+                    const answer = (yes) => { browserConfirmRef.current = null; setBrowserTask({ status: yes ? "A abrir…" : "" }); resolve(yes === true); };
+                    browserConfirmRef.current = answer;
+                    setBrowserTask({ status: "", confirm: { url, answer } });
+                }),
+            });
+        } catch (e) {
+            await sendToExtension("stop", {}, { timeoutMs: 2000 });
+            final = { type: "stop", message: e?.response?.data?.message || "A tarefa no browser falhou. Tente outra vez." };
+        }
+        setBrowserTask(null);
+        setMessages((m) => [...m, { id: `b-${Date.now()}`, role: "assistant", content: browserTaskSummary(final) }]);
+    }, []);
+    const startBrowserTaskRef = useRef(startBrowserTask);
+    startBrowserTaskRef.current = startBrowserTask;
+
     const navigate = useCallback((action) => {
+        if (action?.kind === "browser_task") {
+            startBrowserTaskRef.current(action);
+            return;
+        }
         const url = navigationUrl(action, window.location.origin);
         if (!url) return;
+        // LF-1559 — open_page: o formulário de destino lê estes valores ao
+        // montar e abre-se preenchido para a pessoa rever. Nunca submete.
+        stashPrefill(action.prefill);
         setStage(false);
         // Mida is mounted outside Inertia's page component, so its conversation survives.
         router.visit(url, { method: 'get', preserveScroll: false });
@@ -235,7 +293,12 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
 
     const send = useCallback(async (dictated) => {
         const text = (typeof dictated === "string" ? dictated : input).trim();
-        if (!text || loading || historyBusy) return;
+        if (!text || loading || historyBusy) {
+            // Um ditado recusado aqui não pode marcar o próximo texto escrito
+            // (ou o toque em «Confirmar») como voz.
+            lastInputVoiceRef.current = false;
+            return;
+        }
 
         // Uma pergunta nova cala a resposta anterior, em TODOS os níveis de voz.
         // Antes quem cancelava era o speak(), e no caminho streaming+Azure o speak()
@@ -249,6 +312,17 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
         // mesmo tique do clique, por isso não corre risco nenhum; tudo o que
         // vier DEPOIS de um `await` tem de a confirmar.
         const gen = turnGenRef.current;
+        // O servidor só aceita um «sim» para a resposta que ESTE separador
+        // mostrou, e nunca executa uma ação a partir de voz (MidaWriteGate).
+        // A marca de voz é DESTE turno: lida e limpa aqui, para que um ditado
+        // largado enquanto o turno carrega não mude a do turno em curso.
+        const turnVoice = lastInputVoiceRef.current;
+        lastInputVoiceRef.current = false;
+        const client = { shown_message_id: lastShownAnswerId(messagesRef.current), voice: turnVoice };
+        // LF-1559 — a página em que a pessoa está (o servidor verifica o registo).
+        // Com a flag desligada não sai nada da página (prop partilhado midaPlatformActions).
+        const livePage = getLivePage();
+        if (livePage.props?.midaPlatformActions) client.page = midaPageContext(livePage);
 
         setInput("");
         setMessages((m) => [...m, { id: `u-${Date.now()}`, role: "user", content: text }]);
@@ -259,18 +333,18 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
             // Criar a conversa é um ida-e-volta, e a troca de pessoa pode cair
             // lá dentro. Parar aqui poupa um pedido que só podia levar 403.
             if (gen !== turnGenRef.current) return;
-            const streamed = await sendStreaming(id, text, gen);
+            const streamed = await sendStreaming(id, text, gen, client);
             if (gen !== turnGenRef.current) return;
             if (!streamed) {
                 // No streaming endpoint on this deployment: fall back to the original request.
                 const res = await window.axios.post(
                     apiUrl(`/web-api/mida/conversations/${id}/messages`),
-                    { message: text }
+                    { message: text, ...client }
                 );
                 if (gen !== turnGenRef.current) return;   // mudou a pessoa: esta resposta não é para aqui
                 const assistant = res.data.message;
                 setMessages((m) => [...m, assistant]);
-                const wantSpoken = speakRepliesRef.current || conversationRef.current || lastInputVoiceRef.current;
+                const wantSpoken = speakRepliesRef.current || conversationRef.current || turnVoice;
                 if (wantSpoken && !String(assistant?.content ?? "").startsWith("⚠️")) {
                     voiceRef.current?.speak?.(assistant.content);
                 }
@@ -286,7 +360,6 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                 { id: `e-${Date.now()}`, role: "assistant", content: `⚠️ ${msg}` },
             ]);
         } finally {
-            lastInputVoiceRef.current = false;
             if (gen === turnGenRef.current) {
                 setLoading(false);
                 loadConversations();
@@ -298,9 +371,16 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
      * Consume the server-sent stream of a reply. Returns false when the endpoint is not available,
      * so the caller can fall back. Events: `tool` (progress), `delta` (text), `done`, `error` —
      * the contract the backend implements.
+     *
+     * LF-100651 — the fallback repeats the question by the normal route, and each route spends
+     * one message of the daily limit (and one provider call). So it only happens when the stream
+     * request cannot have reached the turn: no streaming support (checked BEFORE sending), a 4xx
+     * (refused before the turn: access, validation, CSRF, throttling) or a non-SSE answer (a
+     * redirect, e.g. a lost session). A network failure or a 5xx may come after the server
+     * already counted the message: that is an error for the person, never a second request.
      */
-    const sendStreaming = useCallback(async (conversationId, text, gen) => {
-        if (typeof window.fetch !== "function" || typeof TextDecoder === "undefined") return false;
+    const sendStreaming = useCallback(async (conversationId, text, gen, client) => {
+        if (typeof window.fetch !== "function" || typeof TextDecoder === "undefined" || typeof ReadableStream === "undefined") return false;
         let response;
         const controller = new AbortController();
         streamAbortRef.current = controller;
@@ -317,10 +397,16 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                         (document.cookie.match(/XSRF-TOKEN=([^;]+)/) || [])[1] || ""
                     ),
                 },
-                body: JSON.stringify({ message: text }),
+                body: JSON.stringify({ message: text, ...client }),
             });
-        } catch {
-            return gen !== turnGenRef.current;
+        } catch (error) {
+            if (gen !== turnGenRef.current) return true;
+            throw error;
+        }
+        if (response.status >= 500) {
+            const failure = new Error(`Mida stream ${response.status}`);
+            failure.response = { status: response.status, data: await response.json().catch(() => ({})) };
+            throw failure;
         }
         if (!response.ok || !response.body || !/text\/event-stream/.test(response.headers.get("content-type") || "")) {
             return false;
@@ -339,7 +425,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
         let full = "";
         let pending = "";          // not yet spoken
         let navigation = null;
-        const wantSpoken = speakRepliesRef.current || conversationRef.current || lastInputVoiceRef.current;
+        const wantSpoken = speakRepliesRef.current || conversationRef.current || Boolean(client?.voice);
 
         const handle = (evt, dataText) => {
             // Uma fatia que chega depois de a pessoa ter mudado não escreve
@@ -788,6 +874,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                     // aqui só se declara a distância base ao fundo. Um `bottom`
                     // inline ganharia à regra e a Mida voltava a ficar tapada.
                     ref={fabRef}
+                    data-tour="mida"
                     // print:hidden — the assistant never belongs on paper (it
                     // was printing in the corner of every flyer, LF-100243).
                     className="fixed z-40 lf-lift-above-cookies print:hidden"
@@ -819,7 +906,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                 <div
                     ref={stageRef}
                     tabIndex={-1}
-                    className="pointer-events-auto fixed inset-0 z-[9999] flex flex-col print:hidden bg-gradient-to-b from-[#f8e6b0] via-[#f3c552] to-[#e2a90c] focus:outline-none"
+                    className="pointer-events-auto fixed inset-0 z-[9999] flex flex-col print:hidden bg-gradient-to-b from-accent-light via-accent to-accent focus:outline-none"
                 >
                     <div className="flex items-center justify-between px-5 py-3 shrink-0">
                         <span className="text-neutral-900 font-semibold">Mida</span>
@@ -902,12 +989,19 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                                 tinha onde aparecer, que é metade do bug. Aqui aparece onde a pessoa
                                 está mesmo a olhar. */}
                             {voiceTier.error && (
-                                <p role="status" className="text-[11px] text-red-900/90 bg-red-50/90 border-b border-red-200 px-3 py-1.5">
+                                <p role="status" className="text-xs text-red-900/90 bg-red-50/90 border-b border-red-200 px-3 py-1.5">
                                     {voiceTier.error}
                                 </p>
                             )}
                             <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3">
                                 {toolStatus && <p className="text-xs text-neutral-600 italic mb-2">{toolStatus}</p>}
+                                {browserTask?.confirm && <BrowserOpenConfirm className="mb-2" url={browserTask.confirm.url} onAnswer={browserTask.confirm.answer} />}
+                                {browserTask && !browserTask.confirm && (
+                                    <div className="flex items-center gap-2 text-xs text-neutral-700 mb-2">
+                                        <span className="italic">{browserTask.status}</span>
+                                        <button type="button" className="underline" onClick={() => { browserStopRef.current = true; sendToExtension("stop", {}, { timeoutMs: 2000 }); }}>Parar</button>
+                                    </div>
+                                )}
                                 {messages.slice(-6).map((m) => (
                                     <MidaMessage key={m.id} role={m.role} content={m.content} />
                                 ))}
@@ -1021,9 +1115,9 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                                 mensagem e a Mida responde.
                             </SheetDescription>
 
-                            <MidaAvatar ref={avatarRef} state={avatarState} height={compact ? 150 : 220} className="w-full" lipSync={speech} static={!avatar} assetUrls={currentVisualAssets} />
+                            <MidaAvatar ref={avatarRef} state={avatarState} height={compact ? 150 : 220} className="w-full lf-avatar-shrink" lipSync={speech} static={!avatar} assetUrls={currentVisualAssets} />
                             {voiceTier.error && (
-                                <p role="status" className="relative z-10 text-[11px] text-red-900/80 bg-white/60 rounded px-2 py-0.5 w-fit">
+                                <p role="status" className="relative z-10 text-xs text-red-900/80 bg-white/60 rounded-lg px-2 py-0.5 w-fit">
                                     {voiceTier.error}
                                 </p>
                             )}
@@ -1049,9 +1143,9 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                         {historyOpen && (
                             <aside aria-label="Histórico de conversas" className="absolute inset-y-0 left-0 z-10 w-64 sm:static sm:w-56 shrink-0 flex flex-col border-r bg-white shadow-lg sm:shadow-none lf-drawer-above-cookies">
                                 <div className="p-3 border-b">
-                                    <button type="button" onClick={newConversation} disabled={loading || historyBusy} className="w-full rounded-lg bg-neutral-900 px-3 py-2 text-left text-sm text-white hover:bg-primary disabled:opacity-40">
+                                    <Button variant="dark" className="w-full text-left" type="button" onClick={newConversation} disabled={loading || historyBusy}>
                                         + Nova conversa
-                                    </button>
+                                    </Button>
                                 </div>
                                 {historyError && <p role="alert" className="px-3 py-2 text-xs text-red-700">{historyError}</p>}
                                 <p className="px-4 pt-3 text-xs font-semibold text-neutral-500">Conversas recentes</p>
@@ -1091,17 +1185,38 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                             </div>
                         )}
 
-                        {messages.map((m) => (
-                            <MidaMessage key={m.id} role={m.role} content={m.content} />
+                        {messages.map((m, i) => (
+                            <Fragment key={m.id}>
+                                <MidaMessage role={m.role} content={m.content} />
+                                {/* Um toque confirma pela referência: é o caminho por voz e entre separadores. */}
+                                {i === messages.length - 1 && m.role === "assistant" && !loading && actionReferences(m.content).map((ref) => (
+                                    <div key={ref} className="flex justify-start">
+                                        <button
+                                            type="button"
+                                            onClick={() => send(`confirmo ${ref}`)}
+                                            className="text-xs font-medium rounded-full border border-neutral-300 bg-white px-3 py-1 hover:bg-neutral-50"
+                                        >
+                                            Confirmar {ref}
+                                        </button>
+                                    </div>
+                                ))}
+                            </Fragment>
                         ))}
 
+                        {browserTask?.confirm && <BrowserOpenConfirm url={browserTask.confirm.url} onAnswer={browserTask.confirm.answer} />}
+                        {browserTask && !browserTask.confirm && (
+                            <div className="flex items-center gap-2 text-xs text-neutral-600 px-1">
+                                <span className="italic">{browserTask.status}</span>
+                                <button type="button" className="underline" onClick={() => { browserStopRef.current = true; sendToExtension("stop", {}, { timeoutMs: 2000 }); }}>Parar</button>
+                            </div>
+                        )}
                         {toolStatus && (
                             <p className="text-xs text-neutral-500 italic px-1">{toolStatus}</p>
                         )}
 
                         {loading && !toolStatus && (
                             <div className="flex justify-start">
-                                <div className="bg-white border border-neutral-200 rounded-2xl rounded-bl-sm px-3 py-2 shadow-sm">
+                                <div className="bg-white border border-neutral-200 rounded-2xl rounded-bl-lg px-3 py-2 shadow-sm">
                                     <span className="flex gap-1">
                                         <span className="h-2 w-2 bg-neutral-400 rounded-full animate-bounce [animation-delay:-0.3s]" />
                                         <span className="h-2 w-2 bg-neutral-400 rounded-full animate-bounce [animation-delay:-0.15s]" />

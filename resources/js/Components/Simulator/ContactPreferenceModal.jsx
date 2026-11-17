@@ -119,7 +119,7 @@ export function ContactRequestButton({ contact, className = "" }) {
     const done = contact.answered === true;
     const look = done
         ? "bg-secondary text-primary cursor-default"
-        : "bg-accent hover:bg-accent-hover text-white";
+        : "bg-accent hover:bg-accent-hover text-accent-foreground";
 
     return (
         <Button
@@ -193,7 +193,14 @@ export default function ContactPreferenceModal({ simulationToken, show = false, 
                 if (error?.response?.status !== 419 || !(await refreshCsrfToken())) throw error;
                 await window.axios.post(url, payload);
             }
-            if (onAnswered) onAnswered(payload.wants_contact);
+            // LF-100369 D12 — o «Sim» confirmado mostra um passo de
+            // agradecimento; antes o modal fechava sem dizer nada e a única
+            // confirmação era um botão ~1 300 px abaixo.
+            if (payload.wants_contact) {
+                setStep(3);
+            } else if (onAnswered) {
+                onAnswered(false);
+            }
         } catch (error) {
             setError(contactErrorMessage(error));
             setPostFailed(true);
@@ -207,15 +214,23 @@ export default function ContactPreferenceModal({ simulationToken, show = false, 
     };
 
     const errorBlock = error ? (
-        <p role="alert" className="text-red-600 text-sm mt-3">{error}</p>
+        <p id="contact-pref-error" role="alert" className="text-red-600 text-sm mt-3">{error}</p>
     ) : null;
+    // LF-100369 D12 — que campo está em causa (para aria-invalid).
+    const badField = error === CONTACT_ERROR_EMAIL ? "email"
+        : error === CONTACT_ERROR_PHONE ? "phone"
+        : error && step === 2 && !postFailed ? "both" : null;
+    const fieldAria = (field) => ({
+        "aria-invalid": badField === field || badField === "both" ? true : undefined,
+        "aria-describedby": error ? "contact-pref-error" : undefined,
+    });
 
     const closeButton = postFailed && onDismiss ? (
         <Button
             type="button"
             onClick={onDismiss}
             disabled={loading}
-            className="bg-white border-2 border-gray-300 hover:bg-gray-100 text-primary p-3 md:p-4 text-base md:text-lg font-bold px-6 md:px-8 rounded-full w-full sm:w-auto"
+            className="bg-white border-2 border-neutral-200 hover:bg-neutral-50 text-primary p-3 md:p-4 text-base md:text-lg font-bold px-6 md:px-8 rounded-full w-full sm:w-auto"
         >
             Fechar
         </Button>
@@ -249,11 +264,24 @@ export default function ContactPreferenceModal({ simulationToken, show = false, 
     if (!show) return null;
 
     return (
-        <Modal show={show} onClose={() => {}} closeable={false}>
+        <Modal
+            show={show}
+            onClose={() => {}}
+            closeable={false}
+            labelledBy="contact-pref-title"
+            // LF-100369 D12 — Esc: no passo 1 vale «Não, obrigado»; no 2 volta
+            // ao 1; no agradecimento fecha.
+            onEscape={() => {
+                if (loading) return;
+                if (step === 1) handleResponse(false);
+                else if (step === 2) { setStep(1); setError(""); setPostFailed(false); }
+                else if (onAnswered) onAnswered(true);
+            }}
+        >
             <div className="p-6 md:p-8">
                 {step === 1 ? (
                     <>
-                        <h2 className="text-2xl md:text-3xl font-bold text-primary mb-4 uppercase">
+                        <h2 id="contact-pref-title" className="text-2xl md:text-3xl font-bold text-primary mb-4 uppercase">
                             Deseja ser contactado?
                         </h2>
                         <p className="text-primary mb-6 text-base md:text-lg">
@@ -265,65 +293,94 @@ export default function ContactPreferenceModal({ simulationToken, show = false, 
                             <Button
                                 onClick={() => handleResponse(false)}
                                 disabled={loading}
-                                className="bg-gray-200 hover:bg-gray-300 text-primary p-3 md:p-4 text-base md:text-lg font-bold px-6 md:px-8 rounded-full w-full sm:w-auto"
+                                className="bg-neutral-100 hover:bg-neutral-200 text-primary p-3 md:p-4 text-base md:text-lg font-bold px-6 md:px-8 rounded-full w-full sm:w-auto"
                             >
                                 Não, obrigado
                             </Button>
                             <Button
                                 onClick={() => handleResponse(true)}
                                 disabled={loading}
-                                className="bg-accent hover:bg-lf-blue text-white p-3 md:p-4 text-base md:text-lg font-bold px-6 md:px-8 rounded-full w-full sm:w-auto"
+                                className="bg-accent hover:bg-accent-hover text-accent-foreground p-3 md:p-4 text-base md:text-lg font-bold px-6 md:px-8 rounded-full w-full sm:w-auto"
                             >
                                 Sim, contacte-me
                             </Button>
                         </div>
                     </>
+                ) : step === 3 ? (
+                    <>
+                        <h2 id="contact-pref-title" className="text-2xl md:text-3xl font-bold text-primary mb-4 uppercase">
+                            Pedido registado
+                        </h2>
+                        <p role="status" className="text-primary mb-6 text-base md:text-lg">
+                            Obrigado! Registámos o seu pedido de contacto.
+                        </p>
+                        <div className="flex justify-end">
+                            <Button
+                                type="button"
+                                autoFocus
+                                onClick={() => onAnswered && onAnswered(true)}
+                                className="bg-accent hover:bg-accent-hover text-accent-foreground p-3 md:p-4 text-base md:text-lg font-bold px-6 md:px-8 rounded-full w-full sm:w-auto"
+                            >
+                                Fechar
+                            </Button>
+                        </div>
+                    </>
                 ) : (
                     <>
-                        <h2 className="text-2xl md:text-3xl font-bold text-primary mb-4 uppercase">
+                        <h2 id="contact-pref-title" className="text-2xl md:text-3xl font-bold text-primary mb-4 uppercase">
                             Como o contactamos?
                         </h2>
                         <p className="text-primary mb-6 text-base md:text-lg">
-                            Deixe um email ou um telefone e um especialista fala consigo.
+                            Deixe um email ou um telefone (basta um) e um especialista fala consigo.
                         </p>
+                        {/* LF-100369 D12 — o foco entra no email (caía no body); o
+                            erro fica junto dos campos e ligado a eles; sem «*»,
+                            porque basta um dos dois. */}
                         <div className="space-y-4 mb-4">
                             <TextInput
                                 name="contact_email"
                                 title="Email"
+                                optional
+                                isFocused={step === 2}
+                                autoComplete="email"
                                 value={email}
                                 onChange={(e) => setEmail(e.target.value)}
                                 type="email"
                                 noUppercase={true}
+                                {...fieldAria("email")}
                             />
                             <TextInput
                                 name="contact_phone"
                                 title="Telefone"
+                                optional
+                                autoComplete="tel"
                                 value={phone}
                                 onChange={(e) => setPhone(e.target.value)}
                                 type="tel"
                                 noUppercase={true}
+                                {...fieldAria("phone")}
                             />
+                            {errorBlock}
                         </div>
                         <MarketingConsentCheckbox
                             checked={marketingConsent}
                             onChange={setMarketingConsent}
                         />
-                        {errorBlock}
                         <div className="flex flex-col sm:flex-row gap-4 justify-end mt-6">
                             {closeButton}
                             <Button
                                 onClick={() => { setStep(1); setError(""); setPostFailed(false); }}
                                 disabled={loading}
-                                className="bg-gray-200 hover:bg-gray-300 text-primary p-3 md:p-4 text-base md:text-lg font-bold px-6 md:px-8 rounded-full w-full sm:w-auto"
+                                className="bg-neutral-100 hover:bg-neutral-200 text-primary p-3 md:p-4 text-base md:text-lg font-bold px-6 md:px-8 rounded-full w-full sm:w-auto"
                             >
                                 Voltar
                             </Button>
                             <Button
                                 onClick={handleConfirmContact}
                                 disabled={loading}
-                                className="bg-accent hover:bg-lf-blue text-white p-3 md:p-4 text-base md:text-lg font-bold px-6 md:px-8 rounded-full w-full sm:w-auto"
+                                className="bg-accent hover:bg-accent-hover text-accent-foreground p-3 md:p-4 text-base md:text-lg font-bold px-6 md:px-8 rounded-full w-full sm:w-auto"
                             >
-                                Confirmar
+                                {loading ? "A enviar…" : "Confirmar"}
                             </Button>
                         </div>
                     </>

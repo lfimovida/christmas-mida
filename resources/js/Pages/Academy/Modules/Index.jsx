@@ -1,32 +1,22 @@
 import React, { useEffect, useRef, useState } from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Head, Link, router, usePage } from '@inertiajs/react';
+import { Head, Link, router } from '@inertiajs/react';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 import Modal from '@/Components/Modal';
-import { handleToast } from '@/Components/toast';
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 export default function Index({ auth, modules, isAcademyDirector = false, filters }) {
-    const { flash } = usePage().props;
     const [tipo, setTipo] = useState(filters?.tipo || '');
     const [viewingModule, setViewingModule] = useState(null);
     const [estado, setEstado] = useState(filters?.estado || 'ativos');
     const isFirstRender = useRef(true);
 
-    // Flash messages from create/edit/archive (controller redirects here).
-    useEffect(() => {
-        if (flash?.success) {
-            handleToast({ message: flash.success, type: 'success' });
-        }
-        if (flash?.error) {
-            handleToast({ message: flash.error, type: 'error' });
-        }
-    }, [flash]);
-
     const VideoCount = ({ module }) => {
         const count = module.videos?.length || 0;
         if (count === 0) {
-            return <span className="text-gray-500">0</span>;
+            return <span className="text-neutral-600">0</span>;
         }
         return (
             <button
@@ -76,11 +66,9 @@ export default function Index({ auth, modules, isAcademyDirector = false, filter
                 <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
                     {/* Page Header */}
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
-                        <h2 className="font-semibold text-2xl text-gray-800 leading-tight">Módulos</h2>
+                        <h2 className="font-semibold text-2xl text-neutral-900 leading-tight">Módulos</h2>
                         {isAcademyDirector && (
-                            <Link href={route('academy.modules.create')}>
-                                <PrimaryButton>+ Criar Módulo</PrimaryButton>
-                            </Link>
+                            <PrimaryButton href={route('academy.modules.create')}>+ Criar Módulo</PrimaryButton>
                         )}
                     </div>
 
@@ -90,7 +78,7 @@ export default function Index({ auth, modules, isAcademyDirector = false, filter
                             <select
                                 value={tipo}
                                 onChange={(e) => setTipo(e.target.value)}
-                                className="w-full sm:w-48 border-gray-300 focus:border-primary focus:ring-primary rounded-md shadow-sm"
+                                className={cn(fieldClass(), "pr-10 w-full sm:w-48")}
                             >
                                 <option value="">Todos os tipos</option>
                                 <option value="consultor">Consultor</option>
@@ -100,7 +88,7 @@ export default function Index({ auth, modules, isAcademyDirector = false, filter
                             <select
                                 value={estado}
                                 onChange={(e) => setEstado(e.target.value)}
-                                className="w-full sm:w-48 border-gray-300 focus:border-primary focus:ring-primary rounded-md shadow-sm"
+                                className={cn(fieldClass(), "pr-10 w-full sm:w-48")}
                             >
                                 <option value="ativos">Ativos</option>
                                 <option value="arquivados">Arquivados</option>
@@ -113,23 +101,21 @@ export default function Index({ auth, modules, isAcademyDirector = false, filter
                     {(!modules || modules.length === 0) ? (
                         <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg">
                             <div className="p-8 sm:p-12 text-center">
-                                <div className="mx-auto w-16 h-16 bg-gray-100 rounded-full flex items-center justify-center mb-4">
-                                    <svg className="w-8 h-8 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <div className="mx-auto w-16 h-16 bg-neutral-50 rounded-full flex items-center justify-center mb-4">
+                                    <svg className="w-8 h-8 text-neutral-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" />
                                     </svg>
                                 </div>
-                                <h3 className="text-lg font-semibold text-gray-900 mb-2">
+                                <h3 className="text-lg font-semibold text-neutral-900 mb-2">
                                     {hasActiveFilters ? 'Nenhum módulo encontrado' : 'Nenhum módulo criado'}
                                 </h3>
-                                <p className="text-gray-500 mb-6">
+                                <p className="text-neutral-600 mb-6">
                                     {hasActiveFilters
                                         ? 'Não existem módulos que correspondam aos filtros selecionados.'
                                         : 'Comece por criar o primeiro módulo de formação.'}
                                 </p>
                                 {isAcademyDirector && !hasActiveFilters && (
-                                    <Link href={route('academy.modules.create')}>
-                                        <PrimaryButton>Criar Primeiro Módulo</PrimaryButton>
-                                    </Link>
+                                    <PrimaryButton href={route('academy.modules.create')}>Criar Primeiro Módulo</PrimaryButton>
                                 )}
                             </div>
                         </div>
@@ -140,18 +126,18 @@ export default function Index({ auth, modules, isAcademyDirector = false, filter
                                 {modules.map((module) => (
                                     <div key={module.id} className="bg-white rounded-lg shadow-sm p-4">
                                         <div className="flex justify-between items-start mb-2">
-                                            <h3 className="font-semibold text-gray-900">{module.nome}</h3>
+                                            <h3 className="font-semibold text-neutral-900">{module.nome}</h3>
                                             {module.is_active ? (
                                                 <span className="px-2 py-1 rounded-full text-xs font-semibold bg-green-100 text-green-800">
                                                     Ativo
                                                 </span>
                                             ) : (
-                                                <span className="px-2 py-1 rounded-full text-xs font-semibold bg-gray-100 text-gray-800">
+                                                <span className="px-2 py-1 rounded-full text-xs font-semibold bg-neutral-50 text-neutral-900">
                                                     Arquivado
                                                 </span>
                                             )}
                                         </div>
-                                        <div className="text-sm text-gray-600 space-y-1 mb-3">
+                                        <div className="text-sm text-neutral-700 space-y-1 mb-3">
                                             <p><span className="font-medium">Tipo:</span> {
                                                 module.tipo === 'consultor' ? 'Consultor' :
                                                 module.tipo === 'diretor_equipa' ? 'Diretor de Equipa' :
@@ -163,9 +149,7 @@ export default function Index({ auth, modules, isAcademyDirector = false, filter
                                         </div>
                                         {isAcademyDirector && (
                                             <div className="space-y-2">
-                                                <Link href={route('academy.modules.edit', module.id)}>
-                                                    <SecondaryButton className="w-full text-sm">Editar</SecondaryButton>
-                                                </Link>
+                                                <SecondaryButton href={route('academy.modules.edit', module.id)} className="w-full text-sm">Editar</SecondaryButton>
                                                 <SecondaryButton
                                                     className={`w-full text-sm ${module.is_active ? 'text-orange-600' : 'text-green-600'}`}
                                                     onClick={() => handleToggleArchive(module)}
@@ -181,23 +165,23 @@ export default function Index({ auth, modules, isAcademyDirector = false, filter
                             {/* Desktop Table */}
                             <div className="hidden sm:block bg-white overflow-hidden shadow-sm sm:rounded-lg">
                                 <div className="p-6 overflow-x-auto">
-                                    <table className="min-w-full divide-y divide-gray-200">
+                                    <table className="min-w-full divide-y divide-neutral-100">
                                         <thead>
                                             <tr>
-                                                <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Nome</th>
-                                                <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Tipo</th>
-                                                <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Descrição</th>
-                                                <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Vídeos</th>
-                                                <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Ordem</th>
-                                                <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Estado</th>
+                                                <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-neutral-600 uppercase">Nome</th>
+                                                <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-neutral-600 uppercase">Tipo</th>
+                                                <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-neutral-600 uppercase">Descrição</th>
+                                                <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-neutral-600 uppercase">Vídeos</th>
+                                                <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-neutral-600 uppercase">Ordem</th>
+                                                <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-neutral-600 uppercase">Estado</th>
                                                 {isAcademyDirector && (
-                                                    <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Ações</th>
+                                                    <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-neutral-600 uppercase">Ações</th>
                                                 )}
                                             </tr>
                                         </thead>
-                                        <tbody className="bg-white divide-y divide-gray-200">
+                                        <tbody className="bg-white divide-y divide-neutral-100">
                                             {modules.map((module) => (
-                                                <tr key={module.id} className="hover:bg-gray-50">
+                                                <tr key={module.id} className="hover:bg-neutral-50">
                                                     <td className="px-4 lg:px-6 py-4 whitespace-nowrap font-medium">{module.nome}</td>
                                                     <td className="px-4 lg:px-6 py-4 whitespace-nowrap">
                                                         {module.tipo === 'consultor' ? 'Consultor' :
@@ -213,7 +197,7 @@ export default function Index({ auth, modules, isAcademyDirector = false, filter
                                                                 Ativo
                                                             </span>
                                                         ) : (
-                                                            <span className="px-2 py-1 rounded-full text-xs font-semibold bg-gray-100 text-gray-800">
+                                                            <span className="px-2 py-1 rounded-full text-xs font-semibold bg-neutral-50 text-neutral-900">
                                                                 Arquivado
                                                             </span>
                                                         )}
@@ -221,9 +205,7 @@ export default function Index({ auth, modules, isAcademyDirector = false, filter
                                                     {isAcademyDirector && (
                                                         <td className="px-4 lg:px-6 py-4 whitespace-nowrap">
                                                             <div className="flex gap-2">
-                                                                <Link href={route('academy.modules.edit', module.id)}>
-                                                                    <SecondaryButton className="text-sm">Editar</SecondaryButton>
-                                                                </Link>
+                                                                <SecondaryButton href={route('academy.modules.edit', module.id)} className="text-sm">Editar</SecondaryButton>
                                                                 <SecondaryButton
                                                                     className={`text-sm ${module.is_active ? 'text-orange-600' : 'text-green-600'}`}
                                                                     onClick={() => handleToggleArchive(module)}
@@ -247,10 +229,10 @@ export default function Index({ auth, modules, isAcademyDirector = false, filter
                 <Modal show={!!archiveModule} onClose={() => setArchiveModule(null)} maxWidth="md">
                     {archiveModule && (
                         <div className="p-6">
-                            <h3 className="text-lg font-semibold text-gray-900 mb-4">
+                            <h3 className="text-lg font-semibold text-neutral-900 mb-4">
                                 {archiveModule.is_active ? 'Arquivar Módulo' : 'Desarquivar Módulo'}
                             </h3>
-                            <p className="text-gray-600 mb-6">
+                            <p className="text-neutral-700 mb-6">
                                 Tem a certeza que deseja {archiveModule.is_active ? 'arquivar' : 'desarquivar'} o módulo <strong>"{archiveModule.nome}"</strong>?
                                 {archiveModule.is_active && ' Módulos arquivados deixam de estar disponíveis no calendário e nos quizzes.'}
                             </p>
@@ -267,24 +249,24 @@ export default function Index({ auth, modules, isAcademyDirector = false, filter
                 </Modal>
             </div>
 
-            {/* Video viewer modal */}
-            {viewingModule && (
-                <div
-                    className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
-                    onClick={() => setViewingModule(null)}
-                >
-                    <div
-                        className="bg-white rounded-lg shadow-xl w-full max-w-3xl max-h-[90vh] overflow-y-auto"
-                        onClick={(e) => e.stopPropagation()}
-                    >
-                        <div className="flex items-center justify-between border-b border-gray-200 p-4">
-                            <h3 className="font-semibold text-lg text-gray-800">
+            {/* Video viewer modal — Modal partilhado (LF-100369 B4) */}
+            <Modal
+                show={!!viewingModule}
+                onClose={() => setViewingModule(null)}
+                maxWidth="3xl"
+                labelledBy="module-videos-title"
+                panelClassName="mb-0 max-h-[90vh] overflow-y-auto"
+            >
+                {viewingModule && (
+                    <>
+                        <div className="flex items-center justify-between border-b border-neutral-200 p-4">
+                            <h3 id="module-videos-title" className="font-semibold text-lg text-neutral-800">
                                 Vídeos — {viewingModule.nome}
                             </h3>
                             <button
                                 type="button"
                                 onClick={() => setViewingModule(null)}
-                                className="text-gray-400 hover:text-gray-600 text-2xl leading-none"
+                                className="rounded-full px-2 text-neutral-600 hover:text-neutral-800 text-2xl leading-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-800"
                                 aria-label="Fechar"
                             >
                                 &times;
@@ -293,7 +275,7 @@ export default function Index({ auth, modules, isAcademyDirector = false, filter
                         <div className="p-4 space-y-6">
                             {(viewingModule.videos || []).map((video, index) => (
                                 <div key={video.id ?? index}>
-                                    <p className="text-sm font-medium text-gray-700 mb-2">
+                                    <p className="text-sm font-medium text-neutral-700 mb-2">
                                         {video.titulo || video.original_name || `Vídeo ${index + 1}`}
                                     </p>
                                     {video.url && (
@@ -301,7 +283,7 @@ export default function Index({ auth, modules, isAcademyDirector = false, filter
                                             controls
                                             preload="metadata"
                                             src={video.url}
-                                            className="w-full max-h-[60vh] rounded-md border border-gray-200 bg-black"
+                                            className="w-full max-h-[60vh] rounded-lg border border-neutral-200 bg-black"
                                         >
                                             O seu navegador não suporta a reprodução de vídeo.{' '}
                                             <a href={video.url} target="_blank" rel="noreferrer" className="text-primary underline">
@@ -312,9 +294,9 @@ export default function Index({ auth, modules, isAcademyDirector = false, filter
                                 </div>
                             ))}
                         </div>
-                    </div>
-                </div>
-            )}
+                    </>
+                )}
+            </Modal>
         </AuthenticatedLayout>
     );
 }

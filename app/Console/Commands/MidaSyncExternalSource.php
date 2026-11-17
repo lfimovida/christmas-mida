@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Services\Mida\External\MidaOfficialSourceBlocked;
 use App\Services\Mida\MidaExternalDocumentSyncService;
+use App\Models\MidaDataSource;
 use Illuminate\Console\Command;
 use Throwable;
 
@@ -18,6 +19,10 @@ abstract class MidaSyncExternalSource extends Command
         if (! config('services.mida.enabled')) {
             $this->warn('Mida está desativada (MIDA_ENABLED=false) — nada foi sincronizado.');
 
+            return self::SUCCESS;
+        }
+        if (in_array($this->sourceKey, ['dre', 'impic'], true) && ! MidaDataSource::isEnabled($this->sourceKey)) {
+            $this->warn("A fonte {$this->sourceKey} está desativada — nada foi sincronizado.");
             return self::SUCCESS;
         }
 

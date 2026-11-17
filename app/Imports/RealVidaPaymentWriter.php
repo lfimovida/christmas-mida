@@ -85,6 +85,23 @@ class RealVidaPaymentWriter
         }
     }
 
+    /**
+     * LF-100262 — true when the policy was REALLY reactivated (anuladas list
+     * sync or the manual route, both through PolicyReactivationService) on or
+     * after $cancelDate. An annulled receipt dated on/before that reactivation
+     * is the cancellation that was already undone (a re-import of an old
+     * cycle), so stamping it again would make the policy flap
+     * cancelled → reactivated on every re-run, each flap a new «Recuperado»
+     * and a new LF-150 'R' candidate.
+     */
+    private function reactivatedOnOrAfter(Policy $policy, string $cancelDate): bool
+    {
+        return PolicyStatusHistory::where('policy_id', $policy->id)
+            ->where('status', 'reactivated')
+            ->whereDate('effective_date', '>=', Carbon::parse($cancelDate)->toDateString())
+            ->exists();
+    }
+
     private function stampCancellation(Policy $policy, array $paymentData): void
     {
         $cancelDate = $paymentData['due_date'] ?? $paymentData['payment_date'] ?? null;
@@ -113,10 +130,10 @@ class RealVidaPaymentWriter
         // so it is excluded by the status filter below.
         $periodFrom = $paymentData['period_from'] ?? null;
         if ($periodFrom) {
-            $hasLiveReceipt = PolicyPayment::where('policy_id', $policy->id)
+            $liveReceipts = fn (string $from) => PolicyPayment::where('policy_id', $policy->id)
                 ->whereIn('payment_status', ['paid', 'in_collection', 'overdue'])
-                ->whereDate('period_from', '>=', $periodFrom)
-                ->exists();
+                ->whereDate('period_from', '>=', $from);
+            $hasLiveReceipt = $liveReceipts($periodFrom)->exists();
 
             if ($hasLiveReceipt) {
                 // Cancellations registered from the portal's anuladas list are
@@ -134,13 +151,50 @@ class RealVidaPaymentWriter
 
                 // Self-heal: undo a cancellation a previous import wrongly stamped.
                 // Only touch cancellations WE set (cancellation_cycle_* populated),
-                // never a manual cancel_date.
+                // never a manual cancel_date. A live receipt must also cover the
+                // CANCELLATION's own month (LF-100262, rule A2, aligned with
+                // André's «considered cancelled and came back»): only then did
+                // the policy never leave. A live receipt only for a LATER month
+                // means it left and came back — a real recovery, which stays
+                // cancelled here until the anuladas list sync records it
+                // ('reactivated' + LF-150 'R'). This also keeps an OLD annulled
+                // receipt (Jan) re-imported on a policy genuinely cancelled in
+                // Jul from lifting it with a March receipt (no flapping), and
+                // makes the outcome independent of which job runs first.
                 if (!is_null($policy->cancel_date) && !is_null($policy->cancellation_cycle_year)) {
+                    $cancelMonthStart = Carbon::parse($policy->cancel_date)->startOfMonth()->toDateString();
+                    $cancelMonthEnd = Carbon::parse($policy->cancel_date)->endOfMonth()->toDateString();
+                    $coversCancelMonth = $liveReceipts(Carbon::parse($periodFrom)->toDateString())
+                        ->whereDate('period_from', '<=', $cancelMonthEnd)
+                        ->where(function ($q) use ($cancelMonthStart) {
+                            $q->whereDate('period_to', '>=', $cancelMonthStart)
+                                ->orWhere(function ($q2) use ($cancelMonthStart) {
+                                    $q2->whereNull('period_to')->whereDate('period_from', '>=', $cancelMonthStart);
+                                });
+                        })
+                        ->exists();
+                    if (!$coversCancelMonth) {
+                        Log::info("Policy {$policy->number}: keeping cancel_date ({$policy->cancel_date}) — no live receipt covers the cancellation's month (annulled receipt {$periodFrom}); a later return is recorded by the anuladas list sync");
+                        return;
+                    }
+
                     Log::info("Policy {$policy->number}: clearing false cancel_date ({$policy->cancel_date}) — live receipt found on/after {$periodFrom}");
+                    $falseCancelDate = Carbon::parse($policy->cancel_date)->toDateString();
                     $policy->update([
                         'cancel_date'              => null,
                         'cancellation_cycle_year'  => null,
                         'cancellation_cycle_month' => null,
+                    ]);
+                    // LF-100262 (André 05/10): a false cancellation lifted is NOT
+                    // a recovery — the policy never left. Recorded as 'active'
+                    // (statusAt() reads it as active from the false cancel date
+                    // on), never 'reactivated': «Recuperados» and the LF-150 'R'
+                    // credit read only 'reactivated'.
+                    PolicyStatusHistory::create([
+                        'policy_id'      => $policy->id,
+                        'status'         => 'active',
+                        'effective_date' => $falseCancelDate,
+                        'notes'          => PolicyStatusHistory::NOTE_FALSE_CANCELLATION_LIFTED,
                     ]);
                 } else {
                     Log::info("Policy {$policy->number}: annulled receipt ({$periodFrom}) NOT treated as cancellation — policy still has live receipts");
@@ -148,6 +202,11 @@ class RealVidaPaymentWriter
 
                 return;
             }
+        }
+
+        if (is_null($policy->cancel_date) && $this->reactivatedOnOrAfter($policy, $cancelDate)) {
+            Log::info("Policy {$policy->number}: annulled receipt ({$cancelDate}) NOT stamped — the policy was reactivated on/after it");
+            return;
         }
 
         $update = [];

@@ -99,7 +99,7 @@ class PolicyReactivationCompensationTest extends TestCase
     }
 
     /** Seed a prior-month commission carrying a 'C' devolution row for the policy. */
-    private function seedPriorCancelledRow(User $user, Policy $policy, int $month, int $year, float $amount): void
+    private function seedPriorCancelledRow(User $user, Policy $policy, int $month, int $year, float $amount, string $cancelDate = '2026-06-20'): void
     {
         $status = CommissionStatus::where('slug', 'pending-receipt')->first();
 
@@ -119,7 +119,7 @@ class PolicyReactivationCompensationTest extends TestCase
             'type' => 'P',
             'policy_number' => $policy->number,
             'start_date' => $policy->start_date,
-            'cancel_date' => '2026-06-20',
+            'cancel_date' => $cancelDate,
             'nif' => $policy->taxpayer_number,
             'insurance_type' => 'VT',
             'payment_splitting' => 'Anual',
@@ -252,8 +252,13 @@ class PolicyReactivationCompensationTest extends TestCase
      * A policy that cancels, reactivates, cancels AGAIN and reactivates again
      * must have BOTH devolutions compensated — driven off the history timeline,
      * not the is_reactivated boolean (which resets to false on each cancel).
+     *
+     * Same amounts whether each reactivation is dated on its own day or both
+     * land on the same day (review E of #540, LOW: the net is of all R).
+     *
+     * @dataProvider reactivationClocks
      */
-    public function test_second_cancel_reactivate_cycle_is_also_compensated(): void
+    public function test_second_cancel_reactivate_cycle_is_also_compensated(bool $sameDay): void
     {
         $user = $this->makeConsultant();
         $type = $this->makeInsuranceType();
@@ -276,8 +281,12 @@ class PolicyReactivationCompensationTest extends TestCase
         $service = app(PolicyReactivationService::class);
 
         // ---- Cycle 1: cancel in May (devolution 100), reactivate, generate June.
+        // Each reactivation is dated the day of the action: either the clock
+        // follows the story (back on 1 Jun, cancelled again 10 Jul, back on
+        // 1 Aug) or both reactivations are dated the same day (1 Aug).
         $this->cancelPolicy($policy, '2026-05-10');
-        $this->seedPriorCancelledRow($user, $policy, 5, 2026, 100.00);
+        $this->seedPriorCancelledRow($user, $policy, 5, 2026, 100.00, '2026-05-10');
+        $this->travelTo($sameDay ? Carbon::create(2026, 8, 1, 10) : Carbon::create(2026, 6, 1, 10));
         $service->reactivate($policy->fresh(), $user, 'Reativada — teste ciclo 1');
 
         $june = (new ConsultantCommission($user, 6, 2026))->calculate();
@@ -297,7 +306,8 @@ class PolicyReactivationCompensationTest extends TestCase
         // ---- Cycle 2: cancel again in July (devolution 80), reactivate, generate Aug.
         $this->cancelPolicy($policy->fresh(), '2026-07-10');
         $this->assertFalse((bool) $policy->fresh()->is_reactivated, 'Re-cancel must reset is_reactivated to false');
-        $this->seedPriorCancelledRow($user, $policy, 7, 2026, 80.00);
+        $this->seedPriorCancelledRow($user, $policy, 7, 2026, 80.00, '2026-07-10');
+        $this->travelTo(Carbon::create(2026, 8, 1, 10));
         $service->reactivate($policy->fresh(), $user, 'Reativada — teste ciclo 2');
 
         $august = (new ConsultantCommission($user, 8, 2026))->calculate();
@@ -311,6 +321,11 @@ class PolicyReactivationCompensationTest extends TestCase
             0.001,
             'Second devolution must also be reversed'
         );
+    }
+
+    public static function reactivationClocks(): array
+    {
+        return ['each on its own day' => [false], 'both on the same day' => [true]];
     }
 
     /** Mimic a cancellation: cache columns + a 'cancelled' history row. */

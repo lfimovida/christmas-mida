@@ -7,7 +7,7 @@ import DateInput from "@/Components/DateInput";
 import SingleSelectionInput from "@/Components/SingleSelectionInput";
 import BackButton from "@/Components/BackButton";
 import { handleToast } from "@/Components/toast";
-import { saveDraftFromSession, isLocalStorageAvailable } from "@/Utils/draftStorage";
+import { saveDraftFromSession } from "@/Utils/draftStorage";
 import { fillFormWithTestData } from "@/Utils/testDataFiller";
 
 export default function HealthHospitalizationInsuranceStep1Form({
@@ -60,7 +60,7 @@ export default function HealthHospitalizationInsuranceStep1Form({
                         </label>
                         <DateInput
                             name="start_date"
-                            className={`bg-gray-200 text-primary p-4 ${
+                            className={`bg-neutral-100 text-primary p-4 ${
                                 data.start_date !== "" && "font-semibold"
                             }`}
                             value={data.start_date}
@@ -108,18 +108,10 @@ export default function HealthHospitalizationInsuranceStep1Form({
                         type="button" 
                         onClick={async (e) => {
                             e.preventDefault();
-                            if (!isLocalStorageAvailable()) {
-                                handleToast({
-                                    message: 'O armazenamento local não está disponível. Não é possível guardar rascunhos.',
-                                    type: 'error',
-                                });
-                                return;
-                            }
-                            
                             try {
                                 await saveDraftFromSession(data, 'proposal.health-hospitalization-insurance-step-1');
                                 handleToast({
-                                    message: 'Rascunho guardado localmente com sucesso!',
+                                    message: 'Rascunho guardado na sua conta.',
                                     type: 'success',
                                 });
                             } catch (error) {

@@ -23,6 +23,13 @@ class MailboxException extends RuntimeException
     /** A palavra-passe guardada já não se decifra (APP_KEY rodada). */
     public const CREDENTIAL = 'credential';
 
+    /**
+     * LF-100519: the login was not attempted — the host, or this account on
+     * it, already refused this hour's maximum of logins (MailLoginGuard). Neither a refusal nor a
+     * connection failure: the mailbox waits for the window, counting nothing.
+     */
+    public const THROTTLED = 'throttled';
+
     public function __construct(public readonly string $kind, string $message = '', ?\Throwable $previous = null)
     {
         parent::__construct($message !== '' ? $message : $kind, 0, $previous);

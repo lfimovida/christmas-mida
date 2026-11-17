@@ -24,7 +24,7 @@ export default function ResetPassword({ token, email }) {
 
     return (
         <GuestLayout>
-            <Head title="Redefinir Password" />
+            <Head title="Redefinir palavra-passe" />
 
             <form onSubmit={submit}>
                 <div>
@@ -40,11 +40,11 @@ export default function ResetPassword({ token, email }) {
                         onChange={(e) => setData('email', e.target.value)}
                     />
 
-                    <InputError message={errors.email} className="mt-2" />
+                    <InputError message={errors.email} className="mt-2 text-red-400" />
                 </div>
 
                 <div className="mt-4">
-                    <InputLabel className='text-white text-lg' htmlFor="password" value="Password" />
+                    <InputLabel className='text-white text-lg' htmlFor="password" value="Palavra-passe" />
 
                     <LoginInput
                         id="password"
@@ -58,7 +58,7 @@ export default function ResetPassword({ token, email }) {
                 </div>
 
                 <div className="mt-4">
-                    <InputLabel className='text-white text-lg' htmlFor="password_confirmation" value="Confirmar Password" />
+                    <InputLabel className='text-white text-lg' htmlFor="password_confirmation" value="Confirmar palavra-passe" />
 
                     <LoginInput
                         id="password_confirmation"

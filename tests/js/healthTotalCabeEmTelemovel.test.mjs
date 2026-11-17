@@ -284,7 +284,7 @@ async function textosForaDoSitio(page) {
             const limites = [['janela', { left: 0, right: window.innerWidth }]];
             const linha = el.closest('div.flex.border-b-2');
             if (linha) limites.push(['linha (sem padding)', caixaConteudo(linha)]);
-            const cartao = el.closest('.bg-accent.rounded-3xl');
+            const cartao = el.closest('.bg-accent.rounded-2xl');
             if (cartao) limites.push(['cartão', cartao.getBoundingClientRect()]);
             const desconto = el.closest('.bg-accent.rounded-2xl');
             if (desconto) limites.push(['caixa de desconto', caixaConteudo(desconto)]);
@@ -388,13 +388,13 @@ for (const largura of LARGURAS) {
     await page.goto(`${urlBase}#grande`, { waitUntil: 'load' });
     await page.reload({ waitUntil: 'load' });
     await page.waitForSelector('p > b');
-    const premios = await page.evaluate(() => [...document.querySelectorAll('.bg-accent.rounded-3xl span.text-lg b')].map((b) => b.textContent.trim()));
+    const premios = await page.evaluate(() => [...document.querySelectorAll('.bg-accent.rounded-2xl span.text-lg b')].map((b) => b.textContent.trim()));
     assert(premios.length === 3 && premios.every((p) => /^\d\.\d{3}\.\d{3},\d{2} €$/.test(p)),
         `${largura} px: premissa — os três prémios têm 7 dígitos (vi ${premios.join(' | ')})`);
     await verificarTextos(page, `${largura} px, prémio de 7 dígitos`);
     // G. o prémio fica encostado à direita do cabeçalho, também quando desce
     //    para a linha de baixo (a 320 px, com 7 dígitos).
-    const cabecalhos = await page.evaluate(() => [...document.querySelectorAll('.bg-accent.rounded-3xl span.text-lg')].map((premio) => {
+    const cabecalhos = await page.evaluate(() => [...document.querySelectorAll('.bg-accent.rounded-2xl span.text-lg')].map((premio) => {
         const linha = premio.closest('.flex-wrap');
         const p = premio.getBoundingClientRect();
         const l = linha.getBoundingClientRect();

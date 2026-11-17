@@ -116,8 +116,9 @@ class CreditSimulatorTest extends TestCase
                 ->andReturnUsing(function (array $input) {
                     // Prémio "sensível à taxa": 20 € + a TAN enviada, para o
                     // teste distinguir cotações feitas com pares diferentes.
+                    // LF-1529: the TAN goes as Euribor + spread, so both add up.
                     return [
-                        'monthly' => round(20 + (float) $input['euribor'], 2),
+                        'monthly' => round(20 + (float) $input['euribor'] + (float) $input['spread'], 2),
                         'annual' => null,
                         'raw' => [],
                     ];
@@ -700,8 +701,9 @@ class CreditSimulatorTest extends TestCase
     /**
      * Só telefone + caixa de marketing: NÃO nasce linha em marketing_consents
      * (o registo canónico é por email — sem email não há duplo opt-in nem link
-     * de cancelamento). A flag fica na lead e o estado lê-se como "por
-     * confirmar", nunca como "Sim".
+     * de cancelamento). A flag fica na lead e o estado lê-se como «sem email
+     * para confirmar» (LF-100180): nem «Sim», nem um «pendente» que nunca se
+     * resolve, porque sem email não há confirmação possível.
      */
     public function test_a_phone_only_lead_keeps_marketing_out_of_the_canonical_register(): void
     {
@@ -714,7 +716,8 @@ class CreditSimulatorTest extends TestCase
         $lead = Lead::firstOrFail();
         $this->assertNull($lead->email);
         $this->assertTrue($lead->creditSimulation->marketing_consent);
-        $this->assertSame('pending', $lead->marketingState());
+        $this->assertSame('no_email', $lead->marketingState());
+        $this->assertSame('Sem email para confirmar', Lead::marketingStateLabel($lead->marketingState()));
 
         $this->assertSame(0, \App\Models\MarketingConsent::query()->count());
         $this->assertSame(0, \App\Models\MarketingConsent::query()->whereNull('email')->orWhere('email', '')->count());

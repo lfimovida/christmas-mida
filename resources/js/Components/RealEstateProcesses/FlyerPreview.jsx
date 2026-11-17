@@ -24,14 +24,14 @@ export default function FlyerPreview({ flyer, className = "", onOverflow }) {
         hero ? (
             <img src={hero} alt="" className={`w-full object-cover ${heightClass}`} />
         ) : (
-            <div className={`w-full bg-gray-200 flex items-center justify-center text-gray-500 text-[2.5cqw] ${heightClass}`}>
+            <div className={`w-full bg-neutral-100 flex items-center justify-center text-neutral-600 text-[2.5cqw] ${heightClass}`}>
                 Sem fotografia escolhida
             </div>
         );
 
     const Specs = ({ dark = false }) =>
         specs.length === 0 ? null : (
-            <ul className={`grid grid-cols-2 gap-[1cqw] text-[2.4cqw] ${dark ? "text-white/90 [&>li]:border-white/25" : "text-gray-700"}`}>
+            <ul className={`grid grid-cols-2 gap-[1cqw] text-[2.4cqw] ${dark ? "text-white/90 [&>li]:border-white/25" : "text-neutral-800"}`}>
                 {specs.map((s, i) => (
                     <li key={i} className="flex justify-between gap-[1cqw] border-b border-black/10 pb-[0.6cqw]">
                         <span className="opacity-70">{s.label}</span>
@@ -42,7 +42,7 @@ export default function FlyerPreview({ flyer, className = "", onOverflow }) {
         );
 
     const Contact = ({ dark = false }) => (
-        <div className={`text-[2.2cqw] ${dark ? "text-white/90" : "text-gray-700"}`}>
+        <div className={`text-[2.2cqw] ${dark ? "text-white/90" : "text-neutral-800"}`}>
             {f.contact_name && <p className="font-bold">{f.contact_name}</p>}
             <p className="opacity-80">
                 {[f.contact_phone, f.contact_email].filter(Boolean).join(" · ")}
@@ -78,12 +78,23 @@ export default function FlyerPreview({ flyer, className = "", onOverflow }) {
         <div
             ref={sheetRef}
             className={`flyer-sheet bg-white text-black overflow-hidden ${className}`}
+            data-flyer-template={template}
             style={{ aspectRatio: "1 / 1.414", containerType: "inline-size" }}
         >
             {template === "moderno" ? (
                 <div className="relative w-full h-full">
-                    <Photo heightClass="h-full absolute inset-0" />
-                    <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/35 to-black/10" />
+                    {/* LF-100943 — sem fotografia, o fundo claro do marcador deixava o
+                        texto branco ilegível (e «Sem fotografia escolhida» por trás do
+                        texto): o moderno sem fotografia sai sobre o azul da marca. O
+                        aviso de que sai sem fotografia continua no ecrã (FlyerPrint). */}
+                    {hero ? (
+                        <>
+                            <Photo heightClass="h-full absolute inset-0" />
+                            <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/35 to-black/10" />
+                        </>
+                    ) : (
+                        <div className="absolute inset-0 bg-brand-navy" data-flyer-no-photo />
+                    )}
                     <div className="relative h-full flex flex-col justify-end p-[6cqw] gap-[2cqw] text-white">
                         {f.kicker && (
                             <span className="self-start bg-white text-black font-black uppercase tracking-wide text-[2.2cqw] px-[2cqw] py-[0.8cqw] rounded-full">
@@ -101,14 +112,14 @@ export default function FlyerPreview({ flyer, className = "", onOverflow }) {
                 </div>
             ) : template === "minimal" ? (
                 <div className="w-full h-full flex flex-col p-[7cqw] gap-[3cqw]">
-                    {f.kicker && <p className="uppercase tracking-[0.3em] text-[2.2cqw] text-gray-500">{f.kicker}</p>}
+                    {f.kicker && <p className="uppercase tracking-[0.3em] text-[2.2cqw] text-neutral-600">{f.kicker}</p>}
                     <h1 className="font-black leading-[1.05] text-[7cqw]">{f.headline}</h1>
-                    {f.location_label && <p className="text-[2.8cqw] text-gray-500">{f.location_label}</p>}
+                    {f.location_label && <p className="text-[2.8cqw] text-neutral-600">{f.location_label}</p>}
                     <p className="font-black text-[6cqw] leading-none">{f.price_label}</p>
                     <Specs />
-                    {f.body && <p className="text-[2.3cqw] leading-relaxed text-gray-700 whitespace-pre-line overflow-hidden">{f.body}</p>}
+                    {f.body && <p className="text-[2.3cqw] leading-relaxed text-neutral-800 whitespace-pre-line overflow-hidden">{f.body}</p>}
                     <div className="mt-auto space-y-[2cqw]">
-                        <Photo heightClass="h-[22cqw] rounded-[1cqw]" />
+                        <Photo heightClass="h-[22cqw] rounded-lg" />
                         {f.cta && <p className="font-bold text-[2.6cqw]">{f.cta}</p>}
                         <Contact />
                     </div>
@@ -116,15 +127,15 @@ export default function FlyerPreview({ flyer, className = "", onOverflow }) {
             ) : (
                 <div className="w-full h-full flex flex-col">
                     <Photo heightClass="h-[42cqw]" />
-                    <div className="bg-[#1b2a4a] text-white px-[6cqw] py-[2.5cqw] flex flex-wrap items-baseline justify-between gap-[2cqw]">
+                    <div className="bg-brand-navy text-white px-[6cqw] py-[2.5cqw] flex flex-wrap items-baseline justify-between gap-[2cqw]">
                         {f.kicker && <span className="uppercase tracking-wide font-bold text-[2.4cqw]">{f.kicker}</span>}
                         <span className="font-black text-[5cqw] leading-none">{f.price_label}</span>
                     </div>
                     <div className="flex-1 flex flex-col gap-[2.5cqw] p-[6cqw]">
                         <h1 className="font-black leading-tight text-[5cqw]">{f.headline}</h1>
-                        {f.location_label && <p className="text-[2.6cqw] text-gray-500">{f.location_label}</p>}
+                        {f.location_label && <p className="text-[2.6cqw] text-neutral-600">{f.location_label}</p>}
                         <Specs />
-                        {f.body && <p className="text-[2.3cqw] leading-relaxed text-gray-700 whitespace-pre-line overflow-hidden">{f.body}</p>}
+                        {f.body && <p className="text-[2.3cqw] leading-relaxed text-neutral-800 whitespace-pre-line overflow-hidden">{f.body}</p>}
                         <div className="mt-auto space-y-[1.5cqw]">
                             {f.cta && <p className="font-bold text-[2.6cqw]">{f.cta}</p>}
                             <Contact />

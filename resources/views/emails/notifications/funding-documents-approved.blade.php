@@ -5,7 +5,7 @@
 
 @section('content')
     @php
-        $financingType = !empty($data['financing_type']) ? $data['financing_type'] : 'Financiamento';
+        $financingType = \App\Support\FinancingType::labelOrGeneric($data['financing_type'] ?? null, 'Financiamento');
     @endphp
 
     {{-- ============ TÍTULO ============ --}}

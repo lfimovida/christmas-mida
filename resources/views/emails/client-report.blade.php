@@ -102,4 +102,7 @@
             <p style="margin: 0;">Com os melhores cumprimentos,<br><strong>Grupo L&amp;F</strong></p>
         </td>
     </tr>
+
+    {{-- LF-252: a retirada do consentimento em todos os emails ao cliente. --}}
+    @include('emails.partials.rgpd-withdraw-footer', ['data' => ['rgpd_withdraw_url' => $clientRgpdWithdrawUrl ?? null], 'formal' => true])
 @endsection

@@ -50,16 +50,26 @@ class AcademyQuizAssignment extends Model
      */
     public function isAvailable(): bool
     {
-        $now = now()->startOfDay();
-        
-        if ($this->available_from && $now->lt($this->available_from)) {
+        return $this->isAvailableOn(now());
+    }
+
+    /**
+     * Was the quiz available on the day of $moment? (LF-100401: an attempt is
+     * judged by the day it started, so one begun on the last day can still be
+     * handed in after midnight.)
+     */
+    public function isAvailableOn(\DateTimeInterface $moment): bool
+    {
+        $day = \Illuminate\Support\Carbon::instance($moment)->startOfDay();
+
+        if ($this->available_from && $day->lt($this->available_from)) {
             return false;
         }
-        
-        if ($this->available_until && $now->gt($this->available_until)) {
+
+        if ($this->available_until && $day->gt($this->available_until)) {
             return false;
         }
-        
+
         return true;
     }
 
@@ -73,7 +83,7 @@ class AcademyQuizAssignment extends Model
         }
         
         if ($this->class_id) {
-            return $this->academyClass->enrollments->map(fn($e) => $e->trainee);
+            return $this->academyClass->enrollments->where('status', '!=', AcademyClassEnrollment::STATUS_DROPPED)->map(fn($e) => $e->trainee);
         }
         
         return collect();

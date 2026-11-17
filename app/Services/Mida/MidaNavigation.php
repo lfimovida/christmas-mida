@@ -4,8 +4,11 @@ namespace App\Services\Mida;
 
 use App\Http\Controllers\HomepageController;
 use App\Models\User;
+use App\Policies\MidaMeetingFinancePolicy;
 use App\Support\DashboardObjectiveShortcuts;
 use App\Support\HomepageNavigationAccess;
+use App\Support\MidaMeetingAccess;
+use App\Support\WhatsAppUnmatchedAccess;
 use App\Support\ProcessManagementAccess;
 use App\Support\ReviewProposalsAccess;
 use App\Support\VisualDesignerAccess;
@@ -21,10 +24,12 @@ class MidaNavigation
         // financial card's route below.
         'monthly_receipts' => ['comissoes', 'os recibos do mês'],
         'commissions' => ['comissoes', 'as comissões'],
+        // LF-1399 — DE, DDJ e Coordenador Nacional (HierarchyFinanceScope).
+        'team_commissions' => ['commissions.team', 'as comissões da equipa'],
         'processes' => ['processes', 'os processos de crédito'],
         // O simulador interno: a página «Simular» (/simular) oferece-o a todos
-        // os perfis autenticados. O `verified` da rota não trava ninguém (User
-        // não implementa MustVerifyEmail), por isso a Mida também não exige.
+        // os perfis autenticados. A rota tem `verified`: desde a LF-100154 trava
+        // quem mudou o email e ainda não o confirmou, e a Mida também (resolve()).
         'credit_simulator' => ['credit-simulator.internal', 'o simulador de crédito'],
         'policies' => ['proposal.review', 'as apólices'],
         'at_risk_policies' => ['reminders.at-risk', 'as apólices em risco'],
@@ -32,6 +37,13 @@ class MidaNavigation
         'documents' => ['documents', 'os documentos'],
         'notifications' => ['notifications.index', 'as notificações'],
         'calendar' => ['calendar', 'o calendário'],
+        // LF-100512 — o painel das reuniões da Mida (MidaMeetingAccess).
+        'mida_meetings' => ['mida-meetings.index', 'as reuniões da Mida'],
+        'mida_finance' => ['mida-meetings.finance', 'o painel financeiro da Mida'],
+        // LF-1132 — WhatsAppUnmatchedAccess (o `role:` da rota).
+        'whatsapp_unmatched' => ['whatsapp-unmatched.index', 'as mensagens WhatsApp por associar'],
+        // LF-1592 — «O Meu Contrato» (LF-1161): ConsultantContractAccess, por pessoa.
+        'my_contract' => ['academy.trainee.contract', 'O Meu Contrato'],
     ];
 
     /**
@@ -83,7 +95,14 @@ class MidaNavigation
         // «Centro de Leads» é o nome que a plataforma dá ao ecrã na homepage.
         'leads' => '(?:centro de )?leads',
         'monthly_receipts' => 'recibos?(?: (?:do|deste) mes)?',
+        // Antes de «comissoes»: senão «as comissões da equipa» abria as próprias.
+        'team_commissions' => 'comissoes da (?:minha )?equipa',
         'commissions' => 'comissoes',
+        'mida_meetings' => 'reunioes(?: da mida)?',
+        'mida_finance' => '(?:painel )?financeiro(?: da mida)?',
+        'whatsapp_unmatched' => '(?:mensagens )?whats ?app por associar',
+        // Só formas na primeira pessoa: «o contrato» solto é de um processo ou casa.
+        'my_contract' => 'meu contrato(?: de (?:consultor|formacao))?',
     ];
 
     /**
@@ -473,6 +492,9 @@ class MidaNavigation
         if ($destination === 'policies' && !ReviewProposalsAccess::allows($user)) {
             return $this->failure('Não tem acesso a esta página com o seu perfil.');
         }
+        if ($destination === 'team_commissions' && !\App\Support\HierarchyFinanceScope::allows($user)) {
+            return $this->failure('Esse ecrã não faz parte do seu perfil.');
+        }
         if ($destination === 'at_risk_policies' && !self::offersAtRisk($user)) {
             return $this->failure('Esse ecrã não faz parte do seu perfil.');
         }
@@ -487,10 +509,23 @@ class MidaNavigation
             // dele, e é isso que a frase diz.
             return $this->failure('Esse ecrã não faz parte do seu perfil.');
         }
-        // Sem verificação de email: o `verified` de /leads e /simulador-credito
-        // não trava ninguém (User não implementa MustVerifyEmail), e recusar aqui
-        // era dizer a quase todos que confirmassem um email que a plataforma
-        // nunca pede (MidaPlatformMapTest).
+        // LF-100512 — a mesma regra que desenha o item do menu e que a
+        // MidaMeetingPolicy aplica à rota (Definições Gerais, só CEO por omissão).
+        if ($destination === 'mida_meetings' && !MidaMeetingAccess::allows($user)) {
+            return $this->failure('Esse ecrã não faz parte do seu perfil.');
+        }
+        // LF-1132 — a mesma lista de papéis da rota e do contador no menu.
+        if ($destination === 'whatsapp_unmatched' && !WhatsAppUnmatchedAccess::allowsByRoleNames($user)) {
+            return $this->failure('Esse ecrã não faz parte do seu perfil.');
+        }
+        // LF-1592 — a mesma regra do cartão e da página (formando, ou convertido
+        // com o contrato assinado). Sem contrato (ex.: CEO) a Mida não encaminha.
+        if ($destination === 'my_contract' && !\App\Support\ConsultantContractAccess::allows($user)) {
+            return $this->failure('Esse ecrã não faz parte do seu perfil.');
+        }
+        if ($destination === 'mida_finance' && !app(MidaMeetingFinancePolicy::class)->viewAny($user)->allowed()) {
+            return $this->failure('Esse ecrã não faz parte do seu perfil.');
+        }
         if (in_array($destination, ['documents', 'calendar'], true)
             && !isset(self::ACADEMY_DESTINATIONS[$homepageRole])
             && !HomepageNavigationAccess::genericDocumentsCalendar($user)) {
@@ -516,6 +551,14 @@ class MidaNavigation
             && !VisualDesignerAccess::allowsRoute(Route::getRoutes()->getByName($routeName), 'GET')) {
             return $this->failure('Esse ecrã não faz parte do seu perfil.');
         }
+        // LF-100154 — o `verified` passou a valer (User implementa
+        // MustVerifyEmail): a rota manda para /verificar-email quem ainda não
+        // confirmou o email (hoje: quem o mudou no perfil). A Mida segue o que a
+        // plataforma deixa abrir, lido no middleware da própria rota.
+        if (!$user->hasVerifiedEmail()
+            && in_array('verified', Route::getRoutes()->getByName($routeName)?->gatherMiddleware() ?? [], true)) {
+            return $this->failure('Confirme primeiro o seu endereço de email (link enviado por email) para abrir esse ecrã.');
+        }
         // /apolices redirects here without selecting the policies tab.
         $parameters = $destination === 'policies' ? ['view' => 'policies'] : [];
         if ($destination === 'monthly_receipts' || isset($args['month']) || isset($args['year'])) {
@@ -539,6 +582,147 @@ class MidaNavigation
         $action = ['url' => route($routeName, $parameters, false), 'label' => $label];
 
         return ['ok' => true, 'navigation' => $action, 'content' => json_encode($action, JSON_UNESCAPED_UNICODE)];
+    }
+
+    /**
+     * LF-1559 — os formulários que open_page pode pré-preencher. Só campos de
+     * texto/escolha que a pessoa revê de uma vista de olhos; tudo o que não está
+     * aqui é largado sem aviso. `access` diz quem a plataforma deixa usar o
+     * formulário (a mesma regra da ferramenta de escrita equivalente).
+     */
+    public const PREFILL_FORMS = [
+        'lead_create' => [
+            'route' => 'leads.index',
+            'label' => 'o formulário «Nova lead»',
+            'fields' => [
+                'name' => ['max' => 255],
+                'phone' => ['max' => 32],
+                'email' => ['max' => 255],
+                'interest' => ['allowed' => \App\Models\Lead::INTERESTS],
+                'source' => ['allowed' => \App\Models\Lead::SOURCES],
+                'notes' => ['max' => 2000],
+            ],
+        ],
+    ];
+
+    /** LF-1559 — o detalhe de um registo: tipo => [rota, artigo]. */
+    public const RECORD_PAGES = [
+        'process' => ['process.detail.by-id', 'o processo'],
+        'lead' => ['leads.show', 'a lead'],
+        'house' => ['admin.houses.edit', 'a casa'],
+    ];
+
+    /**
+     * open_page: uma navegação para a pessoa REVER — um formulário com valores
+     * já escritos ou o detalhe de um registo. Nunca submete: o cliente só
+     * navega e preenche. Os valores do formulário vão na acção de navegação (que
+     * não fica guardada: MidaMessage::$navigation) e nunca no conteúdo que volta
+     * ao modelo, que só fica a saber que campos foram preenchidos.
+     */
+    public function openPage(array $args, User $user, MidaToolRegistry $tools): array
+    {
+        $form = $args['form'] ?? null;
+        $recordType = $args['record_type'] ?? null;
+        if (($form === null) === ($recordType === null)) {
+            return $this->failure('Indique um formulário ou um registo a abrir, não os dois.');
+        }
+
+        if ($form !== null) {
+            $spec = is_string($form) ? (self::PREFILL_FORMS[$form] ?? null) : null;
+            if ($spec === null) {
+                return $this->failure('Esse formulário não pode ser preparado pela Mida.');
+            }
+            // Quem a plataforma deixa criar leads: o Centro de Leads do perfil
+            // (o mesmo gate do create_lead).
+            if ($form === 'lead_create' && ! HomepageNavigationAccess::leadCentre($user)) {
+                return $this->failure('Esse ecrã não faz parte do seu perfil.');
+            }
+            if (! Route::has($spec['route'])) {
+                return $this->failure('Esta página não está disponível neste ambiente.');
+            }
+            $values = self::prefillValues($spec['fields'], $args['prefill'] ?? []);
+            $action = ['url' => route($spec['route'], [], false), 'label' => $spec['label'],
+                'prefill' => ['form' => $form, 'values' => $values]];
+
+            return ['ok' => true, 'navigation' => $action, 'content' => json_encode([
+                'url' => $action['url'], 'label' => $action['label'], 'prefilled_fields' => array_keys($values),
+                'submitted' => false,
+            ], JSON_UNESCAPED_UNICODE)];
+        }
+
+        $page = is_string($recordType) ? (self::RECORD_PAGES[$recordType] ?? null) : null;
+        $id = MidaToolRegistry::positiveId($args['record_id'] ?? null);
+        if ($page === null || $id === null) {
+            return $this->failure('Indique o tipo e o id do registo a abrir.');
+        }
+        // Quem a página de destino deixa entrar; um registo que a pessoa não vê
+        // recebe a mesma frase de um que não existe.
+        //  • processo: a regra do detalhe da plataforma (canOpenProcess), não a
+        //    capacidade get_process (revisão #794: os Coordenadores Norte/Sul
+        //    abrem os da sua estrutura). Só quando a Mida também LÊ o processo
+        //    para esta pessoa (canReadProcess) o número entra na resposta e o
+        //    turno fica ligado ao processo em mida_message_proposals, como no
+        //    get_process — a retirada RGPD apaga-o. Senão vai só o id.
+        //  • lead / casa: a mesma verificação das ferramentas desse tipo.
+        $readable = $recordType === 'process' && $tools->canReadProcess($user, $id);
+        $reference = match ($recordType) {
+            'process' => ! $tools->canOpenProcess($user, $id) ? null
+                : ($readable ? (string) (\App\Models\Proposal::whereKey($id)->value('number') ?: $id) : ''),
+            'lead' => $tools->canReadLead($user, $id) ? \App\Models\Lead::find($id)?->reference() : null,
+            // Pelo acesso, não pelo título (nulo em casas antigas, e texto livre).
+            'house' => $tools->readableHouse($user, $id) !== null ? '' : null,
+        };
+        if ($reference === null) {
+            return $this->failure('Registo não encontrado ou sem acesso.');
+        }
+        $linked = $readable ? $id : null;
+        if ($recordType === 'lead') {
+            // A lead convertida liga o turno ao seu processo, como as ferramentas de leads.
+            $leadProcess = (int) \App\Models\Lead::whereKey($id)->value('proposal_id');
+            $linked = $leadProcess > 0 && $tools->canReadProcess($user, $leadProcess) ? $leadProcess : null;
+        }
+        [$routeName, $noun] = $page;
+        if (! Route::has($routeName)) {
+            return $this->failure('Esta página não está disponível neste ambiente.');
+        }
+        $label = $reference === '' ? $noun.' (id '.$id.')' : $noun.' «'.$reference.'»';
+        $action = ['url' => route($routeName, ['id' => $id], false), 'label' => $label];
+        if ($linked === null) {
+            return ['ok' => true, 'navigation' => $action, 'content' => json_encode($action, JSON_UNESCAPED_UNICODE)];
+        }
+        // O selo do processo antes de o dar como fonte (o mesmo do get_process).
+        $versions = app(MidaFragmentStore::class)->snapshot([$linked], $user);
+        if ((int) ($versions[$linked] ?? 0) < 1) {
+            return $this->failure('Registo não encontrado ou sem acesso.');
+        }
+
+        return ['ok' => true, 'navigation' => $action, 'process_versions' => [$linked => (int) $versions[$linked]],
+            'content' => json_encode($action + ['process_id' => $linked], JSON_UNESCAPED_UNICODE)];
+    }
+
+    /**
+     * Só as chaves da lista do formulário, só texto, com o tamanho da validação
+     * do controlador; uma escolha fora da lista é largada (não corrigida).
+     *
+     * @param  array<string, array{max?: int, allowed?: list<string>}>  $fields
+     * @return array<string, string>
+     */
+    public static function prefillValues(array $fields, mixed $prefill): array
+    {
+        $values = [];
+        foreach (is_array($prefill) ? $prefill : [] as $key => $value) {
+            $rule = is_string($key) ? ($fields[$key] ?? null) : null;
+            if ($rule === null || ! (is_string($value) || is_int($value))) {
+                continue;
+            }
+            $value = trim((string) $value);
+            if ($value === '' || (isset($rule['allowed']) && ! in_array($value, $rule['allowed'], true))) {
+                continue;
+            }
+            $values[$key] = mb_substr($value, 0, $rule['max'] ?? 255);
+        }
+
+        return $values;
     }
 
     private function failure(string $message): array

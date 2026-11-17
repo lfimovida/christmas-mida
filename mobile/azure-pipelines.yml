@@ -1,0 +1,140 @@
+# App móvel do Grupo L&F: builds assinados para a Google Play (testes
+# internos) e o TestFlight, e promoção manual, com aprovação, para as lojas.
+# Os stages vêm do template MAUI partilhado do Outsmartis.Core
+# (pipelines/mobile/README.md); o que é da L&F está nos parâmetros abaixo.
+#
+# Corre no Azure DevOps (projeto LFSeguros), a partir deste repositório do
+# GitHub através de uma service connection: o GitHub Actions não corre nesta
+# conta. Configuração, chaves e primeiro envio: docs/mobile/README.md.
+#
+# Lançar à mão: Pipelines > LF Mobile - Release > Run pipeline. Depois de um
+# release, promover a partir da página do run: os stages Promote são manuais
+# e esperam a aprovação no environment lfimovida-store.
+
+trigger: none
+pr: none
+
+resources:
+  repositories:
+    - repository: templates
+      type: git
+      name: Outsmartis.Core/Outsmartis.Core
+      ref: refs/heads/main
+
+parameters:
+  - name: webAppUrl
+    displayName: 'Plataforma que a app abre (https://lfimovida.pt = produção; https://<nome>.outsmartis.dev = teste, aparece como "Grupo L&F (teste)" e nunca se promove)'
+    type: string
+    default: https://lfimovida.pt
+  - name: mode
+    displayName: 'release = compilar e enviar; promote = promover um build anterior'
+    type: string
+    default: release
+    values: [release, promote]
+  - name: platforms
+    displayName: Plataformas
+    type: string
+    default: both
+    values: [both, android, ios]
+  - name: publish
+    displayName: Enviar para testes internos da Play / TestFlight (desligado = só compilar e verificar)
+    type: boolean
+    default: true
+  - name: appVersion
+    displayName: Versão, X.Y.Z ('csproj' mantém ApplicationDisplayVersion)
+    type: string
+    default: csproj
+  - name: promoteBuildNumber
+    displayName: 'Modo promote: número do build (ver o nome do run de release)'
+    type: number
+    default: 0
+  - name: promoteIosVersion
+    displayName: 'Modo promote: versão iOS desse build, p. ex. 1.0.0'
+    type: string
+    default: none
+  - name: androidPromoteFrom
+    displayName: 'Android: da faixa'
+    type: string
+    default: internal
+    values: [internal, alpha, beta, production]
+  - name: androidPromoteTo
+    displayName: 'Android: para a faixa (alpha = fechada, beta = aberta)'
+    type: string
+    default: production
+    values: [alpha, beta, production]
+  - name: androidRollout
+    displayName: 'Android produção: fração do rollout, p. ex. 0.2 (1 = todos)'
+    type: string
+    default: '1'
+  - name: iosPromoteAction
+    displayName: 'iOS: promoção'
+    type: string
+    default: app-store-review
+    values: [app-store-review, testflight-external]
+  - name: iosExternalGroup
+    displayName: 'iOS testflight-external: nome do grupo'
+    type: string
+    default: none
+  - name: playReleaseStatus
+    displayName: "Play: estado do release ('completed' = disponível já aos testadores; 'draft' = fica em rascunho na Play Console)"
+    type: string
+    default: completed
+    values: [completed, draft]
+
+# Chega ao dotnet publish como variável de ambiente; o csproj lê-a
+# (LfWebAppUrl), recusa tudo o que não seja lfimovida.pt ou *.outsmartis.dev
+# e marca os builds de teste com "(teste)" no nome da app. Um valor com '$'
+# ou '%' nunca passa: o Azure DevOps expandiria $(SEGREDO) dentro dele, e um
+# segredo que parecesse um nome de host acabaria embutido na app.
+variables:
+  ${{ if or(contains(parameters.webAppUrl, '$'), contains(parameters.webAppUrl, '%')) }}:
+    LF_WEB_APP_URL: invalido
+  ${{ else }}:
+    LF_WEB_APP_URL: ${{ parameters.webAppUrl }}
+
+extends:
+  template: pipelines/mobile/maui-app.yml@templates
+  parameters:
+    appName: Grupo L&F
+    appSlug: lfimovida
+    projectPath: mobile/LFImovida.Mobile/LFImovida.Mobile.csproj
+    iosBundleId: pt.lfimovida.app
+    androidPackageName: pt.lfimovida.app
+    iosTfm: net10.0-ios
+    # Notificações (OneSignal): o perfil App Store tem de trazer o
+    # aps-environment, senão o pipeline recusa antes de assinar.
+    iosRequiredEntitlements: [aps-environment]
+    androidTfm: net10.0-android
+    # Contas das lojas (docs/mobile/README.md, «Contas das lojas»): por
+    # agora as duas são da Outsmartis, até a L&F ter as suas. A Library é a
+    # que o setup-ado-library.sh cria no projeto LFSeguros, por isso o grupo e
+    # os ficheiros seguros ficam nos nomes por omissão do template:
+    #   grupo de variáveis  MobileSigning (ANDROID_KEY_ALIAS=lfimovida)
+    #   iOS (equipa Apple da Outsmartis, LXZB233LK4):
+    #     outsmartis-apple-distribution.p12, lfimovida-appstore.mobileprovision
+    #   Android (conta Google Play da Outsmartis, com a conta de serviço só
+    #   com faixas de teste nesta app): outsmartis-play-sa.json,
+    #   lfimovida-upload.keystore
+    # Passar as apps para contas da L&F (transferência da app na Play Console
+    # e na App Store Connect; pacote, bundle ID e chave de upload mantêm-se)
+    # muda só a Library e parâmetros: correr o script com as credenciais da
+    # L&F e, no iOS, pôr aqui appleCertificateSecureFile com o nome do .p12.
+    # Um build de teste promove-se para lfimovida-store-teste, um environment
+    # cuja verificação nunca passa (criado à mão, o script não o cria): um
+    # build de teste nunca chega às lojas.
+    storeEnvironment: ${{ iif(eq(parameters.webAppUrl, 'https://lfimovida.pt'), 'lfimovida-store', 'lfimovida-store-teste') }}
+    # SHA-256 da chave de upload (keystore gerado pela Outsmartis, alias
+    # lfimovida): o pipeline recusa um AAB assinado por outra chave.
+    androidUploadCertSha256: 'AF:AB:A8:3A:29:EC:65:B8:73:11:9E:7F:E8:46:53:D3:60:27:D8:F6:D9:95:CA:26:33:8B:7B:76:F1:AB:03:74'
+    playReleaseStatus: ${{ parameters.playReleaseStatus }}
+    mode: ${{ parameters.mode }}
+    platforms: ${{ parameters.platforms }}
+    publish: ${{ parameters.publish }}
+    appVersion: ${{ parameters.appVersion }}
+    promoteBuildNumber: ${{ parameters.promoteBuildNumber }}
+    promoteIosVersion: ${{ parameters.promoteIosVersion }}
+    androidPromoteFrom: ${{ parameters.androidPromoteFrom }}
+    androidPromoteTo: ${{ parameters.androidPromoteTo }}
+    androidRollout: ${{ parameters.androidRollout }}
+    iosPromoteAction: ${{ parameters.iosPromoteAction }}
+    iosExternalGroup: ${{ parameters.iosExternalGroup }}

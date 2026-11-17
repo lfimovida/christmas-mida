@@ -91,7 +91,7 @@ const STAGE_COLOR = {
 
 // Native <select> with an explicit chevron, matching the ranking page.
 const SELECT_CLASS =
-    "appearance-none rounded-lg border border-gray-300 bg-white text-sm pl-3 pr-8 py-1.5 bg-no-repeat focus:outline-none focus:ring-2 focus:ring-accent";
+    "appearance-none rounded-lg border border-neutral-200 bg-white text-sm pl-3 pr-8 py-1.5 bg-no-repeat focus:outline-none focus:ring-2 focus:ring-accent";
 const SELECT_STYLE = {
     backgroundImage:
         "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3E%3Cpath stroke='%236b7280' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5' d='m6 8 4 4 4-4'/%3E%3C/svg%3E\")",
@@ -134,11 +134,11 @@ export default function LeadsDashboard({ resultados }) {
     };
 
     return (
-        <div className="py-6 sm:py-8 md:py-12 px-4 sm:px-6 md:px-12 lg:px-20 bg-white rounded-3xl rounded-tr-none flex flex-col space-y-6 sm:space-y-8">
+        <div className="py-6 sm:py-8 md:py-12 px-4 sm:px-6 md:px-12 lg:px-20 bg-white rounded-2xl rounded-tr-none flex flex-col space-y-6 sm:space-y-8">
             <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
                 <div>
                     <h2 className="text-primary font-black text-xl sm:text-2xl">Leads</h2>
-                    <p className="text-sm text-gray-500">
+                    <p className="text-sm text-neutral-600">
                         {interestLabel} · {periodLabel}
                         {scopeLabel && <> · {scopeLabel}</>}
                     </p>
@@ -227,7 +227,7 @@ export default function LeadsDashboard({ resultados }) {
                     {showLeadCentre && (
                         <a
                             href={route("leads.index")}
-                            className="inline-flex items-center gap-1.5 rounded-3xl bg-primary px-4 py-2 text-sm font-semibold text-white hover:bg-primary/90 transition"
+                            className="inline-flex items-center gap-1.5 rounded-full bg-primary px-4 py-2 text-sm font-semibold text-white hover:bg-primary/90 transition"
                         >
                             Abrir Centro de Leads
                             <IoArrowForward size={16} />
@@ -255,7 +255,7 @@ export default function LeadsDashboard({ resultados }) {
             </div>
 
             {/* How to read the leads figures. */}
-            <div className="rounded-2xl bg-primary-light p-4 text-xs sm:text-sm text-gray-600 space-y-1">
+            <div className="rounded-2xl bg-primary-light p-4 text-xs sm:text-sm text-neutral-700 space-y-1">
                 <p className="font-bold text-primary">Como ler estes números</p>
                 <p>
                     Refletem o <strong>Centro de Leads</strong> (CRM), com a mesma
@@ -284,13 +284,13 @@ export default function LeadsDashboard({ resultados }) {
             {/* Legacy proposal funnel — preserved under a clear name. This is a
                 sales/recruiting funnel over the propostas table, NOT the Leads
                 CRM. Kept so the previous "Leads" tab view is not lost. */}
-            <div className="border-t border-gray-100 pt-6 space-y-4">
+            <div className="border-t border-neutral-50 pt-6 space-y-4">
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                     <div>
                         <h3 className="text-primary font-bold text-sm sm:text-base uppercase">
                             Funil de Propostas
                         </h3>
-                        <p className="text-xs text-gray-500">
+                        <p className="text-xs text-neutral-600">
                             {proposalSectorLabel} · {periodLabel.toLowerCase()}
                         </p>
                     </div>
@@ -307,15 +307,15 @@ export default function LeadsDashboard({ resultados }) {
                             key={index}
                             title={item.title}
                             value={item.value}
-                            backgroundColor="bg-gray-50"
-                            textColor="text-gray-700"
+                            backgroundColor="bg-neutral-50"
+                            textColor="text-neutral-800"
                             hint={PROPOSAL_STAGE_HINTS[proposalSector]?.[item.title] ?? PROPOSAL_FUNNEL_NOTE}
                         />
                     ))}
                 </div>
 
-                <div className="rounded-2xl bg-gray-50 p-4 text-xs sm:text-sm text-gray-600 space-y-1">
-                    <p className="font-bold text-gray-700">Como ler estes números</p>
+                <div className="rounded-2xl bg-neutral-50 p-4 text-xs sm:text-sm text-neutral-700 space-y-1">
+                    <p className="font-bold text-neutral-800">Como ler estes números</p>
                     <p>
                         Este é o antigo funil de <strong>propostas</strong> de{" "}
                         {proposalSectorLabel.toLowerCase()}, contadas pelo estado em que

@@ -1317,6 +1317,162 @@ class BankCommunicationTest extends TestCase
         });
     }
 
+    // -- LF-1098: frequency in working days --------------------------------
+
+    /** An armed process whose documents went out the week before 09/11/2026. */
+    private function armedWithInterval(int $interval, string $lastEvaluated = '2026-11-09'): Proposal
+    {
+        $proposal = $this->makeProcess();
+        $proposal->forceFill([
+            'stage'                                 => 'Simulação banco',
+            'banks_daily_reminder_time'             => '09:00',
+            'banks_auto_reminders_enabled'          => true,
+            'banks_first_sent_at'                   => \Illuminate\Support\Carbon::parse('2026-11-02 10:00'),
+            'banks_daily_reminder_last_sent_on'     => $lastEvaluated,
+            'banks_reminder_interval_business_days' => $interval,
+        ])->save();
+        $this->logBankSend($proposal, 'BPI', 'gestor@bpi-teste.pt', \Illuminate\Support\Carbon::parse('2026-11-02 10:00'));
+
+        return $proposal->fresh();
+    }
+
+    public function test_a_new_process_reminds_every_working_day_by_default(): void
+    {
+        $proposal = $this->makeProcess();
+
+        $this->assertSame(1, \App\Console\Commands\SendDailyBankReminders::intervalFor($proposal));
+        $this->assertSame(1, (int) DB::table('proposals')->where('id', $proposal->id)->value('banks_reminder_interval_business_days'));
+    }
+
+    /**
+     * The card's core criterion: the preview and the command use the same
+     * reckoning. Walk four weeks, day by day: what the box announces at 08:00
+     * is exactly the day the command sends at 09:30, for every frequency, and
+     * consecutive sends are N working days apart, weekends never used.
+     */
+    public function test_the_preview_and_the_command_agree_for_every_frequency(): void
+    {
+        foreach ([1 => 14, 2 => 7, 3 => 4, 5 => 2] as $interval => $expectedSends) {
+            $proposal = $this->armedWithInterval($interval);
+            $sentOn = [];
+            $day = \Illuminate\Support\Carbon::parse('2026-11-10');
+
+            for ($i = 0; $i < 19; $i++, $day->addDay()) {
+                \Illuminate\Support\Carbon::setTestNow($day->copy()->setTime(8, 0));
+                $announced = \App\Console\Commands\SendDailyBankReminders::nextReminderDateFor($proposal->fresh())?->toDateString();
+
+                \Illuminate\Support\Carbon::setTestNow($day->copy()->setTime(9, 30));
+                Mail::fake();
+                $this->artisan('banks:send-daily-reminders')->assertSuccessful();
+                $sent = count(Mail::sent(ProcessDocumentsToBanksMail::class)) > 0;
+
+                $this->assertSame(
+                    $announced === $day->toDateString(),
+                    $sent,
+                    "interval {$interval}, {$day->toDateString()}: announced {$announced}"
+                );
+                if ($sent) {
+                    $this->assertFalse($day->isWeekend());
+                    $sentOn[] = $day->toDateString();
+                }
+            }
+
+            $this->assertCount($expectedSends, $sentOn, "interval {$interval}: " . implode(', ', $sentOn));
+            $previous = '2026-11-09';
+            foreach ($sentOn as $date) {
+                $this->assertSame(
+                    $interval,
+                    (int) \Illuminate\Support\Carbon::parse($previous)->diffInWeekdays(\Illuminate\Support\Carbon::parse($date)),
+                    "interval {$interval}: {$previous} → {$date}"
+                );
+                $previous = $date;
+            }
+            $proposal->delete();
+        }
+
+        \Illuminate\Support\Carbon::setTestNow();
+    }
+
+    public function test_a_weekly_reminder_holds_back_the_days_in_between(): void
+    {
+        // Evaluated on Monday 09/11: the next one is Monday 16/11, not before.
+        $proposal = $this->armedWithInterval(5);
+
+        foreach (['2026-11-10', '2026-11-13'] as $quietDay) {
+            \Illuminate\Support\Carbon::setTestNow(\Illuminate\Support\Carbon::parse($quietDay)->setTime(9, 30));
+            Mail::fake();
+            $this->artisan('banks:send-daily-reminders')->assertSuccessful();
+            Mail::assertNothingSent();
+            $this->assertSame('2026-11-09', $proposal->fresh()->banks_daily_reminder_last_sent_on->toDateString(), "{$quietDay} must not consume the cadence");
+        }
+
+        $this->assertSame('16-11-2026', \App\Console\Commands\SendDailyBankReminders::nextReminderDateFor($proposal->fresh())->format('d-m-Y'));
+
+        \Illuminate\Support\Carbon::setTestNow(\Illuminate\Support\Carbon::parse('2026-11-16')->setTime(9, 30));
+        Mail::fake();
+        $this->artisan('banks:send-daily-reminders')->assertSuccessful();
+        Mail::assertSent(ProcessDocumentsToBanksMail::class, 1);
+
+        \Illuminate\Support\Carbon::setTestNow();
+    }
+
+    public function test_the_per_bank_mute_still_silences_a_less_frequent_cadence(): void
+    {
+        $proposal = $this->armedWithInterval(2);
+        \App\Models\ProposalBankResponse::create([
+            'proposal_id'        => $proposal->id,
+            'bank_name'          => 'BPI',
+            'reminders_muted_at' => now(),
+        ]);
+
+        \Illuminate\Support\Carbon::setTestNow(\Illuminate\Support\Carbon::parse('2026-11-11')->setTime(9, 30));
+        Mail::fake();
+        $this->artisan('banks:send-daily-reminders')->assertSuccessful();
+        Mail::assertNothingSent();
+
+        \Illuminate\Support\Carbon::setTestNow();
+    }
+
+    public function test_the_global_switch_still_silences_a_less_frequent_cadence(): void
+    {
+        $proposal = $this->armedWithInterval(2);
+        \App\Models\EmailNotificationType::where('key', 'bank_daily_reminder')->firstOrFail()
+            ->setting->update(['is_enabled' => false]);
+
+        \Illuminate\Support\Carbon::setTestNow(\Illuminate\Support\Carbon::parse('2026-11-11')->setTime(9, 30));
+        Mail::fake();
+        $this->artisan('banks:send-daily-reminders')->assertSuccessful();
+        Mail::assertNothingSent();
+        $this->assertSame('2026-11-09', $proposal->fresh()->banks_daily_reminder_last_sent_on->toDateString());
+
+        \Illuminate\Support\Carbon::setTestNow();
+    }
+
+    public function test_the_frequency_is_saved_with_the_hour_and_validated(): void
+    {
+        $proposal = $this->makeProcess();
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.banks-daily-reminder', ['id' => $proposal->id]), ['time' => '09:00', 'interval' => 3])
+            ->assertRedirect()
+            ->assertSessionHas('success');
+        $this->assertSame(3, $proposal->fresh()->banks_reminder_interval_business_days);
+        $this->assertStringContainsString('2× por semana', session('success'));
+
+        // Changing only the hour keeps the frequency.
+        $this->actingAs($this->creditManager)
+            ->post(route('process.banks-daily-reminder', ['id' => $proposal->id]), ['time' => '10:00'])
+            ->assertRedirect();
+        $this->assertSame(3, $proposal->fresh()->banks_reminder_interval_business_days);
+
+        foreach ([4, 0, 'semanal'] as $bad) {
+            $this->actingAs($this->creditManager)
+                ->post(route('process.banks-daily-reminder', ['id' => $proposal->id]), ['time' => '09:00', 'interval' => $bad])
+                ->assertSessionHasErrors('interval');
+        }
+        $this->assertSame(3, $proposal->fresh()->banks_reminder_interval_business_days);
+    }
+
     public function test_the_daily_reminder_skips_weekends(): void
     {
         $proposal = $this->makeProcess();
@@ -3244,5 +3400,141 @@ class BankCommunicationTest extends TestCase
             ->once();
 
         \Illuminate\Support\Carbon::setTestNow();
+    }
+
+    /** LF-100506 — servidor de email em baixo: o lembrete diário fica para a corrida seguinte. */
+    public function test_mail_down_postpones_the_daily_bank_reminder_without_stamping_the_day(): void
+    {
+        $tuesday = \Illuminate\Support\Carbon::parse('next tuesday');
+        $proposal = $this->makeProcess();
+        $proposal->forceFill([
+            'stage'                             => 'Simulação banco',
+            'banks_daily_reminder_time'         => '09:00',
+            'banks_auto_reminders_enabled'      => true,
+            'banks_first_sent_at'               => $tuesday->copy()->subDays(4)->setTime(10, 0),
+            'banks_daily_reminder_last_sent_on' => $tuesday->copy()->subDay()->toDateString(),
+        ])->save();
+        $this->logBankSend($proposal, 'BPI', 'gestor@bpi-teste.pt', $tuesday->copy()->subDays(4)->setTime(10, 0));
+
+        \Illuminate\Support\Carbon::setTestNow($tuesday->copy()->setTime(9, 30));
+        Mail::fake();
+        \App\Support\MailCircuitBreaker::trip(new \Symfony\Component\Mailer\Exception\TransportException('Connection to "x" timed out.'));
+
+        $this->artisan('banks:send-daily-reminders')->assertSuccessful();
+
+        Mail::assertNothingOutgoing();
+        $this->assertSame($tuesday->copy()->subDay()->toDateString(), $proposal->fresh()->banks_daily_reminder_last_sent_on->toDateString(), 'o dia não pode ser carimbado sem envio');
+        $this->assertSame(0, DB::table('proposal_email_logs')
+            ->where('proposal_id', $proposal->id)->where('email_type_key', 'bank_email_failed')->count());
+
+        \Illuminate\Support\Carbon::setTestNow();
+    }
+
+    /** LF-100506 — servidor de email em baixo: o envio agendado fica pending, não failed. */
+    public function test_mail_down_keeps_a_due_scheduled_send_pending(): void
+    {
+        $proposal = $this->makeProcess();
+        $this->makeDocument($proposal);
+        $due = ScheduledBankSend::create([
+            'proposal_id'  => $proposal->id,
+            'note'         => 'Vencido',
+            'recipients'   => $this->recipients(),
+            'document_ids' => [],
+            'scheduled_at' => now()->subMinute(),
+            'status'       => 'pending',
+            'created_by'   => $this->creditManager->id,
+        ]);
+
+        Mail::fake();
+        \App\Support\MailCircuitBreaker::trip(new \Symfony\Component\Mailer\Exception\TransportException('Connection to "x" timed out.'));
+
+        $this->artisan('banks:send-scheduled')->assertSuccessful();
+
+        Mail::assertNothingOutgoing();
+        $this->assertSame('pending', $due->fresh()->status);
+        $this->assertNull($due->fresh()->sent_at);
+        $this->assertNull($due->fresh()->error);
+    }
+
+    /** Prova em curso noutro processo (meio-aberto, mail:probing presa). */
+    private function holdMailProbeElsewhere(): void
+    {
+        \App\Support\MailGuardStore::cache()->put(\App\Support\MailCircuitBreaker::RECOVERING_KEY, true, now()->addDay());
+        \App\Support\MailGuardStore::cache()->put(\App\Support\MailCircuitBreaker::PROBE_KEY, true, 60);
+    }
+
+    public function test_probe_held_elsewhere_postpones_the_daily_bank_reminder(): void
+    {
+        $tuesday = \Illuminate\Support\Carbon::parse('next tuesday');
+        $proposal = $this->makeProcess();
+        $proposal->forceFill([
+            'stage'                             => 'Simulação banco',
+            'banks_daily_reminder_time'         => '09:00',
+            'banks_auto_reminders_enabled'      => true,
+            'banks_first_sent_at'               => $tuesday->copy()->subDays(4)->setTime(10, 0),
+            'banks_daily_reminder_last_sent_on' => $tuesday->copy()->subDay()->toDateString(),
+        ])->save();
+        $this->logBankSend($proposal, 'BPI', 'gestor@bpi-teste.pt', $tuesday->copy()->subDays(4)->setTime(10, 0));
+
+        \Illuminate\Support\Carbon::setTestNow($tuesday->copy()->setTime(9, 30));
+        Mail::fake();
+        $this->holdMailProbeElsewhere();
+
+        $this->artisan('banks:send-daily-reminders')->assertSuccessful();
+
+        Mail::assertNothingOutgoing();
+        $this->assertSame($tuesday->copy()->subDay()->toDateString(), $proposal->fresh()->banks_daily_reminder_last_sent_on->toDateString());
+        $this->assertSame(0, DB::table('proposal_email_logs')
+            ->where('proposal_id', $proposal->id)->where('email_type_key', 'bank_email_failed')->count());
+
+        \Illuminate\Support\Carbon::setTestNow();
+    }
+
+    public function test_probe_held_elsewhere_keeps_a_due_scheduled_send_pending(): void
+    {
+        $proposal = $this->makeProcess();
+        $this->makeDocument($proposal);
+        $due = ScheduledBankSend::create([
+            'proposal_id'  => $proposal->id,
+            'note'         => 'Vencido',
+            'recipients'   => $this->recipients(),
+            'document_ids' => [],
+            'scheduled_at' => now()->subMinute(),
+            'status'       => 'pending',
+            'created_by'   => $this->creditManager->id,
+        ]);
+
+        Mail::fake();
+        $this->holdMailProbeElsewhere();
+
+        $this->artisan('banks:send-scheduled')->assertSuccessful();
+
+        Mail::assertNothingOutgoing();
+        $this->assertSame('pending', $due->fresh()->status);
+        $this->assertNull($due->fresh()->error);
+    }
+
+    /** Meio-aberto SEM prova em curso: o comando segue (passa a ser a prova). */
+    public function test_recovering_without_a_probe_lets_the_scheduled_send_go(): void
+    {
+        $proposal = $this->makeProcess();
+        $this->makeDocument($proposal);
+        $due = ScheduledBankSend::create([
+            'proposal_id'  => $proposal->id,
+            'note'         => 'Vencido',
+            'recipients'   => $this->recipients(),
+            'document_ids' => [],
+            'scheduled_at' => now()->subMinute(),
+            'status'       => 'pending',
+            'created_by'   => $this->creditManager->id,
+        ]);
+
+        Mail::fake();
+        \App\Support\MailGuardStore::cache()->put(\App\Support\MailCircuitBreaker::RECOVERING_KEY, true, now()->addDay());
+
+        $this->artisan('banks:send-scheduled')->assertSuccessful();
+
+        Mail::assertSent(ProcessDocumentsToBanksMail::class, 1);
+        $this->assertSame('sent', $due->fresh()->status);
     }
 }

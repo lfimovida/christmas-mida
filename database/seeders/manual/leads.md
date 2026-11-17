@@ -12,7 +12,7 @@ Na Página Inicial, dentro da área **Imobiliário**, selecione o cartão **Lead
 1. No canto superior do painel, escolha o intervalo através do seletor de período (por exemplo, **Mês**) para ajustar os dados apresentados.
 2. Consulte os cartões de indicadores; em cada um, use **Ver mais** para aprofundar o detalhe.
 3. No calendário lateral, navegue entre meses com os botões **&lt;** e **&gt;** e utilize **Adicionar Nota** para registar apontamentos.
-4. Em **Navegar por objectivo**, utilize os atalhos rápidos (**Propostas**, **Simular**, **Submeter**) para avançar para as tarefas relacionadas.
+4. Em **Navegar por objetivo**, utilize os atalhos rápidos (**Propostas**, **Simular**, **Submeter**) para avançar para as tarefas relacionadas.
 
 ## Dicas
 - Ajuste o período sempre que quiser comparar diferentes intervalos de atividade.

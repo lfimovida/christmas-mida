@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Models\RealEstateProcess;
 use App\Models\RealEstateReminderLog;
 use App\Services\RealEstateOwnerReminderService;
+use App\Support\MailCircuitBreaker;
 use Carbon\Carbon;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
@@ -42,6 +43,7 @@ class SendRealEstateOwnerReminders extends Command
             ->get();
 
         $sent = 0;
+        $postponed = [];
         foreach ($processes as $process) {
             try {
                 if (! $process->ownerRemindersDue()) {
@@ -65,6 +67,15 @@ class SendRealEstateOwnerReminders extends Command
                     continue;
                 }
 
+                // LF-100506: servidor de email em baixo (disjuntor armado,
+                // também por um envio desta corrida) — não se tenta: fica para
+                // a próxima corrida, que volta a apanhar o processo porque
+                // nada foi registado. Uma linha no fim, não uma por processo.
+                if (MailCircuitBreaker::shouldPostpone()) {
+                    $postponed[] = $process->id;
+                    continue;
+                }
+
                 $log = RealEstateOwnerReminderService::send($process, RealEstateReminderLog::KIND_AUTO, null, $dedupeKey);
                 if ($log) {
                     $sent++;
@@ -76,6 +87,13 @@ class SendRealEstateOwnerReminders extends Command
                     'error' => $e->getMessage(),
                 ]);
             }
+        }
+
+        if ($postponed !== []) {
+            Log::warning('Lembretes ao proprietário adiados para a próxima corrida: ' . MailCircuitBreaker::reason() . '.', [
+                'process_ids' => $postponed,
+            ]);
+            $this->warn(count($postponed) . ' lembrete(s) adiado(s): ' . MailCircuitBreaker::reason() . '.');
         }
 
         $this->info("Enviados {$sent} lembrete(s) ao proprietário.");

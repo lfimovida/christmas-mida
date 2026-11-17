@@ -1,6 +1,8 @@
 import React, { useState, useRef, useEffect } from "react";
 import { BiChevronDown, BiX } from "react-icons/bi";
 import InputError from "./InputError";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 export default function SearchableMultiSelect({
     options = [],
@@ -113,7 +115,7 @@ export default function SearchableMultiSelect({
             <div className="inline-flex">
                 <span className="text-primary uppercase font-bold">{title}</span>
                 {!optional && (
-                    <span className="text-accent uppercase font-bold">*</span>
+                    <span className="text-accent-ink uppercase font-bold">*</span>
                 )}
             </div>
 
@@ -125,7 +127,7 @@ export default function SearchableMultiSelect({
                 {/* Selected users display */}
                 <div
                     onClick={() => setIsOpen(!isOpen)}
-                    className="w-full min-h-[48px] rounded-3xl bg-primary-light text-black border-none focus:border-none focus:ring-0 px-4 py-2 cursor-pointer flex items-center flex-wrap gap-2"
+                    className="w-full min-h-[48px] rounded-2xl bg-primary-light text-black border-none focus:border-none focus:ring-0 px-4 py-2 cursor-pointer flex items-center flex-wrap gap-2"
                 >
                     {selectedOptions.length > 0 ? (
                         <>
@@ -138,7 +140,7 @@ export default function SearchableMultiSelect({
                                     <button
                                         type="button"
                                         onClick={(e) => handleRemove(option.id, e)}
-                                        className="hover:bg-gray-200 rounded-full p-0.5 transition-colors"
+                                        className="hover:bg-neutral-100 rounded-full p-0.5 transition-colors"
                                     >
                                         <BiX size={16} />
                                     </button>
@@ -148,17 +150,17 @@ export default function SearchableMultiSelect({
                                 <button
                                     type="button"
                                     onClick={handleClearAll}
-                                    className="text-xs text-gray-500 hover:text-gray-700 ml-auto"
+                                    className="text-xs text-neutral-600 hover:text-neutral-800 ml-auto"
                                 >
                                     Limpar tudo
                                 </button>
                             )}
                         </>
                     ) : (
-                        <span className="text-gray-500">{placeholder}</span>
+                        <span className="text-neutral-600">{placeholder}</span>
                     )}
                     <BiChevronDown
-                        className={`text-accent transition-transform ml-auto ${
+                        className={`text-accent-ink transition-transform ml-auto ${
                             isOpen ? "transform rotate-180" : ""
                         }`}
                         size="20"
@@ -169,18 +171,18 @@ export default function SearchableMultiSelect({
                 {isOpen && (
                     <div
                         ref={dropdownContentRef}
-                        className={`absolute z-50 w-full bg-white border border-gray-300 rounded-lg shadow-lg overflow-hidden ${
+                        className={`absolute z-50 w-full bg-white border border-neutral-200 rounded-lg shadow-lg overflow-hidden ${
                             openUpward ? 'bottom-full mb-1' : 'top-full mt-1'
                         }`}
                     >
-                        <div className="p-2 border-b border-gray-200">
+                        <div className="p-2 border-b border-neutral-100">
                             <input
                                 ref={searchInputRef}
                                 type="text"
                                 placeholder="Pesquisar utilizadores..."
                                 value={searchTerm}
                                 onChange={(e) => setSearchTerm(e.target.value)}
-                                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary"
+                                className={cn(fieldClass(), "w-full")}
                                 onClick={(e) => e.stopPropagation()}
                             />
                         </div>
@@ -203,7 +205,7 @@ export default function SearchableMultiSelect({
                                                 type="checkbox"
                                                 checked={isSelected}
                                                 onChange={() => {}}
-                                                className="w-4 h-4 text-primary border-gray-300 rounded focus:ring-primary"
+                                                className="w-4 h-4 text-primary border-neutral-200 rounded-none focus:ring-primary"
                                                 readOnly
                                             />
                                             <span>{option.name}</span>
@@ -211,7 +213,7 @@ export default function SearchableMultiSelect({
                                     );
                                 })
                             ) : (
-                                <div className="px-4 py-2 text-gray-500 text-sm">
+                                <div className="px-4 py-2 text-neutral-600 text-sm">
                                     {searchTerm
                                         ? "Nenhum utilizador encontrado"
                                         : "Nenhum utilizador disponível"}
@@ -219,8 +221,8 @@ export default function SearchableMultiSelect({
                             )}
                         </div>
                         {selectedOptions.length > 0 && (
-                            <div className="p-2 border-t border-gray-200 bg-gray-50">
-                                <div className="text-xs text-gray-600">
+                            <div className="p-2 border-t border-neutral-100 bg-neutral-50">
+                                <div className="text-xs text-neutral-700">
                                     {selectedOptions.length}{" "}
                                     {selectedOptions.length === 1
                                         ? "utilizador selecionado"

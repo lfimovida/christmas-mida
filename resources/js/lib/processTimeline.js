@@ -2,10 +2,48 @@
 // node): o estado dos filtros, o pedido que daí sai, a memória por utilizador
 // e a fusão de uma página fresca com o que já está no ecrã.
 
-export const SOURCE_KEYS = ["note", "whatsapp", "email", "platform"];
+// LF-1469 (decisão 3): os filtros do ecrã são estes cinco — Tudo · Notas ·
+// WhatsApp · Emails · Automáticos — e cada um junta uma ou mais FONTES do
+// servidor. «Emails» = os fios da caixa da gestora (email) + os emails que uma
+// pessoa enviou ao cliente (client_email) + as respostas do cliente pelo link
+// (client_reply). «Automáticos» é a fonte `platform` (antes «Enviados pela
+// plataforma»). As chaves dos filtros não mudaram: os filtros guardados de
+// antes continuam válidos.
+export const CHIPS = Object.freeze([
+    { key: "note", label: "Notas", sources: ["note"] },
+    { key: "whatsapp", label: "WhatsApp", sources: ["whatsapp", "whatsapp_consent"] },
+    { key: "email", label: "Emails", sources: ["email", "client_email", "client_reply"] },
+    // LF-1628: + a entrada e a saída do robô dos portais (internas, sem email)
+    { key: "platform", label: "Automáticos", sources: ["platform", "portal_robot"] },
+]);
+
+export const SOURCE_KEYS = CHIPS.map((c) => c.key);
+
+/** «Re: <assunto>» para responder a um email ao cliente (sem empilhar «Re: Re:»). */
+export function replySubject(subject) {
+    const base = String(subject || "").trim();
+    if (!base) return "";
+    return /^re\s*:/i.test(base) ? base : `Re: ${base}`;
+}
+
+/** As fontes de um filtro (vazio = todas). */
+export const chipSources = (key) => CHIPS.find((c) => c.key === key)?.sources || [];
+
+/**
+ * Os filtros a desenhar, na ordem do ecrã: os que o servidor mandou (`chips`,
+ * já cortados ao que o cargo vê) ou, sem eles, os que têm pelo menos uma das
+ * fontes visíveis. Cada um com a soma das contagens das suas fontes.
+ */
+export function visibleChips(serverChips, sources, counts = {}) {
+    const visible = new Set((sources || []).map((s) => s.key));
+    const list = serverChips && serverChips.length
+        ? serverChips.map((c) => ({ ...(CHIPS.find((x) => x.key === c.key) || {}), ...c }))
+        : CHIPS.filter((c) => c.sources.some((s) => visible.has(s))).map((c) => ({ ...c, sources: c.sources.filter((s) => visible.has(s)) }));
+    return list.map((c) => ({ ...c, count: c.sources.reduce((n, s) => n + (Number(counts?.[s]) || 0), 0) }));
+}
 
 export const DEFAULT_FILTERS = Object.freeze({
-    source: "all", // all | note | whatsapp | email | platform
+    source: "all", // all | note | whatsapp | email | platform (as chaves de CHIPS)
     direction: "", // "" | in | out | internal
     person: "", // id do utilizador, ou ""
     period: "all", // all | today | 7d | 30d | custom
@@ -43,7 +81,7 @@ export function periodRange(filters, now = new Date()) {
 export function buildParams(filters, now = new Date()) {
     const f = { ...DEFAULT_FILTERS, ...filters };
     const params = {};
-    if (SOURCE_KEYS.includes(f.source)) params.sources = [f.source];
+    if (SOURCE_KEYS.includes(f.source)) params.sources = [...chipSources(f.source)];
     if (f.direction) params.direction = f.direction;
     if (f.person) params.person = f.person;
     if (f.q && f.q.trim()) params.q = f.q.trim();

@@ -12,6 +12,7 @@ import { router } from '@inertiajs/react';
 import axios from 'axios';
 import { FaPaperclip, FaSpinner } from 'react-icons/fa';
 import { handleToast } from '@/Components/toast';
+import { useHolderNouns } from "@/lib/holderNouns";
 
 export const WHATSAPP_MEDIA_KIND_LABELS = {
     image: 'Imagem',
@@ -176,6 +177,7 @@ export function VoiceTranscription({ transcribeUrl = null, transcriptionStatusUr
 }
 
 function SaveAsDocument({ proposalId, messageId, categoryOptions, holderOptions }) {
+    const holderNouns = useHolderNouns();
     const [open, setOpen] = useState(false);
     const [categoryId, setCategoryId] = useState('');
     const [holderId, setHolderId] = useState(holderOptions[0]?.id ?? '');
@@ -203,7 +205,7 @@ function SaveAsDocument({ proposalId, messageId, categoryOptions, holderOptions 
                         ? holderOptions.find((h) => String(h.id) === String(holderId))
                         : null;
                     const where = [category.title, holder?.label].filter(Boolean).join(' · ');
-                    handleToast({ message: `Guardado em «${where}»`, description: 'Fica como um documento carregado pela equipa, já validado.', type: 'success' });
+                    handleToast({ message: `Guardado em «${where}»`, description: 'Fica como um documento carregado pela equipa, já validado.', type: 'success', overridesFlash: true });
                 },
                 onError: (errors) => handleToast({
                     message: 'Não foi possível guardar o documento',
@@ -220,7 +222,7 @@ function SaveAsDocument({ proposalId, messageId, categoryOptions, holderOptions 
             <button
                 type="button"
                 onClick={() => setOpen(true)}
-                className="text-[11px] font-bold text-primary underline underline-offset-2 hover:text-accent"
+                className="text-xs font-bold text-primary underline underline-offset-2 hover:text-accent"
             >
                 Guardar como documento
             </button>
@@ -228,13 +230,13 @@ function SaveAsDocument({ proposalId, messageId, categoryOptions, holderOptions 
     }
 
     return (
-        <div className="mt-1 space-y-2 rounded-lg border border-gray-200 bg-white p-2 text-xs">
-            <label className="block font-bold text-gray-600">
+        <div className="mt-1 space-y-2 rounded-lg border border-neutral-100 bg-white p-2 text-xs">
+            <label className="block font-bold text-neutral-700">
                 Categoria
                 <select
                     value={categoryId}
                     onChange={(e) => setCategoryId(e.target.value)}
-                    className="mt-1 block w-full max-w-full rounded-md border-gray-300 text-xs"
+                    className="mt-1 block w-full max-w-full rounded-lg border-neutral-200 text-xs"
                 >
                     <option value="">Escolhe a categoria…</option>
                     {categoryOptions.map((c) => (
@@ -243,12 +245,12 @@ function SaveAsDocument({ proposalId, messageId, categoryOptions, holderOptions 
                 </select>
             </label>
             {needsHolder && holderOptions.length > 0 && (
-                <label className="block font-bold text-gray-600">
-                    Titular
+                <label className="block font-bold text-neutral-700">
+                    {holderNouns.One}
                     <select
                         value={holderId}
                         onChange={(e) => setHolderId(e.target.value)}
-                        className="mt-1 block w-full max-w-full rounded-md border-gray-300 text-xs"
+                        className="mt-1 block w-full max-w-full rounded-lg border-neutral-200 text-xs"
                     >
                         {holderOptions.map((h) => (
                             <option key={h.id} value={h.id}>{h.label}</option>
@@ -256,19 +258,19 @@ function SaveAsDocument({ proposalId, messageId, categoryOptions, holderOptions 
                     </select>
                 </label>
             )}
-            <p className="text-[11px] text-gray-500">
+            <p className="text-xs text-neutral-600">
                 Entra nos documentos do processo como carregado pela equipa, já validado. O Cartão de Cidadão não está na lista:
                 descarrega o ficheiro e carrega-o em «Outros Documentos», indicando a frente ou o verso.
             </p>
             <div className="flex justify-end gap-2">
-                <button type="button" onClick={() => setOpen(false)} disabled={saving} className="px-3 py-1 rounded-full bg-gray-100 font-bold text-gray-600">
+                <button type="button" onClick={() => setOpen(false)} disabled={saving} className="px-3 py-1 rounded-full bg-neutral-50 font-bold text-neutral-700">
                     Cancelar
                 </button>
                 <button
                     type="button"
                     onClick={save}
                     disabled={!category || saving || (needsHolder && !holderId)}
-                    className="px-3 py-1 rounded-full bg-accent font-bold text-white disabled:opacity-50 inline-flex items-center gap-1"
+                    className="px-3 py-1 rounded-full bg-accent font-bold text-accent-foreground disabled:opacity-50 inline-flex items-center gap-1"
                 >
                     {saving ? (<><FaSpinner className="animate-spin" /> A guardar…</>) : 'Guardar'}
                 </button>
@@ -283,7 +285,7 @@ export default function WhatsAppMedia({ media, messageId, proposalId, categoryOp
 
     if (media.hidden) {
         return (
-            <p className="text-xs text-gray-500 italic flex items-center gap-1">
+            <p className="text-xs text-neutral-600 italic flex items-center gap-1">
                 <FaPaperclip /> {kindLabel} · o ficheiro só abre para quem vê os documentos do processo.
             </p>
         );
@@ -291,7 +293,7 @@ export default function WhatsAppMedia({ media, messageId, proposalId, categoryOp
 
     if (media.status === 'purged') {
         return (
-            <p className="text-xs text-gray-500 italic flex items-center gap-1">
+            <p className="text-xs text-neutral-600 italic flex items-center gap-1">
                 <FaPaperclip /> {kindLabel} · ficheiro apagado (RGPD).
             </p>
         );
@@ -315,7 +317,7 @@ export default function WhatsAppMedia({ media, messageId, proposalId, categoryOp
                         src={media.url}
                         alt={media.name || kindLabel}
                         loading="lazy"
-                        className="max-h-48 max-w-full rounded-lg border border-gray-200 object-contain bg-white"
+                        className="max-h-48 max-w-full rounded-lg border border-neutral-100 object-contain bg-white"
                     />
                 </a>
             )}
@@ -341,28 +343,28 @@ export default function WhatsAppMedia({ media, messageId, proposalId, categoryOp
                     controls
                     preload="metadata"
                     src={media.url}
-                    className="max-h-64 max-w-full rounded-lg border border-gray-200 bg-black"
+                    className="max-h-64 max-w-full rounded-lg border border-neutral-100 bg-black"
                 >
                     O teu browser não reproduz este vídeo — usa «Descarregar».
                 </video>
             )}
-            <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-gray-700">
+            <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-neutral-800">
                 {/* Clip and name travel together, and a long name wraps between
                     words — on a phone the clip sat alone on a line and the name
                     broke mid-word (validação do #434). */}
                 <span className="inline-flex min-w-0 max-w-full items-start gap-1">
-                    <FaPaperclip className="mt-0.5 shrink-0 text-gray-400" />
+                    <FaPaperclip className="mt-0.5 shrink-0 text-neutral-600" />
                     <a href={media.url} target="_blank" rel="noopener noreferrer" className="min-w-0 font-semibold underline underline-offset-2 [overflow-wrap:anywhere]">
                         {media.name || kindLabel}
                     </a>
                 </span>
-                {media.size_label && <span className="text-gray-500">{media.size_label}</span>}
+                {media.size_label && <span className="text-neutral-600">{media.size_label}</span>}
                 {media.download_url && (
-                    <a href={media.download_url} className="text-gray-500 underline underline-offset-2">Descarregar</a>
+                    <a href={media.download_url} className="text-neutral-600 underline underline-offset-2">Descarregar</a>
                 )}
             </p>
             {media.saved_document_id ? (
-                <p className="text-[11px] font-semibold text-emerald-700">
+                <p className="text-xs font-semibold text-emerald-700">
                     {media.saved_document_label
                         ? `Guardado em «${media.saved_document_label}» nos documentos do processo.`
                         : 'Guardado nos documentos do processo.'}

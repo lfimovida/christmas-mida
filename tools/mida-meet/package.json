@@ -1,0 +1,30 @@
+{
+  "name": "mida-meet",
+  "private": true,
+  "version": "0.2.0",
+  "description": "LF-100512 worker: Mida joins online meetings through Recall.ai, answers when addressed and writes the minutes; driven by the lf-seguros platform API.",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "start:local": "node scripts/start-local.mjs",
+    "check:local": "node scripts/start-local.mjs --check",
+    "check:platform": "node scripts/start-local-platform.mjs --check",
+    "start:platform": "node scripts/start-local-platform.mjs --ui",
+    "start:ui-private": "node scripts/start-local-platform.mjs --ui-private",
+    "start:callbacks": "node scripts/start-local-platform.mjs --callbacks",
+    "check:recall": "node scripts/check-local-recall.mjs",
+    "test": "node scripts/test-runner.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "imapflow": "2.2.10",
+    "mailparser": "3.9.36",
+    "microsoft-cognitiveservices-speech-sdk": "1.51.0",
+    "three": "0.185.1",
+    "ws": "^8.18.0"
+  }
+}

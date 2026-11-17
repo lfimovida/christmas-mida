@@ -255,7 +255,7 @@ class ProcessClientEmailReplyController extends Controller
                     'email_subject'          => $email->subject,
                     'documents_count'        => count($result['documents']),
                     'submitted_at_formatted' => now()->format('d-m-Y H:i'),
-                    'proposal_detail_url'    => url("/processos/detalhe/{$result['proposal']->id}"),
+                    'proposal_detail_url'    => url("/processos/detalhe/{$result['proposal']->detailKey()}"),
                 ],
                 $result['proposal'],
                 null,

@@ -15,6 +15,7 @@ use App\Models\ProposalStatus;
 use App\Models\ProposalStatusHistory;
 use App\Models\User;
 use App\Services\EmailNotificationService;
+use App\Services\MockModeService;
 use App\Services\ProcessAssignmentService;
 use App\Support\CsvValue;
 use Illuminate\Http\Request;
@@ -78,7 +79,7 @@ class LeadController extends Controller
         'NorthCoordinator',
         'SouthCoordinator',
         'Trainer',
-        'Trainee',
+        // LF-100640 — o Formando saiu: não recebe leads reais.
         'RealEstateManager',
         'RealEstateAgent',
     ];
@@ -105,20 +106,20 @@ class LeadController extends Controller
      * é outra. A decisão sobre GC / Diretor de Marketing continua em aberto na
      * LF-1131.
      */
-    private const LEAD_ADMIN_ROLES = ['CEO', 'CreditManager'];
+    public const LEAD_ADMIN_ROLES = ['CEO', 'CreditManager'];
 
     /**
      * The user ids whose leads the viewer may see. Null means "no scoping"
      * (company-wide). A consultant sees only leads they own or are assigned;
      * a manager sees their whole structure plus themselves.
      */
-    private function scopeIds(User $user, string $role): ?array
+    private function scopeIds(User $user): ?array
     {
         // A regra vive no modelo desde a LF-100243 (Lead::visibleScopeIds):
         // o cartão de campanhas do processo de imobiliário faz a MESMA
         // pergunta, e duas cópias desta lista acabariam a discordar sobre o
-        // que um papel pode ver. `$role` fica na assinatura porque os
-        // chamadores já o têm calculado, mas a decisão é uma só.
+        // que um papel pode ver. LF-100503: o `$role` (o primeiro papel) saiu
+        // da assinatura — o âmbito decide-se pela união dos papéis, no modelo.
         return Lead::visibleScopeIds($user);
     }
 
@@ -140,6 +141,12 @@ class LeadController extends Controller
      */
     private function applyScope($query, ?array $scopeIds)
     {
+        // LF-100640 — em modo de treino nenhuma lead real (substitui, para o
+        // Formando, a regra de leitura do LF-100251).
+        if (MockModeService::isMockModeEnabled()) {
+            return $query->whereRaw('1 = 0');
+        }
+
         // Mesma razão do scopeIds(): o filtro é o do modelo (LF-100243).
         return $query->visibleToScopeIds($scopeIds);
     }
@@ -153,6 +160,10 @@ class LeadController extends Controller
      */
     private function applyOwnedScope($query, ?array $scopeIds)
     {
+        if (MockModeService::isMockModeEnabled()) {
+            return $query->whereRaw('1 = 0'); // LF-100640
+        }
+
         if ($scopeIds === null) {
             return $query;
         }
@@ -205,11 +216,6 @@ class LeadController extends Controller
         return $id;
     }
 
-    private function currentRole(User $user): string
-    {
-        return $user->getRoleNames()->first() ?? '';
-    }
-
     /**
      * Log a status change with a human-readable description (finding: timeline
      * entries were empty). Note reads e.g. "Estado: Novo → Contactado".
@@ -228,12 +234,27 @@ class LeadController extends Controller
         ]);
     }
 
-    /** Load a lead and 403 if it is outside the viewer's scope. */
-    private function findScopedLead(int $id, User $user, string $role): Lead
+    /**
+     * LF-100640 — o Formando está sempre em modo de treino e só chega a dados
+     * fictícios (André, 05/11). As leads são todas reais e não há leads de
+     * treino: nenhuma escrita no Centro de Leads (criar, apanhar, atribuir,
+     * editar, converter…) passa. A leitura fecha em applyScope()/canViewLead().
+     */
+    private function refuseInMockMode(): void
     {
+        if (MockModeService::isMockModeEnabled()) {
+            abort(403, 'Em modo de treino não pode trabalhar leads reais.');
+        }
+    }
+
+    /** Load a lead and 403 if it is outside the viewer's scope. */
+    private function findScopedLead(int $id, User $user): Lead
+    {
+        // LF-100640 — para o Formando uma lead real não existe.
+        abort_if(MockModeService::isMockModeEnabled(), 404);
         $lead = Lead::findOrFail($id);
 
-        if (! $this->canViewLead($lead, $user, $this->scopeIds($user, $role))) {
+        if (! $this->canViewLead($lead, $user, $this->scopeIds($user))) {
             abort(403, 'Esta lead não pertence à sua estrutura.');
         }
 
@@ -248,6 +269,10 @@ class LeadController extends Controller
      */
     private function canViewLead(Lead $lead, User $user, ?array $scopeIds): bool
     {
+        if (MockModeService::isMockModeEnabled()) {
+            return false; // LF-100640
+        }
+
         if ($scopeIds === null
             || in_array($lead->owner_id, $scopeIds, true)
             || in_array($lead->assigned_consultant_id, $scopeIds, true)) {
@@ -266,10 +291,28 @@ class LeadController extends Controller
      * otherwise a consultant could drag someone else's pool lead to "ganho" or
      * convert it into their own process without ever claiming it.
      */
-    private function findOwnedLead(int $id, User $user, string $role): Lead
+    /**
+     * LF-100312 — se o utilizador pode trabalhar esta lead AGORA (a mesma
+     * regra do findOwnedLead). A emissão de seguros chama-o antes de ligar a
+     * lead à proposta: a conversão pode ter sido feita antes de a lead mudar
+     * de mãos.
+     */
+    public function userMayWorkLead(Lead $lead, User $user): bool
     {
+        try {
+            $this->findOwnedLead($lead->id, $user);
+
+            return true;
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
+            return false;
+        }
+    }
+
+    private function findOwnedLead(int $id, User $user): Lead
+    {
+        abort_if(MockModeService::isMockModeEnabled(), 404); // LF-100640
         $lead = Lead::findOrFail($id);
-        $scopeIds = $this->scopeIds($user, $role);
+        $scopeIds = $this->scopeIds($user);
 
         if ($scopeIds !== null
             && ! in_array($lead->owner_id, $scopeIds, true)
@@ -316,7 +359,8 @@ class LeadController extends Controller
     {
         return match ($origin) {
             'pessoais' => $query->where('source', 'pessoal')->whereNull('resgatada_at'),
-            'centro_lf' => $query->where('source', 'centro_lf')->whereNull('resgatada_at'),
+            // LF-100481 — inclui as resgatadas que estão no centro (selo «Resgatada»).
+            'centro_lf' => $query->inLeadCentreTab(),
             'microsite' => $query->where('source', 'microsite')->whereNull('resgatada_at'),
             'simulador' => $query->where('source', Lead::SOURCE_CREDIT_SIMULATOR)->whereNull('resgatada_at'),
             'resgatadas' => $query->whereNotNull('resgatada_at'),
@@ -368,8 +412,7 @@ class LeadController extends Controller
     public function index(Request $request)
     {
         $user = Auth::user();
-        $role = $this->currentRole($user);
-        $scopeIds = $this->scopeIds($user, $role);
+        $scopeIds = $this->scopeIds($user);
         $origins = self::ORIGINS;
 
         $origin = in_array($request->get('origin'), $origins, true) ? $request->get('origin') : 'todas';
@@ -396,6 +439,8 @@ class LeadController extends Controller
             // campanha que já não existe.
             'campaign_id' => $campaign?->id,
             'campaign_name' => $campaign?->name,
+            // LF-1402 — filtro pelo estado de marketing (Lead::marketingState).
+            'marketing' => in_array($request->get('marketing'), Lead::MARKETING_STATES, true) ? $request->get('marketing') : null,
         ];
 
         // Contadores por origem do sub-nav «ORIGEM DA LEAD» — com escopo E
@@ -434,7 +479,17 @@ class LeadController extends Controller
             });
         }
 
-        $leads = $query->get()->map(fn (Lead $lead) => $this->transform($lead));
+        // LF-1402 — o estado de marketing de cada lead (coluna e filtro), com
+        // as linhas do registo lidas de uma vez em vez de uma por lead.
+        // A regra (registo inteiro por email, ou só as linhas da própria lead)
+        // vive no LeadConsentController, com o separador.
+        $leads = $query->get();
+        $states = LeadConsentController::marketingStates($user, $leads);
+        $leads = $leads->map(function (Lead $lead) use ($states) {
+            $state = $states[$lead->id];
+
+            return $this->transform($lead) + ['marketing_state' => $state, 'marketing_state_label' => Lead::marketingStateLabel($state)];
+        })->when($filters['marketing'], fn ($rows, $state) => $rows->where('marketing_state', $state));
 
         // Group into pipeline columns for the board.
         $columns = collect(Lead::STATUSES)->map(fn ($status) => [
@@ -465,12 +520,17 @@ class LeadController extends Controller
             ],
             'can' => [
                 'seeAll' => $scopeIds === null,
+                // LF-100640 — in training mode store() refuses, so the page
+                // does not offer «+ Nova lead».
+                'create' => ! MockModeService::isMockModeEnabled(),
                 'assign' => true,
                 'distribute' => $this->canDistribute($user),
                 // LF-1137 — a exportação CSV das leads (a do LF-1131, agora por
                 // origem) e o apagamento RGPD vivem aqui.
                 'export' => $this->canManageLeads($user),
                 'delete' => $this->canManageLeads($user),
+                // LF-1402 — o separador «Consentimentos».
+                'consents' => LeadConsentController::allows($user),
             ],
         ]);
     }
@@ -480,8 +540,7 @@ class LeadController extends Controller
     public function show($id)
     {
         $user = Auth::user();
-        $role = $this->currentRole($user);
-        $lead = $this->findScopedLead((int) $id, $user, $role);
+        $lead = $this->findScopedLead((int) $id, $user);
 
         $lead->load([
             'assignedConsultant:id,name',
@@ -491,10 +550,13 @@ class LeadController extends Controller
             'proposal:id,number',
             'creditSimulation',
             'person',
-            'simulations:id,lead_id,user_id,simulation_type,premium_total,capital,wants_contact,created_at',
+            'simulations:id,lead_id,user_id,is_public,assigned_id,simulation_type,premium_total,capital,wants_contact,created_at',
         ]);
 
-        $scopeIds = $this->scopeIds($user, $role);
+        $scopeIds = $this->scopeIds($user);
+        $marketingState = $lead->isFromCreditSimulator()
+            ? LeadConsentController::marketingStates($user, collect([$lead]))[$lead->id]
+            : null;
 
         // LF-1137 (decisão do André, 05/09, tarde) — as OUTRAS leads da mesma
         // pessoa, da mais recente para a mais antiga. Só se liga o que quem
@@ -534,9 +596,12 @@ class LeadController extends Controller
                 'created_by' => $lead->createdBy?->only(['id', 'name']),
                 'proposal' => $lead->proposal ? $lead->proposal->only(['id', 'number']) : null,
                 // LF-1137 — o estado canónico de marketing (duplo opt-in,
-                // retirada) só no detalhe: é uma query por lead.
-                'marketing_state' => $lead->isFromCreditSimulator() ? $lead->marketingState() : null,
-                'marketing_state_label' => $lead->isFromCreditSimulator() ? Lead::marketingStateLabel($lead->marketingState()) : null,
+                // retirada) só no detalhe. LF-1402: com a regra da lista — quem
+                // não tem o registo inteiro lê só as linhas ligadas a esta
+                // lead; por email, trocar o email da lead pelo de outra pessoa
+                // mostrava o consentimento dessa pessoa.
+                'marketing_state' => $marketingState,
+                'marketing_state_label' => $marketingState !== null ? Lead::marketingStateLabel($marketingState) : null,
                 // LF-100249 — the public insurance simulations behind this lead.
                 'simulations' => $lead->simulations->map(fn ($s) => [
                     'id' => $s->id,
@@ -544,10 +609,9 @@ class LeadController extends Controller
                     'premium_total' => $s->premium_total,
                     'capital' => $s->capital,
                     'wants_contact' => (bool) $s->wants_contact,
-                    // Same gate as simulation.view: insurance access, and the
-                    // simulation is ownerless or the viewer's own.
-                    'can_view' => (bool) $user->can_access_insurance
-                        && ($s->user_id === null || (int) $s->user_id === (int) $user->id),
+                    // Same gate as simulation.view (LF-100769): insurance access
+                    // and Simulation::viewableBy.
+                    'can_view' => (bool) $user->can_access_insurance && $s->viewableBy($user),
                     'created_at' => $s->created_at?->toIso8601String(),
                 ])->values(),
                 'timeline' => $lead->activities->map(fn ($a) => [
@@ -582,6 +646,7 @@ class LeadController extends Controller
     public function store(Request $request)
     {
         $user = Auth::user();
+        $this->refuseInMockMode();
 
         $request->merge(['email' => $request->email ? Str::lower($request->email) : null]);
 
@@ -609,7 +674,7 @@ class LeadController extends Controller
         }
 
         // The assignee must be a valid staff member inside the creator's scope.
-        $scopeIds = $this->scopeIds($user, $this->currentRole($user));
+        $scopeIds = $this->scopeIds($user);
         $validated['assigned_consultant_id'] = $this->validateAssignee(
             $validated['assigned_consultant_id'] ?? null,
             $user,
@@ -621,7 +686,12 @@ class LeadController extends Controller
         $lead->owner_id = $user->id;
         $lead->created_by_id = $user->id;
         // A consultant creating their own lead is implicitly assigned to it.
-        if (empty($lead->assigned_consultant_id) && $this->currentRole($user) === 'Consultant') {
+        // LF-100503: por papel tido, não pelo primeiro; quem também distribui
+        // não se auto-atribui — uma lead do centro que crie fica no centro,
+        // para a distribuir.
+        if (empty($lead->assigned_consultant_id)
+            && $user->hasRole('Consultant')
+            && ! $this->canDistribute($user)) {
             $lead->assigned_consultant_id = $user->id;
         }
         // A Centro de Leads da L&F lead with no owner drops into the pool for
@@ -650,8 +720,19 @@ class LeadController extends Controller
     public function update(Request $request, $id)
     {
         $user = Auth::user();
-        $role = $this->currentRole($user);
-        $lead = $this->findOwnedLead((int) $id, $user, $role);
+        $this->refuseInMockMode();
+        $lead = $this->findOwnedLead((int) $id, $user);
+
+        // LF-100376: a lead de um processo «Recusado RGPD» foi expurgada pela
+        // retirada (RgpdConsentWithdrawalService::anonymiseOriginatingLeads).
+        // Editá-la voltava a escrever o nome, o email e o telefone da pessoa que
+        // pediu para ser esquecida — e o dedupe da captura voltava a colar-lhe a
+        // próxima lead. Mesma tranca do processo (canEditProposal). As notas
+        // internas (addNote) continuam, como no processo (LF-100472).
+        // Relida debaixo do bloqueio antes de gravar (abaixo).
+        if (Lead::anyProcessRgpdLocked([$lead->proposal_id])) {
+            abort(403, Lead::RGPD_REFUSED_EDIT_REFUSAL, ['X-Refusal-Reason' => '1']);
+        }
 
         $request->merge(['email' => $request->email ? Str::lower($request->email) : null]);
 
@@ -685,7 +766,15 @@ class LeadController extends Controller
             $lead->last_contacted_at = now();
         }
 
-        $lead->save();
+        // A etapa relida debaixo do bloqueio da linha do processo, o mesmo que a
+        // retirada toma: uma retirada a meio desta edição não a deixa gravar
+        // por cima do expurgo.
+        DB::transaction(function () use ($lead) {
+            if (Lead::anyProcessRgpdLocked([$lead->proposal_id], lock: true)) {
+                abort(403, Lead::RGPD_REFUSED_EDIT_REFUSAL, ['X-Refusal-Reason' => '1']);
+            }
+            $lead->save();
+        });
 
         if ($previousStatus !== $lead->status) {
             $this->logStatusChange($lead, $user, $previousStatus, $lead->status);
@@ -702,8 +791,8 @@ class LeadController extends Controller
     public function move(Request $request, $id)
     {
         $user = Auth::user();
-        $role = $this->currentRole($user);
-        $lead = $this->findOwnedLead((int) $id, $user, $role);
+        $this->refuseInMockMode();
+        $lead = $this->findOwnedLead((int) $id, $user);
 
         $validated = $request->validate([
             'status' => 'required|in:' . implode(',', Lead::STATUSES),
@@ -730,14 +819,14 @@ class LeadController extends Controller
     public function assign(Request $request, $id)
     {
         $user = Auth::user();
-        $role = $this->currentRole($user);
-        $lead = $this->findScopedLead((int) $id, $user, $role);
+        $this->refuseInMockMode();
+        $lead = $this->findScopedLead((int) $id, $user);
 
         $request->validate([
             'assigned_consultant_id' => 'nullable|exists:users,id',
         ]);
 
-        $scopeIds = $this->scopeIds($user, $role);
+        $scopeIds = $this->scopeIds($user);
         $assigneeId = $this->validateAssignee($request->input('assigned_consultant_id'), $user, $scopeIds);
 
         // Taking / handing over a lead that is still sitting in the central pool
@@ -818,8 +907,8 @@ class LeadController extends Controller
     public function claim(Request $request, $id)
     {
         $user = Auth::user();
-        $role = $this->currentRole($user);
-        $lead = $this->findScopedLead((int) $id, $user, $role);
+        $this->refuseInMockMode();
+        $lead = $this->findScopedLead((int) $id, $user);
 
         if (! $lead->isAvailableInPool()) {
             return back()->withErrors(['pool' => 'Esta lead já não está disponível no centro.']);
@@ -841,16 +930,16 @@ class LeadController extends Controller
     public function distribute(Request $request, $id)
     {
         $user = Auth::user();
-        $role = $this->currentRole($user);
+        $this->refuseInMockMode();
 
         if (! $this->canDistribute($user)) {
             abort(403, 'Não tem permissão para distribuir leads.');
         }
 
-        $lead = $this->findScopedLead((int) $id, $user, $role);
+        $lead = $this->findScopedLead((int) $id, $user);
 
         $request->validate(['assigned_consultant_id' => 'required|exists:users,id']);
-        $scopeIds = $this->scopeIds($user, $role);
+        $scopeIds = $this->scopeIds($user);
         $targetId = $this->validateAssignee($request->input('assigned_consultant_id'), $user, $scopeIds);
 
         if (! $lead->isAvailableInPool() && $lead->pool_state !== 'distributed') {
@@ -873,12 +962,17 @@ class LeadController extends Controller
     /**
      * Record a contact attempt (XD "1ª tentativa" / "não atendeu"). A "não
      * atendeu" that reaches the attempt cap auto-recovers the lead (resgatada).
+     *
+     * LF-100657 (auditoria #48): é uma escrita, por isso findOwnedLead, como
+     * update/move/flags/nota/converter. Com findScopedLead qualquer consultor
+     * registava tentativas numa lead da bolsa sem a apanhar, e o attempt_count
+     * inflacionado passava a quem a recebesse depois.
      */
     public function recordAttempt(Request $request, $id)
     {
         $user = Auth::user();
-        $role = $this->currentRole($user);
-        $lead = $this->findScopedLead((int) $id, $user, $role);
+        $this->refuseInMockMode();
+        $lead = $this->findOwnedLead((int) $id, $user);
 
         $validated = $request->validate([
             'outcome' => 'required|in:' . implode(',', Lead::CONTACT_OUTCOMES),
@@ -899,8 +993,8 @@ class LeadController extends Controller
     public function rescue(Request $request, $id)
     {
         $user = Auth::user();
-        $role = $this->currentRole($user);
-        $lead = $this->findScopedLead((int) $id, $user, $role);
+        $this->refuseInMockMode();
+        $lead = $this->findScopedLead((int) $id, $user);
 
         $isOwnerOfWork = $lead->assigned_consultant_id === $user->id;
         if (! $this->canDistribute($user) && ! $isOwnerOfWork) {
@@ -931,8 +1025,8 @@ class LeadController extends Controller
     public function updateFlags(Request $request, $id)
     {
         $user = Auth::user();
-        $role = $this->currentRole($user);
-        $lead = $this->findOwnedLead((int) $id, $user, $role);
+        $this->refuseInMockMode();
+        $lead = $this->findOwnedLead((int) $id, $user);
 
         $validated = $request->validate([
             'priority_flag' => 'nullable|boolean',
@@ -955,8 +1049,8 @@ class LeadController extends Controller
     public function addNote(Request $request, $id)
     {
         $user = Auth::user();
-        $role = $this->currentRole($user);
-        $lead = $this->findOwnedLead((int) $id, $user, $role);
+        $this->refuseInMockMode();
+        $lead = $this->findOwnedLead((int) $id, $user);
 
         $validated = $request->validate([
             'note' => 'required|string|max:5000',
@@ -985,19 +1079,27 @@ class LeadController extends Controller
      * prefilled with the lead's contact data (a first AccountHolder), the lead
      * moves to "proposta" and the user lands on the credit process detail to
      * finish it. Insurance (seguro → sector 1) is a session-driven emission
-     * wizard that builds its own proposal, so there we hand off to the simulator
-     * with the lead data pre-filled rather than persist a hollow shell. Both
-     * paths are idempotent: a lead already carrying a proposal just reopens it.
+     * wizard that builds its own proposal, so there we seed that wizard with the
+     * lead's product and contacts rather than persist a hollow shell, and the
+     * lead is linked when the proposal is submitted (LF-100312). Both paths are
+     * idempotent: a lead already carrying a proposal just reopens it.
      */
     public function convertToProposal(Request $request, $id)
     {
         $user = Auth::user();
-        $role = $this->currentRole($user);
-        $lead = $this->findOwnedLead((int) $id, $user, $role);
+        $this->refuseInMockMode();
+        $lead = $this->findOwnedLead((int) $id, $user);
 
         // Already converted → reopen the existing proposal instead of duplicating.
+        // An insurance proposal (sector 1) has no process detail: it reopens
+        // on its review page (LF-100312).
         if ($lead->proposal_id) {
-            return redirect()->route('process.detail', $lead->proposal_id)
+            if ((int) $lead->proposal?->business_sector_id === 1) {
+                return redirect()->route('proposal.review-insurance-specific', $lead->proposal_id)
+                    ->with('success', 'Esta lead já tem uma proposta associada.');
+            }
+
+            return redirect()->route('process.detail', $lead->proposal?->detailKey() ?? $lead->proposal_id)
                 ->with('success', 'Esta lead já tem uma proposta associada.');
         }
 
@@ -1012,27 +1114,28 @@ class LeadController extends Controller
             return back()->withErrors(['convert' => 'A lead precisa de pelo menos um contacto (telefone ou email) para gerar uma proposta.']);
         }
 
-        // Insurance: hand off to the emission wizard (it creates its own proposal).
+        // Insurance: hand off to the emission wizard (it creates its own
+        // proposal), seeded with the lead's product and contacts (LF-100312).
         if ($lead->interest === 'seguro') {
-            // Idempotent: the insurance proposal is built later by the simulator,
-            // so there is no proposal_id to key on yet — guard on the conversion
-            // event instead so re-clicking just re-hands-off to the simulator
-            // without a duplicate stage move / timeline entry.
-            if (! $lead->activities()->where('event', 'converted')->exists()) {
-                $this->moveToProposta($lead, $user);
-                $lead->logActivity('converted', $user->id, 'Conversão em proposta de seguro — encaminhado para o simulador.');
+            // A credit-only account has no insurance side (CanAccessInsurance
+            // 404s it): refuse before moving the lead anywhere.
+            if ($user->can_access_insurance === false) {
+                return back()->withErrors(['convert' => 'A sua conta não tem acesso aos seguros. Peça a um colega dos seguros que converta esta lead.']);
             }
 
-            session()->flash('lead_prefill', [
-                'lead_id' => $lead->id,
-                'name' => $lead->name,
-                'email' => $lead->email,
-                'phone' => $lead->phone,
-                'interest' => $lead->interest,
-            ]);
+            // Idempotent: the insurance proposal only exists once the wizard is
+            // submitted, so there is no proposal_id to key on yet — guard on
+            // this user's conversion event instead, so re-clicking just reopens
+            // the wizard without a duplicate stage move / timeline entry. The
+            // event is per user because the wizard links the lead back only for
+            // whoever converted it (linkLeadToEmittedProposal).
+            if (! $lead->activities()->where('event', 'converted')->where('author_id', $user->id)->exists()) {
+                $this->moveToProposta($lead, $user);
+                $lead->logActivity('converted', $user->id, 'Conversão em proposta de seguro — aberta a emissão com os dados da lead.');
+            }
 
-            return redirect()->route('simulate')
-                ->with('success', 'Lead pronta para conversão. Complete a simulação para gerar a proposta de seguro.');
+            return redirect()->to(InsuranceProposalEmissionController::startFromLead($lead, $user))
+                ->with('success', 'Lead pronta para conversão. Complete a emissão para gerar a proposta de seguro.');
         }
 
         // Credit (financiamento / imobiliário) → real funding proposal draft.
@@ -1152,7 +1255,7 @@ class LeadController extends Controller
                     'proposal_number' => $proposal->number,
                     'client_name' => $lead->name,
                     'submitted_by_name' => $user->name,
-                    'detail_url' => url("/processos/detalhe/{$proposal->id}"),
+                    'detail_url' => url("/processos/detalhe/{$proposal->detailKey()}"),
                 ], $proposal->fresh(), null, $user->id);
             } catch (\Throwable $e) {
                 Log::warning('Lead convert: failed to send gc_process_unassigned for proposal ' . $proposal->id . ': ' . $e->getMessage());
@@ -1165,7 +1268,7 @@ class LeadController extends Controller
             Log::warning('Lead convert: failed to dispatch RGPD consent for proposal ' . $proposal->id . ': ' . $e->getMessage());
         }
 
-        return redirect()->route('process.detail', $proposal->id)
+        return redirect()->route('process.detail', $proposal->detailKey())
             ->with('success', 'Proposta ' . ($proposal->number ?: ('#' . $proposal->id)) . ' criada a partir da lead.');
     }
 
@@ -1195,8 +1298,7 @@ class LeadController extends Controller
     public function report(Request $request)
     {
         $user = Auth::user();
-        $role = $this->currentRole($user);
-        $scopeIds = $this->scopeIds($user, $role);
+        $scopeIds = $this->scopeIds($user);
 
         // Owner/assigned scope (NOT applyScope) so these KPIs match the dashboard
         // Leads tab exactly — see applyOwnedScope().
@@ -1303,8 +1405,7 @@ class LeadController extends Controller
             abort(403, 'Não tem permissão para exportar leads.');
         }
 
-        $role = $this->currentRole($user);
-        $scopeIds = $this->scopeIds($user, $role);
+        $scopeIds = $this->scopeIds($user);
         $origin = in_array($request->get('origin'), array_merge(self::ORIGINS, self::EXPORT_ONLY_ORIGINS), true) ? $request->get('origin') : 'todas';
         $search = trim((string) $request->get('search'));
         $withSimulation = $origin === 'simulador';
@@ -1365,6 +1466,8 @@ class LeadController extends Controller
             fputcsv($handle, CsvValue::row($columns), ';');
 
             $query->orderByDesc('created_at')->orderByDesc('id')->chunk(500, function ($leads) use ($handle, $withSimulation) {
+                // LF-100569: the deciding consent rows of the chunk in one query, not one per lead.
+                $consents = $withSimulation ? MarketingConsent::decidingForEmails($leads->pluck('email')) : collect();
                 foreach ($leads as $lead) {
                     $row = [
                         $lead->id,
@@ -1385,7 +1488,7 @@ class LeadController extends Controller
                             $sim?->birth_date_2?->format('Y-m-d'),
                             $sim?->data_consent ? 'Sim' : 'Não',
                             $sim?->privacy_consent ? 'Sim' : 'Não',
-                            Lead::marketingStateLabel($lead->marketingState()),
+                            Lead::marketingStateLabel($lead->marketingStateUsing($consents)),
                             $sim?->requestLabel() ?? '',
                         ]);
                     } else {
@@ -1437,12 +1540,12 @@ class LeadController extends Controller
     public function destroy(Request $request, $id)
     {
         $user = Auth::user();
+        $this->refuseInMockMode();
         if (! $this->canManageLeads($user)) {
             abort(403, 'Não tem permissão para apagar leads.');
         }
 
-        $role = $this->currentRole($user);
-        $lead = $this->findScopedLead((int) $id, $user, $role);
+        $lead = $this->findScopedLead((int) $id, $user);
 
         $validated = $request->validate([
             'reason' => 'nullable|string|max:255',
@@ -1567,7 +1670,7 @@ class LeadController extends Controller
      */
     private function purgeLinkedSimulations(Lead $lead): void
     {
-        $simulationIds = $lead->simulations()->pluck('id');
+        $simulationIds = \App\Models\Simulation::idsForErasedLeads([$lead->id]);
         if ($simulationIds->isEmpty()) {
             return;
         }

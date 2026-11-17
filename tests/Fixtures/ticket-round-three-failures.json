@@ -1,0 +1,42 @@
+{
+    "provenance": "Synthetic regression cases from fictional manual evaluation; model content preserved verbatim.",
+    "article_body_sha256": "dc9a0543989b51dff3a641e4a3f08e563b29a92bcb31e9f11c2da17ce6311f0b",
+    "cases": [
+        {
+            "ticket_id": 17,
+            "title": "Iniciar financiamento e continuar mais tarde",
+            "description": "Boa tarde,\r\nPreciso de começar a preencher um pedido de financiamento, mas ainda não tenho todos os dados do cliente.\r\nPodem explicar-me como iniciar o preenchimento, guardar o pedido sem o concluir e voltar a ele mais tarde?\r\nObrigado.",
+            "http_status": 200,
+            "original_choice": {
+                "finish_reason": "stop",
+                "message": {
+                    "content": "```json\n{\n  \"classification\": \"how_to\",\n  \"sufficient_information\": true,\n  \"requires_action\": false,\n  \"cross_user_data\": false,\n  \"outdated_or_conflicting\": false,\n  \"confidence\": \"high\",\n  \"source_id\": 2,\n  \"answer\": \"Para iniciar um pedido de financiamento e guardá-lo como rascunho, aceda à Área de Crédito e selecione \\\"Emitir Financiamento\\\". Preencha os dados obrigatórios do 1º titular e utilize a opção \\\"Guardar Rascunho\\\" para salvar o progresso. Pode retomar o processo mais tarde através de \\\"Ver Rascunhos\\\".\",\n  \"evidence_quote\": \"Recolhe os dados do cliente titular e permite guardar o trabalho como rascunho para concluir mais tarde.\\n\\n1. No passo **1º Titular**, preencha o **Nome do Cliente**, a **Data de Nascimento**, o **E-mail** e o **Contacto Telefónico** (campos obrigatórios).\\n...\\n4. Use **Guardar Rascunho** para gravar os dados sem concluir, ou **Ver Rascunhos** para retomar um processo já iniciado.\"\n}\n```"
+                }
+            }
+        },
+        {
+            "ticket_id": 19,
+            "title": "Iniciar financiamento e guardar rascunho",
+            "description": "Boa tarde,\r\nTenho duas dúvidas sobre o preenchimento de um financiamento:\r\n1. Onde encontro a opção para iniciar um novo pedido?\r\n2. Como posso guardar os dados preenchidos sem concluir o formulário?\r\nObrigado",
+            "http_status": 200,
+            "original_choice": {
+                "finish_reason": "stop",
+                "message": {
+                    "content": "```json\n{\n  \"classification\": \"how_to\",\n  \"sufficient_information\": true,\n  \"requires_action\": false,\n  \"cross_user_data\": false,\n  \"outdated_or_conflicting\": false,\n  \"confidence\": \"high\",\n  \"source_id\": 2,\n  \"answer\": \"Para iniciar um novo pedido de financiamento, aceda à Área de Crédito na Página Inicial e clique no cartão \\\"Emitir Financiamento\\\". Para guardar os dados preenchidos sem concluir o formulário, utilize a opção \\\"Guardar Rascunho\\\" disponível no passo do preenchimento.\",\n  \"evidence_quote\": \"Na Área de Crédito da Página Inicial, através do cartão \\\"Emitir Financiamento\\\" (caminho `/proposta/financiamentos/iniciar`). [...] Use **Guardar Rascunho** para gravar os dados sem concluir, ou **Ver Rascunhos** para retomar um processo já iniciado.\"\n}\n```"
+                }
+            }
+        },
+        {
+            "ticket_id": 20,
+            "title": "Não consigo avançar com o financiamento",
+            "description": "Boa tarde,\r\nEstou a preencher um financiamento na plataforma, mas não consigo avançar para o passo seguinte.\r\nPodem ajudar-me a perceber o que devo fazer?\r\nObrigado.\r\n Copiar descrição",
+            "http_status": 200,
+            "original_choice": {
+                "finish_reason": "stop",
+                "message": {
+                    "content": "```json\n{\n  \"classification\": \"unknown\",\n  \"sufficient_information\": false,\n  \"requires_action\": true,\n  \"cross_user_data\": false,\n  \"outdated_or_conflicting\": false,\n  \"confidence\": low,\n  \"source_id\": null,\n  \"answer\": \"\",\n  \"evidence_quote\": \"\"\n}\n```"
+                }
+            }
+        }
+    ]
+}

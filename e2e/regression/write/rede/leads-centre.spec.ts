@@ -19,7 +19,7 @@ test.describe('Centro de Leads — criar, persistir, apagar', () => {
   const phone = e2ePhone();
   let leadPath = '';
 
-  test('Consultor cria uma lead e ela aparece na lista', async ({ page, pageErrors }) => {
+  test('Consultor cria uma lead e ela aparece na lista', { tag: '@predeploy' }, async ({ page, pageErrors }) => {
     await gotoReady(page, '/leads');
     await page.getByRole('button', { name: '+ Nova lead' }).click();
 
@@ -40,36 +40,31 @@ test.describe('Centro de Leads — criar, persistir, apagar', () => {
     expectNoPageErrors(pageErrors);
   });
 
-  test('a lead persiste depois de recarregar e abre no detalhe', async ({ page }) => {
+  test('a lead persiste depois de recarregar e abre no detalhe', { tag: '@predeploy' }, async ({ page }) => {
     await gotoReady(page, '/leads');
     await page.reload();
     leadPath = await openLeadByName(page, leadName);
     await expect(page.getByText(leadEmail).first()).toBeVisible();
   });
 
-  // E2E-2 (card LF-100378) — o SuperAdmin está em LeadController::LEAD_ADMIN_ROLES (pode apagar
-  // leads, e o detalhe mostra-lhe «Apagar lead»), mas NÃO em
-  // Lead::COMPANY_WIDE_ROLES: Lead::visibleScopeIds() dá-lhe só a própria
-  // estrutura (getAllSubordinates) — vazia — e findScopedLead() responde 403
-  // «Esta lead não pertence à sua estrutura.» a uma lead de um Consultor.
-  // Não é falta de ligação da conta: nenhum SuperAdmin supervisiona a rede.
-  // Resultado: a permissão de apagar existe mas nunca se pode usar numa lead
-  // da rede. Decidir: SuperAdmin passa a empresa-toda, ou sai de LEAD_ADMIN_ROLES.
-  test.fail(
-    'E2E-2 (LF-100378) — o SuperAdmin, que pode apagar leads, abre a lead de um Consultor',
-    async ({ browser }) => {
-      test.skip(!credentials('superAdmin', 'write'), 'Sem credenciais de SuperAdmin');
-      expect(leadPath).toMatch(/^\/leads\/\d+$/);
-      const ctx = await browser.newContext({ storageState: authFile('superAdmin', 'write') });
-      const page = await ctx.newPage();
-      const res = await page.goto(leadPath);
-      expect(res?.status()).toBe(200);
-      await expect(page.getByText(leadName).first()).toBeVisible();
-      await ctx.close();
-    },
-  );
+  // E2E-2 (card LF-100378) — decidido no LF-100491 (André, 06/10): o SuperAdmin
+  // SAIU de LeadController::LEAD_ADMIN_ROLES (é a conta técnica: não exporta nem
+  // apaga leads) e continua fora de Lead::COMPANY_WIDE_ROLES. A incoerência
+  // (podia apagar mas não abrir) acabou: não vê a lead de um Consultor, e a
+  // recusa é o 403 de findScopedLead(). Era `test.fail` à espera da decisão;
+  // passa a guardar a decisão.
+  test('E2E-2 (LF-100378/LF-100491) — o SuperAdmin não abre a lead de um Consultor', async ({ browser }) => {
+    test.skip(!credentials('superAdmin', 'write'), 'Sem credenciais de SuperAdmin');
+    expect(leadPath).toMatch(/^\/leads\/\d+$/);
+    const ctx = await browser.newContext({ storageState: authFile('superAdmin', 'write') });
+    const page = await ctx.newPage();
+    const res = await page.goto(leadPath);
+    expect(res?.status()).toBe(403);
+    await expect(page.getByText(leadName)).toHaveCount(0);
+    await ctx.close();
+  });
 
-  test('Gestora de Crédito apaga a lead (RGPD) e o detalhe deixa de existir', async ({ browser }) => {
+  test('Gestora de Crédito apaga a lead (RGPD) e o detalhe deixa de existir', { tag: '@predeploy' }, async ({ browser }) => {
     test.skip(!canDeleteLeads(), 'Sem credenciais de Gestor(a) de Crédito: a lead fica na staging com o prefixo E2E');
     expect(leadPath, 'o teste anterior tem de ter aberto o detalhe').toMatch(/^\/leads\/\d+$/);
     await deleteLeadViaUi(browser, leadPath, leadName);

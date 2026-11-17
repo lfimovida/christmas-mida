@@ -44,7 +44,8 @@ test('release search is available for every source slot and stale responses cann
     const inputs = all(tree, 'input');
     const search = inputs.find((input) => input.props.placeholder === 'ID ou nota da release');
     assert.ok(search, 'global release search input exists');
-    assert.equal(all(tree, 'select').length, 4, 'all source selectors remain available');
+    // bust, full, environment mode, scene mode, and (02/11) the model mode: one GLB or two.
+    assert.equal(all(tree, 'select').length, 5, 'all source selectors remain available');
     act(() => search.props.onChange({ target: { value: 'old' } }));
     await new Promise((resolve) => setTimeout(resolve, 280));
     act(() => search.props.onChange({ target: { value: 'new' } }));

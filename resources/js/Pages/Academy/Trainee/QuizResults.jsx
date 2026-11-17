@@ -63,7 +63,7 @@ export default function Results({ auth, attempt, isTrainee, isFormador }) {
                         «Voltar aos Meus Testes» fica no fim de um resultado longo). */}
                     <Link
                         href={route('homepage')}
-                        className="inline-flex items-center gap-2 mb-4 text-sm font-semibold text-gray-500 hover:text-primary transition-colors"
+                        className="inline-flex items-center gap-2 mb-4 text-sm font-semibold text-neutral-500 hover:text-primary transition-colors"
                     >
                         <FaArrowLeft /> Voltar ao Início
                     </Link>
@@ -71,9 +71,9 @@ export default function Results({ auth, attempt, isTrainee, isFormador }) {
                     <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-6 mb-6">
                         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-4">
                             <div>
-                                <h2 className="font-semibold text-2xl text-gray-800 leading-tight">{quiz.titulo}</h2>
+                                <h2 className="font-semibold text-2xl text-neutral-900 leading-tight">{quiz.titulo}</h2>
                                 {quiz.module && (
-                                    <p className="text-gray-600 mt-1">Módulo: {quiz.module.nome}</p>
+                                    <p className="text-neutral-700 mt-1">Módulo: {quiz.module.nome}</p>
                                 )}
                             </div>
                             {statusBadge && (
@@ -110,7 +110,7 @@ export default function Results({ auth, attempt, isTrainee, isFormador }) {
                         )}
 
                         {attempt.completed_at && (
-                            <p className="text-sm text-gray-500 mt-4">
+                            <p className="text-sm text-neutral-600 mt-4">
                                 Submetido em: {new Date(attempt.completed_at).toLocaleString('pt-PT')}
                             </p>
                         )}
@@ -140,14 +140,14 @@ export default function Results({ auth, attempt, isTrainee, isFormador }) {
                                             const answer = getAnswerForQuestion(question.id);
 
                                             return (
-                                                <div key={question.id} className="border border-gray-200 rounded-lg p-4 bg-white">
+                                                <div key={question.id} className="border border-neutral-100 rounded-lg p-4 bg-white">
                                                     <div className="flex justify-between items-start mb-2">
-                                                        <span className="text-sm text-gray-500">Pergunta {qIndex + 1}</span>
+                                                        <span className="text-sm text-neutral-600">Pergunta {qIndex + 1}</span>
                                                         <div className="flex gap-2">
-                                                            <span className="text-xs bg-blue-100 text-blue-800 px-2 py-1 rounded">
+                                                            <span className="text-xs bg-blue-100 text-blue-800 px-2 py-1 rounded-lg">
                                                                 {getQuestionTypeLabel(question.tipo)}
                                                             </span>
-                                                            <span className="text-xs bg-gray-100 text-gray-800 px-2 py-1 rounded">
+                                                            <span className="text-xs bg-neutral-50 text-neutral-900 px-2 py-1 rounded-lg">
                                                                 Vale {question.pontuacao} pts
                                                             </span>
                                                         </div>
@@ -158,18 +158,18 @@ export default function Results({ auth, attempt, isTrainee, isFormador }) {
                                                     <div className="mt-3">
                                                         {question.tipo === 'text' ? (
                                                             <div>
-                                                                <p className="text-sm font-medium text-gray-700 mb-1">Sua Resposta:</p>
-                                                                <div className="bg-gray-50 border border-gray-200 rounded p-3">
-                                                                    <p className="text-gray-800">{answer?.text_answer || 'Sem resposta'}</p>
+                                                                <p className="text-sm font-medium text-neutral-800 mb-1">Sua Resposta:</p>
+                                                                <div className="bg-neutral-50 border border-neutral-100 rounded-lg p-3">
+                                                                    <p className="text-neutral-900">{answer?.text_answer || 'Sem resposta'}</p>
                                                                 </div>
                                                             </div>
                                                         ) : (
                                                             <div>
-                                                                <p className="text-sm font-medium text-gray-700 mb-2">Sua Resposta:</p>
+                                                                <p className="text-sm font-medium text-neutral-800 mb-2">Sua Resposta:</p>
                                                                 <div className="space-y-2 ml-4">
                                                                     {(() => {
                                                                         return question.options && question.options.sort((a, b) => a.ordem - b.ordem).map((option) => {
-                                                                            const isSelected = answer?.selected_option_id === option.id;
+                                                                            const isSelected = answer?.selected_option_ids?.length ? answer.selected_option_ids.includes(option.id) : answer?.selected_option_id === option.id;
 
                                                                             // Skip rendering "Other" option in the list - will show below with text
                                                                             if (option.is_other_option && isSelected) {
@@ -180,9 +180,9 @@ export default function Results({ auth, attempt, isTrainee, isFormador }) {
                                                                             return (
                                                                                 <div
                                                                                     key={option.id}
-                                                                                    className={`flex items-center gap-2 p-2 rounded ${isSelected ? 'bg-blue-50 border border-blue-200' : 'bg-gray-50'}`}
+                                                                                    className={`flex items-center gap-2 p-2 rounded-lg ${isSelected ? 'bg-blue-50 border border-blue-200' : 'bg-neutral-50'}`}
                                                                                 >
-                                                                                    <span className={`w-2 h-2 rounded-full ${isSelected ? 'bg-blue-500' : 'bg-gray-300'}`}></span>
+                                                                                    <span className={`w-2 h-2 rounded-full ${isSelected ? 'bg-blue-500' : 'bg-neutral-200'}`}></span>
                                                                                     <span className={isSelected ? 'font-medium' : ''}>
                                                                                         {option.opcao}
                                                                                     </span>
@@ -197,7 +197,7 @@ export default function Results({ auth, attempt, isTrainee, isFormador }) {
                                                                     {(() => {
                                                                         const selectedOption = question.options?.find(opt => opt.id === answer?.selected_option_id);
                                                                         return selectedOption?.is_other_option && (
-                                                                            <div className="flex items-center gap-2 p-2 rounded bg-amber-50 border border-amber-300">
+                                                                            <div className="flex items-center gap-2 p-2 rounded-lg bg-amber-50 border border-amber-300">
                                                                                 <svg className="w-4 h-4 text-amber-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                                                                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
                                                                                 </svg>
@@ -207,8 +207,8 @@ export default function Results({ auth, attempt, isTrainee, isFormador }) {
                                                                         );
                                                                     })()}
                                                                     {answer?.text_answer && answer?.selected_option?.is_other_option && (
-                                                                        <div className="ml-6 p-2 bg-gray-50 rounded border border-gray-200">
-                                                                            <p className="text-sm text-gray-800">{answer.text_answer}</p>
+                                                                        <div className="ml-6 p-2 bg-neutral-50 rounded-lg border border-neutral-100">
+                                                                            <p className="text-sm text-neutral-900">{answer.text_answer}</p>
                                                                         </div>
                                                                     )}
                                                                 </div>
@@ -228,13 +228,9 @@ export default function Results({ auth, attempt, isTrainee, isFormador }) {
                     <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-6 mt-6">
                         <div className="flex flex-col sm:flex-row justify-between gap-4">
                             {isTrainee ? (
-                                <Link href={route('academy.trainee.quizzes')}>
-                                    <SecondaryButton>Voltar aos Meus Testes de Avaliação</SecondaryButton>
-                                </Link>
+                                <SecondaryButton href={route('academy.trainee.quizzes')}>Voltar aos Meus Testes de Avaliação</SecondaryButton>
                             ) : (
-                                <Link href={route('academy.quizzes.show', quiz.id)}>
-                                    <SecondaryButton>Voltar ao Teste de Avaliação</SecondaryButton>
-                                </Link>
+                                <SecondaryButton href={route('academy.quizzes.show', quiz.id)}>Voltar ao Teste de Avaliação</SecondaryButton>
                             )}
                         </div>
                     </div>

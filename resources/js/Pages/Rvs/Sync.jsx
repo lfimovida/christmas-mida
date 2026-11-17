@@ -99,9 +99,9 @@ export default function RvsSync({ auth, recentSyncs = [] }) {
 
     return (
         <GenericResponsibilityLayout auth={auth} headerTitle="Sincronização RVS" title="Sincronização RVS">
-            <form onSubmit={handleSubmit} className="mt-10 py-8 lg:py-12 px-4 sm:px-8 lg:px-20 bg-white rounded-3xl rounded-tr-none relative">
+            <form onSubmit={handleSubmit} className="mt-10 py-8 lg:py-12 px-4 sm:px-8 lg:px-20 bg-white rounded-2xl rounded-tr-none relative">
                 {isProcessing && (
-                    <div className="absolute inset-0 bg-white bg-opacity-90 flex items-center justify-center rounded-3xl z-50">
+                    <div className="absolute inset-0 bg-white bg-opacity-90 flex items-center justify-center rounded-2xl z-50">
                         <div className="flex flex-col items-center space-y-4">
                             <svg className="animate-spin h-16 w-16 text-primary" viewBox="0 0 24 24" fill="none">
                                 <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
@@ -136,7 +136,7 @@ export default function RvsSync({ auth, recentSyncs = [] }) {
                     <div className="flex flex-col space-y-6">
                         <div className="border-b pb-2">
                             <h2 className="text-xl font-bold text-primary">Ficheiros Real Vida Seguros</h2>
-                            <p className="text-sm text-gray-600 mt-1">
+                            <p className="text-sm text-neutral-700 mt-1">
                                 Arraste os ficheiros para a zona abaixo. Não é preciso indicar mês nem separar por tipo.
                             </p>
                         </div>
@@ -147,7 +147,7 @@ export default function RvsSync({ auth, recentSyncs = [] }) {
                             there was no way at all to upload a file. */}
                         <label
                             htmlFor="rvs_sync_input"
-                            className="block border-2 border-dashed border-gray-300 rounded-xl p-8 text-center hover:border-primary hover:bg-blue-50 focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/30 transition cursor-pointer"
+                            className="block border-2 border-dashed border-neutral-200 rounded-2xl p-8 text-center hover:border-primary hover:bg-blue-50 focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/30 transition cursor-pointer"
                             onDragOver={(e) => { e.preventDefault(); e.currentTarget.classList.add("border-primary", "bg-blue-50"); }}
                             onDragLeave={(e) => e.currentTarget.classList.remove("border-primary", "bg-blue-50")}
                             onDrop={(e) => {
@@ -156,9 +156,9 @@ export default function RvsSync({ auth, recentSyncs = [] }) {
                                 addFiles(Array.from(e.dataTransfer.files));
                             }}
                         >
-                            <FiUploadCloud size={48} className="text-gray-400 mx-auto mb-3" />
-                            <p className="text-gray-600 font-medium">Arraste os ficheiros RVS aqui ou clique para selecionar</p>
-                            <p className="text-xs text-gray-400 mt-1">Aceita .xls, .xlsx e .csv (máx. 16 MB por ficheiro)</p>
+                            <FiUploadCloud size={48} className="text-neutral-600 mx-auto mb-3" />
+                            <p className="text-neutral-700 font-medium">Arraste os ficheiros RVS aqui ou clique para selecionar</p>
+                            <p className="text-xs text-neutral-600 mt-1">Aceita .xls, .xlsx e .csv (máx. 16 MB por ficheiro)</p>
                             <input
                                 type="file"
                                 id="rvs_sync_input"
@@ -173,15 +173,15 @@ export default function RvsSync({ auth, recentSyncs = [] }) {
                         {files.length > 0 && (
                             <div className="space-y-2">
                                 {files.map((file) => (
-                                    <div key={fileKey(file)} className="flex items-center justify-between px-4 py-2 bg-gray-50 border border-gray-200 rounded-lg">
-                                        <span className="text-gray-700 text-sm">
+                                    <div key={fileKey(file)} className="flex items-center justify-between px-4 py-2 bg-neutral-50 border border-neutral-100 rounded-lg">
+                                        <span className="text-neutral-800 text-sm">
                                             {file.name}
-                                            <span className="text-gray-400"> — {(file.size / 1024).toFixed(0)} KB</span>
+                                            <span className="text-neutral-600"> — {(file.size / 1024).toFixed(0)} KB</span>
                                         </span>
                                         <button
                                             type="button"
                                             onClick={() => removeFile(fileKey(file))}
-                                            className="text-gray-400 hover:text-red-500 text-lg"
+                                            className="text-neutral-600 hover:text-red-500 text-lg"
                                             aria-label={`Remover ${file.name} (${(file.size / 1024).toFixed(0)} KB)`}
                                         >
                                             &times;
@@ -206,11 +206,19 @@ export default function RvsSync({ auth, recentSyncs = [] }) {
                         >
                             <p className={`font-medium ${result.success ? "text-green-800" : "text-red-800"}`}>{result.message}</p>
                             {result.imported?.length > 0 && (
-                                <ul className="text-sm text-gray-700 mt-2 list-disc list-inside">
+                                <ul className="text-sm text-neutral-800 mt-2 list-disc list-inside">
                                     {result.imported.map((r) => (
                                         <li key={r.label}>
                                             {r.label}: {plural(r.receipts, "recibo", "recibos")} em{" "}
                                             {plural(r.policies, "apólice", "apólices")}
+                                            {/* LF-1140 — not stored, so those receipts show
+                                                «sem referência MB»; named so they can be checked. */}
+                                            {r.mb_invalid?.length > 0 && (
+                                                <span className="block ml-5 text-amber-700">
+                                                    Referência Multibanco com formato inválido (não guardada) em{" "}
+                                                    {plural(r.mb_invalid.length, "recibo", "recibos")}: {r.mb_invalid.join(", ")}
+                                                </span>
+                                            )}
                                         </li>
                                     ))}
                                 </ul>
@@ -227,7 +235,7 @@ export default function RvsSync({ auth, recentSyncs = [] }) {
                                 </p>
                             )}
                             {result.unmatched?.length > 0 && (
-                                <p className="text-sm text-gray-600 mt-1">
+                                <p className="text-sm text-neutral-700 mt-1">
                                     Não foi possível associar {plural(result.unmatched.length, "apólice", "apólices")}{" "}
                                     a registos do sistema. Aparecem no quadro em «Sem consultor atribuído».
                                 </p>
@@ -237,15 +245,15 @@ export default function RvsSync({ auth, recentSyncs = [] }) {
                 </div>
             </form>
 
-            <div className="mt-10 bg-white rounded-3xl p-8">
+            <div className="mt-10 bg-white rounded-2xl p-8">
                 <h2 className="text-xl font-bold text-primary mb-4">Sincronizações recentes</h2>
                 {recentSyncs.length === 0 ? (
-                    <p className="text-gray-500 text-sm">Ainda não há sincronizações registadas.</p>
+                    <p className="text-neutral-600 text-sm">Ainda não há sincronizações registadas.</p>
                 ) : (
                     <div className="overflow-x-auto">
                         <table className="w-full text-sm border-collapse">
                             <thead>
-                                <tr className="bg-gray-100 text-gray-700 text-left">
+                                <tr className="bg-neutral-50 text-neutral-800 text-left">
                                     <th scope="col" className="p-2 border">Data</th>
                                     <th scope="col" className="p-2 border">Origem</th>
                                     <th scope="col" className="p-2 border">Por</th>
@@ -257,7 +265,7 @@ export default function RvsSync({ auth, recentSyncs = [] }) {
                             </thead>
                             <tbody>
                                 {recentSyncs.map((s) => (
-                                    <tr key={s.id} className="odd:bg-white even:bg-gray-50">
+                                    <tr key={s.id} className="odd:bg-white even:bg-neutral-50">
                                         <td className="p-2 border">{s.created_at ? new Date(s.created_at).toLocaleString("pt-PT") : "—"}</td>
                                         <td className="p-2 border">{s.origin || "—"}</td>
                                         <td className="p-2 border">{s.user_name}</td>

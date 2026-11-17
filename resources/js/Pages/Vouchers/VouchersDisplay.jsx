@@ -41,7 +41,7 @@ export default function VouchersDisplay({ auth, vouchers }) {
             subtitle="Os teus vouchers e prémios."
         >
             <div className="mt-5">
-                <div className="px-4 sm:px-8 lg:px-20 py-8 lg:py-12 bg-white rounded-3xl">
+                <div className="px-4 sm:px-8 lg:px-20 py-8 lg:py-12 bg-white rounded-2xl">
                     {vouchers && vouchers.length > 0 ? (
                         <div className="space-y-5">
                             <div className="grid grid-cols-[1fr_auto] sm:grid-cols-4 gap-4">
@@ -64,7 +64,7 @@ export default function VouchersDisplay({ auth, vouchers }) {
                                 >
                                     <div className="inline-flex items-center space-x-2 min-w-0">
                                         <IoDocumentTextSharp
-                                            className="text-accent shrink-0"
+                                            className="text-accent-ink shrink-0"
                                             size="40"
                                         />
                                         <div className="flex flex-col min-w-0">
@@ -85,7 +85,7 @@ export default function VouchersDisplay({ auth, vouchers }) {
                                     <div className="flex justify-center">
                                         <button
                                             onClick={() => handleDownload(voucher.id, voucher.name)}
-                                            className="p-2 text-accent hover:text-primary transition-colors"
+                                            className="p-2 text-accent-ink hover:text-primary transition-colors"
                                             title="Descarregar"
                                         >
                                             <IoDownloadOutline size="20" />
@@ -96,7 +96,7 @@ export default function VouchersDisplay({ auth, vouchers }) {
                         </div>
                     ) : (
                         <div className="text-center py-12">
-                            <p className="text-gray-500 text-lg">
+                            <p className="text-neutral-600 text-lg">
                                 Ainda não tens vouchers atribuídos.
                             </p>
                         </div>

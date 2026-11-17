@@ -18,7 +18,7 @@ class MockModeController extends Controller
         if (!$enabled) {
             return response()->json([
                 'success' => false,
-                'message' => 'Mock mode can only be enabled by Formando users.'
+                'message' => 'O modo de simulação só pode ser ativado por utilizadores Formando.'
             ], 403);
         }
 

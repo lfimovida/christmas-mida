@@ -7,8 +7,10 @@ import Modal from "@/Components/Modal";
 import BirthdayPopup from "@/Components/Homepage/BirthdayPopup";
 import AtRiskPopup from "@/Components/Homepage/AtRiskPopup";
 import DevPopupSimulator from "@/Components/Homepage/DevPopupSimulator";
+import { Button } from "@/Components/ui/button";
+import { MyContractSection } from "@/Components/Homepage/ResponsibilityCards/MyContract";
 
-export default function Homepage({ auth, children }) {
+export default function Homepage({ auth, children, showMyContract = true }) {
     const { homepageWelcomeSection, homepageNewsSection } = usePage().props;
     const [showPdfPreview, setShowPdfPreview] = useState(false);
 
@@ -26,12 +28,12 @@ export default function Homepage({ auth, children }) {
         <AuthenticatedLayout
             user={auth.user}
             header={
-                <h2 className="font-semibold text-xl text-gray-800 leading-tight">
-                    Homepage
+                <h2 className="font-semibold text-xl text-neutral-900 leading-tight">
+                    Página inicial
                 </h2>
             }
         >
-            <Head title="Homepage" />
+            <Head title="Página inicial" />
             <BirthdayPopup />
             <AtRiskPopup />
             {/* Cartão DEV para testar os dois pop-ups acima (404 em produção). */}
@@ -39,19 +41,19 @@ export default function Homepage({ auth, children }) {
             <div className="pt-12 px-4 sm:px-6 md:px-10 lg:px-20 xl:px-40">
                 <section className="flex justify-center">
                     <div className="w-full flex flex-col sm:flex-row sm:justify-between sm:items-center gap-4">
-                        <span className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-[45px] text-primary">
+                        <h1 data-tour="homepage-title" className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-[45px] text-primary">
                             Página inicial
-                        </span>
+                        </h1>
                         {/* Search box commented out for now */}
                         {/* <SearchInput /> */}
                     </div>
                 </section>
 
                 {homepageWelcomeSection && (
-                    <section className="mt-10 py-10 flex flex-col lg:flex-row lg:items-center bg-white rounded-3xl gap-6">
+                    <section className="mt-10 py-10 flex flex-col lg:flex-row lg:items-center bg-white rounded-2xl gap-6">
                         <div className="px-6 lg:px-10 flex flex-col space-y-6 w-full lg:w-1/2 min-w-0">
                             {homepageWelcomeSection.tags && (
-                                <span className="text-accent text-xs font-normal break-words">
+                                <span className="text-accent-ink text-xs font-normal break-words">
                                     {homepageWelcomeSection.tags}
                                 </span>
                             )}
@@ -71,7 +73,7 @@ export default function Homepage({ auth, children }) {
                                 <img
                                     src={getImageUrl(homepageWelcomeSection.image)}
                                     className="w-auto max-w-full sm:max-w-sm md:max-w-md lg:max-w-lg max-h-64 lg:max-h-[340px] xl:max-h-[420px] object-contain"
-                                    alt={homepageWelcomeSection.title || 'Homepage Banner'}
+                                    alt={homepageWelcomeSection.title || 'Banner da página inicial'}
                                 />
                             )}
                         </div>
@@ -80,11 +82,16 @@ export default function Homepage({ auth, children }) {
 
                 {children}
 
+                {/* LF-1161 — «O Meu Contrato» em qualquer homepage quando
+                    routeAccess.myContract é true (o convertido, qualquer que
+                    seja o cargo de hoje). O formando tem-no na sua grelha. */}
+                {showMyContract && <MyContractSection />}
+
                 {homepageNewsSection && (
-                    <section className="mt-10 px-6 lg:px-10 py-10 flex flex-col lg:flex-row lg:items-center lg:space-x-4 space-y-6 lg:space-y-0 bg-white rounded-3xl w-full">
+                    <section className="mt-10 px-6 lg:px-10 py-10 flex flex-col lg:flex-row lg:items-center lg:space-x-4 space-y-6 lg:space-y-0 bg-white rounded-2xl w-full">
                         <div className="flex flex-col space-y-6 w-full lg:w-1/2 min-w-0">
                             {homepageNewsSection.tags && (
-                                <span className="text-accent text-xs font-normal break-words">
+                                <span className="text-accent-ink text-xs font-normal break-words">
                                     {homepageNewsSection.tags}
                                 </span>
                             )}
@@ -99,12 +106,11 @@ export default function Homepage({ auth, children }) {
                                 </span>
                             )}
                             {homepageNewsSection.buttonPdf && homepageNewsSection.buttonText && (
-                                <button
+                                <Button variant="dark" size="lg" className="uppercase self-start max-w-full break-words"
                                     onClick={() => setShowPdfPreview(true)}
-                                    className="inline-flex items-center gap-2 rounded-full text-white text-sm sm:text-base font-bold bg-primary uppercase px-4 sm:px-6 py-2 sm:py-3 hover:bg-primary/90 transition-colors self-start max-w-full break-words text-center"
                                 >
                                     {homepageNewsSection.buttonText}
-                                </button>
+                                </Button>
                             )}
                         </div>
                         <div className="w-full lg:w-1/2 min-w-0 flex justify-center items-center gap-4">
@@ -124,10 +130,10 @@ export default function Homepage({ auth, children }) {
                     <Modal show={showPdfPreview} onClose={() => setShowPdfPreview(false)} maxWidth="2xl">
                         <div className="p-6">
                             <div className="flex justify-between items-center mb-4">
-                                <h3 className="text-lg font-semibold text-gray-900">Pré-visualização do PDF</h3>
+                                <h3 className="text-lg font-semibold text-neutral-900">Pré-visualização do PDF</h3>
                                 <button
                                     onClick={() => setShowPdfPreview(false)}
-                                    className="text-gray-400 hover:text-gray-600"
+                                    className="text-neutral-600 hover:text-neutral-700"
                                 >
                                     <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12" />
@@ -137,7 +143,7 @@ export default function Homepage({ auth, children }) {
                             <div className="flex justify-center">
                                 <iframe
                                     src={getImageUrl(homepageNewsSection.buttonPdf)}
-                                    className="w-full h-[70vh] border rounded"
+                                    className="w-full h-[70vh] border rounded-lg"
                                     title="PDF Preview"
                                 />
                             </div>
@@ -151,7 +157,7 @@ export default function Homepage({ auth, children }) {
                                 </a>
                                 <button
                                     onClick={() => setShowPdfPreview(false)}
-                                    className="bg-gray-500 hover:bg-gray-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
+                                    className="bg-neutral-500 hover:bg-neutral-700 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
                                 >
                                     Fechar
                                 </button>

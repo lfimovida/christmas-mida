@@ -49,7 +49,7 @@ test.describe('página inicial pública', () => {
     expect(decodeURIComponent(cookie?.value ?? '')).toContain('"marketing":false');
   });
 
-  test.fail('G4 — as páginas legais têm uma data de actualização fixa (não a de hoje)', async ({ page }) => {
+  test('G4 — as páginas legais têm uma data de actualização fixa (não a de hoje)', async ({ page }) => {
     await gotoReady(page, '/politica-privacidade');
     // Hoje: «Última atualização: <data de hoje>» (new Date() no componente).
     const today = new Date().toLocaleDateString('pt-PT', { day: 'numeric', month: 'long', year: 'numeric' });

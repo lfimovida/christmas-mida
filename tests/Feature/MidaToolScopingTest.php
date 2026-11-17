@@ -10,14 +10,20 @@ use App\Models\FundingProposal;
 use App\Models\GeneralSetting;
 use App\Models\Lead;
 use App\Models\LeadActivity;
+use App\Models\MidaConversation;
 use App\Models\Proposal;
 use App\Models\User;
 use App\Services\Mida\MidaToolRegistry;
+use App\Services\Mida\MidaChatService;
+use App\Services\Mida\Contracts\MidaProvider;
 use Database\Seeders\CommissionStatusSeeder;
 use Database\Seeders\ProposalStatusSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
+use Tests\Fixtures\MidaFakeProvider;
 
 /**
  * Query-level scoping of Mida's read tools.
@@ -39,6 +45,9 @@ class MidaToolScopingTest extends TestCase
     private User $director;
     private User $creditManager;
     private CommissionStatus $pendingPayment;
+
+    // The lifecycle fence commits independently of RefreshDatabase rollback.
+    private static int $linkedDiagnosticSequence = 987654320;
 
     protected function setUp(): void
     {
@@ -71,7 +80,7 @@ class MidaToolScopingTest extends TestCase
         $this->director = User::factory()->create(['name' => 'Diretor de Equipa']);
         $this->director->assignRole('TeamDirector');
 
-        $this->agent = User::factory()->create(['name' => 'Agente Próprio', 'supervisor_id' => $this->director->id]);
+        $this->agent = User::factory()->create(['name' => 'Agente Próprio', 'supervisor_id' => $this->director->id, 'can_access_insurance' => true]);
         $this->agent->assignRole('Consultant');
 
         $this->otherAgent = User::factory()->create(['name' => 'Agente Alheio']);
@@ -284,6 +293,60 @@ class MidaToolScopingTest extends TestCase
         $this->assertSame('Lead do Centro', $data['leads'][0]['name']);
     }
 
+    /**
+     * LF-100889 (DEV 15/11): a Consultor with no lead of his own heard «tem 2
+     * leads novas» for a rescued pool lead owned by someone else and an
+     * unassigned one. Each row now says whose it is.
+     */
+    public function test_each_lead_row_says_whose_it_is(): void
+    {
+        $this->leadFor($this->agent, 'Minha por dono');
+        $this->leadFor(null, 'Minha atribuída', ['assigned_consultant_id' => $this->agent->id]);
+        $this->leadFor($this->otherAgent, 'Resgatada no centro', ['pool_state' => 'resgatada']);
+        // Rescued from the caller: back in the centre, no longer his (pool checked first).
+        $this->leadFor($this->agent, 'Minha resgatada', ['pool_state' => 'resgatada']);
+        $this->leadFor(null, 'Do centro', ['source' => 'centro_lf', 'pool_state' => 'pool']);
+        $this->leadFor(null, 'Sem dono');
+
+        [$ok, $data] = $this->runTool('list_leads', [], $this->agent);
+        $this->assertTrue($ok);
+        $whose = collect($data['leads'])->pluck('whose', 'name')->sortKeys()->all();
+        $this->assertSame([
+            'Do centro' => 'centro_de_leads',
+            'Minha atribuída' => 'sua',
+            'Minha por dono' => 'sua',
+            'Minha resgatada' => 'centro_de_leads',
+            'Resgatada no centro' => 'centro_de_leads',
+            'Sem dono' => 'por_atribuir',
+        ], $whose);
+
+        // The director sees the same consultant's lead as his structure's.
+        [$ok, $data] = $this->runTool('list_leads', ['search' => 'Minha por dono'], $this->director);
+        $this->assertTrue($ok);
+        $this->assertSame('estrutura', $data['leads'][0]['whose']);
+    }
+
+    /** LF-100889: the week window is applied by the server, inclusive on both ends. */
+    public function test_list_leads_filters_by_creation_date(): void
+    {
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2026-11-15 12:00:00'));
+        foreach (['Antes' => '2026-11-05 10:00:00', 'Primeiro dia' => '2026-11-09 00:00:01',
+            'Meio' => '2026-11-12 18:00:00', 'Último dia' => '2026-11-15 23:59:00', 'Depois' => '2026-11-16 08:00:00'] as $name => $at) {
+            $lead = $this->leadFor($this->agent, $name);
+            $lead->forceFill(['created_at' => $at])->saveQuietly();
+        }
+
+        [$ok, $data] = $this->runTool('list_leads', ['created_from' => '2026-11-09', 'created_to' => '2026-11-15'], $this->agent);
+        $this->assertTrue($ok);
+        $this->assertSame(3, $data['total_matching']);
+        $this->assertEqualsCanonicalizing(['Primeiro dia', 'Meio', 'Último dia'], collect($data['leads'])->pluck('name')->all());
+
+        // A malformed date is ignored, never turned into an empty or wrong window.
+        [$ok, $data] = $this->runTool('list_leads', ['created_from' => '2026-02-30', 'created_to' => 'ontem'], $this->agent);
+        $this->assertTrue($ok);
+        $this->assertSame(5, $data['total_matching']);
+    }
+
     public function test_lead_pipeline_counts_respect_the_same_scope(): void
     {
         $this->leadFor($this->agent, 'Meu 1');
@@ -298,6 +361,66 @@ class MidaToolScopingTest extends TestCase
         $this->assertSame(1, $data['by_status']['ganho']);
     }
 
+    /**
+     * LF-100503 — um [Consultor + Super Gestor(a) de Crédito] vê o mesmo no
+     * Centro de Leads (/leads), no separador Leads do dashboard e na Mida. O
+     * Consultant foi criado antes do CreditManager (id mais baixo), por isso
+     * `getRoleNames()->first()` devolvia o Consultant e as cópias da regra só
+     * lhe mostravam as suas.
+     */
+    public function test_multi_role_distributor_counts_agree_on_leads_dashboard_and_mida(): void
+    {
+        // /leads lista os responsáveis possíveis por papel (User::role exige que existam).
+        foreach ([
+            'JuniorDistrictDirector', 'Coordinator', 'OperationsDirector', 'NationalCoordinator',
+            'AdministrativeCoordinator', 'MarketingDirector', 'AcademyDirector', 'CreditTeamManager',
+            'NorthCoordinator', 'SouthCoordinator', 'Trainer', 'Trainee', 'RealEstateManager', 'RealEstateAgent',
+        ] as $role) {
+            Role::findOrCreate($role, 'web');
+        }
+        $multi = User::factory()->create(['name' => 'Consultor e Gestora']);
+        $multi->assignRole('Consultant');
+        $multi->assignRole('CreditManager');
+        $this->leadFor($multi, 'Lead Própria');
+        $this->leadFor($this->otherAgent, 'Lead Alheia');
+        $this->leadFor($this->agent, 'Lead de Outro', ['status' => 'ganho']);
+
+        $this->actingAs($multi)->get(route('leads.index'))->assertOk()
+            ->assertInertia(fn (\Inertia\Testing\AssertableInertia $page) => $page->has('leads', 3));
+        $this->actingAs($multi)->get(route('dashboard.leads'))->assertOk()
+            ->assertInertia(fn (\Inertia\Testing\AssertableInertia $page) => $page->where('resultados.kpis.total', 3));
+
+        [$ok, $data] = $this->runTool('list_leads', [], $multi);
+        $this->assertTrue($ok);
+        $this->assertSame(3, $data['total_matching']);
+
+        [$ok, $data] = $this->runTool('get_leads_pipeline_counts', [], $multi);
+        $this->assertTrue($ok);
+        $this->assertSame(3, $data['total']);
+    }
+
+    /** LF-100503 — o que pode alterar em /leads, pode pedir à Mida (e o contrário). */
+    public function test_multi_role_distributor_may_update_through_mida_what_leads_lets_them_update(): void
+    {
+        $multi = User::factory()->create();
+        $multi->assignRole('Consultant');
+        $multi->assignRole('CreditManager');
+        $lead = $this->leadFor($this->otherAgent, 'Lead Alheia');
+
+        [$ok, $data] = $this->runTool(
+            'update_lead_status',
+            ['lead_id' => $lead->id, 'status' => 'contactado', 'dry_run' => true],
+            $multi
+        );
+        $this->assertTrue($ok, json_encode($data));
+        $this->assertTrue($data['dry_run']);
+
+        $this->actingAs($multi)
+            ->patch(route('leads.move', $lead->id), ['status' => 'contactado'])
+            ->assertRedirect();
+        $this->assertSame('contactado', $lead->fresh()->status);
+    }
+
     // -------------------------------------------------------------- equipa --
 
     public function test_a_team_director_sees_his_downline_and_nobody_else(): void
@@ -307,6 +430,79 @@ class MidaToolScopingTest extends TestCase
         $this->assertTrue($ok);
         $this->assertSame(1, $data['total_matching']);
         $this->assertSame('Agente Próprio', $data['members'][0]['name']);
+    }
+
+    /**
+     * LF-100264 — a Mida segue o que a plataforma OFERECE ao papel: para ver,
+     * a equipa de um Diretor de Equipa é a estrutura toda (o separador Equipa,
+     * /processos), por isso as ferramentas de LEITURA chegam ao 2.º nível. As
+     * de ESCRITA continuam nos diretos, como canEditProposal() no controlador.
+     */
+    private function secondLevelUnderTheDirector(): User
+    {
+        $deep = User::factory()->create(['name' => 'Agente de Segundo Nível', 'supervisor_id' => $this->agent->id]);
+        $deep->assignRole('Consultant');
+
+        return $deep;
+    }
+
+    public function test_list_team_members_of_a_team_director_reaches_the_second_level(): void
+    {
+        $deep = $this->secondLevelUnderTheDirector();
+
+        [$ok, $data] = $this->runTool('list_team_members', [], $this->director);
+
+        $this->assertTrue($ok);
+        $this->assertSame(2, $data['total_matching']);
+        $this->assertEqualsCanonicalizing(
+            [$this->agent->id, $deep->id],
+            collect($data['members'])->pluck('id')->all()
+        );
+    }
+
+    public function test_team_production_of_a_team_director_counts_the_second_level(): void
+    {
+        $this->secondLevelUnderTheDirector();
+
+        [$ok, $data] = $this->runTool('get_production_summary', ['scope' => 'team'], $this->director);
+
+        $this->assertTrue($ok);
+        // O próprio, o direto e o de 2.º nível; o alheio fica de fora.
+        $this->assertSame(3, $data['people']);
+    }
+
+    public function test_a_team_director_reads_a_second_level_process_but_cannot_act_on_it(): void
+    {
+        $deep = $this->secondLevelUnderTheDirector();
+        $deepProcess = $this->fundingProposalFor($deep);
+        $ownTeamProcess = $this->fundingProposalFor($this->agent);
+        $outside = $this->fundingProposalFor($this->otherAgent);
+
+        // LER (visibleProposalsQuery): o processo do 2.º nível abre.
+        [$ok, $data] = $this->runTool('get_process', ['id' => $deepProcess->id], $this->director);
+        $this->assertTrue($ok, json_encode($data, JSON_UNESCAPED_UNICODE));
+        $this->assertSame($deepProcess->id, $data['id']);
+
+        [$ok] = $this->runTool('get_process', ['id' => $outside->id], $this->director);
+        $this->assertFalse($ok, 'um processo alheio abriu');
+
+        // ESCREVER (actionableProposalsQuery): nem a pré-visualização.
+        [$ok, $data] = $this->runTool(
+            'update_process_priority',
+            ['process_id' => $deepProcess->id, 'priority' => 'alta', 'dry_run' => true],
+            $this->director
+        );
+        $this->assertFalse($ok);
+        $this->assertStringContainsString('não encontrado', $data['error']);
+
+        // Âncora: no processo do direto a pré-visualização sai.
+        [$ok, $data] = $this->runTool(
+            'update_process_priority',
+            ['process_id' => $ownTeamProcess->id, 'priority' => 'alta', 'dry_run' => true],
+            $this->director
+        );
+        $this->assertTrue($ok, json_encode($data, JSON_UNESCAPED_UNICODE));
+        $this->assertTrue($data['dry_run']);
     }
 
     public function test_a_consultant_cannot_ask_for_team_production(): void
@@ -508,7 +704,7 @@ class MidaToolScopingTest extends TestCase
 
         $this->assertTrue($ok, json_encode($data));
         $this->assertArrayHasKey('process_id', $data);
-        $this->assertSame("/processos/detalhe/{$data['process_id']}", $data['url']);
+        $this->assertSame('/processos/detalhe/'.Proposal::findOrFail($data['process_id'])->detailKey(), $data['url']);
 
         $proposal = Proposal::findOrFail($data['process_id']);
         $this->assertSame($this->fundingSectorId(), (int) $proposal->business_sector_id);
@@ -517,8 +713,8 @@ class MidaToolScopingTest extends TestCase
 
         $funding = FundingProposal::where('proposal_id', $proposal->id)->firstOrFail();
         $this->assertEquals(150000, (float) $funding->requested_capital);
-        // loan_capital = requested - down payment, as the controller computes it.
-        $this->assertEquals(130000, (float) $funding->loan_capital);
+        // LF-1588: loan_capital = requested (the entry is not subtracted).
+        $this->assertEquals(150000, (float) $funding->loan_capital);
 
         $holders = AccountHolder::where('funding_proposal_id', $funding->id)->get();
         $this->assertCount(1, $holders);
@@ -594,6 +790,62 @@ class MidaToolScopingTest extends TestCase
         $this->assertSame('missing_fields', $data['status']);
         $this->assertSame('cancel_reason', $data['missing_fields'][0]['field']);
         $this->assertSame('Novo', $proposal->fresh()->stage);
+    }
+
+    public function test_mida_saves_the_notes_of_a_company_process_without_offering_its_type_elsewhere(): void
+    {
+        $this->seedCreditProcessLookups();
+        $proposal = $this->fundingProposalFor($this->creditManager);
+        FundingProposal::where('proposal_id', $proposal->id)->update([
+            'financing_type' => 'Crédito Empresarial',
+            'company_name' => 'Construções Ribeiro, Lda', 'company_nif' => '509876543', 'company_email' => 'geral@ribeiro.pt',
+        ]);
+
+        // LF-1494: the stored type is resent on every save and must be accepted.
+        // A real write goes through the controller, which reads the session user.
+        $this->actingAs($this->creditManager);
+        [$ok, $data] = $this->runTool(
+            'update_process_funding_details',
+            ['process_id' => $proposal->id, 'notes' => 'Banco pediu IES de 2025.', 'dry_run' => false],
+            $this->creditManager
+        );
+        $this->assertTrue($ok, json_encode($data, JSON_UNESCAPED_UNICODE));
+        $details = FundingProposal::where('proposal_id', $proposal->id)->first();
+        $this->assertSame('Banco pediu IES de 2025.', $details->notes);
+        $this->assertSame('Construções Ribeiro, Lda', $details->company_name);
+
+        // A private process still cannot be switched into the back-office type.
+        $private = $this->fundingProposalFor($this->creditManager);
+        FundingProposal::where('proposal_id', $private->id)->update(['financing_type' => 'Nova Aquisição']);
+        [, $data] = $this->runTool(
+            'update_process_funding_details',
+            ['process_id' => $private->id, 'financing_type' => 'Crédito Empresarial', 'dry_run' => true],
+            $this->creditManager
+        );
+        $this->assertNotSame(true, $data['dry_run'] ?? null);
+        $this->assertSame('Nova Aquisição', FundingProposal::where('proposal_id', $private->id)->value('financing_type'));
+    }
+
+    public function test_mida_adds_a_managing_partner_not_a_second_holder_on_a_company_process(): void
+    {
+        $this->seedCreditProcessLookups();
+        $proposal = $this->fundingProposalFor($this->creditManager);
+        FundingProposal::where('proposal_id', $proposal->id)->update(['financing_type' => 'Crédito Empresarial']);
+
+        [$ok, $data] = $this->runTool('add_process_account_holder', ['process_id' => $proposal->id, 'dry_run' => true], $this->creditManager);
+        $this->assertTrue($ok);
+        $labels = implode(' | ', array_column($data['missing_fields'], 'label'));
+        $this->assertStringContainsString('sócio-gerente', $labels);
+        $this->assertStringNotContainsString('2.º titular', $labels);
+
+        [$ok, $data] = $this->runTool('add_process_account_holder', [
+            'process_id' => $proposal->id, 'dry_run' => true,
+            'name' => 'Dora Quintela', 'email' => 'dora@ribeiro.pt', 'phone' => '913333333', 'birth_date' => '1985-02-02',
+        ], $this->creditManager);
+        $this->assertTrue($ok);
+        $preview = json_encode($data['preview'], JSON_UNESCAPED_UNICODE);
+        $this->assertStringContainsString('sócio-gerente', $preview);
+        $this->assertStringNotContainsString('titular', $preview);
     }
 
     private function fundingProposalFor(User $creator): Proposal
@@ -747,6 +999,27 @@ class MidaToolScopingTest extends TestCase
         $this->assertGreaterThan(0, LeadActivity::where('lead_id', $lead->id)->count());
     }
 
+    public function test_record_lead_contact_attempt_refuses_an_unclaimed_pool_lead_before_the_preview(): void
+    {
+        // LF-100657 (#48): a plataforma recusa (findOwnedLead); a Mida não pode
+        // mostrar a pré-visualização e falhar só na confirmação.
+        $this->actingAs($this->agent);
+        $lead = $this->leadFor(null, 'Lead do Centro', ['source' => 'centro_lf', 'pool_state' => 'pool']);
+
+        foreach ([true, false] as $dryRun) {
+            [$ok, $data] = $this->runTool(
+                'record_lead_contact_attempt',
+                ['lead_id' => $lead->id, 'outcome' => 'atendeu', 'dry_run' => $dryRun],
+                $this->agent
+            );
+            $this->assertFalse($ok);
+            $this->assertArrayNotHasKey('dry_run', (array) $data);
+        }
+
+        $this->assertSame(0, LeadActivity::where('lead_id', $lead->id)->count());
+        $this->assertSame(0, (int) $lead->fresh()->attempt_count);
+    }
+
     public function test_convert_lead_refuses_a_lead_outside_the_callers_structure(): void
     {
         $lead = $this->leadFor($this->otherAgent, 'Cliente Alheio', ['interest' => 'financiamento']);
@@ -765,6 +1038,25 @@ class MidaToolScopingTest extends TestCase
 
         $this->assertFalse($ok);
         $this->assertStringContainsString('ativa', $data['error']);
+    }
+
+    /** LF-100312 — uma lead ligada a uma proposta de seguro aponta para a revisão dela, não para um processo. */
+    public function test_convert_lead_points_a_linked_insurance_lead_to_its_proposal_review(): void
+    {
+        $this->seedCreditProcessLookups();
+        $insuranceSector = \App\Models\BusinessSector::where('slug', 'insurances')->firstOrFail();
+        $proposal = new Proposal();
+        $proposal->business_sector_id = $insuranceSector->id;
+        $proposal->creator_id = $this->agent->id;
+        $proposal->proposal_status_id = \App\Models\ProposalStatus::where('business_sector_id', $insuranceSector->id)->firstOrFail()->id;
+        $proposal->save();
+        $lead = $this->leadFor($this->agent, 'Cliente Meu', ['status' => 'proposta', 'phone' => '912345678', 'proposal_id' => $proposal->id]);
+
+        [$ok, $data] = $this->runTool('convert_lead', ['lead_id' => $lead->id, 'dry_run' => true], $this->agent);
+
+        $this->assertFalse($ok);
+        $this->assertStringContainsString('/proposta/revisao/proposta/seguros/'.$proposal->id, $data['error']);
+        $this->assertStringNotContainsString('/processos/detalhe/', $data['error']);
     }
 
     public function test_convert_lead_previews_then_creates_the_credit_process(): void
@@ -787,6 +1079,120 @@ class MidaToolScopingTest extends TestCase
         $this->assertArrayHasKey('process_id', $data);
         $this->assertSame(1, Proposal::count());
         $this->assertSame((int) $data['process_id'], (int) $lead->fresh()->proposal_id);
+    }
+
+    public static function linkedDiagnosticSectors(): array
+    {
+        return ['insurance' => [1], 'credit' => [2]];
+    }
+
+    public static function linkedDiagnosticTurns(): array
+    {
+        return ['insurance send' => [1, false], 'insurance stream' => [1, true],
+            'credit send' => [2, false], 'credit stream' => [2, true]];
+    }
+
+    private function linkedDiagnosticLead(int $sector): array
+    {
+        $proposal = new Proposal();
+        $proposal->forceFill([
+            'id' => ++self::$linkedDiagnosticSequence, 'business_sector_id' => $sector,
+            'creator_id' => $this->agent->id, 'assigned_id' => $this->agent->id,
+            'proposal_status_id' => \App\Models\ProposalStatus::where('business_sector_id', $sector)->firstOrFail()->id,
+            'stage' => 'Novo',
+        ])->save();
+        $lead = $this->leadFor($this->agent, 'SYNTHETIC_PRIVATE_DIAGNOSTIC_NAME', [
+            'status' => 'proposta', 'phone' => '912345678', 'proposal_id' => $proposal->id,
+        ]);
+
+        return [$proposal, $lead];
+    }
+
+    #[DataProvider('linkedDiagnosticSectors')]
+    public function test_linked_lead_diagnostic_keeps_the_authorized_direct_contract(int $sector): void
+    {
+        [$proposal, $lead] = $this->linkedDiagnosticLead($sector);
+        $result = $this->registry()->execute('convert_lead', ['lead_id' => $lead->id, 'dry_run' => true], $this->agent);
+
+        $this->assertFalse($result['ok']);
+        $this->assertSame('lead_already_associated', $result['error_code'] ?? null);
+        $this->assertStringContainsString($sector === 1 ? '/proposta/revisao/proposta/seguros/'.$proposal->id : '/processos/detalhe/'.$proposal->detailKey(), json_decode($result['content'], true)['error']);
+        $this->assertSame($proposal->id, $lead->fresh()->proposal_id);
+        $this->assertSame(1, Proposal::count());
+    }
+
+    #[DataProvider('linkedDiagnosticTurns')]
+    public function test_linked_lead_diagnostics_do_not_send_or_persist_private_bytes(int $sector, bool $stream): void
+    {
+        [$proposal, $lead] = $this->linkedDiagnosticLead($sector);
+        config(['services.mida.enabled' => true]);
+        GeneralSetting::updateOrCreate(['key' => 'mida_visible_roles'], ['value' => json_encode(['Consultant']), 'type' => 'json']);
+        $provider = (new MidaFakeProvider)->willCallTool('convert_lead', ['lead_id' => $lead->id, 'dry_run' => true])->willAnswer('Consulte a área de leads.');
+        $this->app->instance(MidaProvider::class, $provider);
+        $chat = MidaConversation::create(['user_id' => $this->agent->id, 'title' => 'Nova conversa']);
+        $service = app(MidaChatService::class);
+        if ($stream) {
+            $service->stream($chat, $this->agent, 'Confirma a conversão pedida.', static function (): void {});
+        } else {
+            $service->send($chat, $this->agent, 'Confirma a conversão pedida.');
+        }
+
+        $this->assertCount(2, $provider->requests);
+        $toolMessages = $provider->messagesWithRole('tool', 1);
+        $this->assertCount(1, $toolMessages);
+        $this->assertSame('Não foi possível converter a lead. Consulte a área de leads na plataforma.', json_decode($toolMessages[0]['content'], true)['error']);
+        foreach ([json_encode($provider->requests, JSON_UNESCAPED_SLASHES), json_encode(DB::table('mida_messages')->get(), JSON_UNESCAPED_SLASHES)] as $bytes) {
+            foreach ([(string) $proposal->id, 'SYNTHETIC_PRIVATE_DIAGNOSTIC_NAME', '/proposta/revisao/proposta/seguros/'.$proposal->id, '/processos/detalhe/'.$proposal->detailKey()] as $private) {
+                $this->assertStringNotContainsString($private, $bytes);
+            }
+        }
+
+        app(\App\Services\Mida\MidaFragmentStore::class)->lifecycleConnection()->table('mida_process_lifecycles')->updateOrInsert(['proposal_id' => $proposal->id], ['version' => 2, 'revoked' => true, 'created_at' => now(), 'updated_at' => now()]);
+        $next = (new MidaFakeProvider)->willAnswer('Resposta geral.');
+        $this->app->instance(MidaProvider::class, $next);
+        app(MidaChatService::class)->send($chat, $this->agent, 'Explica a resposta anterior.');
+        $this->assertStringNotContainsString((string) $proposal->id, json_encode($next->requests));
+    }
+
+    #[DataProvider('linkedDiagnosticSectors')]
+    public function test_linked_lead_diagnostic_does_not_bypass_ownership_or_withdrawal(int $sector): void
+    {
+        [$proposal, $lead] = $this->linkedDiagnosticLead($sector);
+        $args = ['lead_id' => $lead->id, 'dry_run' => true];
+        $foreign = $this->registry()->execute('convert_lead', $args, $this->otherAgent);
+        $this->assertFalse($foreign['ok']);
+        $this->assertArrayNotHasKey('error_code', $foreign);
+        $this->assertStringNotContainsString((string) $proposal->id, $foreign['content']);
+        app(\App\Services\Mida\MidaFragmentStore::class)->lifecycleConnection()->table('mida_process_lifecycles')->updateOrInsert(['proposal_id' => $proposal->id], ['version' => 2, 'revoked' => true, 'created_at' => now(), 'updated_at' => now()]);
+        foreach ([$this->registry()->execute('convert_lead', $args, $this->agent), $this->registry()->executeForChat('convert_lead', $args, $this->agent)] as $revoked) {
+            $this->assertFalse($revoked['ok']);
+            $this->assertArrayNotHasKey('error_code', $revoked);
+            $this->assertStringNotContainsString((string) $proposal->id, $revoked['content']);
+        }
+        $this->assertSame($proposal->id, $lead->fresh()->proposal_id);
+    }
+
+    public function test_linked_insurance_diagnostic_does_not_convert_after_its_association_changes(): void
+    {
+        [$proposal, $lead] = $this->linkedDiagnosticLead(1);
+        $this->actingAs($this->agent);
+        $changed = false;
+        DB::listen(function ($query) use ($lead, &$changed): void {
+            if (! $changed && str_contains($query->sql, 'leads')
+                && str_contains($query->sql, 'business_sector_id') && str_contains($query->sql, 'exists')) {
+                $changed = true;
+                Lead::whereKey($lead->id)->update(['proposal_id' => null]);
+            }
+        });
+
+        $result = $this->registry()->execute('convert_lead', ['lead_id' => $lead->id, 'dry_run' => false], $this->agent);
+
+        $this->assertTrue($changed);
+        $this->assertFalse($result['ok']);
+        $this->assertArrayNotHasKey('error_code', $result);
+        $this->assertSame(1, Proposal::count());
+        $this->assertSame(0, FundingProposal::count());
+        $this->assertNull($lead->fresh()->proposal_id);
     }
 
     // -------------------------------------------------- SEGUROS (start_insurance_proposal) --

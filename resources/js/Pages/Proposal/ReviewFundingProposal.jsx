@@ -15,6 +15,7 @@ import MonetaryInput from "@/Components/MonetaryInput";
 import CCDocumentDisplay from "@/Components/Proposals/CCDocumentDisplay";
 import DeleteConfirmationDialog from "@/Components/DeleteConfirmationDialog";
 import { handleToast } from "@/Components/toast";
+import { Button } from "@/Components/ui/button";
 
 export default function ReviewFundingProposal({
     auth,
@@ -109,19 +110,18 @@ export default function ReviewFundingProposal({
             user={auth.user}
             header={
                 <div className="flex justify-between items-center w-full">
-                    <h2 className="font-semibold text-xl text-gray-800 leading-tight">
+                    <h2 className="font-semibold text-xl text-neutral-900 leading-tight">
                         Rever Proposta
                     </h2>
                     {/* Delete Button - CEO Only */}
                     {isCEO && (
-                        <button
+                        <Button variant="danger" className="flex"
                             type="button"
                             onClick={() => setIsDeleteDialogOpen(true)}
-                            className="flex items-center gap-2 px-4 py-2 bg-red-600 hover:bg-red-700 text-white font-semibold rounded-full transition-colors"
                         >
                             <Trash2 size={18} />
                             Eliminar Proposta
-                        </button>
+                        </Button>
                     )}
                 </div>
             }
@@ -167,9 +167,9 @@ export default function ReviewFundingProposal({
                         
                         {/* CC Documents Section */}
                         {ccDocuments && ccDocuments.length > 0 && (
-                            <div className="bg-white p-4 sm:p-6 lg:p-8 rounded-3xl">
+                            <div className="bg-white p-4 sm:p-6 lg:p-8 rounded-2xl">
                                 <h2 className="text-xl font-bold text-primary mb-6 uppercase">
-                                    Cartões de Cidadão
+                                    Documentos de Identificação
                                 </h2>
                                 <div className="space-y-4">
                                     {ccDocuments.map((ccDocGroup, index) => (
@@ -178,7 +178,10 @@ export default function ReviewFundingProposal({
                                             documents={ccDocGroup.documents}
                                             titularName={ccDocGroup.titular_name}
                                             titularType={ccDocGroup.titular_type}
+                                            titularId={ccDocGroup.titular_id}
+                                            identityDocumentType={ccDocGroup.identity_document_type}
                                             canDelete={canEdit}
+                                            canUpload={canEdit}
                                             proposalId={proposal.id}
                                         />
                                     ))}
@@ -187,12 +190,12 @@ export default function ReviewFundingProposal({
                         )}
                     </div>
 
-                    <div className="w-full lg:w-1/2 p-4 sm:p-6 lg:p-8 rounded-3xl bg-white flex flex-col">
+                    <div className="w-full lg:w-1/2 p-4 sm:p-6 lg:p-8 rounded-2xl bg-white flex flex-col">
                         <form onSubmit={submit}>
                             <div className="flex flex-col">
                                 <button
                                     type="button"
-                                    className="cursor-pointer text-accent font-semibold text-xs underline text-end"
+                                    className="cursor-pointer text-accent-ink font-semibold text-xs underline text-end"
                                     onClick={() => setIsModalOpen(true)}
                                 >
                                     Ver atualizações de estado
@@ -216,10 +219,11 @@ export default function ReviewFundingProposal({
                                         title="Notas"
                                         optional
                                         placeholder={
-                                            (statusHistory && statusHistory[0]?.description) ??
+                                            // LF-1628: the last note a person wrote, not a platform row (portal robot)
+                                            (statusHistory && statusHistory.find((h) => h.user)?.description) ??
                                             "SE TENS ALGO A ACRESCENTAR, FÁ-LO AQUI..."
                                         }
-                                        className="mt-2 rounded-lg bg-gray-100 "
+                                        className="mt-2 rounded-lg bg-neutral-50 "
                                         onChange={(e) =>
                                             setData("notes", e.target.value)
                                         }
@@ -329,22 +333,21 @@ export default function ReviewFundingProposal({
 
                                     <div className="flex flex-col sm:flex-row justify-end gap-2 sm:gap-0 p-4">
                                         <Link href={route("proposal.review")}>
-                                            <button className="w-full sm:w-auto px-6 py-2 bg-accent text-white font-bold rounded-full hover:bg-accent transition">
+                                            <Button variant="primary" className="w-full sm:w-auto">
                                                 Voltar
-                                            </button>
+                                            </Button>
                                         </Link>
 
                                         {!isReadOnly && (
-                                            <button
+                                            <Button variant="dark" className="w-full sm:w-auto sm:ml-2"
                                                 type="submit"
                                                 disabled={processing}
-                                                className="w-full sm:w-auto sm:ml-2 px-6 py-2 bg-primary text-white font-bold rounded-full hover:bg-accent transition disabled:opacity-50 disabled:cursor-not-allowed"
                                             >
                                                 CONFIRMAR
-                                            </button>
+                                            </Button>
                                         )}
                                         {isReadOnly && (
-                                            <div className="w-full sm:w-auto sm:ml-2 px-6 py-2 bg-gray-300 text-gray-500 font-bold rounded-full cursor-not-allowed text-center">
+                                            <div className="w-full sm:w-auto sm:ml-2 px-6 py-2 bg-neutral-200 text-neutral-600 font-bold rounded-full cursor-not-allowed text-center">
                                                 Financiamento já criado - Edição bloqueada
                                             </div>
                                         )}
@@ -355,7 +358,7 @@ export default function ReviewFundingProposal({
                                                 <label className="uppercase text-xs font-bold text-primary">
                                                     ENVIAR DOCUMENTOS
                                                 </label>
-                                                <div className="uppercase bg-gray-100 p-5 rounded-2xl mt-2 text-primary">
+                                                <div className="uppercase bg-neutral-50 p-5 rounded-2xl mt-2 text-primary">
                                                     Estás a enviar e-mail para
                                                     <br />
                                                     <b>Cliente@email.com</b> com
@@ -366,12 +369,12 @@ export default function ReviewFundingProposal({
                                                     </b>{" "}
                                                     podes alterar os dados de
                                                     envio{" "}
-                                                    <b className="text-accent cursor-pointer">
+                                                    <b className="text-accent-ink cursor-pointer">
                                                         AQUI
                                                     </b>
                                                 </div>
                                             </div>
-                                            <div className="flex items-center space-x-2 text-gray-700">
+                                            <div className="flex items-center space-x-2 text-neutral-800">
                                                 {/* Ícone de Upload */}
                                                 <IoMdDownload
                                                     className="text-blue-500"
@@ -384,12 +387,11 @@ export default function ReviewFundingProposal({
                                                 </span>
                                             </div>
                                             <div className="flex justify-end p-4">
-                                                <button
-                                                    className="px-6 py-2 bg-primary text-white font-bold rounded-full hover:bg-accent transition"
+                                                <Button variant="dark"
                                                     disabled
                                                 >
                                                     ENVIAR E-MAIL
-                                                </button>
+                                                </Button>
                                             </div>
                                         </>
                                     )}

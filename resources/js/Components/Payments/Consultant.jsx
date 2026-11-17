@@ -3,10 +3,12 @@ import SearchInput from "./SearchInput";
 import ConsultantCommissionList from "./ConsultantCommissionList";
 import { X } from "lucide-react";
 import UserAvatar from "../UserAvatar";
+import { useSessionFilter } from "@/Utils/useSessionFilter";
 
 export default function PaymentsConsultant({ resultados = { groups: {} } }) {
     const [selectedGroup, setSelectedGroup] = useState('internos');
-    const [searchQuery, setSearchQuery] = useState('');
+    // LF-279 — a pesquisa mantém-se até o browser fechar.
+    const [searchQuery, setSearchQuery] = useSessionFilter('search', '');
     const [selectedUser, setSelectedUser] = useState(null);
 
     // Set default selected group based on available groups
@@ -61,7 +63,7 @@ export default function PaymentsConsultant({ resultados = { groups: {} } }) {
                 <div className="flex items-center justify-between">
                     <button
                         onClick={() => setSelectedUser(null)}
-                        className="flex items-center gap-2 text-primary hover:text-accent"
+                        className="flex items-center gap-2 text-primary hover:text-accent-ink"
                     >
                         <X size={20} />
                         <span>Voltar</span>
@@ -85,7 +87,7 @@ export default function PaymentsConsultant({ resultados = { groups: {} } }) {
                 />
             </div>
             
-            <p className="text-accent mb-2 sm:mb-4 text-xs sm:text-sm">SELECIONAR</p>
+            <p className="text-accent-ink mb-2 sm:mb-4 text-xs sm:text-sm">SELECIONAR</p>
             <p className="text-primary font-bold text-2xl sm:text-4xl md:text-5xl lg:text-6xl mb-4 sm:mb-6">
                 GRUPO
             </p>
@@ -97,10 +99,10 @@ export default function PaymentsConsultant({ resultados = { groups: {} } }) {
                         <button
                             key={key}
                             onClick={() => setSelectedGroup(key)}
-                            className={`px-3 py-2 sm:px-4 sm:py-2 md:px-6 md:py-3 cursor-pointer font-bold text-sm sm:text-base md:text-lg rounded-2xl sm:rounded-3xl border-2 transition-all duration-300 ${
+                            className={`px-3 py-2 sm:px-4 sm:py-2 md:px-6 md:py-3 cursor-pointer font-bold text-sm sm:text-base md:text-lg rounded-2xl sm:rounded-full border-2 transition-all duration-300 ${
                                 selectedGroup === key
-                                    ? 'text-white bg-accent border-accent shadow-lg scale-105'
-                                    : 'text-primary bg-white border-gray-300 hover:border-accent hover:bg-accent/10 hover:scale-105'
+                                    ? 'text-accent-foreground bg-accent border-accent shadow-lg scale-105'
+                                    : 'text-primary bg-white border-neutral-200 hover:border-accent hover:bg-accent/10 hover:scale-105'
                             }`}
                         >
                             {label}
@@ -108,7 +110,7 @@ export default function PaymentsConsultant({ resultados = { groups: {} } }) {
                     ))}
             </div>
             
-            <p className="text-accent mb-2 sm:mb-4 text-xs sm:text-sm">SELECIONAR PESSOAS DE</p>
+            <p className="text-accent-ink mb-2 sm:mb-4 text-xs sm:text-sm">SELECIONAR PESSOAS DE</p>
             <p className="text-primary font-bold text-2xl sm:text-4xl md:text-5xl lg:text-6xl mb-4 sm:mb-6">
                 {groupLabels[selectedGroup]}
             </p>
@@ -131,12 +133,12 @@ export default function PaymentsConsultant({ resultados = { groups: {} } }) {
                                     />
                                 </div>
                                 <b className="text-sm sm:text-base block mb-1">{user.name || 'N/A'}</b>
-                                <span className="text-xs sm:text-sm text-gray-600">{user.role || 'N/A'}</span>
+                                <span className="text-xs sm:text-sm text-neutral-700">{user.role || 'N/A'}</span>
                             </div>
                         </div>
                     ))
                 ) : (
-                    <div className="col-span-1 sm:col-span-2 lg:col-span-3 text-center text-gray-500 py-8">
+                    <div className="col-span-1 sm:col-span-2 lg:col-span-3 text-center text-neutral-600 py-8">
                         {searchQuery ? 'Nenhum resultado encontrado' : 'Nenhum utilizador encontrado neste grupo'}
                     </div>
                 )}

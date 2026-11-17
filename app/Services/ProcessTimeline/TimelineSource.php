@@ -124,6 +124,9 @@ abstract class TimelineSource
             'recipients'   => [],
             'attachments'  => [],
             'status'       => null,
+            // LF-1469 (decisão 5): por onde saiu/entrou — {kind, label}; null
+            // nas notas (o «Via:» delas já o diz).
+            'channel'      => null,
             'meta'         => [],
             '_at'          => $at,
             '_id'          => $id,

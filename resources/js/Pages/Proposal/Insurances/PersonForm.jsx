@@ -18,6 +18,7 @@ export default function PersonForm({
     familyRelationships = [],
     insuranceTypeId = null,
     policyHolderIsCompany = false,
+    ccFirst = null,
 }) {
     const personRef = useRef(null);
 
@@ -39,7 +40,7 @@ export default function PersonForm({
         <AuthenticatedLayout
             user={auth.user}
             header={
-                <h2 className="font-semibold text-xl text-gray-800 leading-tight">
+                <h2 className="font-semibold text-xl text-neutral-900 leading-tight">
                     Propostas
                 </h2>
             }
@@ -52,14 +53,14 @@ export default function PersonForm({
                     subtitle="Aqui estás a emitir uma proposta para seguros"
                 />
 
-                <section className="mt-10 pt-5 flex flex-col bg-primary rounded-3xl">
+                <section className="mt-10 pt-5 flex flex-col bg-primary rounded-2xl">
                     <div className="mx-4 sm:mx-6 lg:mx-10 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                         <span className="text-white uppercase font-bold text-xl">
                             {getFormTitle()}
                         </span>
                         <TestFillButton onClick={handleFillTestData} />
                     </div>
-                    <section className="mt-5 p-4 sm:p-6 lg:p-10 flex-col bg-white rounded-3xl">
+                    <section className="mt-5 p-4 sm:p-6 lg:p-10 flex-col bg-white rounded-2xl">
                         <Person
                             ref={personRef}
                             key={
@@ -77,6 +78,7 @@ export default function PersonForm({
                             familyRelationships={familyRelationships}
                             insuranceTypeId={insuranceTypeId}
                             policyHolderIsCompany={policyHolderIsCompany}
+                            ccFirst={ccFirst}
                         />
                     </section>
                 </section>

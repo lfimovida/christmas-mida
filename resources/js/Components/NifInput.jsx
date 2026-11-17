@@ -2,6 +2,8 @@ import { forwardRef, useId, useRef } from "react";
 import InputError from "./InputError";
 import TitleWithErrorInput from "./TitleWithErrorInput";
 import CheckboxInput from "./CheckboxInput";
+import { cn } from "@/lib/utils";
+import { fieldClass } from "@/lib/fieldStyles";
 
 export default forwardRef(function NifInput(
     {
@@ -29,7 +31,8 @@ export default forwardRef(function NifInput(
     const autoId = useId();
     const inputId = props.id || `nif-${autoId}`;
     const hintId = hint ? `${inputId}-hint` : undefined;
-    const describedBy = [props["aria-describedby"], hintId].filter(Boolean).join(" ") || undefined;
+    const errorId = errorMessage ? `${inputId}-error` : undefined;
+    const describedBy = [props["aria-describedby"], hintId, errorId].filter(Boolean).join(" ") || undefined;
 
     const handleInputChange = (e) => {
         let newValue = e.target.value;
@@ -71,21 +74,16 @@ export default forwardRef(function NifInput(
                 disabled={disabled}
                 noUppercase={noUppercase}
                 htmlFor={inputId}
+                errorId={`${inputId}-error`}
             />
             <input
                 {...props}
                 id={inputId}
                 aria-describedby={describedBy}
+                aria-invalid={errorMessage ? true : undefined}
                 type="text"
-                className={
-                    "focus:ring-0 rounded-3xl min-h-[3rem] h-12 mt-1 block w-full bg-primary-light text-black " +
-                    (errorMessage
-                        ? "border border-red-500 focus:border-red-500 focus:ring-0 "
-                        : "border-none focus:border-none focus:ring-0 ") +
-                    (disabled ? " opacity-50 cursor-not-allowed " : " ") +
-                    " " +
-                    className
-                }
+                inputMode={isForeign ? "text" : "numeric"}
+                className={cn(fieldClass({ size: "lg", invalid: !!errorMessage }), "mt-1", className)}
                 ref={input}
                 onChange={handleInputChange}
                 disabled={disabled}
@@ -110,7 +108,7 @@ export default forwardRef(function NifInput(
             )}
 
             {errorPositionBottom &&
-                <InputError message={errorMessage} />
+                <InputError id={`${inputId}-error`} message={errorMessage} />
             }
         </div>
     );

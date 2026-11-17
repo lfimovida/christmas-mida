@@ -21,7 +21,8 @@ ENV VITE_APP_NAME=$VITE_APP_NAME \
     VITE_SENTRY_TRACES_SAMPLE_RATE=$VITE_SENTRY_TRACES_SAMPLE_RATE
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
-COPY vite.config.js tailwind.config.js postcss.config.js jsconfig.json components.json ./
+# design-tokens.js: o tailwind.config.js importa as cores dele (LF-100710).
+COPY vite.config.js tailwind.config.js design-tokens.js postcss.config.js jsconfig.json components.json ./
 COPY resources/ ./resources/
 # The Vite bundle (Mida avatar, FileSaver, charts) exceeds Node's default
 # ~2 GB old-space ceiling inside the build container — without this the prod
@@ -151,12 +152,15 @@ COPY --from=assets --chown=www-data:www-data /app/public/build /var/www/html/pub
 RUN sed -i '/^[[:space:]]*RewriteCond %{HTTPS} off/a\    RewriteCond %{HTTP:X-Forwarded-Proto} !=https' /var/www/html/public/.htaccess
 
 RUN composer dump-autoload --optimize --no-dev --no-interaction \
-    && mkdir -p storage/framework/{sessions,views,cache,testing} storage/logs storage/app/{public,private,temp} bootstrap/cache \
+    && mkdir -p storage/framework/sessions storage/framework/views storage/framework/cache storage/framework/testing \
+        storage/logs storage/app/public storage/app/private storage/app/temp bootstrap/cache \
     && chown -R www-data:www-data storage bootstrap/cache \
     && chmod -R ug+rwX storage bootstrap/cache
 
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
-RUN chmod +x /usr/local/bin/entrypoint.sh
+# LF-100592: the scheduler runs under this wrapper (graceful stop on SIGTERM).
+COPY docker/scheduler-graceful.sh /usr/local/bin/scheduler-graceful.sh
+RUN chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/scheduler-graceful.sh
 
 EXPOSE 80
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]

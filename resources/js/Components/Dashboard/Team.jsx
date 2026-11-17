@@ -295,8 +295,8 @@ export default function TeamDashboard({ resultados }) {
         ? (selectedMember ? { user_id: selectedMember } : networkParam)
         : branchParam;
 
-    // No link where «Rever Propostas» refuses the viewer (the Coordenador
-    // Nacional — NationalCoordinatorBlockedRoutes): the counter stays, unlinked.
+    // No link where «Rever Propostas» refuses the viewer (ReviewProposalsAccess;
+    // the Coordenador Nacional is served again since LF-1503): the counter stays, unlinked.
     const canReview = usePage().props?.routeAccess?.reviewProposals !== false;
 
     const policiesLink = (policyStatusId = null) => canReview && route('proposal.review', {
@@ -416,7 +416,7 @@ export default function TeamDashboard({ resultados }) {
     };
 
     return (
-        <div className="py-6 sm:py-8 md:py-12 px-4 sm:px-6 md:px-12 lg:px-20 bg-white rounded-3xl rounded-tr-none flex flex-col">
+        <div className="py-6 sm:py-8 md:py-12 px-4 sm:px-6 md:px-12 lg:px-20 bg-white rounded-2xl rounded-tr-none flex flex-col">
             <TeamMemberCarousel
                 members={members}
                 selected={selectedMember}
@@ -484,7 +484,7 @@ export default function TeamDashboard({ resultados }) {
                             hint={HINTS.cancelledPolicies}
                             numberOfPolicies={resultados?.policies?.canceladas ?? 0}
                             plusHyperLinkRoute={policiesLink(resultados?.policies?.cancelled_status_id)}
-                            Icon={<MdCancel size="20" color="#FF0000" />}
+                            Icon={<MdCancel size="20" color="#B91C1C" />}
                         />
                     </div>
                     </div>
@@ -497,7 +497,7 @@ export default function TeamDashboard({ resultados }) {
                             hint={HINTS.refusedProposals}
                             numberOfPolicies={resultados?.proposals_insurance?.negadas ?? 0}
 plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_status_id)}
-                            Icon={<MdCancel size="20" color="#FF0000" />}
+                            Icon={<MdCancel size="20" color="#B91C1C" />}
                         />
                         <PolicyStatusCounter
                             status="Pendentes"
@@ -590,14 +590,14 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                             hint={HINTS.discontinued}
                             numberOfPolicies={resultados?.proposals_funding?.descontinuados ?? 0}
                             plusHyperLinkRoute={creditLink("process.completed", { status: "descontinuados" })}
-                            Icon={<MdCancel size="20" color="#FF0000" />}
+                            Icon={<MdCancel size="20" color="#B91C1C" />}
                         />
                         <PolicyStatusCounter
                             status="Cancelados"
                             hint={HINTS.cancelledProcesses}
                             numberOfPolicies={resultados?.proposals_funding?.cancelados ?? 0}
                             plusHyperLinkRoute={creditLink("process.completed", { status: "cancelados" })}
-                            Icon={<MdCancel size="20" color="#FF0000" />}
+                            Icon={<MdCancel size="20" color="#B91C1C" />}
                         />
                         {/* "RGPD" first, so it is the last word to be truncated
                             — see the note on the Pessoal tab. */}
@@ -606,7 +606,7 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                             hint={HINTS.rgpdRefused}
                             numberOfPolicies={resultados?.proposals_funding?.recusados_rgpd ?? 0}
                             plusHyperLinkRoute={creditLink("process.completed", { status: "recusados-rgpd" })}
-                            Icon={<MdCancel size="20" color="#FF0000" />}
+                            Icon={<MdCancel size="20" color="#B91C1C" />}
                         />
                         <PolicyStatusCounter
                             status="Pendentes"

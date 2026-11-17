@@ -436,31 +436,49 @@ class MidaDocumentReviewTest extends TestCase
         $this->assertTrue($registry->execute('get_process', ['process_number' => 'LFS.09.012'], $consultant)['ok']);
     }
 
-    public function test_document_review_does_not_expand_existing_lookup_pipeline_or_note_scope(): void
+    public function test_a_secondary_regional_role_reads_and_annotates_what_the_platform_offers(): void
     {
-        // A secondary regional role must not widen the existing TeamDirector tools.
+        // A secondary regional role: the Mida gives what the platform gives him.
         $director = $this->user('TeamDirector', ['is_interno' => true]);
         $director->assignRole('NorthCoordinator');
         $child = $this->user('TeamDirector', ['supervisor_id' => $director->id]);
         $this->manager->update(['supervisor_id' => $child->id]);
-        $outsideOldScope = $this->process();
+        // Two levels below the director (via $child): since LF-100264 inside a
+        // TeamDirector's READ scope (his whole structure), still outside his
+        // WRITE scope (the directs).
+        $secondLevel = $this->process();
         $insideOldScope = $this->process();
         $insideOldScope->update(['creator_id' => $child->id]);
+        // And one outside his structure altogether.
+        $outsideStructure = $this->process();
+        $outsideStructure->update(['creator_id' => $this->user('Consultant')->id]);
         $registry = app(MidaToolRegistry::class);
 
         // Documentary review follows the platform: since LF-100446 a TeamDirector
         // gets no credit documents (is_interno no longer decides); unrelated
-        // tools retain their old scope.
-        $this->assertFalse($this->toolResult($outsideOldScope->id, $director)[0]);
+        // tools keep the TeamDirector's own scope — the regional role adds nothing.
+        $this->assertFalse($this->toolResult($secondLevel->id, $director)[0]);
         $list = json_decode($registry->execute('list_processes', [], $director)['content'], true);
-        $this->assertSame([$insideOldScope->id], array_column($list['processes'], 'id'));
-        $this->assertFalse($registry->execute('get_process', ['id' => $outsideOldScope->id], $director)['ok']);
+        $listed = array_column($list['processes'], 'id');
+        sort($listed);
+        $expected = [$insideOldScope->id, $secondLevel->id];
+        sort($expected);
+        $this->assertSame($expected, $listed);
+        $this->assertFalse($registry->execute('get_process', ['id' => $outsideStructure->id], $director)['ok']);
         $pipeline = json_decode($registry->execute('get_process_pipeline_counts', [], $director)['content'], true);
-        $this->assertSame(1, $pipeline['total']);
-        $this->assertFalse($registry->execute('add_process_note', [
-            'process_id' => $outsideOldScope->id, 'note' => 'Não deve gravar', 'dry_run' => false,
+        $this->assertSame(2, $pipeline['total']);
+        // Writing follows canEditProposal (LF-100350; this test pinned the old
+        // Mida scope on purpose in LF-100316): the platform lets a director who
+        // is also a regional coordinator edit his whole structure
+        // (RegionalCoordinators::teamMembers), so the Mida previews the note
+        // on the second level — and still nothing outside the structure.
+        $this->assertTrue($registry->execute('add_process_note', [
+            'process_id' => $secondLevel->id, 'note' => 'Pré-visualização', 'dry_run' => true,
         ], $director)['ok']);
-        $this->assertSame(0, DB::table('process_notes')->where('proposal_id', $outsideOldScope->id)->count());
+        $this->assertFalse($registry->execute('add_process_note', [
+            'process_id' => $outsideStructure->id, 'note' => 'Não deve gravar', 'dry_run' => true,
+        ], $director)['ok']);
+        $this->assertSame(0, DB::table('process_notes')->where('proposal_id', $secondLevel->id)->count());
     }
 
     public function test_internal_structure_and_self_only_roles_match_platform_scope(): void
@@ -565,5 +583,54 @@ class MidaDocumentReviewTest extends TestCase
         }
         $this->assertSame(2, $before);
         $this->assertSame($before, $count());
+    }
+
+    /**
+     * LF-100541 — o get_fine_summary lia chaves de topo («tan», «prestacao»…)
+     * que um cenário guardado não tem: os valores estão em extracted[*].value.
+     * Grava-se uma FINE com a forma real (FineFieldMapper::normalize) e a Mida
+     * tem de receber os números, cenário a cenário.
+     */
+    public function test_fine_summary_returns_the_values_of_each_stored_scenario(): void
+    {
+        $p = $this->process();
+        $field = fn ($value) => ['value' => $value, 'confidence' => 0.95];
+        $normalized = app(\App\Services\Fine\FineFieldMapper::class)->normalize([
+            'mutuante_nome' => $field('Banco Santander Totta'),
+            'valor_imovel' => $field('250.000,00 €'),
+            'cenarios' => [
+                ['tipo_cenario' => $field('fixa'), 'montante_credito' => $field('200.000,00 €'),
+                    'prazo_meses' => $field('360'), 'tipo_taxa' => $field('fixa'), 'tan' => $field('3,1%'),
+                    'prestacao' => $field('854,21 €')],
+                ['tipo_cenario' => $field('variavel'), 'montante_credito' => $field('200.000,00 €'),
+                    'prazo_meses' => $field('360'), 'tipo_taxa' => $field('variável'), 'indexante' => $field('Euribor 12M'),
+                    'spread' => $field('0,85%'), 'tan' => $field('3,05%'), 'prestacao' => $field('848,02 €')],
+            ],
+        ]);
+        \App\Models\FineExtraction::create(['proposal_id' => $p->id, 'bank_name' => 'Santander',
+            'original_filename' => 'fine.pdf', 'status' => 'completed',
+            'extracted' => $normalized['extracted'], 'confidence' => $normalized['confidence'],
+            'mapped' => $normalized['mapped'], 'scenarios' => $normalized['scenarios']]);
+
+        $result = app(MidaToolRegistry::class)->execute('get_fine_summary', ['process_id' => $p->id], $this->manager);
+        $this->assertTrue($result['ok']);
+        $summary = json_decode($result['content'], true, 512, JSON_THROW_ON_ERROR);
+        $this->assertSame(1, $summary['returned']);
+        $extraction = $summary['extractions'][0];
+        $this->assertNotNull($extraction['valor_imovel']);
+        $this->assertEquals($normalized['extracted']['valor_imovel']['value'], $extraction['valor_imovel']);
+
+        $this->assertCount(2, $extraction['scenarios']);
+        foreach ($normalized['scenarios'] as $i => $stored) {
+            $got = $extraction['scenarios'][$i];
+            $this->assertSame($stored['type'], $got['type']);
+            $this->assertSame($stored['label'], $got['label']);
+            foreach (['montante_credito', 'prazo_meses', 'tan', 'prestacao'] as $key) {
+                $this->assertNotNull($got[$key], "cenário {$i}: {$key}");
+                $this->assertEquals($stored['extracted'][$key]['value'], $got[$key], "cenário {$i}: {$key}");
+            }
+        }
+        $this->assertNotNull($extraction['scenarios'][1]['spread']);
+        $this->assertNotEquals($extraction['scenarios'][0]['tan'], $extraction['scenarios'][1]['tan']);
     }
 }

@@ -44,6 +44,8 @@ class DeleteCreditProcessErasesRgpdTest extends TestCase
         'proposal_bank_responses',
         'bank_send_drafts',
         'scheduled_bank_sends',
+        'portal_robot_runs',
+        'portal_robot_sessions',
     ];
 
     /**
@@ -90,6 +92,32 @@ class DeleteCreditProcessErasesRgpdTest extends TestCase
 
         $this->assertGone($gone);
         $this->assertKept($kept);
+    }
+
+    /** LF-1648 — o pedido que ficou sem email porque o processo já tinha confirmado recebe-o depois do commit. */
+    public function test_deleting_the_process_sends_the_held_confirmation_after_commit(): void
+    {
+        \Illuminate\Support\Facades\Notification::fake();
+        $this->seed(\Database\Seeders\EmailNotificationTypesSeeder::class);
+        $ceo = $this->makeUser('CEO');
+
+        foreach (['process.delete', 'proposal.delete-funding'] as $i => $routeName) {
+            $p = $this->makeProcess("held{$i}@x.pt");
+            $email = "{$p->id}@marketing.pt";
+            MarketingConsent::where('email', $email)->firstOrFail()
+                ->forceFill(['confirmed_at' => now()->subDays(3)])->saveQuietly();
+            // Pedido posterior, de um formulário público: não recebeu email (já havia confirmado).
+            $held = MarketingConsent::record(MarketingConsent::SOURCE_CONTACT, $email, true);
+            $this->assertNull($held->fresh()->confirmation_sent_at);
+
+            $this->actingAs($ceo)->delete(route($routeName, $p->id))->assertSuccessful();
+
+            $this->assertNotNull($held->fresh()->confirmation_sent_at, $routeName);
+            \Illuminate\Support\Facades\Notification::assertSentOnDemandTimes(
+                \App\Notifications\MarketingConsentConfirmationNotification::class,
+                $i + 1
+            );
+        }
     }
 
     public function test_a_withdrawn_process_keeps_its_anonymised_consent_proof(): void
@@ -162,7 +190,8 @@ class DeleteCreditProcessErasesRgpdTest extends TestCase
                 str_contains($type, 'int') || str_starts_with($type, 'decimal') || str_starts_with($type, 'double') || str_starts_with($type, 'float') => 1,
                 str_contains($type, 'date') || str_contains($type, 'time') => now(),
                 str_contains($type, 'json') || str_contains($type, 'text') => '[]',
-                default => Str::random(12),
+                // short columns (e.g. portal_robot_sessions.portal varchar(4)) get a value that fits
+                default => Str::random(preg_match('/\((\d+)\)/', $type, $len) ? min(12, (int) $len[1]) : 12),
             };
         }
         $row['proposal_id'] = $proposalId;
@@ -178,6 +207,8 @@ class DeleteCreditProcessErasesRgpdTest extends TestCase
         $this->assertSame(0, MarketingConsent::where('email', "{$p->id}@marketing.pt")->count(), 'marketing');
         $this->assertFalse(Storage::disk('private')->exists("proposals/{$p->id}/x/file.txt"));
         $this->assertTrue(Storage::disk('private')->directoryMissing("proposals/{$p->id}"), 'pasta');
+        // LF-100516: nenhum sino de nenhum utilizador aponta ainda para o processo.
+        $this->assertSame(0, $this->notificationsOf($p->id), 'notificações');
         foreach (['private', 'public'] as $disk) {
             foreach (["fine/bank{$p->id}.pdf", "fine/ext{$p->id}.pdf"] as $path) {
                 $this->assertTrue(Storage::disk($disk)->missing($path), "FINE antiga {$disk}:{$path}");
@@ -192,12 +223,24 @@ class DeleteCreditProcessErasesRgpdTest extends TestCase
         $this->assertSame(2, ProposalEmailLog::where('recipient_email', "{$p->id}@c.pt")->count());
         $this->assertSame(1, ProposalStatusHistory::where('proposal_id', $p->id)->count());
         $this->assertSame(1, MarketingConsent::where('email', "{$p->id}@marketing.pt")->count());
+        $this->assertSame(2, $this->notificationsOf($p->id), 'notificações do outro processo ficam');
         $this->assertTrue(Storage::disk('private')->exists("proposals/{$p->id}/x/file.txt"));
         $this->assertTrue(Storage::disk('private')->exists("fine/bank{$p->id}.pdf"));
         $this->assertTrue(Storage::disk('private')->exists("fine/ext{$p->id}.pdf"));
         foreach (self::EXPECTED_TABLES as $table) {
             $this->assertGreaterThan(0, DB::table($table)->where('proposal_id', $p->id)->count(), "kept {$table}");
         }
+    }
+
+    /** Sinos que apontam para o processo, pelas duas formas (related_model ou data.proposal_id). */
+    private function notificationsOf(int $proposalId): int
+    {
+        return DB::table('notifications')->get()->filter(function ($row) use ($proposalId) {
+            $d = json_decode($row->data, true);
+
+            return ((int) ($d['related_model_id'] ?? 0) === $proposalId && ($d['related_model_type'] ?? null) === Proposal::class)
+                || (int) ($d['data']['proposal_id'] ?? 0) === $proposalId;
+        })->count();
     }
 
     private function makeUser(string $role): User
@@ -248,6 +291,24 @@ class DeleteCreditProcessErasesRgpdTest extends TestCase
             'proposal_id' => $proposal->id, 'proposal_status_id' => $status->id, 'user_id' => User::factory()->create()->id, 'description' => 'x',
         ]);
         Storage::disk('private')->put("proposals/{$proposal->id}/x/file.txt", 'x');
+        // Os sinos da equipa (LF-100516), em dois utilizadores e nas duas formas.
+        $staff = [User::factory()->create(), User::factory()->create()];
+        DB::table('notifications')->insert([
+            [
+                'id' => (string) Str::uuid(), 'type' => \App\Notifications\FundingRgpdSignedNotification::class,
+                'notifiable_type' => User::class, 'notifiable_id' => $staff[0]->id,
+                'data' => json_encode(['type' => 'funding_rgpd_signed', 'data' => ['client_name' => 'Joana Martins'],
+                    'related_model_type' => Proposal::class, 'related_model_id' => $proposal->id]),
+                'created_at' => now(), 'updated_at' => now(),
+            ],
+            [
+                'id' => (string) Str::uuid(), 'type' => \App\Notifications\ProcessNoteAddedNotification::class,
+                'notifiable_type' => User::class, 'notifiable_id' => $staff[1]->id,
+                'data' => json_encode(['type' => 'process_note_added', 'data' => ['proposal_id' => $proposal->id,
+                    'proposal_number' => '5047', 'client_name' => 'Joana Martins'], 'related_model_type' => null, 'related_model_id' => null]),
+                'created_at' => now(), 'updated_at' => now(),
+            ],
+        ]);
         foreach (self::EXPECTED_TABLES as $table) {
             if ($table !== 'proposal_email_logs') {
                 $this->seedRow($table, $proposal->id);

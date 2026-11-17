@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\ManualArticle;
 use App\Models\Proposal;
 use App\Models\RealEstateProcess;
 use App\Models\SupportTicket;
@@ -11,7 +12,11 @@ use App\Notifications\SupportTicketSiteAlertNotification;
 use App\Services\DocumentStorageService;
 use App\Services\EmailNotificationService;
 use App\Services\ProcessAssignmentService;
+use App\Services\Tickets\MidaAutomaticTicketSupport;
+use App\Services\Tickets\MidaTicketSuggestionService;
 use App\Services\Tickets\ProjectsTasksTicketSync;
+use App\Services\Tickets\SupportTicketReplyNotifier;
+use App\Services\Tickets\TicketEscalation;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -20,6 +25,7 @@ use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 use Symfony\Component\HttpFoundation\HeaderUtils;
@@ -76,7 +82,7 @@ class SupportTicketController extends Controller
             'description' => 'required|string|max:10000',
             'process_reference' => 'nullable|string|max:40',
             'page_url' => 'nullable|string|max:500',
-            'attachment' => 'nullable|file|mimes:' . self::ATTACHMENT_MIMES . '|max:' . self::ATTACHMENT_MAX_KB,
+            'attachment' => 'nullable|file|mimes:'.self::ATTACHMENT_MIMES.'|max:'.self::ATTACHMENT_MAX_KB,
         ], [
             'category.required' => 'Escolha a categoria.',
             'title.required' => 'Escreva um título.',
@@ -84,11 +90,17 @@ class SupportTicketController extends Controller
             'attachment.mimes' => 'O anexo tem de ser um PDF ou uma imagem (JPG ou PNG).',
             'attachment.max' => 'O anexo não pode exceder 10 MB.',
         ]);
+        // LF-100391 Slice 2: the exact pair the RGPD anonymisation writes is reserved, as stored
+        // (trimmed); a ticket saved with it would be read as anonymised. Nothing is created.
+        if (SupportTicket::isRgpdPlaceholderPair(trim($validated['title']), trim($validated['description']))) {
+            throw ValidationException::withMessages(['description' => 'Este título e esta descrição, juntos, são um texto reservado da plataforma (anonimização RGPD). Altere o título ou a descrição.']);
+        }
 
         $reference = trim((string) ($validated['process_reference'] ?? '')) ?: null;
         [$proposalId, $realEstateProcessId] = self::resolveProcess($reference);
 
-        $ticket = SupportTicket::create([
+        // LF-100391 Slice 2: the card mode is decided here, once (forceCreate: it is not fillable).
+        $ticket = SupportTicket::forceCreate([
             'user_id' => $user->id,
             'category' => $validated['category'],
             'title' => trim($validated['title']),
@@ -100,10 +112,11 @@ class SupportTicketController extends Controller
             'page_url' => self::samePageUrl($validated['page_url'] ?? null),
             'user_agent' => mb_substr((string) $request->userAgent(), 0, 255) ?: null,
             'author_role' => SupportTicket::roleLabelFor($user),
+            'projectstasks_card_mode' => ProjectsTasksTicketSync::cardModeFor($validated['category']),
         ]);
 
         if ($file = $request->file('attachment')) {
-            $path = DocumentStorageService::storePersonalFile($file, 'support-tickets/' . $ticket->id);
+            $path = DocumentStorageService::storePersonalFile($file, 'support-tickets/'.$ticket->id);
             $ticket->forceFill([
                 'attachment_path' => $path,
                 'attachment_name' => mb_substr($file->getClientOriginalName(), 0, 255),
@@ -127,10 +140,12 @@ class SupportTicketController extends Controller
                 'url' => route('tickets.show', $ticket->id),
             ], $ticket, null, $user->id);
         } catch (\Throwable $e) {
-            Log::warning('Email do novo ticket não enviado: ' . $e->getMessage());
+            Log::warning('Email do novo ticket não enviado: '.$e->getMessage());
         }
 
         self::syncAfterResponse($ticket);
+
+        app(MidaAutomaticTicketSupport::class)->schedule($ticket);
 
         return redirect()->back()->with('success', "Ticket {$ticket->reference()} enviado. Pode acompanhá-lo em «Os meus tickets».");
     }
@@ -171,16 +186,129 @@ class SupportTicketController extends Controller
                 'body' => $c->body,
                 'status_from' => $c->status_from ? (SupportTicket::STATUSES[$c->status_from] ?? $c->status_from) : null,
                 'status_to' => $c->status_to ? (SupportTicket::STATUSES[$c->status_to] ?? $c->status_to) : null,
-                'author_name' => $c->author?->name,
+                'author_name' => $c->mida_key ? 'MIDA' : $c->author?->name,
+                'is_mida' => $c->mida_key !== null,
+                'provenance' => $canManage ? $c->mida_provenance : null,
+                'sources' => $this->midaSourceLinks($c, $user),
+                // LF-100457 — the «não vem do manual» badge comes from this, never from the text.
+                'manual_coverage' => $c->mida_key && ($c->mida_provenance['kind'] ?? null) === 'answer'
+                    ? ($c->mida_provenance['manual_coverage'] ?? 'full') : null,
+                'can_feedback' => (int) $ticket->user_id === (int) $user->id && $this->acceptsMidaFeedback($ticket, $c),
+                'feedback' => ($ticket->mida_automation['feedback']['comment_id'] ?? null) === $c->id
+                    ? $ticket->mida_automation['feedback']['value'] : null,
                 'is_author' => (int) $c->user_id === (int) $ticket->user_id,
                 'created_at' => $c->created_at?->toIso8601String(),
             ])->values(),
             'canManage' => $canManage,
+            'midaPending' => ($ticket->mida_automation['state'] ?? null) === 'queued' && MidaAutomaticTicketSupport::enabled(),
             'statuses' => SupportTicket::STATUSES,
+            'midaDraftsEnabled' => MidaTicketSuggestionService::available($user, $request),
+            'midaSuggestion' => MidaTicketSuggestionService::available($user, $request)
+                ? app(MidaTicketSuggestionService::class)->current($ticket) : null,
+            'midaAutomation' => $canManage && $ticket->mida_automation ? collect($ticket->mida_automation)
+                ->only(['state', 'reason', 'explanation', 'completed_at'])->all() : null,
             'managers' => $canManage
                 ? self::managers()->map(fn (User $m) => ['id' => $m->id, 'name' => $m->name])->values()
                 : [],
         ]);
+    }
+
+    private function midaSourceLinks(SupportTicketComment $comment, User $user): array
+    {
+        if (! $comment->mida_key || ! is_array($comment->mida_provenance)) {
+            return [];
+        }
+
+        return collect($comment->mida_provenance['sources'] ?? [])->map(function (array $source) use ($user) {
+            $article = ManualArticle::with('roles')->published()->whereKey($source['id'] ?? null)->first();
+            if (! $article || ! $article->include_in_mida || ! $article->isVisibleTo($user)) {
+                return null;
+            }
+            $version = hash('sha256', json_encode($article->only(['title', 'slug', 'body', 'summary', 'updated_at']), JSON_THROW_ON_ERROR));
+            if (($source['version'] ?? null) !== $version || ($source['slug'] ?? null) !== $article->slug) {
+                return null;
+            }
+
+            return ['title' => $article->title, 'url' => route('manual.show', $article->slug)];
+        })->filter()->values()->all();
+    }
+
+    private function acceptsMidaFeedback(SupportTicket $ticket, SupportTicketComment $comment): bool
+    {
+        return ($ticket->mida_automation['state'] ?? null) === 'answered'
+            && empty($ticket->mida_automation['feedback'])
+            && in_array($ticket->status, [SupportTicket::STATUS_OPEN, SupportTicket::STATUS_IN_REVIEW], true)
+            && $comment->mida_key !== null && ($comment->mida_provenance['kind'] ?? null) === 'answer'
+            && ($comment->mida_provenance['fingerprint'] ?? null) === ($ticket->mida_automation['fingerprint'] ?? null)
+            && ! $ticket->comments()->where('id', '>', $comment->id)->exists();
+    }
+
+    public function feedback(Request $request, int $ticket): RedirectResponse
+    {
+        $user = $request->user();
+        $ticket = $this->findVisible($ticket, $user);
+        abort_unless((int) $ticket->user_id === (int) $user->id, 403);
+        $validated = $request->validate([
+            'comment_id' => ['required', 'integer'],
+            'feedback' => ['required', Rule::in(['resolved', 'unresolved'])],
+        ]);
+
+        $changed = DB::transaction(function () use ($ticket, $user, $validated) {
+            $ticket = SupportTicket::whereKey($ticket->id)->lockForUpdate()->firstOrFail();
+            abort_unless((int) $ticket->user_id === (int) $user->id, 404);
+            $audit = $ticket->mida_automation;
+            $previous = $audit['feedback'] ?? null;
+            if ($previous && $previous['comment_id'] === (int) $validated['comment_id']
+                && $previous['value'] === $validated['feedback']) {
+                return false;
+            }
+            $comment = $ticket->comments()->whereKey($validated['comment_id'])->first();
+            if (! $comment || ! $this->acceptsMidaFeedback($ticket, $comment)) {
+                throw ValidationException::withMessages(['feedback' => 'Esta resposta já não aceita feedback.']);
+            }
+            $resolved = $validated['feedback'] === 'resolved';
+            $from = $ticket->status;
+            if ($resolved) {
+                $ticket->status = SupportTicket::STATUS_RESOLVED;
+                $ticket->resolved_at = now();
+            }
+            $audit['feedback'] = ['value' => $validated['feedback'], 'comment_id' => $comment->id,
+                'user_id' => $user->id, 'created_at' => now()->toISOString()];
+            if (! $resolved) {
+                $audit['state'] = 'escalated';
+                $audit['reason'] = 'author_unresolved';
+                $audit['explanation'] = 'O autor indicou que a resposta da MIDA não resolveu. A equipa humana deve continuar.';
+            }
+            $ticket->forceFill(['mida_automation' => $audit])->save();
+            $ticket->comments()->create(['user_id' => $user->id,
+                'body' => $resolved ? 'A resposta da MIDA resolveu o problema.' : 'A resposta da MIDA não resolveu o problema. Solicito apoio humano.',
+                'status_from' => $from !== $ticket->status ? $from : null,
+                'status_to' => $from !== $ticket->status ? $ticket->status : null]);
+            if (! $resolved) {
+                // LF-100391 Slice 2 (PR-2): the central escalation, recorded with the feedback; the
+                // card is pushed after the response (syncAfterResponse below).
+                TicketEscalation::mark($ticket->id, TicketEscalation::AUTHOR_UNRESOLVED);
+                TicketEscalation::notifySupport($ticket);
+            }
+
+            return true;
+        });
+        if ($changed) {
+            self::syncAfterResponse($ticket->fresh());
+        }
+
+        return redirect()->back()->with('success', 'Feedback registado.');
+    }
+
+    /** An internal suggestion; no comment, notification, assignment or ProjectsTasks sync. */
+    public function suggest(Request $request, int $ticket, MidaTicketSuggestionService $suggestions): RedirectResponse
+    {
+        abort_unless(MidaTicketSuggestionService::available($request->user(), $request), 404);
+        $ticket = $this->findVisible($ticket, $request->user());
+        $validated = $request->validate(['expected_generation' => ['nullable', 'uuid']]);
+        $suggestions->generate($ticket, $request->user(), $request, $validated['expected_generation'] ?? null);
+
+        return redirect()->back()->with('success', 'Análise preparada para revisão humana. Nenhuma resposta foi enviada.');
     }
 
     /** Uma resposta na conversa do ticket — do autor ou de quem gere. */
@@ -200,16 +328,31 @@ class SupportTicketController extends Controller
             return redirect()->back()->withErrors(['body' => 'Este ticket está fechado. Abra um novo ticket se o assunto continuar.']);
         }
 
-        $comment = $ticket->comments()->create([
-            'user_id' => $user->id,
-            'body' => trim($validated['body']),
-        ]);
-        $ticket->touch();
+        [$ticket, $escalated] = DB::transaction(function () use ($ticket, $user, $validated, $canManage) {
+            $ticket = SupportTicket::whereKey($ticket->id)->lockForUpdate()->firstOrFail();
+            abort_unless($ticket->isVisibleTo($user), 404);
+            if ($ticket->isClosed() && ! $canManage) {
+                throw ValidationException::withMessages(['body' => 'Este ticket está fechado. Abra um novo ticket se o assunto continuar.']);
+            }
+            $ticket->comments()->create(['user_id' => $user->id, 'body' => trim($validated['body'])]);
+            // LF-100391 Slice 2 (PR-3, D3/D4): a reply on a ticket Mida still holds hands it to a
+            // human, under this lock and before the invalidation below.
+            $escalated = TicketEscalation::fromHumanAction($ticket, (int) $ticket->user_id === (int) $user->id
+                ? TicketEscalation::AUTHOR_COMMENT : TicketEscalation::MANAGER_COMMENT);
+            $ticket->invalidateMidaAutomation();
+            $ticket->touch();
+
+            return [$ticket, $escalated];
+        });
+        if ($escalated) {
+            self::syncAfterResponse($ticket);
+        }
 
         if ((int) $ticket->user_id !== (int) $user->id) {
             // Quem gere respondeu: o autor sabe-o no sino (e por email, se ligado).
             $this->notifyAuthor($ticket, SupportTicketSiteAlertNotification::REPLY);
-        } else {
+        } elseif (! $escalated) {
+            // (Escalated: the escalation alert, sent with the comment, went to the same people.)
             // O autor respondeu: avisa quem está atribuído, ou quem gere.
             $recipients = $ticket->assigned_to
                 ? User::whereKey($ticket->assigned_to)->get()
@@ -235,7 +378,7 @@ class SupportTicketController extends Controller
 
         $extension = strtolower(pathinfo($ticket->attachment_path, PATHINFO_EXTENSION));
         $contentType = self::ATTACHMENT_CONTENT_TYPES[$extension] ?? null;
-        $name = $ticket->attachment_name ?: ('anexo-' . $ticket->reference() . '.' . $extension);
+        $name = $ticket->attachment_name ?: ('anexo-'.$ticket->reference().'.'.$extension);
 
         return response()->file(Storage::disk($disk)->path($ticket->attachment_path), [
             'Content-Type' => $contentType ?? 'application/octet-stream',
@@ -272,9 +415,9 @@ class SupportTicketController extends Controller
                 $term = $filters['search'];
                 $id = (int) preg_replace('/^tk-?/i', '', $term);
                 $q->where(function ($inner) use ($term, $id) {
-                    $inner->where('title', 'like', '%' . $term . '%')
-                        ->orWhere('process_reference', 'like', '%' . $term . '%')
-                        ->orWhereHas('author', fn ($a) => $a->where('name', 'like', '%' . $term . '%'));
+                    $inner->where('title', 'like', '%'.$term.'%')
+                        ->orWhere('process_reference', 'like', '%'.$term.'%')
+                        ->orWhereHas('author', fn ($a) => $a->where('name', 'like', '%'.$term.'%'));
                     if ($id > 0) {
                         $inner->orWhere('id', $id);
                     }
@@ -290,6 +433,8 @@ class SupportTicketController extends Controller
                 'author_role' => $t->author_role,
                 'assignee_name' => $t->assignee?->name,
                 'projectstasks_task_id' => $t->projectstasks_task_id,
+                'mida_state' => $t->mida_automation['state'] ?? null,
+                'mida_explanation' => $t->mida_automation['explanation'] ?? null,
             ]);
 
         return Inertia::render('Admin/Tickets/Index', [
@@ -318,28 +463,48 @@ class SupportTicketController extends Controller
             'assigned_to.in' => 'Só se atribui um ticket a quem gere os tickets.',
         ]);
 
-        $from = $ticket->status;
-        $to = $validated['status'];
+        [$ticket, $from, $to] = DB::transaction(function () use ($ticket, $validated, $request) {
+            $ticket = SupportTicket::whereKey($ticket->id)->lockForUpdate()->firstOrFail();
+            $from = $ticket->status;
+            $to = $validated['status'];
 
-        // Só mexe na atribuição quando o pedido a traz: um PATCH só de estado
-        // não pode desatribuir o ticket.
-        if ($request->has('assigned_to')) {
-            $ticket->assigned_to = $validated['assigned_to'] ?? null;
-        }
-        $ticket->status = $to;
-        if ($from !== $to) {
-            $ticket->resolved_at = $to === SupportTicket::STATUS_RESOLVED ? now() : ($to === SupportTicket::STATUS_CLOSED ? $ticket->resolved_at : null);
-            $ticket->closed_at = $to === SupportTicket::STATUS_CLOSED ? now() : null;
-        }
-        $ticket->save();
+            // Só mexe na atribuição quando o pedido a traz: um PATCH só de estado
+            // não pode desatribuir o ticket.
+            if ($request->has('assigned_to')) {
+                $ticket->assigned_to = $validated['assigned_to'] ?? null;
+            }
+            $ticket->status = $to;
+            if ($from !== $to) {
+                $ticket->resolved_at = $to === SupportTicket::STATUS_RESOLVED ? now() : ($to === SupportTicket::STATUS_CLOSED ? $ticket->resolved_at : null);
+                $ticket->closed_at = $to === SupportTicket::STATUS_CLOSED ? now() : null;
+                // LF-100391 PR-4: closure_reason describes the current closure only, like closed_at.
+                // The previous one stays in the history (closure comment, mida_automation.closed_no_reply_at).
+                if ($from === SupportTicket::STATUS_CLOSED) {
+                    $ticket->closure_reason = null;
+                }
+                // LF-100391 Slice 2 (PR-3, D4): a move to an open status (taken into review,
+                // reopened) hands a ticket Mida still holds to a human, under this lock and before
+                // the invalidation below. A resolution or closure does not (no card is due), and
+                // neither does an assignment alone.
+                TicketEscalation::fromHumanAction($ticket, TicketEscalation::MANAGER_STATUS);
+            }
+            if ($ticket->isDirty(['status', 'assigned_to'])) {
+                $ticket->invalidateMidaAutomation();
+            }
+            $ticket->save();
 
+            if ($from !== $to) {
+                $ticket->comments()->create([
+                    'user_id' => $request->user()->id,
+                    'body' => null,
+                    'status_from' => $from,
+                    'status_to' => $to,
+                ]);
+            }
+
+            return [$ticket, $from, $to];
+        });
         if ($from !== $to) {
-            $ticket->comments()->create([
-                'user_id' => $request->user()->id,
-                'body' => null,
-                'status_from' => $from,
-                'status_to' => $to,
-            ]);
             $this->notifyAuthor($ticket, SupportTicketSiteAlertNotification::STATUS);
             self::syncAfterResponse($ticket);
         }
@@ -363,25 +528,7 @@ class SupportTicketController extends Controller
 
     private function notifyAuthor(SupportTicket $ticket, string $event): void
     {
-        $author = User::find($ticket->user_id);
-        if (! $author || $author->id === auth()->id()) {
-            return;
-        }
-
-        $author->notify(SupportTicketSiteAlertNotification::for($event, $ticket));
-
-        try {
-            // Só referência, estado e link — o texto da resposta fica na
-            // plataforma (ver o email do novo ticket, acima).
-            EmailNotificationService::send('support_ticket_updated', [
-                'reference' => $ticket->reference(),
-                'status_label' => $ticket->statusLabel(),
-                'has_reply' => $event === SupportTicketSiteAlertNotification::REPLY,
-                'url' => route('tickets.show', $ticket->id),
-            ], $ticket, null, auth()->id());
-        } catch (\Throwable $e) {
-            Log::warning('Email de atualização do ticket não enviado: ' . $e->getMessage());
-        }
+        SupportTicketReplyNotifier::notifyAuthor($ticket, $event, auth()->user());
     }
 
     /**
@@ -465,7 +612,7 @@ class SupportTicketController extends Controller
 
             return [
                 'label' => ($isCredit ? 'Processo de crédito ' : 'Proposta de seguro ') . $proposal->number,
-                'url' => $isCredit ? route('process.detail', ['processId' => $proposal->id]) : null,
+                'url' => $isCredit ? route('process.detail', ['processId' => $proposal->detailKey()]) : null,
             ];
         }
 
@@ -473,7 +620,7 @@ class SupportTicketController extends Controller
             $process = RealEstateProcess::find($ticket->real_estate_process_id, ['id', 'number']);
 
             return $process ? [
-                'label' => 'Processo de imobiliário ' . $process->number,
+                'label' => 'Processo de imobiliário '.$process->number,
                 'url' => route('real-estate.process.detail', ['id' => $process->id]),
             ] : null;
         }

@@ -24,12 +24,14 @@ use Inertia\Inertia;
  *
  * Token pattern mirrors the public documents page: plain unique column on
  * proposals, no expiry — the page locks itself by process state (choice made
- * or terminal stage). Mutations re-resolve the proposal by token; CSRF is the
+ * or terminal stage; a terminal stage closes the page and the FINEs too,
+ * LF-100127). Mutations re-resolve the proposal by token; CSRF is the
  * normal web-session XSRF (like publico/docs/*).
  */
 class BankChoiceController extends Controller
 {
-    private const TERMINAL_STAGES = ['Escriturado', 'Cancelado', 'Descontinuado', 'Recusado RGPD'];
+    // A mesma lista do modelo: uma etapa fechada que lá entre fecha também este link.
+    private const TERMINAL_STAGES = Proposal::COMPLETED_STAGES;
 
     /** Stages the choice may advance FROM — never regress anything else. */
     private const ADVANCE_FROM = ['Simulação banco', 'Simulação de Bancos Enviada'];
@@ -59,10 +61,36 @@ class BankChoiceController extends Controller
         }
     }
 
+    /**
+     * LF-100127 — um processo fechado (Escriturado, Cancelado, Descontinuado,
+     * Recusado RGPD) fecha o link inteiro, não só a escolha.
+     *
+     * O token não expira, e o `choose()` era o único que recusava estas etapas:
+     * o `show()` continuava a mostrar o Mapa de Simulações (nome do cliente,
+     * valores, a lista de FINEs) e o `viewFine()` a servir o PDF de cada FINE, a
+     * quem tivesse ficado com o URL do email — anos depois de o processo acabar.
+     * Uma só verificação para as três rotas, para nunca voltarem a divergir.
+     */
+    private static function isClosed(Proposal $proposal): bool
+    {
+        return in_array($proposal->stage, self::TERMINAL_STAGES, true);
+    }
+
     public function show(string $token)
     {
         $proposal = Proposal::where('bank_choice_token', $token)->firstOrFail();
         self::abortIfRgpdWithdrawn($proposal);
+
+        // Processo fechado: uma página que o diz, e nada do processo — nem o
+        // nome, nem o mapa, nem as FINEs. Página e não 404, para o cliente
+        // perceber o que se passa em vez de julgar o link estragado.
+        if (self::isClosed($proposal)) {
+            return Inertia::render('Public/BankChoice', [
+                'token'           => $token,
+                'linkUnavailable' => true,
+                'isClosed'        => true,
+            ]);
+        }
 
         $proposal->loadProposalDetails();
         $details = $proposal->proposalDetails;
@@ -139,7 +167,9 @@ class BankChoiceController extends Controller
             'finesByBank'           => $default['finesByBank'] ?? [],
             'selectedBankName'      => $proposal->selected_bank_name,
             'selectedAt'            => $proposal->bank_selected_at?->format('d-m-Y H:i'),
-            'isClosed'              => in_array($proposal->stage, self::TERMINAL_STAGES, true),
+            // Sempre false aqui (o processo fechado saiu acima); fica o prop
+            // para a página não depender da ordem das guardas.
+            'isClosed'              => self::isClosed($proposal),
             'pseudoBank'            => self::PSEUDO_BANK,
             // A simulação que o link identifica já não existe (ou já não é a
             // mesma). A página diz isso por extenso em vez de mostrar outra.
@@ -163,7 +193,7 @@ class BankChoiceController extends Controller
         if ($proposal->selected_bank_name) {
             return back()->withErrors(['bank_name' => 'A escolha já foi registada. Para a alterar, contacta a tua Gestora de Crédito.']);
         }
-        if (in_array($proposal->stage, self::TERMINAL_STAGES, true)) {
+        if (self::isClosed($proposal)) {
             return back()->withErrors(['bank_name' => 'Este processo já foi concluído — a escolha já não está disponível.']);
         }
 
@@ -231,7 +261,7 @@ class BankChoiceController extends Controller
             ? ($chosenScenario['type_label'] ?? $chosenScenario['name'] ?? null)
             : null;
 
-        DB::transaction(function () use ($proposal, $bankName, $request, $chosenIndex, $scenarioLabel) {
+        DB::transaction(function () use ($proposal, $bankName, $request, $chosenIndex, $chosenScenario, $scenarioLabel) {
             // A guarda acima — e o TERMINAL_STAGES — são leituras feitas antes de
             // qualquer bloqueio: a retirada pode terminar entre elas e esta
             // escrita, e o `withdraw()` só muda a etapa no fim da sua transação.
@@ -247,6 +277,12 @@ class BankChoiceController extends Controller
             // Which scenario the client actually chose (may differ from the tab
             // the GC sent — bank_choice_scenario_index keeps that meaning).
             $proposal->bank_selected_scenario_index = $chosenIndex;
+            // LF-1109: the index is a position the autosave renumbers; the
+            // fingerprint lets the detail page tell the same scenario from
+            // whatever later took its place.
+            $proposal->bank_selected_scenario_fingerprint = $chosenScenario
+                ? SimulationMapService::scenarioFingerprint($chosenScenario)
+                : null;
             // The client's own confirmation is the platform event that moves the
             // process to "Banco Selecionado" — only forward, never a regression.
             $advanced = in_array($proposal->stage, self::ADVANCE_FROM, true);
@@ -282,7 +318,7 @@ class BankChoiceController extends Controller
                     'proposal_number'     => $proposal->number ?: ('GC ' . $proposal->id),
                     'financing_type'      => $proposal->proposalDetails?->financing_type,
                     'selected_at'         => now()->format('d-m-Y H:i'),
-                    'proposal_detail_url' => url("/processos/detalhe/{$proposal->id}"),
+                    'proposal_detail_url' => url("/processos/detalhe/{$proposal->detailKey()}"),
                 ],
                 $proposal
             );
@@ -316,6 +352,13 @@ class BankChoiceController extends Controller
     {
         $proposal = Proposal::where('bank_choice_token', $token)->firstOrFail();
         self::abortIfRgpdWithdrawn($proposal);
+        // LF-100127: processo fechado não serve FINE nenhuma. 404, como as
+        // outras recusas desta rota (RGPD, FINE expurgada, banco fora do Mapa):
+        // o separador que abre um PDF não é sítio para explicações — quem
+        // explica é a página do link, acima.
+        if (self::isClosed($proposal)) {
+            abort(404);
+        }
 
         $fine = BankFine::where('id', $fineId)
             ->where('proposal_id', $proposal->id)

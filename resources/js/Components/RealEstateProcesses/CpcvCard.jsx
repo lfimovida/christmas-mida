@@ -37,7 +37,7 @@ const CLAUSE_HINTS = {
 
 /** The elements that run long (addresses, documents, registry): a growing text box, not one line. */
 const LONG_PARTICULARS = /_address$|_id_document$|^land_registry$|^use_licence$|^tax_registration$/;
-const PARTICULAR_INPUT = "w-full rounded-xl border-0 bg-white px-3 py-2 text-sm font-bold text-gray-900 placeholder:font-normal placeholder:text-gray-400 focus:ring-2 focus:ring-accent";
+const PARTICULAR_INPUT = "w-full rounded-2xl border-0 bg-white px-3 py-2 text-sm font-bold text-neutral-900 placeholder:font-normal placeholder:text-neutral-600 focus:ring-2 focus:ring-accent";
 
 /** {field: saved value} for every line the card can complete. */
 const particularsOf = (generated) => Object.fromEntries(
@@ -167,7 +167,7 @@ export default function CpcvCard({ process, constants = {}, canManage }) {
     );
 
     return (
-        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
+        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-sm">
             {askDialog}
             <div className="flex items-center justify-between gap-3 mb-4">
                 <h3 className="text-primary font-extrabold text-lg sm:text-xl">CPCV</h3>
@@ -180,8 +180,8 @@ export default function CpcvCard({ process, constants = {}, canManage }) {
                 <div className="space-y-5">
                     {/* --------------------------------- o negócio de base */}
                     {cpcv.deal ? (
-                        <div className="rounded-2xl bg-gray-50 px-4 py-3">
-                            <p className="text-sm text-gray-800">
+                        <div className="rounded-2xl bg-neutral-50 px-4 py-3">
+                            <p className="text-sm text-neutral-900">
                                 CPCV sobre a proposta de <span className="font-bold">{cpcv.deal.buyer_name}</span> por <span className="font-bold">{cpcv.deal.amount_formatted}</span>
                                 {/* O `accepted` não se limpa ao recusar, por isso não pode ser
                                     ele a escolher a palavra: uma proposta presa e recusada lia
@@ -202,7 +202,7 @@ export default function CpcvCard({ process, constants = {}, canManage }) {
                                 </p>
                             )}
                             {cpcv.deal.pinned_by_credit && cpcv.deal.is_live && (
-                                <p className="mt-2 text-xs text-gray-500">
+                                <p className="mt-2 text-xs text-neutral-600">
                                     O negócio está preso a esta proposta desde que a análise de crédito foi aberta.
                                 </p>
                             )}
@@ -221,7 +221,7 @@ export default function CpcvCard({ process, constants = {}, canManage }) {
                                 <FaExclamationTriangle className="w-4 h-4 mt-1 flex-shrink-0 text-accent" />
                                 O negócio mudou desde que estas cláusulas foram escritas
                             </p>
-                            <ul className="mt-2 ml-6 space-y-1 text-sm text-gray-800">
+                            <ul className="mt-2 ml-6 space-y-1 text-sm text-neutral-900">
                                 {cpcv.changes_since_snapshot.map((c) => (
                                     <li key={c.field}>
                                         <span className="font-bold">{c.label}:</span>{" "}
@@ -229,7 +229,7 @@ export default function CpcvCard({ process, constants = {}, canManage }) {
                                     </li>
                                 ))}
                             </ul>
-                            <p className="mt-2 ml-6 text-sm text-gray-700">Relê as cláusulas antes de as usar: podem estar a descrever números que já não são estes.</p>
+                            <p className="mt-2 ml-6 text-sm text-neutral-800">Relê as cláusulas antes de as usar: podem estar a descrever números que já não são estes.</p>
                         </div>
                     )}
 
@@ -243,7 +243,7 @@ export default function CpcvCard({ process, constants = {}, canManage }) {
                                 </a>
                             )}
                         </div>
-                        <p className="text-xs text-gray-500 mt-1">
+                        <p className="text-xs text-neutral-600 mt-1">
                             Nomes, NIF do proprietário, imóvel e preço vêm do processo e da proposta — para mudar, corrige-os lá. O resto do contrato completa-se aqui; o que ficar vazio sai <span className="font-bold text-amber-800">[a preencher]</span>.
                         </p>
                         {cpcv.previous_buyer && (
@@ -267,12 +267,12 @@ export default function CpcvCard({ process, constants = {}, canManage }) {
                         )}
                         <div className="mt-3 grid grid-cols-1 lg:grid-cols-2 gap-3">
                             {(cpcv.generated || []).map((section) => (
-                                <div key={section.key} className="rounded-2xl bg-gray-50 px-4 py-3 min-w-0">
-                                    <p className="text-[11px] font-black uppercase tracking-wide text-accent">{section.title}</p>
+                                <div key={section.key} className="rounded-2xl bg-neutral-50 px-4 py-3 min-w-0">
+                                    <p className="text-xs font-black uppercase tracking-wide text-accent">{section.title}</p>
                                     <dl className="mt-2 space-y-1.5">
                                         {section.lines.map((line) => (canManage && line.field ? (
                                             <div key={line.label} className="text-sm min-w-0 pt-1">
-                                                <dt><label htmlFor={`cpcv-${line.field}`} className="block text-gray-500 mb-1">{line.label}</label></dt>
+                                                <dt><label htmlFor={`cpcv-${line.field}`} className="block text-neutral-600 mb-1">{line.label}</label></dt>
                                                 <dd>
                                                     {LONG_PARTICULARS.test(line.field) ? (
                                                         // Long values wrap instead of hiding their end, so the
@@ -302,11 +302,11 @@ export default function CpcvCard({ process, constants = {}, canManage }) {
                                         ) : (
                                             <div key={line.label} className="text-sm min-w-0">
                                                 <div className="flex flex-col sm:flex-row sm:gap-2 min-w-0">
-                                                    <dt className="text-gray-500 sm:w-40 flex-shrink-0">{line.label}</dt>
-                                                    <dd className={`min-w-0 break-words ${line.missing ? "text-amber-800 italic" : "font-bold text-gray-900"}`}>{line.value}</dd>
+                                                    <dt className="text-neutral-600 sm:w-40 flex-shrink-0">{line.label}</dt>
+                                                    <dd className={`min-w-0 break-words ${line.missing ? "text-amber-800 italic" : "font-bold text-neutral-900"}`}>{line.value}</dd>
                                                 </div>
                                                 {line.missing && CLAUSE_HINTS[line.label] && (
-                                                    <p className="text-xs text-gray-500 sm:pl-[10.5rem]">{CLAUSE_HINTS[line.label]}</p>
+                                                    <p className="text-xs text-neutral-600 sm:pl-[10.5rem]">{CLAUSE_HINTS[line.label]}</p>
                                                 )}
                                             </div>
                                         )))}
@@ -316,7 +316,7 @@ export default function CpcvCard({ process, constants = {}, canManage }) {
                         </div>
                         {canManage && Object.keys(savedParticulars).length > 0 && (
                             <div className="mt-3 flex flex-col sm:flex-row sm:flex-wrap gap-2">
-                                <button type="button" onClick={saveParticulars} disabled={savingParticulars || !particularsDirty} className="w-full sm:w-auto bg-accent text-white px-6 py-2.5 rounded-full text-sm font-bold hover:bg-accent-hover disabled:opacity-40">
+                                <button type="button" onClick={saveParticulars} disabled={savingParticulars || !particularsDirty} className="w-full sm:w-auto bg-accent text-accent-foreground px-6 py-2.5 rounded-full text-sm font-bold hover:bg-accent-hover disabled:opacity-40">
                                     {savingParticulars ? "A guardar…" : "Guardar elementos"}
                                 </button>
                                 {particularsDirty && <span className="self-center text-xs text-amber-700">Há alterações por guardar.</span>}
@@ -327,21 +327,21 @@ export default function CpcvCard({ process, constants = {}, canManage }) {
                     {/* ---------------------------------------- as cláusulas */}
                     <div>
                         <p className="font-extrabold text-primary text-sm sm:text-base">Cláusulas acrescentadas por ti</p>
-                        <p className="text-xs text-gray-500 mt-1">
+                        <p className="text-xs text-neutral-600 mt-1">
                             Sinal, prazos, condições — o que o negócio precisar. A Mida ajuda-te a passá-las a texto de contrato, mas não inventa cláusulas nem dá parecer jurídico. O texto final tem de ser validado pelo Francisco Barbosa antes da assinatura.
                         </p>
 
-                        {clauses.length === 0 && <p className="text-sm text-gray-500 mt-4">Ainda não há cláusulas. Acrescenta a primeira.</p>}
+                        {clauses.length === 0 && <p className="text-sm text-neutral-600 mt-4">Ainda não há cláusulas. Acrescenta a primeira.</p>}
 
                         <div className="mt-4 space-y-4">
                             {clauses.map((clause, i) => (
-                                <div key={i} className="rounded-2xl border border-gray-200 p-4">
+                                <div key={i} className="rounded-2xl border border-neutral-100 p-4">
                                     <div className="flex flex-col sm:flex-row sm:items-center gap-2 mb-2">
                                         <span className="text-xs font-black text-accent uppercase tracking-wide">Cláusula {i + 1}</span>
                                         {canManage && (
                                             <div className="flex gap-2 sm:ml-auto">
-                                                <button type="button" onClick={() => move(i, -1)} disabled={i === 0} aria-label={`Subir a cláusula ${i + 1}`} title="Subir" className="inline-flex items-center justify-center w-9 h-9 rounded-full bg-gray-200 text-primary hover:bg-gray-300 disabled:opacity-40"><FaArrowUp className="w-3.5 h-3.5" /></button>
-                                                <button type="button" onClick={() => move(i, 1)} disabled={i === clauses.length - 1} aria-label={`Descer a cláusula ${i + 1}`} title="Descer" className="inline-flex items-center justify-center w-9 h-9 rounded-full bg-gray-200 text-primary hover:bg-gray-300 disabled:opacity-40"><FaArrowDown className="w-3.5 h-3.5" /></button>
+                                                <button type="button" onClick={() => move(i, -1)} disabled={i === 0} aria-label={`Subir a cláusula ${i + 1}`} title="Subir" className="inline-flex items-center justify-center w-9 h-9 rounded-full bg-neutral-100 text-primary hover:bg-neutral-200 disabled:opacity-40"><FaArrowUp className="w-3.5 h-3.5" /></button>
+                                                <button type="button" onClick={() => move(i, 1)} disabled={i === clauses.length - 1} aria-label={`Descer a cláusula ${i + 1}`} title="Descer" className="inline-flex items-center justify-center w-9 h-9 rounded-full bg-neutral-100 text-primary hover:bg-neutral-200 disabled:opacity-40"><FaArrowDown className="w-3.5 h-3.5" /></button>
                                                 <button type="button" onClick={() => removeClause(i)} className="h-9 text-xs font-bold text-white px-4 rounded-full bg-black inline-flex items-center gap-1"><FaTimes className="w-2.5 h-2.5" />Remover</button>
                                             </div>
                                         )}
@@ -352,7 +352,7 @@ export default function CpcvCard({ process, constants = {}, canManage }) {
                                         onChange={(e) => setClause(i, "title", e.target.value)}
                                         disabled={!canManage}
                                         placeholder="Título da cláusula (ex.: Preço e forma de pagamento)"
-                                        className="w-full rounded-xl border-0 bg-gray-100 px-4 py-2.5 text-sm font-bold text-black focus:ring-2 focus:ring-accent disabled:opacity-60"
+                                        className="w-full rounded-2xl border-0 bg-neutral-50 px-4 py-2.5 text-sm font-bold text-black focus:ring-2 focus:ring-accent disabled:opacity-60"
                                     />
                                     <textarea
                                         rows={5}
@@ -360,7 +360,7 @@ export default function CpcvCard({ process, constants = {}, canManage }) {
                                         onChange={(e) => setClause(i, "body", e.target.value)}
                                         disabled={!canManage}
                                         placeholder="Texto da cláusula."
-                                        className="mt-2 w-full resize-y rounded-xl border-0 bg-gray-100 px-4 py-3 text-sm text-gray-800 focus:ring-2 focus:ring-accent disabled:opacity-60"
+                                        className="mt-2 w-full resize-y rounded-2xl border-0 bg-neutral-50 px-4 py-3 text-sm text-neutral-900 focus:ring-2 focus:ring-accent disabled:opacity-60"
                                     />
                                 </div>
                             ))}
@@ -368,10 +368,10 @@ export default function CpcvCard({ process, constants = {}, canManage }) {
 
                         {canManage && (
                             <div className="mt-4 flex flex-col sm:flex-row sm:flex-wrap gap-2">
-                                <button type="button" onClick={() => addClause()} disabled={clauses.length >= (cpcv.max_clauses || 40)} className="w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-gray-100 text-primary px-5 py-2.5 rounded-full text-sm font-bold hover:bg-gray-200 disabled:opacity-40">
+                                <button type="button" onClick={() => addClause()} disabled={clauses.length >= (cpcv.max_clauses || 40)} className="w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-neutral-50 text-primary px-5 py-2.5 rounded-full text-sm font-bold hover:bg-neutral-100 disabled:opacity-40">
                                     <FaPlus className="w-3 h-3" />Adicionar cláusula
                                 </button>
-                                <button type="button" onClick={save} disabled={saving || !dirty} className="w-full sm:w-auto bg-accent text-white px-6 py-2.5 rounded-full text-sm font-bold hover:bg-accent-hover disabled:opacity-40">
+                                <button type="button" onClick={save} disabled={saving || !dirty} className="w-full sm:w-auto bg-accent text-accent-foreground px-6 py-2.5 rounded-full text-sm font-bold hover:bg-accent-hover disabled:opacity-40">
                                     {saving ? "A guardar…" : "Guardar cláusulas"}
                                 </button>
                                 {dirty && <span className="self-center text-xs text-amber-700">Há alterações por guardar.</span>}
@@ -379,7 +379,7 @@ export default function CpcvCard({ process, constants = {}, canManage }) {
                         )}
 
                         {cpcv.clauses_updated_at_formatted && (
-                            <p className="text-xs text-gray-500 mt-3">
+                            <p className="text-xs text-neutral-600 mt-3">
                                 Última gravação: {cpcv.clauses_updated_at_formatted}{cpcv.clauses_updated_by ? ` por ${cpcv.clauses_updated_by}` : ""}.
                             </p>
                         )}
@@ -387,9 +387,9 @@ export default function CpcvCard({ process, constants = {}, canManage }) {
 
                     {/* ------------------------------------ a ajuda da Mida */}
                     {canManage && (
-                        <div className="rounded-2xl bg-gray-50 p-4">
+                        <div className="rounded-2xl bg-neutral-50 p-4">
                             <p className="font-extrabold text-primary text-sm sm:text-base">A Mida ajuda-te a redigir</p>
-                            <p className="text-xs text-gray-500 mt-1">
+                            <p className="text-xs text-neutral-600 mt-1">
                                 Escreve <strong>por palavras tuas</strong> o que a cláusula tem de dizer. Ela devolve um rascunho — que tu lês, corriges e guardas. O que ela não souber fica marcado entre [parêntesis retos] para preencheres.
                             </p>
                             <textarea
@@ -398,7 +398,7 @@ export default function CpcvCard({ process, constants = {}, canManage }) {
                                 onChange={(e) => setBrief(e.target.value)}
                                 maxLength={cpcv.brief_max || 1500}
                                 placeholder="Ex.: o sinal é de 10% pago na assinatura e o restante na escritura, que tem de ser marcada até 90 dias."
-                                className="mt-3 w-full resize-none rounded-xl border-0 bg-white px-4 py-3 text-sm text-gray-800 focus:ring-2 focus:ring-accent"
+                                className="mt-3 w-full resize-none rounded-2xl border-0 bg-white px-4 py-3 text-sm text-neutral-900 focus:ring-2 focus:ring-accent"
                             />
                             <button type="button" onClick={draft} disabled={drafting || brief.trim().length < (cpcv.brief_min || 10)} className="mt-3 w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-primary text-white px-6 py-2.5 rounded-full text-sm font-bold hover:opacity-90 disabled:opacity-40">
                                 {drafting ? <FaSpinner className="w-3 h-3 animate-spin" /> : <FaMagic className="w-3 h-3" />}
@@ -408,21 +408,21 @@ export default function CpcvCard({ process, constants = {}, canManage }) {
                     )}
 
                     {/* --------------------------------------- CPCV assinado */}
-                    <div className="rounded-2xl bg-gray-50 p-4">
+                    <div className="rounded-2xl bg-neutral-50 p-4">
                         <p className="font-extrabold text-primary text-sm sm:text-base">CPCV assinado</p>
 
                         {cpcv.awaiting_validation && (
                             <div className="mt-3 rounded-2xl border-l-8 border-accent bg-amber-50 px-4 py-3">
                                 <p className="font-bold text-black text-sm">Chegou um CPCV pelo link — por validar</p>
-                                <p className="text-sm text-gray-800 mt-1">
+                                <p className="text-sm text-neutral-900 mt-1">
                                     {cpcv.awaiting_validation.document_name}{cpcv.awaiting_validation.uploaded_at_formatted ? ` · ${cpcv.awaiting_validation.uploaded_at_formatted}` : ""}.
                                     Enquanto não o validares, <strong>não é o CPCV assinado deste processo</strong>.
                                 </p>
                                 <div className="mt-3 flex flex-col sm:flex-row gap-2">
                                     {cpcv.awaiting_validation.document_url && (
-                                        <a href={cpcv.awaiting_validation.document_url} target="_blank" rel="noopener noreferrer" className="w-full sm:w-auto text-center bg-gray-200 text-primary px-5 py-2 rounded-full text-xs font-bold hover:bg-gray-300">Ver documento</a>
+                                        <a href={cpcv.awaiting_validation.document_url} target="_blank" rel="noopener noreferrer" className="w-full sm:w-auto text-center bg-neutral-100 text-primary px-5 py-2 rounded-full text-xs font-bold hover:bg-neutral-200">Ver documento</a>
                                     )}
-                                    {canManage && <button type="button" onClick={validate} className="w-full sm:w-auto bg-accent text-white px-5 py-2 rounded-full text-xs font-bold hover:bg-accent-hover">Validar</button>}
+                                    {canManage && <button type="button" onClick={validate} className="w-full sm:w-auto bg-accent text-accent-foreground px-5 py-2 rounded-full text-xs font-bold hover:bg-accent-hover">Validar</button>}
                                 </div>
                             </div>
                         )}
@@ -432,17 +432,17 @@ export default function CpcvCard({ process, constants = {}, canManage }) {
                                 <FaFilePdf className="w-6 h-6 text-accent flex-shrink-0" />
                                 <div className="min-w-0 flex-1">
                                     <a href={cpcv.signed.url} target="_blank" rel="noopener noreferrer" className="text-sm font-bold text-primary hover:underline break-all">{cpcv.signed.name}</a>
-                                    <p className="text-xs text-gray-500">Registado em {cpcv.signed.registered_at_formatted}{cpcv.signed.registered_by ? ` por ${cpcv.signed.registered_by}` : ""}.</p>
+                                    <p className="text-xs text-neutral-600">Registado em {cpcv.signed.registered_at_formatted}{cpcv.signed.registered_by ? ` por ${cpcv.signed.registered_by}` : ""}.</p>
                                 </div>
                             </div>
                         ) : (
-                            <p className="text-sm text-gray-600 mt-2">Ainda não há CPCV assinado registado.</p>
+                            <p className="text-sm text-neutral-700 mt-2">Ainda não há CPCV assinado registado.</p>
                         )}
 
                         {canManage && (
                             <div className="mt-4 space-y-3">
                                 <div>
-                                    <label className="block text-xs font-bold text-gray-700 mb-1">Carregar o CPCV assinado</label>
+                                    <label className="block text-xs font-bold text-neutral-800 mb-1">Carregar o CPCV assinado</label>
                                     <FileInput
                                         ref={fileRef}
                                         file={sendingFile}
@@ -450,10 +450,10 @@ export default function CpcvCard({ process, constants = {}, canManage }) {
                                         onChange={(e) => upload(e.target.files?.[0])}
                                         disabled={uploading}
                                     />
-                                    <p className="text-xs text-gray-500 mt-1">PDF ou fotografia. Fica no disco privado, como os documentos do imóvel.</p>
+                                    <p className="text-xs text-neutral-600 mt-1">PDF ou fotografia. Fica no disco privado, como os documentos do imóvel.</p>
                                 </div>
 
-                                <button type="button" onClick={() => setShowRequest((v) => !v)} className="w-full sm:w-auto bg-gray-200 text-primary px-5 py-2.5 rounded-full text-sm font-bold hover:bg-gray-300">
+                                <button type="button" onClick={() => setShowRequest((v) => !v)} className="w-full sm:w-auto bg-neutral-100 text-primary px-5 py-2.5 rounded-full text-sm font-bold hover:bg-neutral-200">
                                     {showRequest ? "Cancelar" : "Pedir por link a quem assina"}
                                 </button>
 
@@ -462,15 +462,15 @@ export default function CpcvCard({ process, constants = {}, canManage }) {
                         )}
 
                         {cpcv.signature_request && (
-                            <div className="mt-4 rounded-xl bg-white px-4 py-3">
-                                <p className="text-sm text-gray-800">
+                            <div className="mt-4 rounded-2xl bg-white px-4 py-3">
+                                <p className="text-sm text-neutral-900">
                                     Pedido enviado a <span className="font-bold">{cpcv.signature_request.recipient_name}</span> ({cpcv.signature_request.recipient_email})
                                     {cpcv.signature_request.sent_at_formatted ? ` em ${cpcv.signature_request.sent_at_formatted}` : ""}.
                                 </p>
                                 {!cpcv.signature_request.email_sent && <p className="text-sm text-red-700 mt-1">O pedido existe mas <strong>o email não saiu</strong>. Confirma o email e envia de novo.</p>}
                                 <div className="mt-2 flex flex-col sm:flex-row gap-2 sm:items-center">
-                                    <code className="flex-1 min-w-0 break-all bg-gray-100 rounded-lg px-3 py-2 text-xs text-gray-600">{cpcv.signature_request.url}</code>
-                                    <button type="button" onClick={() => copy(cpcv.signature_request.url)} className="inline-flex items-center justify-center gap-2 bg-gray-200 text-primary px-4 py-2 rounded-full text-xs font-bold hover:bg-gray-300"><FaCopy className="w-3 h-3" />Copiar</button>
+                                    <code className="flex-1 min-w-0 break-all bg-neutral-50 rounded-lg px-3 py-2 text-xs text-neutral-700">{cpcv.signature_request.url}</code>
+                                    <button type="button" onClick={() => copy(cpcv.signature_request.url)} className="inline-flex items-center justify-center gap-2 bg-neutral-100 text-primary px-4 py-2 rounded-full text-xs font-bold hover:bg-neutral-200"><FaCopy className="w-3 h-3" />Copiar</button>
                                 </div>
                             </div>
                         )}
@@ -497,19 +497,19 @@ function CpcvRequestForm({ processId, deal, onDone }) {
     };
 
     return (
-        <div className="rounded-xl bg-white p-4 space-y-3">
-            <p className="text-xs text-gray-500">Pode ser o comprador ou o proprietário — quem ficar com o exemplar assinado. O que chegar por este link fica <strong>recebido</strong> até o validares.</p>
+        <div className="rounded-2xl bg-white p-4 space-y-3">
+            <p className="text-xs text-neutral-600">Pode ser o comprador ou o proprietário — quem ficar com o exemplar assinado. O que chegar por este link fica <strong>recebido</strong> até o validares.</p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                    <label className="mb-1 block text-xs font-bold text-gray-700">Nome</label>
-                    <input type="text" value={name} onChange={(e) => setName(e.target.value)} className="w-full rounded-xl border-0 bg-gray-100 px-4 py-2.5 text-sm focus:ring-2 focus:ring-accent" />
+                    <label className="mb-1 block text-xs font-bold text-neutral-800">Nome</label>
+                    <input type="text" value={name} onChange={(e) => setName(e.target.value)} className="w-full rounded-2xl border-0 bg-neutral-50 px-4 py-2.5 text-sm focus:ring-2 focus:ring-accent" />
                 </div>
                 <div>
-                    <label className="mb-1 block text-xs font-bold text-gray-700">Email</label>
-                    <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} className="w-full rounded-xl border-0 bg-gray-100 px-4 py-2.5 text-sm focus:ring-2 focus:ring-accent" />
+                    <label className="mb-1 block text-xs font-bold text-neutral-800">Email</label>
+                    <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} className="w-full rounded-2xl border-0 bg-neutral-50 px-4 py-2.5 text-sm focus:ring-2 focus:ring-accent" />
                 </div>
             </div>
-            <button type="button" onClick={send} disabled={sending || !name.trim() || !email.trim()} className="w-full sm:w-auto bg-accent text-white px-6 py-2.5 rounded-full text-sm font-bold hover:bg-accent-hover disabled:opacity-40">
+            <button type="button" onClick={send} disabled={sending || !name.trim() || !email.trim()} className="w-full sm:w-auto bg-accent text-accent-foreground px-6 py-2.5 rounded-full text-sm font-bold hover:bg-accent-hover disabled:opacity-40">
                 {sending ? "A enviar…" : "Enviar pedido"}
             </button>
         </div>

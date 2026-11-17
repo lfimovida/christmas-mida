@@ -43,10 +43,8 @@ export default function Edit({ auth, class: classItem, trainers, additional_trai
             user={auth.user}
             header={
                 <div className="flex justify-between items-center">
-                    <h2 className="font-semibold text-xl text-gray-800 leading-tight">Editar Turma</h2>
-                    <Link href={showRoute(classItem.id)}>
-                        <SecondaryButton>Voltar</SecondaryButton>
-                    </Link>
+                    <h2 className="font-semibold text-xl text-neutral-900 leading-tight">Editar Turma</h2>
+                    <SecondaryButton href={showRoute(classItem.id)}>Voltar</SecondaryButton>
                 </div>
             }
         >
@@ -57,7 +55,7 @@ export default function Edit({ auth, class: classItem, trainers, additional_trai
                     <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-6">
                         <form onSubmit={handleSubmit} className="space-y-6">
                             <div>
-                                <label className="block text-sm font-medium text-gray-700 mb-2">
+                                <label className="block text-sm font-medium text-neutral-800 mb-2">
                                     Nome *
                                 </label>
                                 <TextInput
@@ -69,7 +67,7 @@ export default function Edit({ auth, class: classItem, trainers, additional_trai
                             </div>
 
                             <div>
-                                <label className="block text-sm font-medium text-gray-700 mb-2">
+                                <label className="block text-sm font-medium text-neutral-800 mb-2">
                                     Tipo *
                                 </label>
                                 <SelectInput
@@ -86,7 +84,7 @@ export default function Edit({ auth, class: classItem, trainers, additional_trai
 
                             {!isTrainer && (
                             <div>
-                                <label className="block text-sm font-medium text-gray-700 mb-2">
+                                <label className="block text-sm font-medium text-neutral-800 mb-2">
                                     Formador
                                 </label>
                                 <SelectInput
@@ -107,17 +105,17 @@ export default function Edit({ auth, class: classItem, trainers, additional_trai
 
                             {!isTrainer && data.formador_id && (
                                 <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                                    <label className="block text-sm font-medium text-neutral-800 mb-2">
                                         Formadores adicionais
                                     </label>
-                                    <div className="space-y-2 max-h-48 overflow-y-auto rounded border border-gray-200 p-3">
+                                    <div className="space-y-2 max-h-48 overflow-y-auto rounded-lg border border-neutral-100 p-3">
                                         {trainers
                                             ?.filter((t) => String(t.id) !== String(data.formador_id))
                                             .map((t) => (
-                                                <label key={t.id} className="flex items-center gap-2 text-sm text-gray-700">
+                                                <label key={t.id} className="flex items-center gap-2 text-sm text-neutral-800">
                                                     <input
                                                         type="checkbox"
-                                                        className="rounded border-gray-300 text-primary focus:ring-primary"
+                                                        className="rounded-none border-neutral-200 text-primary focus:ring-primary"
                                                         checked={data.additional_trainer_ids.includes(t.id)}
                                                         onChange={(e) => toggleAdditionalTrainer(t.id, e.target.checked)}
                                                     />
@@ -128,10 +126,10 @@ export default function Edit({ auth, class: classItem, trainers, additional_trai
                                                 </label>
                                             ))}
                                         {trainers?.filter((t) => String(t.id) !== String(data.formador_id)).length === 0 && (
-                                            <p className="text-sm text-gray-400">Sem outros formadores disponíveis.</p>
+                                            <p className="text-sm text-neutral-600">Sem outros formadores disponíveis.</p>
                                         )}
                                     </div>
-                                    <p className="mt-1 text-xs text-gray-500">
+                                    <p className="mt-1 text-xs text-neutral-600">
                                         Formadores que também lecionam esta turma, além do formador principal.
                                     </p>
                                     <InputError message={errors.additional_trainer_ids} />
@@ -140,7 +138,7 @@ export default function Edit({ auth, class: classItem, trainers, additional_trai
 
                             <div className="grid grid-cols-2 gap-4">
                                 <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                                    <label className="block text-sm font-medium text-neutral-800 mb-2">
                                         Data Início
                                     </label>
                                     <DateInput
@@ -151,7 +149,7 @@ export default function Edit({ auth, class: classItem, trainers, additional_trai
                                 </div>
 
                                 <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                                    <label className="block text-sm font-medium text-neutral-800 mb-2">
                                         Data Fim
                                     </label>
                                     <DateInput
@@ -163,7 +161,7 @@ export default function Edit({ auth, class: classItem, trainers, additional_trai
                             </div>
 
                             <div>
-                                <label className="block text-sm font-medium text-gray-700 mb-2">
+                                <label className="block text-sm font-medium text-neutral-800 mb-2">
                                     Estados *
                                 </label>
                                 <SelectInput
@@ -180,9 +178,7 @@ export default function Edit({ auth, class: classItem, trainers, additional_trai
                             </div>
 
                             <div className="flex justify-end gap-4">
-                                <Link href={showRoute(classItem.id)}>
-                                    <SecondaryButton>Cancelar</SecondaryButton>
-                                </Link>
+                                <SecondaryButton href={showRoute(classItem.id)}>Cancelar</SecondaryButton>
                                 <PrimaryButton type="submit" disabled={processing}>
                                     {processing ? 'A atualizar...' : 'Atualizar Turma'}
                                 </PrimaryButton>

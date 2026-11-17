@@ -24,3 +24,4 @@ Na Página Inicial, na área **Academia**, abra o cartão "Candidatos à Academi
 
 - Um candidato pendente está por rever; após aprovação passa a Inscrito e fica pronto para ser colocado numa turma.
 - Filtre por "Candidato pendente" para tratar primeiro as candidaturas que aguardam decisão.
+- Os ficheiros dos candidatos (cartão de cidadão, registo criminal, comprovativo de IBAN e restantes) ficam guardados cifrados. Abrem-se como sempre a partir da ficha do candidato.

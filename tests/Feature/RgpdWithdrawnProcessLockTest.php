@@ -43,7 +43,9 @@ class RgpdWithdrawnProcessLockTest extends TestCase
         'deleteDocument'       => 'apaga; não traz dados novos do cliente',
         'showDetail'           => 'leitura',
         'timeline'             => 'LF-100452 (#512): leitura da timeline; o canEditProposal() só decide se a página oferece o upload; a única escrita é markOwnEmailsRead(), que marca como lidos os emails do PRÓPRIO utilizador (read_at: estado da equipa, não dado do titular). Isenção decidida pelo André a 07/10',
+        'processBankRecipients' => 'LF-1469 (#575): leitura; só calcula a lista de bancos do processo que o utilizador pode escolher no «Enviar email» (bancos já contactados, com contacto por processo ou que responderam); não escreve. Isenção decidida pelo André a 07/10',
         'quoteLifeInsurance'   => 'simula e devolve o resultado; não escreve no processo',
+        'quoteDeedTaxes'       => 'LF-100552 (#697, LF-1163): leitura; calcula o IMT e o Imposto do Selo de uma coluna do mapa com o CreditSimulatorService::deedTaxesQuote() e devolve-os ao ecrã, que só pré-preenche a célula; não escreve no processo (a célula fica gravada pelo guardar do mapa, que tem a sua guarda). Num processo retirado o canEditProposal() já recusa (test_a_withdrawn_process_refuses_the_deed_taxes_quote)',
         'resendDocsRequest'    => 'já recusa pelo rgpdFullyAccepted(), que é falso depois de uma retirada',
         'sendDocsReminder'     => 'sai no rgpdFullyAccepted() antes de qualquer escrita (o consentimento retirado tem rejected_at); se lá chegasse, ESCREVIA — o envio deixa uma linha em proposal_email_logs pelo listener do NotificationSent',
         'finalizeDocsValidation' => 'escreve e a seguir NOTIFICA o cliente: tem a guarda pré-bloqueio, mas não se prende a linha do processo durante o SMTP',
@@ -98,6 +100,11 @@ class RgpdWithdrawnProcessLockTest extends TestCase
     public function test_the_refusal_says_why_instead_of_a_generic_permissions_error(): void
     {
         $proposal = $this->makeProcess('Recusado RGPD');
+        // LF-100600: «retirou» só com assinatura + retirada.
+        \Illuminate\Support\Facades\DB::table('proposal_rgpd_consents')->insert([
+            'proposal_id' => $proposal->id, 'client_email' => 'c@x.test', 'token' => 'tok-lock-1',
+            'signed_at' => now()->subHour(), 'rejected_at' => now(), 'created_at' => now(), 'updated_at' => now(),
+        ]);
         $user = $this->makeUser('CreditManager');
 
         $this->actingAs($user)
@@ -119,19 +126,47 @@ class RgpdWithdrawnProcessLockTest extends TestCase
             ->assertSee('retirou o consentimento RGPD', false);
     }
 
+    /** LF-100600: o mesmo 403 diz «expirou ou não foi dado» num processo que nunca assinou. */
+    public function test_the_refusal_for_an_expired_process_does_not_say_withdrew(): void
+    {
+        $proposal = $this->makeProcess('Recusado RGPD');
+        \Illuminate\Support\Facades\DB::table('proposal_rgpd_consents')->insert([
+            'proposal_id' => $proposal->id, 'client_email' => 'c@x.test', 'token' => 'tok-lock-2',
+            'signed_at' => null, 'rejected_at' => now(), 'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        $this->actingAs($this->makeUser('CreditManager'))
+            ->withHeader('Accept', 'application/json')
+            ->post(route('process.fines.upload', $proposal->id), [
+                'bank_name' => 'BPI',
+                'file'      => UploadedFile::fake()->create('FINE.pdf', 20, 'application/pdf'),
+            ])
+            ->assertForbidden()
+            ->assertJsonPath('message', Proposal::RGPD_CLOSED_REFUSAL_NOT_GIVEN);
+    }
+
+    public function test_the_mida_refusal_whitelist_accepts_the_not_given_and_write_texts(): void
+    {
+        foreach ([Proposal::RGPD_CLOSED_REFUSAL_NOT_GIVEN, Proposal::RGPD_CLOSED_REFUSAL_WITHDRAWN, Proposal::RGPD_WRITE_REFUSAL_WITHDRAWN, Proposal::RGPD_WRITE_REFUSAL_NOT_GIVEN] as $t) {
+            $this->assertTrue(\App\Services\Mida\MidaToolRegistry::isShareableRefusal($t), $t);
+        }
+        $this->assertFalse(\App\Services\Mida\MidaToolRegistry::isShareableRefusal('qualquer outra coisa'));
+    }
+
     /**
      * A regra, ao nível da CLASSE e não de uma exceção em particular: uma recusa
      * que NÃO adere continua a mostrar a genérica.
      *
      * É o teste que faltava. O do `spatie` abaixo prende um tipo de exceção; não
-     * prova nada sobre os 60 `abort(403, …)` da própria aplicação cuja mensagem
-     * ainda está em inglês (LF-100226) — e era por aí que o inglês chegava a um
-     * ecrã pt-PT. Aqui usa-se exatamente a forma que esses têm.
+     * prova nada sobre os `abort(403, …)` da própria aplicação — e era por aí que
+     * o inglês chegava a um ecrã pt-PT antes do LF-100226 (hoje estão em pt-PT,
+     * com um teste-guarda). Aqui usa-se exatamente a forma que esses têm, com
+     * um texto em inglês sintético para provar que não passa.
      */
     public function test_a_refusal_that_does_not_opt_in_keeps_the_generic_message(): void
     {
         \Illuminate\Support\Facades\Route::get('/__teste-403-sem-adesao', function () {
-            // A forma literal de 60 chamadas em app/ (LF-100226).
+            // A forma literal das chamadas em app/ (texto inglês sintético, LF-100226).
             abort(403, 'Only financial role can mark commissions as paid');
         })->middleware('web');
 
@@ -1249,6 +1284,30 @@ class RgpdWithdrawnProcessLockTest extends TestCase
             \Illuminate\Support\Facades\DB::table('funding_proposals')->where('proposal_id', $proposal->id)->value('notes'),
             'a nota sobre a cliente não pode ficar gravada num processo já erradicado',
         );
+    }
+
+    /**
+     * LF-100552: o cálculo dos impostos de escritura (#697) está dispensado do
+     * bloqueio por ser uma leitura — mas a dispensa não é uma porta aberta: num
+     * processo retirado o mapa não se edita, e o cálculo que só serve para o
+     * pré-preencher também recusa, com o motivo dito. No processo vivo, a mesma
+     * coluna calcula.
+     */
+    public function test_a_withdrawn_process_refuses_the_deed_taxes_quote(): void
+    {
+        $manager = $this->makeUser('CreditManager');
+        $cells = ['valor_aquisicao' => '250.000,00', 'loan_amount' => '200.000,00', 'duracao' => '30'];
+
+        $withdrawn = $this->makeProcess('Recusado RGPD');
+        $this->actingAs($manager)
+            ->postJson(route('process.deed-taxes', ['id' => $withdrawn->id]), $cells)
+            ->assertForbidden();
+
+        $live = $this->makeProcess('Simulação banco');
+        $this->actingAs($manager)
+            ->postJson(route('process.deed-taxes', ['id' => $live->id]), $cells)
+            ->assertOk()
+            ->assertJsonPath('success', true);
     }
 
     /**

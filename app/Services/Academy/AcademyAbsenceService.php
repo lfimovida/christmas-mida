@@ -112,7 +112,8 @@ class AcademyAbsenceService
                     || $enrollment->quizAttempts()->exists();
 
                 if (!$participated) {
-                    $enrollment->delete();
+                    // LF-100440 — sem apagar inscrições: fica «desistiu».
+                    $enrollment->update(['status' => AcademyClassEnrollment::STATUS_DROPPED]);
                 }
             }
         }
@@ -165,7 +166,7 @@ class AcademyAbsenceService
                 'missed_title' => $missed->title,
                 'next_title' => $next->title,
                 'next_date' => optional($next->start_time)->format('d/m/Y H:i') ?? 'a agendar',
-                'schedule_url' => route('academy.trainee.schedule'),
+                'schedule_url' => \App\Support\AppUrl::route('academy.trainee.schedule'),
             ], $attendance, $trainee->user->email);
         } catch (\Throwable $e) {
             Log::warning('Falha ao notificar formando movido para a próxima formação: ' . $e->getMessage());

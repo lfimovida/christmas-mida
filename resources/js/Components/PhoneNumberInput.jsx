@@ -1,5 +1,7 @@
 import { forwardRef, useEffect, useRef } from "react";
 import TitleWithErrorInput from "./TitleWithErrorInput";
+import { cn } from "@/lib/utils";
+import { fieldClass } from "@/lib/fieldStyles";
 
 export default forwardRef(function PhoneNumberInput(
     {
@@ -41,15 +43,7 @@ export default forwardRef(function PhoneNumberInput(
                 {...props}
                 type={type}
                 disabled={disabled}
-                className={
-                    "focus:ring-0 rounded-3xl h-full mt-1 block w-full bg-primary-light text-black " +
-                    (errorMessage
-                        ? "border border-red-500 focus:border-red-500 focus:ring-0 " // Keep red border on focus
-                        : "border-none focus:border-none focus:ring-0 ") +
-                    (disabled ? " opacity-50 cursor-not-allowed " : " ") +
-                    " " +
-                    className
-                }
+                className={cn(fieldClass({ size: "md", invalid: !!errorMessage }), "mt-1", className)}
                 ref={input}
                 onChange={handleInputChange}
             />

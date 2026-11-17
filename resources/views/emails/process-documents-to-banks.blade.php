@@ -25,8 +25,31 @@
             @if ($clientName)
                 <p style="margin: 10px 0 0; color: #000000; font-size: 13px;">Cliente: <strong>{{ $clientName }}</strong></p>
             @endif
+            {{-- LF-1755: o número da L&F neste banco, que cada operação tem de citar. --}}
+            @if (!empty($bankInternalNumber))
+                <p style="margin: 6px 0 0; color: #000000; font-size: 13px;">Nº interno L&amp;F neste banco: <strong>{{ $bankInternalNumber }}</strong></p>
+            @endif
         </td>
     </tr>
+
+    {{-- ============ CÓPIA INTERNA (LF-100188, André 23/10) ============
+         A cópia para a equipa não leva anexos: diz onde estão os documentos. --}}
+    @if (!empty($internalCopy))
+    <tr>
+        <td style="padding: 18px 32px 0;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #F7F7F7; border: 1px solid #E6E6E6; border-radius: 12px;">
+                <tr>
+                    <td style="padding: 14px 20px; color: #000000; font-size: 13px; line-height: 1.6;">
+                        <span style="font-weight: 900;">Cópia interna</span> do email enviado ao banco {{ $bankName }}.
+                        @if (!empty($documentsWentToBank))
+                            Os documentos foram enviados ao banco e podem ser consultados no processo {{ $processNumber }}; esta cópia não os inclui em anexo.
+                        @endif
+                    </td>
+                </tr>
+            </table>
+        </td>
+    </tr>
+    @endif
 
     {{-- ============ AVISO DO SISTEMA (LF-1095) ============
          Texto escrito pela própria L&F, usado como está. Fica no topo do corpo

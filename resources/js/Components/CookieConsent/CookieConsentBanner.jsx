@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { router } from '@inertiajs/react';
 import {
     ACCEPT_ALL,
     CONSENT_OPEN_EVENT,
@@ -66,6 +67,31 @@ const COMPACT_WIDE_SHORT_ACTIONS =
 /** Na mesma forma compacta o texto passa a `text-sm` (o tamanho que já tem no telemóvel), para a linha caber ao lado dos botões inteiros. */
 const COMPACT_WIDE_SHORT_TEXT = '[@media(min-width:1024px)_and_(max-height:800px)]:text-sm';
 const NOTICE_HEIGHT_VAR = '--lf-cookie-notice-height';
+
+/**
+ * LF-100354 — marca o bloco que não pode nascer por baixo do aviso: o
+ * formulário de início de sessão inteiro (campos e «Entrar»), a 1.ª
+ * notificação. A reserva de espaço acima só dá ao documento a folga para
+ * descer; quem decide se o visitante tem de descer é a altura REAL do aviso
+ * contra a altura REAL da janela, que nenhum limiar fixo de CSS acompanha (o
+ * aviso muda de altura com a largura e com «Personalizar»). Por isso, quando
+ * a página aparece com o aviso à vista, desce o mínimo para o bloco marcado
+ * ficar acima dele — e nunca mais do que o topo do bloco: onde bloco e aviso
+ * não cabem juntos, o topo do bloco (o 1.º campo) fica à vista e o resto
+ * alcança-se a deslizar (a reserva garante que dá).
+ *
+ * Só se desce enquanto o visitante não mexeu na página: ao aparecer, 300 ms
+ * depois (a página assenta), a cada página nova do Inertia e quando o próprio
+ * aviso muda de altura. Nunca com um campo em foco (o teclado do telemóvel
+ * encolhe a janela, e descer tirava o campo da vista), e nunca mais depois de
+ * o visitante deslizar, rodar a roda, tocar, clicar ou teclar fora do aviso.
+ */
+const KEEP_ABOVE_SELECTOR = '[data-lf-keep-above-cookies]';
+const KEEP_ABOVE_GAP = 8;
+/** O que é escrever: com isto em foco a página não se mexe sozinha. */
+const TYPING_SELECTOR = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])';
+/** Quanto tempo, depois de a página aparecer, um scroll alheio ainda é o Inertia a repor o topo (e não o visitante). */
+const KEEP_ABOVE_SETTLE_MS = 300;
 /**
  * LF-100418 (resto da LF-100327) — no telemóvel (< 640 px) o aviso media ~377
  * px a 390×844 e tapava a 1.ª notificação de /notificacoes, mesmo com o herói
@@ -171,15 +197,127 @@ export default function CookieConsentBanner() {
             root.classList.add(NOTICE_OPEN_CLASS);
         };
 
+        // Desce o mínimo para o elemento marcado ficar acima do aviso, e nunca
+        // para lá do topo do elemento (um elemento mais alto que a faixa
+        // livre fica com o topo à vista). Só sobe com `reveal` (um envio com
+        // erros) e só até o topo do elemento — a mensagem de erro — voltar à
+        // vista: noutra altura subir desfazia o scroll que o browser repõe
+        // ao voltar atrás.
+        let stopped = false;
+        let settledAt = 0;
+        let ownScrollY = null;
+
+        const keepAbove = (reveal = false, stale = null) => {
+            const panel = panelRef.current;
+            const target = document.querySelector(KEEP_ABOVE_SELECTOR);
+            const focused = document.activeElement;
+
+            // `stale`: o elemento marcado da página que se está a deixar. Se
+            // ainda é ele que está no DOM, a página nova ainda não foi pintada.
+            if (stopped || !panel || !target || target === stale) {
+                return;
+            }
+
+            if (focused && !panel.contains(focused) && focused.matches?.(TYPING_SELECTOR)) {
+                return;
+            }
+
+            const limit = panel.getBoundingClientRect().top - KEEP_ABOVE_GAP;
+            const rect = target.getBoundingClientRect();
+            const delta =
+                reveal && rect.top < KEEP_ABOVE_GAP
+                    ? rect.top - KEEP_ABOVE_GAP
+                    : Math.min(rect.bottom - limit, rect.top - KEEP_ABOVE_GAP);
+
+            if (delta > 0 || (reveal && delta < 0)) {
+                window.scrollBy({ top: delta, behavior: 'instant' });
+                ownScrollY = window.scrollY;
+            }
+        };
+
+        // Uma página nova (a primeira, uma visita do Inertia, um envio com
+        // erros) volta a armar a descida. O Inertia repõe o scroll a 0 depois
+        // de pintar a página, e isso desfazia a descida acabada de fazer
+        // (medido: scrollY 153 → 0 a 800×600): repete-se uma vez depois de a
+        // página assentar.
+        //
+        // Revisão da ronda 3: o Inertia dispara `inertia:navigate` (e
+        // `inertia:error`) ANTES de o React pintar a página nova. Descer logo
+        // aí media o formulário do login que se estava a deixar e levava a
+        // /pagina-inicial a nascer em scrollY 209 (390×664). Depois de uma
+        // visita a 1.ª descida espera por duas pinturas, e não conta com o
+        // elemento marcado da página anterior se o componente mudou.
+        let settle = null;
+        let frame = null;
+        // A página que já está pintada: o `inertia:navigate` do primeiro
+        // carregamento chega muitas vezes DEPOIS de o aviso aparecer, e não é
+        // uma mudança de página (sem isto o formulário real passava por
+        // «elemento da página anterior» e o login ficava por descer).
+        let component = router.page?.component ?? null;
+        const arm = ({ reveal = false, afterPaint = false, stale = null } = {}) => {
+            stopped = false;
+            settledAt = Date.now() + KEEP_ABOVE_SETTLE_MS;
+            window.cancelAnimationFrame(frame);
+            if (afterPaint) {
+                frame = window.requestAnimationFrame(() => {
+                    frame = window.requestAnimationFrame(() => keepAbove(reveal, stale));
+                });
+            } else {
+                keepAbove(reveal);
+            }
+            window.clearTimeout(settle);
+            // A repetição também ignora o elemento da página anterior: se o React
+            // ainda não pintou a página nova ao fim de 300 ms, não se mede a velha.
+            settle = window.setTimeout(() => keepAbove(reveal, stale), KEEP_ABOVE_SETTLE_MS);
+        };
+        const armOnPage = (event) => {
+            const next = event.detail?.page?.component ?? null;
+            const stale = next !== component ? document.querySelector(KEEP_ABOVE_SELECTOR) : null;
+            component = next;
+            arm({ afterPaint: true, stale });
+        };
+        const armOnErrors = () => arm({ reveal: true, afterPaint: true });
+
+        // O visitante mexeu: a página passa a ser dele. O que se faz dentro
+        // do próprio aviso («Personalizar», as categorias) não conta.
+        const stop = (event) => {
+            if (!panelRef.current?.contains(event.target)) {
+                stopped = true;
+            }
+        };
+
+        // Um scroll que não foi o nosso: depois de a página assentar, é o
+        // visitante (barra de deslocamento, uma âncora, a janela a mudar).
+        const onScroll = () => {
+            if (ownScrollY !== null && Math.abs(window.scrollY - ownScrollY) <= 1) {
+                return;
+            }
+
+            ownScrollY = null;
+
+            if (Date.now() >= settledAt) {
+                stopped = true;
+            }
+        };
+
+        const INTERACTION_EVENTS = ['wheel', 'touchstart', 'touchmove', 'pointerdown', 'keydown'];
+
         publish();
+        arm();
 
         // The height is not a constant: the text wraps differently with the
         // width, and "Personalizar" adds the category list. Measure, never
         // assume — a hard-coded strip is wrong on the very first line wrap.
+        // Só a mudança do PRÓPRIO aviso volta a descer a página: o corpo e a
+        // janela mudam com o teclado e a barra do endereço do telemóvel, e
+        // descer aí arrancava o visitante de onde ele estava.
         const observer =
             typeof ResizeObserver === 'undefined'
                 ? null
-                : new ResizeObserver(publish);
+                : new ResizeObserver(() => {
+                      publish();
+                      keepAbove();
+                  });
 
         if (observer && panelRef.current) {
             observer.observe(panelRef.current);
@@ -188,10 +326,30 @@ export default function CookieConsentBanner() {
         // Fallback for browsers without ResizeObserver, where a width change
         // is the common reason the height moves.
         window.addEventListener('resize', publish);
+        window.addEventListener('scroll', onScroll, { passive: true });
+        document.addEventListener('inertia:navigate', armOnPage);
+        // Um envio recusado (palavra-passe errada) volta a pintar o formulário
+        // com as mensagens de erro, que o fazem crescer: é o visitante a pedir
+        // uma página nova, por isso arma-se como numa visita. Com o campo em
+        // foco (enviou com Enter) nada se mexe; sem ele o formulário volta a
+        // caber acima do aviso ou, se não cabe, o topo (com a mensagem) volta
+        // à vista.
+        document.addEventListener('inertia:error', armOnErrors);
+        INTERACTION_EVENTS.forEach((type) =>
+            window.addEventListener(type, stop, { capture: true, passive: true }),
+        );
 
         return () => {
+            window.clearTimeout(settle);
+            window.cancelAnimationFrame(frame);
             observer?.disconnect();
             window.removeEventListener('resize', publish);
+            window.removeEventListener('scroll', onScroll);
+            document.removeEventListener('inertia:navigate', armOnPage);
+            document.removeEventListener('inertia:error', armOnErrors);
+            INTERACTION_EVENTS.forEach((type) =>
+                window.removeEventListener(type, stop, { capture: true }),
+            );
             clear();
         };
     }, [visible]);
@@ -228,7 +386,7 @@ export default function CookieConsentBanner() {
                 <div>
                     <p
                         id="cookie-consent-title"
-                        className="text-accent text-[10px] font-semibold uppercase tracking-wider sm:text-xs"
+                        className="text-accent text-xs font-semibold uppercase tracking-wider sm:text-xs"
                     >
                         Cookies
                     </p>
@@ -264,7 +422,7 @@ export default function CookieConsentBanner() {
                                 checked
                                 disabled
                                 readOnly
-                                className="mt-1 h-4 w-4 flex-shrink-0 rounded border-white/30 opacity-60"
+                                className="mt-1 h-4 w-4 flex-shrink-0 rounded-none border-white/30 opacity-60"
                             />
                             <label
                                 htmlFor="cookie-category-necessary"
@@ -294,7 +452,7 @@ export default function CookieConsentBanner() {
                                     id={`cookie-category-${category.key}`}
                                     checked={preferences[category.key] === true}
                                     onChange={() => toggle(category.key)}
-                                    className="text-accent focus:ring-accent mt-1 h-4 w-4 flex-shrink-0 cursor-pointer rounded border-white/30 bg-transparent"
+                                    className="text-accent focus:ring-accent mt-1 h-4 w-4 flex-shrink-0 cursor-pointer rounded-none border-white/30 bg-transparent"
                                 />
                                 <label
                                     htmlFor={`cookie-category-${category.key}`}

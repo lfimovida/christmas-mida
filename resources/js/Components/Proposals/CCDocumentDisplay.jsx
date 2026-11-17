@@ -20,7 +20,8 @@ export default function CCDocumentDisplay({
     titularId = null,
     canDelete = false,
     canUpload = false,
-    proposalId = null
+    proposalId = null,
+    identityDocumentType = null, // Type chosen for the titular, used when no document carries one
 }) {
     const [isDeleting, setIsDeleting] = useState({});
     const [isUploading, setIsUploading] = useState({});
@@ -34,7 +35,9 @@ export default function CCDocumentDisplay({
     // layout: Cartão de Cidadão has two sides (frente/verso); every other type
     // (passaporte, título de residência, outro) is a single document. Legacy docs
     // predate identity_document_type → treat null as CC.
-    const idType = documents.find(d => d.identity_document_type)?.identity_document_type || 'cc';
+    const idType = documents.find(d => d.identity_document_type)?.identity_document_type
+        || identityDocumentType
+        || 'cc';
     const typeLabel = IDENTITY_TYPE_LABELS[idType] || 'Documento de Identificação';
     const isTwoSided = idType === 'cc';
 
@@ -144,7 +147,7 @@ export default function CCDocumentDisplay({
             <button
                 onClick={() => inputRefs[side].current?.click()}
                 disabled={isUploading[side]}
-                className="flex items-center gap-1.5 text-xs text-primary hover:text-primary-dark px-3 py-2 rounded-lg border border-dashed border-gray-300 hover:border-primary hover:bg-primary-light transition w-full justify-center disabled:opacity-50"
+                className="flex items-center gap-1.5 text-xs text-primary hover:text-primary-dark px-3 py-2 rounded-lg border border-dashed border-neutral-200 hover:border-primary hover:bg-primary-light transition w-full justify-center disabled:opacity-50"
             >
                 {isUploading[side] ? (
                     <>
@@ -162,25 +165,25 @@ export default function CCDocumentDisplay({
     );
 
     const renderSlot = (doc, side, label, uploadLabel) => (
-        <div className="border border-gray-200 rounded-lg p-3 bg-white">
+        <div className="border border-neutral-100 rounded-lg p-3 bg-white">
             <div className="flex items-center justify-between mb-2">
-                <span className="text-xs font-semibold text-gray-700 uppercase">{label}</span>
+                <span className="text-xs font-semibold text-neutral-800 uppercase">{label}</span>
                 {doc && <MdCheckCircle className="text-green-600" size={16} />}
             </div>
             {doc ? (
                 <div className="space-y-2">
                     <div className="flex items-center justify-between">
-                        <span className="text-xs text-gray-600 truncate flex-1">{doc.name}</span>
-                        <span className="text-xs text-gray-400 ml-2">{formatFileSize(doc.size)}</span>
+                        <span className="text-xs text-neutral-700 truncate flex-1">{doc.name}</span>
+                        <span className="text-xs text-neutral-600 ml-2">{formatFileSize(doc.size)}</span>
                     </div>
                     <div className="flex flex-col gap-2">
                         {doc.is_mock ? (
-                            <div className="flex items-center gap-1 text-xs text-gray-500 px-2 py-1">
+                            <div className="flex items-center gap-1 text-xs text-neutral-600 px-2 py-1">
                                 <span>Documento de Treino</span>
                             </div>
                         ) : doc.purged ? (
                             <div
-                                className="flex items-center gap-1 text-xs text-gray-500 italic px-2 py-1"
+                                className="flex items-center gap-1 text-xs text-neutral-600 italic px-2 py-1"
                                 title="Documento removido após retirada de consentimento RGPD"
                             >
                                 <span>🗑️</span>
@@ -192,7 +195,7 @@ export default function CCDocumentDisplay({
                                     href={doc.is_slot_upload ? route('documents.view', doc.id) : route('documents.cc.view', { id: doc.id })}
                                     target="_blank"
                                     rel="noopener noreferrer"
-                                    className="flex items-center gap-1 text-xs text-primary hover:text-primary-dark px-2 py-1 rounded hover:bg-primary-light transition cursor-pointer"
+                                    className="flex items-center gap-1 text-xs text-primary hover:text-primary-dark px-2 py-1 rounded-full hover:bg-primary-light transition cursor-pointer"
                                 >
                                     <MdVisibility size={14} />
                                     Ver
@@ -200,7 +203,7 @@ export default function CCDocumentDisplay({
                                 <a
                                     href={doc.is_slot_upload ? route('documents.download', doc.id) : route('documents.cc.download', { id: doc.id })}
                                     download
-                                    className="flex items-center gap-1 text-xs text-primary hover:text-primary-dark px-2 py-1 rounded hover:bg-primary-light transition cursor-pointer"
+                                    className="flex items-center gap-1 text-xs text-primary hover:text-primary-dark px-2 py-1 rounded-full hover:bg-primary-light transition cursor-pointer"
                                 >
                                     <MdDownload size={14} />
                                     Descarregar
@@ -211,7 +214,7 @@ export default function CCDocumentDisplay({
                             <button
                                 onClick={() => setDeleteTarget({ id: doc.id, label })}
                                 disabled={isDeleting[doc.id]}
-                                className="flex items-center gap-1 text-xs text-red-600 hover:text-red-700 px-2 py-1 rounded hover:bg-red-50 transition disabled:opacity-50"
+                                className="flex items-center gap-1 text-xs text-red-600 hover:text-red-700 px-2 py-1 rounded-full hover:bg-red-50 transition disabled:opacity-50"
                             >
                                 <MdDelete size={14} />
                                 {isDeleting[doc.id] ? 'A eliminar...' : 'Eliminar'}
@@ -222,38 +225,38 @@ export default function CCDocumentDisplay({
             ) : canUpload && proposalId && titularId ? (
                 <UploadButton side={side} label={uploadLabel} />
             ) : (
-                <p className="text-xs text-gray-400">Não carregado</p>
+                <p className="text-xs text-neutral-600">Não carregado</p>
             )}
         </div>
     );
 
     if (documents.length === 0) {
         return (
-            <div className="p-4 border border-gray-200 rounded-lg bg-gray-50">
+            <div className="p-4 border border-neutral-100 rounded-lg bg-neutral-50">
                 <div className="flex items-center gap-2 mb-3">
-                    <span className="text-sm font-semibold text-gray-700">{titularName}</span>
-                    <span className="text-xs text-gray-500">({typeLabel})</span>
+                    <span className="text-sm font-semibold text-neutral-800">{titularName}</span>
+                    <span className="text-xs text-neutral-600">({typeLabel})</span>
                 </div>
                 {canUpload && proposalId && titularId ? (
                     isTwoSided ? (
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                            <div className="border border-gray-200 rounded-lg p-3 bg-white">
-                                <span className="text-xs font-semibold text-gray-700 uppercase block mb-2">Frente do CC</span>
+                            <div className="border border-neutral-100 rounded-lg p-3 bg-white">
+                                <span className="text-xs font-semibold text-neutral-800 uppercase block mb-2">Frente do CC</span>
                                 <UploadButton side="front" label="Carregar frente" />
                             </div>
-                            <div className="border border-gray-200 rounded-lg p-3 bg-white">
-                                <span className="text-xs font-semibold text-gray-700 uppercase block mb-2">Verso do CC</span>
+                            <div className="border border-neutral-100 rounded-lg p-3 bg-white">
+                                <span className="text-xs font-semibold text-neutral-800 uppercase block mb-2">Verso do CC</span>
                                 <UploadButton side="back" label="Carregar verso" />
                             </div>
                         </div>
                     ) : (
-                        <div className="border border-gray-200 rounded-lg p-3 bg-white">
-                            <span className="text-xs font-semibold text-gray-700 uppercase block mb-2">{typeLabel}</span>
+                        <div className="border border-neutral-100 rounded-lg p-3 bg-white">
+                            <span className="text-xs font-semibold text-neutral-800 uppercase block mb-2">{typeLabel}</span>
                             <UploadButton side="single" label="Carregar documento" />
                         </div>
                     )
                 ) : (
-                    <p className="text-xs text-gray-500">Nenhum documento carregado</p>
+                    <p className="text-xs text-neutral-600">Nenhum documento carregado</p>
                 )}
             </div>
         );
@@ -263,8 +266,8 @@ export default function CCDocumentDisplay({
         <div className="p-4 border border-yellow-300 bg-yellow-50 rounded-lg">
             <div className="flex items-center gap-2 mb-3">
                 <MdLock className="text-yellow-600" size={18} />
-                <span className="text-sm font-semibold text-gray-800">{titularName}</span>
-                <span className="text-xs text-gray-600">({typeLabel} - Documento Sensível)</span>
+                <span className="text-sm font-semibold text-neutral-900">{titularName}</span>
+                <span className="text-xs text-neutral-700">({typeLabel} - Documento Sensível)</span>
             </div>
 
             {isTwoSided ? (
@@ -280,21 +283,21 @@ export default function CCDocumentDisplay({
 
             {extraDocs.length > 0 && (
                 <div className="mt-3 border-t border-yellow-200 pt-3">
-                    <span className="text-xs font-semibold text-gray-700 uppercase block mb-2">
+                    <span className="text-xs font-semibold text-neutral-800 uppercase block mb-2">
                         Cartão de Cidadão enviado pelo cliente
                     </span>
                     <div className="flex flex-col gap-2">
                         {extraDocs.map(doc => (
-                            <div key={doc.id} className="flex items-center justify-between gap-2 bg-white border border-gray-200 rounded-md px-3 py-2">
-                                <span className="text-sm text-gray-800 truncate" title={doc.name}>{doc.name}</span>
+                            <div key={doc.id} className="flex items-center justify-between gap-2 bg-white border border-neutral-100 rounded-lg px-3 py-2">
+                                <span className="text-sm text-neutral-900 truncate" title={doc.name}>{doc.name}</span>
                                 {doc.purged ? (
-                                    <span className="text-xs text-gray-500 italic flex items-center gap-1"><span>🗑️</span> Removido (RGPD)</span>
+                                    <span className="text-xs text-neutral-600 italic flex items-center gap-1"><span>🗑️</span> Removido (RGPD)</span>
                                 ) : (
                                     <a
                                         href={route('documents.view', doc.id)}
                                         target="_blank"
                                         rel="noopener noreferrer"
-                                        className="flex items-center gap-1 text-xs text-primary hover:text-primary-dark px-2 py-1 rounded hover:bg-primary-light transition cursor-pointer"
+                                        className="flex items-center gap-1 text-xs text-primary hover:text-primary-dark px-2 py-1 rounded-full hover:bg-primary-light transition cursor-pointer"
                                     >
                                         <MdVisibility size={14} />
                                         Ver

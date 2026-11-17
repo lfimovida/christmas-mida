@@ -29,7 +29,7 @@ export default function StatusSelect({ value, className = "" }) {
             value={value}
             onChange={(e) => change(e.target.value)}
             aria-label="Fase dos processos"
-            className={`rounded-full bg-white border-none px-4 py-4 text-sm leading-6 cursor-pointer text-gray-900 focus:outline-none focus:ring-2 focus:ring-primary/20 ${className}`}
+            className={`rounded-full bg-white border-none px-4 py-4 text-sm leading-6 cursor-pointer text-neutral-900 focus:outline-none focus:ring-2 focus:ring-primary/20 ${className}`}
         >
             {STATUS_OPTIONS.map((option) => (
                 <option key={option.value} value={option.value}>

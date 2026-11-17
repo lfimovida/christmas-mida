@@ -7,9 +7,9 @@ export default function LoginLayout({ children }) {
             style={{
                 backgroundPosition: "center"
             }}
-            className="bg-hero min-h-screen flex flex-col sm:gap-y-3 items-center pt-10 md:pt-20 bg-neutral-900"
+            className="bg-hero lf-login-compact-above-cookies min-h-screen flex flex-col sm:gap-y-3 items-center pt-10 md:pt-20 bg-neutral-900"
         >
-            <div>
+            <div className="lf-login-compact-logo">
                 <Link href={route("home")}>
                     <ApplicationLogo
                         src="img/logo.png"

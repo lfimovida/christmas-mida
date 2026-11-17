@@ -22,6 +22,10 @@ const root = resolve(here, '..', '..');
 const stubSrc = `
 import React from 'react';
 export const Head = () => null;
+export const router = { post() {}, delete() {} };
+export const usePage = () => ({ props: {} });
+// LF-100369 — os botões base importam Link (modo href, B9).
+export const Link = ({ children }) => React.createElement('a', null, children);
 export default function Stub({ children }) { return React.createElement('div', null, children); }
 `;
 
@@ -72,3 +76,14 @@ for (const props of [{ micrositeUrl: null }, {}]) {
     assert.doesNotMatch(html, /sara-pinto/, 'o slug cru não aparece');
 }
 console.log('  ok - slug antigo sem microsite vivo: nenhum cartão');
+
+// LF-1493 — cartão de visita: o Perfil mostra o campo ao próprio, com a
+// pré-visualização pela rota autenticada (nunca um URL de ficheiro).
+const withCard = render({}, { businessCard: { userId: 7, has: true } });
+assert.match(withCard, /Cartão de visita/, 'o campo desenha-se');
+assert.match(withCard, /\/__route__\/business-card\.show\/7/, 'a pré-visualização vai pela rota autenticada');
+assert.match(withCard, /Substituir/, 'o próprio pode substituir');
+const noCard = render({}, { businessCard: { userId: 7, has: false } });
+assert.match(noCard, /Ainda não foi carregado/, 'sem cartão, diz-o');
+assert.match(noCard, /Carregar/, 'e oferece o carregamento');
+console.log('  ok - cartão de visita no perfil');

@@ -75,6 +75,9 @@ export const REFUSAL_SHAPE: Record<string, RefusalShape> = {
   '/equipa/criar': '403',
   // ProcessManagementAccess (404 para quem não tem o módulo)
   '/processos': '404',
+  // OrganogramaAccess (LF-100694, #965): Consultor/Formando sem equipa → 404
+  // (medido na corrida nocturna de 11/11, f8e4ce519; LF-100727)
+  '/organograma': '404',
   // StaffManagementAccess → painel
   '/equipa': '/painel',
 };
@@ -91,9 +94,41 @@ export const IGNORED_HOME_LINKS: { pattern: RegExp; why: string }[] = [
   { pattern: /^\/consultor\//, why: 'microsite público do próprio consultor (regression/rede/microsite-lead)' },
 ];
 
+/**
+ * Links-acção da página inicial: não são páginas, fazem uma coisa e
+ * redireccionam. Ao contrário de IGNORED_HOME_LINKS, só contam como «na
+ * matriz» para um papel que ABRE o destino (`allowed`; uma chave de
+ * `redirects` não chega: o papel é mandado para outro lado). Um papel que mostre o cartão sem poder abrir o destino fica
+ * vermelho, em vez de passar calado (nota do Ricardo no #1051).
+ */
+export const HOME_ACTION_LINKS: { pattern: RegExp; target: string; why: string }[] = [
+  {
+    // LF-100707 (#1040): o cartão «Emitir Propostas» limpa a proposta em
+    // sessão e redirecciona para o sector de negócio.
+    pattern: /^\/proposta\/resetar-e-redirecionar$/,
+    target: '/proposta/sector-de-negocio',
+    why: 'acção (limpa a proposta em sessão e redirecciona)',
+  },
+];
+
+/** Links da página inicial que a matriz do papel não explica (vazio = coerente). */
+export function homeLinksOutsideMatrix(
+  links: string[],
+  access: { allowed: string[]; redirects?: Record<string, string> },
+  knownWrong: string[] = [],
+): string[] {
+  const inMatrix = (p: string) => access.allowed.includes(p) || p in (access.redirects ?? {});
+  return links.filter((l) => {
+    if (inMatrix(l) || knownWrong.includes(l)) return false;
+    if (IGNORED_HOME_LINKS.some((i) => i.pattern.test(l))) return false;
+    const action = HOME_ACTION_LINKS.find((a) => a.pattern.test(l));
+    return !(action && access.allowed.includes(action.target));
+  });
+}
+
 // Rotas com guarda de papel explícita — a base das recusas.
 const GUARDED = [
-  '/painel/consulta-contratos', // CEO | AdministrativeCoordinator
+  '/painel/consulta-contratos', // CEO | AdministrativeCoordinator | FinancialDirector (LF-1653, #943)
   '/comissoes/em-atraso', // CEO | FinancialDirector
   '/registar', // SuperAdmin
   '/rvs/sincronizacao', // CEO | FinancialDirector
@@ -277,8 +312,11 @@ export const ACCESS: Record<RoleKey, Access> = {
       '/lembretes/apolices-em-risco',
       '/admin/definicoes-comissoes',
       '/simular',
+      // LF-1653 (#943, 09/11): a Diretora Financeira abre a Consulta de Contratos (capacidade).
+      '/painel/consulta-contratos',
     ],
     refused: except(
+      '/painel/consulta-contratos',
       '/comissoes/em-atraso',
       '/rvs/sincronizacao',
       '/admin/definicoes-comissoes',
@@ -405,7 +443,10 @@ export const ACCESS: Record<RoleKey, Access> = {
       '/lembretes/aniversarios',
       '/lembretes/apolices-em-risco',
     ],
-    refused: GUARDED,
+    // LF-100727: desde o #965 (LF-100694) o Consultor sem ninguém ativo abaixo
+    // não lê o organograma (OrganogramaAccess::TEAM_ONLY_ROLES); a conta de
+    // teste não tem equipa. Um Consultor com equipa continua a vê-lo.
+    refused: [...GUARDED, '/organograma'],
   },
   trainee: {
     measured: true,
@@ -425,7 +466,8 @@ export const ACCESS: Record<RoleKey, Access> = {
       '/analise-performance/pessoal',
       '/comissoes',
     ],
-    refused: [...GUARDED, '/imobiliario/processos'],
+    // LF-100727: o Formando sem equipa deixou de ler o organograma (#965, LF-100694).
+    refused: [...GUARDED, '/imobiliario/processos', '/organograma'],
   },
   academyDirector: {
     measured: true,
@@ -568,7 +610,8 @@ export const SETTINGS_OPEN: Record<Exclude<RoleKey, 'inactive' | 'deactivationTa
   ],
   financialDirector: ['/admin/definicoes-comissoes', '/admin/vales', '/rvs/sincronizacao', '/comissoes/financeira'],
   adminCoordinator: ['/admin/documentos', '/admin/vales', '/admin/imoveis', '/admin/imobiliario/definicoes'],
-  creditManager: [],
+  // LF-1494 (15/10): a Super Gestora gere as listas de documentos de financiamento.
+  creditManager: ['/admin/documentos-exigidos'],
   creditTeamManager: [],
   teamDirector: [],
   districtDirector: [],
@@ -586,6 +629,31 @@ export const SETTINGS_OPEN: Record<Exclude<RoleKey, 'inactive' | 'deactivationTa
  * homepageTargets() na staging a 28/09/2026: todos abrem com 200 para o
  * próprio papel. Somam-se a `allowed` no smoke (cada um é aberto) e na
  * coerência.
+ *
+ * Acrescentados a 27/10/2026 (LF-100566), cada um conferido em main 4d9f14374
+ * (guarda da rota + controlador + regra do cartão):
+ *   - /mida/reunioes (CEO): MidaMeetingAccess, Definições Gerais, por omissão só o CEO (LF-100512).
+ *   - /mida/financeiro (SuperAdmin): MidaMeetingFinancePolicy CEO+SuperAdmin; o
+ *     cartão «Reuniões MIDA» leva aqui quem não tem as reuniões (LF-100513).
+ *   - /comissoes e /lembretes/apolices-em-risco (Coordenador, Coordenador
+ *     Nacional, Diretor de Operações): HomepageNavigationAccess, «Área
+ *     Comercial» (LF-100353, #651); a rota de comissões só pede sessão, a de
+ *     apólices em risco CanAccessInsurance.
+ *   - /proposta/revisao (Coordenador Nacional): ReviewProposalsAccess::ROLES (LF-1503, 22/10).
+ *   - /painel/analisar e /painel/credito (Diretor de Operações): DashboardAccess (LF-1380, #446).
+ *   - /admin/documentos-exigidos (Super Gestora de Crédito): RequiredDocumentsSettingsAccess
+ *     (LF-1494, 15/10; só as listas de financiamento).
+ *   - /academia/contrato (Formando): ConsultantContractAccess (LF-1161).
+ *
+ * Acrescentados a 09/11/2026 (LF-100693, corrida nocturna de 09/11 em main 28a63449e):
+ *   - /simulacoes/historico (CEO, SuperAdmin, DO, Coordenadores, Gestor(a) de Equipa de
+ *     Crédito, DE, DDJ): cartão do LF-1404; a rota só pede sessão (SimulationHistoryController).
+ *   - /admin/mida/fontes (SuperAdmin): grupo `role:SuperAdmin`.
+ *   - /organograma (Diretora Financeira, Coordenadora Administrativa): OrganogramaAccess::STAFF_ROLES
+ *     (lista do André, 21/10).
+ *   - /bancos-mutuantes (Coordenadora Administrativa): cartão da área de administração.
+ * 11/11/2026 (LF-100727): o /organograma do Consultor saiu daqui — desde o #965
+ * (LF-100694) o Consultor e o Formando sem equipa já não o veem (estão em `refused`).
  */
 export const HOMEPAGE_EXTRA: Partial<Record<RoleKey, string[]>> = {
   ceo: [
@@ -627,6 +695,8 @@ export const HOMEPAGE_EXTRA: Partial<Record<RoleKey, string[]>> = {
     '/ranking',
     '/simulacoes',
     '/simular',
+    '/mida/reunioes',
+    '/simulacoes/historico',
   ],
   superAdmin: [
     '/academia/calendario',
@@ -666,6 +736,9 @@ export const HOMEPAGE_EXTRA: Partial<Record<RoleKey, string[]>> = {
     '/ranking',
     '/simulacoes',
     '/simular',
+    '/mida/financeiro',
+    '/simulacoes/historico',
+    '/admin/mida/fontes',
   ],
   operationsDirector: [
     '/academia/calendario',
@@ -687,6 +760,11 @@ export const HOMEPAGE_EXTRA: Partial<Record<RoleKey, string[]>> = {
     '/ranking',
     '/simulacoes',
     '/simular',
+    '/comissoes',
+    '/lembretes/apolices-em-risco',
+    '/painel/analisar',
+    '/painel/credito',
+    '/simulacoes/historico',
   ],
   nationalCoordinator: [
     '/academia/candidatos',
@@ -699,6 +777,10 @@ export const HOMEPAGE_EXTRA: Partial<Record<RoleKey, string[]>> = {
     '/proposta/sector-de-negocio',
     '/simulacoes',
     '/simular',
+    '/comissoes',
+    '/lembretes/apolices-em-risco',
+    '/proposta/revisao',
+    '/simulacoes/historico',
   ],
   coordinator: [
     '/academia/calendario',
@@ -715,6 +797,28 @@ export const HOMEPAGE_EXTRA: Partial<Record<RoleKey, string[]>> = {
     '/ranking',
     '/simulacoes',
     '/simular',
+    '/comissoes',
+    '/lembretes/apolices-em-risco',
+    '/simulacoes/historico',
   ],
+  creditManager: ['/admin/documentos-exigidos'],
+  trainee: ['/academia/contrato'],
   realEstateAgent: ['/agente-imobiliario/estatisticas', '/agente-imobiliario/leads'],
+  northCoordinator: ['/simulacoes/historico'],
+  southCoordinator: ['/simulacoes/historico'],
+  creditTeamManager: ['/simulacoes/historico'],
+  teamDirector: ['/simulacoes/historico'],
+  districtDirector: ['/simulacoes/historico'],
+  financialDirector: ['/organograma'],
+  adminCoordinator: ['/organograma', '/bancos-mutuantes'],
+};
+
+/**
+ * Links que a página inicial oferece HOJE a um papel mas não devia (defeito
+ * com card). A coerência ignora-os e um teste por entrada afirma que o defeito
+ * continua lá; quando for corrigido o teste fica VERMELHO: apaga a entrada daqui
+ * e de e2e/KNOWN-BUGS.md.
+ */
+export const KNOWN_WRONG_HOME_LINKS: Partial<Record<RoleKey, { path: string; id: string }[]>> = {
+  // Vazio desde 11/11/2026: o LF-100694 (organograma do Formando) foi corrigido no #965.
 };

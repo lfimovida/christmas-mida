@@ -4,9 +4,15 @@ import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import PrimaryButton from "@/Components/PrimaryButton";
 import SearchableUserSelect from "@/Components/SearchableUserSelect";
 import Modal from "@/Components/Modal";
+import { Button } from "@/Components/ui/button";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
-export default function DocumentsIndex({ auth, documents, users }) {
+export default function DocumentsIndex({ auth, documents, users, pagination = null, filters = {} }) {
     const [previewDoc, setPreviewDoc] = useState(null);
+    // LF-100575: an <img> cannot show the server's sentence for a missing or
+    // unreadable file, so a failed image preview says it here instead.
+    const [failedPreviewId, setFailedPreviewId] = useState(null);
 
     const isPreviewable = (doc) => {
         const ext = doc.path?.split('.').pop()?.toLowerCase() || '';
@@ -44,14 +50,26 @@ export default function DocumentsIndex({ auth, documents, users }) {
         }
     };
 
-    const [filterUserId, setFilterUserId] = React.useState("");
+    const [filterUserId, setFilterUserId] = React.useState(filters.user_id ?? "");
+    // LF-100369 G8 — pesquisa por nome (no servidor, paginada a 25).
+    const [search, setSearch] = React.useState(filters.q ?? "");
+
+    const reload = (params) => {
+        router.get(route("documents.manage"), params, {
+            preserveState: true,
+            preserveScroll: true,
+            replace: true,
+        });
+    };
 
     const handleFilterChange = (userId) => {
         setFilterUserId(userId);
-        router.get(route("documents.manage"), { user_id: userId || null }, {
-            preserveState: true,
-            preserveScroll: true,
-        });
+        reload({ user_id: userId || null, q: search || null });
+    };
+
+    const submitSearch = (e) => {
+        e.preventDefault();
+        reload({ user_id: filterUserId || null, q: search.trim() || null });
     };
 
     const userOptions = [
@@ -66,7 +84,7 @@ export default function DocumentsIndex({ auth, documents, users }) {
                 user={auth.user}
                 news={false}
                 header={
-                    <h2 className="font-semibold text-xl text-gray-800 leading-tight">
+                    <h2 className="font-semibold text-xl text-neutral-900 leading-tight">
                         Gerir Documentos
                     </h2>
                 }
@@ -74,7 +92,7 @@ export default function DocumentsIndex({ auth, documents, users }) {
                 <div className="py-12">
                     <div className="max-w-7xl mx-auto sm:px-6 lg:px-8 px-4">
                         <div className="mb-6 flex flex-col gap-4">
-                            <span className="uppercase font-black text-3xl sm:text-4xl lg:text-5xl text-primary">Documentos</span>
+                            <h1 className="uppercase font-black text-3xl sm:text-4xl lg:text-5xl text-primary">Documentos</h1>
                             <div className="flex flex-col sm:flex-row gap-4 items-stretch sm:items-end">
                                 <div className="w-full sm:w-64 flex-shrink-0">
                                     <SearchableUserSelect
@@ -86,6 +104,20 @@ export default function DocumentsIndex({ auth, documents, users }) {
                                         optional
                                     />
                                 </div>
+                                <form onSubmit={submitSearch} role="search" className="flex w-full sm:w-80 gap-2">
+                                    <label htmlFor="documents-search" className="sr-only">Procurar documentos por nome</label>
+                                    <input
+                                        id="documents-search"
+                                        type="search"
+                                        value={search}
+                                        onChange={(e) => setSearch(e.target.value)}
+                                        placeholder="Procurar por nome…"
+                                        className={cn(fieldClass(), "flex-1 min-w-0")}
+                                    />
+                                    <Button variant="dark" type="submit">
+                                        Procurar
+                                    </Button>
+                                </form>
                                 <Link href={route("documents.create")} className="w-full sm:w-auto">
                                     <PrimaryButton className="w-full sm:w-auto">Criar Novo Documento</PrimaryButton>
                                 </Link>
@@ -99,7 +131,7 @@ export default function DocumentsIndex({ auth, documents, users }) {
                                         {documents.map((item) => (
                                             <div
                                                 key={item.id}
-                                                className="border-2 border-gray-200 rounded-lg p-3 sm:p-4 hover:border-primary transition-colors"
+                                                className="border-2 border-neutral-100 rounded-lg p-3 sm:p-4 hover:border-primary transition-colors"
                                             >
                                                 <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 sm:gap-4">
                                                     <div className="flex-1 min-w-0">
@@ -108,7 +140,7 @@ export default function DocumentsIndex({ auth, documents, users }) {
                                                                 {item.name}
                                                             </h3>
                                                             <span
-                                                                className={`px-2 py-1 rounded text-xs font-semibold whitespace-nowrap ${
+                                                                className={`px-2 py-1 rounded-lg text-xs font-semibold whitespace-nowrap ${
                                                                     item.is_public
                                                                         ? "bg-green-100 text-green-800"
                                                                         : "bg-blue-100 text-blue-800"
@@ -117,12 +149,12 @@ export default function DocumentsIndex({ auth, documents, users }) {
                                                                 {item.is_public ? "Público" : "Privado"}
                                                             </span>
                                                         </div>
-                                                        <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2 sm:gap-4 text-xs text-gray-500">
+                                                        <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2 sm:gap-4 text-xs text-neutral-600">
                                                             {item.creator && (
                                                                 <span className="break-words">Criado por: {item.creator}</span>
                                                             )}
                                                             {item.assigned_role && (
-                                                                <span className="px-2 py-0.5 bg-purple-100 text-purple-800 rounded whitespace-nowrap">
+                                                                <span className="px-2 py-0.5 bg-purple-100 text-purple-800 rounded-lg whitespace-nowrap">
                                                                     Função: {item.assigned_role}
                                                                 </span>
                                                             )}
@@ -138,8 +170,8 @@ export default function DocumentsIndex({ auth, documents, users }) {
                                                     <div className="flex flex-col sm:flex-row gap-2 flex-shrink-0 w-full sm:w-auto">
                                                         {isPreviewable(item) && (
                                                             <button
-                                                                onClick={() => setPreviewDoc(item)}
-                                                                className="bg-gray-500 hover:bg-gray-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm w-full sm:w-auto"
+                                                                onClick={() => { setFailedPreviewId(null); setPreviewDoc(item); }}
+                                                                className="bg-neutral-500 hover:bg-neutral-700 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm w-full sm:w-auto"
                                                             >
                                                                 Pré-visualizar
                                                             </button>
@@ -152,29 +184,43 @@ export default function DocumentsIndex({ auth, documents, users }) {
                                                         </a>
                                                         <Link
                                                             href={route("documents.edit", item.id)}
-                                                            className="bg-accent text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm w-full sm:w-auto"
+                                                            className="bg-accent text-accent-foreground px-4 py-2 rounded-full font-bold transition-colors text-center text-sm w-full sm:w-auto"
                                                         >
                                                             Editar
                                                         </Link>
-                                                        <button
+                                                        <Button variant="danger" className="w-full sm:w-auto"
                                                             onClick={() => handleDelete(item.id, item.name)}
-                                                            className="bg-red-500 hover:bg-red-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm w-full sm:w-auto"
                                                         >
                                                             Eliminar
-                                                        </button>
+                                                        </Button>
                                                     </div>
                                                 </div>
                                             </div>
                                         ))}
+                                        {pagination && pagination.last_page > 1 && (
+                                            <nav aria-label="Páginas de documentos" className="flex items-center justify-between gap-4 pt-4">
+                                                {pagination.prev_url ? (
+                                                    <Link href={pagination.prev_url} preserveScroll className="rounded-full border border-neutral-500 px-4 py-2 font-semibold text-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-accent">Anterior</Link>
+                                                ) : <span />}
+                                                <span className="text-sm text-neutral-700">
+                                                    Página {pagination.current_page} de {pagination.last_page} · {pagination.total} documentos
+                                                </span>
+                                                {pagination.next_url ? (
+                                                    <Link href={pagination.next_url} preserveScroll className="rounded-full border border-neutral-500 px-4 py-2 font-semibold text-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-accent">Seguinte</Link>
+                                                ) : <span />}
+                                            </nav>
+                                        )}
                                     </div>
+                                ) : filters.q ? (
+                                    <p role="status" className="text-center py-12 text-neutral-700 text-lg">
+                                        Nenhum documento com «{filters.q}» no nome.
+                                    </p>
                                 ) : (
                                     <div className="text-center py-12">
-                                        <p className="text-gray-500 text-lg">
+                                        <p className="text-neutral-600 text-lg">
                                             Ainda não há documentos criados.
                                         </p>
-                                        <Link href={route("documents.create")} className="mt-4 inline-block">
-                                            <PrimaryButton>Criar Primeiro Documento</PrimaryButton>
-                                        </Link>
+                                        <PrimaryButton href={route("documents.create")} className="mt-4 inline-block">Criar Primeiro Documento</PrimaryButton>
                                     </div>
                                 )}
                             </div>
@@ -187,10 +233,10 @@ export default function DocumentsIndex({ auth, documents, users }) {
                     {previewDoc && (
                         <div className="p-6">
                             <div className="flex justify-between items-center mb-4">
-                                <h3 className="text-lg font-semibold text-gray-900">{previewDoc.name}</h3>
+                                <h3 className="text-lg font-semibold text-neutral-900">{previewDoc.name}</h3>
                                 <button
                                     onClick={() => setPreviewDoc(null)}
-                                    className="text-gray-400 hover:text-gray-600"
+                                    className="text-neutral-600 hover:text-neutral-700"
                                 >
                                     <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12" />
@@ -201,14 +247,19 @@ export default function DocumentsIndex({ auth, documents, users }) {
                                 {isPdfFile(previewDoc) ? (
                                     <iframe
                                         src={route('documents.view', previewDoc.id)}
-                                        className="w-full h-[70vh] border rounded"
+                                        className="w-full h-[70vh] border rounded-lg"
                                         title={previewDoc.name}
                                     />
+                                ) : failedPreviewId === previewDoc.id ? (
+                                    <p className="py-12 text-center text-sm text-neutral-600">
+                                        Não foi possível mostrar este ficheiro. Contacte o suporte.
+                                    </p>
                                 ) : (
                                     <img
                                         src={route('documents.view', previewDoc.id)}
                                         alt={previewDoc.name}
-                                        className="max-w-full max-h-[70vh] object-contain rounded"
+                                        onError={() => setFailedPreviewId(previewDoc.id)}
+                                        className="max-w-full max-h-[70vh] object-contain rounded-lg"
                                     />
                                 )}
                             </div>
@@ -221,7 +272,7 @@ export default function DocumentsIndex({ auth, documents, users }) {
                                 </a>
                                 <button
                                     onClick={() => setPreviewDoc(null)}
-                                    className="bg-gray-500 hover:bg-gray-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
+                                    className="bg-neutral-500 hover:bg-neutral-700 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
                                 >
                                     Fechar
                                 </button>

@@ -15,7 +15,7 @@ import { FaExclamationTriangle, FaInfoCircle, FaPrint } from "react-icons/fa";
  */
 export default function CpcvPrint({ process, sections = [], clauses = [], deal_is_live, deal_status_label, changes_since_snapshot = [], viewer_is_validator = false }) {
     const missing = sections.flatMap((s) => s.lines).filter((l) => l.missing).length;
-    // Place and date close the contract, under the signatures — not a section at the top.
+    // Place and date belong to the closing block with the signatures.
     const signing = sections.find((s) => s.key === "signing");
     const body = sections.filter((s) => s.key !== "signing");
     const place = signing?.lines.find((l) => l.field === "signing_place");
@@ -32,18 +32,18 @@ export default function CpcvPrint({ process, sections = [], clauses = [], deal_i
                 }
             `}</style>
 
-            <div className="min-h-screen bg-gray-100 py-6 px-3 sm:px-6 print:p-0 print:bg-white">
+            <div className="min-h-screen bg-neutral-50 py-6 px-3 sm:px-6 print:p-0 print:bg-white">
                 <div className="mx-auto w-full max-w-[210mm]">
                     <div className="print:hidden mb-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                         <div className="min-w-0">
                             <p className="font-extrabold text-primary text-lg">CPCV — minuta</p>
-                            <p className="text-xs text-gray-500">Processo N° {process.number}</p>
+                            <p className="text-xs text-neutral-600">Processo N° {process.number}</p>
                         </div>
                         <div className="flex flex-col sm:flex-row gap-2">
                             <button
                                 type="button"
                                 onClick={() => window.print()}
-                                className="w-full sm:w-auto bg-accent text-white px-6 py-2.5 rounded-full text-sm font-bold hover:bg-accent-hover inline-flex items-center justify-center gap-2"
+                                className="w-full sm:w-auto bg-accent text-accent-foreground px-6 py-2.5 rounded-full text-sm font-bold hover:bg-accent-hover inline-flex items-center justify-center gap-2"
                             >
                                 <FaPrint className="w-3.5 h-3.5" />
                                 Imprimir / guardar em PDF
@@ -52,7 +52,7 @@ export default function CpcvPrint({ process, sections = [], clauses = [], deal_i
                     </div>
 
                     {missing > 0 ? (
-                        <p className="print:hidden mb-3 text-sm text-amber-900 bg-amber-50 border-l-8 border-accent rounded-xl px-4 py-3 flex items-start gap-2">
+                        <p className="print:hidden mb-3 text-sm text-amber-900 bg-amber-50 border-l-8 border-accent rounded-2xl px-4 py-3 flex items-start gap-2">
                             <FaExclamationTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" />
                             <span>
                                 <strong className="block">Minuta — não é para assinar tal como está.</strong>
@@ -62,7 +62,7 @@ export default function CpcvPrint({ process, sections = [], clauses = [], deal_i
                         </p>
                     ) : (
                         // Complete: nothing is wrong any more, only the validation is left — information, not an alert.
-                        <p className="print:hidden mb-3 text-sm text-blue-900 bg-blue-50 border-l-8 border-blue-500 rounded-xl px-4 py-3 flex items-start gap-2">
+                        <p className="print:hidden mb-3 text-sm text-blue-900 bg-blue-50 border-l-8 border-blue-500 rounded-2xl px-4 py-3 flex items-start gap-2">
                             <FaInfoCircle className="w-4 h-4 mt-0.5 flex-shrink-0" />
                             <span>
                                 <strong>Minuta completa.</strong>{" "}
@@ -72,14 +72,14 @@ export default function CpcvPrint({ process, sections = [], clauses = [], deal_i
                     )}
 
                     {deal_is_live === false && (
-                        <p className="print:hidden mb-3 text-sm text-red-800 bg-red-50 border-l-8 border-red-500 rounded-xl px-4 py-3 flex items-start gap-2">
+                        <p className="print:hidden mb-3 text-sm text-red-800 bg-red-50 border-l-8 border-red-500 rounded-2xl px-4 py-3 flex items-start gap-2">
                             <FaExclamationTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" />
                             <span>A proposta em que este CPCV assenta está <strong>{(deal_status_label || "").toLowerCase()}</strong>. Fala com a Gestora de Crédito antes de o usar.</span>
                         </p>
                     )}
 
                     {changes_since_snapshot.length > 0 && (
-                        <div className="print:hidden mb-3 text-sm text-amber-900 bg-amber-50 border-l-8 border-accent rounded-xl px-4 py-3">
+                        <div className="print:hidden mb-3 text-sm text-amber-900 bg-amber-50 border-l-8 border-accent rounded-2xl px-4 py-3">
                             <p className="font-bold flex items-start gap-2">
                                 <FaExclamationTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" />
                                 <span>O negócio mudou desde que as cláusulas foram escritas. Relê-as antes de imprimir.</span>
@@ -92,16 +92,16 @@ export default function CpcvPrint({ process, sections = [], clauses = [], deal_i
                         </div>
                     )}
 
-                    <article className="cpcv-sheet bg-white shadow-lg rounded-xl px-5 py-8 sm:px-14 sm:py-12 text-[13px] sm:text-sm leading-relaxed text-black">
+                    <article className="cpcv-sheet bg-white shadow-lg rounded-2xl px-5 py-8 sm:px-14 sm:py-12 text-[13px] sm:text-sm leading-relaxed text-black">
                         <h1 className="text-center text-lg sm:text-xl font-black uppercase tracking-wide">Contrato-Promessa de Compra e Venda</h1>
 
                         {body.map((section) => (
                             <section key={section.key} className="mt-7 break-inside-avoid">
-                                <h2 className="font-extrabold uppercase text-xs tracking-wider text-gray-700 border-b border-gray-300 pb-1">{section.title}</h2>
+                                <h2 className="font-extrabold uppercase text-xs tracking-wider text-neutral-800 border-b border-neutral-200 pb-1">{section.title}</h2>
                                 <dl className="mt-2 grid grid-cols-1 sm:grid-cols-[minmax(0,14rem)_1fr] gap-x-4 gap-y-1">
                                     {section.lines.map((line) => (
                                         <div key={line.label} className="contents">
-                                            <dt className="text-gray-600">{line.label}</dt>
+                                            <dt className="text-neutral-700">{line.label}</dt>
                                             <dd className={`mb-1.5 sm:mb-0 break-words ${line.missing ? "text-amber-800 print:text-black italic" : "font-bold"}`}>{line.value}</dd>
                                         </div>
                                     ))}
@@ -110,7 +110,7 @@ export default function CpcvPrint({ process, sections = [], clauses = [], deal_i
                         ))}
 
                         <section className="mt-8">
-                            <h2 className="font-extrabold uppercase text-xs tracking-wider text-gray-700 border-b border-gray-300 pb-1">Cláusulas</h2>
+                            <h2 className="font-extrabold uppercase text-xs tracking-wider text-neutral-800 border-b border-neutral-200 pb-1">Cláusulas</h2>
                             {clauses.length === 0 ? (
                                 <p className="mt-3 italic text-amber-800 print:text-black">[Ainda não há cláusulas — acrescenta-as no cartão CPCV do processo.]</p>
                             ) : (
@@ -127,18 +127,21 @@ export default function CpcvPrint({ process, sections = [], clauses = [], deal_i
                             )}
                         </section>
 
-                        <section className="mt-12 grid grid-cols-1 sm:grid-cols-2 gap-10 break-inside-avoid">
-                            {["O promitente-vendedor", "O promitente-comprador"].map((who) => (
-                                <div key={who} className="text-center">
-                                    <div className="border-t border-black pt-2 mt-10">{who}</div>
-                                </div>
-                            ))}
+                        {/* No papel, o local e a data precedem as assinaturas no mesmo bloco. */}
+                        <section className="mt-12 print:mt-8 flex flex-col break-inside-avoid">
+                            <p className="mt-8 print:mt-0 text-neutral-700">
+                                Local e data:{" "}
+                                <span className={place?.missing ? "text-amber-800 print:text-black italic" : "text-black"}>{place?.value ?? "[a preencher]"}</span>,{" "}
+                                <span className={date?.missing ? "text-amber-800 print:text-black italic" : "text-black"}>{date?.value ?? "[a preencher]"}</span>
+                            </p>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-10 print:mt-4">
+                                {["O promitente-vendedor", "O promitente-comprador"].map((who) => (
+                                    <div key={who} className="text-center">
+                                        <div className="border-t border-black pt-2 mt-10">{who}</div>
+                                    </div>
+                                ))}
+                            </div>
                         </section>
-                        <p className="mt-8 text-gray-600">
-                            Local e data:{" "}
-                            <span className={place?.missing ? "text-amber-800 print:text-black italic" : "text-black"}>{place?.value ?? "[a preencher]"}</span>,{" "}
-                            <span className={date?.missing ? "text-amber-800 print:text-black italic" : "text-black"}>{date?.value ?? "[a preencher]"}</span>
-                        </p>
                     </article>
                 </div>
             </div>

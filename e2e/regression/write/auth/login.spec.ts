@@ -8,6 +8,10 @@ import { e2eEmail } from '../../../helpers/test-data.helper';
 import { dismissHomepagePopups } from '../../../helpers/homepage.helper';
 import { mockApiSlow } from '../../../helpers/api-mock.helper';
 
+/** lang/pt/passwords.php `sent` — a resposta neutra da recuperação (LF-100369 G9). */
+const RESET_LINK_SENT =
+  'Se este email estiver registado na plataforma, vai receber uma mensagem com um link para redefinir a palavra-passe.';
+
 // Login / logout / recuperação de password / teclado. Cada teste inicia a sua
 // própria sessão com a conta do Consultor (a sessão guardada pelo setup não é
 // tocada: o logout do Laravel só invalida a sessão corrente).
@@ -21,7 +25,7 @@ test.describe('Autenticação', () => {
   const consultant = credentials('consultant', 'write');
   test.skip(!consultant, 'Sem credenciais do Consultor');
 
-  test('login com credenciais válidas leva à página inicial', async ({ page, pageErrors }) => {
+  test('login com credenciais válidas leva à página inicial', { tag: '@predeploy' }, async ({ page, pageErrors }) => {
     const login = new LoginPage(page);
     await login.open();
     await login.login(consultant!.email, consultant!.password);
@@ -59,7 +63,7 @@ test.describe('Autenticação', () => {
     await login.expectLoggedIn();
   });
 
-  test('logout pelo menu da conta termina a sessão', async ({ page }) => {
+  test('logout pelo menu da conta termina a sessão', { tag: '@predeploy' }, async ({ page }) => {
     const login = new LoginPage(page);
     await login.open();
     await login.login(consultant!.email, consultant!.password);
@@ -77,28 +81,24 @@ test.describe('Autenticação', () => {
     await expect(login.email()).toBeVisible();
   });
 
-  test('recuperar password: pedido para uma conta existente confirma o envio', async ({ page }) => {
-    // A staging envia email para o log (MAIL_MAILER=log). O Laravel aceita um
-    // pedido por minuto por conta; o segundo, dentro do minuto, responde
-    // «aguarde» — continua a ser «pedido aceite para uma conta existente»
-    // (o link já foi enviado), por isso as duas frases são o mesmo estado.
+  test('recuperar password: pedido para uma conta existente confirma o envio', { tag: '@predeploy' }, async ({ page }) => {
+    // A staging envia email para o log (MAIL_MAILER=log). Desde o LF-100369 G9
+    // a resposta é a mesma frase neutra para uma conta que existe, para uma
+    // que não existe e para o pedido repetido dentro do minuto (travado):
+    // PasswordResetLinkController::store → passwords.sent.
     await gotoReady(page, '/recuperar-password');
     await page.locator('#email').fill(consultant!.email);
-    await page.getByRole('button', { name: 'Enviar Email' }).click();
-    await expect(
-      page.getByText(
-        /^(Enviámos um email com link para recuperação da password!|Por favor aguarde antes de tentar novamente\.)$/,
-      ),
-    ).toBeVisible();
+    await page.getByRole('button', { name: 'Enviar link' }).click();
+    await expect(page.getByRole('status')).toHaveText(RESET_LINK_SENT);
     await expect(page.getByText('Utilizador não está registado na nossa plataforma.')).toHaveCount(0);
   });
 
-  test('o link «Esqueci a minha password» abre a recuperação', async ({ page }) => {
+  test('o link «Esqueci-me da palavra-passe» abre a recuperação', async ({ page }) => {
     const login = new LoginPage(page);
     await login.open();
-    await page.getByRole('link', { name: 'Esqueci a minha password' }).click();
+    await page.getByRole('link', { name: 'Esqueci-me da palavra-passe' }).click();
     await expect(page).toHaveURL(/\/recuperar-password$/);
-    await expect(page.getByRole('button', { name: 'Enviar Email' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Enviar link' })).toBeVisible();
   });
 
   test('três cliques em «Login» com o servidor lento enviam um só pedido', async ({ page }) => {
@@ -124,13 +124,14 @@ test.describe('Autenticação', () => {
 
   // ---- Problemas conhecidos (KNOWN-BUGS.md). Ficam verdes quando corrigidos. ----
 
-  test.fail('B2 — o menu da conta abre com o teclado', async ({ page }) => {
+  // Corrigidos no LF-100369 (B2, C1, C3, G9): ficam como testes normais.
+  test('B2 — o menu da conta abre com o teclado', async ({ page }) => {
     const login = new LoginPage(page);
     await login.open();
     await login.login(consultant!.email, consultant!.password);
     await login.expectLoggedIn();
     await dismissHomepagePopups(page);
-    const trigger = page.getByRole('button', { name: /conta|menu/i }).locator('visible=true');
+    const trigger = new AccountMenu(page).trigger();
     await trigger.focus();
     await page.keyboard.press('Enter');
     await expect(page.getByRole('button', { name: 'Terminar Sessão' })).toBeVisible();
@@ -138,47 +139,52 @@ test.describe('Autenticação', () => {
     await expect(page.getByRole('button', { name: 'Terminar Sessão' })).toBeHidden();
   });
 
-  test.fail('C1 — os campos do login têm nome acessível', async ({ page }) => {
+  test('C1 — os campos do login têm nome acessível', async ({ page }) => {
     const login = new LoginPage(page);
     await login.open();
-    await expect(page.getByLabel('Email')).toBeVisible();
-    await expect(page.getByLabel('Password', { exact: true })).toBeVisible();
+    await expect(page.getByLabel('Email', { exact: true })).toBeVisible();
+    await expect(page.getByLabel('Palavra-passe', { exact: true })).toBeVisible();
   });
 
-  test.fail('C3 — o botão de mostrar a password tem nome em pt-PT', async ({ page }) => {
+  test('C3 — o botão de mostrar a password tem nome em pt-PT', async ({ page }) => {
     const login = new LoginPage(page);
     await login.open();
     await expect(page.getByRole('button', { name: /mostrar/i })).toBeVisible();
   });
 
-  test.fail('B1 — o campo com foco tem indicador visível', async ({ page }) => {
+  test('B1 — o campo com foco tem indicador visível', async ({ page }) => {
     const login = new LoginPage(page);
     await login.open();
-    // Hoje o foco muda a cor de uma borda que não existe (border-none) e
-    // desenha um anel de 0 px: nada se vê. Um indicador conta se for um
+    // Corrigido no LF-100369: o anel é desenhado na caixa à volta do campo
+    // (`has-[input:focus]:ring-2` no LoginInput), não no <input> (que é
+    // border-none / ring-0). Por isso conta o campo OU a caixa que o envolve
+    // (avô: LoginInput > TextInput > input). Um indicador conta se for um
     // contorno, uma sombra ou uma borda com largura e cor visíveis.
     const indicatorVisible = () =>
-      login.email().evaluate((el) => {
-        const s = getComputedStyle(el);
-        const opaque = (c: string) => !/rgba\([^)]*,\s*0\)/.test(c) && c !== 'transparent';
-        const outline = s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0 && opaque(s.outlineColor);
-        const shadow = s.boxShadow
-          .split(/,(?![^(]*\))/)
-          .some((sh) => opaque(sh) && /\s[1-9]\d*(\.\d+)?px/.test(sh.replace(/rgba?\([^)]*\)/, '')));
-        const border = s.borderStyle !== 'none' && parseFloat(s.borderWidth) > 0 && opaque(s.borderColor);
-        return outline || shadow || border;
-      });
+      login.email().evaluate((input) =>
+        [input, input.parentElement, input.parentElement?.parentElement].some((el) => {
+          if (!el) return false;
+          const s = getComputedStyle(el);
+          const opaque = (c: string) => !/rgba\([^)]*,\s*0\)/.test(c) && c !== 'transparent';
+          const outline = s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0 && opaque(s.outlineColor);
+          const shadow = s.boxShadow
+            .split(/,(?![^(]*\))/)
+            .some((sh) => opaque(sh) && /\s[1-9]\d*(\.\d+)?px/.test(sh.replace(/rgba?\([^)]*\)/, '')));
+          const border = s.borderStyle !== 'none' && parseFloat(s.borderWidth) > 0 && opaque(s.borderColor);
+          return outline || shadow || border;
+        }),
+      );
     await login.email().focus();
     await expect(login.email()).toBeFocused();
     expect(await indicatorVisible()).toBe(true);
   });
 
-  test.fail('G9 — recuperar password não revela se a conta existe', async ({ page }) => {
+  test('G9 — recuperar password não revela se a conta existe', async ({ page }) => {
     await gotoReady(page, '/recuperar-password');
     await page.locator('#email').fill(e2eEmail('nao-existe'));
-    await page.getByRole('button', { name: 'Enviar Email' }).click();
+    await page.getByRole('button', { name: 'Enviar link' }).click();
     // Mensagem neutra, igual à de uma conta existente.
-    await expect(page.getByText(/Se o email estiver registado/i)).toBeVisible();
+    await expect(page.getByRole('status')).toHaveText(RESET_LINK_SENT);
     await expect(page.getByText('Utilizador não está registado na nossa plataforma.')).toHaveCount(0);
   });
 });

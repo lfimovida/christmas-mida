@@ -20,7 +20,7 @@ Na área **Gestão de Crédito** da Página Inicial, através do cartão **Proce
 | **Consultor** | Origina o processo (emissão de financiamento ou site) e acompanha. Não altera etapa, prioridade nem lado pendente; pode escrever notas e carregar documentos. | `/processos`, detalhe do processo |
 | **Gestor(a) de Crédito** | É quem trata do processo: valida documentos, envia aos bancos, preenche o mapa de simulações, carrega FINEs, envia o relatório ao cliente e fecha o processo. Vê apenas os processos que lhe estão atribuídos (ou que criou). | Detalhe do processo |
 | **Super Gestor(a) de Crédito** | Vê tudo. Faz a triagem dos processos sem gestor(a), atribui gestor(a), pode eliminar processos. | `/processos` (visão global) |
-| **CEO** | Acesso global, igual à Super Gestora. | `/processos` |
+| **CEO** | Acesso global, igual à Super Gestora (também pode eliminar processos). | `/processos` |
 | **Diretor(a) de Distrito Júnior** | Vê o agrupamento por Gestor(a) de Crédito e a fila "Sem Gestor(a)" da sua estrutura, e pode atribuir gestor(a) dentro dela. | `/processos` |
 | **Direção Financeira** | Consulta os processos e trata da escrituração financeira (registo do financiamento). | `/processos`, `/financeira/escriturados` |
 | **Parceiro de Negócio** | É um contacto associado ao processo, não um utilizador. Só recebe emails de notas. | — |
@@ -93,6 +93,10 @@ No detalhe do processo, o cartão de cada titular mostra o estado do RGPD, a dat
 | Um titular falha e o outro já tinha assinado | O titular que assinou | *O teu financiamento foi recusado* |
 
 > Um cliente que já assinou pode **retirar o consentimento** mais tarde, a partir do rodapé dos emails. Nesse caso o processo é recusado e os dados pessoais, documentos e notas são apagados/anonimizados — exceto se já existir um financiamento escriturado, por obrigação legal de conservação.
+>
+> Num processo com **2.º titular**, basta um dos titulares retirar o consentimento para os dados do processo serem apagados. Se o outro titular abrir depois o link para retirar também, vê a mensagem *"O consentimento deste processo já foi retirado e os dados já foram apagados. Não é preciso fazer mais nada."* — não precisa de fazer mais nada.
+>
+> O aviso que a equipa recebe depois de uma retirada mostra só o número do processo e as datas, sem o nome nem o email do titular.
 
 ### 4. O cliente submete os documentos
 
@@ -102,7 +106,7 @@ O cliente carrega os ficheiros na página pública e prime **Submeter documentos
 
 Do lado da equipa, no detalhe do processo:
 
-- **Reenviar Pedido** — volta a enviar o pedido de documentos ao cliente;
+- **Reenviar Pedido** — volta a enviar o pedido de documentos ao cliente. Se o processo já passou de **Documentos requisitados**, abre-se a janela **Reenviar pedido de documentos**, que pergunta o que fazer à etapa: **Reenviar apenas** (a etapa não muda) ou **Reenviar e devolver o processo a Documentos requisitados** (o processo volta a essa etapa e os 30 dias do cliente recomeçam nesse dia). Depois de terminada a fase de documentos, só existe a opção de devolver. Depois do envio aos bancos, **só a gestão de crédito** (CEO, Super Gestor(a) de Crédito e a Gestor(a) de Crédito do processo) pode devolver o processo — as outras pessoas deixam de ver essa opção;
 - **Lembrar cliente (N em falta)** — envia um lembrete manual; depois de saber, o botão passa a **Lembrado hoje** (no máximo um por processo por dia);
 - **Outros Documentos** — permite à equipa anexar documentos ao processo. Estes ficheiros ficam disponíveis para envio aos bancos, mas **não entram no ciclo de validação** nem desbloqueiam o botão de submissão do cliente.
 
@@ -152,7 +156,7 @@ No **primeiro envio real**, o processo passa sozinho a **Simulação banco**. Ra
 
 No cartão **Comunicação com os Bancos**:
 
-- **Lembretes** — os lembretes diários aos bancos são **opcionais e por processo**. Nada sai sozinho enquanto não escolheres uma hora e ligares a cadência. A partir daí, sai um lembrete todos os dias úteis, só aos bancos que ainda não responderam.
+- **Lembretes** — os lembretes diários aos bancos são **opcionais e por processo**. Nada sai sozinho enquanto não escolheres uma hora e ligares a cadência. A partir daí, sai um lembrete com a frequência que escolheres ao lado da hora — todos os dias úteis (por omissão), de 2 em 2 dias úteis, 2× por semana (de 3 em 3 dias úteis) ou semanal —, só aos bancos que ainda não responderam. A caixa mostra a data do próximo.
 - **Marcar resposta** / **Todos os bancos responderam** — regista as respostas. Marcar o último banco desliga a automação, mas **não fecha o canal**: continuas a poder enviar.
 - **Personalizar Email** — escreve o texto do envio; separa claramente "enviar agora" de "agendar".
 - **Histórico de Emails com os Bancos** — mostra cada envio, para que banco e **que documentos** seguiram.
@@ -217,6 +221,9 @@ Depois da escritura, a Direção Financeira regista o financiamento em `/finance
 | Situação | Para quem | Assunto |
 |---|---|---|
 | Qualquer gravação de etapa | Gestão de Crédito, quem criou e superior | *Estado do Financiamento: {nova etapa}* |
+| Escrituras Agendada (desligado por omissão — liga-se em Definições de Email) | Cliente | *Escritura agendada — os contactos do teu gestor no banco* (nome, telefone e email do gestor do banco escolhido) |
+| Escrituras Agendada | Consultor do processo | *Escritura agendada — contactos do gestor do banco — Processo {nº}* |
+| Escrituras Agendada sem gestor registado | Ninguém: quem mudou a etapa vê o aviso e fica uma linha no histórico | — preenche os Dados do Gestor Responsável (Bancos Mutuantes) |
 | Escriturado | Gestão de Crédito, quem criou e superior | *Processo de financiamento escriturado — {nº}* |
 | Escriturado | Cliente | *O teu financiamento foi escriturado* (agradecimento e pedido de avaliação) |
 | Cancelado / Descontinuado | Gestão de Crédito, quem criou e superior | *Processo de financiamento cancelado — {nº}* / *… descontinuado — {nº}* |
@@ -249,7 +256,7 @@ As etapas com **cadeado** não se marcam à mão: são o resultado de uma ação
 
 > **Novo** e **RGPD Submetido** só aparecem na grelha de etapas quando são mesmo o estado atual do processo — de resto ficam escondidos, porque nenhum processo novo pára ali. **Recusado RGPD** nunca é oferecido: não se marca à mão em circunstância nenhuma.
 >
-> Num processo fechado (recusado, cancelado, descontinuado ou escriturado) a única alteração possível é **acrescentar notas**. Continuas a poder consultar o processo, descarregar os documentos e ver o registo de emails.
+> Num processo fechado (recusado, cancelado, descontinuado ou escriturado) a única alteração possível é **acrescentar notas**. Continuas a poder consultar o processo, descarregar os documentos e ver a **Comunicação do processo**.
 >
 > Processos antigos, anteriores ao fluxo online (sem consentimento registado), não têm cadeados: nesses, as seis etapas automáticas ficam desbloqueadas e a equipa marca-as à mão. As etapas finais (**Escriturado**, **Cancelado**, **Descontinuado**) continuam a exigir a permissão de fecho.
 
@@ -314,22 +321,49 @@ Os títulos das listas aparecem em maiúsculas — **POR PRIORIDADE**, **POR ETA
 
 ![Detalhe do processo: responsáveis e pendências](/img/manual/processos-de-credito-detalhe.png)
 
-## Notas do processo
+## Comunicação do processo
 
-O cartão **Notas sobre o processo** é a conversa interna do processo. Ao escrever uma nota escolhes **a quem** a atribuis e **por que via** entregas o alerta — em ambos os casos são caixas de seleção, e podes marcar mais do que uma.
+A caixa **Comunicação do processo** junta, numa só linha do tempo, tudo o que se disse sobre o processo: as notas da equipa, as mensagens de WhatsApp, os emails ao cliente e às pessoas envolvidas, as respostas do cliente e os emails que a plataforma envia sozinha. As entradas aparecem da mais recente para a mais antiga e a caixa atualiza-se sozinha. Cada pessoa só vê o que já podia ver no processo.
 
-- **A quem queres atribuir esta nota?** — Cliente, Parceiro de Negócio e o interlocutor interno, cujo rótulo depende de quem escreve: **Gestora de Crédito** quando é o Consultor a escrever, **Consultor** quando é a Gestão de Crédito ou o CEO.
-- **Por que via queres que seja entregue um alerta desta nota?** — **Email**, **Site (apenas consultor)** ou **Site (apenas gestora de crédito)** — de novo conforme quem escreve — e **Todos**.
+![Comunicação do processo: os três botões, os filtros e a linha do tempo](/img/manual/processos-de-credito-comunicacao.png)
 
-![Notas do processo](/img/manual/processos-de-credito-notas.png)
+### Escrever
 
-Cada nota envia o email *Nova nota no processo de financiamento {nº}* à Gestão de Crédito, ao CEO, a quem criou o processo e ao superior — nunca ao próprio autor. Se escolheres o Cliente ou o Parceiro como destino, esses recebem uma versão própria da nota.
+No topo da caixa há três botões:
 
-## Registo de emails
+- **Criar nota** — abre o formulário da nota (ver abaixo).
+- **Enviar WhatsApp** — abre o mesmo formulário, já preparado para seguir por WhatsApp para o cliente. Só se pode escrever ao cliente por WhatsApp nas 24 horas seguintes a uma mensagem dele (regra da Meta) e se ele autorizou o WhatsApp. Quando não é possível, o botão fica cinzento; passa o rato por cima para ver porquê e o que fazer em alternativa.
+- **Enviar email** — abre a janela **Enviar email ao cliente**: escolhes os titulares (o 2.º titular é opcional), os bancos do processo e, em **Cópia**, o consultor; escreves o **Assunto** e a **Mensagem** e, se vês os documentos do processo, podes **Carregar ficheiro** ou anexar **Documentos do processo**. O topo da janela diz por onde o email sai. Cada titular recebe o seu email com o botão **Responder com o documento assinado**, que funciona sem login durante os dias indicados na janela; a cópia ao consultor e os emails aos bancos seguem sem esse botão.
 
-O cartão **Emails enviados** mostra, por ordem, todos os emails que saíram deste processo — assunto, destinatário e data. É o sítio para confirmares se um pedido chegou ao cliente antes de voltares a insistir.
+Se o titular retirou o consentimento RGPD, o envio de emails fica bloqueado e o botão explica porquê.
 
-![Registo dos emails enviados no processo](/img/manual/processos-de-credito-emails.png)
+### A nota
+
+Ao escrever uma nota escolhes **a quem** a atribuis e **por que via** entregas o alerta — em ambos os casos são caixas de seleção, e podes marcar mais do que uma.
+
+- **A quem queres atribuir esta nota?** — o interlocutor interno, cujo rótulo depende de quem escreve (**Gestora de Crédito** quando é o Consultor a escrever, **Consultor** quando é a Gestão de Crédito ou o CEO), **Cliente** e **Parceiro de Negócio** (só quando o processo tem um parceiro associado).
+- **Por que via queres que seja entregue um alerta desta nota?** — **Email**, **Site (apenas …)** para o interlocutor interno e **WhatsApp (só ao cliente)**. Com o WhatsApp podes juntar um anexo para o cliente (PDF ou imagem JPG/PNG).
+
+Grava com **Adicionar Nota** (ou **Anular** para desistir). Cada nota envia o email *Nova nota no processo de financiamento {nº}* à Gestão de Crédito, ao CEO, a quem criou o processo e ao superior — nunca ao próprio autor. Se escolheres o Cliente ou o Parceiro como destino, esses recebem uma versão própria da nota.
+
+### Filtrar e procurar
+
+Por baixo dos botões estão os filtros **Tudo**, **Notas**, **WhatsApp**, **Emails** e **Automáticos**, cada um com o número de entradas:
+
+- **Emails** — os emails enviados ao cliente pelo botão **Enviar email**, as respostas do cliente pelo link e os emails da **caixa de email** que estão ligados ao processo.
+- **Automáticos** — os emails que a plataforma envia sozinha (pedidos de RGPD e de documentos, lembretes, mudanças de etapa, relatório, avisos à equipa). É aqui que confirmas se um pedido chegou ao cliente antes de voltares a insistir.
+
+Podes ainda pesquisar no texto e filtrar por sentido (**Recebidos**, **Enviados**, **Notas internas**), por pessoa e por período (**Hoje**, **Últimos 7 dias**, **Últimos 30 dias** ou **Escolher datas…**). Cada entrada diz quem a escreveu, por que via saiu e para quem. Um envio que falhou mostra **Não foi enviado:** e o motivo. Usa **Mais antigos** para carregar as entradas anteriores e **Expandir tudo** para abrir o texto completo.
+
+### Respostas do cliente
+
+Quando o cliente devolve um documento pelo botão **Responder com o documento assinado**, a resposta aparece na linha do tempo, em **Emails**, com o nome do ficheiro e o estado (**Por validar**, **Validado**, **Rejeitado**). Usa **Ver** para abrir o documento e **Validar** para o aceitar. Enquanto houver documentos assinados por validar, o número aparece ao lado dos botões. No email enviado, **Fechar link** impede o titular de enviar mais ficheiros por esse link.
+
+## Eliminar um processo
+
+O botão **Eliminar Processo**, no topo do detalhe, só aparece ao **CEO** e à **Super Gestor(a) de Crédito**. Pede confirmação e não se pode desfazer.
+
+Além do processo, apaga tudo o que lhe pertence: os titulares, os documentos e a pasta de ficheiros do processo, as notas, o mapa de simulações e as FINEs, as mensagens de WhatsApp, os emails ao cliente e aos bancos, o registo de emails enviados, os consentimentos RGPD por assinar ou assinados e as notificações da equipa sobre o processo. Ficam apenas os registos de consentimentos recusados ou retirados, que servem de prova e já estão anonimizados.
 
 ## Rotinas automáticas
 
@@ -343,7 +377,7 @@ O cartão **Emails enviados** mostra, por ordem, todos os emails que saíram des
 ## Dicas
 
 - Os filtros por consultor e por gestor(a) mostram apenas quem tem pendências — usa-os para priorizar o acompanhamento.
-- Antes de reenviares seja o que for, confirma no cartão **Emails enviados** se o email anterior já saiu.
+- Antes de reenviares seja o que for, confirma na **Comunicação do processo**, no filtro **Automáticos**, se o email anterior já saiu.
 - Uma devolução de documentos **reinicia o prazo de 30 dias** e apaga a submissão anterior: um processo devolvido e depois esquecido acaba cancelado automaticamente ao 31.º dia.
 - Ao corrigires o email de um titular, o consentimento pendente é substituído e é preciso reenviar o pedido de RGPD.
 - Quase todos os emails do processo podem ser ligados e desligados, e ter os destinatários alterados, em **Configurações de Email** — a exceção é o aviso *Algum banco já respondeu?*, que não tem chave de configuração.

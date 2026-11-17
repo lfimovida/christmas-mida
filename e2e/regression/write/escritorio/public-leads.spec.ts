@@ -29,7 +29,7 @@ test.describe('Simulador de crédito → «quero que um gestor me contacte» →
   let leadPath = '';
   let simulatorOn = false;
 
-  test('o visitante simula, vê os resultados e pede contacto', async ({ browser }) => {
+  test('o visitante simula, vê os resultados e pede contacto', { tag: '@predeploy' }, async ({ browser }) => {
     const { ctx, page, errors } = await visitorPage(browser);
     await gotoReady(page, '/simular-credito');
     // O simulador pode estar desligado nas Definições da staging: nesse caso
@@ -55,19 +55,19 @@ test.describe('Simulador de crédito → «quero que um gestor me contacte» →
     await form.getByRole('button', { name: 'Confirmar pedido' }).click();
 
     await expect(page.getByRole('heading', { name: 'Pedido registado' })).toBeVisible();
-    await expect(page.getByText('Um gestor de crédito vai contactá-lo em breve.')).toBeVisible();
+    await expect(page.getByText('Registámos o seu pedido de contacto.')).toBeVisible();
     expectNoPageErrors(errors);
     await ctx.close();
   });
 
-  test('a lead chega ao Centro de Leads', async ({ page }) => {
+  test('a lead chega ao Centro de Leads', { tag: '@predeploy' }, async ({ page }) => {
     test.skip(!simulatorOn, 'Simulador de crédito desligado nesta staging');
     await gotoReady(page, '/leads');
     leadPath = await openLeadByName(page, visitor);
     await expect(page.getByText(phone).first()).toBeVisible();
   });
 
-  test('limpeza: a lead é apagada pela UI', async ({ browser }) => {
+  test('limpeza: a lead é apagada pela UI', { tag: '@predeploy' }, async ({ browser }) => {
     test.skip(!simulatorOn, 'Simulador de crédito desligado nesta staging');
     test.skip(!canDeleteLeads(), 'Sem credenciais de Gestor(a) de Crédito');
     expect(leadPath).toMatch(/^\/leads\/\d+$/);
@@ -96,7 +96,7 @@ test.describe('Pedido de financiamento (/financiamento) → lead', () => {
     await page.getByRole('button', { name: 'Enviar Pedido' }).click();
 
     await expect(
-      page.getByText('O seu pedido de financiamento foi enviado com sucesso! Entraremos em contacto em breve.'),
+      page.getByText('O seu pedido de financiamento foi registado com sucesso.'),
     ).toBeVisible();
     expectNoPageErrors(errors);
     await ctx.close();

@@ -111,7 +111,8 @@ test.describe('Simuladores públicos', () => {
 
   test('Vida Habitação: formulário até aos resultados', async ({ page, pageErrors }) => {
     await gotoReady(page, '/publico/simular/vida-habitacao');
-    await expect(page.getByText('SIMULADOR VIDA HABITAÇÃO', { exact: true })).toBeVisible();
+    // LF-100369 F2: o título é o <h1> do GuestLayout (em maiúsculas só por CSS).
+    await expect(page.getByRole('heading', { level: 1, name: 'Simulador Vida Habitação', exact: true })).toBeVisible();
 
     // Inputs sem <label> (C1): por `name`.
     await page.locator('input[name="dataNascimento1"]').fill(birthDateForAge(40));
@@ -146,19 +147,14 @@ test.describe('Simuladores públicos', () => {
 
   test('Vida Pleno: formulário até aos resultados', async ({ page, pageErrors }) => {
     await gotoReady(page, '/publico/simular/vida-pleno');
-    await expect(page.getByText('SIMULADOR VIDA PLENO', { exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1, name: 'Simulador Vida Pleno', exact: true })).toBeVisible();
 
-    // A data de nascimento não tem `name` nem <label>: chega-se a ela pelo título do campo.
-    await page
-      .getByText('Data de nascimento da 1º Pessoa Segura', { exact: true })
-      .locator('xpath=ancestor::div[contains(@class,"flex-col")][1]//input[@type="date"]')
-      .fill(birthDateForAge(40));
+    // A data de nascimento não tem `name`; tem <label> (o título do campo).
+    await page.getByLabel('Data de nascimento da 1.ª Pessoa Segura', { exact: true }).fill(birthDateForAge(40));
     // Capital mínimo do produto: 120 000 € (a API recusa abaixo disso).
     await page.locator('input[name="capital"]').fill('150000');
-    // Fracionamento: dropdown próprio (PaymentSplittingSelector), input readonly sem nome.
-    const splitting = page.getByText('Fracionamento', { exact: true }).locator('xpath=following-sibling::div[1]');
-    await splitting.locator('input').click();
-    await splitting.locator('div.cursor-pointer', { hasText: /^Mensal$/ }).click();
+    // Fracionamento: <select> nativo com <label> (LF-100369 B7/B10).
+    await page.getByLabel('Fracionamento', { exact: true }).selectOption({ label: 'Mensal' });
     await page.locator('input[name="date"]').fill(isoInDays(10));
 
     const outcome = await simulate(page, '/publico/simular/vida-pleno');
@@ -210,13 +206,10 @@ test.describe('Simuladores públicos', () => {
 
   test('Saúde: formulário até aos resultados', async ({ page, pageErrors }) => {
     await gotoReady(page, '/publico/simular/saude');
-    await expect(page.getByText('SIMULADOR SAÚDE', { exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1, name: 'Simulador Saúde', exact: true })).toBeVisible();
 
-    // A caixa «Este seguro é para si?» não tem <label>: o clique no texto não a marca.
-    await page
-      .getByText('Este seguro é para si?', { exact: true })
-      .locator('xpath=preceding-sibling::input[@type="checkbox"]')
-      .check();
+    // A caixa «Este seguro é para si?» está dentro do seu <label>.
+    await page.getByRole('checkbox', { name: 'Este seguro é para si?' }).check();
     await page.locator('input[name="policyHolderAge"]').fill('35');
 
     const outcome = await simulate(page, '/publico/simular/saude');
@@ -279,7 +272,7 @@ test.describe('Simuladores públicos', () => {
     expectNoErrorsBut(pageErrors, outcome);
   });
 
-  test('Crédito Habitação: formulário até aos cenários', async ({ page, pageErrors }) => {
+  test('Crédito Habitação: formulário até aos cenários', { tag: '@predeploy' }, async ({ page, pageErrors }) => {
     await gotoReady(page, '/simular-credito');
     await expect(page.getByRole('heading', { name: 'Simulador de Crédito' })).toBeVisible();
 
@@ -307,9 +300,9 @@ test.describe('Simuladores públicos', () => {
     expectNoPageErrors(pageErrors);
   });
 
-  test.fail('D7 — Vida Habitação mostra os erros junto aos campos e foca o primeiro', async ({ page }) => {
-    // D7: o simulador VH valida um campo de cada vez, por toast. Deve mostrar
-    // todos os erros junto aos campos (como o VP, LF-100259) e focar o primeiro.
+  test('D7 — Vida Habitação mostra os erros junto aos campos e foca o primeiro', async ({ page }) => {
+    // D7 corrigido (LF-100369): o VH mostra todos os erros junto aos campos
+    // (como o VP, LF-100259) e foca o primeiro, em vez de um toast por campo.
     await gotoReady(page, '/publico/simular/vida-habitacao');
     await page.getByRole('button', { name: 'Simular', exact: true }).click();
 
@@ -319,9 +312,9 @@ test.describe('Simuladores públicos', () => {
     await expect(page.locator('input[name="prazo"]')).toBeFocused();
   });
 
-  test.fail('D4 — erro da seguradora mostra o bloco de contacto', async ({ page }) => {
-    // D4: quando a seguradora falha o visitante fica num beco sem saída e a
-    // lead perde-se; o painel de erro devia oferecer contacto, como o crédito.
+  test('D4 — erro da seguradora mostra o bloco de contacto', async ({ page }) => {
+    // D4 corrigido (LF-100369): o painel de erro leva ao formulário de contacto
+    // (lib/simulatorFailureContact.js) — um link «Pedir … contacto/contacte».
     await mockApiError(
       page,
       /\/publico\/simular\/vida-pleno$/,
@@ -331,23 +324,19 @@ test.describe('Simuladores públicos', () => {
     );
     await gotoReady(page, '/publico/simular/vida-pleno');
 
-    await page
-      .getByText('Data de nascimento da 1º Pessoa Segura', { exact: true })
-      .locator('xpath=ancestor::div[contains(@class,"flex-col")][1]//input[@type="date"]')
-      .fill(birthDateForAge(40));
+    await page.getByLabel('Data de nascimento da 1.ª Pessoa Segura', { exact: true }).fill(birthDateForAge(40));
     await page.locator('input[name="capital"]').fill('150000');
-    const splitting = page.getByText('Fracionamento', { exact: true }).locator('xpath=following-sibling::div[1]');
-    await splitting.locator('input').click();
-    await splitting.locator('div.cursor-pointer', { hasText: /^Mensal$/ }).click();
+    await page.getByLabel('Fracionamento', { exact: true }).selectOption({ label: 'Mensal' });
     await page.locator('input[name="date"]').fill(isoInDays(10));
     await page.getByRole('button', { name: 'Simular', exact: true }).click();
 
     const panel = insurerErrorPanel(page);
     await expect(panel).toBeVisible();
-    // Uma forma de contacto DENTRO do painel: telefone ou botão de contacto.
+    // Uma forma de contacto DENTRO do painel: telefone, ou link/botão de contacto.
     await expect(
       panel
         .locator('a[href^="tel:"]')
+        .or(panel.getByRole('link', { name: /contact/i }))
         .or(panel.getByRole('button', { name: /contact/i }))
         .first(),
     ).toBeVisible();

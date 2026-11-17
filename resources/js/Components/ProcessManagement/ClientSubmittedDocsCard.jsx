@@ -12,8 +12,8 @@
 //
 // + OtherDocumentsCard: "Outros Documentos" — upload livre com escolha de
 //   categoria e titular + zona drag-drop.
-import React, { useMemo, useState, useRef } from 'react';
-import { router } from '@inertiajs/react';
+import React, { useId, useMemo, useState, useRef } from 'react';
+import { router, usePage } from '@inertiajs/react';
 import { FaChevronDown, FaEye, FaExclamationTriangle, FaEnvelope, FaSpinner, FaPlus } from 'react-icons/fa';
 import { ExternalLink, Trash2 } from 'lucide-react';
 import axios from 'axios';
@@ -23,6 +23,21 @@ import { maybeCompressImage } from '@/lib/compressImage';
 import { validationCounterState } from '@/lib/docValidation';
 import { useCollapseMemory, useCollapsedSectionsMemory } from '@/lib/collapseMemory';
 import { uploadDisabledNotice } from '@/Utils/uploadDisabledNotice';
+import { pressable, PRESSABLE_FOCUS } from "@/lib/pressable";
+import Modal from '@/Components/Modal';
+import { Button } from '@/Components/ui/button';
+import { fieldClass } from '@/lib/fieldStyles';
+import { cn } from '@/lib/utils';
+import { useHolderNouns } from "@/lib/holderNouns";
+import CitizenCardSuggestions, { CitizenCardExtractionAction, CitizenCardExtractionCheckbox, CitizenCardOcrUnavailable, useCitizenCardOcr } from './CitizenCardSuggestions';
+import { citizenCardOcrAccess, citizenCardOcrNeedsReview } from '@/lib/citizenCardOcr';
+
+// On a type whose documents are paused (Documentos Exigidos) no documents
+// request goes out, so the client has no documents page: nothing the team
+// uploads reaches him. The server says so per process.
+function useDocumentsPaused() {
+    return !!usePage().props?.proposal?.fundingProposal?.documents_paused;
+}
 
 // Cores da marca: accent (#EAB849, dourado), primary (#333, escuro).
 const STATUS = {
@@ -34,12 +49,12 @@ const STATUS = {
     // (LF-119, ex.: "Escritura do imóvel" na Transferência). Não pode vestir o
     // vermelho de "Não submetido" de um obrigatório em falta — usa um estilo
     // neutro para o gestor perceber logo que não está à espera de nada.
-    nao_submetido_opcional: { label: 'Opcional — não entregue', dot: 'bg-gray-300', badge: 'bg-gray-100 text-gray-500' },
+    nao_submetido_opcional: { label: 'Opcional — não entregue', dot: 'bg-neutral-200', badge: 'bg-neutral-50 text-neutral-600' },
     // Identification collected at registration that is not a Cartão de Cidadão:
     // on file, outside the validation cycle, so it carries no verdict.
     // Identification kept on file / staff uploads outside the cycle. Only the
     // dot renders (the per-file text is the ProvenanceBadge, "Carregado por X").
-    arquivo:       { label: 'Carregado pela equipa', dot: 'bg-gray-300', badge: 'bg-gray-100 text-gray-600' },
+    arquivo:       { label: 'Carregado pela equipa', dot: 'bg-neutral-200', badge: 'bg-neutral-50 text-neutral-700' },
 };
 
 // The checklist slot the identification lands in is flagged `is_cc_slot` by
@@ -52,6 +67,16 @@ const IDENTITY_TYPE_LABELS = {
     titulo_residencia: 'Título de Residência',
     other: 'Outro Documento',
 };
+
+// LF-100369 B4 — os diálogos deste ficheiro são o Modal partilhado, que sai
+// com animação. Enquanto sai, o estado que o abriu já voltou a null; isto
+// devolve o último valor com que esteve aberto, para o conteúdo não ficar
+// vazio (nem rebentar) durante esses 200 ms.
+function useLastOpen(value) {
+    const ref = useRef(value);
+    if (value) ref.current = value;
+    return value || ref.current;
+}
 
 // The delete confirmation shared by both cards — deleting a document is a hard
 // delete (file removed from storage, row removed from the table), so the warning
@@ -149,8 +174,10 @@ function deleteDocumentDescription(name, { clientVisible = true, canReject = tru
 // A titular's identification before the client submits: Cartão de Cidadão has two
 // sides (front and back), every other type is a single document. Each slot shows
 // the file or, when missing, the control to upload it.
-function IdentitySlots({ files = [], proposalId, holderId, identityType, canUpload, canDelete, onDelete }) {
+export function IdentitySlots({ files = [], proposalId, holderId, identityType, canUpload, canDelete, onDelete, canExtractCitizenCard = false, citizenCardOcrReason = null, offerCitizenCardExtraction = true }) {
     const [uploading, setUploading] = useState(null);
+    const [extractData, setExtractData] = useState(true);
+    const ocr = useCitizenCardOcr(proposalId, holderId, `${identityType}:${canExtractCitizenCard}`);
     const inputRefs = useRef({});
 
     // The type is persisted on the titular, so it survives the files being
@@ -174,6 +201,8 @@ function IdentitySlots({ files = [], proposalId, holderId, identityType, canUplo
 
     const upload = async (file, side) => {
         if (!file || !proposalId || !holderId) return;
+        const token = ocr.begin();
+        const shouldExtract = isTwoSided && extractData && canExtractCitizenCard;
         setUploading(side);
         try {
             const formData = new FormData();
@@ -182,24 +211,25 @@ function IdentitySlots({ files = [], proposalId, holderId, identityType, canUplo
             formData.append('titular_id', holderId);
             formData.append('document_type', idType);
             formData.append('side', side);
-            router.post(route('proposals.cc-documents.upload', { proposalId }), formData, {
-                preserveScroll: true,
-                forceFormData: true,
-                onSuccess: () => handleToast({ message: 'Documento carregado', type: 'success' }),
-                onError: () => handleToast({ message: 'Não foi possível carregar o documento', type: 'error' }),
-                onFinish: () => setUploading(null),
+            const { data } = await axios.post(route('proposals.cc-documents.upload', { proposalId }), formData, {
+                headers: { Accept: 'application/json' },
             });
-        } catch {
+            handleToast({ message: 'Documento carregado', type: 'success' });
+            router.reload({ preserveScroll: true, preserveState: true });
             setUploading(null);
+            if (shouldExtract) void ocr.extract(data.document?.id, token);
+        } catch {
             handleToast({ message: 'Não foi possível carregar o documento', type: 'error' });
+        } finally {
+            setUploading(null);
         }
     };
 
     const row = (key, label, file) => (
-        <div key={key} className="flex items-center gap-3 px-3 sm:px-4 py-3 hover:bg-gray-50">
+        <div key={key} className="flex items-center gap-3 px-3 sm:px-4 py-3 hover:bg-neutral-50">
             <span className="w-32 shrink-0 text-xs font-bold text-primary uppercase">{label}</span>
-            <span className="flex-1 min-w-0 truncate text-sm text-gray-700" title={file?.name}>
-                {file ? file.name : <span className="italic text-gray-400">Por carregar</span>}
+            <span className="flex-1 min-w-0 truncate text-sm text-neutral-800" title={file?.name}>
+                {file ? file.name : <span className="italic text-neutral-600">Por carregar</span>}
             </span>
             <div className="shrink-0 flex items-center gap-2 justify-end">
                 {file ? (
@@ -208,18 +238,18 @@ function IdentitySlots({ files = [], proposalId, holderId, identityType, canUplo
                             href={route('documents.view', file.id)}
                             target="_blank"
                             rel="noreferrer"
-                            className="inline-flex items-center gap-1.5 rounded-full border border-gray-200 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-50 shrink-0"
+                            className="inline-flex items-center gap-1.5 rounded-full border border-neutral-100 bg-white px-3 py-1.5 text-xs font-semibold text-neutral-800 hover:bg-neutral-50 shrink-0"
                         >
-                            <FaEye className="text-accent" /> Visualizar
+                            <FaEye className="text-accent-ink" /> Visualizar
                         </a>
+                        {isTwoSided && canExtractCitizenCard && offerCitizenCardExtraction && <CitizenCardExtractionAction proposalId={proposalId} holderId={holderId} documentId={file.id} />}
                         {canDelete && (
-                            <button
+                            <Button variant="dark" size="sm" className="gap-1.5 shrink-0"
                                 type="button"
-                                onClick={() => onDelete(file)}
-                                className="inline-flex items-center gap-1.5 rounded-full bg-primary px-3 py-1.5 text-xs font-semibold text-white hover:bg-primary-hover shrink-0"
+                                onClick={() => { ocr.begin(); onDelete(file); }}
                             >
-                                <Trash2 size={13} className="text-accent" /> Eliminar
-                            </button>
+                                <Trash2 size={13} className="text-accent-ink" /> Eliminar
+                            </Button>
                         )}
                     </>
                 ) : canUpload ? (
@@ -227,18 +257,17 @@ function IdentitySlots({ files = [], proposalId, holderId, identityType, canUplo
                         <input
                             ref={(el) => { inputRefs.current[key] = el; }}
                             type="file"
-                            accept="image/*,.pdf"
+                            accept={isTwoSided ? '.jpg,.jpeg,.png,.pdf' : 'image/*,.pdf'}
                             className="hidden"
                             onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; upload(f, key); }}
                         />
-                        <button
+                        <Button variant="primary" size="sm" className="gap-1.5 shrink-0"
                             type="button"
                             onClick={() => inputRefs.current[key]?.click()}
                             disabled={uploading !== null}
-                            className="inline-flex items-center gap-1.5 rounded-full bg-accent px-3 py-1.5 text-xs font-bold text-white hover:bg-accent-hover disabled:opacity-60 shrink-0"
                         >
                             {uploading === key ? <FaSpinner className="animate-spin" /> : <FaPlus />} Carregar
-                        </button>
+                        </Button>
                     </>
                 ) : null}
             </div>
@@ -246,16 +275,19 @@ function IdentitySlots({ files = [], proposalId, holderId, identityType, canUplo
     );
 
     return (
-        <div className="rounded-xl overflow-hidden border border-gray-100">
+        <div className="rounded-2xl overflow-hidden border border-neutral-50">
             <div className="flex items-center gap-3 bg-neutral-700 px-3 sm:px-4 py-3 text-white">
                 <span className="font-semibold text-sm truncate flex-1">
                     {IDENTITY_TYPE_LABELS[idType] || 'Documento de Identificação'}
                 </span>
             </div>
-            <div className="divide-y divide-gray-100 bg-white">
+            <div className="divide-y divide-neutral-50 bg-white">
+                {isTwoSided && canUpload && canExtractCitizenCard && <CitizenCardExtractionCheckbox checked={extractData} onChange={setExtractData} disabled={!!uploading} />}
+                {isTwoSided && !canExtractCitizenCard && <CitizenCardOcrUnavailable reason={citizenCardOcrReason} />}
                 {slots.map((s) => row(s.side, s.label, fileFor(s.side)))}
                 {extras.map((f) => row(`extra-${f.id}`, 'Enviado pelo cliente', f))}
             </div>
+            {canExtractCitizenCard && <CitizenCardSuggestions state={ocr.state} onConfirm={ocr.confirm} />}
         </div>
     );
 }
@@ -318,7 +350,7 @@ function ProvenanceBadge({ name, role, viaWhatsApp = false }) {
     if (viaWhatsApp) {
         return (
             <span
-                className="text-[11px] leading-tight text-gray-400 inline-block"
+                className="text-xs leading-tight text-neutral-600 inline-block"
                 title={`Recebido do cliente por WhatsApp e guardado por ${name || 'alguém da equipa'}${role ? ` (${role})` : ''}`}
             >
                 Recebido por WhatsApp
@@ -333,7 +365,7 @@ function ProvenanceBadge({ name, role, viaWhatsApp = false }) {
     // Two stacked lines (name, then role) so it fits the fixed "Estado" column
     // instead of overflowing into the file name.
     return (
-        <span className="text-[11px] leading-tight text-gray-400 inline-block" title={full}>
+        <span className="text-xs leading-tight text-neutral-600 inline-block" title={full}>
             {first ? `Carregado por ${first}` : 'Carregado pela equipa'}
             {first && role ? <><br />{role}</> : null}
         </span>
@@ -382,6 +414,10 @@ export default function ClientSubmittedDocsCard({
     showSubmissionChrome = true,
     // Restore identification deleted by mistake: only before the client submits.
     canManageIdentity = false,
+    // The page's permission check; the effective state per titular also needs
+    // citizenCardOcr (backend: feature flag + RGPD consent, #691 F3).
+    canExtractCitizenCard = false,
+    citizenCardOcr = null,
     // Read-only outcome of the whole-documentation verdict.
     approvedAt = null,
     rejectionHistory = [],
@@ -432,6 +468,8 @@ export default function ClientSubmittedDocsCard({
     // null = not on offer; { blocker: null } = ready; { blocker: '…' } = why not yet.
     staffAdvance = null,
 }) {
+    const holderNouns = useHolderNouns();
+    const documentsPaused = useDocumentsPaused();
     const isReturned = !!returnedAt && !showSubmissionChrome;
     // Everything that shows a document's verdict — statuses, dots, column header.
     // Present both while validating and while the documentation sits with the
@@ -535,6 +573,11 @@ export default function ClientSubmittedDocsCard({
     const [finalizing, setFinalizing] = useState(false);
     const [advanceOpen, setAdvanceOpen] = useState(false);
     const [advancing, setAdvancing] = useState(false);
+    // Diálogos (LF-100369 B4): ids dos títulos e o que mostram enquanto fecham.
+    const dialogIds = useId();
+    const shownHistoryTab = useLastOpen(historyTab);
+    const shownValidation = useLastOpen(finalizeOpen && validation?.ready ? validation : null);
+    const shownInvalidate = useLastOpen(invalidateTarget);
 
     const toggleFile = (id) => setSelected((prev) => {
         const next = new Set(prev);
@@ -913,7 +956,7 @@ export default function ClientSubmittedDocsCard({
             ? 'returns'
             : (downloadHistory.length > 0 ? 'downloads' : 'submissions'));
 
-    const btnGold = 'rounded-full bg-accent px-4 py-2 text-xs font-bold text-white hover:bg-accent-hover disabled:opacity-60 transition-colors';
+    const btnGold = 'rounded-full bg-accent px-4 py-2 text-xs font-bold text-accent-foreground hover:bg-accent-hover disabled:opacity-60 transition-colors';
 
     // LF-1110: atalho estático para o portal Hapi (serviço externo, sem
     // SSO/deep-link), pedido na reunião L&F de 27/08. Vive no cabeçalho da
@@ -926,40 +969,82 @@ export default function ClientSubmittedDocsCard({
             target="_blank"
             rel="noopener noreferrer"
             title="Abre o portal Hapi num novo separador"
-            className="inline-flex items-center gap-1.5 rounded-full border border-gray-200 bg-white px-4 py-2 text-xs font-bold text-gray-700 hover:bg-gray-50 transition-colors shrink-0"
+            className="inline-flex items-center gap-1.5 rounded-full border border-neutral-100 bg-white px-4 py-2 text-xs font-bold text-neutral-800 hover:bg-neutral-50 transition-colors shrink-0"
         >
-            <ExternalLink size={13} className="text-accent" /> Portal Hapi
+            <ExternalLink size={13} className="text-accent-ink" /> Portal Hapi
         </a>
     );
 
     // LF-100442 — tudo carregado pela equipa: a gestora pode fechar a fase
     // documental sem esperar pelo cliente. Rendido antes da primeira submissão
     // e também com a documentação devolvida (reject() limpa a submissão), por
-    // isso é definido uma vez, como o atalho do Hapi.
+    // isso é definido uma vez, como o atalho do Hapi. LF-1516: com documentos
+    // em falta fica à vista, desativado, e a nota diz quais.
     const staffAdvanceButton = staffAdvance && (
         <button
             type="button"
             onClick={() => setAdvanceOpen(true)}
             disabled={!!staffAdvance.blocker}
-            className="rounded-full bg-green-600 px-4 py-2 text-xs font-bold text-white hover:bg-green-700 disabled:bg-gray-300 disabled:cursor-not-allowed transition-colors"
+            className="rounded-full bg-green-600 px-4 py-2 text-xs font-bold text-white hover:bg-green-700 disabled:bg-neutral-200 disabled:text-neutral-500 disabled:cursor-not-allowed transition-colors"
         >
             ✓ Avançar para Documentos Aprovados
         </button>
     );
-    const staffAdvanceNote = staffAdvance && (
-        <p className={`mt-2 text-xs text-right ${staffAdvance.blocker ? 'text-amber-700' : 'text-gray-500'}`}>
+    // LF-1516 — o que falta para avançar, agrupado por titular/sócio-gerente
+    // (e os documentos partilhados no fim). Antes da submissão as categorias
+    // vazias não aparecem no painel, por isso esta caixa é o único sítio que
+    // as nomeia. Com um só titular o cabeçalho seria ruído; com vários fica
+    // sempre, mesmo que só um deva documentos. Com muitos documentos
+    // (processo acabado de pedir) começa fechada.
+    const staffAdvanceMissing = staffAdvance?.missing || [];
+    const staffAdvanceMissingCount = staffAdvanceMissing.reduce((n, g) => n + g.documents.length, 0);
+    const staffAdvanceGroupTitles = !!staffAdvance?.multi_holder || staffAdvanceMissing.some((g) => !g.holder);
+    const staffAdvanceMissingBox = staffAdvanceMissingCount > 0 && (
+        <details
+            open={staffAdvanceMissingCount <= 6}
+            className="group mt-3 w-full rounded-lg border border-amber-200 bg-amber-50 p-3 text-left text-xs sm:w-[30rem] sm:ml-auto"
+        >
+            <summary className="flex cursor-pointer list-none items-center gap-2 font-bold text-amber-800 [&::-webkit-details-marker]:hidden">
+                <FaExclamationTriangle className="shrink-0 text-amber-500" aria-hidden="true" />
+                <span className="flex-1">{staffAdvance.blocker}</span>
+                <FaChevronDown className="shrink-0 text-amber-600 transition-transform group-open:rotate-180" aria-hidden="true" />
+            </summary>
+            <div className="mt-3 space-y-3">
+                {staffAdvanceMissing.map((group, i) => (
+                    <div key={i}>
+                        {staffAdvanceGroupTitles && (
+                            <p className="mb-1.5 font-semibold text-neutral-800">
+                                {group.holder || 'Documentos do processo'}
+                                {group.holder && group.name && <span className="font-normal text-neutral-600"> · {group.name}</span>}
+                            </p>
+                        )}
+                        <ul className="flex flex-wrap gap-1.5">
+                            {group.documents.map((doc, j) => (
+                                <li key={j} className="rounded-full border border-amber-200 bg-white px-2.5 py-1 text-neutral-800">{doc}</li>
+                            ))}
+                        </ul>
+                    </div>
+                ))}
+            </div>
+            <p className="mt-3 border-t border-amber-200 pt-2 text-neutral-600">
+                {staffAdvanceMissingCount === 1 ? 'Carrega-o' : 'Carrega-os'} em «Outros Documentos» com a categoria certa: sem categoria, o ficheiro não conta.
+            </p>
+        </details>
+    );
+    const staffAdvanceNote = staffAdvance && (staffAdvanceMissingBox || (
+        <p className={`mt-2 text-xs text-right ${staffAdvance.blocker ? 'text-amber-700' : 'text-neutral-600'}`}>
             {staffAdvance.blocker || 'Todos os documentos obrigatórios estão carregados — não é preciso esperar pela submissão do cliente.'}
         </p>
-    );
+    ));
 
     return (
-        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
+        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-sm">
             {/* Cabeçalho */}
             <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
                 <div>
-                    <h3 className="text-primary font-extrabold text-lg sm:text-xl">{title}</h3>
+                    <h2 className="text-xl font-bold text-neutral-900">{title}</h2>
                     {showSubmissionChrome && (
-                        <p className="text-accent font-bold text-sm mt-1">{validatedCats}/{totalCats} Categorias Validadas</p>
+                        <p className="text-accent-ink font-bold text-sm mt-1">{validatedCats}/{totalCats} Categorias Validadas</p>
                     )}
                     {/* LF-100102: contador permanente de documentos por validar. O
                         número já é calculado no servidor (validation.pending) e até
@@ -991,11 +1076,12 @@ export default function ClientSubmittedDocsCard({
                         the WhatsApp conversation (LF-100371). Saying so avoids it being
                         read as a checklist the client failed to fill. */}
                     {!showDocsChrome && (
-                        <p className="text-sm text-gray-500 mt-1 max-w-xl">
+                        <p className="text-sm text-neutral-600 mt-1 max-w-xl">
                             Identificação recolhida no registo do processo e documentos carregados
                             pela equipa — em «Outros Documentos» ou guardados a partir da conversa
-                            WhatsApp. A checklist de validação aparece quando o cliente submeter a
-                            documentação.
+                            WhatsApp. {documentsPaused
+                                ? 'Neste tipo de financiamento ainda não há pedido de documentos ao cliente.'
+                                : 'A checklist de validação aparece quando o cliente submeter a documentação.'}
                         </p>
                     )}
                 </div>
@@ -1003,15 +1089,15 @@ export default function ClientSubmittedDocsCard({
                     <div className="text-right">
                         {isReturned ? (
                             <>
-                                <p className="text-sm text-gray-500">Devolvida em <span className="font-bold text-gray-800">{returnedAt}</span></p>
+                                <p className="text-sm text-neutral-600">Devolvida em <span className="font-bold text-neutral-900">{returnedAt}</span></p>
                                 {lastSubmission && (
-                                    <p className="text-xs text-gray-400">Última submissão em {lastSubmission}</p>
+                                    <p className="text-xs text-neutral-600">Última submissão em {lastSubmission}</p>
                                 )}
                             </>
                         ) : (
                             <>
                                 {lastSubmission && (
-                                    <p className="text-sm text-gray-500">Última submissão em <span className="font-bold text-gray-800">{lastSubmission}</span></p>
+                                    <p className="text-sm text-neutral-600">Última submissão em <span className="font-bold text-neutral-900">{lastSubmission}</span></p>
                                 )}
                                 {approvedAt && (
                                     <p className="text-sm text-green-700 font-semibold mt-1">✅ Documentação aprovada em {approvedAt}</p>
@@ -1048,20 +1134,19 @@ export default function ClientSubmittedDocsCard({
                                 o cliente tem de fazer é corrigir, e essa
                                 mensagem é a do email de devolução. */}
                             {canManage && canRemind && !isReturned && missingDocuments.length > 0 && onSendReminder && (
-                                <button
+                                <Button variant="primary" size="sm" className="gap-1.5"
                                     type="button"
                                     onClick={() => setReminderOpen(true)}
                                     disabled={reminding || reminderSentToday}
                                     title={reminderSentToday
                                         ? 'Já foi enviado um lembrete a este cliente hoje'
                                         : `Envia ao cliente a lista dos ${missingDocuments.length} documentos em falta`}
-                                    className="inline-flex items-center gap-1.5 rounded-full bg-accent px-4 py-2 text-xs font-bold text-white hover:bg-accent-hover disabled:opacity-60 transition-colors"
                                 >
                                     {reminding ? <FaSpinner className="animate-spin" /> : <FaEnvelope />}
                                     {reminderSentToday
                                         ? 'Lembrado hoje'
                                         : `Lembrar cliente (${missingDocuments.length} em falta)`}
-                                </button>
+                                </Button>
                             )}
                             {/* The step that notifies the client. Approving still
                                 requires every document validated and no slot
@@ -1090,8 +1175,9 @@ export default function ClientSubmittedDocsCard({
                                 sinal nenhum dele. Sem seleção envia o conjunto
                                 todo; marcar documentos restringe o envio a
                                 esses. */}
-                            {/* LF-100442 — devolvida ao cliente, mas a equipa já
-                                substituiu o que ele tinha de corrigir. */}
+                            {/* LF-100442 — devolvida ao cliente: a equipa pode
+                                substituir o que ele tinha de corrigir e avançar.
+                                LF-1516: até lá fica desativado, com o motivo. */}
                             {staffAdvance && staffAdvanceButton}
                             {canSendToBanks && (
                                 <button
@@ -1110,7 +1196,7 @@ export default function ClientSubmittedDocsCard({
                         {/* Quando saiu o último lembrete — só interessa enquanto o
                             cliente ainda deve documentos. */}
                         {canManage && !isReturned && missingDocuments.length > 0 && lastReminderAt && (
-                            <p className="mt-2 text-right text-xs text-gray-400">
+                            <p className="mt-2 text-right text-xs text-neutral-600">
                                 Último lembrete em {lastReminderAt}.
                             </p>
                         )}
@@ -1133,7 +1219,7 @@ export default function ClientSubmittedDocsCard({
             {/* What the client was asked to correct. Rendered as the list it is —
                 cramming it into a sentence made it unreadable. */}
             {isReturned && returnedLines.length > 0 && (
-                <div className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-4">
+                <div className="mb-4 rounded-2xl border border-amber-300 bg-amber-50 p-4">
                     <p className="text-xs font-black uppercase text-amber-700 mb-2">O que foi pedido corrigir</p>
                     <ul className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
                         {returnedLines.map((line, i) => (
@@ -1161,7 +1247,7 @@ export default function ClientSubmittedDocsCard({
                 preenchida com o motivo do prazo (editável). Um pedido de renovação em bloco (que documentos,
                 que email) fica para decisão da L&F. */}
             {showDocsChrome && docsRefreshDue && (
-                <div className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-4 flex items-start gap-2">
+                <div className="mb-4 rounded-2xl border border-amber-300 bg-amber-50 p-4 flex items-start gap-2">
                     <FaExclamationTriangle className="text-amber-500 mt-0.5 shrink-0" />
                     <div className="flex-1 min-w-0">
                         <p className="text-sm text-amber-900 leading-snug">
@@ -1202,7 +1288,7 @@ export default function ClientSubmittedDocsCard({
                 send moved up to the header, where it is reachable with an empty
                 selection. Each action still gates itself on its own permission. */}
             {showBulkBar && (
-                <div className="rounded-t-xl bg-neutral-700 px-4 py-3 flex flex-wrap items-center gap-2">
+                <div className="rounded-t-2xl bg-neutral-700 px-4 py-3 flex flex-wrap items-center gap-2">
                     <span className="text-white font-semibold text-sm mr-2">{selectedIds.length}/{totalFiles} Selecionados</span>
                     <div className="flex flex-wrap gap-2 sm:ml-auto">
                         {canValidate && (
@@ -1247,7 +1333,7 @@ export default function ClientSubmittedDocsCard({
             {/* Cabeçalho de colunas. Selecionar só faz sentido enquanto há algo
                 para validar — devolvida ao cliente, a lista é de leitura. */}
             {showDocsChrome && (
-                <div ref={docsListRef} tabIndex={-1} className={`focus:outline-none flex items-center gap-3 px-4 py-3 border-b border-gray-200 ${showBulkBar ? '' : 'rounded-t-xl bg-white'}`}>
+                <div ref={docsListRef} tabIndex={-1} className={`focus:outline-none flex items-center gap-3 px-4 py-3 border-b border-neutral-100 ${showBulkBar ? '' : 'rounded-t-2xl bg-white'}`}>
                     {selectable && (
                         <input
                             type="checkbox"
@@ -1256,7 +1342,7 @@ export default function ClientSubmittedDocsCard({
                             title={canValidate && hasJudged
                                 ? 'Seleciona todos os documentos. As ações de validação atuam apenas sobre os que ainda estão por validar.'
                                 : 'Seleciona todos os documentos'}
-                            className="w-4 h-4 rounded accent-[#EAB849] cursor-pointer"
+                            className="w-4 h-4 rounded-none accent-accent cursor-pointer"
                         />
                     )}
                     <span className="font-bold text-primary text-sm flex-1 min-w-0">
@@ -1285,13 +1371,13 @@ export default function ClientSubmittedDocsCard({
                         <div key={groupKey} className="space-y-2">
                             {/* Barra do titular (dourada) — só quando há rótulo (2 titulares) */}
                             {group.label && (
-                                <div className="flex items-center gap-3 bg-accent px-3 sm:px-4 py-2.5 text-white rounded-lg">
+                                <div className="flex items-center gap-3 bg-accent px-3 sm:px-4 py-2.5 text-accent-foreground rounded-lg">
                                     {selectable && groupIds.length > 0 && (
                                         <input
                                             type="checkbox"
                                             checked={groupAllSel}
                                             onChange={() => toggleGroupSel(groupBulkIds, groupAllSel)}
-                                            className="w-4 h-4 rounded accent-white cursor-pointer"
+                                            className="w-4 h-4 rounded-none accent-white cursor-pointer"
                                         />
                                     )}
                                     {/* The chevron belongs inside the button: as a sibling
@@ -1330,6 +1416,9 @@ export default function ClientSubmittedDocsCard({
                                 holderId={group.holderId}
                                 identityType={group.identityType}
                                 canUpload={canManageIdentity}
+                                canExtractCitizenCard={citizenCardOcrAccess(citizenCardOcr, group.holderId, canExtractCitizenCard).allowed}
+                                citizenCardOcrReason={citizenCardOcrAccess(citizenCardOcr, group.holderId, canExtractCitizenCard).reason}
+                                offerCitizenCardExtraction={citizenCardOcrNeedsReview(citizenCardOcr, group.holderId)}
                                 canDelete={canDelete}
                                 onDelete={(f) => setDeleteTarget({
                                     id: f.id,
@@ -1345,14 +1434,14 @@ export default function ClientSubmittedDocsCard({
                     }
 
                     return (
-                        <div key={catKey} className="rounded-xl overflow-hidden border border-gray-100">
+                        <div key={catKey} className="rounded-2xl overflow-hidden border border-neutral-50">
                             {/* Barra da categoria */}
                             <div className="flex items-center gap-3 bg-neutral-700 px-3 sm:px-4 py-3 text-white">
                                 {/* With no submission chrome there is no status to
                                     announce: the identification came from the agent, it
                                     is not "por validar" waiting on anyone. */}
                                 {showDocsChrome && (isOptionalEmpty ? (
-                                    <span className="w-2.5 h-2.5 rounded-full shrink-0 bg-gray-300" />
+                                    <span className="w-2.5 h-2.5 rounded-full shrink-0 bg-neutral-200" />
                                 ) : notSubmitted ? (
                                     <FaExclamationTriangle className="text-amber-400 text-sm shrink-0" />
                                 ) : (
@@ -1365,7 +1454,7 @@ export default function ClientSubmittedDocsCard({
                                 >
                                     <span className="font-semibold text-sm truncate">
                                         {cat.title}
-                                        {isOptional ? <span className="font-normal text-gray-300"> (opcional)</span> : ''}
+                                        {isOptional ? <span className="font-normal text-neutral-600"> (opcional)</span> : ''}
                                         {!notSubmitted && cat.activeFiles.length > 0 ? ` (${cat.activeFiles.length})` : ''}
                                     </span>
                                 </button>
@@ -1379,25 +1468,25 @@ export default function ClientSubmittedDocsCard({
                                     </div>
                                 ) : (
                                     <button type="button" onClick={() => toggleCollapse(catKey)} className="shrink-0 p-1">
-                                        <FaChevronDown className={`text-xs text-gray-300 transition-transform ${isCollapsed ? '-rotate-90' : ''}`} />
+                                        <FaChevronDown className={`text-xs text-neutral-600 transition-transform ${isCollapsed ? '-rotate-90' : ''}`} />
                                     </button>
                                 )}
                             </div>
 
                             {/* Documentos */}
                             {!isCollapsed && !notSubmitted && (
-                                <div className="divide-y divide-gray-100 bg-white">
+                                <div className="divide-y divide-neutral-50 bg-white">
                                     {cat.activeFiles.map((f) => (
-                                        <div key={f.id} className="flex items-center gap-3 px-3 sm:px-4 py-3 hover:bg-gray-50">
+                                        <div key={f.id} className="flex items-center gap-3 px-3 sm:px-4 py-3 hover:bg-neutral-50">
                                             {selectable && (
                                                 <input
                                                     type="checkbox"
                                                     checked={selected.has(f.id)}
                                                     onChange={() => toggleFile(f.id)}
-                                                    className="w-4 h-4 rounded accent-[#EAB849] cursor-pointer"
+                                                    className="w-4 h-4 rounded-none accent-accent cursor-pointer"
                                                 />
                                             )}
-                                            <span className="flex-1 min-w-0 truncate text-sm text-gray-700 pl-1" title={f.name}>{f.name}</span>
+                                            <span className="flex-1 min-w-0 truncate text-sm text-neutral-800 pl-1" title={f.name}>{f.name}</span>
                                             {(showDocsChrome || f.outside_cycle) && (
                                                 <div className="w-40 shrink-0 flex justify-center text-center">
                                                     {/* Files outside the validation cycle show WHO filed
@@ -1413,13 +1502,18 @@ export default function ClientSubmittedDocsCard({
                                                 </div>
                                             )}
                                             <div className="w-[216px] shrink-0 flex flex-wrap items-center gap-2 justify-center">
+                                                {cat.is_cc_slot && (!f.identity_document_type || f.identity_document_type === 'cc') && (() => {
+                                                    const access = citizenCardOcrAccess(citizenCardOcr, group.holderId, canExtractCitizenCard);
+                                                    if (access.allowed) return !citizenCardOcrNeedsReview(citizenCardOcr, group.holderId) ? null : <CitizenCardExtractionAction key={`${proposalId}:${group.holderId}:${f.id}`} proposalId={proposalId} holderId={group.holderId} documentId={f.id} />;
+                                                    return access.visible ? <span className="text-xs text-neutral-600" title={access.reason}>Extração do CC indisponível</span> : null;
+                                                })()}
                                                 <a
                                                     href={route('documents.view', f.id)}
                                                     target="_blank"
                                                     rel="noreferrer"
-                                                    className="inline-flex items-center gap-1.5 rounded-full border border-gray-200 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-50 shrink-0"
+                                                    className="inline-flex items-center gap-1.5 rounded-full border border-neutral-100 bg-white px-3 py-1.5 text-xs font-semibold text-neutral-800 hover:bg-neutral-50 shrink-0"
                                                 >
-                                                    <FaEye className="text-accent" /> Visualizar
+                                                    <FaEye className="text-accent-ink" /> Visualizar
                                                 </a>
                                                 {/* LF-1097 — invalidar um documento validado depois de a
                                                     documentação estar aprovada. Só documentos do ciclo
@@ -1444,7 +1538,7 @@ export default function ClientSubmittedDocsCard({
                                                     consequences and whoever holds the permission
                                                     decides. */}
                                                 {canDelete && (
-                                                    <button
+                                                    <Button variant="dark" size="sm" className="gap-1.5 shrink-0"
                                                         type="button"
                                                         onClick={() => setDeleteTarget({
                                                             id: f.id,
@@ -1469,10 +1563,9 @@ export default function ClientSubmittedDocsCard({
                                                             // the email would disagree.
                                                             docValidated: f.review_status === 'approved',
                                                         })}
-                                                        className="inline-flex items-center gap-1.5 rounded-full bg-primary px-3 py-1.5 text-xs font-semibold text-white hover:bg-primary-hover shrink-0"
                                                     >
-                                                        <Trash2 size={13} className="text-accent" /> Eliminar
-                                                    </button>
+                                                        <Trash2 size={13} className="text-accent-ink" /> Eliminar
+                                                    </Button>
                                                 )}
                                             </div>
                                         </div>
@@ -1486,7 +1579,7 @@ export default function ClientSubmittedDocsCard({
                     );
                 })}
                 {checklistCats.length === 0 && (
-                    <p className="text-sm text-gray-400 italic py-6 text-center">
+                    <p className="text-sm text-neutral-600 italic py-6 text-center">
                         {showDocsChrome
                             ? 'Sem documentos pedidos para este processo.'
                             : 'Aguarda a submissão da documentação pelo cliente.'}
@@ -1497,12 +1590,16 @@ export default function ClientSubmittedDocsCard({
             {/* Histórico — submissões e devoluções. Ambos crescem sem limite ao
                 longo de um processo, por isso vivem num diálogo com scroll, e não
                 empilhados por cima da lista de documentos. */}
-            {historyTab && (
-                <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onClick={() => setHistoryTab(null)}>
-                    <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-2xl w-full max-w-lg shadow-xl max-h-[85vh] flex flex-col">
+            <Modal
+                show={!!historyTab}
+                onClose={() => setHistoryTab(null)}
+                maxWidth="lg"
+                labelledBy={`${dialogIds}-history`}
+                panelClassName="max-h-[85vh] flex flex-col"
+            >
                         <div className="p-6 pb-0">
-                            <h3 className="text-lg font-black text-primary mb-4">Histórico do processo</h3>
-                            <div className="flex gap-2 border-b border-gray-200">
+                            <h2 id={`${dialogIds}-history`} className="text-lg font-black text-primary mb-4">Histórico do processo</h2>
+                            <div className="flex gap-2 border-b border-neutral-200">
                                 {[
                                     { key: 'submissions', label: `Submissões (${submissionHistory.length})` },
                                     ...(pastReturns.length > 0 ? [{
@@ -1518,10 +1615,11 @@ export default function ClientSubmittedDocsCard({
                                         key={tab.key}
                                         type="button"
                                         onClick={() => setHistoryTab(tab.key)}
-                                        className={`px-3 pb-2 text-sm font-bold border-b-2 -mb-px transition-colors ${
-                                            historyTab === tab.key
+                                        aria-pressed={shownHistoryTab === tab.key}
+                                        className={`px-3 pb-2 text-sm font-bold border-b-2 -mb-px transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+                                            shownHistoryTab === tab.key
                                                 ? 'border-accent text-primary'
-                                                : 'border-transparent text-gray-400 hover:text-gray-600'
+                                                : 'border-transparent text-neutral-600 hover:text-neutral-800'
                                         }`}
                                     >
                                         {tab.label}
@@ -1530,22 +1628,22 @@ export default function ClientSubmittedDocsCard({
                             </div>
                         </div>
 
-                        <div className="flex-1 overflow-y-auto p-6 pt-4">
-                            {historyTab === 'submissions' && (
+                        <div className="flex-1 min-h-0 overflow-y-auto p-6 pt-4">
+                            {shownHistoryTab === 'submissions' && (
                                 submissionHistory.length > 0 ? (
                                     <ul className="space-y-3">
                                         {submissionHistory.map((h, i) => (
                                             <li key={i} className="flex items-start gap-3">
                                                 <span className="mt-1.5 w-2 h-2 rounded-full bg-accent shrink-0" />
                                                 <div className="min-w-0">
-                                                    <p className="text-sm font-bold text-gray-800">{h.date}</p>
-                                                    {h.label ? <p className="text-xs text-gray-500">{h.label}</p> : null}
+                                                    <p className="text-sm font-bold text-neutral-800">{h.date}</p>
+                                                    {h.label ? <p className="text-xs text-neutral-600">{h.label}</p> : null}
                                                 </div>
                                             </li>
                                         ))}
                                     </ul>
                                 ) : (
-                                    <p className="text-sm text-gray-400 italic">
+                                    <p className="text-sm text-neutral-600 italic">
                                         {lastSubmission ? `Submissão registada em ${lastSubmission}.` : 'Sem histórico de submissões registado.'}
                                     </p>
                                 )
@@ -1554,14 +1652,14 @@ export default function ClientSubmittedDocsCard({
                             {/* Quem tirou cópia da documentação do cliente. São dados
                                 pessoais: sem este registo, uma exportação não deixava
                                 rasto nenhum. */}
-                            {historyTab === 'downloads' && (
+                            {shownHistoryTab === 'downloads' && (
                                 <ul className="space-y-3">
                                     {downloadHistory.map((h, i) => (
                                         <li key={i} className="flex items-start gap-3">
                                             <span className="mt-1.5 w-2 h-2 rounded-full bg-accent shrink-0" />
                                             <div className="min-w-0">
-                                                <p className="text-sm font-bold text-gray-800">{h.date}</p>
-                                                <p className="text-xs text-gray-500">
+                                                <p className="text-sm font-bold text-neutral-800">{h.date}</p>
+                                                <p className="text-xs text-neutral-600">
                                                     {h.by_name || 'Utilizador desconhecido'}
                                                     {h.count ? ` — ${h.count} ${h.count === 1 ? 'documento' : 'documentos'}` : ''}
                                                 </p>
@@ -1571,7 +1669,7 @@ export default function ClientSubmittedDocsCard({
                                 </ul>
                             )}
 
-                            {historyTab === 'returns' && (
+                            {shownHistoryTab === 'returns' && (
                                 /* Collapsed by default beyond the first: with many
                                    devolutions the notes alone would be a wall of text. */
                                 <div className="space-y-2">
@@ -1588,25 +1686,26 @@ export default function ClientSubmittedDocsCard({
                                         }));
                                         const isOpen = expandedReturn === i;
                                         return (
-                                            <div key={i} className="rounded-xl border border-orange-100 bg-orange-50 overflow-hidden">
+                                            <div key={i} className="rounded-lg border border-warning/20 bg-warning-light overflow-hidden">
                                                 <button
                                                     type="button"
                                                     onClick={() => setExpandedReturn(isOpen ? -1 : i)}
-                                                    className="w-full flex items-center gap-2 px-3 py-2.5 text-left hover:bg-orange-100/60"
+                                                    aria-expanded={isOpen}
+                                                    className="w-full flex items-center gap-2 px-3 py-2.5 text-left hover:bg-warning/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
                                                 >
                                                     <div className="flex-1 min-w-0">
-                                                        <p className="text-sm font-bold text-orange-900">{r.at_formatted}</p>
-                                                        <p className="text-xs text-orange-700 truncate">
+                                                        <p className="text-sm font-bold text-neutral-900">{r.at_formatted}</p>
+                                                        <p className="text-xs text-warning truncate">
                                                             {r.by_name ? `${r.by_name} · ` : ''}
                                                             {reasons.size} {reasons.size === 1 ? 'motivo' : 'motivos'}
                                                         </p>
                                                     </div>
-                                                    <FaChevronDown className={`text-xs text-orange-700 shrink-0 transition-transform ${isOpen ? '' : '-rotate-90'}`} />
+                                                    <FaChevronDown className={`text-xs text-warning shrink-0 transition-transform motion-reduce:transition-none ${isOpen ? '' : '-rotate-90'}`} />
                                                 </button>
                                                 {isOpen && (
                                                     <ul className="px-3 pb-3 space-y-1">
                                                         {lines.map((line, j) => (
-                                                            <li key={j} className="text-xs text-orange-900 italic leading-snug">{line}</li>
+                                                            <li key={j} className="text-xs text-neutral-900 italic leading-snug">{line}</li>
                                                         ))}
                                                     </ul>
                                                 )}
@@ -1618,22 +1717,25 @@ export default function ClientSubmittedDocsCard({
                         </div>
 
                         <div className="flex justify-end p-6 pt-0">
-                            <button type="button" onClick={() => setHistoryTab(null)} className="px-5 py-2 rounded-lg border border-gray-300 text-gray-600 font-bold hover:bg-gray-50">
+                            <Button variant="secondary" type="button" onClick={() => setHistoryTab(null)}>
                                 Fechar
-                            </button>
+                            </Button>
                         </div>
-                    </div>
-                </div>
-            )}
+            </Modal>
 
             {/* LF-1097 — confirmação da invalidação, com justificação obrigatória:
                 é o que o cliente recebe por email para saber o que corrigir. */}
-            {invalidateTarget && (
-                <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onClick={() => !invalidating && setInvalidateTarget(null)}>
-                    <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-2xl w-full max-w-lg shadow-xl p-6">
-                        <h3 className="text-lg font-black text-primary mb-2">Invalidar documento validado</h3>
-                        <p className="text-sm text-gray-700 mb-3">
-                            Vais invalidar <strong>{invalidateTarget.name}</strong>.
+            <Modal
+                show={!!invalidateTarget}
+                onClose={() => setInvalidateTarget(null)}
+                closeable={!invalidating}
+                maxWidth="lg"
+                labelledBy={`${dialogIds}-invalidate`}
+            >
+                <div className="p-6">
+                        <h2 id={`${dialogIds}-invalidate`} className="text-xl font-bold text-neutral-900 mb-2">Invalidar documento validado</h2>
+                        <p className="text-sm text-neutral-800 mb-3">
+                            Vais invalidar <strong>{shownInvalidate?.name}</strong>.
                         </p>
                         <div className="rounded-lg bg-red-50 border border-red-200 p-3 text-sm text-red-800 mb-4">
                             {isReturned ? (
@@ -1659,41 +1761,31 @@ export default function ClientSubmittedDocsCard({
                                 {' '}— levariam este documento. Podes voltar a agendar depois de aprovares a documentação corrigida.
                             </div>
                         )}
-                        <label className="block text-xs font-black uppercase text-gray-500 mb-1">
+                        <label className="block text-xs font-black uppercase text-neutral-600 mb-1">
                             Justificação (obrigatória)
                         </label>
                         <textarea
+                            aria-label="Justificação (obrigatória)"
                             value={invalidateNote}
                             onChange={(e) => setInvalidateNote(e.target.value)}
                             rows={3}
                             maxLength={1000}
                             placeholder="Ex.: O documento está desatualizado — é necessária uma versão mais recente."
-                            className="w-full rounded-lg border border-gray-300 p-3 text-sm focus:border-accent focus:ring-accent"
+                            className={cn(fieldClass({ multiline: true }), "w-full")}
                         />
                         {invalidateNote.trim().length > 0 && invalidateNote.trim().length < 5 && (
                             <p className="text-xs text-red-600 mt-1">Mínimo 5 caracteres.</p>
                         )}
-                        <div className="flex justify-end gap-2 mt-4">
-                            <button
-                                type="button"
-                                onClick={() => setInvalidateTarget(null)}
-                                disabled={invalidating}
-                                className="px-5 py-2 rounded-lg border border-gray-300 text-gray-600 font-bold hover:bg-gray-50 disabled:opacity-60"
-                            >
+                        <div className="flex flex-wrap justify-end gap-2 mt-4">
+                            <Button variant="secondary" type="button" onClick={() => setInvalidateTarget(null)} disabled={invalidating}>
                                 Cancelar
-                            </button>
-                            <button
-                                type="button"
-                                onClick={confirmInvalidate}
-                                disabled={invalidating || invalidateNote.trim().length < 5}
-                                className="px-5 py-2 rounded-lg bg-red-600 text-white font-bold hover:bg-red-700 disabled:opacity-60"
-                            >
+                            </Button>
+                            <Button variant="danger" type="button" onClick={confirmInvalidate} disabled={invalidating || invalidateNote.trim().length < 5}>
                                 {invalidating ? 'A invalidar…' : 'Invalidar e notificar cliente'}
-                            </button>
+                            </Button>
                         </div>
-                    </div>
                 </div>
-            )}
+            </Modal>
 
             <DeleteConfirmationDialog
                 isOpen={!!deleteTarget}
@@ -1714,148 +1806,158 @@ export default function ClientSubmittedDocsCard({
 
             {/* Rejection note for the selected documents — same dialog chrome as
                 the upload confirmation above. */}
-            {rejectOpen && (
-                <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onClick={() => !busy && setRejectOpen(false)}>
-                    {/* max-w-2xl e caixas redimensionáveis (LF-100174): o motivo
-                        é o que o cliente lê no email, e em duas linhas de
-                        max-w-lg a GC escrevia às cegas. Os motivos são curtos
-                        por natureza (um por documento), por isso ficam mais
-                        pequenos do que as caixas de mensagem — mas puxam-se. */}
-                    <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-2xl p-6 w-full max-w-2xl shadow-xl max-h-[85vh] flex flex-col">
-                        <h3 className="text-lg font-black text-primary mb-3">
+            {/* max-w-2xl e caixas redimensionáveis (LF-100174): o motivo
+                é o que o cliente lê no email, e em duas linhas de
+                max-w-lg a GC escrevia às cegas. Os motivos são curtos
+                por natureza (um por documento), por isso ficam mais
+                pequenos do que as caixas de mensagem — mas puxam-se. */}
+            <Modal
+                show={rejectOpen}
+                onClose={() => setRejectOpen(false)}
+                closeable={!busy}
+                maxWidth="2xl"
+                labelledBy={`${dialogIds}-reject`}
+                panelClassName="max-h-[85vh] flex flex-col p-6"
+            >
+                        <h2 id={`${dialogIds}-reject`} className="text-lg font-black text-primary mb-3">
                             Rejeitar {selectedForReject.length} documento{selectedForReject.length === 1 ? '' : 's'}
-                        </h3>
-                        <p className="text-sm text-gray-600 mb-4">
+                        </h2>
+                        <p className="text-sm text-neutral-700 mb-4">
                             Cada documento leva a sua justificação — é o que o cliente recebe por email para saber
                             o que tem de corrigir.
                         </p>
 
                         {/* Shortcut for the common case: same reason for everything. */}
                         {selectedForReject.length > 1 && (
-                            <div className="mb-4 rounded-xl bg-gray-50 border border-gray-200 p-3">
-                                <label className="block text-xs font-bold text-gray-500 mb-1">Motivo comum</label>
+                            <div className="mb-4 rounded-2xl bg-neutral-50 border border-neutral-200 p-3">
+                                <label htmlFor={`${dialogIds}-reject-common`} className="block text-xs font-bold text-neutral-700 mb-1">Motivo comum</label>
                                 <textarea
+                                    id={`${dialogIds}-reject-common`}
                                     value={rejectCommonNote}
                                     onChange={(e) => setRejectCommonNote(e.target.value)}
                                     rows={4}
                                     maxLength={1000}
                                     placeholder="Ex.: Os documentos estão ilegíveis. Volta a submeter com melhor qualidade."
-                                    className="w-full border border-gray-300 rounded-lg p-2 text-sm resize-y focus:border-accent focus:ring-accent"
+                                    className={cn(fieldClass({ multiline: true }), 'bg-white border-neutral-300 w-full min-h-0 resize-y')}
                                 />
                                 <div className="flex justify-end mt-2">
-                                    <button
+                                    <Button variant="dark" size="sm"
                                         type="button"
                                         onClick={applyCommonNote}
                                         disabled={!rejectCommonNote.trim()}
-                                        className="px-4 py-1.5 rounded-full bg-accent text-white text-xs font-bold hover:bg-accent-hover disabled:opacity-50"
                                     >
                                         Aplicar a todos
-                                    </button>
+                                    </Button>
                                 </div>
                             </div>
                         )}
 
-                        <div className="flex-1 overflow-y-auto space-y-3 pr-1">
+                        <div className="flex-1 min-h-0 overflow-y-auto space-y-3 pr-1">
                             {selectedForReject.map((row) => {
                                 const value = rejectNotes[row.id] || '';
                                 const short = value.trim().length > 0 && value.trim().length < 5;
                                 return (
                                     <div key={row.id}>
-                                        <p className="text-sm font-bold text-gray-800">
-                                            {row.group ? <span className="text-gray-400 font-semibold">{row.group} · </span> : null}
+                                        <label htmlFor={`${dialogIds}-reject-${row.id}`} className="block text-sm font-bold text-neutral-800">
+                                            {row.group ? <span className="text-neutral-600 font-semibold">{row.group} · </span> : null}
                                             {row.title}
-                                        </p>
-                                        {row.detail && <p className="text-xs text-gray-400 mb-1">{row.detail}</p>}
+                                        </label>
+                                        {row.detail && <p className="text-xs text-neutral-600 mb-1">{row.detail}</p>}
                                         <textarea
+                                            id={`${dialogIds}-reject-${row.id}`}
                                             value={value}
                                             onChange={(e) => setRejectNotes((prev) => ({ ...prev, [row.id]: e.target.value }))}
                                             rows={3}
                                             maxLength={1000}
                                             placeholder="Motivo desta rejeição…"
-                                            className={`w-full border rounded-lg p-2 text-sm resize-y focus:border-accent focus:ring-accent ${short ? 'border-red-400' : 'border-gray-300'}`}
+                                            aria-invalid={short || undefined}
+                                            className={cn(fieldClass({ multiline: true, invalid: short }), 'w-full min-h-0 resize-y')}
                                         />
-                                        {short && <p className="text-xs text-red-500">Mínimo 5 caracteres.</p>}
+                                        {short && <p className="text-xs text-danger">Mínimo 5 caracteres.</p>}
                                     </div>
                                 );
                             })}
                         </div>
 
-                        <div className="flex justify-end gap-2 mt-4">
-                            <button type="button" onClick={() => setRejectOpen(false)} disabled={busy} className="px-5 py-2 rounded-lg border border-gray-300 text-gray-600 font-bold hover:bg-gray-50 disabled:opacity-50">
+                        <div className="flex flex-wrap justify-end gap-2 mt-4">
+                            <Button variant="secondary" type="button" onClick={() => setRejectOpen(false)} disabled={busy}>
                                 Cancelar
-                            </button>
-                            <button
+                            </Button>
+                            <Button
                                 type="button"
+                                variant="danger"
                                 onClick={confirmBulkReject}
                                 disabled={busy || !rejectNotesReady}
-                                className="px-6 py-2 rounded-lg bg-red-600 text-white font-bold hover:bg-red-700 inline-flex items-center gap-2 disabled:opacity-50"
                             >
                                 {busy
                                     ? <><FaSpinner className="animate-spin" /> A rejeitar…</>
                                     : `Rejeitar ${selectedForReject.length}`}
-                            </button>
+                            </Button>
                         </div>
-                    </div>
-                </div>
-            )}
+            </Modal>
 
             {/* LF-100442 — closing the documentation phase without the client. */}
-            {advanceOpen && staffAdvance && !staffAdvance.blocker && (
-                <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onClick={() => !advancing && setAdvanceOpen(false)}>
-                    <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-2xl p-6 w-full max-w-lg shadow-xl">
-                        <h3 className="text-lg font-black text-primary mb-3">Avançar sem a submissão do cliente?</h3>
-                        <p className="text-sm text-gray-600 mb-3">
+            <Modal
+                show={!!(advanceOpen && staffAdvance && !staffAdvance.blocker)}
+                onClose={() => setAdvanceOpen(false)}
+                closeable={!advancing}
+                maxWidth="lg"
+                labelledBy={`${dialogIds}-advance`}
+            >
+                <div className="p-6">
+                        <h2 id={`${dialogIds}-advance`} className="text-xl font-bold text-neutral-900 mb-3">Avançar sem a submissão do cliente?</h2>
+                        <p className="text-sm text-neutral-700 mb-3">
                             Todos os documentos obrigatórios estão carregados. Ao confirmar, o processo avança para{' '}
                             <strong>{stageAfterApproval || 'Documentos Aprovados'}</strong> sem esperar que o cliente carregue em
                             «Submeter documentos».
                         </p>
-                        <ul className="text-sm text-gray-600 mb-4 list-disc pl-5 space-y-1">
-                            <li>O <strong>Cartão de Cidadão</strong> de cada titular fica validado por ti.</li>
+                        <ul className="text-sm text-neutral-700 mb-4 list-disc pl-5 space-y-1">
+                            <li>O <strong>Cartão de Cidadão</strong> de cada {holderNouns.one} fica validado por ti.</li>
                             <li>O cliente recebe o aviso de documentação validada e deixa de poder submeter documentos pelo link.</li>
                             <li>Fica registado no histórico que foste tu a avançar.</li>
                         </ul>
-                        <div className="flex justify-end gap-2">
-                            <button type="button" onClick={() => setAdvanceOpen(false)} disabled={advancing} className="px-5 py-2 rounded-lg border border-gray-300 text-gray-600 font-bold hover:bg-gray-50 disabled:opacity-50">
+                        <div className="flex flex-wrap justify-end gap-2">
+                            <Button variant="secondary" type="button" onClick={() => setAdvanceOpen(false)} disabled={advancing}>
                                 Cancelar
-                            </button>
-                            <button
-                                type="button"
-                                onClick={advanceWithoutClient}
-                                disabled={advancing}
-                                className="px-6 py-2 rounded-lg bg-green-600 text-white font-bold inline-flex items-center gap-2 hover:bg-green-700 disabled:opacity-50"
-                            >
+                            </Button>
+                            <Button variant="primary" type="button" onClick={advanceWithoutClient} disabled={advancing}>
                                 {advancing ? <><FaSpinner className="animate-spin" /> A avançar…</> : 'Aprovar e notificar cliente'}
-                            </button>
+                            </Button>
                         </div>
-                    </div>
                 </div>
-            )}
+            </Modal>
 
             {/* Closing the cycle — the only place an email about the documentation
                 goes out to the client. */}
-            {finalizeOpen && validation?.ready && (
-                <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onClick={() => !finalizing && setFinalizeOpen(false)}>
-                    <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-2xl p-6 w-full max-w-lg shadow-xl">
-                        <h3 className="text-lg font-black text-primary mb-3">
-                            {validation.ready === 'approve' ? 'Concluir validação e aprovar?' : 'Devolver documentação ao cliente?'}
-                        </h3>
+            <Modal
+                show={finalizeOpen && !!validation?.ready}
+                onClose={() => setFinalizeOpen(false)}
+                closeable={!finalizing}
+                maxWidth="lg"
+                labelledBy={`${dialogIds}-finalize`}
+            >
+                {shownValidation?.ready && (
+                    <div className="p-6">
+                        <h2 id={`${dialogIds}-finalize`} className="text-lg font-black text-primary mb-3">
+                            {shownValidation.ready === 'approve' ? 'Concluir validação e aprovar?' : 'Devolver documentação ao cliente?'}
+                        </h2>
 
-                        {validation.ready === 'approve' ? (
-                            <p className="text-sm text-gray-600 mb-4">
-                                Os <strong>{validation.total}</strong> documentos submetidos estão todos aprovados e não
+                        {shownValidation.ready === 'approve' ? (
+                            <p className="text-sm text-neutral-700 mb-4">
+                                Os <strong>{shownValidation.total}</strong> documentos submetidos estão todos aprovados e não
                                 falta nenhum documento obrigatório. Ao confirmar, o processo avança para{' '}
                                 <strong>{stageAfterApproval || 'Documentos Aprovados'}</strong> e o cliente recebe um email a confirmar — deixa de
                                 poder submeter documentos por este link.
                             </p>
                         ) : (
                             <>
-                                <p className="text-sm text-gray-600 mb-3">
-                                    <strong>{validation.rejected}</strong> de <strong>{validation.total}</strong> documentos
+                                <p className="text-sm text-neutral-700 mb-3">
+                                    <strong>{shownValidation.rejected}</strong> de <strong>{shownValidation.total}</strong> documentos
                                     foram rejeitados. Ao confirmar, o cliente recebe um email com as notas abaixo, o processo
                                     volta a <strong>Documentos requisitados</strong> e a página de submissão reabre para ele corrigir.
-                                    {validation.missing_slots > 0 && (
-                                        <> Ainda {validation.missing_slots === 1 ? 'falta' : 'faltam'}{' '}
-                                        <strong>{validation.missing_slots}</strong> documento{validation.missing_slots === 1 ? '' : 's'} por
+                                    {shownValidation.missing_slots > 0 && (
+                                        <> Ainda {shownValidation.missing_slots === 1 ? 'falta' : 'faltam'}{' '}
+                                        <strong>{shownValidation.missing_slots}</strong> documento{shownValidation.missing_slots === 1 ? '' : 's'} por
                                         submeter — o cliente pode enviá-los na mesma altura.</>
                                     )}
                                 </p>
@@ -1864,24 +1966,24 @@ export default function ClientSubmittedDocsCard({
                                     revisão. Quando isso acontece a GC tem de o ver:
                                     os documentos por validar ficam por rever e o
                                     prazo do cliente recomeça do zero. */}
-                                {validation.pending > 0 && (
-                                    <p className="text-sm text-amber-900 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 mb-3">
-                                        Ainda há <strong>{validation.pending}</strong> documento{validation.pending === 1 ? '' : 's'} por
-                                        validar. Ao devolver agora, {validation.pending === 1 ? 'esse documento fica' : 'esses documentos ficam'}{' '}
+                                {shownValidation.pending > 0 && (
+                                    <p className="text-sm text-neutral-900 rounded-lg border border-warning/30 bg-warning-light px-3 py-2 mb-3">
+                                        Ainda há <strong>{shownValidation.pending}</strong> documento{shownValidation.pending === 1 ? '' : 's'} por
+                                        validar. Ao devolver agora, {shownValidation.pending === 1 ? 'esse documento fica' : 'esses documentos ficam'}{' '}
                                         por rever, o cliente recebe apenas os motivos acima e os <strong>30 dias</strong> do prazo recomeçam.
                                     </p>
                                 )}
-                                <div className="max-h-52 overflow-y-auto rounded-lg border border-gray-200 bg-gray-50 p-3 mb-3 space-y-2">
+                                <div className="max-h-52 overflow-y-auto rounded-lg border border-neutral-200 bg-neutral-50 p-3 mb-3 space-y-2">
                                     {rejectedPreview.map((row, i) => (
                                         <div key={i} className="text-xs">
-                                            <p className="font-semibold text-gray-800">
-                                                {row.holder ? <span className="text-accent">{row.holder} — </span> : null}
+                                            <p className="font-semibold text-neutral-800">
+                                                {row.holder ? <span className="text-accent-ink">{row.holder} — </span> : null}
                                                 {row.labels.join(', ')}
                                             </p>
                                             {row.note ? (
-                                                <p className="text-gray-600 italic">{row.note}</p>
+                                                <p className="text-neutral-700 italic">{row.note}</p>
                                             ) : (
-                                                <p className="text-amber-700 italic">Sem nota — o cliente só recebe o nome do documento.</p>
+                                                <p className="text-warning italic">Sem nota — o cliente só recebe o nome do documento.</p>
                                             )}
                                         </div>
                                     ))}
@@ -1889,115 +1991,108 @@ export default function ClientSubmittedDocsCard({
                             </>
                         )}
 
-                        <div className="flex justify-end gap-2">
-                            <button type="button" onClick={() => setFinalizeOpen(false)} disabled={finalizing} className="px-5 py-2 rounded-lg border border-gray-300 text-gray-600 font-bold hover:bg-gray-50 disabled:opacity-50">
+                        <div className="flex flex-wrap justify-end gap-2">
+                            <Button variant="secondary" type="button" onClick={() => setFinalizeOpen(false)} disabled={finalizing}>
                                 Cancelar
-                            </button>
-                            <button
+                            </Button>
+                            <Button
                                 type="button"
+                                variant={shownValidation.ready === 'approve' ? 'primary' : 'danger'}
                                 onClick={finalizeValidation}
                                 disabled={finalizing}
-                                className={`px-6 py-2 rounded-lg text-white font-bold inline-flex items-center gap-2 disabled:opacity-50 ${
-                                    validation.ready === 'approve' ? 'bg-green-600 hover:bg-green-700' : 'bg-red-600 hover:bg-red-700'
-                                }`}
                             >
                                 {finalizing
                                     ? <><FaSpinner className="animate-spin" /> A enviar…</>
-                                    : (validation.ready === 'approve' ? 'Aprovar e notificar cliente' : 'Devolver e notificar cliente')}
-                            </button>
+                                    : (shownValidation.ready === 'approve' ? 'Aprovar e notificar cliente' : 'Devolver e notificar cliente')}
+                            </Button>
                         </div>
                     </div>
-                </div>
-            )}
+                )}
+            </Modal>
 
             {/* Confirmação do lembrete — mostra o destinatário e a lista exata
                 que o email vai levar, para ninguém enviar às cegas. */}
             {/* Confirmação do download da seleção. Mostra o que vai sair já
                 agrupado por titular, que é a arrumação que o ZIP vai ter. */}
-            {downloadOpen && (
-                <div
-                    className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4"
-                    onClick={() => setDownloadOpen(false)}
-                >
-                    <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-2xl p-6 w-full max-w-lg shadow-xl">
-                        <h3 className="text-lg font-black text-primary mb-3">
+            <Modal
+                show={downloadOpen}
+                onClose={() => setDownloadOpen(false)}
+                maxWidth="lg"
+                labelledBy={`${dialogIds}-download`}
+            >
+                    <div className="p-6">
+                        <h2 id={`${dialogIds}-download`} className="text-lg font-black text-primary mb-3">
                             {selectedIds.length === 1 ? 'Download do documento?' : `Download de ${selectedIds.length} documentos?`}
-                        </h3>
-                        <p className="text-sm text-gray-600 mb-3">
+                        </h2>
+                        <p className="text-sm text-neutral-700 mb-3">
                             {selectedIds.length === 1
                                 ? 'O ficheiro é transferido com o nome com que aparece no painel.'
-                                : 'Os ficheiros são agrupados num ficheiro .zip, numa pasta por titular.'}
+                                : `Os ficheiros são agrupados num ficheiro .zip, numa pasta por ${holderNouns.one}.`}
                         </p>
-                        <div className="max-h-52 overflow-y-auto rounded-lg border border-gray-200 bg-gray-50 p-3 mb-3 space-y-2">
+                        <div className="max-h-52 overflow-y-auto rounded-lg border border-neutral-200 bg-neutral-50 p-3 mb-3 space-y-2">
                             {selectedForDownload.map((block, i) => (
                                 <div key={i} className="text-xs">
                                     {block.label ? (
-                                        <p className="font-semibold text-accent">{block.label}</p>
+                                        <p className="font-semibold text-accent-ink">{block.label}</p>
                                     ) : null}
                                     {block.rows.map((row, j) => (
-                                        <p key={j} className="text-gray-700">• {row}</p>
+                                        <p key={j} className="text-neutral-800">• {row}</p>
                                     ))}
                                 </div>
                             ))}
                         </div>
-                        <div className="flex justify-end gap-2">
-                            <button
-                                type="button"
-                                onClick={() => setDownloadOpen(false)}
-                                className="px-5 py-2 rounded-lg border border-gray-300 text-gray-600 font-bold hover:bg-gray-50"
-                            >
+                        <div className="flex flex-wrap justify-end gap-2">
+                            <Button variant="secondary" type="button" onClick={() => setDownloadOpen(false)}>
                                 Cancelar
-                            </button>
-                            <button
-                                type="button"
-                                onClick={confirmBulkDownload}
-                                className="px-6 py-2 rounded-lg bg-accent text-white font-bold inline-flex items-center gap-2 hover:bg-accent-hover"
-                            >
+                            </Button>
+                            <Button variant="dark" type="button" onClick={confirmBulkDownload}>
                                 Download
-                            </button>
+                            </Button>
                         </div>
                     </div>
-                </div>
-            )}
+            </Modal>
 
-            {reminderOpen && (
-                <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onClick={() => !reminding && setReminderOpen(false)}>
-                    <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-2xl p-6 w-full max-w-lg shadow-xl">
-                        <h3 className="text-lg font-black text-primary mb-3">Enviar lembrete ao cliente?</h3>
-                        <p className="text-sm text-gray-600 mb-3">
-                            {clientName ? <><strong>{clientName}</strong></> : 'O 1º titular'}
+            <Modal
+                show={reminderOpen}
+                onClose={() => setReminderOpen(false)}
+                closeable={!reminding}
+                maxWidth="lg"
+                labelledBy={`${dialogIds}-reminder`}
+            >
+                    <div className="p-6">
+                        <h2 id={`${dialogIds}-reminder`} className="text-lg font-black text-primary mb-3">Enviar lembrete ao cliente?</h2>
+                        <p className="text-sm text-neutral-700 mb-3">
+                            {clientName ? <><strong>{clientName}</strong></> : `O ${holderNouns.first}`}
                             {clientEmail ? <> ({clientEmail})</> : ''} recebe um email com a lista dos{' '}
                             <strong>{missingDocuments.length}</strong> documento{missingDocuments.length === 1 ? '' : 's'} em
                             falta e o link para os enviar. O processo não é alterado.
                         </p>
-                        <div className="max-h-52 overflow-y-auto rounded-lg border border-gray-200 bg-gray-50 p-3 mb-3 space-y-1">
+                        <div className="max-h-52 overflow-y-auto rounded-lg border border-neutral-200 bg-neutral-50 p-3 mb-3 space-y-1">
                             {missingDocuments.map((doc, i) => (
-                                <p key={i} className="text-xs text-gray-800">• {doc}</p>
+                                <p key={i} className="text-xs text-neutral-800">• {doc}</p>
                             ))}
                         </div>
-                        <p className="text-xs text-gray-400 mb-4">
+                        <p className="text-xs text-neutral-600 mb-4">
                             Este email também sai automaticamente, sozinho, ao longo do prazo de submissão.
                             {lastReminderAt ? ` O último lembrete saiu em ${lastReminderAt}.` : ''}
                         </p>
-                        <div className="flex justify-end gap-2">
-                            <button type="button" onClick={() => setReminderOpen(false)} disabled={reminding} className="px-5 py-2 rounded-lg border border-gray-300 text-gray-600 font-bold hover:bg-gray-50 disabled:opacity-50">
+                        <div className="flex flex-wrap justify-end gap-2">
+                            <Button variant="secondary" type="button" onClick={() => setReminderOpen(false)} disabled={reminding}>
                                 Cancelar
-                            </button>
-                            <button
+                            </Button>
+                            <Button variant="dark"
                                 type="button"
                                 onClick={() => {
                                     setReminding(true);
                                     onSendReminder({ onFinish: () => { setReminding(false); setReminderOpen(false); } });
                                 }}
                                 disabled={reminding}
-                                className="px-6 py-2 rounded-lg bg-accent text-white font-bold inline-flex items-center gap-2 hover:bg-accent-hover disabled:opacity-50"
                             >
                                 {reminding ? <><FaSpinner className="animate-spin" /> A enviar…</> : 'Enviar lembrete'}
-                            </button>
+                            </Button>
                         </div>
                     </div>
-                </div>
-            )}
+            </Modal>
         </div>
     );
 }
@@ -2008,6 +2103,8 @@ export default function ClientSubmittedDocsCard({
 // ---------------------------------------------------------------------------
 export function OtherDocumentsCard({
     proposalId,
+    canExtractCitizenCard: canExtractCitizenCardOnPage = false,
+    citizenCardOcr = null,
     categoryOptions = [],
     holderOptions = [],
     existingDocuments = [],
@@ -2032,6 +2129,8 @@ export function OtherDocumentsCard({
     rgpdWithdrawn = false,
     rgpdRejectionKind = null,
 }) {
+    const holderNouns = useHolderNouns();
+    const documentsPaused = useDocumentsPaused();
     // A caixa arranca aberta; o que se guarda é o estado recolhido (LF-1086).
     const [collapsed, setCollapsed] = useCollapseMemory('other-documents');
     const open = !collapsed;
@@ -2059,6 +2158,10 @@ export function OtherDocumentsCard({
     const isIdentity = identityCategoryId !== null && categoryId === identityCategoryId;
     const identity = identitySlotsByHolder[holderId] || { type: 'cc', sides: {} };
     const identityTwoSided = identity.type === 'cc';
+    const [extractData, setExtractData] = useState(true);
+    const ccAccess = citizenCardOcrAccess(citizenCardOcr, holderId, canExtractCitizenCardOnPage);
+    const canExtractCitizenCard = ccAccess.allowed;
+    const ocr = useCitizenCardOcr(proposalId, holderId, `${categoryId}:${identity.type}:${canExtractCitizenCard}`);
     const identitySides = identityTwoSided
         ? [{ side: 'front', label: 'Frente do CC' }, { side: 'back', label: 'Verso do CC' }]
         : [{ side: 'single', label: IDENTITY_TYPE_LABELS[identity.type] || 'Documento de Identificação' }];
@@ -2068,12 +2171,21 @@ export function OtherDocumentsCard({
     // $ccIdentityByHolder) — but only those whose identity_document_type is cc,
     // and deleteUpload lets him remove exactly those until approval. A passport
     // or título de residência is filtered out of both, so it stays internal.
-    const identityVisibility = identityTwoSided
+    const identityVisibility = identityTwoSided && documentsPaused
+        ? {
+            tone: 'border-gray-200 bg-gray-50 text-gray-600',
+            node: (
+                <><strong>Documento interno, por agora.</strong> Neste tipo de financiamento ainda não há pedido
+                de documentos ao cliente, por isso ele não o vê. Fica guardado cifrado, e carregar de novo
+                substitui o lado (frente/verso) que escolheres.</>
+            ),
+        }
+        : identityTwoSided
         ? (docsApproved
             ? {
                 // After approval the client's page is locked to the banner —
                 // he does not see this upload.
-                tone: 'border-gray-200 bg-gray-50 text-gray-600',
+                tone: 'border-neutral-100 bg-neutral-50 text-neutral-700',
                 node: (
                     <><strong>A página do cliente já está fechada</strong> — ele não volta a ver o
                     Cartão de Cidadão. Fica guardado cifrado, e carregar de novo substitui o lado
@@ -2092,7 +2204,7 @@ export function OtherDocumentsCard({
                 ),
             })
         : {
-            tone: 'border-gray-200 bg-gray-50 text-gray-600',
+            tone: 'border-neutral-100 bg-neutral-50 text-neutral-700',
             node: (
                 <><strong>Documento de identificação.</strong> Fica guardado cifrado e <strong>não</strong>
                 {' '}aparece na página do cliente — só o Cartão de Cidadão aparece lá. Carregar de novo
@@ -2104,6 +2216,8 @@ export function OtherDocumentsCard({
     // that already has content asks for confirmation first.
     const [pending, setPending] = useState(null);
     const [pendingSide, setPendingSide] = useState(null);
+    const dialogIds = useId();
+    const shownPending = useLastOpen(pending);
 
     const selectedCategory = categoryOptions.find((c) => c.id === categoryId) || null;
     const categoryTitle = selectedCategory?.title || null;
@@ -2136,6 +2250,9 @@ export function OtherDocumentsCard({
 
     const doUpload = async (files, side = null) => {
         if (!files.length) return;
+        const token = ocr.begin();
+        const shouldExtract = !!side && identityTwoSided && extractData && canExtractCitizenCard;
+        let uploadedDocumentId = null;
         setUploading(true);
         try {
             for (const file of files) {
@@ -2149,7 +2266,10 @@ export function OtherDocumentsCard({
                     fd.append('document_type', identity.type);
                     fd.append('side', side);
                     // eslint-disable-next-line no-await-in-loop
-                    await axios.post(route('proposals.cc-documents.upload', { proposalId }), fd);
+                    const { data } = await axios.post(route('proposals.cc-documents.upload', { proposalId }), fd, {
+                        headers: { Accept: 'application/json' },
+                    });
+                    uploadedDocumentId = data.document?.id;
                 } else {
                     if (uploadHolderId) fd.append('holder_id', uploadHolderId);
                     if (categoryId) fd.append('funding_required_document_id', categoryId);
@@ -2165,7 +2285,10 @@ export function OtherDocumentsCard({
                 }
             }
             handleToast({ message: files.length > 1 ? 'Documentos carregados' : 'Documento carregado', type: 'success' });
-            router.reload({ preserveScroll: true });
+            router.reload({ preserveScroll: true, preserveState: true });
+            setUploading(false);
+            setPending(null);
+            if (shouldExtract) void ocr.extract(uploadedDocumentId, token);
         } catch (e) {
             const errors = e?.response?.data?.errors;
             handleToast({
@@ -2181,17 +2304,17 @@ export function OtherDocumentsCard({
     };
 
     return (
-        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
+        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-sm">
             <div className="flex items-center justify-between">
-                <h3 className="text-primary font-extrabold text-lg sm:text-xl">Outros Documentos</h3>
+                <h2 className="text-xl font-bold text-neutral-900">Outros Documentos</h2>
                 <button type="button" onClick={() => setCollapsed((v) => !v)} className="p-1">
-                    <FaChevronDown className={`text-accent transition-transform ${open ? '' : '-rotate-90'}`} />
+                    <FaChevronDown className={`text-accent-ink transition-transform ${open ? '' : '-rotate-90'}`} />
                 </button>
             </div>
 
             {open && (
                 <>
-                    <p className="text-sm text-gray-500 mt-1 mb-4">
+                    <p className="text-sm text-neutral-600 mt-1 mb-4">
                         {canUpload
                             ? 'Recebeste um documento exterior ao formulário? Adiciona-o aqui:'
                             : 'Documentos carregados pela equipa neste processo.'}
@@ -2209,37 +2332,38 @@ export function OtherDocumentsCard({
                             <button
                                 type="button"
                                 onClick={() => setCatOpen((v) => !v)}
-                                className="w-full text-left rounded-xl border-2 border-accent/40 px-4 py-3 flex items-center justify-between gap-3"
+                                aria-expanded={catOpen}
+                                className="w-full text-left rounded-full border-2 border-accent/40 px-4 py-3 flex items-center justify-between gap-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                             >
                                 <span className="min-w-0">
-                                    <span className="block text-sm font-semibold text-gray-700">Categoria <span className="font-normal text-gray-400">(opcional)</span></span>
-                                    <span className="block text-xs text-gray-500 truncate">{categoryTitle || 'Sem categoria — documento interno'}</span>
+                                    <span className="block text-sm font-semibold text-neutral-800">Categoria <span className="font-normal text-neutral-600">(opcional)</span></span>
+                                    <span className="block text-xs text-neutral-600 truncate">{categoryTitle || 'Sem categoria — documento interno'}</span>
                                 </span>
-                                <FaChevronDown className={`text-accent shrink-0 transition-transform ${catOpen ? '' : '-rotate-90'}`} />
+                                <FaChevronDown className={`text-accent-ink shrink-0 transition-transform ${catOpen ? '' : '-rotate-90'}`} />
                             </button>
                             {catOpen && (
-                                <div className="mt-2 rounded-xl border border-gray-200 max-h-32 overflow-y-auto divide-y divide-gray-50">
-                                    <label className="flex items-center gap-2 px-3 py-2 text-sm text-gray-600 cursor-pointer hover:bg-gray-50">
+                                <div className="mt-2 rounded-2xl border border-neutral-100 max-h-32 overflow-y-auto divide-y divide-neutral-50">
+                                    <label className="flex items-center gap-2 px-3 py-2 text-sm text-neutral-700 cursor-pointer hover:bg-neutral-50">
                                         <input
                                             type="radio"
                                             name="other-doc-category"
                                             checked={categoryId === null}
                                             onChange={() => setCategoryId(null)}
-                                            className="w-4 h-4 accent-[#EAB849]"
+                                            className="w-4 h-4 accent-accent"
                                         />
-                                        <span>Sem categoria <span className="text-xs text-gray-400">— só para uso interno</span></span>
+                                        <span>Sem categoria <span className="text-xs text-neutral-600">— só para uso interno</span></span>
                                     </label>
                                     {categoryOptions.length === 0 && (
-                                        <p className="px-3 py-2 text-xs text-gray-400 italic">Sem categorias disponíveis.</p>
+                                        <p className="px-3 py-2 text-xs text-neutral-600 italic">Sem categorias disponíveis.</p>
                                     )}
                                     {categoryOptions.map((c) => (
-                                        <label key={c.id} className="flex items-center gap-2 px-3 py-2 text-sm text-gray-600 cursor-pointer hover:bg-gray-50">
+                                        <label key={c.id} className="flex items-center gap-2 px-3 py-2 text-sm text-neutral-700 cursor-pointer hover:bg-neutral-50">
                                             <input
                                                 type="radio"
                                                 name="other-doc-category"
                                                 checked={categoryId === c.id}
                                                 onChange={() => setCategoryId(c.id)}
-                                                className="w-4 h-4 accent-[#EAB849]"
+                                                className="w-4 h-4 accent-accent"
                                             />
                                             {c.title}
                                         </label>
@@ -2255,31 +2379,32 @@ export function OtherDocumentsCard({
                             <button
                                 type="button"
                                 onClick={() => setHolderOpen((v) => !v)}
-                                className="w-full text-left rounded-xl border-2 border-accent/40 px-4 py-3 flex items-center justify-between gap-3"
+                                aria-expanded={holderOpen}
+                                className="w-full text-left rounded-full border-2 border-accent/40 px-4 py-3 flex items-center justify-between gap-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                             >
                                 <span className="min-w-0">
-                                    <span className="block text-sm font-semibold text-gray-700">Titular do documento</span>
-                                    <span className="block text-xs text-gray-500 truncate">
+                                    <span className="block text-sm font-semibold text-neutral-800">{holderNouns.one === 'sócio-gerente' ? 'De que sócio-gerente é o documento' : 'Titular do documento'}</span>
+                                    <span className="block text-xs text-neutral-600 truncate">
                                         {categoryIsShared
                                             ? 'Não se aplica — documento comum ao processo'
-                                            : (holderOptions.find((h) => h.id === holderId)?.label || 'Sem titulares')}
+                                            : (holderOptions.find((h) => h.id === holderId)?.label || `Sem ${holderNouns.many}`)}
                                     </span>
                                 </span>
-                                <FaChevronDown className={`text-accent shrink-0 transition-transform ${holderOpen ? '' : '-rotate-90'}`} />
+                                <FaChevronDown className={`text-accent-ink shrink-0 transition-transform ${holderOpen ? '' : '-rotate-90'}`} />
                             </button>
                             {holderOpen && (
-                                <div className={`mt-2 rounded-xl border border-gray-200 divide-y divide-gray-50 ${categoryIsShared ? 'opacity-50 pointer-events-none' : ''}`}>
+                                <div className={`mt-2 rounded-2xl border border-neutral-100 divide-y divide-neutral-50 ${categoryIsShared ? 'opacity-50 pointer-events-none' : ''}`}>
                                     {holderOptions.length === 0 && (
-                                        <p className="px-3 py-2 text-xs text-gray-400 italic">Sem titulares.</p>
+                                        <p className="px-3 py-2 text-xs text-neutral-600 italic">Sem {holderNouns.many}.</p>
                                     )}
                                     {holderOptions.map((h) => (
-                                        <label key={h.id} className="flex items-center gap-2 px-3 py-2 text-sm text-gray-600 cursor-pointer hover:bg-gray-50">
+                                        <label key={h.id} className="flex items-center gap-2 px-3 py-2 text-sm text-neutral-700 cursor-pointer hover:bg-neutral-50">
                                             <input
                                                 type="radio"
                                                 name="other-doc-holder"
                                                 checked={!categoryIsShared && holderId === h.id}
                                                 onChange={() => setHolderId(h.id)}
-                                                className="w-4 h-4 accent-[#EAB849]"
+                                                className="w-4 h-4 accent-accent"
                                             />
                                             {h.label}
                                         </label>
@@ -2293,7 +2418,7 @@ export function OtherDocumentsCard({
                     {/* Onde o ficheiro vai parar. É a diferença que importa e não
                         estava dita em lado nenhum antes de o upload arrancar. */}
                     {canUpload && (
-                    <div className={`mt-4 rounded-xl border p-3 text-sm leading-snug ${!categoryId ? 'border-gray-200 bg-gray-50 text-gray-600' : (isIdentity ? identityVisibility.tone : 'border-amber-300 bg-amber-50 text-amber-900')}`}>
+                    <div className={`mt-4 rounded-2xl border p-3 text-sm leading-snug ${!categoryId || (documentsPaused && !isIdentity) ? 'border-neutral-100 bg-neutral-50 text-neutral-700' : (isIdentity ? identityVisibility.tone : 'border-amber-300 bg-amber-50 text-amber-900')}`}>
                         {!categoryId && (
                             <><strong>Documento interno.</strong> Sem categoria, o ficheiro fica só nesta página — o cliente não o vê nem é notificado.</>
                         )}
@@ -2301,17 +2426,23 @@ export function OtherDocumentsCard({
                         {/* A staff upload never enters validation (the client emailed
                             it to the GC — implicitly validated), and after approval
                             the client's page is closed, so he no longer sees it. */}
-                        {categoryId && !isIdentity && !docsSubmitted && !docsApproved && (
+                        {categoryId && !isIdentity && documentsPaused && (
+                            <><strong>Documento interno, por agora.</strong> Fica em <strong>{categoryTitle}</strong> como carregado pela equipa; neste tipo de financiamento ainda não há pedido de documentos ao cliente, por isso ele não o vê.</>
+                        )}
+                        {categoryId && !isIdentity && !documentsPaused && !docsSubmitted && !docsApproved && (
                             <><strong>O cliente vai ver este documento.</strong> Fica em <strong>{categoryTitle}</strong>, na lista onde ele submete a documentação — deixa de lhe ser pedido e fica registado como carregado pela equipa, sem precisar de validação.</>
                         )}
-                        {categoryId && !isIdentity && docsSubmitted && !docsApproved && (
+                        {categoryId && !isIdentity && !documentsPaused && docsSubmitted && !docsApproved && (
                             <><strong>O cliente vai ver este documento.</strong> Fica em <strong>{categoryTitle}</strong>, na mesma lista onde ele submete a documentação, como carregado pela equipa — não entra na validação.</>
                         )}
-                        {categoryId && !isIdentity && docsApproved && (
+                        {categoryId && !isIdentity && !documentsPaused && docsApproved && (
                             <><strong>A página do cliente já está fechada</strong> — ele não volta a ver este documento. Fica em <strong>{categoryTitle}</strong> como carregado pela equipa; a validação já está concluída e não é reaberta.</>
                         )}
                     </div>
                     )}
+                    {canUpload && isIdentity && identityTwoSided && canExtractCitizenCard && <CitizenCardExtractionCheckbox checked={extractData} onChange={setExtractData} disabled={uploading} />}
+                    {canUpload && isIdentity && identityTwoSided && !canExtractCitizenCard && <CitizenCardOcrUnavailable reason={ccAccess.reason} />}
+                    {canExtractCitizenCard && <CitizenCardSuggestions state={ocr.state} onConfirm={ocr.confirm} />}
 
                     {/* Zona de drag-drop — desativada quando não é possível carregar
                         (ex.: documentos já aprovados). */}
@@ -2320,8 +2451,8 @@ export function OtherDocumentsCard({
                             onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
                             onDragLeave={() => setDragOver(false)}
                             onDrop={(e) => { e.preventDefault(); setDragOver(false); startUpload(e.dataTransfer.files); }}
-                            onClick={() => !uploading && inputRef.current?.click()}
-                            className={`mt-4 rounded-2xl border-2 border-dashed px-4 py-10 text-center cursor-pointer transition-colors ${dragOver ? 'border-accent bg-accent/5' : 'border-gray-300 hover:border-accent/60'}`}
+                            {...pressable(() => !uploading && inputRef.current?.click(), "Escolher ficheiros para carregar")}
+                            className={`mt-4 rounded-2xl border-2 border-dashed px-4 py-10 text-center cursor-pointer transition-colors ${PRESSABLE_FOCUS} ${dragOver ? 'border-accent bg-accent/5' : 'border-neutral-200 hover:border-accent/60'}`}
                         >
                             <input
                                 ref={inputRef}
@@ -2332,18 +2463,18 @@ export function OtherDocumentsCard({
                                 onChange={(e) => { startUpload(e.target.files); e.target.value = ''; }}
                             />
                             {uploading ? (
-                                <FaSpinner className="animate-spin mx-auto text-2xl text-accent" />
+                                <FaSpinner className="animate-spin mx-auto text-2xl text-accent-ink" />
                             ) : (
-                                <FaPlus className="mx-auto text-2xl text-gray-700" />
+                                <FaPlus className="mx-auto text-2xl text-neutral-800" />
                             )}
-                            <p className="mt-2 text-sm font-bold text-gray-700">Arrasta para aqui o teu documento</p>
-                            <p className="text-xs text-gray-400">Ou clica para fazer upload</p>
+                            <p className="mt-2 text-sm font-bold text-neutral-800">Arrasta para aqui o teu documento</p>
+                            <p className="text-xs text-neutral-600">Ou clica para fazer upload</p>
                         </div>
                     ) : (
-                        <div className="mt-4 rounded-2xl border-2 border-dashed border-gray-200 bg-gray-50 px-4 py-10 text-center cursor-not-allowed">
-                            <FaPlus className="mx-auto text-2xl text-gray-300" />
-                            <p className="mt-2 text-sm font-bold text-gray-400">{uploadDisabledNotice({ rgpdWithdrawn, rgpdRejectionKind }).title}</p>
-                            <p className="text-xs text-gray-400">{uploadDisabledNotice({ rgpdWithdrawn, rgpdRejectionKind }).detail}</p>
+                        <div className="mt-4 rounded-2xl border-2 border-dashed border-neutral-100 bg-neutral-50 px-4 py-10 text-center cursor-not-allowed">
+                            <FaPlus className="mx-auto text-2xl text-neutral-600" />
+                            <p className="mt-2 text-sm font-bold text-neutral-600">{uploadDisabledNotice({ rgpdWithdrawn, rgpdRejectionKind }).title}</p>
+                            <p className="text-xs text-neutral-600">{uploadDisabledNotice({ rgpdWithdrawn, rgpdRejectionKind }).detail}</p>
                         </div>
                     )}
 
@@ -2351,8 +2482,8 @@ export function OtherDocumentsCard({
                         LF-253: escondido de quem só pode submeter (canView=false). */}
                     {canView && existingDocuments.length > 0 && (
                         <div className="mt-5">
-                            <p className="text-xs font-bold text-gray-400 uppercase tracking-wide mb-2">Documentos carregados</p>
-                            <div className="rounded-xl border border-gray-100 divide-y divide-gray-100">
+                            <p className="text-xs font-bold text-neutral-600 uppercase tracking-wide mb-2">Documentos carregados</p>
+                            <div className="rounded-2xl border border-neutral-50 divide-y divide-neutral-50">
                                 {existingDocuments.map((d) => {
                                     // A slot upload is named after its own category (see
                                     // fieldLabel() on the controller), sometimes with a
@@ -2362,29 +2493,28 @@ export function OtherDocumentsCard({
                                         && (d.name || '').replace(/\s*\(\d+\)\s*$/, '') === d.categoryLabel;
                                     const meta = [categoryIsName ? null : d.categoryLabel, d.holderLabel].filter(Boolean).join(' · ');
                                     return (
-                                    <div key={d.id} className="flex items-center gap-3 px-3 sm:px-4 py-2.5 hover:bg-gray-50">
+                                    <div key={d.id} className="flex items-center gap-3 px-3 sm:px-4 py-2.5 hover:bg-neutral-50">
                                         {/* Name on top, then who it belongs to and, for a
                                             slot upload, the category it was filed under. */}
                                         <div className="flex-1 min-w-0">
-                                            <p className="truncate text-sm text-gray-700" title={d.name}>{d.name}</p>
-                                            {meta && <p className="truncate text-xs text-gray-400" title={meta}>{meta}</p>}
+                                            <p className="truncate text-sm text-neutral-800" title={d.name}>{d.name}</p>
+                                            {meta && <p className="truncate text-xs text-neutral-600" title={meta}>{meta}</p>}
                                         </div>
                                         <a
                                             href={route('documents.view', d.id)}
                                             target="_blank"
                                             rel="noreferrer"
-                                            className="inline-flex items-center gap-1.5 rounded-full border border-gray-200 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-50 shrink-0"
+                                            className="inline-flex items-center gap-1.5 rounded-full border border-neutral-100 bg-white px-3 py-1.5 text-xs font-semibold text-neutral-800 hover:bg-neutral-50 shrink-0"
                                         >
-                                            <FaEye className="text-accent" /> Visualizar
+                                            <FaEye className="text-accent-ink" /> Visualizar
                                         </a>
                                         {canDelete && (
-                                            <button
+                                            <Button variant="dark" size="sm" className="gap-1.5 shrink-0"
                                                 type="button"
                                                 onClick={() => setDeleteTarget({ id: d.id, name: d.name, clientVisible: d.clientVisible !== false })}
-                                                className="inline-flex items-center gap-1.5 rounded-full bg-primary px-3 py-1.5 text-xs font-semibold text-white hover:bg-primary-hover shrink-0"
                                             >
-                                                <Trash2 size={13} className="text-accent" /> Eliminar
-                                            </button>
+                                                <Trash2 size={13} className="text-accent-ink" /> Eliminar
+                                            </Button>
                                         )}
                                     </div>
                                     );
@@ -2399,12 +2529,18 @@ export function OtherDocumentsCard({
             {/* Upload confirmation. Every category upload is confirmed, because it
                 reaches the client's page either way; identification also asks which
                 side and says plainly that the side will be replaced. */}
-            {pending && (
-                <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onClick={() => !uploading && setPending(null)}>
-                    <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-2xl p-6 w-full max-w-md shadow-xl">
-                        <h3 className="text-lg font-black text-primary mb-3">
-                            {pending.kind === 'identity' ? 'Documento de identificação' : 'Adicionar documento à categoria'}
-                        </h3>
+            <Modal
+                show={!!pending}
+                onClose={() => setPending(null)}
+                closeable={!uploading}
+                maxWidth="md"
+                labelledBy={`${dialogIds}-upload`}
+            >
+                {shownPending && (
+                    <div className="p-6">
+                        <h2 id={`${dialogIds}-upload`} className="text-lg font-black text-primary mb-3">
+                            {shownPending.kind === 'identity' ? 'Documento de identificação' : 'Adicionar documento à categoria'}
+                        </h2>
 
                         {/* Slot uploads are published on the spot (submitted_at) and the
                             client's page lists them by name: he sees the file appear, can
@@ -2412,16 +2548,26 @@ export function OtherDocumentsCard({
                             funding_required_document_id, so it is not in that list — but a
                             Cartão de Cidadão is merged into the CC slot separately and is
                             just as visible (see identityVisibility). */}
-                        {pending.kind === 'identity' ? (
+                        {shownPending.kind === 'identity' ? (
                             <div className={`mb-4 rounded-lg border p-3 ${identityVisibility.tone}`}>
                                 <p className="text-sm leading-snug">{identityVisibility.node}</p>
+                            </div>
+                        ) : documentsPaused ? (
+                            // LF-1494: no documents request for this type, so no link.
+                            <div className="mb-4 rounded-lg border border-gray-200 bg-gray-50 p-3">
+                                <p className="text-sm text-gray-600 leading-snug">
+                                    <strong>Documento interno, por agora.</strong> Fica
+                                    {categoryTitle ? <> em <strong>{categoryTitle}</strong></> : null}
+                                    {' '}como carregado pela equipa; neste tipo de financiamento ainda não há pedido de
+                                    documentos ao cliente, por isso ele não o vê.
+                                </p>
                             </div>
                         ) : docsApproved ? (
                             // After the approval the client's page is locked to the
                             // "Documentação validada" banner — promising he can open
                             // or remove the file would be false.
-                            <div className="mb-4 rounded-lg border border-gray-200 bg-gray-50 p-3">
-                                <p className="text-sm text-gray-600 leading-snug">
+                            <div className="mb-4 rounded-lg border border-neutral-200 bg-neutral-50 p-3">
+                                <p className="text-sm text-neutral-700 leading-snug">
                                     <strong>A documentação já foi aprovada</strong> e a página do cliente está fechada
                                     — ele não volta a ver este link. O ficheiro fica
                                     {categoryTitle ? <> em <strong>{categoryTitle}</strong></> : null}
@@ -2429,8 +2575,8 @@ export function OtherDocumentsCard({
                                 </p>
                             </div>
                         ) : (
-                            <div className="mb-4 rounded-lg border border-amber-300 bg-amber-50 p-3">
-                                <p className="text-sm text-amber-900 leading-snug">
+                            <div className="mb-4 rounded-lg border border-warning/30 bg-warning-light p-3">
+                                <p className="text-sm text-neutral-900 leading-snug">
                                     {/* View-only for the client: a staff upload arrives
                                         implicitly validated, so his page never offers to
                                         remove it (deleteUpload refuses it server-side). */}
@@ -2443,41 +2589,41 @@ export function OtherDocumentsCard({
                             </div>
                         )}
 
-                        {pending.kind === 'identity' ? (
-                            <>
-                                <p className="text-sm text-gray-600 mb-3">
-                                    A que parte do documento corresponde <strong>{pending.files[0]?.name}</strong>?
-                                </p>
+                        {shownPending.kind === 'identity' ? (
+                            <fieldset>
+                                <legend className="text-sm text-neutral-700 mb-3">
+                                    A que parte do documento corresponde <strong>{shownPending.files[0]?.name}</strong>?
+                                </legend>
                                 <div className="space-y-2 mb-4">
                                     {identitySides.map((s) => (
-                                        <label key={s.side} className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
+                                        <label key={s.side} className="flex items-center gap-2 text-sm text-neutral-800 cursor-pointer">
                                             <input
                                                 type="radio"
                                                 name="identity-side"
                                                 checked={pendingSide === s.side}
                                                 onChange={() => setPendingSide(s.side)}
-                                                className="accent-[#EAB849]"
+                                                className="accent-accent"
                                             />
                                             <span>{s.label}</span>
                                             {identity.sides[s.side] && (
-                                                <span className="text-xs text-amber-700">— já existe “{identity.sides[s.side]}”, será substituído</span>
+                                                <span className="text-xs text-warning">— já existe “{identity.sides[s.side]}”, será substituído</span>
                                             )}
                                         </label>
                                     ))}
                                 </div>
-                            </>
+                            </fieldset>
                         ) : (
                             existingCount > 0 ? (
-                                <p className="text-sm text-gray-600 mb-4">
+                                <p className="text-sm text-neutral-700 mb-4">
                                     Esta categoria já tem <strong>{existingCount}</strong> documento{existingCount === 1 ? '' : 's'}.
-                                    {' '}Ao continuar, {pending.files.length === 1 ? 'o ficheiro é acrescentado' : 'os ficheiros são acrescentados'} aos que já lá estão — nada é substituído.
+                                    {' '}Ao continuar, {shownPending.files.length === 1 ? 'o ficheiro é acrescentado' : 'os ficheiros são acrescentados'} aos que já lá estão — nada é substituído.
                                 </p>
                             ) : (
-                                <p className="text-sm text-gray-600 mb-4">
+                                <p className="text-sm text-neutral-700 mb-4">
                                     {/* A staff upload never enters validation — it is
                                         filed as a team upload in every phase. */}
-                                    {pending.files.length === 1 ? 'O ficheiro fica' : 'Os ficheiros ficam'} nesta categoria
-                                    como carregado{pending.files.length === 1 ? '' : 's'} pela equipa —
+                                    {shownPending.files.length === 1 ? 'O ficheiro fica' : 'Os ficheiros ficam'} nesta categoria
+                                    como carregado{shownPending.files.length === 1 ? '' : 's'} pela equipa —
                                     {docsApproved
                                         ? ' a validação já está concluída.'
                                         : ' não precisa de validação.'}
@@ -2485,24 +2631,23 @@ export function OtherDocumentsCard({
                             )
                         )}
 
-                        <div className="flex justify-end gap-2">
-                            <button type="button" onClick={() => setPending(null)} disabled={uploading} className="px-5 py-2 rounded-lg border border-gray-300 text-gray-600 font-bold hover:bg-gray-50 disabled:opacity-50">
+                        <div className="flex flex-wrap justify-end gap-2">
+                            <Button variant="secondary" type="button" onClick={() => setPending(null)} disabled={uploading}>
                                 Cancelar
-                            </button>
-                            <button
+                            </Button>
+                            <Button variant="dark"
                                 type="button"
-                                onClick={() => doUpload(pending.files, pending.kind === 'identity' ? pendingSide : null)}
-                                disabled={uploading || (pending.kind === 'identity' && !pendingSide)}
-                                className="px-6 py-2 rounded-lg bg-accent text-white font-bold hover:bg-accent-hover inline-flex items-center gap-2 disabled:opacity-50"
+                                onClick={() => doUpload(shownPending.files, shownPending.kind === 'identity' ? pendingSide : null)}
+                                disabled={!pending || uploading || (shownPending.kind === 'identity' && !pendingSide)}
                             >
                                 {uploading
                                     ? <><FaSpinner className="animate-spin" /> A carregar…</>
-                                    : (pending.kind !== 'identity' && existingCount > 0 ? 'Acrescentar' : 'Carregar')}
-                            </button>
+                                    : (shownPending.kind !== 'identity' && existingCount > 0 ? 'Acrescentar' : 'Carregar')}
+                            </Button>
                         </div>
                     </div>
-                </div>
-            )}
+                )}
+            </Modal>
 
             <DeleteConfirmationDialog
                 isOpen={!!deleteTarget}

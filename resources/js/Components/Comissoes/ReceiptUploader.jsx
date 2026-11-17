@@ -96,8 +96,9 @@ export default function ReceiptUploader({
                 throw new Error(result.message || 'Erro ao eliminar recibo');
             }
         } catch (error) {
+            // LF-100724: a refused delete answers 500 with a pt-PT message; show it, not axios's text
             handleToast({
-                message: error.message || 'Erro ao eliminar recibo',
+                message: error.response?.data?.message || error.message || 'Erro ao eliminar recibo',
                 type: 'error',
             });
         } finally {
@@ -174,16 +175,13 @@ export default function ReceiptUploader({
         return (
             <div className="flex items-center gap-2">
                 <div className="flex items-center gap-2 px-3 py-1.5 bg-green-100 rounded-lg">
-                    <MdCheckCircle className="text-green-600" size={18} />
+                    <MdCheckCircle className="text-green-700" size={18} />
                     <span className="text-sm font-medium text-green-700">Recibo carregado</span>
-                    <span className="text-xs text-green-600 truncate max-w-[150px]">{receiptFileName}</span>
+                    <span className="text-xs text-green-700 truncate max-w-[150px]">{receiptFileName}</span>
                 </div>
                 {canEdit && (
-                    <Button
-                        variant="outline"
-                        size="sm"
+                    <Button variant="secondary" size="sm"
                         onClick={() => setIsEditing(true)}
-                        className="h-8"
                     >
                         <MdEdit size={16} className="mr-1" />
                         Editar
@@ -205,18 +203,13 @@ export default function ReceiptUploader({
                             {(previewFile.size / 1024).toFixed(2)} KB
                         </p>
                     </div>
-                    <Button
-                        variant="outline"
-                        size="sm"
+                    <Button variant="primary" size="sm"
                         onClick={handleConfirmUpload}
                         disabled={isUploading}
-                        className="h-8 bg-blue-600 text-white hover:bg-blue-700"
                     >
                         {isUploading ? 'A carregar...' : hasReceipt ? 'Substituir' : 'Confirmar'}
                     </Button>
-                    <Button
-                        variant="outline"
-                        size="sm"
+                    <Button variant="secondary" size="sm"
                         onClick={() => {
                             setPreviewFile(null);
                             if (isEditing) {
@@ -224,7 +217,6 @@ export default function ReceiptUploader({
                             }
                         }}
                         disabled={isUploading}
-                        className="h-8"
                     >
                         <MdClose size={16} />
                     </Button>
@@ -233,12 +225,9 @@ export default function ReceiptUploader({
                 <div className="space-y-2">
                     {isEditing && (
                         <div className="flex items-center justify-between mb-2">
-                            <p className="text-sm text-gray-600">Substituir recibo existente</p>
-                            <Button
-                                variant="outline"
-                                size="sm"
+                            <p className="text-sm text-neutral-700">Substituir recibo existente</p>
+                            <Button variant="secondary" size="sm"
                                 onClick={() => setIsEditing(false)}
-                                className="h-7"
                             >
                                 Cancelar
                             </Button>
@@ -248,7 +237,7 @@ export default function ReceiptUploader({
                         {...getRootProps()}
                         className={`
                             border-2 border-dashed rounded-lg p-4 cursor-pointer transition-colors
-                            ${isDragActive ? 'border-accent bg-accent/10' : 'border-gray-300 hover:border-accent hover:bg-gray-50'}
+                            ${isDragActive ? 'border-accent bg-accent/10' : 'border-neutral-200 hover:border-accent hover:bg-neutral-50'}
                             ${isUploading ? 'opacity-50 cursor-not-allowed' : ''}
                         `}
                     >
@@ -256,16 +245,16 @@ export default function ReceiptUploader({
                         <div className="flex flex-col items-center justify-center gap-2">
                             <MdOutlineFileUpload
                                 size={32}
-                                className={isDragActive ? 'text-accent' : 'text-gray-400'}
+                                className={isDragActive ? 'text-accent-ink' : 'text-neutral-600'}
                             />
-                            <p className="text-sm text-center text-gray-600">
+                            <p className="text-sm text-center text-neutral-700">
                                 {isDragActive
                                     ? 'Solte o ficheiro aqui'
                                     : isEditing
                                     ? 'Clique ou arraste o novo recibo aqui'
                                     : 'Clique ou arraste o recibo aqui'}
                             </p>
-                            <p className="text-xs text-gray-500">
+                            <p className="text-xs text-neutral-600">
                                 PDF, JPG ou PNG
                             </p>
                         </div>
@@ -285,11 +274,11 @@ export default function ReceiptUploader({
                                 <img
                                     src={URL.createObjectURL(previewFile)}
                                     alt="Preview"
-                                    className="max-w-full h-auto rounded"
+                                    className="max-w-full h-auto rounded-lg"
                                 />
                             ) : (
-                                <div className="flex items-center justify-center p-8 bg-gray-100 rounded">
-                                    <p className="text-gray-600">Pré-visualização não disponível para PDF</p>
+                                <div className="flex items-center justify-center p-8 bg-neutral-50 rounded-lg">
+                                    <p className="text-neutral-700">Pré-visualização não disponível para PDF</p>
                                 </div>
                             )}
                         </div>

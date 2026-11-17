@@ -60,11 +60,16 @@ class ProposalRgpdConsent extends Model
     }
 
     /**
-     * Public URL the client should follow to retire (or revisit) their RGPD
-     * consent. We resolve it from the first holder's active (non-superseded)
-     * consent — that's the canonical entry point the client received in the
-     * original signing email. Returns null for legacy proposals that never
-     * went through the consent flow, so callers can skip injection silently.
+     * Public URL the 1st titular should follow to retire (or revisit) his RGPD
+     * consent — for the emails addressed to HIM (docs requests, reminders,
+     * expiries). Returns null for legacy proposals that never went through the
+     * consent flow, so callers can skip injection silently.
+     *
+     * LF-252 (#819 review): fails closed. It used to fall back to the latest
+     * active consent when no holder was flagged first_holder — which could be
+     * the 2nd titular's page, sent to the 1st. Now: the flagged 1st titular,
+     * or the only titular of the process; anything else gets no link. The
+     * shared-address rule of withdrawUrlForHolder() applies too.
      */
     public static function withdrawUrlForProposal(?\App\Models\Proposal $proposal): ?string
     {
@@ -72,24 +77,108 @@ class ProposalRgpdConsent extends Model
             return null;
         }
 
-        $consent = self::where('proposal_id', $proposal->id)
-            ->whereNull('superseded_at')
-            ->whereHas('accountHolder', fn ($q) => $q->where('first_holder', true))
-            ->latest('id')
-            ->first();
+        $holders = self::processHolders($proposal);
+        $first = $holders->where('first_holder', true);
+        $holder = $first->count() === 1 ? $first->first() : ($holders->count() === 1 ? $holders->first() : null);
 
-        if (!$consent) {
-            // Fall back to any active consent on the proposal — covers older
-            // proposals where first_holder wasn't flagged.
-            $consent = self::where('proposal_id', $proposal->id)
-                ->whereNull('superseded_at')
-                ->latest('id')
-                ->first();
+        return $holder ? self::withdrawUrlForHolder($proposal, (int) $holder->id) : null;
+    }
+
+    /** Every account holder of the process (via its funding_proposals row). */
+    private static function processHolders(\App\Models\Proposal $proposal): \Illuminate\Support\Collection
+    {
+        $detailIds = \Illuminate\Support\Facades\DB::table('funding_proposals')->where('proposal_id', $proposal->id)->pluck('id');
+
+        return $detailIds->isEmpty()
+            ? collect()
+            : \App\Models\AccountHolder::whereIn('funding_proposal_id', $detailIds)->get(['id', 'email', 'first_holder']);
+    }
+
+    /**
+     * LF-252 — the withdrawal link of ONE titular, for an email addressed to
+     * him alone: his own consent, so the page shows HIS data and asks for HIS
+     * NIF. Null when he has no consent row, or when his address is shared with
+     * another titular of the process (that mailbox is not his alone, and the
+     * page would show his NIF, email and phone to the other one).
+     */
+    public static function withdrawUrlForHolder(?\App\Models\Proposal $proposal, ?int $accountHolderId): ?string
+    {
+        if (! $proposal || ! $accountHolderId) {
+            return null;
         }
 
-        return $consent
-            ? route('public.rgpd.show', ['token' => $consent->token])
-            : null;
+        $consent = self::where('proposal_id', $proposal->id)
+            ->where('account_holder_id', $accountHolderId)
+            ->whereNull('superseded_at')
+            ->latest('id')
+            ->first();
+        if (! $consent) {
+            return null;
+        }
+
+        $addresses = self::recipientAddressesByHolder($proposal);
+        $own = $addresses[$accountHolderId] ?? [];
+        foreach ($addresses as $holderId => $emails) {
+            if ($holderId !== $accountHolderId && array_intersect($own, $emails) !== []) {
+                return null;
+            }
+        }
+
+        return route('public.rgpd.show', ['token' => $consent->token]);
+    }
+
+    /**
+     * LF-252 — the withdrawal link for the person an email is addressed to,
+     * resolved by that ADDRESS: the one titular whose holder record or active
+     * consent carries it. No match, or more than one titular on the address,
+     * means no link — never another titular's page.
+     */
+    public static function withdrawUrlForRecipient(?\App\Models\Proposal $proposal, ?string $email): ?string
+    {
+        $email = mb_strtolower(trim((string) $email));
+        if (! $proposal || $email === '') {
+            return null;
+        }
+
+        $matches = [];
+        foreach (self::recipientAddressesByHolder($proposal) as $holderId => $emails) {
+            if (in_array($email, $emails, true)) {
+                $matches[] = $holderId;
+            }
+        }
+
+        return count($matches) === 1 ? self::withdrawUrlForHolder($proposal, $matches[0]) : null;
+    }
+
+    /**
+     * Every address each titular of the process is known by: his holder
+     * record and his active consents, normalised.
+     *
+     * @return array<int, string[]> account_holder_id => addresses
+     */
+    private static function recipientAddressesByHolder(\App\Models\Proposal $proposal): array
+    {
+        $normalise = fn ($e) => mb_strtolower(trim((string) $e));
+        $map = [];
+
+        $consents = self::where('proposal_id', $proposal->id)
+            ->whereNull('superseded_at')
+            ->whereNotNull('account_holder_id')
+            ->get(['account_holder_id', 'client_email']);
+        foreach ($consents as $c) {
+            $map[(int) $c->account_holder_id][] = $normalise($c->client_email);
+        }
+
+        // EVERY holder of the process, also those without a consent row: a 2nd
+        // titular who has not signed yet but uses the 1st one's address shares
+        // that mailbox all the same (#819 review).
+        $holders = self::processHolders($proposal)
+            ->merge(\App\Models\AccountHolder::whereIn('id', array_keys($map))->get(['id', 'email', 'first_holder']));
+        foreach ($holders as $h) {
+            $map[(int) $h->id][] = $normalise($h->email);
+        }
+
+        return array_map(fn ($emails) => array_values(array_unique(array_filter($emails))), $map);
     }
 
     public function proposal()
@@ -172,6 +261,31 @@ class ProposalRgpdConsent extends Model
             : $this->accountHolder()->first();
 
         return $holder?->added_at !== null;
+    }
+
+    /**
+     * The company a managing partner signs for (LF-1494), or null when the
+     * process is not a company type. A signed consent answers with what was
+     * frozen at signing (company_* on the row); otherwise the process's current
+     * company. Shape: ['name' => ?string, 'nif' => ?string, 'email' => ?string].
+     */
+    public static function companyFor(?\App\Models\Proposal $proposal, ?self $consent = null): ?array
+    {
+        if ($consent && $consent->company_name !== null) {
+            return ['name' => $consent->company_name, 'nif' => $consent->company_nif, 'email' => $consent->company_email];
+        }
+        if (!$proposal) {
+            return null;
+        }
+        if (!$proposal->relationLoaded('proposalDetails')) {
+            $proposal->loadProposalDetails();
+        }
+        $details = $proposal->proposalDetails;
+        if (!$details || !\App\Support\FinancingType::isCompany($details->financing_type)) {
+            return null;
+        }
+
+        return ['name' => $details->company_name, 'nif' => $details->company_nif, 'email' => $details->company_email];
     }
 
     /**
@@ -283,6 +397,8 @@ class ProposalRgpdConsent extends Model
                 'client_nif'         => $consent->client_nif,
                 'client_phone'       => $consent->client_phone,
                 'scope_documents'    => \App\Support\ConsentDocumentScope::forProposal($proposal),
+                // LF-1494: the company the managing partner is signing for.
+                'company'            => self::companyFor($proposal, $consent),
             ],
             $proposal,
             $consent->client_email

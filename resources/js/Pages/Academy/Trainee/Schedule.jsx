@@ -23,7 +23,7 @@ export default function Schedule({ auth, schedules }) {
             case 'cancelled':
                 return 'bg-red-100 text-red-800';
             default:
-                return 'bg-gray-100 text-gray-800';
+                return 'bg-neutral-50 text-neutral-900';
         }
     };
 
@@ -41,7 +41,7 @@ export default function Schedule({ auth, schedules }) {
     return (
         <AuthenticatedLayout
             user={auth.user}
-            header={<h2 className="font-semibold text-xl text-gray-800 leading-tight">Meu Calendário</h2>}
+            header={<h2 className="font-semibold text-xl text-neutral-900 leading-tight">Meu Calendário</h2>}
         >
             <Head title="Meu Calendário" />
 
@@ -50,7 +50,7 @@ export default function Schedule({ auth, schedules }) {
                     {/* LF-11 — navegação de regresso ao início do formando. */}
                     <Link
                         href={route('homepage')}
-                        className="inline-flex items-center gap-2 mb-4 text-sm font-semibold text-gray-500 hover:text-primary transition-colors"
+                        className="inline-flex items-center gap-2 mb-4 text-sm font-semibold text-neutral-600 hover:text-primary transition-colors"
                     >
                         <FaArrowLeft /> Voltar ao Início
                     </Link>
@@ -58,7 +58,7 @@ export default function Schedule({ auth, schedules }) {
                         {schedules && schedules.length > 0 ? (
                             <div className="space-y-4">
                                 {schedules.map((schedule) => (
-                                    <div key={schedule.id} className="border border-gray-200 rounded-lg p-4 hover:bg-gray-50 transition-colors">
+                                    <div key={schedule.id} className="border border-neutral-100 rounded-lg p-4 hover:bg-neutral-50 transition-colors">
                                         <div className="flex items-start justify-between mb-3">
                                             <div className="flex-1">
                                                 <div className="flex items-center gap-2 mb-2 flex-wrap">
@@ -66,8 +66,8 @@ export default function Schedule({ auth, schedules }) {
                                                         schedule.status === 'completed' 
                                                             ? 'text-green-700' 
                                                             : schedule.status === 'cancelled' 
-                                                            ? 'text-gray-400 line-through' 
-                                                            : 'text-gray-900'
+                                                            ? 'text-neutral-600 line-through' 
+                                                            : 'text-neutral-900'
                                                     }`}>
                                                         {schedule.title}
                                                     </h3>
@@ -87,17 +87,17 @@ export default function Schedule({ auth, schedules }) {
                                                     )}
                                                 </div>
                                                 {schedule.description && (
-                                                    <p className="text-gray-600 mb-3 line-clamp-2">{schedule.description}</p>
+                                                    <p className="text-neutral-700 mb-3 line-clamp-2">{schedule.description}</p>
                                                 )}
                                             </div>
                                         </div>
-                                        <div className="flex flex-wrap gap-4 text-sm text-gray-600">
+                                        <div className="flex flex-wrap gap-4 text-sm text-neutral-700">
                                             <span className="flex items-start gap-1">
                                                 <FaCalendarAlt className="w-4 h-4 mt-0.5 flex-shrink-0" />
                                                 {schedule.sessions && schedule.sessions.length > 0 ? (
                                                     <span className="flex flex-col">
                                                         {schedule.sessions.length > 1 && (
-                                                            <span className="text-xs text-gray-500">
+                                                            <span className="text-xs text-neutral-600">
                                                                 {schedule.sessions.length} sessões:
                                                             </span>
                                                         )}
@@ -145,8 +145,8 @@ export default function Schedule({ auth, schedules }) {
                             </div>
                         ) : (
                             <div className="text-center py-12">
-                                <p className="text-gray-500 text-lg mb-2">Nenhum agendamento disponível</p>
-                                <p className="text-gray-400 text-sm">Os seus agendamentos aparecerão aqui quando forem criados.</p>
+                                <p className="text-neutral-600 text-lg mb-2">Nenhum agendamento disponível</p>
+                                <p className="text-neutral-600 text-sm">Os seus agendamentos aparecerão aqui quando forem criados.</p>
                             </div>
                         )}
                     </div>

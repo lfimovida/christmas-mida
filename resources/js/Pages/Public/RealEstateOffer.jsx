@@ -52,13 +52,13 @@ export default function RealEstateOffer({ state, justSent, token, property }) {
         : [];
 
     return (
-        <div className="relative flex min-h-screen w-full items-center justify-center overflow-hidden bg-[#E6E6E6] px-4 py-10 font-sans">
+        <div className="relative flex min-h-screen w-full items-center justify-center overflow-hidden bg-neutral-100 px-4 py-10 font-sans">
             <SeoHead title="Proposta de compra — Imobiliário" />
             <img src="/img/rgpd-flame.webp" alt="" aria-hidden="true" className="pointer-events-none absolute bottom-0 right-[2%] z-0 w-[42%] max-w-[560px] translate-y-[16%] select-none" />
 
-            <div className="relative z-10 mx-auto w-full max-w-3xl rounded-[20px] bg-white px-5 py-10 text-left shadow-[0_12px_40px_rgba(0,0,0,0.08)] sm:px-16 sm:py-16">
+            <div className="relative z-10 mx-auto w-full max-w-3xl rounded-2xl bg-white px-5 py-10 text-left shadow-[0_12px_40px_rgba(0,0,0,0.08)] sm:px-16 sm:py-16">
                 {confirmed && (
-                    <div className="rounded-xl border-l-8 border-[#E2A90C] bg-[#FFF8E1] px-5 py-4">
+                    <div className="rounded-2xl border-l-8 border-accent bg-amber-50 px-5 py-4">
                         <p className="font-black text-black">Recebemos a tua proposta</p>
                         <p className="mt-1 text-sm leading-relaxed text-neutral-700">
                             O consultor responsável vai analisá-la e entrar em contacto contigo. A proposta ainda não está fechada: só o consultor a confirma, e o proprietário decide depois.
@@ -84,19 +84,19 @@ export default function RealEstateOffer({ state, justSent, token, property }) {
                     <>
                         <h1 className="text-2xl font-black text-black sm:text-4xl">Faz a tua proposta</h1>
                         <p className="mt-5 leading-relaxed text-neutral-700">
-                            Estás a fazer uma proposta de compra{property?.label ? <> para <span className="font-bold text-black">{property.label}{property.city ? `, ${property.city}` : ""}</span></> : ""}. Preenche os teus dados e o valor que queres propor — o consultor responsável analisa-a e entra em contacto contigo.
+                            Estás a fazer uma proposta de compra{property?.city ? <> para um imóvel em <span className="font-bold text-black">{property.city}</span></> : ""}. Preenche os teus dados e o valor que queres propor — o consultor responsável analisa-a e entra em contacto contigo.
                         </p>
 
                         {property && (
-                            <div className="mt-8 overflow-hidden rounded-xl">
+                            <div className="mt-8 overflow-hidden rounded-2xl">
                                 {askingLabel && (
-                                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white bg-[#E6E6E6] px-5 py-3">
+                                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white bg-neutral-100 px-5 py-3">
                                         <span className="text-sm font-bold text-black">Preço pedido</span>
                                         <span className="text-sm font-bold text-neutral-700">{askingLabel}</span>
                                     </div>
                                 )}
                                 {specs.map(({ label, value }) => (
-                                    <div key={label} className="flex flex-wrap items-center justify-between gap-2 border-b border-white bg-[#E6E6E6] px-5 py-3 last:border-0">
+                                    <div key={label} className="flex flex-wrap items-center justify-between gap-2 border-b border-white bg-neutral-100 px-5 py-3 last:border-0">
                                         <span className="text-sm font-bold text-black">{label}</span>
                                         <span className="text-sm text-neutral-600">{value}</span>
                                     </div>
@@ -107,21 +107,21 @@ export default function RealEstateOffer({ state, justSent, token, property }) {
                         <form onSubmit={submit} noValidate className="mt-8">
                             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                                 <Field label="O teu nome" error={errors.buyer_name} className="sm:col-span-2">
-                                    <input type="text" value={data.buyer_name} onChange={(e) => setData("buyer_name", e.target.value)} className="w-full rounded-xl border-0 bg-[#E6E6E6] px-4 py-3 text-sm text-neutral-800 focus:ring-2 focus:ring-[#E2A90C]" />
+                                    <input type="text" value={data.buyer_name} onChange={(e) => setData("buyer_name", e.target.value)} className="w-full rounded-2xl border-0 bg-neutral-100 px-4 py-3 text-sm text-neutral-800 focus:ring-2 focus:ring-accent" />
                                 </Field>
                                 <Field label="Email" error={errors.buyer_email}>
-                                    <input type="email" value={data.buyer_email} onChange={(e) => setData("buyer_email", e.target.value)} className="w-full rounded-xl border-0 bg-[#E6E6E6] px-4 py-3 text-sm text-neutral-800 focus:ring-2 focus:ring-[#E2A90C]" />
+                                    <input type="email" value={data.buyer_email} onChange={(e) => setData("buyer_email", e.target.value)} className="w-full rounded-2xl border-0 bg-neutral-100 px-4 py-3 text-sm text-neutral-800 focus:ring-2 focus:ring-accent" />
                                 </Field>
                                 <Field label="Telefone" error={errors.buyer_phone}>
-                                    <input type="tel" value={data.buyer_phone} onChange={(e) => setData("buyer_phone", e.target.value)} className="w-full rounded-xl border-0 bg-[#E6E6E6] px-4 py-3 text-sm text-neutral-800 focus:ring-2 focus:ring-[#E2A90C]" />
+                                    <input type="tel" value={data.buyer_phone} onChange={(e) => setData("buyer_phone", e.target.value)} className="w-full rounded-2xl border-0 bg-neutral-100 px-4 py-3 text-sm text-neutral-800 focus:ring-2 focus:ring-accent" />
                                 </Field>
                                 <p className="-mt-2 text-xs text-neutral-500 sm:col-span-2">Basta um dos dois contactos, mas com os dois é mais fácil falarmos contigo.</p>
 
                                 <Field label="Valor da tua proposta (€)" error={errors.amount}>
-                                    <input type="number" min="1" step="0.01" inputMode="decimal" value={data.amount} onChange={(e) => setData("amount", e.target.value)} className="w-full rounded-xl border-0 bg-[#E6E6E6] px-4 py-3 text-sm text-neutral-800 focus:ring-2 focus:ring-[#E2A90C]" />
+                                    <input type="number" min="1" step="0.01" inputMode="decimal" value={data.amount} onChange={(e) => setData("amount", e.target.value)} className="w-full rounded-2xl border-0 bg-neutral-100 px-4 py-3 text-sm text-neutral-800 focus:ring-2 focus:ring-accent" />
                                 </Field>
                                 <Field label="Queres tratar do crédito connosco?" error={errors.wants_our_credit}>
-                                    <select value={data.wants_our_credit} onChange={(e) => setData("wants_our_credit", e.target.value)} className="w-full rounded-xl border-0 bg-[#E6E6E6] px-4 py-3 text-sm text-neutral-800 focus:ring-2 focus:ring-[#E2A90C]">
+                                    <select value={data.wants_our_credit} onChange={(e) => setData("wants_our_credit", e.target.value)} className="w-full rounded-2xl border-0 bg-neutral-100 px-4 py-3 text-sm text-neutral-800 focus:ring-2 focus:ring-accent">
                                         <option value="">Escolhe…</option>
                                         <option value="1">Sim, quero saber mais</option>
                                         <option value="0">Não, já tenho o crédito tratado</option>
@@ -129,17 +129,17 @@ export default function RealEstateOffer({ state, justSent, token, property }) {
                                 </Field>
 
                                 <Field label="Queres dizer-nos mais alguma coisa? (opcional)" error={errors.message} className="sm:col-span-2">
-                                    <textarea rows={4} value={data.message} onChange={(e) => setData("message", e.target.value)} className="w-full resize-none rounded-xl border-0 bg-[#E6E6E6] px-4 py-3 text-sm text-neutral-800 focus:ring-2 focus:ring-[#E2A90C]" placeholder="Condições, prazos, o que for importante para ti." />
+                                    <textarea rows={4} value={data.message} onChange={(e) => setData("message", e.target.value)} className="w-full resize-none rounded-2xl border-0 bg-neutral-100 px-4 py-3 text-sm text-neutral-800 focus:ring-2 focus:ring-accent" placeholder="Condições, prazos, o que for importante para ti." />
                                 </Field>
                             </div>
 
                             <p className="mt-6 text-xs leading-relaxed text-neutral-500">
                                 Ao enviares, os teus dados são tratados pelo Grupo L&amp;F para dar seguimento a esta proposta. Consulta a{" "}
-                                <a href={route("privacy-policy")} target="_blank" rel="noopener noreferrer" className="font-bold text-[#E2A90C]">Política de Privacidade</a>.
+                                <a href={route("privacy-policy")} target="_blank" rel="noopener noreferrer" className="font-bold text-accent-ink">Política de Privacidade</a>.
                             </p>
 
                             <div className="mt-6 flex flex-wrap gap-3">
-                                <button type="submit" disabled={processing} className="w-full rounded-full bg-[#E2A90C] px-8 py-3 text-sm font-bold text-black hover:bg-[#c9970b] disabled:opacity-50 sm:w-auto">
+                                <button type="submit" disabled={processing} className="w-full rounded-full bg-accent px-8 py-3 text-sm font-bold text-black hover:bg-accent-hover disabled:opacity-50 sm:w-auto">
                                     {processing ? "A enviar…" : "Enviar proposta"}
                                 </button>
                             </div>

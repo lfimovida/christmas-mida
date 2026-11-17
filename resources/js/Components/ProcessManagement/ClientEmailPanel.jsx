@@ -11,9 +11,17 @@ import {
     sizeLabel,
     replyStateLabel,
     consultantCopyWarning,
+    holderKeys,
 } from "@/lib/clientEmail";
+import { useHolderNouns } from "@/lib/holderNouns";
 
 // LF-1459 — «Enviar email ao cliente» no cartão «Notas sobre o processo».
+//
+// LF-1469: com a timeline ligada, o botão solto desaparece e o MESMO modal
+// abre do «Enviar email» da caixa «Comunicação do processo» (ProcessTimeline),
+// que usa os exports nomeados daqui: ComposeModal, useClientEmailState e
+// ClientEmailLinks. O painel por omissão só resta para a timeline desligada
+// (PROCESS_TIMELINE_ENABLED=false, cartão das notas).
 //
 // Em qualquer etapa: os titulares (o 1.º por omissão), o consultor em cópia,
 // assunto pré-preenchido, texto livre, anexos carregados na hora ou escolhidos
@@ -35,10 +43,11 @@ const REVIEW_LABELS = {
     pending: { text: "Por validar", cls: "bg-amber-100 text-amber-800" },
     approved: { text: "Validado", cls: "bg-green-100 text-green-800" },
     rejected: { text: "Rejeitado", cls: "bg-red-100 text-red-800" },
-    purged: { text: "Removido (RGPD)", cls: "bg-gray-100 text-gray-500" },
+    purged: { text: "Removido (RGPD)", cls: "bg-neutral-50 text-neutral-600" },
 };
 
-function ComposeModal({ open, state, proposalId, onClose, onSent }) {
+export function ComposeModal({ open, state, proposalId, onClose, onSent, initialSubject = null }) {
+    const holderNouns = useHolderNouns();
     const [chosen, setChosen] = useState({ holder1: false, holder2: false, consultant: false });
     const [subject, setSubject] = useState("");
     const [body, setBody] = useState("");
@@ -50,20 +59,25 @@ function ComposeModal({ open, state, proposalId, onClose, onSent }) {
 
     useEffect(() => {
         if (open && state) {
-            setChosen(defaultRecipients(state.recipients));
-            setSubject(state.subject_default || "");
+            setChosen({ ...defaultRecipients(state.recipients), banks: [] });
+            // «Responder» numa entrada de email ao cliente (LF-1469): o assunto vem preenchido.
+            setSubject(initialSubject || state.subject_default || "");
             setBody("");
             setFiles([]);
             setDocIds([]);
             setError(null);
         }
-    }, [open, state]);
+    }, [open, state, initialSubject]);
 
     if (!state) return null;
     const { recipients, documents = [], limits = {} } = state;
     const chosenDocs = documents.filter((d) => docIds.includes(d.id));
     const problems = attachmentProblems(files, chosenDocs, limits);
-    const noHolder = !chosen.holder1 && !chosen.holder2;
+    const bankOptions = state.banks || [];
+    const chosenBanks = chosen.banks || [];
+    const toggleBank = (id) => setChosen((c) => ({ ...c, banks: (c.banks || []).includes(id) ? c.banks.filter((x) => x !== id) : [...(c.banks || []), id] }));
+    // Titulares, bancos do processo, ou os dois (LF-1469, ronda 4).
+    const noHolder = !holderKeys(chosen).some((key) => chosen[key] === true) && chosenBanks.length === 0;
     const blocked = !!state.refusal;
     const copyWarning = consultantCopyWarning(chosen, docIds, state.consultant_document_ids);
 
@@ -71,13 +85,14 @@ function ComposeModal({ open, state, proposalId, onClose, onSent }) {
 
     const send = async () => {
         setError(null);
-        if (noHolder) return setError("Escolhe pelo menos um titular.");
+        if (noHolder) return setError(`Escolhe pelo menos um ${holderNouns.one} ou um banco.`);
         if (problems.length) return setError(problems[0]);
         setSending(true);
         try {
             const payload = sendPayload({ chosen, subject, body, documentIds: docIds });
             const form = new FormData();
             payload.to.forEach((t) => form.append("to[]", t));
+            payload.banks.forEach((b) => form.append("banks[]", String(b)));
             form.append("cc_consultant", payload.cc_consultant ? "1" : "0");
             form.append("subject", payload.subject);
             form.append("body", payload.body);
@@ -107,18 +122,18 @@ function ComposeModal({ open, state, proposalId, onClose, onSent }) {
         if (!opt) return null;
         const disabled = !opt.email;
         return (
-            <label key={key} className={`flex items-start gap-2 text-sm ${disabled ? "text-gray-400" : "text-gray-700 cursor-pointer"}`}>
+            <label key={key} className={`flex items-start gap-2 text-sm ${disabled ? "text-neutral-600" : "text-neutral-800 cursor-pointer"}`}>
                 <input
                     type="checkbox"
                     disabled={disabled}
                     checked={!disabled && chosen[key]}
                     onChange={(e) => setChosen((c) => ({ ...c, [key]: e.target.checked }))}
-                    className="mt-0.5 w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent disabled:opacity-50"
+                    className="mt-0.5 w-5 h-5 rounded-lg border-neutral-200 text-accent focus:ring-accent disabled:opacity-50"
                 />
                 <span className="min-w-0">
                     <span className="font-semibold">{opt.label}</span>
-                    {note ? <span className="text-gray-500"> ({note})</span> : null}
-                    <span className="block text-xs text-gray-500 break-all">
+                    {note ? <span className="text-neutral-600"> ({note})</span> : null}
+                    <span className="block text-xs text-neutral-600 break-all">
                         {opt.name ? `${opt.name} · ` : ""}{opt.email || "sem email válido no processo"}
                     </span>
                 </span>
@@ -130,40 +145,63 @@ function ComposeModal({ open, state, proposalId, onClose, onSent }) {
         <Modal show={open} onClose={sending ? () => {} : onClose} maxWidth="2xl">
             <div className="p-5 sm:p-6">
                 <h4 className="text-primary font-extrabold text-base sm:text-lg mb-1">Enviar email ao cliente</h4>
-                <p className="text-xs text-gray-500 mb-4">
-                    {state.sender
-                        ? <>Sai em nome de <strong>{state.sender.name || state.sender.address}</strong> ({state.sender.address}){state.sender.is_gc ? "" : " — o processo não tem Gestora de Crédito atribuída"}.</>
+                <p className="text-xs text-neutral-600 mb-4">
+                    {state.mailbox
+                        ? <>Sai pela tua caixa de email (<strong>{state.mailbox.address}</strong>) e fica nos teus Enviados.</>
+                        : state.sender
+                        ? <>Sai pela plataforma, em nome de <strong>{state.sender.name || state.sender.address}</strong> ({state.sender.address}){state.sender.is_gc ? "" : " — o processo não tem Gestora de Crédito atribuída"}.</>
                         : "Sai pelo remetente de clientes da plataforma."}
-                    {" "}Cada titular recebe o seu email, com o seu botão «Responder com o documento assinado» (válido {state.reply_days} dias, sem login). A cópia ao consultor segue à parte, sem esse botão.
+                    {" "}Cada {holderNouns.one} recebe o seu email, com o seu botão «Responder com o documento assinado» (válido {state.reply_days} dias, sem login). A cópia ao consultor segue à parte, sem esse botão.
+                    {bankOptions.length > 0 && " Cada banco recebe o seu email, com a referência do processo no assunto (a resposta volta ao processo) e sem esse botão."}
                 </p>
 
                 {blocked && (
                     <p className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800" role="alert">{state.refusal}</p>
                 )}
 
-                <div className="space-y-2.5 rounded-xl bg-gray-100 px-4 py-3">
-                    <p className="text-xs font-bold text-gray-600">Para</p>
-                    {recipientRow("holder1", recipients?.holder1)}
-                    {recipientRow("holder2", recipients?.holder2, "opcional")}
+                <div className="space-y-2.5 rounded-2xl bg-neutral-50 px-4 py-3">
+                    <p className="text-xs font-bold text-neutral-700">Para</p>
+                    {holderKeys(recipients).map((key) => recipientRow(key, recipients[key], key === "holder1" ? null : "opcional"))}
+                    {bankOptions.length > 0 && (
+                        <div data-testid="client-email-banks">
+                            <p className="text-xs font-bold text-gray-600 pt-1">Bancos do processo</p>
+                            {bankOptions.map((b) => (
+                                <label key={b.id} className="mt-1.5 flex items-start gap-2 text-sm text-gray-700 cursor-pointer">
+                                    <input
+                                        type="checkbox"
+                                        name="bank"
+                                        value={b.id}
+                                        checked={chosenBanks.includes(b.id)}
+                                        onChange={() => toggleBank(b.id)}
+                                        className="mt-0.5 w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent"
+                                    />
+                                    <span className="min-w-0">
+                                        <span className="font-semibold">{b.bank_name}</span>
+                                        <span className="block text-xs text-gray-500 break-all">{b.gestor_nome ? `${b.gestor_nome} · ` : ""}{b.email}</span>
+                                    </span>
+                                </label>
+                            ))}
+                        </div>
+                    )}
                     {recipients?.consultant && (
                         <>
-                            <p className="text-xs font-bold text-gray-600 pt-1">Cópia</p>
+                            <p className="text-xs font-bold text-neutral-700 pt-1">Cópia</p>
                             {recipientRow("consultant", recipients.consultant, "opcional")}
                         </>
                     )}
                 </div>
 
-                <label className="mt-4 block text-xs font-bold text-gray-600">
+                <label className="mt-4 block text-xs font-bold text-neutral-700">
                     Assunto
                     <input
                         type="text"
                         value={subject}
                         maxLength={200}
                         onChange={(e) => setSubject(e.target.value)}
-                        className="mt-1 block w-full rounded-lg border-gray-300 text-sm"
+                        className="mt-1 block w-full rounded-lg border-neutral-200 text-sm"
                     />
                 </label>
-                <label className="mt-3 block text-xs font-bold text-gray-600">
+                <label className="mt-3 block text-xs font-bold text-neutral-700">
                     Mensagem
                     <textarea
                         value={body}
@@ -171,13 +209,13 @@ function ComposeModal({ open, state, proposalId, onClose, onSent }) {
                         maxLength={10000}
                         onChange={(e) => setBody(e.target.value)}
                         placeholder="Escreve aqui a mensagem ao cliente…"
-                        className="mt-1 block w-full rounded-lg border-gray-300 text-sm resize-y"
+                        className="mt-1 block w-full rounded-lg border-neutral-200 text-sm resize-y"
                     />
                 </label>
 
                 <div className="mt-4">
                     {state.can_attach_documents && (
-                        <p className="text-xs font-bold text-gray-600 mb-1">Anexos <span className="font-normal text-gray-500">— {limits.label}</span></p>
+                        <p className="text-xs font-bold text-neutral-700 mb-1">Anexos <span className="font-normal text-neutral-600">— {limits.label}</span></p>
                     )}
                     <input
                         ref={fileRef}
@@ -195,7 +233,7 @@ function ComposeModal({ open, state, proposalId, onClose, onSent }) {
                         <button
                             type="button"
                             onClick={() => fileRef.current?.click()}
-                            className="inline-flex items-center gap-1.5 rounded-full border border-gray-300 px-3 py-1.5 text-xs font-bold text-gray-700 hover:bg-gray-50"
+                            className="inline-flex items-center gap-1.5 rounded-full border border-neutral-200 px-3 py-1.5 text-xs font-bold text-neutral-800 hover:bg-neutral-50"
                         >
                             <FaPaperclip /> Carregar ficheiro
                         </button>
@@ -203,10 +241,10 @@ function ComposeModal({ open, state, proposalId, onClose, onSent }) {
                     {files.length > 0 && (
                         <ul className="mt-2 space-y-1">
                             {files.map((f, i) => (
-                                <li key={`${f.name}-${i}`} className="flex items-center gap-2 text-xs text-gray-700">
+                                <li key={`${f.name}-${i}`} className="flex items-center gap-2 text-xs text-neutral-800">
                                     <span className="truncate" title={f.name}>{f.name}</span>
-                                    <span className="text-gray-400 shrink-0">{sizeLabel(f.size)}</span>
-                                    <button type="button" onClick={() => setFiles((prev) => prev.filter((_, j) => j !== i))} className="text-gray-400 hover:text-red-600 shrink-0" title="Tirar">
+                                    <span className="text-neutral-600 shrink-0">{sizeLabel(f.size)}</span>
+                                    <button type="button" onClick={() => setFiles((prev) => prev.filter((_, j) => j !== i))} className="text-neutral-600 hover:text-red-600 shrink-0" title="Tirar">
                                         <FaTimes />
                                     </button>
                                 </li>
@@ -216,25 +254,25 @@ function ComposeModal({ open, state, proposalId, onClose, onSent }) {
 
                     {state.can_attach_documents && documents.length > 0 && (
                         <div className="mt-3">
-                            <p className="text-xs font-bold text-gray-600 mb-1">Documentos do processo</p>
-                            <div className="max-h-48 overflow-y-auto rounded-lg border border-gray-200 divide-y divide-gray-100">
+                            <p className="text-xs font-bold text-neutral-700 mb-1">Documentos do processo</p>
+                            <div className="max-h-48 overflow-y-auto rounded-lg border border-neutral-100 divide-y divide-neutral-50">
                                 {documents.map((d) => (
-                                    <label key={d.id} className="flex items-center gap-2 px-3 py-1.5 text-xs text-gray-700 cursor-pointer hover:bg-gray-50">
+                                    <label key={d.id} className="flex items-center gap-2 px-3 py-1.5 text-xs text-neutral-800 cursor-pointer hover:bg-neutral-50">
                                         <input
                                             type="checkbox"
                                             checked={docIds.includes(d.id)}
                                             onChange={() => toggleDoc(d.id)}
-                                            className="w-4 h-4 rounded border-gray-300 text-accent focus:ring-accent"
+                                            className="w-4 h-4 rounded-lg border-neutral-200 text-accent focus:ring-accent"
                                         />
                                         <span className="truncate flex-1" title={d.label}>{d.label}</span>
-                                        <span className="text-gray-400 shrink-0">{sizeLabel(d.size)}</span>
+                                        <span className="text-neutral-600 shrink-0">{sizeLabel(d.size)}</span>
                                     </label>
                                 ))}
                             </div>
                         </div>
                     )}
                     {!state.can_attach_documents && (
-                        <p className="mt-2 text-[11px] text-gray-500">Podes escrever ao cliente só com texto: anexar ficheiros (carregados ou do processo) é para quem vê os documentos do processo.</p>
+                        <p className="mt-2 text-xs text-neutral-600">Podes escrever ao cliente só com texto: anexar ficheiros (carregados ou do processo) é para quem vê os documentos do processo.</p>
                     )}
                     {copyWarning && (
                         <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800" role="alert">{copyWarning}</p>
@@ -249,7 +287,7 @@ function ComposeModal({ open, state, proposalId, onClose, onSent }) {
                 {error && <p className="mt-3 text-sm font-semibold text-red-700" role="alert">{error}</p>}
 
                 <div className="mt-5 flex justify-end gap-2">
-                    <button type="button" onClick={onClose} disabled={sending} className="px-5 py-2 rounded-lg border border-gray-300 text-gray-600 font-bold hover:bg-gray-50 text-sm">Cancelar</button>
+                    <button type="button" onClick={onClose} disabled={sending} className="px-5 py-2 rounded-lg border border-neutral-200 text-neutral-700 font-bold hover:bg-neutral-50 text-sm">Cancelar</button>
                     <button
                         type="button"
                         onClick={send}
@@ -264,9 +302,14 @@ function ComposeModal({ open, state, proposalId, onClose, onSent }) {
     );
 }
 
-export default function ClientEmailPanel({ proposalId }) {
+/**
+ * O estado do compositor (titulares, documentos, recusa, caixa) e as ações
+ * sobre os links e as respostas — partilhado pelo painel antigo e pela caixa
+ * «Comunicação do processo» (LF-1469). `enabled` = falso não pede nada.
+ */
+export function useClientEmailState(proposalId, enabled = true, onChanged = null) {
+    const holderNouns = useHolderNouns();
     const [state, setState] = useState(null);
-    const [open, setOpen] = useState(false);
     const [validating, setValidating] = useState(null);
     const [closing, setClosing] = useState(null);
 
@@ -282,8 +325,8 @@ export default function ClientEmailPanel({ proposalId }) {
     }, [proposalId]);
 
     useEffect(() => {
-        if (proposalId) load();
-    }, [proposalId, load]);
+        if (proposalId && enabled) load();
+    }, [proposalId, enabled, load]);
 
     const validate = (docId) => {
         setValidating(docId);
@@ -296,6 +339,7 @@ export default function ClientEmailPanel({ proposalId }) {
                 onSuccess: () => {
                     handleToast({ message: "Documento validado.", type: "success" });
                     load();
+                    onChanged?.();
                 },
                 onError: (errors) => handleToast({ message: "Não foi possível validar", description: Object.values(errors)[0], type: "error" }),
                 onFinish: () => setValidating(null),
@@ -304,12 +348,13 @@ export default function ClientEmailPanel({ proposalId }) {
     };
 
     const closeLink = async (linkId) => {
-        if (!window.confirm("Fechar este link? O titular deixa de poder enviar ficheiros por ele.")) return;
+        if (!window.confirm(`Fechar este link? O ${holderNouns.one} deixa de poder enviar ficheiros por ele.`)) return;
         setClosing(linkId);
         try {
             await axios.post(route("process.client-email.close-link", { id: proposalId, linkId }));
             handleToast({ message: "Link de resposta fechado.", type: "success" });
             load();
+            onChanged?.();
         } catch (e) {
             handleToast({ message: "Não foi possível fechar o link", description: errorMessage(e, "Tenta de novo."), type: "error" });
         } finally {
@@ -317,9 +362,58 @@ export default function ClientEmailPanel({ proposalId }) {
         }
     };
 
+    const emails = state?.emails || [];
+    const pending = emails.reduce((n, e) => n + (e.links || []).reduce((m, l) => m + (l.documents || []).filter((d) => d.review_status === "pending").length, 0), 0);
+
+    return { state, load, validate, closeLink, validating, closing, pending };
+}
+
+/** Um documento devolvido pelo titular: nome, estado, «Ver» e «Validar». */
+export function ReplyDocument({ doc, canValidate, validating, onValidate }) {
+    const badge = REVIEW_LABELS[doc.review_status] || REVIEW_LABELS.pending;
+    return (
+        <li className="flex flex-wrap items-center gap-2">
+            <span className="truncate max-w-[60%]" title={doc.name}>{doc.name}</span>
+            <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${badge.cls}`}>{badge.text}</span>
+            {doc.view_url && (
+                <a href={doc.view_url} target="_blank" rel="noreferrer" className="rounded-full border border-gray-200 px-2 py-0.5 font-semibold text-gray-700 hover:bg-gray-50">Ver</a>
+            )}
+            {canValidate && onValidate && doc.review_status === "pending" && (
+                <button type="button" disabled={validating === doc.id} onClick={() => onValidate(doc.id)} className="rounded-full bg-green-600 px-2.5 py-0.5 font-bold text-white hover:bg-green-700 disabled:opacity-60">
+                    {validating === doc.id ? "A validar…" : "Validar"}
+                </button>
+            )}
+        </li>
+    );
+}
+
+/** Por titular: o estado do link de resposta, «Fechar link» e o que ele devolveu. */
+export function ClientEmailLinks({ links = [], canValidate = false, validating = null, closing = null, onValidate = null, onClose = null }) {
+    return (links || []).map((l) => (
+        <div key={l.id} className="mt-1.5 rounded-lg bg-gray-50 px-2.5 py-1.5 text-xs text-gray-600">
+            <div className="flex flex-wrap items-center gap-2">
+                <span className="text-gray-600">{replyStateLabel(l)}</span>
+                {l.can_close && onClose && (
+                    <button type="button" disabled={closing === l.id} onClick={() => onClose(l.id)} className="rounded-full border border-gray-300 px-2 py-0.5 font-bold text-gray-600 hover:bg-white disabled:opacity-60">
+                        {closing === l.id ? "A fechar…" : "Fechar link"}
+                    </button>
+                )}
+            </div>
+            {(l.documents || []).length > 0 && (
+                <ul className="mt-1 space-y-1">
+                    {l.documents.map((d) => <ReplyDocument key={d.id} doc={d} canValidate={canValidate} validating={validating} onValidate={onValidate} />)}
+                </ul>
+            )}
+        </div>
+    ));
+}
+
+export default function ClientEmailPanel({ proposalId }) {
+    const [open, setOpen] = useState(false);
+    const { state, load, validate, closeLink, validating, closing, pending } = useClientEmailState(proposalId);
+
     if (!state) return null;
     const emails = state.emails || [];
-    const pending = emails.reduce((n, e) => n + (e.links || []).reduce((m, l) => m + (l.documents || []).filter((d) => d.review_status === "pending").length, 0), 0);
 
     return (
         <div className="mb-5">
@@ -339,48 +433,16 @@ export default function ClientEmailPanel({ proposalId }) {
             </div>
 
             {emails.length > 0 && (
-                <div className="mt-3 rounded-xl border border-gray-100 divide-y divide-gray-100">
+                <div className="mt-3 rounded-2xl border border-neutral-50 divide-y divide-neutral-50">
                     {emails.map((e) => (
-                        <div key={e.id} className="px-3 py-2.5 text-xs text-gray-600">
-                            <p className="font-semibold text-gray-800 break-words">{e.subject}</p>
+                        <div key={e.id} className="px-3 py-2.5 text-xs text-neutral-700">
+                            <p className="font-semibold text-neutral-900 break-words">{e.subject}</p>
                             <p className="break-words">
                                 {e.sent_at}{e.sent_by ? ` · ${e.sent_by}` : ""} · Para: {e.to.join(", ")}
                                 {e.attachments_count > 0 ? ` · ${e.attachments_count} ${e.attachments_count === 1 ? "anexo" : "anexos"}` : ""}
                             </p>
                             {e.attachments.length > 0 && <p className="text-gray-500 break-words">📎 {e.attachments.join(", ")}</p>}
-                            {(e.links || []).map((l) => (
-                                <div key={l.id} className="mt-1.5 rounded-lg bg-gray-50 px-2.5 py-1.5">
-                                    <div className="flex flex-wrap items-center gap-2">
-                                        <span className="text-gray-600">{replyStateLabel(l)}</span>
-                                        {l.can_close && (
-                                            <button type="button" disabled={closing === l.id} onClick={() => closeLink(l.id)} className="rounded-full border border-gray-300 px-2 py-0.5 font-bold text-gray-600 hover:bg-white disabled:opacity-60">
-                                                {closing === l.id ? "A fechar…" : "Fechar link"}
-                                            </button>
-                                        )}
-                                    </div>
-                                    {(l.documents || []).length > 0 && (
-                                        <ul className="mt-1 space-y-1">
-                                            {l.documents.map((d) => {
-                                                const badge = REVIEW_LABELS[d.review_status] || REVIEW_LABELS.pending;
-                                                return (
-                                                    <li key={d.id} className="flex flex-wrap items-center gap-2">
-                                                        <span className="truncate max-w-[60%]" title={d.name}>{d.name}</span>
-                                                        <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${badge.cls}`}>{badge.text}</span>
-                                                        {d.view_url && (
-                                                            <a href={d.view_url} target="_blank" rel="noreferrer" className="rounded-full border border-gray-200 px-2 py-0.5 font-semibold text-gray-700 hover:bg-gray-50">Ver</a>
-                                                        )}
-                                                        {state.can_validate && d.review_status === "pending" && (
-                                                            <button type="button" disabled={validating === d.id} onClick={() => validate(d.id)} className="rounded-full bg-green-600 px-2.5 py-0.5 font-bold text-white hover:bg-green-700 disabled:opacity-60">
-                                                                {validating === d.id ? "A validar…" : "Validar"}
-                                                            </button>
-                                                        )}
-                                                    </li>
-                                                );
-                                            })}
-                                        </ul>
-                                    )}
-                                </div>
-                            ))}
+                            <ClientEmailLinks links={e.links} canValidate={state.can_validate} validating={validating} closing={closing} onValidate={validate} onClose={closeLink} />
                         </div>
                     ))}
                 </div>

@@ -12,8 +12,10 @@ import IconLFFormatura from "../IconLF/IconLFFormatura";
 import IconLFFormacao from "../IconLF/IconLFFormacao";
 import IconLFCalendario from "../IconLF/IconLFCalendario";
 import NavigatePerObjective from "./NavigatePerObjective";
+import LeadsDashboard from "./Leads";
 import Calendar from "../CalendarBox";
 import { router } from "@inertiajs/react";
+import "@/lib/chartPt";
 
 export default function MarketingDashboard({ role, reference, resultados }) {
     const urlParams = new URLSearchParams(window.location.search);
@@ -44,6 +46,16 @@ export default function MarketingDashboard({ role, reference, resultados }) {
             only: ['resultados']
         });
     };
+
+    // LF-1797 — o cartão «Leads» da página inicial do Marketing abre
+    // /painel/leads, mas este painel ignorava `reference` e voltava a desenhar
+    // a página do Marketing. Com reference 'leads' desenha o painel de Leads
+    // (o mesmo dos outros papéis; o Marketing vê as leads de toda a empresa,
+    // Lead::COMPANY_WIDE_ROLES).
+    if (reference === "leads") {
+        return <LeadsDashboard resultados={resultados} />;
+    }
+
     return (
         <div className="py-6 sm:py-8 md:py-12 px-4 sm:px-6 md:px-12 lg:px-20">
             <section className="relative">
@@ -54,7 +66,7 @@ export default function MarketingDashboard({ role, reference, resultados }) {
                     <div className="xl:pr-4 min-w-0">
                         <div className="bg-white p-3 sm:p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
                             <div>
-                                <div className="bg-primary-light rounded-xl p-3 sm:p-4 relative min-h-[120px] sm:min-h-[140px]">
+                                <div className="bg-primary-light rounded-2xl p-3 sm:p-4 relative min-h-[120px] sm:min-h-[140px]">
                                     <div className="fill-accent absolute right-1 top-6 sm:top-8">
                                         <IconLFFormatura
                                             width={50}
@@ -67,14 +79,14 @@ export default function MarketingDashboard({ role, reference, resultados }) {
                                     <p className="text-2xl sm:text-3xl font-bold text-primary break-words">
                                         <b>{resultados?.marketing?.numeroFormandos || 105}</b>
                                     </p>
-                                    <a href={`${route("coming-soon")}?feature=${encodeURIComponent("Número de Formandos")}`} className="text-xs flex text-accent mt-2 cursor-pointer hover:text-primary">
+                                    <a href={`${route("coming-soon")}?feature=${encodeURIComponent("Número de Formandos")}`} className="text-xs flex text-accent-ink mt-2 cursor-pointer hover:text-primary">
                                         Ver mais{" "}
                                         <BiChevronsRight className="text-md" />
                                     </a>
                                 </div>
                             </div>
                             <div>
-                                <div className="bg-primary-light rounded-xl p-3 sm:p-4 relative min-h-[120px] sm:min-h-[140px]">
+                                <div className="bg-primary-light rounded-2xl p-3 sm:p-4 relative min-h-[120px] sm:min-h-[140px]">
                                     <div className="fill-accent absolute right-1 top-6 sm:top-8">
                                         <IconLFFormacao
                                             width={50}
@@ -87,14 +99,14 @@ export default function MarketingDashboard({ role, reference, resultados }) {
                                     <p className="text-2xl sm:text-3xl font-bold text-primary break-words">
                                         <b>{String(resultados?.marketing?.numeroFormacoes || 2).padStart(2, '0')}</b>
                                     </p>
-                                    <a href={`${route("coming-soon")}?feature=${encodeURIComponent("Número de Formandos")}`} className="text-xs flex text-accent mt-2 cursor-pointer hover:text-primary">
+                                    <a href={`${route("coming-soon")}?feature=${encodeURIComponent("Número de Formandos")}`} className="text-xs flex text-accent-ink mt-2 cursor-pointer hover:text-primary">
                                         Ver mais{" "}
                                         <BiChevronsRight className="text-md" />
                                     </a>
                                 </div>
                             </div>
                             <div>
-                                <div className="bg-primary-light rounded-xl p-3 sm:p-4 relative min-h-[120px] sm:min-h-[140px]">
+                                <div className="bg-primary-light rounded-2xl p-3 sm:p-4 relative min-h-[120px] sm:min-h-[140px]">
                                     <div className="fill-accent absolute right-1 top-6 sm:top-8">
                                         <IconLFCalendario
                                             width={50}
@@ -107,7 +119,7 @@ export default function MarketingDashboard({ role, reference, resultados }) {
                                     <p className="text-2xl sm:text-3xl font-bold text-primary break-words">
                                         <b>{String(resultados?.marketing?.numeroFormacoes || 2).padStart(2, '0')}</b>
                                     </p>
-                                    <a href={`${route("coming-soon")}?feature=${encodeURIComponent("Número de Formandos")}`} className="text-xs flex text-accent mt-2 cursor-pointer hover:text-primary">
+                                    <a href={`${route("coming-soon")}?feature=${encodeURIComponent("Número de Formandos")}`} className="text-xs flex text-accent-ink mt-2 cursor-pointer hover:text-primary">
                                         Ver mais{" "}
                                         <BiChevronsRight className="text-md" />
                                     </a>
@@ -172,7 +184,7 @@ export default function MarketingDashboard({ role, reference, resultados }) {
                             </div>
                             <div className="sm:pl-2">
                                 <div className="p-3 sm:p-4 bg-white rounded-2xl">
-                                    <p className="font-bold uppercase pb-2 text-xs sm:text-sm text-accent">
+                                    <p className="font-bold uppercase pb-2 text-xs sm:text-sm text-accent-ink">
                                         <b>Última Formação de Diretores</b>
                                     </p>
                                     <div className="grid grid-cols-2 gap-2 sm:gap-0">
@@ -234,12 +246,12 @@ export default function MarketingDashboard({ role, reference, resultados }) {
                                         <BiSolidBox className="text-xs" />{" "}
                                         Objetivo
                                     </span>
-                                    <span className="flex text-accent pr-2 whitespace-nowrap">
+                                    <span className="flex text-accent-ink pr-2 whitespace-nowrap">
                                         <BiSolidBox className="text-xs" />{" "}
                                         Produção
                                     </span>
                                 </div>
-                                <p className="font-bold uppercase pb-2 text-xs sm:text-sm text-accent pr-24 sm:pr-32">
+                                <p className="font-bold uppercase pb-2 text-xs sm:text-sm text-accent-ink pr-24 sm:pr-32">
                                     <b>Objetivo da Academia</b>
                                 </p>
                                 <Bar
@@ -365,7 +377,7 @@ export default function MarketingDashboard({ role, reference, resultados }) {
                                                 />
                                             </div>
                                             <div className="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 text-center">
-                                                <div className="font-bold text-accent text-2xl sm:text-3xl">
+                                                <div className="font-bold text-accent-ink text-2xl sm:text-3xl">
                                                     <b>{resultados?.marketing?.performanceTurma?.percentagem || 85}%</b>
                                                 </div>
                                                 <div className="text-xs mt-1">
@@ -407,7 +419,7 @@ export default function MarketingDashboard({ role, reference, resultados }) {
                             <Calendar />
                         </div>
                         <div className="bg-white p-3 sm:p-4 mb-6 sm:mb-8 rounded-2xl relative">
-                            <a href={route("calendar")} className="absolute right-3 sm:right-4 top-3 sm:top-4 flex text-xs cursor-pointer hover:text-accent">
+                            <a href={route("calendar")} className="absolute right-3 sm:right-4 top-3 sm:top-4 flex text-xs cursor-pointer hover:text-accent-ink">
                                 ver mais{" "}
                                 <FaArrowRight className="ml-1 pt-1 w-2" />
                             </a>

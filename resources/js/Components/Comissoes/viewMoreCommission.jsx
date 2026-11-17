@@ -16,6 +16,8 @@ import { maybeCompressImage } from '@/lib/compressImage';
 import ComissionPdfGenerator from "./pdfGenerator";
 import { router, usePage } from "@inertiajs/react";
 import { apiUrl } from '@/Utils/apiUrl';
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 export function ViewMoreCommission({ children, commissionId, month, year }) {
   const queryClient = useQueryClient();
@@ -134,19 +136,19 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
       <SheetTrigger asChild>
         {children}
       </SheetTrigger>
-      <SheetContent className='rounded-xl shadow-xl mr-2 h-[98%] mt-2 p-0 overflow-hidden border-0'>
+      <SheetContent className='rounded-2xl shadow-sm mr-2 h-[98%] mt-2 p-0 overflow-hidden border-0' closeClassName='text-white hover:bg-white/10'>
         <SheetHeader className='bg-primary overflow-hidden'>
           <div className="flex items-start px-4 py-8 flex-col justify-center">
             <h2 className="text-2xl font-medium text-white">Resumo da Comissão</h2>
             <div className="w-full flex items-center gap-2 ">
-              <span className={`mt-4 uppercase p-2 text-xs font-bold rounded-md w-full max-w-[200px] ${
+              <span className={`mt-4 uppercase p-2 text-xs font-bold rounded-lg w-full max-w-[200px] ${
                 commissionSummary?.status === 'pending-receipt' 
                   ? 'bg-red-200 text-red-700' 
                   : commissionSummary?.status === 'pending-payment'
                   ? 'bg-yellow-200 text-yellow-700'
                   : commissionSummary?.status === 'paid'
                   ? 'bg-green-200 text-green-700'
-                  : 'bg-white text-accent'
+                  : 'bg-white text-accent-ink'
               }`}>
                 {commissionSummary ? translateStatus(commissionSummary.status) : '...'}
               </span>
@@ -155,7 +157,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
         </SheetHeader>
 
         <Tabs defaultValue="detail" className="w-full border-0 mt-4">
-          <TabsList className='flex items-center gap-2 bg-transparent border-b border-b-slate-100 shadow-none'>
+          <TabsList className='flex items-center gap-2 bg-transparent border-b border-b-neutral-50 shadow-none'>
             <TabsTrigger value="detail"
               className='data-[state=active]:border-0
           data-[state=active]:shadow-none
@@ -193,33 +195,52 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
               <div className="flex flex-col w-full h-64 items-center justify-center gap-2 p-4">
                 <div className="text-red-500 text-center">
                   <p className="font-bold mb-2">Erro ao carregar dados da comissão</p>
-                  <p className="text-sm text-slate-600">
+                  <p className="text-sm text-neutral-700">
                     {error?.response?.data?.error || error?.message || 'Ocorreu um erro ao carregar os dados. Tente novamente.'}
                   </p>
                   {error?.response?.status === 404 && (
-                    <p className="text-xs text-slate-500 mt-2">Comissão não encontrada</p>
+                    <p className="text-xs text-neutral-600 mt-2">Comissão não encontrada</p>
                   )}
                   {error?.response?.status === 401 && (
-                    <p className="text-xs text-slate-500 mt-2">Sessão expirada. Por favor, recarregue a página.</p>
+                    <p className="text-xs text-neutral-600 mt-2">Sessão expirada. Por favor, recarregue a página.</p>
                   )}
                 </div>
               </div>
             ) : (
-              <div className="flex  border-b-slate-100 flex-col ">
+              <div className="flex  border-b-neutral-50 flex-col ">
                 <div className="px-4 flex items-center gap-2 mt-4">
                   <div className="p-3 bg-sky-100 rounded-lg">
-                    <ReceiptEuroIcon className="text-accent" />
+                    <ReceiptEuroIcon className="text-accent-ink" />
                   </div>
                   <div className="flex flex-col">
                     <span className="font-medium text-primary">Comissão {month}/{year}</span>
                     <span className="text-sm font-bold text-primary">
                       Valor Bruto: {formatarCurrency(commissionSummary?.gross_commission || 0)}
                     </span>
-                    <span className="text-sm font-bold text-green-600">
+                    {/* LF-1599: o Valor Bruto é o gravado, já sem as devoluções de canceladas. */}
+                    {commissionSummary?.commission_refund_total > 0 && (
+                      <span className="text-xs text-neutral-600">
+                        Já descontada a comissão a devolver: {formatarCurrency(commissionSummary.commission_refund_total)}
+                      </span>
+                    )}
+                    <span className="text-sm font-bold text-green-700">
                       Valor Líquido: {formatarCurrency(commissionSummary?.net_amount || 0)}
                     </span>
                   </div>
                 </div>
+
+                {/* LF-100574: excluding/restoring a line only moves the stored gross and net at the next generation (LF-1599: the gross shown is the stored one). */}
+                {commissionSummary?.exclusions_pending && (
+                  <p className="mx-4 mt-3 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 text-xs text-amber-800">
+                    {commissionSummary?.month_locked
+                      ? (canManageExclusions
+                        ? 'Este mês já fechou (recibos carregados ou comissões pagas) antes de as linhas excluídas ou restauradas serem aplicadas: o Valor Bruto e o Valor Líquido não as incluem e já não podem ser recalculados. Para corrigir, use «Adicionar Ajuste».'
+                        : 'Foram alteradas linhas desta comissão depois de o mês fechar; o Valor Bruto e o Valor Líquido não incluem essas alterações.')
+                      : (canManageExclusions
+                        ? 'Há linhas excluídas ou restauradas desde a última geração. O Valor Bruto e o Valor Líquido só são recalculados quando voltar a gerar as comissões deste mês em «Gerar comissões».'
+                        : 'Foram alteradas linhas desta comissão. O Valor Bruto e o Valor Líquido ainda vão ser atualizados.')}
+                  </p>
+                )}
 
                 {!isCreditManager && (
                   <div className="px-4 flex items-center gap-2 mt-4">
@@ -236,11 +257,11 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                 {!isCreditManager && (
                   <div className="px-4 flex items-center gap-2 mt-4">
                     <div className="p-3 bg-green-100 rounded-lg">
-                      <Wallet className="text-green-600" />
+                      <Wallet className="text-green-700" />
                     </div>
                     <div className="flex flex-col">
                       <span className="font-medium text-primary">Valor em Carteira</span>
-                      <span className="text-sm font-bold text-green-600">
+                      <span className="text-sm font-bold text-green-700">
                         {formatarCurrency(commissionSummary?.user?.wallet_value || 0)}
                       </span>
                     </div>
@@ -267,10 +288,10 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                           </div>
                           <div className="flex justify-between">
                             <span className="text-sm">Fundo de retenção de cancelados:</span>
-                            <span className="font-bold text-slate-700">
+                            <span className="font-bold text-neutral-800">
                               {formatarCurrency(commissionSummary.retention_fund_total || 0)}
                               {commissionSummary.retention_fund_cap > 0 && (
-                                <span className="ml-1 text-xs font-normal text-slate-500">
+                                <span className="ml-1 text-xs font-normal text-neutral-600">
                                   / {formatarCurrency(commissionSummary.retention_fund_cap)}
                                   {commissionSummary.retention_fund_remaining === 0 && ' (limite atingido)'}
                                 </span>
@@ -291,16 +312,16 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                         <div className="space-y-1">
                           <div className="flex justify-between">
                             <span className="text-sm">Total de dívida acumulada:</span>
-                            <span className="font-bold text-orange-600">
+                            <span className="font-bold text-orange-700">
                               {formatarCurrency(commissionSummary.debt_balance)}
                             </span>
                           </div>
                           <div className="flex justify-between">
                             <span className="text-sm">Fundo de retenção de cancelados:</span>
-                            <span className="font-bold text-slate-700">
+                            <span className="font-bold text-neutral-800">
                               {formatarCurrency(commissionSummary.retention_fund_total || 0)}
                               {commissionSummary.retention_fund_cap > 0 && (
-                                <span className="ml-1 text-xs font-normal text-slate-500">
+                                <span className="ml-1 text-xs font-normal text-neutral-600">
                                   / {formatarCurrency(commissionSummary.retention_fund_cap)}
                                   {commissionSummary.retention_fund_remaining === 0 && ' (limite atingido)'}
                                 </span>
@@ -321,7 +342,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                         <div className="space-y-1">
                           <div className="flex justify-between">
                             <span className="text-sm">Bónus a Receber:</span>
-                            <span className="font-bold text-green-600">
+                            <span className="font-bold text-green-700">
                               {formatarCurrency(
                                 Object.values(commissionSummary.insurance_totals).reduce(
                                   (s, t) => s + (t?.bonus_receivable || 0), 0
@@ -351,7 +372,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
 
                 {!isCreditManager && (
                 <>
-                <div className="w-full bg-slate-100 h-[1px] mt-6"></div>
+                <div className="w-full bg-neutral-50 h-[1px] mt-6"></div>
                 <div className="mt-2">
                   <span className="uppercase text-xs text-primary px-4 font-bold">Apólices:</span>
 
@@ -359,7 +380,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                     {
                       isLoading ? (
                         <div className="flex flex-col w-full h-64 items-center justify-center gap-2">
-                          <FaSpinner size={32} className="text-accent animate-spin" />
+                          <FaSpinner size={32} className="text-accent-ink animate-spin" />
                           <span className="text-sm text-center">Carregando...</span>
                         </div>
                       ) : commissionSummary?.policies && commissionSummary.policies.length > 0 ? (
@@ -368,18 +389,18 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                           const isCancelledLine = policy.status === 'C';
                           return (
                             <Card key={policy.id} className='my-2 border-0 shadow-none rounded-none'>
-                              <CardContent className='p-0 border-b border-b-slate-200'>
+                              <CardContent className='p-0 border-b border-b-neutral-100'>
                                 <div className={`flex items-center justify-between p-4 ${isExcluded ? 'opacity-50' : ''}`}>
                                   <div className="flex flex-col">
                                     <span className={`text-sm font-bold uppercase text-primary ${isExcluded ? 'line-through' : ''}`}>
                                       {policy.policy_number}
-                                      {isCancelledLine && <span className="ml-2 text-[10px] bg-red-100 text-red-700 px-2 py-0.5 rounded">CANCELADA</span>}
-                                      {isExcluded && <span className="ml-2 text-[10px] bg-gray-200 text-gray-700 px-2 py-0.5 rounded">EXCLUÍDA</span>}
+                                      {isCancelledLine && <span className="ml-2 text-xs bg-red-100 text-red-700 px-2 py-0.5 rounded-lg">CANCELADA</span>}
+                                      {isExcluded && <span className="ml-2 text-xs bg-neutral-100 text-neutral-800 px-2 py-0.5 rounded-lg">EXCLUÍDA</span>}
                                     </span>
-                                    <span className={`font-medium ${isCancelledLine ? 'text-red-600' : 'text-slate-500'} ${isExcluded ? 'line-through' : ''}`}>
+                                    <span className={`font-medium ${isCancelledLine ? 'text-red-600' : 'text-neutral-600'} ${isExcluded ? 'line-through' : ''}`}>
                                       {isCancelledLine ? '-' : ''}{formatarCurrency(policy.total_commission)}
                                     </span>
-                                    <span className="text-xs text-slate-400">{policy.insurance_type} · {policy.type}</span>
+                                    <span className="text-xs text-neutral-600">{policy.insurance_type} · {policy.type}</span>
                                   </div>
                                   {canManageExclusions && commissionSummary?.status !== 'paid' && (
                                     isExcluded ? (
@@ -390,12 +411,14 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                                             await window.axios.post(`/web-api/commission-policy/${policy.id}/restore`);
                                             handleToast({ message: 'Linha restaurada', type: 'success' });
                                             queryClient.invalidateQueries(['commission-summary', commissionId]);
+                                            // LF-100574: refresh the list behind the sheet (its pending state).
+                                            router.reload({ only: ['monthlySummaries', 'commissions'], preserveScroll: true });
                                           } catch (e) {
                                             // LF-100434 — a recusa de mês fechado vem com a razão em pt-PT.
                                             handleToast({ message: e?.response?.data?.error || 'Erro ao restaurar', type: 'error' });
                                           }
                                         }}
-                                        className="text-green-600 hover:text-green-800 p-1"
+                                        className="text-green-700 hover:text-green-800 p-1"
                                       >
                                         <RotateCcw size={16} />
                                       </button>
@@ -403,11 +426,13 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                                       <button
                                         title="Excluir esta linha do recibo"
                                         onClick={async () => {
-                                          if (!confirm(`Excluir a linha ${policy.policy_number}? Não vai aparecer no PDF nem contar para os totais.`)) return;
+                                          if (!confirm(`Excluir a linha ${policy.policy_number}? Não vai aparecer nas linhas do PDF (o Valor Bruto e o Valor Líquido são recalculados quando voltar a gerar as comissões do mês).`)) return;
                                           try {
                                             await window.axios.post(`/web-api/commission-policy/${policy.id}/exclude`, { reason: '' });
                                             handleToast({ message: 'Linha excluída', type: 'success' });
                                             queryClient.invalidateQueries(['commission-summary', commissionId]);
+                                            // LF-100574: refresh the list behind the sheet (its pending state).
+                                            router.reload({ only: ['monthlySummaries', 'commissions'], preserveScroll: true });
                                           } catch (e) {
                                             handleToast({ message: e?.response?.data?.error || 'Erro ao excluir', type: 'error' });
                                           }
@@ -425,7 +450,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                         })
                       ) : (
                         <div className="flex flex-col w-full h-64 items-center justify-center gap-2">
-                          <p className="text-sm text-slate-500">Nenhuma apólice encontrada</p>
+                          <p className="text-sm text-neutral-600">Nenhuma apólice encontrada</p>
                         </div>
                       )
                     }
@@ -437,7 +462,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                 {/* Override de Equipa — apenas para Gestora de Crédito */}
                 {commissionSummary?.team_overrides && commissionSummary.team_overrides.length > 0 && (
                   <>
-                    <div className="w-full bg-slate-100 h-[1px] mt-6"></div>
+                    <div className="w-full bg-neutral-50 h-[1px] mt-6"></div>
                     <div className="mt-4 px-4">
                       <span className="uppercase text-xs text-primary font-bold">
                         Override de Equipa ({commissionSummary.team_overrides[0]?.override_rate != null
@@ -446,14 +471,14 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                       </span>
                       <div className="mt-3 space-y-1">
                         {commissionSummary.team_overrides.map((o, idx) => (
-                          <div key={idx} className="flex justify-between text-sm py-1 border-b border-slate-100">
+                          <div key={idx} className="flex justify-between text-sm py-1 border-b border-neutral-50">
                             <div className="flex flex-col">
                               <span className="font-medium text-primary">{o.member_name}</span>
-                              <span className="text-xs text-slate-400">{o.member_role}</span>
+                              <span className="text-xs text-neutral-600">{o.member_role}</span>
                             </div>
                             <div className="flex flex-col items-end">
-                              <span className="font-bold text-slate-700">{formatarCurrency(o.override_amount)}</span>
-                              <span className="text-xs text-slate-400">escriturado {formatarCurrency(o.base_amount)}</span>
+                              <span className="font-bold text-neutral-800">{formatarCurrency(o.override_amount)}</span>
+                              <span className="text-xs text-neutral-600">escriturado {formatarCurrency(o.base_amount)}</span>
                             </div>
                           </div>
                         ))}
@@ -467,7 +492,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                 )}
 
                 {/* Manual Adjustments Section */}
-                <div className="w-full bg-slate-100 h-[1px] mt-6"></div>
+                <div className="w-full bg-neutral-50 h-[1px] mt-6"></div>
                 <div className="mt-4 px-4">
                   <div className="flex items-center justify-between mb-3">
                     <div className="flex items-center gap-2">
@@ -482,11 +507,8 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                       )}
                     </div>
                     {commissionSummary?.status !== 'paid' && (
-                      <Button
-                        variant="outline"
-                        size="sm"
+                      <Button variant="secondary" size="sm"
                         onClick={() => setShowAdjustmentForm(!showAdjustmentForm)}
-                        className="text-xs"
                       >
                         <Plus size={14} className="mr-1" />
                         Adicionar Ajuste
@@ -497,33 +519,33 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                   {showAdjustmentForm && (
                     <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 mb-3 space-y-3">
                       <div>
-                        <label className="text-xs font-medium text-slate-600 mb-1 block">Descrição</label>
+                        <label className="text-xs font-medium text-neutral-700 mb-1 block">Descrição</label>
                         <input
                           type="text"
                           placeholder="ex: Retificação Royal"
                           value={adjustmentDesc}
                           onChange={(e) => setAdjustmentDesc(e.target.value)}
-                          className="w-full border border-slate-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-300 focus:border-blue-400"
+                          className={cn(fieldClass(), "w-full")}
                         />
                       </div>
                       <div className="grid grid-cols-2 gap-3">
                         <div>
-                          <label className="text-xs font-medium text-slate-600 mb-1 block">Valor (€)</label>
+                          <label className="text-xs font-medium text-neutral-700 mb-1 block">Valor (€)</label>
                           <input
                             type="number"
                             step="0.01"
                             placeholder="0.00"
                             value={adjustmentAmount}
                             onChange={(e) => setAdjustmentAmount(e.target.value)}
-                            className="w-full border border-slate-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-300 focus:border-blue-400"
+                            className={cn(fieldClass(), "w-full")}
                           />
                         </div>
                         <div>
-                          <label className="text-xs font-medium text-slate-600 mb-1 block">Categoria</label>
+                          <label className="text-xs font-medium text-neutral-700 mb-1 block">Categoria</label>
                           <select
                             value={adjustmentCategory}
                             onChange={(e) => setAdjustmentCategory(e.target.value)}
-                            className="w-full border border-slate-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-300 focus:border-blue-400 bg-white"
+                            className={cn(fieldClass(), "pr-10 w-full")}
                           >
                             <option value="correction">Correção</option>
                             <option value="bonus">Bónus</option>
@@ -533,17 +555,12 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                         </div>
                       </div>
                       <div className="flex gap-2 pt-1">
-                        <Button
-                          variant="outline"
-                          size="sm"
+                        <Button variant="secondary" size="sm" className="flex-1"
                           onClick={() => { setShowAdjustmentForm(false); setAdjustmentDesc(''); setAdjustmentAmount(''); }}
-                          className="flex-1 text-sm"
                         >
                           Cancelar
                         </Button>
-                        <Button
-                          size="sm"
-                          className="flex-1 text-sm"
+                        <Button variant="dark" size="sm" className="flex-1"
                           onClick={async () => {
                             if (!adjustmentDesc || !adjustmentAmount) return;
                             try {
@@ -572,7 +589,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                         <div key={adj.id} className="flex items-center justify-between bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
                           <div>
                             <p className="text-sm font-medium">{adj.description}</p>
-                            <p className="text-xs text-gray-500">{adj.category === 'correction' ? 'Correção' : adj.category === 'bonus' ? 'Bónus' : adj.category === 'penalty' ? 'Penalização' : 'Outro'} · {adj.created_by} · {adj.created_at}</p>
+                            <p className="text-xs text-neutral-600">{adj.category === 'correction' ? 'Correção' : adj.category === 'bonus' ? 'Bónus' : adj.category === 'penalty' ? 'Penalização' : 'Outro'} · {adj.created_by} · {adj.created_at}</p>
                           </div>
                           <div className="flex items-center gap-2">
                             <span className={`font-bold text-sm ${adj.amount >= 0 ? 'text-green-700' : 'text-red-600'}`}>
@@ -602,7 +619,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                       </div>
                     </div>
                   ) : (
-                    <p className="text-xs text-gray-400 text-center py-2">Sem ajustes manuais</p>
+                    <p className="text-xs text-neutral-600 text-center py-2">Sem ajustes manuais</p>
                   )}
                 </div>
               </div>
@@ -612,14 +629,14 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
           <TabsContent value="generate-receipt">
             {isLoading ? (
               <div className="flex flex-col w-full h-64 items-center justify-center gap-2">
-                <FaSpinner size={32} className="text-accent animate-spin" />
+                <FaSpinner size={32} className="text-accent-ink animate-spin" />
                 <span className="text-sm text-center">Carregando dados para o resumo...</span>
               </div>
             ) : isError ? (
               <div className="flex flex-col w-full h-64 items-center justify-center gap-2 p-4">
                 <div className="text-red-500 text-center">
                   <p className="font-bold mb-2">Erro ao carregar dados</p>
-                  <p className="text-sm text-slate-600">
+                  <p className="text-sm text-neutral-700">
                     {error?.response?.data?.error || error?.message || 'Não foi possível carregar os dados para gerar o resumo.'}
                   </p>
                 </div>
@@ -665,7 +682,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
             <div className="flex flex-col space-y-4 max-w-full">
               <div className="mb-4">
                 <h3 className="text-lg font-semibold text-primary mb-2">Recibo de Comissão</h3>
-                <p className="text-sm text-slate-600">
+                <p className="text-sm text-neutral-700">
                   Faça upload do recibo desta comissão. O recibo é necessário para processar o pagamento.
                 </p>
               </div>
@@ -674,38 +691,30 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                 <div className="space-y-4">
                   {/* Receipt Status */}
                   <div className="flex items-center gap-2 p-3 bg-green-50 border border-green-200 rounded-lg">
-                    <MdCheckCircle className="text-green-600 flex-shrink-0" size={20} />
+                    <MdCheckCircle className="text-green-700 flex-shrink-0" size={20} />
                     <div className="flex-1 min-w-0">
                       <p className="text-sm font-medium text-green-700">Recibo carregado</p>
-                      <p className="text-xs text-green-600 truncate">{commissionSummary.receipt_file_name}</p>
+                      <p className="text-xs text-green-700 truncate">{commissionSummary.receipt_file_name}</p>
                     </div>
                   </div>
 
                   {/* Action Buttons */}
                   <div className="flex flex-col gap-2">
-                    <Button
-                      variant="outline"
-                      size="sm"
+                    <Button variant="secondary" size="sm" className="flex w-full"
                       onClick={() => window.open(apiUrl(`/api/commissions/${commissionId}/receipt/view`), '_blank')}
-                      className="flex items-center justify-center gap-2 w-full"
                     >
                       <FileCheck size={16} />
                       Recibo
                     </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
+                    <Button variant="secondary" size="sm" className="flex w-full"
                       onClick={() => window.open(apiUrl(`/api/commissions/${commissionId}/receipt/download`), '_blank')}
-                      className="flex items-center justify-center gap-2 w-full"
                     >
                       <Download size={16} />
                       Descarregar Recibo
                     </Button>
                     {commissionSummary?.status !== 'paid' && (
                       <>
-                        <Button
-                          variant="outline"
-                          size="sm"
+                        <Button variant="danger" size="sm" className="flex w-full"
                           onClick={async () => {
                             if (!confirm('Tem a certeza que deseja eliminar este recibo?')) {
                               return;
@@ -720,10 +729,10 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                                 throw new Error(response.data.message);
                               }
                             } catch (error) {
-                              handleToast({ message: error.message || 'Erro ao eliminar recibo', type: 'error' });
+                              // LF-100724: a refused delete answers 500 with a pt-PT message; show it, not axios's text
+                              handleToast({ message: error.response?.data?.message || error.message || 'Erro ao eliminar recibo', type: 'error' });
                             }
                           }}
-                          className="flex items-center justify-center gap-2 w-full text-red-600 hover:text-red-700 hover:bg-red-50"
                         >
                           <MdDelete size={16} />
                           Eliminar Recibo
@@ -739,7 +748,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                     {...getRootProps()}
                     className={`
                       border-2 border-dashed rounded-lg p-6 cursor-pointer transition-colors
-                      ${isDragActive ? 'border-accent bg-accent/10' : 'border-gray-300 hover:border-accent hover:bg-gray-50'}
+                      ${isDragActive ? 'border-accent bg-accent/10' : 'border-neutral-200 hover:border-accent hover:bg-neutral-50'}
                       ${isUploading ? 'opacity-50 cursor-not-allowed' : ''}
                     `}
                   >
@@ -747,13 +756,13 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                     <div className="flex flex-col items-center justify-center gap-3">
                       <MdOutlineFileUpload
                         size={40}
-                        className={isDragActive ? 'text-accent' : 'text-gray-400'}
+                        className={isDragActive ? 'text-accent-ink' : 'text-neutral-600'}
                       />
                       <div className="text-center">
-                        <p className="text-sm font-medium text-gray-700 mb-1">
+                        <p className="text-sm font-medium text-neutral-800 mb-1">
                           {isDragActive ? 'Solte o ficheiro aqui' : 'Clique ou arraste o recibo aqui'}
                         </p>
-                        <p className="text-xs text-gray-500">
+                        <p className="text-xs text-neutral-600">
                           PDF, JPG ou PNG
                         </p>
                       </div>
@@ -770,18 +779,13 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                         </p>
                       </div>
                       <div className="flex gap-2 flex-shrink-0">
-                        <Button
-                          variant="outline"
-                          size="sm"
+                        <Button variant="primary" size="sm"
                           onClick={handleConfirmUpload}
                           disabled={isUploading}
-                          className="bg-blue-600 text-white hover:bg-blue-700"
                         >
                           {isUploading ? 'A carregar...' : 'Confirmar'}
                         </Button>
-                        <Button
-                          variant="outline"
-                          size="sm"
+                        <Button variant="secondary" size="sm"
                           onClick={() => setPreviewFile(null)}
                           disabled={isUploading}
                         >

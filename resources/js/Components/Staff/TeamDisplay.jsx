@@ -1,21 +1,33 @@
 import MemberDisplay from "./MemberDisplay";
 
-export default function TeamDisplay({ title, people, currentUser }) {
+// LF-1394 — com `selection` (modo de alteração em massa) cada pessoa tem uma
+// caixa para a selecionar; sem ele a grelha é a de sempre.
+export default function TeamDisplay({ title, people, currentUser, selection = null }) {
     return (
-        <div className="flex flex-col items-center justify center gap-5">
-            <span className="text-primary text-lg font-black ">{title}</span>
-            <div className="bg-white rounded-2xl p-10 w-full">
-                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-10 relative z-0">
+        <section className="flex flex-col gap-3">
+            <h2 className="text-primary text-lg font-bold">{title}</h2>
+            <div className="bg-white rounded-2xl shadow-sm p-6 w-full">
+                <ul className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-6 relative z-0">
                     {people.map((person, i) => (
-                        <div key={i} className="relative z-auto">
+                        <li key={person?.id ?? i} className="relative z-auto">
+                            {selection && person?.id != null && (
+                                <label className="absolute left-0 top-0 z-10 flex items-center gap-1 rounded-full bg-white/90 px-2 py-1 text-xs text-neutral-700 shadow-sm">
+                                    <input
+                                        type="checkbox"
+                                        checked={selection.isSelected(person.id)}
+                                        onChange={() => selection.toggle(person)}
+                                        aria-label={`Selecionar ${person.name}`}
+                                    />
+                                </label>
+                            )}
                             <MemberDisplay
                                 user={person}
                                 currentUser={currentUser}
                             />
-                        </div>
+                        </li>
                     ))}
-                </div>
+                </ul>
             </div>
-        </div>
+        </section>
     );
 }

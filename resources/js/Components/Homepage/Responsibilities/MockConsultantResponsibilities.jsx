@@ -10,7 +10,6 @@ import ReviewProposalsCard from "../ResponsibilityCards/ReviewProposals";
 import CalendarCard from "../ResponsibilityCards/Calendar";
 import PerformanceEvaluationCard from "../ResponsibilityCards/PerformanceEvaluation";
 import CreditCard from "../ResponsibilityCards/Credit";
-import ProcessManagementCard from "../ResponsibilityCards/ProcessManagement";
 
 export default function MockConsultantResponsibilities() {
     const handleCardClick = (routeName) => {
@@ -43,24 +42,19 @@ export default function MockConsultantResponsibilities() {
                 <div onClick={() => handleCardClick('simulations.index')}>
                     <SimulationsCard invertColors />
                 </div>
-                <div onClick={() => handleCardClick('proposal.business-sector')}>
-                    <EmitProposalsCard invertColors />
-                </div>
-                <div onClick={() => handleCardClick('proposal.review')}>
-                    <ReviewProposalsCard invertColors />
-                </div>
-                <div onClick={() => handleCardClick('process.index')}>
-                    <ProcessManagementCard invertColors />
-                </div>
+                <EmitProposalsCard invertColors />
+                {/* LF-1403 — um só «Rever» (seguros + crédito); a quem só entra em
+                    /processos continua a mostrar «Processos de Crédito». */}
+                <ReviewProposalsCard invertColors withCredit />
                 <div onClick={() => handleCardClick('performance.analysis')}>
                     <PerformanceEvaluationCard invertColors />
                 </div>
                 {(
-                    <div onClick={() => handleCardClick('calendar.index')}>
+                    <div onClick={() => handleCardClick('calendar')}>
                         <CalendarCard invertColors />
                     </div>
                 )}
-                <div onClick={() => handleCardClick('credit.index')}>
+                <div onClick={() => handleCardClick('comissoes')}>
                     <CreditCard invertColors />
                 </div>
             </ResponsibilityContainer>

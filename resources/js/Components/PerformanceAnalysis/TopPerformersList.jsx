@@ -20,7 +20,7 @@ export default function TopPerformersList({ topPerformers, title = "TOP 3", subt
     // Always show title and subtitle
     const renderTitle = () => (
         <div>
-            <h3 className="text-xl font-bold text-gray-900 uppercase">{title}</h3>
+            <h3 className="text-xl font-bold text-neutral-900 uppercase">{title}</h3>
         </div>
     );
 
@@ -33,13 +33,13 @@ export default function TopPerformersList({ topPerformers, title = "TOP 3", subt
                 {renderTitle()}
                 <div className="text-center py-8">
                     <div className="w-20 h-20 bg-accent/10 rounded-full flex items-center justify-center mx-auto mb-4">
-                        <FaExclamationTriangle className="w-10 h-10 text-accent" />
+                        <FaExclamationTriangle className="w-10 h-10 text-accent-ink" />
                     </div>
-                    <h4 className="text-lg font-semibold text-gray-900 mb-2">Nenhuma performance registada</h4>
+                    <h4 className="text-lg font-semibold text-neutral-900 mb-2">Nenhuma performance registada</h4>
                     <div className="flex items-center justify-center gap-2 mb-3">
-                        <FaCalendarAlt className="w-4 h-4 text-gray-400" />
-                        <p className="text-sm text-gray-600">
-                            Para <span className="font-medium text-gray-800">{periodText}</span>
+                        <FaCalendarAlt className="w-4 h-4 text-neutral-600" />
+                        <p className="text-sm text-neutral-700">
+                            Para <span className="font-medium text-neutral-900">{periodText}</span>
                         </p>
                     </div>
                 </div>
@@ -85,7 +85,7 @@ export default function TopPerformersList({ topPerformers, title = "TOP 3", subt
                                 size="w-36 h-36"
                                 className="bg-accent"
                             />
-                            <div className="mt-3 text-base font-bold text-gray-900 w-full truncate">{name}</div>
+                            <div className="mt-3 text-base font-bold text-neutral-900 w-full truncate">{name}</div>
                             <div className="mt-1 flex items-center justify-center gap-1 text-primary font-medium text-sm md:text-base">
                                 <FaPlus className="w-3 h-3" />
                                 <span>{api.toLocaleString('pt-PT', { minimumFractionDigits: 0, maximumFractionDigits: 0 })} API</span>
@@ -113,7 +113,7 @@ export default function TopPerformersList({ topPerformers, title = "TOP 3", subt
                                 size="w-36 h-36"
                                 className="bg-accent"
                             />
-                            <div className="mt-3 text-base font-bold text-gray-900 w-full truncate">{name}</div>
+                            <div className="mt-3 text-base font-bold text-neutral-900 w-full truncate">{name}</div>
                             <div className="mt-1 flex items-center justify-center gap-1 text-primary font-medium text-sm md:text-base">
                                 <FaPlus className="w-3 h-3" />
                                 <span>{api.toLocaleString('pt-PT', { minimumFractionDigits: 0, maximumFractionDigits: 0 })} API</span>

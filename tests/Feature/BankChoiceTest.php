@@ -17,6 +17,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
+use Inertia\Testing\AssertableInertia as Assert;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
@@ -157,6 +158,44 @@ class BankChoiceTest extends TestCase
             ->assertOk();
     }
 
+    public function test_an_open_process_shows_the_map(): void
+    {
+        $proposal = $this->makeProcess();
+
+        $this->get(route('public.bank-choice.show', ['token' => $proposal->bank_choice_token]))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Public/BankChoice')
+                ->missing('linkUnavailable')
+                ->where('isClosed', false)
+                ->where('clientName', 'João Silva')
+                ->has('scenarios', 1));
+    }
+
+    /**
+     * LF-100127: o token não expira, por isso um processo fechado tem de fechar
+     * a página — não só a escolha. Nada do processo segue para o cliente: nem
+     * o nome, nem o número, nem o mapa, nem a lista de FINEs.
+     */
+    public function test_a_terminal_process_shows_the_unavailable_page_and_nothing_of_the_process(): void
+    {
+        foreach (['Escriturado', 'Cancelado', 'Descontinuado'] as $stage) {
+            $proposal = $this->makeProcess($stage);
+
+            $this->get(route('public.bank-choice.show', ['token' => $proposal->bank_choice_token]))
+                ->assertOk()
+                ->assertInertia(fn (Assert $page) => $page
+                    ->component('Public/BankChoice')
+                    ->where('linkUnavailable', true)
+                    ->where('isClosed', true)
+                    ->missing('clientName')
+                    ->missing('processNumber')
+                    ->missing('scenarios')
+                    ->missing('scenario')
+                    ->missing('finesByBank'));
+        }
+    }
+
     // -- Choosing -----------------------------------------------------------
 
     public function test_choosing_records_the_bank_and_advances_the_stage(): void
@@ -259,12 +298,37 @@ class BankChoiceTest extends TestCase
             ->assertNotFound();
     }
 
+    /** LF-100127: a FINE de um processo fechado não sai, mesmo com o token certo. */
+    public function test_a_terminal_process_no_longer_serves_its_fines(): void
+    {
+        Storage::fake('public');
+        Storage::disk('public')->put('fines/test.pdf', '%PDF-1.4 fine');
+
+        $proposal = $this->makeProcess();
+        $fine = BankFine::where('proposal_id', $proposal->id)->where('bank_name', 'CGD')->firstOrFail();
+        $fine->forceFill(['path' => 'fines/test.pdf'])->save();
+        $url = route('public.bank-choice.fine', ['token' => $proposal->bank_choice_token, 'fineId' => $fine->id]);
+
+        // O controlo: aberto, a mesma FINE serve.
+        $this->get($url)->assertOk()->assertHeader('Content-Type', 'application/pdf');
+
+        foreach (['Escriturado', 'Cancelado', 'Descontinuado'] as $stage) {
+            $proposal->forceFill(['stage' => $stage])->save();
+            $this->get($url)->assertNotFound();
+        }
+    }
+
     // -- Reopening (staff) --------------------------------------------------
 
     public function test_the_gc_can_reopen_the_choice(): void
     {
         $proposal = $this->makeProcess();
-        $proposal->forceFill(['selected_bank_name' => 'CGD', 'bank_selected_at' => now()])->save();
+        $proposal->forceFill([
+            'selected_bank_name'                 => 'CGD',
+            'bank_selected_at'                   => now(),
+            'bank_selected_scenario_index'       => 0,
+            'bank_selected_scenario_fingerprint' => 'type:fixa',
+        ])->save();
 
         $this->actingAs($this->creditManager)
             ->post(route('process.bank-choice.reopen', ['id' => $proposal->id]))
@@ -274,6 +338,10 @@ class BankChoiceTest extends TestCase
         $fresh = $proposal->fresh();
         $this->assertNull($fresh->selected_bank_name);
         $this->assertNull($fresh->bank_selected_at);
+        // LF-1109: the scenario goes with the choice — a stale one would be read
+        // by the map highlight after the client chooses again.
+        $this->assertNull($fresh->bank_selected_scenario_index);
+        $this->assertNull($fresh->bank_selected_scenario_fingerprint);
         // Reopening never touches the stage — that is the GC's manual call.
         $this->assertSame('Simulação de Bancos Enviada', $fresh->stage);
         $this->assertDatabaseHas('proposal_status_histories', [

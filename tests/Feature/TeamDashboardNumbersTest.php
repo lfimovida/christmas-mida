@@ -555,25 +555,23 @@ class TeamDashboardNumbersTest extends TestCase
     }
 
     /**
-     * The tab warns about the short drill-through exactly when it is short.
+     * The tab warns about the short drill-through exactly when it is short —
+     * and since LF-100264, a Diretor de Equipa with depth is no longer short.
      *
-     * The counters here are built from the subtree; the lists "Mais >>" opens
-     * are narrowed by ProposalsController with `getTeamMembers() + self`, which
-     * for a TeamDirector is DIRECT reports only. A DE with depth therefore
-     * reads a card of N over a list of fewer — browser validation found 56 vs
-     * 27 on a staging with a real hierarchy.
-     *
-     * It is NOT fixed here: getTeamMembers() is the company's authorisation
-     * boundary (StaffController aborts 403 on it, and documents, commission
-     * receipts, credit processes and Mida all hang off it), so widening it is
-     * the product decision tracked as LF-100264. What is fixed is the promise —
-     * and it must be made only where it is due, or a DDJ (whose drill-through
-     * does match) would be told about a limitation they do not have.
+     * The counters here are built from the subtree. Until LF-100264 the lists
+     * "Mais >>" opens were narrowed by ProposalsController with
+     * `getTeamMembers() + self`, DIRECT reports only for a TeamDirector, so a
+     * DE with depth read a card of N over a list of fewer (56 vs 27 in browser
+     * validation) and the tab carried a warning. André's decision (20/10/2026):
+     * for VIEWING a DE's team is the whole structure, so the destination now
+     * narrows by getTeamViewScope() and the warning has nothing to announce.
+     * It is still computed — it stays due wherever the counted set really does
+     * outrun the list (VisibilityScopeTest pins the «rede inteira» case).
      */
     public function test_the_short_drill_through_is_announced_only_where_it_happens(): void
     {
-        // A DE whose consultant has a consultant: the counters reach C2, the
-        // list will not.
+        // A DE whose consultant has a consultant: the counters reach C2, and
+        // so, now, does the list.
         $deep = $this->person('Consultor do Consultor do DE', 'Consultant', $this->deConsultant);
         $this->assertNotNull($deep->id);
 
@@ -582,16 +580,14 @@ class TeamDashboardNumbersTest extends TestCase
             ->where('resultados.team.scope_ids', function ($ids) use ($deep) {
                 return in_array($deep->id, collect($ids)->all(), true);
             })
-            ->where('resultados.team.drilldown_limited', true)
+            ->where('resultados.team.drilldown_limited', false)
         );
 
-        // (LF-100305: o caso "Individual → sem aviso" saiu com o interruptor,
-        // no #367. Um team_scope=personal antigo é ignorado e o aviso mantém-se,
-        // porque os contadores continuam a chegar ao C2.)
+        // (LF-100305: um team_scope=personal antigo é ignorado.)
         $this->team($this->de, ['team_scope' => 'personal'])
             ->assertInertia(fn (Assert $page) => $page
                 ->where('resultados.team.scope', 'team')
-                ->where('resultados.team.drilldown_limited', true)
+                ->where('resultados.team.drilldown_limited', false)
             );
 
         // O DDJ is unaffected: getTeamMembers() is already the whole subtree
@@ -635,8 +631,9 @@ class TeamDashboardNumbersTest extends TestCase
      *
      * TeamFilterLabel already had the right sentence and its docblock already
      * promised the ids "the query actually used" — the caller was the one not
-     * keeping the promise. Nothing about visibility changes here: the list is
-     * the same list, it just stops mis-describing itself.
+     * keeping the promise. Since LF-100264 the DE's list keeps the deep
+     * consultant (VIEW scope = his whole structure), so the label flips to
+     * "Inclui"; the effective-ids rule is pinned with an outsider instead.
      */
     public function test_the_destination_chip_describes_the_list_it_is_on(): void
     {
@@ -661,15 +658,27 @@ class TeamDashboardNumbersTest extends TestCase
             'end_date' => now()->endOfMonth()->toDateString(),
         ];
 
+        // LF-100264: the DE's VIEW scope is his whole structure, so the deep
+        // consultant stays on the list and the chip says the team came along.
         $this->actingAs($de)->get(route('proposal.review', $link))
             ->assertInertia(fn (Assert $page) => $page
                 ->where('teamFilter.label', '2 consultores')
-                // The deep consultant is intersected away by the page's own
-                // scope, so the chip must NOT promise the teams came along.
-                ->where('teamFilter.note', 'Não inclui as respetivas equipas.')
-                // And what the page echoes back is what it filtered on, so the
-                // next filter change does not re-ask for the wider set.
-                ->where('selectedUserIds', implode(',', [$directA->id, $directB->id]))
+                ->where('teamFilter.note', 'Inclui as respetivas equipas.')
+                // And what the page echoes back is what it filtered on.
+                ->where('selectedUserIds', implode(',', [$directA->id, $deepA->id, $directB->id]))
+            );
+
+        // The chip still reads the EFFECTIVE ids: an id outside the DE's
+        // structure is dropped from the list and from the label alike, so a
+        // hand-typed URL cannot make the chip promise someone it does not show.
+        $outsider = $this->stranger;
+        $this->actingAs($de)->get(route('proposal.review', array_merge($link, [
+            'user_ids' => implode(',', [$directA->id, $outsider->id]),
+            'team_roots' => implode(',', [$directA->id, $outsider->id]),
+        ])))
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('teamFilter.label', '1 consultor')
+                ->where('selectedUserIds', (string) $directA->id)
             );
 
         // O DDJ's drill-through really does include them, so there the sentence
@@ -754,8 +763,9 @@ class TeamDashboardNumbersTest extends TestCase
                 );
 
             // And the Diretor de Equipa, the role that actually computes the
-            // warning: the block runs here and must still terminate, because
-            // there getTeamMembers() is a single query.
+            // warning: the block runs here and must still terminate. Since
+            // LF-100264 it walks getTeamViewScope() = getAllSubordinates(),
+            // which is why that walk now carries its own cycle guard.
             $this->de->forceFill(['supervisor_id' => $this->de->id])->save();
 
             $this->team($this->de)

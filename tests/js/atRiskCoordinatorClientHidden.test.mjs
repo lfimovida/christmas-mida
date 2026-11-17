@@ -70,7 +70,7 @@ const baseRow = {
     product: 'Vida Risco', receipts: 1, amount: 1234.56, days_overdue: 45, due_date: '2026-08-01',
     owner_user_id: 3, owner_name: 'Consultor Teste', owner_phone: null, posicao_sdd: null,
 };
-const coordinatorRow = { ...baseRow, holder_name: null, client_name: null, nif: null, client_phone: null, client_contact_withheld: true };
+const coordinatorRow = { ...baseRow, holder_name: null, client_name: null, nif: null, client_phone: null, client_contact_withheld: true, client_identity_hidden: true };
 const consultantRow = { ...baseRow, holder_name: 'MARIA TOMADORA QUINTELAX', client_name: 'MARIA TOMADORA QUINTELAX', nif: '245678913', client_phone: null, client_contact_withheld: true };
 
 const render = (row, clientDataHidden) => plain(renderToStaticMarkup(React.createElement(AtRisk, {
@@ -99,8 +99,31 @@ test('Consultor: mantém o nome, o NIF e a frase da regra do contacto', () => {
 });
 
 test('a pesquisa só oferece o que o servidor pesquisa para o cargo', () => {
-    assert.strictEqual(page.searchPlaceholder(true, true), 'Apólice ou consultor...');
-    assert.strictEqual(page.searchPlaceholder(false, true), 'Apólice...');
+    // LF-100353 (review of #651): the role hides OTHER people's clients; the
+    // viewer's own book is searchable by name and NIF, and the box says so.
+    assert.strictEqual(page.searchPlaceholder(true, true), 'Apólice, consultor ou cliente/NIF da sua carteira...');
+    assert.strictEqual(page.searchPlaceholder(false, true), 'Apólice ou cliente/NIF da sua carteira...');
     assert.strictEqual(page.searchPlaceholder(true, false), 'Apólice, cliente, NIF ou consultor...');
     assert.strictEqual(page.searchPlaceholder(false, false), 'Apólice, cliente ou NIF...');
+});
+
+// LF-100353 — o Coordenador dono da apólice vê o nome do SEU cliente; o
+// contacto continua fora do cargo, e a frase diz só isso (não «não vê o cliente»).
+test('Coordenador dono: a linha própria mostra o nome e diz que só o contacto falta', () => {
+    const ownRow = { ...consultantRow, client_identity_hidden: false };
+    const text = render(ownRow, true);
+    assert.ok(text.includes('AR100324'), 'a apólice tem de estar na tabela');
+    assert.ok(text.includes('MARIA TOMADORA QUINTELAX'), 'o dono vê o nome do seu cliente');
+    assert.ok(text.includes('245678913'));
+    assert.ok(!text.includes(page.ANONYMOUS_CLIENT), 'a linha própria não é anónima');
+    assert.ok(text.includes(page.ROLE_HIDES_CONTACT), 'falta a frase do contacto');
+    assert.ok(!text.includes(page.ROLE_HIDES_CLIENT), '«não vê dados do cliente» contradiz o nome ao lado');
+    assert.ok(!text.includes('Só com atraso ou anulação'));
+});
+
+test('a decisão da linha segue o servidor; sem o campo, vale o cargo', () => {
+    assert.strictEqual(page.rowHidesClient({ client_identity_hidden: false }, true), false);
+    assert.strictEqual(page.rowHidesClient({ client_identity_hidden: true }, false), true);
+    assert.strictEqual(page.rowHidesClient({}, true), true);
+    assert.strictEqual(page.rowHidesClient({}, false), false);
 });

@@ -7,6 +7,7 @@ import SimpleDropdown from "@/Components/SimpleDropdown";
 import DateRangePicker from "@/Components/Dashboard/DateRangePicker";
 import { Link } from "@inertiajs/react";
 import { format, startOfMonth, endOfMonth } from "date-fns";
+import ReviewTabs from "@/Components/Proposals/ReviewTabs";
 
 /**
  * "Pendentes" is a group of six statuses rather than one of them, so the
@@ -15,6 +16,7 @@ import { format, startOfMonth, endOfMonth } from "date-fns";
  */
 const PENDING_OPTION = "pending";
 import { IoGrid, IoList } from "react-icons/io5";
+import { Button } from "@/Components/ui/button";
 
 /** "A, B e C" — and a tail count once the list would run long. */
 function formatNameList(names, max = 6) {
@@ -36,7 +38,7 @@ function ViewModeTabs({ currentMode, onModeChange }) {
                 className={`px-4 py-2 rounded-lg font-semibold text-sm uppercase transition-all ${
                     currentMode === "proposals"
                         ? "bg-primary text-white"
-                        : "bg-white text-black hover:bg-gray-100"
+                        : "bg-white text-black hover:bg-neutral-50"
                 }`}
             >
                 Propostas
@@ -46,7 +48,7 @@ function ViewModeTabs({ currentMode, onModeChange }) {
                 className={`px-4 py-2 rounded-lg font-semibold text-sm uppercase transition-all ${
                     currentMode === "policies"
                         ? "bg-primary text-white"
-                        : "bg-white text-black hover:bg-gray-100"
+                        : "bg-white text-black hover:bg-neutral-50"
                 }`}
             >
                 Apólices
@@ -76,13 +78,14 @@ export default function ReviewProposals({
     view,
     policyUsers = [],
     hiddenPoliciesCount = 0,
+    searchProposalsInPoliciesCount = 0,
     oldPendingProposalsGroups = [],
     isDefaultDateRange = true,
     isCurrentMonthRange = true,
     policyDateColumn = "start_date",
     search = "",
 }) {
-    const title = businessSector?.slug === "insurances" ? "Produção" : "Revisão de<br>Financiamentos";
+    const title = businessSector?.slug === "insurances" ? "Rever" : "Revisão de<br>Financiamentos";
 
     // Drive viewMode from the URL (via the `view` prop) instead of local state,
     // so the tab visually reflects what the backend is actually filtering on.
@@ -127,7 +130,9 @@ export default function ReviewProposals({
     const isAdministrative = ["AdministrativeCoordinator", "CreditManager"].includes(userRole);
     const isTeamRole = ["TeamDirector", "JuniorDistrictDirector"].includes(userRole);
     const isConsultant = userRole === "Consultant";
-    const isCEOOrCoordinatorOrFinancial = ["CEO", "Coordinator", "FinancialDirector"].includes(userRole);
+    // LF-1503 — o Coordenador Nacional lê a rede toda (o ramo do Coordenador
+    // em ProposalsController::reviewProposals), por isso filtra por pessoa.
+    const isCEOOrCoordinatorOrFinancial = ["CEO", "Coordinator", "NationalCoordinator", "FinancialDirector"].includes(userRole);
     const showUserFilter = isAdministrative || isTeamRole || isCEOOrCoordinatorOrFinancial;
 
     const getTargetRoute = (sector) => {
@@ -276,6 +281,23 @@ export default function ReviewProposals({
         });
     };
 
+    // LF-1415 — the notice's shortcut. Carries policy_status_id too: the
+    // count was computed against the policies that filter selected, so the
+    // tab it opens must list those same policies, or notice and tab disagree.
+    const handleOpenPoliciesForSearch = () => {
+        const params = buildFilterParams({
+            user_id: selectedUserId,
+            policy_status_id: selectedPolicyStatusId,
+            ...currentDateParams,
+            search: searchQuery || null,
+            view: 'policies',
+        });
+        router.get(route("proposal.review"), params, {
+            preserveState: false,
+            preserveScroll: true,
+        });
+    };
+
     // Dropping the dates normally IS going back to the current month. On
     // "Pendentes" it is the opposite: no dates is what makes the list span
     // every month, so the current month has to be spelled out or the button
@@ -359,26 +381,37 @@ export default function ReviewProposals({
         })),
     ];
 
-    // Filter items based on search query
+    // Filter items based on search query.
+    // LF-1415 — once the server has run this search (`search` prop equals the
+    // box), its rows ARE the answer: the database match is accent-insensitive
+    // («joao» finds «João») and a second, stricter pass here emptied the list
+    // the notice had just pointed to. The local pass still runs, with the same
+    // folding, on the Formando's mock rows (the server never searches those)
+    // and on the old rows while the debounced request is in flight.
+    const fold = (value) =>
+        (value ?? "").toString().normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    const searchAppliedByServer = (searchQuery || "").trim() === (search || "");
     const filteredProposals = proposals.filter((item) => {
-        if (!searchQuery) return true;
-        const query = searchQuery.toLowerCase();
+        if (!searchQuery || (searchAppliedByServer && !item.is_mock)) return true;
+        const query = fold(searchQuery.trim());
         return (
-            item.id?.toString().includes(query) ||
-            item.creator?.name?.toLowerCase().includes(query) ||
-            item.status?.name?.toLowerCase().includes(query) ||
-            item.client_name?.toLowerCase().includes(query)
+            fold(item.id).includes(query) ||
+            fold(item.creator?.name).includes(query) ||
+            fold(item.status?.name).includes(query) ||
+            fold(item.client_name).includes(query)
         );
     });
 
     const filteredPolicies = policies.filter((item) => {
-        if (!searchQuery) return true;
-        const query = searchQuery.toLowerCase();
+        if (!searchQuery || (searchAppliedByServer && !item.is_mock)) return true;
+        const query = fold(searchQuery.trim());
         return (
-            item.number?.toLowerCase().includes(query) ||
-            item.user?.name?.toLowerCase().includes(query) ||
-            item.policyStatus?.name?.toLowerCase().includes(query) ||
-            item.client_name?.toLowerCase().includes(query)
+            fold(item.number).includes(query) ||
+            fold(item.user?.name).includes(query) ||
+            // Serialised as `policy_status` (snake_case) — `policyStatus` was
+            // always undefined here, so a status search emptied the tab.
+            fold((item.policyStatus || item.policy_status)?.name).includes(query) ||
+            fold(item.client_name).includes(query)
         );
     });
 
@@ -471,15 +504,15 @@ export default function ReviewProposals({
         <AuthenticatedLayout
             user={auth.user}
             header={
-                <h2 className="font-semibold text-xl text-gray-800 leading-tight">
-                    Produção
+                <h2 className="font-semibold text-xl text-neutral-900 leading-tight">
+                    Rever
                 </h2>
             }
         >
             <Head
                 title={
                     businessSector?.slug === "insurances"
-                        ? "Produção"
+                        ? "Rever"
                         : "Revisão de Financiamentos"
                 }
             />
@@ -499,6 +532,8 @@ export default function ReviewProposals({
                         </p>
                     </div>
                 )}
+                {/* LF-1403 — «Rever»: Seguros | Crédito, só para quem entra nas duas. */}
+                <ReviewTabs current="insurance" />
                 <section className="mb-6">
                     <div className="w-full">
                         {/* Left-aligned title */}
@@ -554,7 +589,7 @@ export default function ReviewProposals({
                                 <button
                                     type="button"
                                     onClick={handleResetDateRange}
-                                    className="text-sm text-accent underline hover:text-primary transition-colors"
+                                    className="text-sm text-accent-ink underline hover:text-primary transition-colors"
                                     title="Voltar ao intervalo predefinido (mês atual)"
                                 >
                                     Repor mês atual
@@ -564,7 +599,7 @@ export default function ReviewProposals({
                                 says which date it is measuring. Same words as the
                                 dashboard's ⓘ on the counter that links here. */}
                             {viewMode === "policies" && policyDateColumn === "cancel_date" && (
-                                <span className="text-sm text-gray-500">
+                                <span className="text-sm text-neutral-600">
                                     Período pela data de cancelamento
                                 </span>
                             )}
@@ -596,17 +631,17 @@ export default function ReviewProposals({
                                 />
                             )}
                             {viewMode === "policies" && (
-                                <div className="flex bg-white rounded-lg border border-gray-200">
+                                <div className="flex bg-white rounded-lg border border-neutral-100">
                                     <button
                                         onClick={() => toggleDisplayMode('grid')}
-                                        className={`p-2 rounded-l-lg transition-all ${displayMode === 'grid' ? 'bg-primary text-white' : 'text-gray-500 hover:bg-gray-100'}`}
+                                        className={`p-2 rounded-l-lg transition-all ${displayMode === 'grid' ? 'bg-primary text-white' : 'text-neutral-600 hover:bg-neutral-50'}`}
                                         title="Vista em grelha"
                                     >
                                         <IoGrid size={18} />
                                     </button>
                                     <button
                                         onClick={() => toggleDisplayMode('table')}
-                                        className={`p-2 rounded-r-lg transition-all ${displayMode === 'table' ? 'bg-primary text-white' : 'text-gray-500 hover:bg-gray-100'}`}
+                                        className={`p-2 rounded-r-lg transition-all ${displayMode === 'table' ? 'bg-primary text-white' : 'text-neutral-600 hover:bg-neutral-50'}`}
                                         title="Vista em tabela"
                                     >
                                         <IoList size={18} />
@@ -622,23 +657,22 @@ export default function ReviewProposals({
                     row cannot contradict itself; this says who they are and offers
                     the way out, in the same idiom as the banners below. */}
                 {teamFilter && (
-                    <div className="mt-4 bg-gray-50 border border-gray-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                        <p className="text-sm text-gray-700">
+                    <div className="mt-4 bg-neutral-50 border border-neutral-100 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <p className="text-sm text-neutral-800">
                             A mostrar apenas <span className="font-semibold">{teamFilter.label}</span>
                             {teamFilter.names.length > 0 && <> — {formatNameList(teamFilter.names)}</>}.
-                            {teamFilter.note && <span className="text-gray-500"> {teamFilter.note}</span>}
+                            {teamFilter.note && <span className="text-neutral-600"> {teamFilter.note}</span>}
                         </p>
                         {/* "Mostrar todos" read as "mostrar todos os diretores de
                             equipa" — que já estão todos aqui. O botão diz o que faz;
                             o que aparece a seguir depende do que o cargo pode ver.
                             Também evita ficar ao lado do "Mostrar todas" das datas. */}
-                        <button
+                        <Button variant="dark" className="whitespace-nowrap self-start sm:self-auto"
                             onClick={() => handleUserFilter(0)}
                             title="Mostra a lista sem esta limitação"
-                            className="px-4 py-2 bg-primary text-white text-sm font-semibold rounded-lg hover:bg-accent transition-colors whitespace-nowrap self-start sm:self-auto"
                         >
                             Remover filtro
-                        </button>
+                        </Button>
                     </div>
                 )}
 
@@ -650,7 +684,7 @@ export default function ReviewProposals({
                     left to justify, and "estão incluídas automaticamente" reads
                     as an answer to a question nobody asked. */}
                 {viewMode === "proposals" && !pendingSpansAllMonths && oldPendingProposalsGroups.length > 0 && (
-                    <div className="mt-4 bg-blue-50 border border-blue-200 rounded-xl p-4 flex items-start gap-3">
+                    <div className="mt-4 bg-blue-50 border border-blue-200 rounded-2xl p-4 flex items-start gap-3">
                         <span className="text-blue-400 text-xl leading-none mt-0.5">ℹ</span>
                         <div>
                             <p className="text-sm font-semibold text-blue-800 mb-1">
@@ -670,24 +704,44 @@ export default function ReviewProposals({
                     </div>
                 )}
 
-                {/* Hidden policies banner */}
-                {viewMode === "policies" && hiddenPoliciesCount > 0 && (
-                    <div className="mt-6 bg-amber-50 border border-amber-300 rounded-xl p-4 flex items-center justify-between">
-                        <p className="text-sm text-amber-800">
-                            <span className="font-semibold">{hiddenPoliciesCount}</span> {hiddenPoliciesCount === 1 ? 'apólice não está visível' : 'apólices não estão visíveis'} com o intervalo de datas atual.
+                {/* LF-1415 — a search also finds the policies, and a proposal that
+                    already became a policy is listed only there. Without this the
+                    Propostas tab read zero for a consultant whose proposals were
+                    all converted, with nothing saying where they went. */}
+                {viewMode === "proposals" && search && searchProposalsInPoliciesCount > 0 && (
+                    <div className="mt-6 bg-blue-50 border border-blue-200 rounded-xl p-4 flex items-center justify-between">
+                        <p className="text-sm text-blue-800">
+                            <span className="font-semibold">{searchProposalsInPoliciesCount}</span>{" "}
+                            {searchProposalsInPoliciesCount === 1
+                                ? "proposta desta pesquisa já é apólice."
+                                : "propostas desta pesquisa já são apólices."}
                         </p>
                         <button
-                            onClick={handleShowAllPolicies}
+                            onClick={handleOpenPoliciesForSearch}
                             className="ml-4 px-4 py-2 bg-primary text-white text-sm font-semibold rounded-lg hover:bg-accent transition-colors whitespace-nowrap"
                         >
-                            Mostrar todas
+                            Ver no separador Apólices
                         </button>
                     </div>
                 )}
 
-                <section className="mt-10 p-4 md:p-6 lg:p-10 bg-white rounded-3xl">
+                {/* Hidden policies banner */}
+                {viewMode === "policies" && hiddenPoliciesCount > 0 && (
+                    <div className="mt-6 bg-amber-50 border border-amber-300 rounded-2xl p-4 flex items-center justify-between">
+                        <p className="text-sm text-amber-800">
+                            <span className="font-semibold">{hiddenPoliciesCount}</span> {hiddenPoliciesCount === 1 ? 'apólice não está visível' : 'apólices não estão visíveis'} com o intervalo de datas atual.
+                        </p>
+                        <Button variant="dark" className="whitespace-nowrap ml-4"
+                            onClick={handleShowAllPolicies}
+                        >
+                            Mostrar todas
+                        </Button>
+                    </div>
+                )}
+
+                <section className="mt-10 p-4 md:p-6 lg:p-10 bg-white rounded-2xl">
                     {hasNoItems && (
-                        <span className="text-gray-500">
+                        <span className="text-neutral-600">
                             {viewMode === "proposals"
                                 ? "Não existem propostas com os filtros selecionados."
                                 : "Não existem apólices com os filtros selecionados."}
@@ -698,7 +752,7 @@ export default function ReviewProposals({
                         <div>
                             <div className="overflow-x-auto">
                                 <table className="w-full text-sm">
-                                    <thead className="text-xs text-gray-500 uppercase bg-gray-50 border-b">
+                                    <thead className="text-xs text-neutral-600 uppercase bg-neutral-50 border-b">
                                         <tr>
                                             <th className="px-4 py-3 text-left">Nº Apólice</th>
                                             <th className="px-4 py-3 text-left">Tipo</th>
@@ -717,7 +771,7 @@ export default function ReviewProposals({
                                             <th className="px-4 py-3 text-left">Consultor</th>
                                         </tr>
                                     </thead>
-                                    <tbody className="divide-y divide-gray-100">
+                                    <tbody className="divide-y divide-neutral-50">
                                         {paginatedPolicies.map((policy) => {
                                             const pStatus = effectivePolicyStatus(policy);
                                             const statusSlug = pStatus.slug;
@@ -725,27 +779,27 @@ export default function ReviewProposals({
                                             const statusBg = statusSlug === 'active' ? 'bg-green-100 text-green-800' : statusSlug === 'cancelled' ? 'bg-red-100 text-red-800' : 'bg-yellow-100 text-yellow-800';
                                             const totalApi = (parseFloat(policy.base_api) || 0) + (parseFloat(policy.complementary_api) || 0);
                                             return (
-                                                <tr key={policy.id} className="hover:bg-gray-50 cursor-pointer" onClick={() => {
+                                                <tr key={policy.id} className="hover:bg-neutral-50 cursor-pointer" onClick={() => {
                                                     const href = policy.proposal_id
                                                         ? route("proposal.review-insurance-specific", { id: policy.proposal_id })
                                                         : route("proposal.review-policy", { id: policy.id });
                                                     router.visit(href);
                                                 }}>
-                                                    <td className="px-4 py-3 font-medium text-gray-900">{policy.number}</td>
-                                                    <td className="px-4 py-3 text-gray-600">{policy.insuranceType?.acronym || policy.insurance_type?.acronym || '—'}</td>
-                                                    <td className="px-4 py-3 text-gray-600">{formatDate(policy.start_date)}</td>
+                                                    <td className="px-4 py-3 font-medium text-neutral-900">{policy.number}</td>
+                                                    <td className="px-4 py-3 text-neutral-700">{policy.insuranceType?.acronym || policy.insurance_type?.acronym || '—'}</td>
+                                                    <td className="px-4 py-3 text-neutral-700">{formatDate(policy.start_date)}</td>
                                                     {showCancelDate && (
-                                                        <td className="px-4 py-3 text-gray-600">{formatDate(policy.cancel_date)}</td>
+                                                        <td className="px-4 py-3 text-neutral-700">{formatDate(policy.cancel_date)}</td>
                                                     )}
                                                     <td className="px-4 py-3">
                                                         <span className={`px-2 py-1 rounded-full text-xs font-medium ${statusBg}`}>
                                                             {statusName}
                                                         </span>
                                                     </td>
-                                                    <td className="px-4 py-3 text-right font-mono text-gray-700">{formatCurrency(policy.base_api)}</td>
-                                                    <td className="px-4 py-3 text-right font-mono text-gray-700">{formatCurrency(policy.complementary_api)}</td>
+                                                    <td className="px-4 py-3 text-right font-mono text-neutral-800">{formatCurrency(policy.base_api)}</td>
+                                                    <td className="px-4 py-3 text-right font-mono text-neutral-800">{formatCurrency(policy.complementary_api)}</td>
                                                     <td className="px-4 py-3 text-right font-mono font-semibold">{formatCurrency(totalApi)}</td>
-                                                    <td className="px-4 py-3 text-gray-600 text-xs">{policy.user?.name || '—'}</td>
+                                                    <td className="px-4 py-3 text-neutral-700 text-xs">{policy.user?.name || '—'}</td>
                                                 </tr>
                                             );
                                         })}
@@ -753,15 +807,15 @@ export default function ReviewProposals({
                                 </table>
                             </div>
                             {totalPages > 1 && (
-                                <div className="flex items-center justify-between border-t border-gray-200 px-4 py-3 mt-2">
-                                    <p className="text-sm text-gray-500">
+                                <div className="flex items-center justify-between border-t border-neutral-100 px-4 py-3 mt-2">
+                                    <p className="text-sm text-neutral-600">
                                         {(currentPage - 1) * itemsPerPage + 1}–{Math.min(currentPage * itemsPerPage, filteredPolicies.length)} de {filteredPolicies.length} apólices
                                     </p>
                                     <div className="flex gap-1">
                                         <button
                                             onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
                                             disabled={currentPage === 1}
-                                            className="px-3 py-1 text-sm border rounded-lg disabled:opacity-40 hover:bg-gray-100"
+                                            className="px-3 py-1 text-sm border rounded-lg disabled:opacity-40 hover:bg-neutral-50"
                                         >
                                             Anterior
                                         </button>
@@ -774,12 +828,12 @@ export default function ReviewProposals({
                                             }, [])
                                             .map((p, i) =>
                                                 p === '...' ? (
-                                                    <span key={`ellipsis-${i}`} className="px-2 py-1 text-sm text-gray-400">...</span>
+                                                    <span key={`ellipsis-${i}`} className="px-2 py-1 text-sm text-neutral-600">...</span>
                                                 ) : (
                                                     <button
                                                         key={p}
                                                         onClick={() => setCurrentPage(p)}
-                                                        className={`px-3 py-1 text-sm border rounded-lg ${currentPage === p ? 'bg-primary text-white border-primary' : 'hover:bg-gray-100'}`}
+                                                        className={`px-3 py-1 text-sm border rounded-lg ${currentPage === p ? 'bg-primary text-white border-primary' : 'hover:bg-neutral-50'}`}
                                                     >
                                                         {p}
                                                     </button>
@@ -788,7 +842,7 @@ export default function ReviewProposals({
                                         <button
                                             onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
                                             disabled={currentPage === totalPages}
-                                            className="px-3 py-1 text-sm border rounded-lg disabled:opacity-40 hover:bg-gray-100"
+                                            className="px-3 py-1 text-sm border rounded-lg disabled:opacity-40 hover:bg-neutral-50"
                                         >
                                             Seguinte
                                         </button>

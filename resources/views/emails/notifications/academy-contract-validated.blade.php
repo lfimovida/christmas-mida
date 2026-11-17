@@ -25,6 +25,15 @@
 
         <p style="color: #6b7280; font-size: 14px;">Use o mesmo email e palavra-passe com que acedia à Academia.</p>
 
+        @if (!empty($toTheDataSubject) && !empty($data['id_document_purged_on']))
+            {{-- LF-1161 — confirmação ao titular de que a cópia do BI/CC foi eliminada. --}}
+            <p style="color: #374151; font-size: 14px;">
+                A cópia do seu BI/CC foi eliminada em {{ $data['id_document_purged_on'] }}: só era guardada para conferir a assinatura do contrato.
+                Fica registado que foi conferida, não o documento. O seu contrato assinado continua disponível em
+                <a href="{{ $data['contract_url'] ?? route('academy.trainee.contract') }}" style="color: #2563eb;">O Meu Contrato</a>.
+            </p>
+        @endif
+
         <p style="margin-top: 20px; color: #333;">A Equipa L&F</p>
 
         <hr style="border: none; border-top: 1px solid #e0e0e0; margin: 20px 0;">

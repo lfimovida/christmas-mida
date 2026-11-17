@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Head } from "@inertiajs/react";
 import { FaExclamationTriangle, FaPrint } from "react-icons/fa";
 import FlyerPreview from "@/Components/RealEstateProcesses/FlyerPreview";
+import { Button } from "@/Components/ui/button";
 
 /**
  * O flyer sozinho, pronto a imprimir — LF-100243.
@@ -30,42 +31,47 @@ export default function FlyerPrint({ flyer, process }) {
                     html, body { background: #fff; }
                     .flyer-page { width: 100%; max-width: none; padding: 0; }
                     .flyer-sheet { width: 100%; box-shadow: none !important; border: 0 !important; }
+                    /* O texto branco do Moderno depende do gradiente sobre a foto ou do fundo azul. */
+                    .flyer-sheet[data-flyer-template=moderno],
+                    .flyer-sheet[data-flyer-template=moderno] * {
+                        -webkit-print-color-adjust: exact;
+                        print-color-adjust: exact;
+                    }
                 }
             `}</style>
 
-            <div className="min-h-screen bg-gray-100 py-6 px-3 sm:px-6 print:p-0 print:bg-white">
+            <div className="min-h-screen bg-neutral-50 py-6 px-3 sm:px-6 print:p-0 print:bg-white">
                 <div className="flyer-page mx-auto w-full max-w-[210mm]">
                     <div className="print:hidden mb-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                         <div className="min-w-0">
                             <p className="font-extrabold text-primary text-lg">Flyer — {flyer.template_label}</p>
-                            <p className="text-xs text-gray-500">Processo N° {process.number}</p>
+                            <p className="text-xs text-neutral-600">Processo N° {process.number}</p>
                         </div>
-                        <button
+                        <Button variant="primary" className="w-full sm:w-auto"
                             type="button"
                             onClick={() => window.print()}
-                            className="w-full sm:w-auto bg-accent text-white px-6 py-2.5 rounded-full text-sm font-bold hover:bg-accent-hover inline-flex items-center justify-center gap-2"
                         >
                             <FaPrint className="w-3.5 h-3.5" />
                             Imprimir / guardar em PDF
-                        </button>
+                        </Button>
                     </div>
 
                     {flyer.hero_status !== "ok" && (
-                        <p className="print:hidden mb-3 text-sm text-amber-800 bg-amber-50 border-l-8 border-accent rounded-xl px-4 py-3 flex items-start gap-2">
+                        <p className="print:hidden mb-3 text-sm text-amber-800 bg-amber-50 border-l-8 border-accent rounded-2xl px-4 py-3 flex items-start gap-2">
                             <FaExclamationTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" />
                             Este flyer vai sair sem fotografia.
                         </p>
                     )}
 
                     {flyer.property_missing && (
-                        <p className="print:hidden mb-3 text-sm text-amber-900 bg-amber-50 border-l-8 border-accent rounded-xl px-4 py-3 flex items-start gap-2">
+                        <p className="print:hidden mb-3 text-sm text-amber-900 bg-amber-50 border-l-8 border-accent rounded-2xl px-4 py-3 flex items-start gap-2">
                             <FaExclamationTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" />
                             O imóvel deste processo foi apagado na Gestão de Imóveis. O criativo gravado é o que vai sair.
                         </p>
                     )}
 
                     {!flyer.property_missing && flyer.changes?.length > 0 && (
-                        <div className="print:hidden mb-3 text-sm text-amber-900 bg-amber-50 border-l-8 border-accent rounded-xl px-4 py-3">
+                        <div className="print:hidden mb-3 text-sm text-amber-900 bg-amber-50 border-l-8 border-accent rounded-2xl px-4 py-3">
                             <p className="font-bold flex items-start gap-2">
                                 <FaExclamationTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" />
                                 Os dados do imóvel mudaram depois de este flyer ter sido gravado.
@@ -81,7 +87,7 @@ export default function FlyerPrint({ flyer, process }) {
                     )}
 
                     {clipped && (
-                        <p className="print:hidden mb-3 text-sm text-amber-900 bg-amber-50 border-l-8 border-accent rounded-xl px-4 py-3 flex items-start gap-2">
+                        <p className="print:hidden mb-3 text-sm text-amber-900 bg-amber-50 border-l-8 border-accent rounded-2xl px-4 py-3 flex items-start gap-2">
                             <FaExclamationTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" />
                             <span>
                                 <strong className="block">O criativo não cabe na folha.</strong>

@@ -1,18 +1,20 @@
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
-import { Head, router } from "@inertiajs/react";
+import { Head, Link, router } from "@inertiajs/react";
 import { PersonIcon } from "@/Components/Icons";
 import ActiveListFilters from "@/Components/ProcessManagement/ActiveListFilters";
+import ReviewTabs from "@/Components/Proposals/ReviewTabs";
 // LF-1374 — cada navegação interna leva consigo o estreitamento do URL atual.
 import { creditRoute } from "@/lib/creditListScope";
 import { FaStar, FaTimes, FaExclamationTriangle, FaBan } from "react-icons/fa";
+import { Button } from "@/Components/ui/button";
 
 // Priority Icon Components
 function PriorityHighIcon({ className = "" }) {
     return (
         <div className={`flex flex-col items-center justify-center space-y-1.5 ${className}`}>
-            <div className="w-16 h-3 bg-primary rounded"></div>
-            <div className="w-14 h-3 bg-primary rounded"></div>
-            <div className="w-12 h-3 bg-primary rounded"></div>
+            <div className="w-16 h-3 bg-primary rounded-lg"></div>
+            <div className="w-14 h-3 bg-primary rounded-lg"></div>
+            <div className="w-12 h-3 bg-primary rounded-lg"></div>
         </div>
     );
 }
@@ -20,9 +22,9 @@ function PriorityHighIcon({ className = "" }) {
 function PriorityMediumIcon({ className = "" }) {
     return (
         <div className={`flex flex-col items-center justify-center space-y-1.5 ${className}`}>
-            <div className="w-16 h-3 bg-primary-light rounded"></div>
-            <div className="w-14 h-3 bg-primary rounded"></div>
-            <div className="w-12 h-3 bg-primary rounded"></div>
+            <div className="w-16 h-3 bg-primary-light rounded-lg"></div>
+            <div className="w-14 h-3 bg-primary rounded-lg"></div>
+            <div className="w-12 h-3 bg-primary rounded-lg"></div>
         </div>
     );
 }
@@ -30,33 +32,35 @@ function PriorityMediumIcon({ className = "" }) {
 function PriorityLowIcon({ className = "" }) {
     return (
         <div className={`flex flex-col items-center justify-center space-y-1.5 ${className}`}>
-            <div className="w-16 h-3 bg-primary-light rounded"></div>
-            <div className="w-14 h-3 bg-primary-light rounded"></div>
-            <div className="w-12 h-3 bg-primary rounded"></div>
+            <div className="w-16 h-3 bg-primary-light rounded-lg"></div>
+            <div className="w-14 h-3 bg-primary-light rounded-lg"></div>
+            <div className="w-12 h-3 bg-primary rounded-lg"></div>
         </div>
     );
 }
 
 // Priority Card Component
 function PriorityCard({ Icon, label, priority }) {
-    const handleClick = () => {
+    // LF-100369 B3 — os cartões eram <div onClick>: sem foco, por teclado não
+    // se abria nenhum processo. Um <Link> dá foco, Enter e nome de graça.
+    const priorityValue = (() => {
         const priorityMap = {
             "Alta": "alta",
             "Média": "media",
             "Baixa": "baixa"
         };
-        const priorityValue = priorityMap[label] || "alta";
-        router.visit(creditRoute('process.priority', { priority: priorityValue }));
-    };
+        return priorityMap[label] || "alta";
+    })();
 
     return (
         <div className="flex flex-col items-center w-full">
-            <div
-                onClick={handleClick}
-                className="bg-white rounded-2xl sm:rounded-3xl shadow-below w-full aspect-square max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px] flex flex-col items-center justify-center cursor-pointer hover:shadow-lg transition-shadow"
+            <Link
+                href={creditRoute('process.priority', { priority: priorityValue })}
+                aria-label={`Prioridade ${label}`}
+                className="bg-white rounded-2xl sm:rounded-2xl shadow-sm w-full aspect-square max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px] flex flex-col items-center justify-center cursor-pointer hover:shadow-lg transition-shadow focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2"
             >
                 <Icon className="w-12 sm:w-14 md:w-16" />
-            </div>
+            </Link>
             <span className="mt-3 sm:mt-4 text-black font-normal text-center text-xs sm:text-sm max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px]">{label}</span>
         </div>
     );
@@ -64,20 +68,18 @@ function PriorityCard({ Icon, label, priority }) {
 
 // Stage Component
 function Stage({ count, label }) {
-    const handleClick = () => {
-        // URL encode the stage label to handle spaces and special characters
-        const encodedStage = encodeURIComponent(label);
-        router.visit(creditRoute('process.stage', { stage: encodedStage }));
-    };
+    // URL encode the stage label to handle spaces and special characters
+    const encodedStage = encodeURIComponent(label);
 
     return (
         <div className="flex flex-col items-center">
-            <div
-                onClick={handleClick}
-                className="bg-accent rounded-full w-16 h-16 sm:w-20 sm:h-20 md:w-24 md:h-24 flex items-center justify-center shadow-below cursor-pointer hover:scale-105 transition-transform flex-shrink-0"
+            <Link
+                href={creditRoute('process.stage', { stage: encodedStage })}
+                aria-label={`${label}: ${count}`}
+                className="bg-accent rounded-full w-16 h-16 sm:w-20 sm:h-20 md:w-24 md:h-24 flex items-center justify-center shadow-sm cursor-pointer hover:scale-105 transition-transform flex-shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2"
             >
-                <span className="text-white font-bold text-lg sm:text-xl md:text-2xl">{count}</span>
-            </div>
+                <span className="text-accent-foreground font-bold text-lg sm:text-xl md:text-2xl">{count}</span>
+            </Link>
             <span className="mt-3 text-black font-normal text-center text-xs sm:text-sm max-w-[120px] sm:max-w-[140px] md:max-w-[160px] leading-tight">
                 {label}
             </span>
@@ -87,20 +89,17 @@ function Stage({ count, label }) {
 
 // Issuer Card Component
 function IssuerCard({ id, name, isMe = false }) {
-    const handleClick = () => {
-        router.visit(creditRoute('process.issuer', { issuerId: id }));
-    };
-
     return (
         <div className="flex flex-col items-center w-full">
-            <div
-                onClick={handleClick}
-                className="bg-white rounded-2xl sm:rounded-3xl shadow-below w-full aspect-square max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px] flex flex-col items-center justify-center cursor-pointer hover:shadow-lg transition-shadow"
+            <Link
+                href={creditRoute('process.issuer', { issuerId: id })}
+                aria-label={`Processos de ${name}`}
+                className="bg-white rounded-2xl sm:rounded-2xl shadow-sm w-full aspect-square max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px] flex flex-col items-center justify-center cursor-pointer hover:shadow-lg transition-shadow focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2"
             >
-                <PersonIcon className="w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 text-accent" />
-            </div>
+                <PersonIcon className="w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 text-accent-ink" />
+            </Link>
             <span className="mt-3 sm:mt-4 text-black font-normal text-center text-xs sm:text-sm max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px]">
-                {name}{isMe && <span className="text-gray-500"> (eu)</span>}
+                {name}{isMe && <span className="text-neutral-600"> (eu)</span>}
             </span>
         </div>
     );
@@ -109,26 +108,23 @@ function IssuerCard({ id, name, isMe = false }) {
 // Gestor(a) de Crédito Card Component (LF-148) — same shape and colours as
 // IssuerCard, so the grouping sections read as one family.
 function CreditManagerCard({ id, name, count, isSuper = false, isMe = false }) {
-    const handleClick = () => {
-        router.visit(creditRoute('process.credit-manager', { gcId: id }));
-    };
-
     return (
         <div className="flex flex-col items-center w-full">
-            <div
-                onClick={handleClick}
-                className="bg-white rounded-2xl sm:rounded-3xl shadow-below w-full aspect-square max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px] flex flex-col items-center justify-center cursor-pointer hover:shadow-lg transition-shadow"
+            <Link
+                href={creditRoute('process.credit-manager', { gcId: id })}
+                aria-label={count > 0 ? `Processos de ${name}: ${count}` : `Processos de ${name}`}
+                className="bg-white rounded-2xl sm:rounded-2xl shadow-sm w-full aspect-square max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px] flex flex-col items-center justify-center cursor-pointer hover:shadow-lg transition-shadow focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2"
             >
-                <PersonIcon className={`w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 ${isSuper ? 'text-gray-400' : 'text-accent'}`} />
+                <PersonIcon className={`w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 ${isSuper ? 'text-neutral-600' : 'text-accent-ink'}`} />
                 {count > 0 && (
-                    <span className={`mt-2 font-bold text-lg sm:text-xl ${isSuper ? 'text-gray-600' : 'text-accent'}`}>{count}</span>
+                    <span className={`mt-2 font-bold text-lg sm:text-xl ${isSuper ? 'text-neutral-700' : 'text-accent-ink'}`}>{count}</span>
                 )}
-            </div>
+            </Link>
             <span className="mt-3 sm:mt-4 text-black font-normal text-center text-xs sm:text-sm max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px]">
-                {name}{isMe && <span className="text-gray-500"> (eu)</span>}
+                {name}{isMe && <span className="text-neutral-600"> (eu)</span>}
             </span>
             {isSuper && (
-                <span className="mt-1 text-gray-500 text-[11px] sm:text-xs text-center max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px]">Super Gestor(a) de Crédito</span>
+                <span className="mt-1 text-neutral-600 text-xs text-center max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px]">Super Gestor(a) de Crédito</span>
             )}
         </div>
     );
@@ -173,7 +169,7 @@ function UnassignedBanner({ count }) {
 
 // Completed Status Icon Components
 function EscrituradosIcon({ className = "" }) {
-    return <FaStar className={`w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 text-accent ${className}`} />;
+    return <FaStar className={`w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 text-accent-ink ${className}`} />;
 }
 
 function DescontinuadosIcon({ className = "" }) {
@@ -197,7 +193,7 @@ function RecusadosRgpdIcon({ className = "" }) {
 
 // Completed Card Component
 function CompletedCard({ Icon, label }) {
-    const handleClick = () => {
+    const status = (() => {
         // Map label to route status value
         const statusMap = {
             "Escriturados": "escriturados",
@@ -205,18 +201,18 @@ function CompletedCard({ Icon, label }) {
             "Cancelados": "cancelados",
             "Recusados RGPD": "recusados-rgpd",
         };
-        const status = statusMap[label] || label.toLowerCase();
-        router.visit(creditRoute('process.completed', { status: status }));
-    };
+        return statusMap[label] || label.toLowerCase();
+    })();
 
     return (
         <div className="flex flex-col items-center w-full">
-            <div
-                onClick={handleClick}
-                className="bg-white rounded-2xl sm:rounded-3xl shadow-below w-full aspect-square max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px] flex flex-col items-center justify-center cursor-pointer hover:shadow-lg transition-shadow"
+            <Link
+                href={creditRoute('process.completed', { status: status })}
+                aria-label={label}
+                className="bg-white rounded-2xl sm:rounded-2xl shadow-sm w-full aspect-square max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px] flex flex-col items-center justify-center cursor-pointer hover:shadow-lg transition-shadow focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2"
             >
                 <Icon />
-            </div>
+            </Link>
             <span className="mt-3 sm:mt-4 text-black font-normal text-center text-xs sm:text-sm max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px]">{label}</span>
         </div>
     );
@@ -235,7 +231,7 @@ export default function ProcessManagement({ auth, stages = [], priorities = {}, 
             bgColor="bg-secondary"
             user={auth.user}
             header={
-                <h2 className="font-semibold text-xl text-gray-800 leading-tight">
+                <h2 className="font-semibold text-xl text-neutral-900 leading-tight">
                     Processos de Crédito
                 </h2>
             }
@@ -257,19 +253,21 @@ export default function ProcessManagement({ auth, stages = [], priorities = {}, 
                     </div>
                 )}
                 
+                {/* LF-1403 — «Rever»: Seguros | Crédito, só para quem entra nas duas. */}
+                <ReviewTabs current="credit" />
+
                 {/* Header Section */}
                 <section className="flex justify-between items-center">
-                    <span className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-primary">
+                    <h1 data-tour="processes-title" className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-primary">
                         PROCESSOS DE CRÉDITO
-                    </span>
+                    </h1>
                     {canCreateProcesso && (
-                        <button
+                        <Button variant="primary" size="lg" className="flex" data-tour="processes-create"
                             onClick={() => router.visit(route('process.create'))}
-                            className="bg-accent text-white px-4 py-2 sm:px-6 sm:py-3 rounded-lg text-sm sm:text-base font-bold hover:bg-accent/90 transition-colors flex items-center gap-2 shadow-lg"
                         >
                             <span className="text-xl">+</span>
                             <span>Criar Novo Processo</span>
-                        </button>
+                        </Button>
                     )}
                 </section>
 
@@ -286,9 +284,9 @@ export default function ProcessManagement({ auth, stages = [], priorities = {}, 
                 {showCreditManagers && <UnassignedBanner count={unassignedCount} />}
 
                 {/* Priority Section */}
-                <section className="mt-6 sm:mt-8 md:mt-10">
+                <section data-tour="processes-priority" className="mt-6 sm:mt-8 md:mt-10">
                     <div className="flex flex-col items-center">
-                        <span className="text-accent text-base lg:text-2xl font-bold uppercase">
+                        <span className="text-accent-ink text-base lg:text-2xl font-bold uppercase">
                             POR PRIORIDADE
                         </span>
 
@@ -306,9 +304,9 @@ export default function ProcessManagement({ auth, stages = [], priorities = {}, 
                 </section>
 
                 {/* Stage Section */}
-                <section className="mt-10 sm:mt-12 md:mt-16">
+                <section data-tour="processes-stage" className="mt-10 sm:mt-12 md:mt-16">
                     <div className="flex flex-col items-center">
-                        <span className="text-accent text-base lg:text-2xl font-bold uppercase">
+                        <span className="text-accent-ink text-base lg:text-2xl font-bold uppercase">
                             POR ETAPA
                         </span>
 
@@ -351,12 +349,12 @@ export default function ProcessManagement({ auth, stages = [], priorities = {}, 
                     submeteu enquanto não houver responsável definido.
                     Escondido para Consultores, que só veem os seus. */}
                 {showIssuers && (
-                    <section className="mt-10 sm:mt-12 md:mt-16">
+                    <section data-tour="processes-issuers" className="mt-10 sm:mt-12 md:mt-16">
                         <div className="flex flex-col items-center">
-                            <span className="text-accent text-base lg:text-2xl font-bold uppercase">
+                            <span className="text-accent-ink text-base lg:text-2xl font-bold uppercase">
                                 POR CONSULTOR
                             </span>
-                            <span className="mt-1 text-xs sm:text-sm text-gray-600 font-normal">
+                            <span className="mt-1 text-xs sm:text-sm text-neutral-700 font-normal">
                                 *Apenas com pendências
                             </span>
 
@@ -369,7 +367,7 @@ export default function ProcessManagement({ auth, stages = [], priorities = {}, 
                                         ))}
                                     </div>
                                 ) : (
-                                    <div className="text-center text-gray-500 text-sm mt-4">
+                                    <div className="text-center text-neutral-600 text-sm mt-4">
                                         Nenhum emissor com pendências
                                     </div>
                                 )}
@@ -380,12 +378,12 @@ export default function ProcessManagement({ auth, stages = [], priorities = {}, 
 
                 {/* Gestor(a) de Crédito Section (LF-148) — CEO and Super Gestor(a) only */}
                 {showCreditManagers && (
-                    <section className="mt-10 sm:mt-12 md:mt-16">
+                    <section data-tour="processes-credit-managers" className="mt-10 sm:mt-12 md:mt-16">
                         <div className="flex flex-col items-center">
-                            <span className="text-accent text-base lg:text-2xl font-bold uppercase">
+                            <span className="text-accent-ink text-base lg:text-2xl font-bold uppercase">
                                 POR GESTOR(A) DE CRÉDITO
                             </span>
-                            <span className="mt-1 text-xs sm:text-sm text-gray-600 font-normal">
+                            <span className="mt-1 text-xs sm:text-sm text-neutral-700 font-normal">
                                 *Apenas com pendências
                             </span>
 
@@ -400,7 +398,7 @@ export default function ProcessManagement({ auth, stages = [], priorities = {}, 
                                         ))}
                                     </div>
                                 ) : (
-                                    <div className="text-center text-gray-500 text-sm mt-4">
+                                    <div className="text-center text-neutral-600 text-sm mt-4">
                                         Nenhum processo delegado a uma Gestor(a) de Crédito
                                     </div>
                                 )}
@@ -410,9 +408,9 @@ export default function ProcessManagement({ auth, stages = [], priorities = {}, 
                 )}
 
                 {/* Completed Section */}
-                <section className="mt-10 sm:mt-12 md:mt-16">
+                <section data-tour="processes-completed" className="mt-10 sm:mt-12 md:mt-16">
                     <div className="flex flex-col items-center">
-                        <span className="text-accent text-base lg:text-2xl font-bold uppercase">
+                        <span className="text-accent-ink text-base lg:text-2xl font-bold uppercase">
                             CONCLUÍDOS
                         </span>
 

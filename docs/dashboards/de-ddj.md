@@ -96,6 +96,16 @@ leads e as Apólices em Risco, que são fronteiras de autorização próprias.
 
 ### ⚠️ «A tua equipa» quer dizer três coisas diferentes no mesmo dashboard
 
+> **Atualização [[LF-100264]] (decisão do André, 20/10/2026).** Para VER, a
+> equipa de um Diretor de Equipa passou a ser a estrutura toda abaixo dele:
+> `User::getTeamViewScope()` (TeamDirector → `getAllSubordinates()`; os outros
+> papéis = `getTeamMembers()`). As listas do «Mais >>», as Cobranças
+> (`AtRiskPolicyService::scopeFor`), /processos, os documentos e a Mida de
+> leitura usam-na; um DE com dois níveis lê o mesmo número no cartão e na
+> lista. Para EDITAR (cargos, ficha, processos, escrita da Mida) continua
+> `getTeamMembers()` — só os diretos. O texto abaixo descreve o estado
+> anterior e fica como histórico; a tabela VER/EDITAR está no PR do card.
+
 Não assumas que os âmbitos batem certo — **não batem**, e não é um descuido
 deste PR: são três funções distintas, escritas em alturas diferentes, e este PR
 documentou-as em vez de as unificar (mexer nelas muda a visibilidade do CRM de

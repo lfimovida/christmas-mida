@@ -11,20 +11,20 @@ export default function RealEstateAgentResponsibilities({ isOpen = true, user })
             <RealEstateProcessesCard />
             <div
                 onClick={() => router.visit(route('real-estate-agent.statistics'))}
-                className="bg-white rounded-3xl p-6 cursor-pointer hover:shadow-lg transition-shadow flex items-center justify-center"
+                className="bg-white rounded-2xl p-6 cursor-pointer hover:shadow-lg transition-shadow flex items-center justify-center"
             >
                 <div className="text-center">
                     <h3 className="text-xl font-black text-primary mb-2">Estatísticas</h3>
-                    <p className="text-sm text-gray-600">Ver estatísticas das minhas casas</p>
+                    <p className="text-sm text-neutral-700">Ver estatísticas das minhas casas</p>
                 </div>
             </div>
             <div
                 onClick={() => router.visit(route('real-estate-agent.leads'))}
-                className="bg-white rounded-3xl p-6 cursor-pointer hover:shadow-lg transition-shadow flex items-center justify-center"
+                className="bg-white rounded-2xl p-6 cursor-pointer hover:shadow-lg transition-shadow flex items-center justify-center"
             >
                 <div className="text-center">
                     <h3 className="text-xl font-black text-primary mb-2">Leads</h3>
-                    <p className="text-sm text-gray-600">Gerir potenciais compradores</p>
+                    <p className="text-sm text-neutral-700">Gerir potenciais compradores</p>
                 </div>
             </div>
             <SimulateCard />

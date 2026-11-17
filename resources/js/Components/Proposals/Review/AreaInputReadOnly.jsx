@@ -6,7 +6,7 @@ export default function AreaInputReadOnly({ title, value, light }) {
                 type="text"
                 value={value}
                 disabled
-                className="mt-2 w-full rounded-lg bg-primary-light text-accent p-3 border-none font-semibold"
+                className="mt-2 w-full rounded-lg bg-primary-light text-accent-ink p-3 border-none font-semibold"
             />
         </div>
     );

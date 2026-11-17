@@ -27,7 +27,7 @@ export default function ProposalsLayout({
         <AuthenticatedLayout
             user={auth.user}
             header={
-                <h2 className="font-semibold text-xl text-gray-800 leading-tight">
+                <h2 className="font-semibold text-xl text-neutral-900 leading-tight">
                     Propostas
                 </h2>
             }
@@ -56,7 +56,7 @@ export default function ProposalsLayout({
                 />
 
                 {formTitle ? (
-                    <section className="mt-10 pt-5 flex flex-col bg-primary rounded-3xl">
+                    <section className="mt-10 pt-5 flex flex-col bg-primary rounded-2xl">
                         <div className="mx-4 sm:mx-6 lg:mx-10 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                             <div className="flex flex-col gap-1">
                                 <span className="text-white uppercase font-bold text-xl">
@@ -73,12 +73,12 @@ export default function ProposalsLayout({
                                 <TestFillButton onClick={onFillTestData} />
                             )}
                         </div>
-                        <section className="mt-5 p-4 sm:p-6 lg:p-10 flex-col bg-white rounded-3xl">
+                        <section className="mt-5 p-4 sm:p-6 lg:p-10 flex-col bg-white rounded-2xl">
                             {children}
                         </section>
                     </section>
                 ) : (
-                    <section className="mt-10 p-4 sm:p-6 lg:p-10 flex-col bg-white rounded-3xl">
+                    <section className="mt-10 p-4 sm:p-6 lg:p-10 flex-col bg-white rounded-2xl">
                         {children}
                     </section>
                 )}

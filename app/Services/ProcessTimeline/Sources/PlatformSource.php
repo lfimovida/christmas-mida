@@ -13,7 +13,9 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
 
 /**
- * «Emails enviados» pela plataforma (proposal_email_logs). Acesso: o do
+ * «Automáticos» (antes «Enviados pela plataforma», LF-1469): as notificações
+ * do sistema (proposal_email_logs) — pedido de documentos, lembretes,
+ * aprovações. Acesso: o do
  * detalhe, como o cartão antigo (que não distingue cargos).
  *
  * A pesquisa de texto cobre assunto e destinatário (o resumo vive em JSON com
@@ -25,7 +27,7 @@ use Illuminate\Support\Str;
 final class PlatformSource extends TimelineSource
 {
     public function key(): string { return 'platform'; }
-    public function label(): string { return 'Enviados pela plataforma'; }
+    public function label(): string { return 'Automáticos'; }
     public function rank(): int { return 4; }
 
     public function allowed(TimelineContext $c): bool
@@ -37,8 +39,13 @@ final class PlatformSource extends TimelineSource
 
     protected function base(TimelineContext $c): Builder
     {
+        // LF-1469 (decisão 3): o email que uma PESSOA enviou ao cliente
+        // («Enviar email», process_client_email) está em «Emails», numa entrada
+        // por envio (ClientEmailSource); aqui ficam só os automáticos. A falha
+        // de um desses envios (client_email_failed) fica: é um aviso do sistema.
         return ProposalEmailLog::query()->where('proposal_email_logs.proposal_id', $c->proposal->id)
-            ->whereNotNull('proposal_email_logs.sent_at');
+            ->whereNotNull('proposal_email_logs.sent_at')
+            ->where('proposal_email_logs.email_type_key', '!=', \App\Services\ProcessClientEmailService::TYPE_KEY);
     }
 
     protected function applyFilters(Builder $q, TimelineQuery $f): void
@@ -78,6 +85,14 @@ final class PlatformSource extends TimelineSource
                 ? 'Envio ao cliente falhou — ' . ProposalEmailLog::attemptedTypeName((string) ($ctx['attempted_type_key'] ?? ''), $typeNames)
                 : ($typeNames[$l->email_type_key] ?? $fallback[$l->email_type_key] ?? Str::headline($l->email_type_key));
 
+            // LF-1647: a retirada reutiliza os tipos recusado/expirado; o nome
+            // do tipo só serve para esses dois, e a retirada lê-se «retirado».
+            if (in_array($l->email_type_key, ['rgpd_consent_rejected', 'rgpd_consent_expired'], true)
+                && (in_array($ctx['reason'] ?? null, ['client_withdrew_post_acceptance', 'client_withdrew_partial'], true)
+                    || preg_match('/retirad|retirou/iu', (string) $l->subject) === 1)) {
+                $title = 'Consentimento RGPD retirado';
+            }
+
             $badges = [];
             if ($ctx['is_manual'] ?? false) {
                 $badges[] = 'Manual';
@@ -98,6 +113,7 @@ final class PlatformSource extends TimelineSource
 
             return $this->item($l->id, 'out', $l->sent_at, [
                 'author'     => ['name' => 'Plataforma', 'role' => 'Automático', 'kind' => 'system'],
+                'channel'    => ['kind' => 'system', 'label' => 'Pelo sistema (automático)'],
                 'title'      => $title,
                 'preview'    => self::preview($ctx['body_preview'] ?? $l->subject),
                 'body'       => (string) ($ctx['body_preview'] ?? ''),

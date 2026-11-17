@@ -15,22 +15,34 @@ export default function Login({ status, canResetPassword }) {
         e.preventDefault();
 
         post(route("login"), {
+            // LF-100354 — com erros a página fica onde o visitante estava: o
+            // Inertia subia ao topo e, com o aviso de cookies aberto, o campo
+            // em que ele tinha carregado em Enter ia para baixo do aviso.
+            preserveScroll: "errors",
             onFinish: () => reset("password"),
         });
     };
 
     return (
         <LoginLayout>
-            <Head title="Log in" />
+            <Head title="Iniciar sessão" />
 
-            <div className="flex flex-col items-center space-y-2 sm:mt-20 mt-10">
+            <h1 className="lf-login-compact-title flex flex-col items-center space-y-2 sm:mt-20 mt-10">
                 <span className="sm:text-5xl text-3xl font-black uppercase text-white">
                     Olá,
                 </span>
                 <span className="sm:text-3xl text-xl font-black uppercase text-white">
-                    Bem vindo/a de volta
+                    Bem-vindo/a de volta
                 </span>
-            </div>
+            </h1>
+
+            {/* D6 — a mensagem de «palavra-passe redefinida» chegava aqui e
+                nunca era desenhada. */}
+            {status && (
+                <p role="status" className="mt-6 text-center text-sm font-medium text-green-400">
+                    {status}
+                </p>
+            )}
 
             <div className="flex justify-center">
                 <div className="mt-10  inline-flex justify-center items-center px-4 py-1 mx-auto">
@@ -40,7 +52,9 @@ export default function Login({ status, canResetPassword }) {
                 </div>
             </div>
             <div>
-                <form onSubmit={submit}>
+                {/* LF-100354 — o formulário inteiro (campos e «Entrar») não nasce por
+                    baixo do aviso de cookies (CookieConsentBanner). */}
+                <form data-lf-keep-above-cookies onSubmit={submit}>
                     <div className="flex-col mt-2 space-y-6">
                         <LoginInput
                             id="email"
@@ -48,6 +62,7 @@ export default function Login({ status, canResetPassword }) {
                             name="email"
                             value={data.email}
                             autoComplete="username"
+                            label="Email"
                             onChangeCallback={(e) =>
                                 setData("email", e.target.value)
                             }
@@ -60,6 +75,7 @@ export default function Login({ status, canResetPassword }) {
                             name="password"
                             value={data.password}
                             autoComplete="current-password"
+                            label="Palavra-passe"
                             onChangeCallback={(e) =>
                                 setData("password", e.target.value)
                             }
@@ -87,14 +103,14 @@ export default function Login({ status, canResetPassword }) {
                                     href={route("password.request")}
                                     className="underline text-sm text-white"
                                 >
-                                    Esqueci a minha password
+                                    Esqueci-me da palavra-passe
                                 </Link>
                             </div>
                         )}
 
                         <div className="flex mt-4 justify-center">
                             <LoginButton disabled={processing}>
-                                Login
+                                {processing ? "A entrar…" : "Entrar"}
                             </LoginButton>
                         </div>
                     </div>

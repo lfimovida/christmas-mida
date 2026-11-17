@@ -7,11 +7,13 @@
 // X". A confirmação regista a escolha e o processo avança para "Banco
 // Selecionado". Depois de confirmada, a página fica em modo leitura — mudanças
 // passam pela Gestora de Crédito.
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { router, usePage } from "@inertiajs/react";
 import SeoHead from "@/Components/SeoHead";
 import ApplicationLogo from "@/Components/ApplicationLogo";
 import GuestFooter from "@/Components/Guest/GuestFooter";
+import Modal from "@/Components/Modal";
+import { Button } from "@/Components/ui/button";
 import { SIM_VIEWS, simBuildView, simScenarioFromBackend } from "@/lib/simulationMap";
 import { financingTypeLabel } from "@/lib/financingTypes";
 
@@ -27,9 +29,175 @@ const DISPLAY = {
 };
 const displayBank = (name) => DISPLAY[String(name || "").toUpperCase()] || name;
 
-// As MESMAS quatro vistas do mapa de simulações interno (1º Mês / Mensal /
-// Anual / Até fim do empréstimo), com as mesmas fórmulas — o cliente vê
-// exatamente o que a GC vê no detalhe do processo.
+// LF-1143 — num telemóvel (< 640 px, o `sm` do Tailwind) a grelha de bancos
+// dá lugar a UM banco de cada vez. Lê-se no cliente (matchMedia); no servidor
+// e nos testes de renderização estática fica `false`, ou seja, a grelha de
+// sempre — `compact` (prop) força um ou outro.
+const COMPACT_QUERY = "(max-width: 639px)";
+const mediaOf = (win) => (win && typeof win.matchMedia === "function" ? win.matchMedia(COMPACT_QUERY) : null);
+
+// Valor à partida lido do ecrã (não `false` e corrigido depois), para o
+// telemóvel não pintar a tabela primeiro.
+export function initialCompact(win) {
+    return !!mediaOf(win)?.matches;
+}
+
+// Segue as mudanças do ecrã; devolve a função que desliga a escuta.
+export function subscribeCompact(win, onChange) {
+    const mq = mediaOf(win);
+    if (!mq) return () => {};
+    const update = () => onChange(!!mq.matches);
+    update();
+    mq.addEventListener?.("change", update);
+    return () => mq.removeEventListener?.("change", update);
+}
+
+export function useCompactLayout(forced) {
+    const win = typeof window === "undefined" ? undefined : window;
+    const [narrow, setNarrow] = useState(() => initialCompact(win));
+    useEffect(() => subscribeCompact(win, setNarrow), []);
+    return forced === null || forced === undefined ? narrow : !!forced;
+}
+
+// Separador aberto à partida: o banco escolhido; senão o primeiro que se pode
+// escolher (a coluna «Atual» e os bancos sem FINE não são opções); senão o 1.º.
+export function compactDefaultIndex(banks, selectedBankName, selectable) {
+    const chosen = banks.findIndex((b) => selectedBankName && b === selectedBankName);
+    if (chosen >= 0) return chosen;
+    const first = banks.findIndex((b) => selectable(b));
+    return first >= 0 ? first : 0;
+}
+
+// Traz o separador ativo para a parte visível do tablist (a seta para a
+// direita num separador meio escondido não fazia scroll). Mexe SÓ no scroll
+// horizontal do tablist — scrollIntoView puxava também a página quando a lista
+// está abaixo da dobra. Ref de callback: corre quando o separador passa a ser o
+// ativo. O tablist é `relative`, logo offsetLeft é medido a partir dele.
+export const TAB_SCROLL_MARGIN = 4; // = px-1 do tablist: o anel de foco não é cortado
+export function scrollTabIntoView(el) {
+    const list = el && el.parentElement;
+    if (!list) return;
+    const left = el.offsetLeft;
+    const right = left + el.offsetWidth;
+    if (left - TAB_SCROLL_MARGIN < list.scrollLeft) {
+        list.scrollLeft = Math.max(0, left - TAB_SCROLL_MARGIN);
+    } else if (right + TAB_SCROLL_MARGIN > list.scrollLeft + list.clientWidth) {
+        list.scrollLeft = right + TAB_SCROLL_MARGIN - list.clientWidth;
+    }
+}
+
+// Navegação por setas entre separadores (WAI-ARIA tabs).
+export function nextTabIndex(key, current, count) {
+    if (key === "ArrowRight") return (current + 1) % count;
+    if (key === "ArrowLeft") return (current - 1 + count) % count;
+    if (key === "Home") return 0;
+    if (key === "End") return count - 1;
+    return null;
+}
+
+// Tecla num separador: muda o ativo e passa-lhe o foco (o foco já traz o
+// separador à vista; o ref faz o mesmo quando a mudança vem de um clique).
+export function handleTabKey(e, current, count, select, focusTab) {
+    const n = nextTabIndex(e.key, current, count);
+    if (n === null) return false;
+    e.preventDefault();
+    select(n);
+    focusTab(n);
+    return true;
+}
+
+// A fila de separadores (um por banco). Sem hooks: recebe tudo por props.
+export function CompactTabs({ banks, active, selectedBankName, highlighted, onSelect, focusTab }) {
+    const tabId = (n) => `bc-tab-${n}`;
+    const focus = focusTab || ((n) => {
+        if (typeof document !== "undefined") document.getElementById(tabId(n))?.focus();
+    });
+    return (
+        <div
+            role="tablist"
+            aria-label="Bancos"
+            onKeyDown={(e) => handleTabKey(e, active, banks.length, onSelect, focus)}
+            className="relative flex gap-2 overflow-x-auto pt-1 px-1 pb-2"
+        >
+            {banks.map((b, bi) => (
+                <button
+                    key={bi}
+                    id={tabId(bi)}
+                    ref={bi === active ? scrollTabIntoView : undefined}
+                    type="button"
+                    role="tab"
+                    aria-selected={bi === active}
+                    aria-controls="bc-panel"
+                    tabIndex={bi === active ? 0 : -1}
+                    onClick={() => onSelect(bi)}
+                    className={`shrink-0 min-h-[44px] rounded-full px-4 text-sm font-black ${
+                        b === selectedBankName
+                            ? "bg-green-600 text-white"
+                            : bi === active
+                                ? "bg-black text-white"
+                                : highlighted === b
+                                    ? "bg-[#E2A90C] text-black"
+                                    : "bg-gray-100 text-gray-700"
+                    } ${bi === active ? "ring-2 ring-black ring-offset-2" : ""}`}
+                >
+                    {displayBank(b)}
+                </button>
+            ))}
+        </div>
+    );
+}
+
+// O cartão de UM banco (telemóvel). Sem hooks: recebe tudo por props.
+export function CompactBankCard({ bank, index, rows, fineHref, isPseudo, locked, canPick, picked, highlighted, selectedBankName, onPick, panelId, tabId }) {
+    return (
+        <div
+            id={panelId}
+            role="tabpanel"
+            aria-labelledby={tabId}
+            className={`rounded-2xl p-4 ${highlighted === bank ? (selectedBankName ? "bg-green-100" : "bg-[#E2A90C]/25") : "bg-gray-50"}`}
+        >
+            <p className="text-base font-black text-black mb-2">{displayBank(bank)}</p>
+            <dl>
+                {rows.map((row, i) => {
+                    const val = row.values[index];
+                    return (
+                        <div key={`${row.kind}${i}`} className="flex items-baseline justify-between gap-3 py-1.5 border-b border-gray-200 last:border-0">
+                            <dt className={`text-sm ${row.highlight ? "font-black text-black" : "text-gray-700"}`}>{row.label}</dt>
+                            <dd className={`text-sm text-right ${row.highlight ? "font-black text-black" : "text-gray-800"}`}>
+                                {val || (row.kind === "t" ? "— (total incompleto)" : "—")}
+                            </dd>
+                        </div>
+                    );
+                })}
+            </dl>
+            <div className="mt-4 flex flex-col gap-2">
+                {fineHref ? (
+                    <a
+                        href={fineHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="min-h-[44px] inline-flex items-center justify-center rounded-full border-2 border-[#7A5B00] text-[#7A5B00] text-sm font-black"
+                    >
+                        Ver FINE
+                    </a>
+                ) : !isPseudo ? (
+                    <span className="text-xs text-gray-500 text-center">Sem FINE</span>
+                ) : null}
+                {!locked && canPick && (
+                    <button
+                        type="button"
+                        onClick={() => onPick(bank)}
+                        aria-label={`Selecionar ${displayBank(bank)}`}
+                        aria-pressed={picked === bank}
+                        className={`min-h-[44px] rounded-full text-sm font-black ${picked === bank ? "bg-[#E2A90C] text-black" : "bg-black text-white"}`}
+                    >
+                        {picked === bank ? "Escolhido" : "Escolher"}
+                    </button>
+                )}
+            </div>
+        </div>
+    );
+}
 
 export default function BankChoice({
     token,
@@ -57,6 +225,9 @@ export default function BankChoice({
     selectedBankName = null,
     selectedAt = null,
     isClosed = false,
+    // LF-100127: o processo foi concluído — o servidor não manda nada do
+    // processo (nem nome, nem mapa, nem FINEs) e a página diz só isso.
+    linkUnavailable = false,
     // A simulação que este link identifica já não existe (o separador foi
     // apagado, ou aquele índice passou a ser outro cenário). Nunca se mostra
     // outra no lugar dela — ver BankChoiceController::show (M2).
@@ -67,7 +238,12 @@ export default function BankChoice({
     // sempre; explícita para que a página possa ser renderizada e verificada em
     // qualquer das vistas.
     defaultView = "primeiroMes",
+    // LF-1143: força a vista de um banco de cada vez (true) ou a grelha (false);
+    // `null` = decide o ecrã (< 640 px).
+    compact = null,
 }) {
+    const isCompact = useCompactLayout(compact);
+    const [mobileBankIdx, setMobileBankIdx] = useState(null);
     const { errors } = usePage().props;
     const [view, setView] = useState(defaultView);
     const [picked, setPicked] = useState(null); // bank_name da coluna selecionada
@@ -141,7 +317,7 @@ export default function BankChoice({
     // coluna sem números não é uma proposta a escolher. Espelha
     // SimulationMapService::bankColumnHasValue() (o servidor recusa a escolha na
     // mesma base; aqui é só para não a deixar clicável).
-    const INHERITED_BANK_KEYS = ["bank_name", "seguro_vida_fonte", "valor_aquisicao", "loan_amount"];
+    const INHERITED_BANK_KEYS = ["bank_name", "seguro_vida_fonte", "impostos_escritura_fonte", "valor_aquisicao", "loan_amount"];
     const bankHasValue = (bankName) => {
         const col = (activeScenario?.banks || []).find(b => b.bank_name === bankName);
         if (!col) return false;
@@ -184,23 +360,48 @@ export default function BankChoice({
         highlighted === bank
             ? selectedBankName
                 ? "bg-green-100"
-                : "bg-[#E2A90C]/25"
+                : "bg-accent/25"
             : "";
 
+    // Um só rodapé partilhado (variante credit) para as duas formas da página.
+    const footer = <GuestFooter variant="credit" />;
+
+    if (linkUnavailable) {
+        return (
+            <div className="min-h-screen bg-neutral-100 flex flex-col font-sans">
+                <SeoHead title="Simulações e comparações" noindex />
+                <div className="flex-1 w-full px-4 py-8 sm:py-12">
+                    <div className="mx-auto w-full max-w-xl rounded-2xl bg-white shadow-[0_12px_40px_rgba(0,0,0,0.08)] px-5 sm:px-10 py-8 sm:py-10">
+                        <div className="mb-5">
+                            <ApplicationLogo className="h-10" />
+                        </div>
+                        <h1 className="text-black font-black text-lg sm:text-2xl">Este link já não está disponível</h1>
+                        <p className="mt-4 text-sm text-neutral-700">
+                            O processo a que este link diz respeito já foi concluído, pelo que as simulações e as
+                            FINE deixaram de estar acessíveis por esta via. Para qualquer esclarecimento, contacte a
+                            sua Gestora de Crédito.
+                        </p>
+                    </div>
+                </div>
+                {footer}
+            </div>
+        );
+    }
+
     return (
-        <div className="min-h-screen bg-[#E6E6E6] flex flex-col font-sans">
-            <SeoHead title="Simulações e Comparações — Grupo L&F" />
+        <div className="min-h-screen bg-neutral-100 flex flex-col font-sans">
+            <SeoHead title="Simulações e comparações" noindex />
 
             <div className="flex-1 w-full px-4 py-8 sm:py-12">
-                <div className="mx-auto w-full max-w-6xl rounded-[20px] bg-white shadow-[0_12px_40px_rgba(0,0,0,0.08)] px-5 sm:px-10 py-8 sm:py-10">
+                <div className="mx-auto w-full max-w-6xl rounded-2xl bg-white shadow-[0_12px_40px_rgba(0,0,0,0.08)] px-5 sm:px-10 py-8 sm:py-10">
                     {/* Cabeçalho: título à esquerda, dados do processo à direita (XD). */}
                     <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-6">
                         <div>
                             <div className="mb-5">
                                 <ApplicationLogo className="h-10" />
                             </div>
-                            <div className="inline-block bg-[#E2A90C] px-5 py-2 rounded-r-full -ml-5 sm:-ml-10 pl-5 sm:pl-10">
-                                <h1 className="text-white font-black text-xl sm:text-2xl">Simulações e Comparações</h1>
+                            <div className="inline-block bg-accent px-5 py-2 rounded-r-full -ml-5 sm:-ml-10 pl-5 sm:pl-10">
+                                <h1 className="text-accent-foreground font-black text-xl sm:text-2xl">Simulações e Comparações</h1>
                             </div>
                             <h2 className="text-black font-black text-lg sm:text-2xl mt-4 max-w-md">
                                 Escolhe o banco onde preferes fazer o teu empréstimo:
@@ -208,23 +409,23 @@ export default function BankChoice({
                         </div>
                         <div className="flex flex-col items-start lg:items-end gap-2">
                             {financingType && (
-                                <span className="bg-[#E2A90C] text-black text-sm font-bold rounded-full px-4 py-2">{financingTypeLabel(financingType)}</span>
+                                <span className="bg-accent text-black text-sm font-bold rounded-full px-4 py-2">{financingTypeLabel(financingType)}</span>
                             )}
-                            <span className="bg-[#E2A90C] text-black text-sm font-bold rounded-full px-4 py-2">
+                            <span className="bg-accent text-black text-sm font-bold rounded-full px-4 py-2">
                                 Número do Processo: <strong>{processNumber}</strong>
                             </span>
                             {clientName && (
-                                <span className="bg-[#E2A90C] text-black text-sm font-bold rounded-full px-4 py-2">
+                                <span className="bg-accent text-black text-sm font-bold rounded-full px-4 py-2">
                                     Nome Completo: <strong>{clientName}</strong>
                                 </span>
                             )}
                             {sentAt && (
-                                <span className="bg-[#E2A90C] text-black text-sm font-bold rounded-full px-4 py-2">
+                                <span className="bg-accent text-black text-sm font-bold rounded-full px-4 py-2">
                                     Relatório enviado a: <strong>{sentAt}</strong>
                                 </span>
                             )}
                             {figuresAsOf && (
-                                <span className="bg-[#E2A90C] text-black text-sm font-bold rounded-full px-4 py-2">
+                                <span className="bg-accent text-black text-sm font-bold rounded-full px-4 py-2">
                                     Valores atualizados a: <strong>{figuresAsOf}</strong>
                                 </span>
                             )}
@@ -233,7 +434,7 @@ export default function BankChoice({
 
                     {/* Estado: escolha registada / processo concluído. */}
                     {selectedBankName && (
-                        <div className="mt-6 flex items-center gap-2 bg-green-50 border border-green-200 rounded-xl px-4 py-3">
+                        <div className="mt-6 flex items-center gap-2 bg-green-50 border border-green-200 rounded-2xl px-4 py-3">
                             <span className="w-2.5 h-2.5 rounded-full bg-green-500 shrink-0" />
                             <p className="text-sm text-green-800">
                                 A tua escolha — <strong>{displayBank(selectedBankName)}</strong> — foi registada
@@ -243,8 +444,8 @@ export default function BankChoice({
                         </div>
                     )}
                     {!selectedBankName && isClosed && (
-                        <div className="mt-6 bg-gray-100 border border-gray-200 rounded-xl px-4 py-3">
-                            <p className="text-sm text-gray-600">Este processo já foi concluído — a escolha já não está disponível.</p>
+                        <div className="mt-6 bg-neutral-50 border border-neutral-100 rounded-2xl px-4 py-3">
+                            <p className="text-sm text-neutral-700">Este processo já foi concluído — a escolha já não está disponível.</p>
                         </div>
                     )}
                     {/* M1 — o mapa foi editado depois do email. Esta página
@@ -253,7 +454,7 @@ export default function BankChoice({
                         apresentar debaixo da data de envio como se fossem os
                         do PDF anexo. */}
                     {figuresChangedSinceSent && (
-                        <div className="mt-6 bg-amber-50 border border-amber-300 rounded-xl px-4 py-3">
+                        <div className="mt-6 bg-amber-50 border border-amber-300 rounded-2xl px-4 py-3">
                             <p className="text-sm text-amber-900">
                                 As simulações foram atualizadas pela tua Gestora de Crédito depois de te enviarmos o
                                 relatório{sentAt ? <> de <strong>{sentAt}</strong></> : null}. Esta página mostra sempre
@@ -263,21 +464,21 @@ export default function BankChoice({
                         </div>
                     )}
                     {errors?.bank_name && (
-                        <div className="mt-6 bg-red-50 border border-red-200 rounded-xl px-4 py-3">
+                        <div className="mt-6 bg-red-50 border border-red-200 rounded-2xl px-4 py-3">
                             <p className="text-sm text-red-700">{errors.bank_name}</p>
                         </div>
                     )}
 
                     {scenarioUnavailable ? (
-                        <div className="mt-8 bg-amber-50 border border-amber-300 rounded-xl px-4 py-6 text-center">
+                        <div className="mt-8 bg-amber-50 border border-amber-300 rounded-2xl px-4 py-6 text-center">
                             <p className="text-sm text-amber-900">
                                 Esta simulação já não está disponível — contacta-nos, por favor. A tua Gestora de
                                 Crédito volta a enviar-te a comparação atualizada.
                             </p>
                         </div>
                     ) : !activeScenario || banks.length === 0 ? (
-                        <div className="mt-8 bg-gray-100 rounded-xl px-4 py-6 text-center">
-                            <p className="text-sm text-gray-600">
+                        <div className="mt-8 bg-neutral-50 rounded-2xl px-4 py-6 text-center">
+                            <p className="text-sm text-neutral-700">
                                 As simulações ainda não estão disponíveis. A tua Gestora de Crédito entrará em contacto em breve.
                             </p>
                         </div>
@@ -288,7 +489,7 @@ export default function BankChoice({
                                 único não aparece: o cliente vê a comparação diretamente. */}
                             {scenarioList.length > 1 && (
                                 <div className="mt-8">
-                                    <p className="text-xs font-bold uppercase tracking-wide text-gray-400 mb-2">Cenários</p>
+                                    <p className="text-xs font-bold uppercase tracking-wide text-neutral-600 mb-2">Cenários</p>
                                     <div className="flex flex-wrap gap-2">
                                         {scenarioList.map((sc, idx) => (
                                             <button
@@ -296,7 +497,7 @@ export default function BankChoice({
                                                 type="button"
                                                 onClick={() => selectScenario(idx)}
                                                 className={`px-4 py-2 rounded-full text-sm font-bold transition-colors ${
-                                                    idx === activeScenarioIdx ? "bg-[#E2A90C] text-black" : "bg-gray-100 text-gray-600 hover:bg-gray-200"
+                                                    idx === activeScenarioIdx ? "bg-accent text-black" : "bg-neutral-50 text-neutral-700 hover:bg-neutral-100"
                                                 }`}
                                             >
                                                 {sc.label || `Cenário ${idx + 1}`}
@@ -314,7 +515,7 @@ export default function BankChoice({
                                         type="button"
                                         onClick={() => setView(v.key)}
                                         className={`px-4 py-2 rounded-full text-sm font-bold transition-colors ${
-                                            view === v.key ? "bg-black text-white" : "bg-gray-100 text-gray-600 hover:bg-gray-200"
+                                            view === v.key ? "bg-black text-white" : "bg-neutral-50 text-neutral-700 hover:bg-neutral-100"
                                         }`}
                                     >
                                         {v.label}
@@ -325,13 +526,13 @@ export default function BankChoice({
                             {(table?.title || activeLabel) && (
                                 <div className="mt-4 flex flex-wrap items-center gap-2">
                                     {table?.title && (
-                                        <p className="text-sm font-bold text-gray-700">{table.title}</p>
+                                        <p className="text-sm font-bold text-neutral-800">{table.title}</p>
                                     )}
                                     {/* O cenário só é nomeado quando existe mais do que um
                                         preenchido — num processo de cenário único não há
                                         "cenários" a mostrar (LF-1090). */}
                                     {activeLabel && (
-                                        <span className="text-xs font-bold text-[#7A5B00] bg-[#E2A90C]/20 rounded-full px-3 py-1">
+                                        <span className="text-xs font-bold text-accent-ink bg-accent/20 rounded-full px-3 py-1">
                                             {activeLabel}
                                         </span>
                                     )}
@@ -342,6 +543,48 @@ export default function BankChoice({
                             {/* Largura mínima como no mapa interno: com muitos bancos a
                                 tabela ganha scroll horizontal em vez de espremer as
                                 colunas até partir (LF-1092). */}
+                            {isCompact && banks.length > 0 && (() => {
+                                // LF-1143: um banco de cada vez. Separadores com os
+                                // bancos e, por baixo, o cartão do banco ativo.
+                                const mi = Math.min(
+                                    mobileBankIdx ?? compactDefaultIndex(banks, selectedBankName, selectable),
+                                    banks.length - 1
+                                );
+                                const bank = banks[mi];
+                                const rowsOf = [
+                                    ...table.expenseRows.map((r) => ({ ...r, kind: "e" })),
+                                    ...table.totalRows.map((r) => ({ ...r, kind: "t" })),
+                                    ...table.rateRows.map((r) => ({ ...r, kind: "r" })),
+                                ];
+                                const tabId = (n) => `bc-tab-${n}`;
+                                return (
+                                    <div className="mt-3" data-testid="bank-choice-compact">
+                                        <CompactTabs
+                                            banks={banks}
+                                            active={mi}
+                                            selectedBankName={selectedBankName}
+                                            highlighted={highlighted}
+                                            onSelect={setMobileBankIdx}
+                                        />
+                                        <CompactBankCard
+                                            bank={bank}
+                                            index={mi}
+                                            rows={rowsOf}
+                                            fineHref={activeFines?.[bank] ? route("public.bank-choice.fine", { token, fineId: activeFines[bank] }) : null}
+                                            isPseudo={isPseudoBank(bank)}
+                                            locked={locked}
+                                            canPick={selectable(bank)}
+                                            picked={picked}
+                                            highlighted={highlighted}
+                                            selectedBankName={selectedBankName}
+                                            onPick={setPicked}
+                                            panelId="bc-panel"
+                                            tabId={`bc-tab-${mi}`}
+                                        />
+                                    </div>
+                                );
+                            })()}
+                            {!isCompact && (
                             <div className="mt-3 overflow-x-auto">
                                 <table className="w-full border-separate min-w-[640px]" style={{ borderSpacing: "6px 6px" }}>
                                     <thead>
@@ -356,11 +599,11 @@ export default function BankChoice({
                                                         className={`w-full rounded-lg px-3 py-2 text-sm font-black transition-colors ${
                                                             highlighted === bank
                                                                 ? selectedBankName
-                                                                    ? "bg-green-600 text-white"
-                                                                    : "bg-[#E2A90C] text-black"
+                                                                    ? "bg-green-600 text-accent-foreground"
+                                                                    : "bg-accent text-black"
                                                                 : isPseudoBank(bank)
-                                                                    ? "bg-gray-200 text-gray-500"
-                                                                    : "bg-gray-100 text-gray-800 hover:bg-[#E2A90C]/40"
+                                                                    ? "bg-neutral-100 text-neutral-600"
+                                                                    : "bg-neutral-50 text-neutral-900 hover:bg-accent/40"
                                                         } ${selectable(bank) ? "cursor-pointer" : "cursor-default"}`}
                                                     >
                                                         {displayBank(bank)}
@@ -372,9 +615,9 @@ export default function BankChoice({
                                     <tbody>
                                         {table.expenseRows.map((row, i) => (
                                             <tr key={`e${i}`}>
-                                                <td className="text-sm text-gray-700 px-2 py-1.5">{row.label}</td>
+                                                <td className="text-sm text-neutral-800 px-2 py-1.5">{row.label}</td>
                                                 {row.values.map((val, j) => (
-                                                    <td key={j} className={`text-center text-sm text-gray-800 rounded-lg px-2 py-1.5 bg-gray-100 ${colCls(banks[j])}`}>
+                                                    <td key={j} className={`text-center text-sm text-neutral-900 rounded-lg px-2 py-1.5 bg-neutral-50 ${colCls(banks[j])}`}>
                                                         {val || "—"}
                                                     </td>
                                                 ))}
@@ -382,14 +625,14 @@ export default function BankChoice({
                                         ))}
                                         {table.totalRows.map((row, i) => (
                                             <tr key={`t${i}`}>
-                                                <td className={`text-sm px-2 py-1.5 ${row.highlight ? "font-black text-black" : "text-gray-700"}`}>{row.label}</td>
+                                                <td className={`text-sm px-2 py-1.5 ${row.highlight ? "font-black text-black" : "text-neutral-800"}`}>{row.label}</td>
                                                 {row.values.map((val, j) => (
                                                     <td
                                                         key={j}
                                                         className={`text-center text-sm rounded-lg px-2 py-2 ${
                                                             row.highlight
-                                                                ? `font-black ${highlighted === banks[j] ? (selectedBankName ? "bg-green-600 text-white" : "bg-[#E2A90C] text-black") : "bg-[#E2A90C]/70 text-black"}`
-                                                                : `text-gray-800 bg-gray-100 ${colCls(banks[j])}`
+                                                                ? `font-black ${highlighted === banks[j] ? (selectedBankName ? "bg-green-600 text-white" : "bg-accent text-black") : "bg-accent/70 text-black"}`
+                                                                : `text-neutral-900 bg-neutral-50 ${colCls(banks[j])}`
                                                         }`}
                                                     >
                                                         {/* Um total só aparece quando TODAS as parcelas de que
@@ -400,7 +643,7 @@ export default function BankChoice({
                                                         {val || (
                                                             <span className="inline-flex flex-col items-center leading-tight">
                                                                 <span>—</span>
-                                                                <span className="text-[10px] font-normal">
+                                                                <span className="text-xs font-normal">
                                                                     total incompleto
                                                                 </span>
                                                             </span>
@@ -411,9 +654,9 @@ export default function BankChoice({
                                         ))}
                                         {table.rateRows.map((row, i) => (
                                             <tr key={`r${i}`}>
-                                                <td className="text-sm text-gray-700 px-2 py-1.5">{row.label}</td>
+                                                <td className="text-sm text-neutral-800 px-2 py-1.5">{row.label}</td>
                                                 {row.values.map((val, j) => (
-                                                    <td key={j} className={`text-center text-sm text-gray-800 rounded-lg px-2 py-1.5 bg-gray-100 ${colCls(banks[j])}`}>
+                                                    <td key={j} className={`text-center text-sm text-neutral-900 rounded-lg px-2 py-1.5 bg-neutral-50 ${colCls(banks[j])}`}>
                                                         {val || "—"}
                                                     </td>
                                                 ))}
@@ -424,22 +667,22 @@ export default function BankChoice({
                                             extenso, em vez de desaparecer (ou de partir o
                                             alinhamento da tabela) — LF-1092 / anotação #30. */}
                                         <tr>
-                                            <td className="text-sm text-gray-700 px-2 py-1.5">FINE do banco</td>
+                                            <td className="text-sm text-neutral-800 px-2 py-1.5">FINE do banco</td>
                                             {banks.map((bank, bi) => (
-                                                <td key={bi} className={`text-center rounded-lg px-2 py-1.5 bg-gray-100 ${colCls(bank)}`}>
+                                                <td key={bi} className={`text-center rounded-lg px-2 py-1.5 bg-neutral-50 ${colCls(bank)}`}>
                                                     {activeFines?.[bank] ? (
                                                         <a
                                                             href={route("public.bank-choice.fine", { token, fineId: activeFines[bank] })}
                                                             target="_blank"
                                                             rel="noopener noreferrer"
-                                                            className="text-sm font-bold text-[#7A5B00] underline"
+                                                            className="text-sm font-bold text-accent-ink underline"
                                                         >
                                                             Ver FINE
                                                         </a>
                                                     ) : isPseudoBank(bank) ? (
-                                                        <span className="text-sm text-gray-400">—</span>
+                                                        <span className="text-sm text-neutral-600">—</span>
                                                     ) : (
-                                                        <span className="text-xs text-gray-500">Sem FINE</span>
+                                                        <span className="text-xs text-neutral-600">Sem FINE</span>
                                                     )}
                                                 </td>
                                             ))}
@@ -455,12 +698,12 @@ export default function BankChoice({
                                                                 type="button"
                                                                 onClick={() => setPicked(bank)}
                                                                 aria-label={`Selecionar ${displayBank(bank)}`}
-                                                                className="inline-flex items-center justify-center w-10 h-8 rounded-md bg-black"
+                                                                className="inline-flex items-center justify-center w-10 h-8 rounded-full bg-black"
                                                             >
-                                                                <span className={`w-4 h-4 rounded-sm ${picked === bank ? "bg-[#E2A90C]" : "bg-white"}`} />
+                                                                <span className={`w-4 h-4 rounded-lg ${picked === bank ? "bg-accent" : "bg-white"}`} />
                                                             </button>
                                                         ) : (
-                                                            <span className="text-sm text-gray-400">—</span>
+                                                            <span className="text-sm text-neutral-600">—</span>
                                                         )}
                                                     </td>
                                                 ))}
@@ -469,6 +712,7 @@ export default function BankChoice({
                                     </tbody>
                                 </table>
                             </div>
+                            )}
 
                             {/* Ressalva da vista "Até fim do empréstimo": o total é
                                 calculado mantendo a mensalidade do período inicial
@@ -480,13 +724,13 @@ export default function BankChoice({
                                 Seguro de Vida (que fica em branco de propósito
                                 quando a cotação automática falha). */}
                             {table.incompleteNote && (
-                                <p className="text-[11px] text-amber-900 bg-amber-50 border border-amber-300 rounded-lg px-3 py-2 mt-3">
+                                <p className="text-xs text-amber-900 bg-amber-50 border border-amber-300 rounded-lg px-3 py-2 mt-3">
                                     {table.incompleteNote}
                                 </p>
                             )}
 
                             {table.caveat && (
-                                <p className="text-[11px] text-gray-600 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2 mt-3">
+                                <p className="text-xs text-neutral-700 bg-neutral-50 border border-neutral-100 rounded-lg px-3 py-2 mt-3">
                                     {table.caveat}
                                 </p>
                             )}
@@ -494,68 +738,72 @@ export default function BankChoice({
                             {/* Confirmar */}
                             {!locked && (
                                 <div className="flex justify-end mt-4">
-                                    <button
+                                    <Button variant="primary" size="lg"
                                         type="button"
                                         disabled={!picked || busy}
                                         onClick={() => setConfirmOpen(true)}
-                                        className="bg-[#E2A90C] text-black font-black text-sm sm:text-base rounded-full px-6 sm:px-8 py-3 disabled:opacity-40"
                                     >
                                         {/* Sem toUpperCase: o nome tem de sair como o design o escreve
                                             (Bankinter, Santander) — igual à coluna e ao diálogo. */}
                                         Avançar com a escolha do banco {picked ? displayBank(picked) : "…"}
-                                    </button>
+                                    </Button>
                                 </div>
                             )}
                         </>
                     )}
 
                     {/* Disclaimer (XD) */}
-                    <p className="text-[11px] text-gray-500 mt-8">
+                    <p className="text-xs text-neutral-600 mt-8">
                         O nosso mapa de simulações serve apenas para fins ilustrativos e não substitui a informação oficial presente na FINE.
                     </p>
                 </div>
             </div>
 
-            <GuestFooter variant="credit" />
+            {footer}
 
-            {/* Dialog de confirmação — nunca window.confirm. */}
-            {confirmOpen && (
-                <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onClick={() => setConfirmOpen(false)}>
-                    <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-2xl p-6 w-full max-w-md shadow-xl">
-                        <h3 className="text-lg font-black text-black mb-3">Confirmar a escolha?</h3>
-                        <p className="text-sm text-gray-600 mb-4">
+            {/* Dialog de confirmação — nunca window.confirm. Modal partilhado
+                (LF-100369 B4): Esc e clique fora = Cancelar, nunca a meio do pedido. */}
+            <Modal
+                show={confirmOpen}
+                onClose={() => setConfirmOpen(false)}
+                closeable={!busy}
+                maxWidth="md"
+                labelledBy="bank-choice-confirm-title"
+                describedBy="bank-choice-confirm-desc"
+                panelClassName="mb-0 p-6"
+            >
+                        <h3 id="bank-choice-confirm-title" className="text-lg font-black text-neutral-900 mb-3">Confirmar a escolha?</h3>
+                        <p id="bank-choice-confirm-desc" className="text-sm text-neutral-600 mb-4">
                             Vais avançar com o teu empréstimo no banco <strong>{displayBank(picked)}</strong>
                             {activeLabel ? <> no cenário <strong>{activeLabel}</strong></> : null}. A escolha fica
                             registada e a nossa equipa é avisada — para a alterares depois, terás de contactar a tua Gestora de Crédito.
                         </p>
                         {pickedMissing.length > 0 && (
-                            <p className="text-sm text-amber-900 bg-amber-50 border border-amber-300 rounded-lg px-3 py-2 mb-4">
+                            <p className="text-sm text-neutral-800 bg-warning-light border border-warning/30 rounded-2xl px-3 py-2 mb-4">
                                 Atenção: a comparação desta coluna está incompleta — falta{" "}
                                 <strong>{pickedMissing.join(", ")}</strong>. O custo total ainda não pode ser
                                 comparado com o dos outros bancos. Se preferires, fala primeiro com a tua
                                 Gestora de Crédito.
                             </p>
                         )}
-                        <div className="flex justify-end gap-2">
-                            <button
+                        <div className="flex flex-col-reverse sm:flex-row justify-end gap-2">
+                            <Button variant="secondary" size="lg"
                                 type="button"
                                 onClick={() => setConfirmOpen(false)}
-                                className="px-5 py-2 rounded-lg border border-gray-300 text-gray-600 font-bold hover:bg-gray-50"
                             >
                                 Cancelar
-                            </button>
-                            <button
+                            </Button>
+                            <Button
                                 type="button"
+                                variant="primary"
+                                size="lg"
                                 onClick={confirmChoice}
                                 disabled={busy}
-                                className="px-6 py-2 rounded-lg bg-[#E2A90C] text-black font-bold disabled:opacity-60"
                             >
                                 Confirmar escolha
-                            </button>
+                            </Button>
                         </div>
-                    </div>
-                </div>
-            )}
+            </Modal>
         </div>
     );
 }

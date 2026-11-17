@@ -37,52 +37,46 @@ export default function PublicSimulationView({ simulation }) {
         return types[type] || type;
     };
 
-    const formData = simulation.form_data || {};
-    const apiResponse = simulation.api_response || {};
-
     return (
         <>
-            <Head title={`Simulação - ${getSimulationTypeName(simulation.simulation_type)}`} />
+            <Head title={`Simulação - ${getSimulationTypeName(simulation.simulation_type)}`}>
+                {/* LF-100369 G5 — URL com token: fora dos índices. */}
+                <meta name="robots" content="noindex, nofollow" />
+            </Head>
             <GuestLayout title="Detalhes da Simulação">
                 <div className="pt-6 md:pt-12 px-4 md:px-8 lg:px-40">
                     <div className="mb-6">
                         <Link
                             href={route("simulations.public")}
-                            className="text-lf-blue hover:text-lf-orange font-bold"
+                            className="text-primary hover:text-accent-ink font-bold"
                         >
                             ← Voltar à pesquisa
                         </Link>
                     </div>
 
-                    <section className="flex justify-center mb-8">
-                        <div className="w-full flex justify-between items-center">
-                            <span className="uppercase font-black text-2xl md:text-4xl lg:text-5xl text-primary">
-                                DETALHES DA SIMULAÇÃO
-                            </span>
-                        </div>
-                    </section>
+                    {/* LF-100369 F2 — o título é o <h1> do GuestLayout; o repetido saiu. */}
 
-                    <div className="bg-white rounded-3xl p-6 md:p-8 mb-6">
+                    <div className="bg-white rounded-2xl p-6 md:p-8 mb-6">
                         <h2 className="text-xl md:text-2xl font-bold text-primary mb-6">
                             {getSimulationTypeName(simulation.simulation_type)}
                         </h2>
                         
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
                             <div>
-                                <p className="text-sm text-gray-600 mb-1">Data da Simulação</p>
+                                <p className="text-sm text-neutral-700 mb-1">Data da Simulação</p>
                                 <p className="font-semibold text-primary">
                                     {formatDate(simulation.created_at)}
                                 </p>
                             </div>
                             {simulation.email && (
                                 <div>
-                                    <p className="text-sm text-gray-600 mb-1">Email</p>
+                                    <p className="text-sm text-neutral-700 mb-1">Email</p>
                                     <p className="font-semibold text-primary">{simulation.email}</p>
                                 </div>
                             )}
                             {simulation.phone && (
                                 <div>
-                                    <p className="text-sm text-gray-600 mb-1">Telefone</p>
+                                    <p className="text-sm text-neutral-700 mb-1">Telefone</p>
                                     <p className="font-semibold text-primary">{simulation.phone}</p>
                                 </div>
                             )}
@@ -94,16 +88,16 @@ export default function PublicSimulationView({ simulation }) {
                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                     {simulation.premium_total && (
                                         <div>
-                                            <p className="text-sm text-gray-600 mb-1">Prémio Total Anual</p>
-                                            <p className="text-xl font-bold text-lf-blue">
+                                            <p className="text-sm text-neutral-700 mb-1">Prémio Total Anual</p>
+                                            <p className="text-xl font-bold text-primary">
                                                 {formatCurrency(simulation.premium_total)}
                                             </p>
                                         </div>
                                     )}
                                     {simulation.premium_fractioned && (
                                         <div>
-                                            <p className="text-sm text-gray-600 mb-1">Prémio Fracionado</p>
-                                            <p className="text-xl font-bold text-lf-blue">
+                                            <p className="text-sm text-neutral-700 mb-1">Prémio Fracionado</p>
+                                            <p className="text-xl font-bold text-primary">
                                                 {formatCurrency(simulation.premium_fractioned)}
                                             </p>
                                         </div>
@@ -112,25 +106,9 @@ export default function PublicSimulationView({ simulation }) {
                             </div>
                         )}
 
-                        <div className="border-t pt-6">
-                            <h3 className="text-lg font-bold text-primary mb-4">Dados do Formulário</h3>
-                            <div className="bg-gray-50 rounded-lg p-4">
-                                <pre className="text-xs overflow-auto">
-                                    {JSON.stringify(formData, null, 2)}
-                                </pre>
-                            </div>
-                        </div>
-
-                        {apiResponse && Object.keys(apiResponse).length > 0 && (
-                            <div className="border-t pt-6 mt-6">
-                                <h3 className="text-lg font-bold text-primary mb-4">Resposta da API</h3>
-                                <div className="bg-gray-50 rounded-lg p-4">
-                                    <pre className="text-xs overflow-auto">
-                                        {JSON.stringify(apiResponse, null, 2)}
-                                    </pre>
-                                </div>
-                            </div>
-                        )}
+                        {/* LF-100637 — os dados do formulário (NIF, data de nascimento,
+                            respostas de saúde) e a resposta da seguradora já não vêm
+                            para uma página pública. */}
                     </div>
                 </div>
             </GuestLayout>

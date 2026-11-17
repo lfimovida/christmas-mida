@@ -8,6 +8,9 @@ import { Calendar, Download, CheckCircle2, AlertCircle, Plus } from 'lucide-reac
 import { handleToast } from '@/Components/toast';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/Components/ui/dialog';
 import { apiUrl } from '@/Utils/apiUrl';
+import { COMMISSION_STATUS_TONE, statusBadge, statusSurface } from "@/lib/statusStyles";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 const getMonthName = (month) => {
     const months = [
@@ -36,28 +39,10 @@ const translateStatus = (status) => {
     }
 };
 
-const getStatusColor = (isPaid, hasReceipt) => {
-    if (isPaid) {
-        return 'bg-green-50 border-green-200'; // Green for paid
-    }
-    if (hasReceipt) {
-        return 'bg-yellow-50 border-yellow-200'; // Yellow for pending payment (has receipt)
-    }
-    return 'bg-red-50 border-red-200'; // Red for pending receipt (no receipt)
-};
+const getStatusColor = (isPaid, hasReceipt) =>
+    statusSurface(COMMISSION_STATUS_TONE, isPaid ? 'paid' : hasReceipt ? 'pending-payment' : 'pending-receipt');
 
-const getStatusBadgeColor = (status) => {
-    switch (status) {
-        case 'pending-receipt':
-            return 'bg-red-200 text-red-700';
-        case 'pending-payment':
-            return 'bg-yellow-200 text-yellow-700';
-        case 'paid':
-            return 'bg-green-200 text-green-700';
-        default:
-            return 'bg-gray-200 text-gray-700';
-    }
-};
+const getStatusBadgeColor = (status) => statusBadge(COMMISSION_STATUS_TONE, status);
 
 export default function SalaryPaymentList({ userId, userName }) {
     const [salaryPayments, setSalaryPayments] = useState([]);
@@ -221,18 +206,15 @@ export default function SalaryPaymentList({ userId, userName }) {
             <div className="flex items-center justify-between">
                 <h2 className="text-2xl font-bold text-primary">Pagamentos de Salário - {userName}</h2>
                 <div className="flex gap-2">
-                    <Button
+                    <Button variant="primary"
                         onClick={() => setShowCreateDialog(true)}
-                        className="bg-accent hover:bg-accent-hover text-white"
                     >
                         <Plus size={16} className="mr-2" />
                         Novo Pagamento
                     </Button>
-                    <Button
+                    <Button variant="secondary" className="flex"
                         onClick={handleExportReceipts}
                         disabled={isExporting}
-                        variant="outline"
-                        className="flex items-center gap-2"
                     >
                         <Download size={16} />
                         {isExporting ? 'A exportar...' : 'Exportar Recibos'}
@@ -254,7 +236,7 @@ export default function SalaryPaymentList({ userId, userName }) {
                             <select
                                 value={filters.is_paid}
                                 onChange={(e) => setFilters({ ...filters, is_paid: e.target.value })}
-                                className="w-full border rounded-lg px-3 py-2"
+                                className={cn(fieldClass(), "pr-10 w-full")}
                             >
                                 <option value="">Todos</option>
                                 <option value="true">Pagos</option>
@@ -269,14 +251,14 @@ export default function SalaryPaymentList({ userId, userName }) {
             {loading ? (
                 <Card>
                     <CardContent className="p-12 text-center">
-                        <p className="text-slate-600">A carregar...</p>
+                        <p className="text-neutral-700">A carregar...</p>
                     </CardContent>
                 </Card>
             ) : filteredPayments.length === 0 ? (
                 <Card>
                     <CardContent className="p-12 text-center">
-                        <Calendar size={64} className="text-slate-400 mx-auto mb-4" />
-                        <p className="text-slate-600">Nenhum pagamento de salário encontrado</p>
+                        <Calendar size={64} className="text-neutral-600 mx-auto mb-4" />
+                        <p className="text-neutral-700">Nenhum pagamento de salário encontrado</p>
                     </CardContent>
                 </Card>
             ) : (
@@ -305,8 +287,8 @@ export default function SalaryPaymentList({ userId, userName }) {
                                         </div>
                                     </div>
                                     <div className="text-right">
-                                        <p className="text-sm text-gray-600">Valor</p>
-                                        <p className="text-lg font-bold text-green-600">
+                                        <p className="text-sm text-neutral-700">Valor</p>
+                                        <p className="text-lg font-bold text-green-700">
                                             {formatEuros(payment.amount)}
                                         </p>
                                     </div>
@@ -341,7 +323,7 @@ export default function SalaryPaymentList({ userId, userName }) {
                                                         });
                                                     }
                                                 }}
-                                                className="w-full border rounded-lg px-3 py-2 text-sm mt-2"
+                                                className={cn(fieldClass({ multiline: true }), "w-full mt-2")}
                                                 rows={3}
                                                 placeholder="Adicionar notas..."
                                             />
@@ -349,7 +331,7 @@ export default function SalaryPaymentList({ userId, userName }) {
                                     </div>
                                 ) : (
                                     <div className="mb-4">
-                                        <label className="block text-sm font-medium text-gray-600 mb-1">Notas</label>
+                                        <label className="block text-sm font-medium text-neutral-700 mb-1">Notas</label>
                                         <textarea
                                             value={payment.notes || ''}
                                             onChange={async (e) => {
@@ -370,7 +352,7 @@ export default function SalaryPaymentList({ userId, userName }) {
                                                     });
                                                 }
                                             }}
-                                            className="w-full border rounded-lg px-3 py-2 text-sm"
+                                            className={cn(fieldClass({ multiline: true }), "w-full")}
                                             rows={2}
                                             placeholder="Adicionar notas..."
                                         />
@@ -390,9 +372,8 @@ export default function SalaryPaymentList({ userId, userName }) {
 
                                 {payment.has_receipt && !payment.is_paid && (
                                     <div className="mt-4">
-                                        <Button
+                                        <Button variant="primary"
                                             onClick={() => handleMarkPaidClick(payment)}
-                                            className="bg-green-600 hover:bg-green-700 text-white"
                                         >
                                             Marcar como Pago
                                         </Button>
@@ -416,7 +397,7 @@ export default function SalaryPaymentList({ userId, userName }) {
                             <select
                                 value={createForm.month}
                                 onChange={(e) => setCreateForm({ ...createForm, month: parseInt(e.target.value) })}
-                                className="w-full border rounded-lg px-3 py-2"
+                                className={cn(fieldClass(), "pr-10 w-full")}
                             >
                                 {Array.from({ length: 12 }, (_, i) => i + 1).map(month => (
                                     <option key={month} value={month}>
@@ -431,7 +412,7 @@ export default function SalaryPaymentList({ userId, userName }) {
                                 type="number"
                                 value={createForm.year}
                                 onChange={(e) => setCreateForm({ ...createForm, year: parseInt(e.target.value) })}
-                                className="w-full border rounded-lg px-3 py-2"
+                                className={cn(fieldClass(), "w-full")}
                                 min="2000"
                                 max="2100"
                             />
@@ -456,33 +437,31 @@ export default function SalaryPaymentList({ userId, userName }) {
                                         setCreateForm({ ...createForm, amount: num.toFixed(2) });
                                     }
                                 }}
-                                className="w-full border rounded-lg px-3 py-2"
+                                className={cn(fieldClass(), "w-full")}
                                 placeholder="0.00"
                                 required
                             />
-                            <p className="text-xs text-gray-500 mt-1">O valor será formatado com 2 casas decimais</p>
+                            <p className="text-xs text-neutral-600 mt-1">O valor será formatado com 2 casas decimais</p>
                         </div>
                         <div>
                             <label className="block text-sm font-medium mb-2">Notas</label>
                             <textarea
                                 value={createForm.notes}
                                 onChange={(e) => setCreateForm({ ...createForm, notes: e.target.value })}
-                                className="w-full border rounded-lg px-3 py-2"
+                                className={cn(fieldClass({ multiline: true }), "w-full")}
                                 rows={3}
                                 placeholder="Notas opcionais..."
                             />
                         </div>
                     </div>
                     <DialogFooter>
-                        <Button
-                            variant="outline"
+                        <Button variant="secondary"
                             onClick={() => setShowCreateDialog(false)}
                         >
                             Cancelar
                         </Button>
-                        <Button
+                        <Button variant="primary"
                             onClick={handleCreateSalaryPayment}
-                            className="bg-accent hover:bg-accent-hover text-white"
                         >
                             Criar
                         </Button>
@@ -497,20 +476,20 @@ export default function SalaryPaymentList({ userId, userName }) {
                         <DialogTitle>Confirmar Pagamento</DialogTitle>
                     </DialogHeader>
                     <div className="py-4">
-                        <p className="text-sm text-gray-600 mb-4">
+                        <p className="text-sm text-neutral-700 mb-4">
                             Tem a certeza que deseja marcar este pagamento como pago?
                         </p>
                         {paymentToMarkPaid && (
-                            <div className="bg-gray-50 p-4 rounded-lg space-y-2">
+                            <div className="bg-neutral-50 p-4 rounded-lg space-y-2">
                                 <div className="flex justify-between">
-                                    <span className="text-sm text-gray-600">Período:</span>
+                                    <span className="text-sm text-neutral-700">Período:</span>
                                     <span className="text-sm font-semibold">
                                         {getMonthName(paymentToMarkPaid.month)} / {paymentToMarkPaid.year}
                                     </span>
                                 </div>
                                 <div className="flex justify-between">
-                                    <span className="text-sm text-gray-600">Valor:</span>
-                                    <span className="text-sm font-semibold text-green-600">
+                                    <span className="text-sm text-neutral-700">Valor:</span>
+                                    <span className="text-sm font-semibold text-green-700">
                                         {formatEuros(paymentToMarkPaid.amount)}
                                     </span>
                                 </div>
@@ -518,8 +497,7 @@ export default function SalaryPaymentList({ userId, userName }) {
                         )}
                     </div>
                     <DialogFooter>
-                        <Button
-                            variant="outline"
+                        <Button variant="secondary"
                             onClick={() => {
                                 setShowConfirmPaidDialog(false);
                                 setPaymentToMarkPaid(null);
@@ -527,9 +505,8 @@ export default function SalaryPaymentList({ userId, userName }) {
                         >
                             Cancelar
                         </Button>
-                        <Button
+                        <Button variant="primary"
                             onClick={handleMarkPaid}
-                            className="bg-green-600 hover:bg-green-700 text-white"
                         >
                             Confirmar
                         </Button>

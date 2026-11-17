@@ -14,6 +14,9 @@ import {
     FaFolder,
     FaSearch,
 } from 'react-icons/fa';
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
+import { isWebUrl } from "@/Utils/webUrl";
 
 /**
  * Área do Formando — "Documentos" (XD "Formando - Documentos"): sidebar de
@@ -97,22 +100,22 @@ export default function Documents({ auth, documents = [], categories = [] }) {
                     {/* LF-11 — navegação de regresso ao início do formando. */}
                     <Link
                         href={route('homepage')}
-                        className="inline-flex items-center gap-2 mb-4 text-sm font-semibold text-gray-500 hover:text-primary transition-colors"
+                        className="inline-flex items-center gap-2 mb-4 text-sm font-semibold text-neutral-600 hover:text-primary transition-colors"
                     >
                         <FaArrowLeft /> Voltar ao Início
                     </Link>
                     <div className="flex flex-col lg:flex-row gap-6 items-start">
                         {/* Sidebar de categorias */}
                         <aside className="w-full lg:w-64 shrink-0">
-                            <h2 className="font-extrabold text-sm text-gray-700 mb-3">Categorias</h2>
+                            <h2 className="font-extrabold text-sm text-neutral-800 mb-3">Categorias</h2>
                             <div className="flex flex-row lg:flex-col flex-wrap gap-2">
                                 <button
                                     type="button"
                                     onClick={() => setSelectedCategory('')}
-                                    className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold text-left transition-colors ${
+                                    className={`flex items-center gap-2 rounded-full px-4 py-2.5 text-sm font-bold text-left transition-colors ${
                                         selectedCategory === ''
-                                            ? 'bg-accent text-white'
-                                            : 'bg-white text-gray-700 hover:bg-accent-light'
+                                            ? 'bg-accent text-accent-foreground'
+                                            : 'bg-white text-neutral-800 hover:bg-accent-light'
                                     }`}
                                 >
                                     <FaFolder className="shrink-0" /> Todos
@@ -123,10 +126,10 @@ export default function Documents({ auth, documents = [], categories = [] }) {
                                         key={cat}
                                         type="button"
                                         onClick={() => setSelectedCategory(cat)}
-                                        className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold text-left transition-colors ${
+                                        className={`flex items-center gap-2 rounded-full px-4 py-2.5 text-sm font-bold text-left transition-colors ${
                                             selectedCategory === cat
-                                                ? 'bg-accent text-white'
-                                                : 'bg-white text-gray-700 hover:bg-accent-light'
+                                                ? 'bg-accent text-accent-foreground'
+                                                : 'bg-white text-neutral-800 hover:bg-accent-light'
                                         }`}
                                     >
                                         <FaFolder className="shrink-0" /> {cat}
@@ -146,17 +149,17 @@ export default function Documents({ auth, documents = [], categories = [] }) {
                                         value={search}
                                         onChange={(e) => setSearch(e.target.value)}
                                         placeholder="Procura um documento…"
-                                        className="rounded-full border border-neutral-200 bg-white pl-4 pr-9 py-2 text-sm w-full sm:w-64 focus:outline-none focus:ring-2 focus:ring-accent"
+                                        className={cn(fieldClass(), "pl-4 pr-9 w-full sm:w-64")}
                                     />
-                                    <FaSearch className="absolute right-3 top-1/2 -translate-y-1/2 text-accent" />
+                                    <FaSearch className="absolute right-3 top-1/2 -translate-y-1/2 text-accent-ink" />
                                 </div>
                             </div>
 
                             <div className="bg-white rounded-2xl shadow-sm p-5 sm:p-6">
                                 {filtered.length === 0 ? (
                                     <div className="text-center py-10">
-                                        <p className="text-sm text-gray-500 font-semibold mb-1">Nenhum documento encontrado</p>
-                                        <p className="text-xs text-gray-400">
+                                        <p className="text-sm text-neutral-600 font-semibold mb-1">Nenhum documento encontrado</p>
+                                        <p className="text-xs text-neutral-600">
                                             {selectedCategory
                                                 ? `Ainda não há documentos na categoria "${selectedCategory}".`
                                                 : 'Quando forem partilhados documentos contigo, eles aparecem aqui.'}
@@ -166,26 +169,28 @@ export default function Documents({ auth, documents = [], categories = [] }) {
                                     <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-4">
                                         {filtered.map((doc) => {
                                             const isExternal = !doc.path && doc.url;
-                                            const viewHref = isExternal ? doc.url : route('academy.trainee.documents.view', doc.id);
+                                            // LF-100495 (auditoria #39): só http(s) vai direto para o href;
+                                            // outro esquema passa pela rota do servidor, que o recusa.
+                                            const viewHref = isExternal && isWebUrl(doc.url) ? doc.url : route('academy.trainee.documents.view', doc.id);
                                             return (
                                                 <div
                                                     key={doc.id}
-                                                    className="group rounded-2xl border border-neutral-100 p-4 flex flex-col items-center text-center hover:border-accent hover:shadow-md transition-all"
+                                                    className="group rounded-2xl border border-neutral-100 p-4 flex flex-col items-center text-center hover:border-accent hover:shadow-lg transition-all"
                                                 >
                                                     <div className="flex items-center justify-center h-16 w-16 rounded-2xl bg-accent mb-3">
                                                         {fileIcon(doc)}
                                                     </div>
-                                                    <p className="text-sm font-bold text-gray-800 line-clamp-2 break-words w-full mb-0.5">
+                                                    <p className="text-sm font-bold text-neutral-900 line-clamp-2 break-words w-full mb-0.5">
                                                         {doc.name}
                                                     </p>
-                                                    <p className="text-[11px] text-gray-400 mb-3">{fileKind(doc)}</p>
+                                                    <p className="text-xs text-neutral-600 mb-3">{fileKind(doc)}</p>
                                                     <div className="mt-auto flex items-center gap-2">
                                                         <a
                                                             href={viewHref}
                                                             target="_blank"
                                                             rel="noopener noreferrer"
                                                             title="Ver"
-                                                            className="flex items-center justify-center h-8 w-8 rounded-full bg-neutral-100 text-gray-600 hover:bg-accent hover:text-white transition-colors"
+                                                            className="flex items-center justify-center h-8 w-8 rounded-full bg-neutral-100 text-neutral-700 hover:bg-accent hover:text-accent-foreground transition-colors"
                                                         >
                                                             <FaEye className="h-3.5 w-3.5" />
                                                         </a>
@@ -193,7 +198,7 @@ export default function Documents({ auth, documents = [], categories = [] }) {
                                                             <a
                                                                 href={route('academy.trainee.documents.download', doc.id)}
                                                                 title="Descarregar"
-                                                                className="flex items-center justify-center h-8 w-8 rounded-full bg-neutral-100 text-gray-600 hover:bg-accent hover:text-white transition-colors"
+                                                                className="flex items-center justify-center h-8 w-8 rounded-full bg-neutral-100 text-neutral-700 hover:bg-accent hover:text-accent-foreground transition-colors"
                                                             >
                                                                 <FaDownload className="h-3.5 w-3.5" />
                                                             </a>

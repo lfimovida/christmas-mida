@@ -10,7 +10,11 @@ import { simParseNum, simFmtMoney, simScenarioIsFilled, simColumnIsFilled, simBa
  *
  * Por ordem, cada bloco vai para:
  *  - sem tipo: o separador ativo;
- *  - o n-ésimo bloco de um tipo: o n-ésimo separador desse tipo;
+ *  - LF-1405: o separador ATIVO é o destino por defeito: o 1.º bloco do seu
+ *    tipo cai nele; se for de outro tipo, está vazio, nenhum bloco da FINE é
+ *    desse tipo e não há separador do tipo do bloco, é adotado (o nome dado
+ *    pela GC perde-se);
+ *  - senão, o n-ésimo bloco de um tipo: o n-ésimo separador desse tipo;
  *  - senão, um separador sem tipo e ainda vazio (o ativo primeiro), adotado;
  *  - senão, um separador novo (idx -1).
  *
@@ -22,12 +26,19 @@ import { simParseNum, simFmtMoney, simScenarioIsFilled, simColumnIsFilled, simBa
  *
  * @returns {Array<{kind: "existing"|"adopt"|"new", idx: number, extra?: boolean}>}
  */
+// LF-1405 — o índice guardado na análise, limitado aos separadores que existem
+// agora (pré-visualização e aplicação usam a mesma regra).
+export function fineClampActiveIdx(idx, length) {
+    return Math.max(0, Math.min(Number.isInteger(idx) ? idx : 0, Math.max(length - 1, 0)));
+}
+
 export function fineGroupTargets(scenarios = [], groups = [], activeIdx = 0, options = {}) {
     const types = scenarios.map(s => s?.type || null);
     const keyed = scenarios.map(s => !!s?.key);
     const used = new Set();
     const canAdopt = (i) => i >= 0 && i < scenarios.length && !used.has(i) && !types[i] && !keyed[i] && !simScenarioIsFilled(scenarios[i]);
     const wanted = options?.scenarioType || null;
+    const blockTypes = new Set(groups.map(g => g?.type || null));
     let primaryDone = false;
 
     return groups.map((group) => {
@@ -48,6 +59,21 @@ export function fineGroupTargets(scenarios = [], groups = [], activeIdx = 0, opt
         if (!group?.type) {
             used.add(activeIdx);
             return { kind: "existing", idx: activeIdx };
+        }
+        // LF-1405 — o cenário ATIVO no mapa é o destino por defeito: o 1.º bloco
+        // do seu tipo cai nele (e não no 1.º separador desse tipo), e um separador
+        // ativo de outro tipo mas ainda vazio é adotado (se não houver já um do tipo). Nunca um cenário extra
+        // (com chave): esses só recebem quem os escolhe.
+        if (activeIdx >= 0 && activeIdx < scenarios.length && !keyed[activeIdx] && !used.has(activeIdx)) {
+            if (types[activeIdx] === group.type) {
+                used.add(activeIdx);
+                return { kind: "existing", idx: activeIdx };
+            }
+            if (types[activeIdx] && !blockTypes.has(types[activeIdx]) && !simScenarioIsFilled(scenarios[activeIdx]) && !types.some((t, i) => t === group.type && !keyed[i] && !used.has(i))) {
+                types[activeIdx] = group.type;
+                used.add(activeIdx);
+                return { kind: "adopt", idx: activeIdx };
+            }
         }
         let idx = types.findIndex((type, i) => type === group.type && !keyed[i] && !used.has(i));
         if (idx >= 0) {
@@ -407,6 +433,26 @@ export function fineSourceWarning(source) {
         return { title: FINE_SOURCE_WARNING_TITLE, body: FINE_SOURCE_WARNING_BODY };
     }
     return null;
+}
+
+export const FINE_COVERAGE_WARNING_BODY = 'As páginas seguintes não foram analisadas: confira no documento se têm mais ofertas ou condições, ou carregue a FINE de cada oferta em separado.';
+
+/**
+ * LF-1524 — a análise lê o PDF todo; só um limite de segurança (texto ou páginas
+ * a mais, ou o tempo do pedido) deixa páginas por ler, e então a GC tem de o
+ * saber. `coverage` vem da análise: { pages_read, pages_total }. Sem coverage,
+ * ou com tudo lido, não há aviso.
+ *
+ * @returns {null | {title: string, body: string}}
+ */
+export function fineCoverageWarning(coverage) {
+    const read = Number(coverage?.pages_read);
+    const total = Number(coverage?.pages_total);
+    if (!Number.isFinite(read) || !Number.isFinite(total) || total < 1 || read >= total) return null;
+    const title = read < 1
+        ? `Só foi lida parte da página 1 de ${total}.`
+        : `Só foram lidas as páginas 1–${read} de ${total}.`;
+    return { title, body: FINE_COVERAGE_WARNING_BODY };
 }
 
 /**

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/Components/ui/button';
 import { Calendar, X } from 'lucide-react';
 import { formatDatePt } from '@/lib/formatPtDate';
+import { fieldClass } from "@/lib/fieldStyles";
 
 export default function DateRangeFilter({ onFilterChange, initialStartDate = null, initialEndDate = null }) {
     const [startDate, setStartDate] = useState(initialStartDate || '');
@@ -85,7 +86,8 @@ export default function DateRangeFilter({ onFilterChange, initialStartDate = nul
                 {presets.map((p) => (
                     <Button
                         key={p.value}
-                        variant={preset === p.value ? 'default' : 'outline'}
+                        variant={preset === p.value ? 'dark' : 'secondary'}
+                        aria-pressed={preset === p.value}
                         size="sm"
                         onClick={() => applyPreset(p.value)}
                         className="h-8 text-xs"
@@ -98,7 +100,7 @@ export default function DateRangeFilter({ onFilterChange, initialStartDate = nul
             {/* Date Inputs */}
             <div className="flex items-center gap-2">
                 <div className="flex items-center gap-2">
-                    <Calendar className="text-gray-500" size={16} />
+                    <Calendar className="text-neutral-600" size={16} />
                     <input
                         type="date"
                         value={startDate}
@@ -106,10 +108,10 @@ export default function DateRangeFilter({ onFilterChange, initialStartDate = nul
                             setStartDate(e.target.value);
                             setPreset('custom');
                         }}
-                        className="border rounded-md px-2 py-1 text-sm"
+                        className={fieldClass()}
                         placeholder="Data início"
                     />
-                    <span className="text-gray-500">até</span>
+                    <span className="text-neutral-600">até</span>
                     <input
                         type="date"
                         value={endDate}
@@ -117,17 +119,14 @@ export default function DateRangeFilter({ onFilterChange, initialStartDate = nul
                             setEndDate(e.target.value);
                             setPreset('custom');
                         }}
-                        className="border rounded-md px-2 py-1 text-sm"
+                        className={fieldClass()}
                         placeholder="Data fim"
                     />
                 </div>
 
                 {hasActiveFilter && (
-                    <Button
-                        variant="outline"
-                        size="sm"
+                    <Button variant="secondary" size="sm"
                         onClick={handleClear}
-                        className="h-8"
                     >
                         <X size={14} className="mr-1" />
                         Limpar

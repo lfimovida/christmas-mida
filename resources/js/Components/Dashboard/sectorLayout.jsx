@@ -104,7 +104,7 @@ export function TwoColumns({ children, rule = true }) {
             {/* Decorative: the grouping it marks is already carried by the two
                 headings, so it stays out of the accessibility tree. */}
             <div
-                className={`hidden lg:block self-stretch w-px ${rule ? "bg-gray-200" : ""}`}
+                className={`hidden lg:block self-stretch w-px ${rule ? "bg-neutral-100" : ""}`}
                 aria-hidden="true"
             />
             {right}

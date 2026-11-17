@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\RealEstateOffer;
 use App\Models\RealEstateProcess;
 use App\Services\Mida\Contracts\MidaProvider;
+use App\Services\Mida\MidaProviderFactory;
 use RuntimeException;
 
 /**
@@ -41,8 +42,16 @@ class RealEstateCpcvClauseWriter
 
     public const BRIEF_MAX = 1500;
 
-    public function __construct(private readonly MidaProvider $provider)
+    private readonly MidaProvider $provider;
+
+    /**
+     * LF-100059 — always Azure, whatever MIDA_AI_PROVIDER says: the CPCV clause
+     * carries process data (see MidaProviderFactory::CONSUMERS for why there is
+     * no switch). A fake bound by a test is kept.
+     */
+    public function __construct(MidaProvider $provider)
     {
+        $this->provider = MidaProviderFactory::forConsumer(self::class, $provider);
     }
 
     /**

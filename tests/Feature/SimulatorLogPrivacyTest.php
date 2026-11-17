@@ -217,10 +217,13 @@ class SimulatorLogPrivacyTest extends TestCase
             $this->markTestSkipped('recrutamento.store validates email with `dns`, and DNS is not resolving here.');
         }
 
+        \Illuminate\Support\Facades\Storage::fake('private'); // LF-319: the form now carries a CV
         $response = $this->post(route('recrutamento.store'), [
             'nomeCompleto' => self::HOLDER_NAME,
             'email'        => $candidateEmail,
             'contacto'     => $candidatePhone,
+            'localidade' => 'Lisboa',
+            'curriculo' => \Illuminate\Http\UploadedFile::fake()->createWithContent('cv.pdf', "%PDF-1.4\n%%EOF\n"),
         ]);
 
         $response->assertSessionHasNoErrors();

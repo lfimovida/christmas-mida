@@ -6,6 +6,9 @@ import { handleToast } from "@/Components/toast";
 import { useEffect, useRef, useState, useCallback } from "react";
 import { IoChevronDown, IoChevronUp } from "react-icons/io5";
 import { ROLE_LABELS } from "@/Utils/roleLabels";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
+import { normalizeMoneyString } from "@/lib/moneyString";
 
 // -------------------------------------------------------
 // Helpers
@@ -35,7 +38,7 @@ const Section = ({ title, children, defaultOpen = false }) => {
             <button
                 type="button"
                 onClick={() => setOpen(!open)}
-                className="w-full flex items-center justify-between p-6 text-left hover:bg-gray-50 transition-colors"
+                className="w-full flex items-center justify-between p-6 text-left hover:bg-neutral-50 transition-colors"
             >
                 <span className="text-primary text-lg font-black">{title}</span>
                 {open ? <IoChevronUp className="text-primary" /> : <IoChevronDown className="text-primary" />}
@@ -67,7 +70,10 @@ const normalizeRate = (raw) => {
 // not nullable and the save endpoint requires a value). Showing a literal 0 would
 // read as a real target, so the field stays empty with a placeholder, and an empty
 // field saves back as "0" — still "por definir".
-const RateInput = ({ label, value, onChange, suffix = "%", placeholder = "", blankWhenZero = false }) => {
+// money: euro amounts are read as pt-PT ("250.000" = 250000, LF-1614); rates keep
+// normalizeRate, where a dot is a decimal point ("3.25" = "3,25").
+const RateInput = ({ label, value, onChange, suffix = "%", placeholder = "", blankWhenZero = false, money = false }) => {
+    const parse = money ? normalizeMoneyString : normalizeRate;
     const toDraft = (v) => {
         const text = (v ?? "").toString();
         if (blankWhenZero && (text === "" || parseFloat(text.replace(",", ".")) === 0)) return "";
@@ -85,7 +91,7 @@ const RateInput = ({ label, value, onChange, suffix = "%", placeholder = "", bla
 
     return (
         <div className="flex flex-col gap-1">
-            <label className="text-xs text-gray-500 font-medium">{label}</label>
+            <label className="text-xs text-neutral-600 font-medium">{label}</label>
             <div className="flex items-center gap-1">
                 <input
                     type="text"
@@ -100,7 +106,7 @@ const RateInput = ({ label, value, onChange, suffix = "%", placeholder = "", bla
                     onFocus={() => { focusedRef.current = true; }}
                     onBlur={() => {
                         focusedRef.current = false;
-                        let canonical = normalizeRate(draft);
+                        let canonical = parse(draft);
                         if (blankWhenZero && canonical === "") {
                             canonical = "0";
                         }
@@ -109,9 +115,9 @@ const RateInput = ({ label, value, onChange, suffix = "%", placeholder = "", bla
                             onChange(canonical);
                         }
                     }}
-                    className="w-32 border border-gray-300 rounded-lg px-2 py-1.5 text-sm focus:ring-primary focus:border-primary"
+                    className={cn(fieldClass(), "w-32")}
                 />
-                {suffix && <span className="text-xs text-gray-500">{suffix}</span>}
+                {suffix && <span className="text-xs text-neutral-600">{suffix}</span>}
             </div>
         </div>
     );
@@ -140,11 +146,11 @@ const InsuranceRateTable = ({ category, roles, slugs, settings, changes, onChang
     return (
         <div className="space-y-6">
             {roles.map((role) => (
-                <div key={role} className="border border-gray-200 rounded-xl p-4">
+                <div key={role} className="border border-neutral-100 rounded-2xl p-4">
                     <h4 className="font-bold text-primary mb-3">{ROLE_LABELS[role] || role}</h4>
                     <div className="overflow-x-auto">
                         <table className="w-full text-sm">
-                            <thead className="text-xs text-gray-500 uppercase bg-gray-50">
+                            <thead className="text-xs text-neutral-600 uppercase bg-neutral-50">
                                 <tr>
                                     <th className="px-3 py-2 text-left">Tipo de Seguro</th>
                                     <th className="px-3 py-2 text-center">Base (%)</th>
@@ -234,7 +240,7 @@ const TierEditor = ({ tiers, onChange }) => {
 
     return (
         <div className="space-y-2">
-            <div className="grid grid-cols-[1fr_1fr_auto] gap-2 text-xs text-gray-500 font-medium">
+            <div className="grid grid-cols-[1fr_1fr_auto] gap-2 text-xs text-neutral-600 font-medium">
                 <span>Limiar (API)</span>
                 <span>Valor (€)</span>
                 <span></span>
@@ -245,14 +251,14 @@ const TierEditor = ({ tiers, onChange }) => {
                         type="number"
                         value={threshold}
                         onChange={(e) => handleTierChange(idx, "threshold", e.target.value)}
-                        className="border border-gray-300 rounded-lg px-2 py-1.5 text-sm"
+                        className={fieldClass()}
                         placeholder="Ex: 1000"
                     />
                     <input
                         type="number"
                         value={reward}
                         onChange={(e) => handleTierChange(idx, "reward", e.target.value)}
-                        className="border border-gray-300 rounded-lg px-2 py-1.5 text-sm"
+                        className={fieldClass()}
                         placeholder="Ex: 100"
                     />
                     <button
@@ -285,14 +291,12 @@ export default function CommissionSettings({ auth, settings, insuranceTypes, com
     const [saving, setSaving] = useState(false);
     const [newGcException, setNewGcException] = useState({ user_id: "", percentage: "" });
 
+    // The toast itself comes from the global server-flash owner (LF-1622);
+    // a successful save only resets the pending edits here.
     useEffect(() => {
         if (flash?.success) {
-            handleToast({ message: flash.success, type: "success" });
             setChanges({});
             setChangeReason("");
-        }
-        if (flash?.error) {
-            handleToast({ message: flash.error, type: "error" });
         }
     }, [flash]);
 
@@ -394,7 +398,7 @@ export default function CommissionSettings({ auth, settings, insuranceTypes, com
                         <div className="bg-white rounded-2xl p-6 flex items-start justify-between gap-4">
                             <div>
                                 <h2 className="text-2xl font-black text-primary">Configurações de Comissões</h2>
-                                <p className="text-sm text-gray-500 mt-1">
+                                <p className="text-sm text-neutral-600 mt-1">
                                     Configure as taxas de comissão, patamares de rappel e royal para cada cargo.
                                 </p>
                             </div>
@@ -451,10 +455,10 @@ export default function CommissionSettings({ auth, settings, insuranceTypes, com
                                     const tiersSetting = getSettingValue("rappel", role, null, "tiers");
                                     const slugsSetting = getSettingValue("rappel", role, null, "insurance_types_slugs");
                                     return (
-                                        <div key={role} className="border border-gray-200 rounded-xl p-4 mb-4">
+                                        <div key={role} className="border border-neutral-100 rounded-2xl p-4 mb-4">
                                             <h4 className="font-bold text-primary mb-3">{ROLE_LABELS[role] || role}</h4>
                                             {slugsSetting && (
-                                                <p className="text-xs text-gray-500 mb-3">
+                                                <p className="text-xs text-neutral-600 mb-3">
                                                     Tipos de seguro elegíveis:{" "}
                                                     {JSON.parse(slugsSetting.value || "[]")
                                                         .map((s) => SLUG_LABELS[s] || s)
@@ -482,12 +486,13 @@ export default function CommissionSettings({ auth, settings, insuranceTypes, com
                                     const pctQualified = getSettingValue("royal", role, null, "percentage_qualified");
                                     const tiersSetting = getSettingValue("royal", role, null, "tiers");
                                     return (
-                                        <div key={role} className="border border-gray-200 rounded-xl p-4 mb-4">
+                                        <div key={role} className="border border-neutral-100 rounded-2xl p-4 mb-4">
                                             <h4 className="font-bold text-primary mb-3">{ROLE_LABELS[role] || role}</h4>
                                             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
                                                 {threshold && (
                                                     <RateInput
                                                         label="Limiar de qualificação"
+                                                        money
                                                         value={threshold.value}
                                                         onChange={(v) => onChangeRate(threshold.id, v)}
                                                         suffix="€"
@@ -509,7 +514,7 @@ export default function CommissionSettings({ auth, settings, insuranceTypes, com
                                                     />
                                                 )}
                                             </div>
-                                            <p className="text-xs text-gray-500 font-medium mb-2">Patamares de Royal</p>
+                                            <p className="text-xs text-neutral-600 font-medium mb-2">Patamares de Royal</p>
                                             {tiersSetting && (
                                                 <TierEditor
                                                     tiers={tiersSetting.value}
@@ -523,7 +528,7 @@ export default function CommissionSettings({ auth, settings, insuranceTypes, com
 
                         {/* 6. Wallet Unlock */}
                         <Section title="Desbloqueio de Carteira">
-                            <p className="text-xs text-gray-500 mb-4">
+                            <p className="text-xs text-neutral-600 mb-4">
                                 API necessário para o desbloqueio da carteira. Um campo em branco
                                 significa que o cargo ainda não tem limiar definido.
                             </p>
@@ -537,6 +542,7 @@ export default function CommissionSettings({ auth, settings, insuranceTypes, com
                                                 <span className="font-medium text-sm w-48">{ROLE_LABELS[role] || role}</span>
                                                 <RateInput
                                                     label="API necessário"
+                                                    money
                                                     value={setting.value}
                                                     onChange={(v) => onChangeRate(setting.id, v)}
                                                     suffix="€ API"
@@ -552,7 +558,7 @@ export default function CommissionSettings({ auth, settings, insuranceTypes, com
 
                         {/* 6b. Funding annual target */}
                         <Section title="Meta Anual de Financiamentos">
-                            <p className="text-xs text-gray-500 mb-4">
+                            <p className="text-xs text-neutral-600 mb-4">
                                 Objetivo mostrado na barra "Meta de financiamentos" da dashboard pessoal. É comparado com as escrituras dos últimos 12 meses (12 meses móveis), não do ano civil.
                             </p>
                             <div className="space-y-4">
@@ -565,6 +571,7 @@ export default function CommissionSettings({ auth, settings, insuranceTypes, com
                                                 <span className="font-medium text-sm w-48">{ROLE_LABELS[role] || role}</span>
                                                 <RateInput
                                                     label="Meta anual"
+                                                    money
                                                     value={setting.value}
                                                     onChange={(v) => onChangeRate(setting.id, v)}
                                                     suffix="€"
@@ -602,7 +609,7 @@ export default function CommissionSettings({ auth, settings, insuranceTypes, com
                             estrutura), que fica oculto: a linha credit_team_override continua na
                             BD apenas para regenerações históricas. */}
                         <Section title="Comissão Gestor(a) de Crédito (por processo)">
-                            <p className="text-xs text-gray-500 mb-4">
+                            <p className="text-xs text-neutral-600 mb-4">
                                 Percentagem que a Gestor(a) de Crédito recebe sobre o montante
                                 escriturado de cada processo de crédito que lhe está atribuído,
                                 independentemente de quem o produziu. Sem fundo de retenção sobre
@@ -625,22 +632,22 @@ export default function CommissionSettings({ auth, settings, insuranceTypes, com
                                         ) : null;
                                     })}
                                 {!allSettings.some((s) => s.category === "credit_gc_process_fee" && s.user_id == null) && (
-                                    <p className="text-sm text-gray-500">Sem configuração encontrada. Execute o seeder primeiro.</p>
+                                    <p className="text-sm text-neutral-600">Sem configuração encontrada. Execute o seeder primeiro.</p>
                                 )}
                             </div>
 
                             {/* Exceções por gestora: a taxa acima continua a valer para todas
                                 as restantes. Remover uma exceção limpa o valor da linha em vez
                                 de a apagar, para o histórico de alterações não se perder. */}
-                            <div className="mt-8 border-t border-gray-200 pt-6">
+                            <div className="mt-8 border-t border-neutral-100 pt-6">
                                 <h4 className="font-bold text-primary mb-1">Exceções por gestora</h4>
-                                <p className="text-xs text-gray-500 mb-4">
+                                <p className="text-xs text-neutral-600 mb-4">
                                     Percentagem específica para uma gestora de crédito. Todas as
                                     gestoras sem exceção continuam com a taxa geral acima.
                                 </p>
 
                                 {gcExceptions.length === 0 ? (
-                                    <p className="text-sm text-gray-500 mb-4">Sem exceções definidas.</p>
+                                    <p className="text-sm text-neutral-600 mb-4">Sem exceções definidas.</p>
                                 ) : (
                                     <div className="space-y-3 mb-6">
                                         {gcExceptions.map((exception) => (
@@ -665,11 +672,11 @@ export default function CommissionSettings({ auth, settings, insuranceTypes, com
 
                                 <div className="flex items-end gap-4">
                                     <div className="flex flex-col gap-1">
-                                        <label className="text-xs text-gray-500 font-medium">Gestora de crédito</label>
+                                        <label className="text-xs text-neutral-600 font-medium">Gestora de crédito</label>
                                         <select
                                             value={newGcException.user_id}
                                             onChange={(e) => setNewGcException((p) => ({ ...p, user_id: e.target.value }))}
-                                            className="border border-gray-300 rounded-lg px-2 py-1.5 text-sm focus:ring-primary focus:border-primary min-w-56"
+                                            className={cn(fieldClass(), "pr-10 min-w-56")}
                                         >
                                             <option value="">Selecionar…</option>
                                             {gcCandidates.map((u) => (
@@ -686,16 +693,16 @@ export default function CommissionSettings({ auth, settings, insuranceTypes, com
                                         type="button"
                                         onClick={handleAddGcException}
                                         disabled={!newGcException.user_id || normalizeRate(newGcException.percentage) === ""}
-                                        className="pb-2 text-sm font-medium text-primary hover:underline disabled:text-gray-400 disabled:no-underline disabled:cursor-not-allowed"
+                                        className="pb-2 text-sm font-medium text-primary hover:underline disabled:text-neutral-400 disabled:no-underline disabled:cursor-not-allowed"
                                     >
                                         + Adicionar exceção
                                     </button>
                                 </div>
                                 {gcCandidates.length === 0 && creditManagers.length > 0 && (
-                                    <p className="text-xs text-gray-500 mt-2">Todas as gestoras de crédito já têm exceção definida.</p>
+                                    <p className="text-xs text-neutral-600 mt-2">Todas as gestoras de crédito já têm exceção definida.</p>
                                 )}
                                 {creditManagers.length === 0 && (
-                                    <p className="text-xs text-gray-500 mt-2">Não existem utilizadores com o cargo de Gestor(a) de Crédito.</p>
+                                    <p className="text-xs text-neutral-600 mt-2">Não existem utilizadores com o cargo de Gestor(a) de Crédito.</p>
                                 )}
                             </div>
                         </Section>
@@ -711,7 +718,7 @@ export default function CommissionSettings({ auth, settings, insuranceTypes, com
                                         onChange={(v) => onChangeRate(setting.id, fromPct(v))}
                                     />
                                 ) : (
-                                    <p className="text-sm text-gray-500">Sem configuração encontrada. Execute o seeder primeiro.</p>
+                                    <p className="text-sm text-neutral-600">Sem configuração encontrada. Execute o seeder primeiro.</p>
                                 );
                             })()}
                         </Section>
@@ -721,7 +728,7 @@ export default function CommissionSettings({ auth, settings, insuranceTypes, com
                 {/* Sticky Save Bar */}
                 {hasChanges && (
                     <div
-                        className="fixed lf-lift-above-cookies left-0 right-0 bg-white border-t border-gray-200 shadow-lg z-50 px-6 py-4"
+                        className="fixed lf-lift-above-cookies left-0 right-0 bg-white border-t border-neutral-100 shadow-lg z-50 px-6 py-4"
                         // Colada ao fundo (base 0); a regra soma-lhe a altura do aviso de cookies.
                         style={{ "--lf-lift-base": "0px" }}
                     >
@@ -735,7 +742,7 @@ export default function CommissionSettings({ auth, settings, insuranceTypes, com
                                     value={changeReason}
                                     onChange={(e) => setChangeReason(e.target.value)}
                                     placeholder="Razão da alteração (opcional)"
-                                    className="flex-1 max-w-md border border-gray-300 rounded-lg px-3 py-1.5 text-sm"
+                                    className={cn(fieldClass(), "flex-1 max-w-md")}
                                 />
                             </div>
                             <div className="flex items-center gap-3">

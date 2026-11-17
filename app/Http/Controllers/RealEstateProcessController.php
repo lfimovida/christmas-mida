@@ -2,15 +2,19 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Controllers\Concerns\ResolvesStructureHeads;
 use App\Models\Document;
 use App\Models\House;
 use App\Models\HouseImage;
+use App\Models\HouseVirtualTour;
+use App\Models\HouseVirtualTourScene;
 use App\Models\Lead;
 use App\Models\PropertyRequiredDocument;
 use App\Models\RealEstateCampaign;
 use App\Models\RealEstateCpcv;
 use App\Models\RealEstateCpcvSignatureRequest;
 use App\Models\RealEstateFlyer;
+use App\Models\RealEstateSocialPost;
 use App\Models\RealEstateListingContractRequest;
 use App\Models\RealEstateOffer;
 use App\Models\RealEstateOfferChoiceRequest;
@@ -24,12 +28,14 @@ use App\Models\RealEstateRgpdConsent;
 use App\Models\Role;
 use App\Models\User;
 use App\Services\DocumentStorageService;
+use App\Services\HouseVirtualTourImages;
 use App\Services\RealEstateCpcvClauseWriter;
 use App\Services\RealEstateCreditHandoff;
 use App\Services\RealEstateListingTextWriter;
 use App\Services\RealEstateOfferRegister;
 use App\Services\RealEstateOwnerReminderService;
 use App\Services\RealEstateStageAutoAdvance;
+use App\Support\Features;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -37,6 +43,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -53,6 +60,8 @@ use Inertia\Response;
  */
 class RealEstateProcessController extends Controller
 {
+    use ResolvesStructureHeads;
+
     /** 403 e não 404 (card LF-1166): quem não tem papel no módulo não entra. */
     /**
      * Who may open the module. The route's guard and the homepage card's
@@ -153,11 +162,15 @@ class RealEstateProcessController extends Controller
             // LF-100242 — documentos do imóvel, marketing e o interruptor do
             // avanço automático seguem a mesma permissão de edição do processo.
             'canManagePropertyDocuments' => $edit,
+            // LF-1482 — os documentos dos intervenientes (CC, Ficha BCFT).
+            'canManageClientDocuments' => $edit,
             'canManageMarketing' => $edit,
             // LF-100243 — campanhas e flyers seguem a mesma permissão do
             // marketing: quem trabalha o imóvel anuncia-o.
             'canManageCampaigns' => $edit,
             'canManageFlyers' => $edit,
+            // LF-100460 — as publicações para redes sociais, como os flyers.
+            'canManageSocialPosts' => $edit,
             'canManageAutoAdvance' => $edit,
             // LF-100244 — propostas, CPCV e crédito seguem a mesma permissão
             // de edição: quem trabalha o processo fecha o negócio.
@@ -191,7 +204,8 @@ class RealEstateProcessController extends Controller
             return true;
         }
 
-        return $user->getTeamMembers()->pluck('id')->push($user->id)->contains($userId);
+        // LF-100264: navegar é VER — a mesma equipa do scopeVisibleTo().
+        return $user->getTeamViewScope()->pluck('id')->push($user->id)->contains($userId);
     }
 
     private function seesOnlyOwn(): bool
@@ -232,6 +246,12 @@ class RealEstateProcessController extends Controller
             'flyerTextFields' => RealEstateFlyer::TEXT_FIELDS,
             'flyerFieldMax' => RealEstateFlyer::FIELD_MAX,
             'flyerMaxSpecs' => RealEstateFlyer::MAX_SPECS,
+            // LF-100460 — publicações para redes sociais.
+            'socialPostFormats' => RealEstateSocialPost::FORMATS,
+            'socialPostFormatLabels' => RealEstateSocialPost::FORMAT_LABELS,
+            'socialPostTextFields' => RealEstateSocialPost::TEXT_FIELDS,
+            'socialPostFieldMax' => RealEstateSocialPost::FIELD_MAX,
+            'socialPostCaptionMax' => RealEstateSocialPost::CAPTION_MAX,
             // LF-100244 — o vocabulário das propostas, do CPCV e das duas vias
             // da análise de crédito vive no servidor, como o resto.
             'offerStatusLabels' => RealEstateOffer::STATUS_LABELS,
@@ -840,6 +860,8 @@ class RealEstateProcessController extends Controller
                 'house.images', 'creator.supervisor', 'assignee.supervisor', 'supervisor',
                 'listingContractDocument.creator', 'listingContractDraftDocument', 'listingContractRegistrar',
                 'marketingTextAuthor', 'marketingDocuments.creator',
+                // LF-1482 — documentos dos intervenientes.
+                'clientDocuments.creator',
                 // LF-100243 — anúncio, campanhas (com as leads do Centro de
                 // Leads) e flyers.
                 // `campaigns.leads` de propósito NÃO vai aqui: as leads são
@@ -847,6 +869,7 @@ class RealEstateProcessController extends Controller
                 // do campaignsPayload. Carregá-las aqui sem escopo e filtrar
                 // depois era a maneira de a regra se perder numa refactorização.
                 'campaigns.creator', 'flyers.heroImage', 'flyers.creator', 'flyers.editor',
+                'socialPosts.heroImage', 'socialPosts.creator', 'socialPosts.editor',
                 // LF-100244 — propostas, CPCV e a ligação ao crédito.
                 'offers.registrar', 'offerLinks.creator',
                 'cpcv.signedDocument', 'cpcv.signedRegistrar', 'cpcv.author',
@@ -915,7 +938,11 @@ class RealEstateProcessController extends Controller
                     'images' => $house->images->map(fn ($i) => $i->url)->values(),
                 ] : null,
                 'consultant' => $this->personCard($consultant),
-                'supervisor' => $this->personCard($supervisor),
+                // LF-289 — DE e DDJ da cadeia do responsável, sob o cartão do
+                // superior (mesmo público; o imobiliário não tem pagamentos).
+                'supervisor' => $supervisor
+                    ? $this->personCard($supervisor) + $this->resolveStructureHeads($consultant)
+                    : null,
                 'rgpd' => $this->rgpdPayload($process),
                 'contract' => $this->contractPayload($process),
                 'gate_block_reason' => $process->gateBlockReason(),
@@ -961,6 +988,8 @@ class RealEstateProcessController extends Controller
                 // M2 — o aviso «lista inicial, a confirmar» cala-se assim que a
                 // L&F editar a lista.
                 'property_documents_initial_list' => \App\Models\PropertyChecklistConfirmation::shouldWarnInitialList(),
+                // LF-1482 — documentos dos intervenientes e o checklist da etapa Novo.
+                'client_documents' => $this->clientDocumentsPayload($process),
                 'marketing' => $this->marketingPayload($process),
                 // LF-100243 — o anúncio no site público, as campanhas em
                 // registo manual e os flyers.
@@ -976,6 +1005,9 @@ class RealEstateProcessController extends Controller
                 'cpcv' => $this->cpcvPayload($process),
                 'credit' => $this->creditPayload($process),
                 'flyers_locked_reason' => $this->gateLockedReason($process, 'Os flyers deste imóvel só abrem'),
+                // LF-100460 — publicações para redes sociais (imagem + legenda).
+                'social_posts' => $this->socialPostsPayload($process),
+                'social_posts_locked_reason' => $this->gateLockedReason($process, 'As publicações deste imóvel só abrem'),
                 'auto_advance' => [
                     'enabled' => (bool) $process->auto_advance_enabled,
                     'stop_stage' => RealEstateStageAutoAdvance::STOP_STAGE,
@@ -1089,6 +1121,15 @@ class RealEstateProcessController extends Controller
 
         if (RealEstateProcess::stageRequiresGate($new) && ($reason = $process->gateBlockReason())) {
             throw ValidationException::withMessages(['stage' => $reason]);
+        }
+
+        // LF-1502 (revisão do #830): entrar no «Anúncio do Imóvel» publica uma
+        // casa nunca revista. Sem o Certificado Energético (ou a exceção da
+        // gestão) a etapa recusa-se com a frase, em vez de avançar com a casa
+        // fora do site sem ninguém saber porquê.
+        if (RealEstateProcess::stageAdvertises($new) && ! RealEstateProcess::stageAdvertises($old)
+            && $process->resolvedHouse()?->advertisingNeedsEnergyCertificate()) {
+            throw ValidationException::withMessages(['stage' => House::ENERGY_CERTIFICATE_STAGE_REFUSAL]);
         }
 
         // LF-100242 — recuar a etapa à mão desliga o avanço automático DESTE
@@ -1282,19 +1323,18 @@ class RealEstateProcessController extends Controller
         $house = $process->house;
         $data = $validated + ['bedrooms' => $validated['bedrooms'] ?? 0, 'bathrooms' => $validated['bathrooms'] ?? 0];
 
-        // Um imóvel já aprovado (publicado no site) não se reescreve a partir do
-        // processo: as alterações seguem o MESMO circuito de aprovação que o
-        // agente imobiliário tem em Gestão de Imóveis (Admin\HouseController::update
-        // → pending_changes + status pending → approve()). Quem gere imóveis
-        // aprova lá. Os imóveis ainda não aprovados (os criados a partir do
-        // processo) editam-se directamente.
-        if ($house->status === 'approved') {
-            $pending = [];
-            foreach ($data as $key => $value) {
-                if ($house->$key != $value) {
-                    $pending[$key] = ['old' => $house->$key, 'new' => $value];
-                }
-            }
+        // Um imóvel que já foi revisto, que está no site ou que já tem
+        // alterações à espera não se reescreve a partir do processo: as
+        // alterações seguem o MESMO circuito de aprovação que o agente
+        // imobiliário tem em Gestão de Imóveis (Admin\HouseController::update
+        // → pending_changes + status pending → approve()), com a mesma regra e
+        // a mesma junção. LF-100650: a regra antiga só olhava para «approved»,
+        // e uma segunda edição (a casa já «pending» mas ainda no ar) ia
+        // directa ao anúncio. Quem gere imóveis aprova lá. Só um imóvel nunca
+        // revisto e fora do site (os criados a partir do processo) se edita
+        // directamente.
+        if ($house->editsNeedApproval()) {
+            $pending = $house->mergePendingChanges($data);
             if ($pending) {
                 $house->update(['pending_changes' => $pending, 'status' => 'pending']);
             }
@@ -2185,6 +2225,9 @@ class RealEstateProcessController extends Controller
             // mesma pergunta que o site e a rota das fotografias fazem, para a
             // frase do cartão não poder discordar delas.
             'publicly_visible' => (bool) $house?->isPubliclyAdvertised(),
+            // LF-1554 — null com a flag desligada (a secção não aparece).
+            'virtual_tours' => $this->virtualToursPayload($house),
+            'virtual_tour_hosts' => HouseVirtualTour::EXTERNAL_HOSTS,
         ];
     }
 
@@ -2343,6 +2386,147 @@ class RealEstateProcessController extends Controller
         return response()->json(['success' => true, 'draft' => $draft]);
     }
 
+    // ============================== documentos dos intervenientes (LF-1482)
+    //
+    // Incremento 1 da LF-1471: a secção «Documentos» do processo — documento
+    // de identificação e Ficha BCFT (Lei 83/2017, modelo do IMPIC) por
+    // interveniente, e «Outro». Carregar, ver, remover (com nota no processo).
+    // SEM bloqueio de avanço neste incremento (decisão da reunião): o
+    // checklist só mostra o que falta. Quem mexe é quem edita o processo
+    // (canEdit); quem vê o processo abre o ficheiro (DocumentsController, o
+    // ramo real_estate_process_id). Os ficheiros vão cifrados.
+
+    private function clientDocumentsPayload(RealEstateProcess $process): array
+    {
+        $documents = $process->clientDocuments->sortBy('id')->values();
+        $has = fn (string $kind) => $documents->contains(
+            fn (Document $d) => $d->document_type === RealEstateProcess::CLIENT_DOCUMENT_TYPES[$kind]
+        );
+
+        return [
+            'items' => $documents->map(function (Document $d) {
+                $kind = RealEstateProcess::clientDocumentKind($d->document_type);
+
+                return [
+                    'id' => $d->id,
+                    'kind' => $kind,
+                    'kind_label' => RealEstateProcess::CLIENT_DOCUMENT_KIND_LABELS[$kind] ?? null,
+                    'party' => $d->category,
+                    'party_label' => RealEstateProcess::CLIENT_DOCUMENT_PARTIES[$d->category] ?? null,
+                    'name' => $d->name,
+                    'url' => route('documents.view', ['id' => $d->id]),
+                    'uploaded_by' => $d->creator?->name,
+                    'uploaded_at_formatted' => $d->created_at?->format('d-m-Y H:i'),
+                ];
+            })->all(),
+            // Sem bloqueio: o checklist só informa (decisão da reunião, LF-1482).
+            'checklist' => [
+                ['key' => 'identity', 'label' => 'CC carregado', 'done' => $has('identity')],
+                ['key' => 'bcft', 'label' => 'Ficha BCFT carregada', 'done' => $has('bcft')],
+            ],
+            'kinds' => collect(RealEstateProcess::CLIENT_DOCUMENT_KIND_LABELS)
+                ->map(fn ($label, $key) => [
+                    'value' => $key,
+                    'label' => $label,
+                    'needs_party' => in_array($key, RealEstateProcess::CLIENT_DOCUMENT_KINDS_WITH_PARTY, true),
+                ])->values()->all(),
+            'parties' => collect(RealEstateProcess::CLIENT_DOCUMENT_PARTIES)
+                ->map(fn ($label, $key) => ['value' => $key, 'label' => $label])->values()->all(),
+            'template_url' => asset(RealEstateProcess::BCFT_TEMPLATE_PATH),
+        ];
+    }
+
+    public function uploadClientDocument(Request $request, $id)
+    {
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'client_documents')) {
+            abort(403, 'Não tens permissão para carregar documentos neste processo.');
+        }
+
+        $kinds = array_keys(RealEstateProcess::CLIENT_DOCUMENT_TYPES);
+        $validated = $request->validate([
+            'kind' => ['required', 'string', Rule::in($kinds)],
+            'party' => [
+                Rule::requiredIf(fn () => in_array($request->input('kind'), RealEstateProcess::CLIENT_DOCUMENT_KINDS_WITH_PARTY, true)),
+                'nullable', 'string', Rule::in(array_keys(RealEstateProcess::CLIENT_DOCUMENT_PARTIES)),
+            ],
+            'file' => 'required|file|mimes:' . self::PROPERTY_DOCUMENT_MIMES . '|max:' . self::CONTRACT_MAX_KB,
+        ], [
+            'kind.required' => 'Escolhe o tipo de documento.',
+            'kind.in' => 'Escolhe o tipo de documento.',
+            'party.required' => 'Escolhe de que interveniente é o documento.',
+            'party.in' => 'Escolhe de que interveniente é o documento.',
+            'file.required' => 'Escolhe o ficheiro do documento.',
+            'file.mimes' => 'O documento tem de ser um PDF ou uma imagem (JPG/PNG).',
+            'file.max' => 'O ficheiro não pode exceder 16MB.',
+        ]);
+
+        $file = $request->file('file');
+        // Escrito antes da gravação (o disco não faz rollback) e apagado se
+        // ela falhar — o mesmo padrão dos documentos do imóvel.
+        $path = DocumentStorageService::storeEncryptedPersonalFile($file, 'real-estate-processes/' . $process->id . '/documentos-clientes');
+
+        try {
+            // Só real_estate_process_id, NUNCA house_id (ver uploadPropertyDocument).
+            Document::create([
+                'name' => $file->getClientOriginalName(),
+                'path' => $path,
+                'size' => $file->getSize(),
+                'url' => '',
+                'is_public' => false,
+                'is_sensitive' => true,
+                'encrypted' => true,
+                'document_type' => RealEstateProcess::CLIENT_DOCUMENT_TYPES[$validated['kind']],
+                'category' => $validated['party'] ?? null,
+                'real_estate_process_id' => $process->id,
+                'created_by' => Auth::id(),
+            ]);
+        } catch (\Throwable $e) {
+            DocumentStorageService::deleteFile($path);
+            throw $e;
+        }
+
+        return redirect()->back()->with('success', 'Documento carregado.');
+    }
+
+    /**
+     * Remove um documento de um interveniente e deixa o registo numa nota do
+     * processo: que documento, de que interveniente, quem — nunca o nome do
+     * ficheiro (pode trazer o nome do cliente) nem o do cliente.
+     */
+    public function deleteClientDocument(Request $request, $id, $documentId)
+    {
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'client_documents')) {
+            abort(403, 'Não tens permissão para remover documentos neste processo.');
+        }
+
+        $document = $process->clientDocuments()->whereKey($documentId)->firstOrFail();
+        $kind = RealEstateProcess::clientDocumentKind($document->document_type);
+        $label = RealEstateProcess::CLIENT_DOCUMENT_KIND_LABELS[$kind] ?? 'Documento';
+        $party = RealEstateProcess::CLIENT_DOCUMENT_PARTIES[$document->category] ?? null;
+
+        // Disks never throw on a failed delete: the return value says it.
+        if (! DocumentStorageService::deleteDocument($document)) {
+            Log::warning('Documento de interveniente não apagado', [
+                'process_id' => $process->id,
+                'document_id' => $document->id,
+            ]);
+
+            return redirect()->back()->with('error', 'Não foi possível remover o documento. Tenta novamente.');
+        }
+
+        RealEstateProcessNote::create([
+            'real_estate_process_id' => $process->id,
+            'user_id' => Auth::id(),
+            'note' => 'Documento removido: ' . $label . ($party ? ' (' . $party . ')' : '') . '.',
+        ]);
+
+        return redirect()->back()->with('success', 'Documento removido.');
+    }
+
     /** Material de marketing do imóvel (flyer, planta comercial, vídeo, …). */
     public function uploadMarketingMaterial(Request $request, $id)
     {
@@ -2402,6 +2586,436 @@ class RealEstateProcessController extends Controller
         }
 
         return redirect()->back()->with('success', 'Material removido.');
+    }
+
+    // ============================================ visitas virtuais (LF-1554)
+    //
+    // A secção «Visitas virtuais» do cartão de Marketing. Mesmas regras das
+    // fotografias do anúncio, neste mesmo cartão: quem edita o marketing do
+    // processo (canEdit 'marketing'), só depois do portão RGPD + contrato
+    // (assertMarketingUnlocked), e tirar do ar — ocultar ou apagar — nunca é
+    // travado. Como as fotografias, aplicam-se logo, também numa casa no ar:
+    // a aprovação da Gestão de Imóveis (pending_changes) cobre os campos de
+    // texto da casa e não os ficheiros do anúncio (LF-100365, opção A por
+    // decidir). Atrás da flag REAL_ESTATE_VIRTUAL_TOURS_ENABLED (404 sem ela).
+
+    private function virtualToursPayload(?House $house): ?array
+    {
+        if (! Features::virtualTours()) {
+            return null;
+        }
+
+        if (! $house) {
+            return [];
+        }
+
+        return $house->virtualTours()->with('scenes')->get()->map(fn (HouseVirtualTour $tour) => [
+            'id' => $tour->id,
+            'name' => $tour->name,
+            'type' => $tour->type,
+            'type_label' => HouseVirtualTour::TYPE_LABELS[$tour->type] ?? $tour->type,
+            'external_url' => $tour->external_url,
+            'is_published' => $tour->is_published,
+            'has_content' => $tour->hasContent(),
+            'has_cover' => (bool) $tour->cover_path,
+            'cover_url' => $tour->coverUrl(),
+            'scenes' => $tour->scenes->map(fn (HouseVirtualTourScene $scene) => [
+                'id' => $scene->id,
+                'name' => $scene->name,
+                'thumb_url' => $scene->url('thumb'),
+                'viewer_url' => $scene->url('viewer'),
+            ])->values(),
+        ])->values()->all();
+    }
+
+    /** A casa do processo, para quem edita o marketing. */
+    private function virtualTourHouse(RealEstateProcess $process, bool $mayEdit): House
+    {
+        $house = $process->resolvedHouse();
+
+        if (! $mayEdit || ! $house) {
+            abort(403, 'Não tem permissão para gerir as visitas virtuais deste imóvel.');
+        }
+
+        return $house;
+    }
+
+    private function findVirtualTour(House $house, $tourId): HouseVirtualTour
+    {
+        return HouseVirtualTour::where('house_id', $house->id)->whereKey($tourId)->firstOrFail();
+    }
+
+    private static function virtualTourMessages(): array
+    {
+        return [
+            'name.required' => 'Indique o nome da visita.',
+            'name.max' => 'O nome não pode exceder 120 caracteres.',
+            'type.required' => 'Escolha o tipo da visita.',
+            'type.in' => 'Tipo de visita desconhecido.',
+            'external_url.required_if' => 'Indique o link da visita.',
+            'cover.image' => 'A capa tem de ser uma imagem (JPG, PNG ou WEBP).',
+            'cover.mimes' => 'A capa tem de ser uma imagem (JPG, PNG ou WEBP).',
+            'cover.max' => 'A capa não pode exceder 16MB.',
+        ];
+    }
+
+    /** O link reescrito a partir das partes lidas (o que se guarda), ou 422. */
+    private function allowedExternalUrl(?string $url): string
+    {
+        $normalised = HouseVirtualTour::normaliseExternalUrl($url);
+
+        if ($normalised === null) {
+            throw ValidationException::withMessages([
+                'external_url' => 'O link tem de começar por https:// e ser de um destes serviços: '
+                    . implode(', ', HouseVirtualTour::EXTERNAL_HOSTS) . '.',
+            ]);
+        }
+
+        return $normalised;
+    }
+
+    /** As dimensões da capa vêm do cabeçalho e são recusadas antes de descomprimir. */
+    private function assertCoverAcceptable(Request $request, HouseVirtualTourImages $images): void
+    {
+        if ($request->hasFile('cover') && ($problem = $images->coverProblem($request->file('cover')))) {
+            throw ValidationException::withMessages(['cover' => $problem]);
+        }
+    }
+
+    private function storeCoverOrFail(HouseVirtualTourImages $images, HouseVirtualTour $tour, $file): string
+    {
+        try {
+            return $images->storeCover($tour, $file);
+        } catch (\RuntimeException $e) {
+            Log::warning('Capa de visita virtual não tratada', ['tour_id' => $tour->id, 'error' => $e->getMessage()]);
+
+            throw ValidationException::withMessages(['cover' => 'Não foi possível ler a imagem de capa. Experimente outro ficheiro.']);
+        }
+    }
+
+    public function storeVirtualTour(Request $request, $id, HouseVirtualTourImages $images)
+    {
+        abort_unless(Features::virtualTours(), 404);
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        $house = $this->virtualTourHouse($process, $this->canEdit($process, 'marketing'));
+        $this->assertMarketingUnlocked($process);
+
+        $validated = $request->validate([
+            'name' => 'required|string|max:120',
+            'type' => 'required|in:' . implode(',', array_keys(HouseVirtualTour::TYPE_LABELS)),
+            'external_url' => 'required_if:type,' . HouseVirtualTour::TYPE_EXTERNAL . '|nullable|string|max:500',
+            'cover' => 'nullable|image|mimes:' . self::HOUSE_IMAGE_MIMES . '|max:' . HouseVirtualTourImages::COVER_MAX_KB,
+        ], self::virtualTourMessages());
+
+        if (! in_array($validated['type'], HouseVirtualTour::ACCEPTED_TYPES, true)) {
+            throw ValidationException::withMessages([
+                'type' => 'As visitas em modelo 3D ainda não estão disponíveis.',
+            ]);
+        }
+
+        $external = $validated['type'] === HouseVirtualTour::TYPE_EXTERNAL;
+        $externalUrl = $external ? $this->allowedExternalUrl($validated['external_url'] ?? null) : null;
+        $this->assertCoverAcceptable($request, $images);
+
+        $tour = HouseVirtualTour::create([
+            'house_id' => $house->id,
+            'name' => trim($validated['name']),
+            'type' => $validated['type'],
+            'external_url' => $externalUrl,
+            'disk' => HouseImage::DISK,
+            // Nasce oculta: publica-se depois de a rever.
+            'is_published' => false,
+            'order' => (int) ($house->virtualTours()->max('order') ?? -1) + 1,
+            'created_by' => Auth::id(),
+        ]);
+
+        if ($request->hasFile('cover')) {
+            try {
+                $tour->update(['cover_path' => $this->storeCoverOrFail($images, $tour, $request->file('cover'))]);
+            } catch (ValidationException $e) {
+                // Sem meia visita criada: ou fica com a capa, ou não fica.
+                $tour->deleteWithFiles();
+                throw $e;
+            }
+        }
+
+        return redirect()->back()->with('success', 'Visita virtual criada. Fica oculta até a publicar.');
+    }
+
+    public function updateVirtualTour(Request $request, $id, $tourId, HouseVirtualTourImages $images)
+    {
+        abort_unless(Features::virtualTours(), 404);
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        $house = $this->virtualTourHouse($process, $this->canEdit($process, 'marketing'));
+        $tour = $this->findVirtualTour($house, $tourId);
+
+        $validated = $request->validate([
+            'name' => 'required|string|max:120',
+            'external_url' => 'nullable|string|max:500',
+            'cover' => 'nullable|image|mimes:' . self::HOUSE_IMAGE_MIMES . '|max:' . HouseVirtualTourImages::COVER_MAX_KB,
+            'remove_cover' => 'nullable|boolean',
+        ], self::virtualTourMessages());
+
+        $isExternal = $tour->type === HouseVirtualTour::TYPE_EXTERNAL;
+
+        // Tirar a capa é tirar do ar: nunca travado. O resto é escrever.
+        $writes = $request->hasFile('cover')
+            || trim($validated['name']) !== $tour->name
+            || ($isExternal && ($validated['external_url'] ?? null) !== $tour->external_url);
+        if ($writes) {
+            $this->assertMarketingUnlocked($process);
+        }
+
+        $updates = ['name' => trim($validated['name'])];
+
+        if ($isExternal) {
+            $updates['external_url'] = $this->allowedExternalUrl($validated['external_url'] ?? null);
+        }
+
+        $this->assertCoverAcceptable($request, $images);
+
+        $oldCover = $tour->cover_path;
+
+        if ($request->hasFile('cover')) {
+            $updates['cover_path'] = $this->storeCoverOrFail($images, $tour, $request->file('cover'));
+        } elseif ($request->boolean('remove_cover')) {
+            $updates['cover_path'] = null;
+        }
+
+        $tour->update($updates);
+
+        if ($oldCover && array_key_exists('cover_path', $updates) && ! HouseVirtualTour::deleteFile($tour->disk, $oldCover)) {
+            return redirect()->back()->with('warning', 'Visita guardada, mas a capa anterior não foi apagada do disco; ficou registado para a equipa técnica.');
+        }
+
+        return redirect()->back()->with('success', 'Visita virtual guardada.');
+    }
+
+    public function publishVirtualTour(Request $request, $id, $tourId)
+    {
+        abort_unless(Features::virtualTours(), 404);
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        $house = $this->virtualTourHouse($process, $this->canEdit($process, 'marketing'));
+        $tour = $this->findVirtualTour($house, $tourId);
+
+        $validated = $request->validate(['is_published' => 'required|boolean']);
+        $publish = (bool) $validated['is_published'];
+
+        // Ocultar nunca é travado; publicar é pôr no anúncio.
+        if ($publish) {
+            $this->assertMarketingUnlocked($process);
+
+            if (! $tour->hasContent()) {
+                throw ValidationException::withMessages([
+                    'is_published' => $tour->type === HouseVirtualTour::TYPE_PANORAMA
+                        ? 'Carregue pelo menos uma imagem 360° antes de publicar a visita.'
+                        : 'O link desta visita não é de um serviço aceite; corrija-o antes de publicar.',
+                ]);
+            }
+        }
+
+        $tour->update(['is_published' => $publish]);
+
+        return redirect()->back()->with('success', $publish
+            ? ($house->isPubliclyAdvertised()
+                ? 'Visita publicada: já está visível na página pública do imóvel.'
+                : 'Visita publicada: fica visível quando o imóvel for anunciado.')
+            : 'Visita ocultada da página pública.');
+    }
+
+    public function deleteVirtualTour(Request $request, $id, $tourId)
+    {
+        abort_unless(Features::virtualTours(), 404);
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        $house = $this->virtualTourHouse($process, $this->canEdit($process, 'marketing'));
+        $tour = $this->findVirtualTour($house, $tourId);
+
+        $left = $tour->deleteWithFiles();
+
+        return $left
+            ? redirect()->back()->with('warning', 'Visita removida, mas ' . count($left) . ' ficheiro(s) não foram apagados do disco; ficou registado para a equipa técnica.')
+            : redirect()->back()->with('success', 'Visita virtual removida.');
+    }
+
+    public function reorderVirtualTours(Request $request, $id)
+    {
+        abort_unless(Features::virtualTours(), 404);
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        $house = $this->virtualTourHouse($process, $this->canEdit($process, 'marketing'));
+        $this->assertMarketingUnlocked($process);
+
+        $validated = $request->validate([
+            'ids' => 'required|array|min:1',
+            'ids.*' => 'integer',
+        ]);
+
+        $this->applyOrder(
+            $house->virtualTours()->pluck('id')->all(),
+            $validated['ids'],
+            fn (int $itemId) => HouseVirtualTour::where('house_id', $house->id)->whereKey($itemId)
+        );
+
+        return redirect()->back()->with('success', 'Ordem das visitas guardada.');
+    }
+
+    public function uploadVirtualTourScenes(Request $request, $id, $tourId, HouseVirtualTourImages $images)
+    {
+        abort_unless(Features::virtualTours(), 404);
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        $house = $this->virtualTourHouse($process, $this->canEdit($process, 'marketing'));
+        $this->assertMarketingUnlocked($process);
+        $tour = $this->findVirtualTour($house, $tourId);
+
+        if ($tour->type !== HouseVirtualTour::TYPE_PANORAMA) {
+            throw ValidationException::withMessages(['panoramas' => 'Só as visitas de panorama 360° têm imagens.']);
+        }
+
+        $request->validate([
+            'panoramas' => 'required|array|min:1|max:10',
+            'panoramas.*' => 'file|mimes:jpg,jpeg|max:' . HouseVirtualTourImages::SCENE_MAX_KB,
+            'names' => 'nullable|array',
+            'names.*' => 'nullable|string|max:120',
+        ], [
+            'panoramas.required' => 'Escolha pelo menos uma imagem 360°.',
+            'panoramas.max' => 'Carregue no máximo 10 imagens de cada vez.',
+            'panoramas.*.mimes' => 'A imagem 360° tem de ser um ficheiro JPG.',
+            'panoramas.*.max' => 'Cada imagem 360° não pode exceder 40MB.',
+            'names.*.max' => 'O nome da divisão não pode exceder 120 caracteres.',
+        ]);
+
+        // Todas validadas antes de guardar a primeira: um lote com uma imagem
+        // fora do rácio não fica meio carregado.
+        $files = $request->file('panoramas');
+        $problems = [];
+        foreach ($files as $index => $file) {
+            if ($problem = $images->panoramaProblem($file)) {
+                $problems['panoramas.' . $index] = $file->getClientOriginalName() . ': ' . $problem;
+            }
+        }
+        if ($problems) {
+            throw ValidationException::withMessages($problems);
+        }
+
+        $names = $request->input('names', []);
+        $order = (int) ($tour->scenes()->max('order') ?? -1);
+        $count = $tour->scenes()->count();
+
+        // O cabeçalho pode estar bem e o corpo não (ficheiro truncado ou
+        // corrompido): só se sabe ao descomprimir. Nesse caso as divisões já
+        // guardadas deste lote saem, e a resposta é um 422 com o nome do
+        // ficheiro, não um 500 com meio lote carregado.
+        $stored = [];
+        foreach ($files as $index => $file) {
+            $name = trim((string) ($names[$index] ?? ''));
+            $position = ++$count;
+
+            try {
+                $stored[] = $images->storeScene($tour, $file, $name !== '' ? $name : 'Divisão ' . $position, ++$order);
+            } catch (\RuntimeException $e) {
+                foreach ($stored as $scene) {
+                    $scene->deleteWithFiles();
+                }
+                Log::warning('Imagem 360° não tratada', ['tour_id' => $tour->id, 'file' => $file->getClientOriginalName(), 'error' => $e->getMessage()]);
+
+                throw ValidationException::withMessages([
+                    'panoramas.' . $index => $file->getClientOriginalName() . ': não foi possível ler a imagem (ficheiro danificado?). Nenhuma imagem deste envio foi guardada.',
+                ]);
+            }
+        }
+
+        // A capa por omissão é a primeira divisão: o `v=` do URL muda com isto.
+        $tour->touch();
+
+        return redirect()->back()->with('success', count($files) === 1 ? 'Imagem 360° adicionada.' : 'Imagens 360° adicionadas.');
+    }
+
+    public function renameVirtualTourScene(Request $request, $id, $tourId, $sceneId)
+    {
+        abort_unless(Features::virtualTours(), 404);
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        $house = $this->virtualTourHouse($process, $this->canEdit($process, 'marketing'));
+        $this->assertMarketingUnlocked($process);
+        $scene = $this->findVirtualTour($house, $tourId)->scenes()->whereKey($sceneId)->firstOrFail();
+
+        $validated = $request->validate(['name' => 'required|string|max:120'], [
+            'name.required' => 'Indique o nome da divisão.',
+            'name.max' => 'O nome da divisão não pode exceder 120 caracteres.',
+        ]);
+
+        $scene->update(['name' => trim($validated['name'])]);
+
+        return redirect()->back()->with('success', 'Divisão guardada.');
+    }
+
+    public function deleteVirtualTourScene(Request $request, $id, $tourId, $sceneId)
+    {
+        abort_unless(Features::virtualTours(), 404);
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        $house = $this->virtualTourHouse($process, $this->canEdit($process, 'marketing'));
+        $scene = $this->findVirtualTour($house, $tourId)->scenes()->whereKey($sceneId)->firstOrFail();
+
+        $left = $scene->deleteWithFiles();
+
+        return $left
+            ? redirect()->back()->with('warning', 'Divisão removida, mas os ficheiros não foram apagados do disco; ficou registado para a equipa técnica.')
+            : redirect()->back()->with('success', 'Divisão removida.');
+    }
+
+    public function reorderVirtualTourScenes(Request $request, $id, $tourId)
+    {
+        abort_unless(Features::virtualTours(), 404);
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        $house = $this->virtualTourHouse($process, $this->canEdit($process, 'marketing'));
+        $this->assertMarketingUnlocked($process);
+        $tour = $this->findVirtualTour($house, $tourId);
+
+        $validated = $request->validate([
+            'ids' => 'required|array|min:1',
+            'ids.*' => 'integer',
+        ]);
+
+        $this->applyOrder(
+            $tour->scenes()->pluck('id')->all(),
+            $validated['ids'],
+            fn (int $itemId) => HouseVirtualTourScene::where('house_virtual_tour_id', $tour->id)->whereKey($itemId)
+        );
+
+        return redirect()->back()->with('success', 'Ordem das divisões guardada.');
+    }
+
+    /**
+     * Grava a ordem pedida. Tem de ser exactamente o conjunto que existe: um id
+     * de outra casa, ou uma lista desactualizada (alguém removeu entretanto),
+     * é recusado em vez de deixar ordens repetidas.
+     */
+    private function applyOrder(array $existing, array $requested, \Closure $row): void
+    {
+        $requested = array_map('intval', $requested);
+        $sortedExisting = array_map('intval', $existing);
+        $sortedRequested = $requested;
+        sort($sortedExisting);
+        sort($sortedRequested);
+
+        if ($sortedExisting !== $sortedRequested) {
+            throw ValidationException::withMessages([
+                'ids' => 'A lista mudou entretanto. Recarregue a página e tente outra vez.',
+            ]);
+        }
+
+        DB::transaction(function () use ($requested, $row) {
+            foreach ($requested as $position => $itemId) {
+                $row($itemId)->update(['order' => $position]);
+            }
+        });
     }
 
     // ============================================ anúncio do imóvel (LF-100243)
@@ -2513,10 +3127,26 @@ class RealEstateProcessController extends Controller
             // Only the process that is putting the house on the site can take
             // it off; only a process in an advertising stage can put it back.
             'can_suspend' => $published && $thisOne,
-            'can_resume' => $thisOne && $house && ! $house->is_active,
+            // LF-100650: only what THIS process suspended (or a house nobody
+            // reviewed yet, which the stage approves). A house management
+            // switched off or rejected goes back on in Gestão de Imóveis.
+            'can_resume' => $resumable = ($thisOne && $house && ! $house->is_active
+                && ($house->resumableByProcess($process) || $house->awaitsFirstApproval())),
+            // …and when it is not, the sentence that says whose it is.
+            'resume_refusal' => $thisOne && $house && ! $house->is_active && ! $resumable
+                ? $this->resumeRefusal($house, $process)
+                : null,
             // What entering the advertising stage will do to the site, for the
             // confirmation before the move (see Detail.jsx saveStage).
-            'house_vetoed' => (bool) ($house && ! $house->is_active && ! ($house->status === 'pending' && ! $house->hasPendingChanges())),
+            'house_vetoed' => (bool) ($house && ! $house->is_active && ! $house->awaitsFirstApproval()),
+            // …and whether this process can put it back later (LF-100650).
+            'house_veto_resumable' => (bool) ($house && $house->resumableByProcess($process)),
+            // …and when it cannot, whose it is: the same sentence the resume
+            // refusal uses (rejected / management / another process).
+            'house_veto_reason' => $house && ! $house->is_active && ! $house->awaitsFirstApproval()
+                && ! $house->resumableByProcess($process)
+                ? $this->resumeRefusal($house, $process)
+                : null,
         ];
     }
 
@@ -2552,7 +3182,9 @@ class RealEstateProcessController extends Controller
         }
 
         DB::transaction(function () use ($process, $house, $validated) {
-            $house->update(['is_active' => false]);
+            // LF-100650: recorded as THIS process's suspension, the only
+            // switch-off its «Voltar a publicar» may undo.
+            $house->deactivate(House::DEACTIVATED_BY_PROCESS, (int) $process->id);
             RealEstateProcessNote::create([
                 'real_estate_process_id' => $process->id,
                 'user_id' => Auth::id(),
@@ -2582,10 +3214,24 @@ class RealEstateProcessController extends Controller
             ]);
         }
 
-        DB::transaction(function () use ($process, $house) {
-            // A never-reviewed house is approved on the way, like entering the
-            // stage does; otherwise only the switch goes back on.
-            if (! $house->approveForAdvertising()) {
+        // LF-100650: the process only undoes its own «Suspender anúncio». A
+        // house management switched off or rejected is management's to put
+        // back; a house nobody reviewed yet is approved on the way, like
+        // entering the stage does.
+        $neverReviewed = $house->awaitsFirstApproval();
+        if (! $neverReviewed && ! $house->resumableByProcess($process)) {
+            throw ValidationException::withMessages(['reason' => $this->resumeRefusal($house, $process)]);
+        }
+
+        // LF-1502: voltar ao site é passar a publicada — o mesmo certificado.
+        if (! $house->mayBePublished()) {
+            throw ValidationException::withMessages(['reason' => House::ENERGY_CERTIFICATE_STAGE_REFUSAL]);
+        }
+
+        DB::transaction(function () use ($process, $house, $neverReviewed) {
+            if ($neverReviewed) {
+                $house->approveForAdvertising();
+            } else {
                 $house->update(['is_active' => true]);
             }
             RealEstateProcessNote::create([
@@ -2596,6 +3242,28 @@ class RealEstateProcessController extends Controller
         });
 
         return redirect()->back()->with('success', 'Anúncio retomado. O imóvel voltou ao site público.');
+    }
+
+    /** Why «Voltar a publicar» is not this process's to press (LF-100650). */
+    private function resumeRefusal(House $house, RealEstateProcess $process): string
+    {
+        if ($house->status === 'rejected' || $house->deactivated_by === House::DEACTIVATED_BY_REJECTION) {
+            return 'O imóvel foi rejeitado em Gestão de Imóveis. Só a gestão o pode aprovar e voltar a pôr no site.';
+        }
+
+        if ($house->deactivated_by === House::DEACTIVATED_BY_PROCESS
+            && (int) $house->deactivated_by_process_id !== (int) $process->id) {
+            // LF-100650 (validation): a house has one active process at a time,
+            // so the one that suspended it is usually closed (or deleted) and can
+            // no longer resume it; then only management can.
+            $suspender = RealEstateProcess::find($house->deactivated_by_process_id);
+
+            return $suspender && $suspender->advertises()
+                ? 'O anúncio foi suspenso por outro processo deste imóvel; só esse processo o pode retomar.'
+                : 'O anúncio foi suspenso por um processo anterior deste imóvel, que já não está ativo. Só a gestão o pode voltar a ativar, em Gestão de Imóveis.';
+        }
+
+        return 'O imóvel está desativado em Gestão de Imóveis. Só a gestão o pode voltar a ativar.';
     }
 
     /**
@@ -3010,6 +3678,139 @@ class RealEstateProcessController extends Controller
         $process->flyers()->whereKey($flyerId)->firstOrFail()->delete();
 
         return redirect()->back()->with('success', 'Flyer removido.');
+    }
+
+    // ============================== publicações para redes sociais (LF-100460)
+
+    private function socialPostsPayload(RealEstateProcess $process): array
+    {
+        $house = $process->resolvedHouse();
+        $missing = $process->propertyMissing();
+
+        return $process->socialPosts->map(function (RealEstateSocialPost $p) use ($house, $missing) {
+            $hero = $p->heroImage;
+            [$width, $height] = RealEstateSocialPost::FORMATS[$p->format] ?? RealEstateSocialPost::FORMATS['square'];
+
+            return [
+                'id' => $p->id,
+                'format' => $p->format,
+                'format_label' => RealEstateSocialPost::FORMAT_LABELS[$p->format] ?? $p->format,
+                'width' => $width,
+                'height' => $height,
+                'fields' => $p->fields,
+                'caption' => (string) $p->caption,
+                'hero_house_image_id' => $hero?->id,
+                'hero_src' => $hero?->url,
+                // A mesma frase dos flyers: diz o que se sabe.
+                'hero_status' => $hero
+                    ? 'ok'
+                    : (($house && $house->images->isNotEmpty()) ? 'none_chosen' : 'no_photos'),
+                'changes' => $p->changesSinceSnapshot($house),
+                'property_missing' => $missing,
+                'created_by' => $p->creator?->name,
+                'updated_by' => $p->editor?->name,
+                'updated_at_formatted' => $p->updated_at?->format('d-m-Y H:i'),
+            ];
+        })->values()->all();
+    }
+
+    public function storeSocialPost(Request $request, $id)
+    {
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'marketing')) {
+            abort(403, 'Não tens permissão para criar publicações neste processo.');
+        }
+        $this->assertMarketingUnlocked($process);
+
+        $validated = $request->validate([
+            'format' => 'required|in:' . implode(',', array_keys(RealEstateSocialPost::FORMATS)),
+        ], ['format.in' => 'Formato de publicação desconhecido.']);
+
+        $house = $process->resolvedHouse();
+        if (! $house) {
+            throw ValidationException::withMessages([
+                'format' => 'O processo não tem imóvel associado, por isso não há dados para preencher a publicação.',
+            ]);
+        }
+
+        $process->socialPosts()->create([
+            'format' => $validated['format'],
+            'fields' => RealEstateSocialPost::defaultFields($process, $house),
+            'caption' => RealEstateSocialPost::defaultCaption($process, $house),
+            'source_snapshot' => RealEstateFlyer::snapshotOf($house),
+            'hero_house_image_id' => $house->images->first()?->id,
+            'created_by' => Auth::id(),
+        ]);
+
+        return redirect()->back()->with('success',
+            'Publicação «' . RealEstateSocialPost::FORMAT_LABELS[$validated['format']] . '» criada com os dados do imóvel. Edita a imagem e a legenda à vontade.');
+    }
+
+    public function updateSocialPost(Request $request, $id, $postId)
+    {
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'marketing')) {
+            abort(403, 'Não tens permissão para editar publicações neste processo.');
+        }
+        $this->assertMarketingUnlocked($process);
+
+        $post = $process->socialPosts()->whereKey($postId)->firstOrFail();
+        $house = $process->resolvedHouse();
+
+        $rules = [
+            'format' => 'required|in:' . implode(',', array_keys(RealEstateSocialPost::FORMATS)),
+            'hero_house_image_id' => 'nullable|integer',
+            'caption' => 'nullable|string|max:' . RealEstateSocialPost::CAPTION_MAX,
+        ];
+        foreach (RealEstateSocialPost::FIELD_MAX as $field => $max) {
+            $rules[$field] = 'nullable|string|max:' . $max;
+        }
+        $validated = $request->validate($rules, [
+            'format.in' => 'Formato de publicação desconhecido.',
+            'caption.max' => 'A legenda passa dos ' . RealEstateSocialPost::CAPTION_MAX . ' caracteres que o Instagram aceita.',
+        ]);
+
+        $heroId = $validated['hero_house_image_id'] ?? null;
+        if ($heroId !== null) {
+            // A fotografia tem de ser DESTE imóvel (a mesma regra dos flyers).
+            $belongs = $house && $house->images->contains(fn ($i) => (int) $i->id === (int) $heroId);
+            if (! $belongs) {
+                throw ValidationException::withMessages([
+                    'hero_house_image_id' => 'Essa fotografia não é deste imóvel.',
+                ]);
+            }
+        }
+
+        $fields = [];
+        foreach (array_keys(RealEstateSocialPost::FIELD_MAX) as $field) {
+            $fields[$field] = (string) ($validated[$field] ?? '');
+        }
+
+        $post->update([
+            'format' => $validated['format'],
+            'fields' => $fields,
+            'caption' => (string) ($validated['caption'] ?? ''),
+            'source_snapshot' => RealEstateFlyer::snapshotOf($house),
+            'hero_house_image_id' => $heroId,
+            'updated_by' => Auth::id(),
+        ]);
+
+        return redirect()->back()->with('success', 'Publicação guardada.');
+    }
+
+    public function deleteSocialPost(Request $request, $id, $postId)
+    {
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'marketing')) {
+            abort(403, 'Não tens permissão para apagar publicações neste processo.');
+        }
+
+        $process->socialPosts()->whereKey($postId)->firstOrFail()->delete();
+
+        return redirect()->back()->with('success', 'Publicação removida.');
     }
 
     /**

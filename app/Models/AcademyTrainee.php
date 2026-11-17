@@ -111,6 +111,23 @@ class AcademyTrainee extends Model
                 ->each
                 ->delete();
         });
+
+        // LF-1161 — `users.academy_contract_id` (o cartão «O Meu Contrato»)
+        // segue o estado do registo: a conversão escreve 'completed' por aqui
+        // (AcademyTraineeConversionService, markCompletedDueToRoleChange — o
+        // StaffController e o BackfillCompletedTrainees), e apagar o formando
+        // tira-o. Só quando muda o que a regra lê.
+        static::saved(function (self $trainee) {
+            if ($trainee->wasRecentlyCreated || $trainee->wasChanged(['status', 'user_id'])) {
+                \App\Support\ConsultantContractAccess::refresh($trainee->user_id);
+                if ($trainee->wasChanged('user_id')) {
+                    \App\Support\ConsultantContractAccess::refresh($trainee->getOriginal('user_id'));
+                }
+            }
+        });
+        static::deleted(function (self $trainee) {
+            \App\Support\ConsultantContractAccess::refresh($trainee->user_id);
+        });
     }
 
     /**
@@ -166,6 +183,12 @@ class AcademyTrainee extends Model
     public function enrollments()
     {
         return $this->hasMany(AcademyClassEnrollment::class, 'trainee_id');
+    }
+
+    /** LF-100440 — as turmas em que o formando está (exclui as que deixou). */
+    public function activeEnrollments()
+    {
+        return $this->enrollments()->active();
     }
 
     public function quizAttempts()

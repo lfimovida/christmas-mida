@@ -48,7 +48,7 @@ export default function DocumentsUploaderInput({
                     </span>
 
                     {required && (
-                        <span className="text-accent uppercase font-bold">
+                        <span className="text-accent-ink uppercase font-bold">
                             *
                         </span>
                     )}
@@ -64,7 +64,7 @@ export default function DocumentsUploaderInput({
 
                 <label
                     htmlFor="file-upload"
-                    className="cursor-pointer inline-flex items-center mt-1 bg-primary-light focus:ring-0 rounded-3xl shadow-sm p-3 text-xs text-primary uppercase"
+                    className="cursor-pointer inline-flex items-center mt-1 bg-primary-light focus:ring-0 rounded-2xl shadow-sm p-3 text-xs text-primary uppercase"
                 >
                     <MdOutlineFileUpload size={20} />
                 </label>

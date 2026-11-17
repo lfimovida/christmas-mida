@@ -5,7 +5,8 @@ import PrimaryButton from "@/Components/PrimaryButton";
 import SeoHead from "@/Components/SeoHead";
 import CreditIntermediationDisclosure from "@/Components/Guest/CreditIntermediationDisclosure";
 import SimulationFields from "@/Components/CreditSimulator/SimulationFields";
-import { FaUser, FaSpinner } from "react-icons/fa";
+import { FaSpinner } from "react-icons/fa";
+import LoginIconLink from "@/Components/Guest/LoginIconLink";
 
 // LF-264 / LF-100171 — simulador de crédito público. Os resultados aparecem
 // SEM pedir nome nem contactos (decisão do Francisco, 02/09: «os dados do
@@ -37,7 +38,6 @@ export default function SimularCredito({ creditDisclosure = {}, limits = {} }) {
                 title="Simulador de Crédito"
                 description="Simule o seu crédito habitação com a L&F: prestação, impostos de escritura e seguro de vida, em cenários de taxa variável, mista e fixa."
                 canonical="/simular-credito"
-                ogImage="/img/logo.png"
             />
 
             <div className="relative min-h-screen flex flex-col bg-white">
@@ -51,13 +51,11 @@ export default function SimularCredito({ creditDisclosure = {}, limits = {} }) {
                             <ApplicationLogo src="img/logo.png" className="w-auto h-12 sm:h-16 md:h-20" />
                         </Link>
                         <div className="inline-flex items-center space-x-4 sm:space-x-6">
-                            <Link href={route("login")}>
-                                <FaUser className="w-6 h-6 sm:w-[30px] sm:h-[30px] text-white" />
-                            </Link>
+                            <LoginIconLink iconClassName="w-6 h-6 sm:w-[30px] sm:h-[30px] text-white" />
                         </div>
                     </div>
                     <div className="flex-1 flex items-center justify-center">
-                        <h1 className="uppercase text-4xl sm:text-5xl md:text-6xl lg:text-7xl font-black text-white text-center">
+                        <h1 className="uppercase text-4xl sm:text-5xl md:text-6xl lg:text-7xl font-black text-white text-center break-words hyphens-auto" lang="pt-PT">
                             Simulador de Crédito
                         </h1>
                     </div>
@@ -73,7 +71,7 @@ export default function SimularCredito({ creditDisclosure = {}, limits = {} }) {
                             Prestação, impostos de escritura e seguro de vida — em cenários de taxa variável, mista e
                             fixa, como os mapas que preparamos para os nossos clientes.
                         </p>
-                        <p className="text-sm text-neutral-500 text-center mb-8 sm:mb-10 md:mb-12 max-w-2xl mx-auto">
+                        <p className="text-sm text-neutral-600 text-center mb-8 sm:mb-10 md:mb-12 max-w-2xl mx-auto">
                             Sem registo e sem deixar contactos: os resultados aparecem de imediato.
                         </p>
 
@@ -118,7 +116,7 @@ export default function SimularCredito({ creditDisclosure = {}, limits = {} }) {
                                 </PrimaryButton>
                             </div>
 
-                            <p className="text-xs text-neutral-500 leading-relaxed text-center max-w-2xl mx-auto">
+                            <p className="text-xs text-neutral-600 leading-relaxed text-center max-w-2xl mx-auto">
                                 As datas de nascimento servem para cotar o seguro de vida. Só ficam guardadas se nos
                                 pedir contacto.
                                 Depois de ver os resultados pode, se quiser, pedir a simulação por email ou o contacto

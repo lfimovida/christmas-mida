@@ -13,6 +13,11 @@ class NewFinancingRequestLeadNotification extends BaseNotification
     {
         $name = $this->data['lead_name'] ?? null;
 
+        // LF-100637 — o nome é o que foi escrito no formulário, não o da lead.
+        if (! empty($this->data['contacts_unconfirmed'])) {
+            return 'Pedido de Financiamento por Confirmar';
+        }
+
         // Repeat request on a lead someone already works (see FinanciamentoController::store).
         if (! empty($this->data['assigned_name'])) {
             return $name

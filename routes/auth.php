@@ -21,12 +21,14 @@ Route::middleware('guest')->group(function () {
         ->name('password.request');
 
     Route::post('recuperar-password', [PasswordResetLinkController::class, 'store'])
+        ->middleware('throttle:password-reset-request')
         ->name('password.email');
 
     Route::get('redefinir-password/{token}', [NewPasswordController::class, 'create'])
         ->name('password.reset');
 
     Route::post('redefinir-password', [NewPasswordController::class, 'store'])
+        ->middleware('throttle:password-reset-submit')
         ->name('password.store');
 });
 
@@ -66,3 +68,9 @@ Route::middleware('auth')->group(function () {
     Route::post('sair', [AuthenticatedSessionController::class, 'destroy'])
         ->name('logout');
 });
+
+// LF-100558 — quem está na sessão agora (ou null), para a guarda do botão
+// Voltar. Fora dos grupos de propósito: tem de responder também sem sessão.
+Route::get('sessao/utilizador', [AuthenticatedSessionController::class, 'current'])
+    ->middleware('throttle:session-user')
+    ->name('session.user');

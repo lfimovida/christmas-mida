@@ -33,6 +33,7 @@ class ProfileTest extends TestCase
 
     public function test_profile_information_can_be_updated(): void
     {
+        \Illuminate\Support\Facades\Notification::fake();
         $user = User::factory()->create();
 
         $response = $this
@@ -42,15 +43,19 @@ class ProfileTest extends TestCase
                 'email' => 'test@example.com',
             ]);
 
+        // LF-100154 — o email novo fica à espera do link (pending_email); a
+        // conta continua no antigo, verificada (ver EmailVerificationEnforcementTest).
         $response
             ->assertSessionHasNoErrors()
             ->assertRedirect('/perfil');
 
+        $originalEmail = $user->email;
         $user->refresh();
 
         $this->assertSame('Test User', $user->name);
-        $this->assertSame('test@example.com', $user->email);
-        $this->assertNull($user->email_verified_at);
+        $this->assertSame($originalEmail, $user->email);
+        $this->assertSame('test@example.com', $user->pending_email);
+        $this->assertNotNull($user->email_verified_at);
     }
 
     public function test_email_verification_status_is_unchanged_when_the_email_address_is_unchanged(): void

@@ -31,7 +31,7 @@ const vpProps = (overrides = {}) => ({
 test('a página pública do Vida Pleno diz os limites de idade debaixo da data de nascimento', () => {
     const html = plain(renderPage(Page, vpProps()));
 
-    assert.match(html, /Data de nascimento da 1º Pessoa Segura\s*Idade entre 18 e 70 anos/);
+    assert.match(html, /Data de nascimento da 1.ª Pessoa Segura\s*Idade entre 18 e 70 anos/);
 });
 
 test('a página pública do Vida Pleno diz o capital mínimo', () => {

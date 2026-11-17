@@ -1,12 +1,13 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo } from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Head, Link, router, usePage } from '@inertiajs/react';
+import { Head, Link, router } from '@inertiajs/react';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 import { handleToast } from '@/Components/toast';
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 export default function Index({ auth, questionSet, submissions, users, allQuestionSets, selectedQuestionSetId, activeSetUserStatuses, initialTab, isViewer }) {
-    const { flash } = usePage().props;
     const [activeTab, setActiveTab] = useState(isViewer ? 'submissions' : (initialTab || 'users'));
     const [selectedUsers, setSelectedUsers] = useState([]);
     const [userFilterType, setUserFilterType] = useState('all'); // 'all', 'Consultant', 'TeamDirector', 'JuniorDistrictDirector'
@@ -78,22 +79,6 @@ export default function Index({ auth, questionSet, submissions, users, allQuesti
         }
     };
 
-    // Handle flash messages
-    useEffect(() => {
-        if (flash?.success) {
-            handleToast({
-                type: 'success',
-                message: flash.success,
-            });
-        }
-        if (flash?.error) {
-            handleToast({
-                type: 'error',
-                message: flash.error,
-            });
-        }
-    }, [flash]);
-
     const handleCloseQuestionSet = () => {
         if (!window.confirm('Tem a certeza que quer fechar este conjunto de perguntas? Não poderá enviar mais formulários com ele, mas as submissões existentes serão mantidas.')) return;
         router.post(route('post-training-followup.close', questionSet.id), {}, { preserveScroll: true });
@@ -158,7 +143,7 @@ export default function Index({ auth, questionSet, submissions, users, allQuesti
             reviewed: 'Revisado',
         };
         return (
-            <span className={`px-2 py-1 rounded-full text-xs font-semibold ${colors[status] || 'bg-gray-100 text-gray-800'}`}>
+            <span className={`px-2 py-1 rounded-full text-xs font-semibold ${colors[status] || 'bg-neutral-50 text-neutral-900'}`}>
                 {labels[status] || status}
             </span>
         );
@@ -171,7 +156,7 @@ export default function Index({ auth, questionSet, submissions, users, allQuesti
             <div className="py-6 sm:py-12">
                 <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
                     <div className="flex justify-between items-center mb-6">
-                        <h2 className="font-semibold text-2xl text-gray-800 leading-tight">
+                        <h2 className="font-semibold text-2xl text-neutral-900 leading-tight">
                             Acompanhamento Pós-Formação
                         </h2>
                         {!isViewer && (
@@ -181,15 +166,11 @@ export default function Index({ auth, questionSet, submissions, users, allQuesti
                                         Fechar Conjunto
                                     </SecondaryButton>
                                 )}
-                                <Link href={route('post-training-followup.create')}>
-                                    <SecondaryButton>
-                                        {questionSet ? 'Editar Perguntas' : 'Criar Perguntas'}
-                                    </SecondaryButton>
-                                </Link>
+                                <SecondaryButton href={route('post-training-followup.create')}>
+                                    {questionSet ? 'Editar Perguntas' : 'Criar Perguntas'}
+                                </SecondaryButton>
                                 {questionSet && (
-                                    <Link href={route('post-training-followup.record.create')}>
-                                        <PrimaryButton>Registar Acompanhamento</PrimaryButton>
-                                    </Link>
+                                    <PrimaryButton href={route('post-training-followup.record.create')}>Registar Acompanhamento</PrimaryButton>
                                 )}
                             </div>
                         )}
@@ -202,10 +183,10 @@ export default function Index({ auth, questionSet, submissions, users, allQuesti
                                 <div className="flex-1">
                                     <h3 className="font-semibold text-lg mb-2">{questionSet.name}</h3>
                                     {questionSet.description && (
-                                        <p className="text-gray-600 mb-4">{questionSet.description}</p>
+                                        <p className="text-neutral-700 mb-4">{questionSet.description}</p>
                                     )}
                                     {questionSet.active_version && (
-                                        <div className="text-sm text-gray-500">
+                                        <div className="text-sm text-neutral-600">
                                             Versão {questionSet.active_version.version_number} - {questionSet.active_version.questions?.length || 0} perguntas
                                         </div>
                                     )}
@@ -216,7 +197,7 @@ export default function Index({ auth, questionSet, submissions, users, allQuesti
 
                     {/* Tabs */}
                     <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg mb-6">
-                        <div className="border-b border-gray-200">
+                        <div className="border-b border-neutral-100">
                             <nav className="flex -mb-px">
                                 {!isViewer && (
                                     <button
@@ -224,7 +205,7 @@ export default function Index({ auth, questionSet, submissions, users, allQuesti
                                         className={`px-6 py-4 text-sm font-medium border-b-2 ${
                                             activeTab === 'users'
                                                 ? 'border-primary text-primary'
-                                                : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
+                                                : 'border-transparent text-neutral-600 hover:text-neutral-800 hover:border-neutral-200'
                                         }`}
                                     >
                                         Utilizadores
@@ -235,7 +216,7 @@ export default function Index({ auth, questionSet, submissions, users, allQuesti
                                     className={`px-6 py-4 text-sm font-medium border-b-2 ${
                                         activeTab === 'submissions'
                                             ? 'border-primary text-primary'
-                                            : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
+                                            : 'border-transparent text-neutral-600 hover:text-neutral-800 hover:border-neutral-200'
                                     }`}
                                 >
                                     Submissões
@@ -246,14 +227,14 @@ export default function Index({ auth, questionSet, submissions, users, allQuesti
                         {/* Users Tab */}
                         {activeTab === 'users' && questionSet?.active_version && (
                             <div className="p-6">
-                                <div className="mb-4 rounded-md border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-800">
+                                <div className="mb-4 rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-800">
                                     Esta lista mostra apenas formandos que terminaram a formação nos últimos 30 dias. Passada essa janela, o acompanhamento pós-formação deixa de estar disponível e o utilizador não aparece aqui.
                                 </div>
                                 <form onSubmit={handleSendForm}>
                                     {/* Filters */}
                                     <div className="mb-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                                         <div>
-                                            <label className="block text-sm font-medium text-gray-700 mb-2">
+                                            <label className="block text-sm font-medium text-neutral-800 mb-2">
                                                 Pesquisar
                                             </label>
                                             <input
@@ -261,17 +242,17 @@ export default function Index({ auth, questionSet, submissions, users, allQuesti
                                                 value={userSearchQuery}
                                                 onChange={(e) => setUserSearchQuery(e.target.value)}
                                                 placeholder="Nome ou email"
-                                                className="w-full border-gray-300 focus:border-primary focus:ring-primary rounded-md shadow-sm"
+                                                className={cn(fieldClass(), "w-full")}
                                             />
                                         </div>
                                         <div>
-                                            <label className="block text-sm font-medium text-gray-700 mb-2">
+                                            <label className="block text-sm font-medium text-neutral-800 mb-2">
                                                 Tipo de Utilizador
                                             </label>
                                             <select
                                                 value={userFilterType}
                                                 onChange={(e) => setUserFilterType(e.target.value)}
-                                                className="w-full border-gray-300 focus:border-primary focus:ring-primary rounded-md shadow-sm"
+                                                className={cn(fieldClass(), "pr-10 w-full")}
                                             >
                                                 <option value="all">Todos</option>
                                                 <option value="Consultant">Consultor</option>
@@ -280,13 +261,13 @@ export default function Index({ auth, questionSet, submissions, users, allQuesti
                                             </select>
                                         </div>
                                         <div>
-                                            <label className="block text-sm font-medium text-gray-700 mb-2">
+                                            <label className="block text-sm font-medium text-neutral-800 mb-2">
                                                 Estado
                                             </label>
                                             <select
                                                 value={userFilterStatus}
                                                 onChange={(e) => setUserFilterStatus(e.target.value)}
-                                                className="w-full border-gray-300 focus:border-primary focus:ring-primary rounded-md shadow-sm"
+                                                className={cn(fieldClass(), "pr-10 w-full")}
                                             >
                                                 <option value="all">Todos</option>
                                                 <option value="not_sent">Não Enviado</option>
@@ -297,7 +278,7 @@ export default function Index({ auth, questionSet, submissions, users, allQuesti
                                             <button
                                                 type="button"
                                                 onClick={handleSelectAll}
-                                                className="text-sm text-primary hover:text-accent font-medium"
+                                                className="text-sm text-primary hover:text-accent-ink font-medium"
                                             >
                                                 {filteredUsers.filter(u => !submissionUserIds.includes(u.id)).length > 0 &&
                                                     filteredUsers.filter(u => !submissionUserIds.includes(u.id)).every(u => selectedUsers.includes(u.id))
@@ -310,35 +291,35 @@ export default function Index({ auth, questionSet, submissions, users, allQuesti
                                     {/* Users List */}
                                     <div className="mb-4">
                                         <div className="flex justify-between items-center mb-3">
-                                            <label className="block text-sm font-medium text-gray-700">
+                                            <label className="block text-sm font-medium text-neutral-800">
                                                 Utilizadores ({selectedUsers.length} selecionados de {filteredUsers.length})
                                             </label>
                                         </div>
-                                        <div className="border border-gray-300 rounded-lg overflow-hidden max-h-96 overflow-y-auto">
+                                        <div className="border border-neutral-200 rounded-lg overflow-hidden max-h-96 overflow-y-auto">
                                             {filteredUsers.length > 0 ? (
-                                                <table className="min-w-full divide-y divide-gray-200">
-                                                    <thead className="bg-gray-50">
+                                                <table className="min-w-full divide-y divide-neutral-100">
+                                                    <thead className="bg-neutral-50">
                                                         <tr>
                                                             <th className="px-4 py-3 text-left w-12">
                                                                 <input
                                                                     type="checkbox"
                                                                     checked={filteredUsers.filter(u => !submissionUserIds.includes(u.id)).length > 0 && filteredUsers.filter(u => !submissionUserIds.includes(u.id)).every(u => selectedUsers.includes(u.id))}
                                                                     onChange={handleSelectAll}
-                                                                    className="rounded border-gray-300 text-primary focus:ring-primary"
+                                                                    className="rounded-none border-neutral-200 text-primary focus:ring-primary"
                                                                 />
                                                             </th>
-                                                            <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">
+                                                            <th className="px-4 py-3 text-left text-xs font-medium text-neutral-600 uppercase">
                                                                 Utilizador
                                                             </th>
-                                                            <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">
+                                                            <th className="px-4 py-3 text-left text-xs font-medium text-neutral-600 uppercase">
                                                                 Tipo
                                                             </th>
-                                                            <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">
+                                                            <th className="px-4 py-3 text-left text-xs font-medium text-neutral-600 uppercase">
                                                                 Estado
                                                             </th>
                                                         </tr>
                                                     </thead>
-                                                    <tbody className="bg-white divide-y divide-gray-200">
+                                                    <tbody className="bg-white divide-y divide-neutral-100">
                                                         {filteredUsers.map((user) => {
                                                             const hasReceived = submissionUserIds.includes(user.id);
                                                             const submissionStatus = userSubmissionStatus[user.id];
@@ -346,7 +327,7 @@ export default function Index({ auth, questionSet, submissions, users, allQuesti
                                                             return (
                                                                 <tr
                                                                     key={user.id}
-                                                                    className={hasReceived ? 'bg-gray-50 opacity-60' : 'hover:bg-gray-50 cursor-pointer'}
+                                                                    className={hasReceived ? 'bg-neutral-50 opacity-60' : 'hover:bg-neutral-50 cursor-pointer'}
                                                                     onClick={() => !hasReceived && handleUserToggle(user.id)}
                                                                 >
                                                                     <td className="px-4 py-3 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
@@ -355,15 +336,15 @@ export default function Index({ auth, questionSet, submissions, users, allQuesti
                                                                             checked={selectedUsers.includes(user.id)}
                                                                             onChange={() => handleUserToggle(user.id)}
                                                                             disabled={hasReceived}
-                                                                            className="rounded border-gray-300 text-primary focus:ring-primary disabled:opacity-40 disabled:cursor-not-allowed"
+                                                                            className="rounded-none border-neutral-200 text-primary focus:ring-primary disabled:opacity-40 disabled:cursor-not-allowed"
                                                                         />
                                                                     </td>
                                                                     <td className="px-4 py-3 whitespace-nowrap">
-                                                                        <div className="text-sm font-medium text-gray-900">{user.name}</div>
-                                                                        <div className="text-sm text-gray-500">{user.email}</div>
+                                                                        <div className="text-sm font-medium text-neutral-900">{user.name}</div>
+                                                                        <div className="text-sm text-neutral-600">{user.email}</div>
                                                                     </td>
                                                                     <td className="px-4 py-3 whitespace-nowrap">
-                                                                        <span className="text-xs px-2 py-1 rounded bg-gray-100 text-gray-700">
+                                                                        <span className="text-xs px-2 py-1 rounded-lg bg-neutral-50 text-neutral-800">
                                                                             {user.role}
                                                                         </span>
                                                                     </td>
@@ -379,7 +360,7 @@ export default function Index({ auth, questionSet, submissions, users, allQuesti
                                                                                 </span>
                                                                             )
                                                                         ) : (
-                                                                            <span className="text-xs px-2 py-1 rounded-full bg-gray-100 text-gray-800 font-semibold">
+                                                                            <span className="text-xs px-2 py-1 rounded-full bg-neutral-50 text-neutral-900 font-semibold">
                                                                                 Não recebeu
                                                                             </span>
                                                                         )}
@@ -391,7 +372,7 @@ export default function Index({ auth, questionSet, submissions, users, allQuesti
                                                 </table>
                                             ) : (
                                                 <div className="p-4">
-                                                    <p className="text-sm text-gray-500 text-center py-4">
+                                                    <p className="text-sm text-neutral-600 text-center py-4">
                                                         Nenhum utilizador encontrado com os filtros selecionados.
                                                     </p>
                                                 </div>
@@ -412,7 +393,7 @@ export default function Index({ auth, questionSet, submissions, users, allQuesti
                         )}
 
                         {activeTab === 'users' && !questionSet?.active_version && (
-                            <div className="p-6 text-center text-gray-500">
+                            <div className="p-6 text-center text-neutral-600">
                                 Por favor, crie um conjunto de perguntas primeiro para poder enviar formulários.
                             </div>
                         )}
@@ -430,7 +411,7 @@ export default function Index({ auth, questionSet, submissions, users, allQuesti
                                                 { question_set_id: e.target.value || undefined, tab: 'submissions' },
                                                 { preserveState: false }
                                             )}
-                                            className="border-gray-300 focus:border-primary focus:ring-primary rounded-md shadow-sm text-sm"
+                                            className={cn(fieldClass(), "pr-10")}
                                         >
                                             <option value="">Todos os conjuntos</option>
                                             {allQuestionSets.map(qs => (
@@ -442,45 +423,45 @@ export default function Index({ auth, questionSet, submissions, users, allQuesti
                                     )}
                                 </div>
                                 {submissions.data?.length === 0 ? (
-                                    <div className="text-center text-gray-500 py-8">
+                                    <div className="text-center text-neutral-600 py-8">
                                         Nenhuma submissão encontrada.
                                     </div>
                                 ) : (
                                     <div className="overflow-x-auto">
-                                        <table className="min-w-full divide-y divide-gray-200">
-                                            <thead className="bg-gray-50">
+                                        <table className="min-w-full divide-y divide-neutral-100">
+                                            <thead className="bg-neutral-50">
                                                 <tr>
                                                     <th className="px-4 py-3 w-8"></th>
-                                                    <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">
+                                                    <th className="px-4 py-3 text-left text-xs font-medium text-neutral-600 uppercase">
                                                         Utilizador
                                                     </th>
-                                                    <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">
+                                                    <th className="px-4 py-3 text-left text-xs font-medium text-neutral-600 uppercase">
                                                         Conjunto
                                                     </th>
-                                                    <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">
+                                                    <th className="px-4 py-3 text-left text-xs font-medium text-neutral-600 uppercase">
                                                         Data Envio
                                                     </th>
-                                                    <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">
+                                                    <th className="px-4 py-3 text-left text-xs font-medium text-neutral-600 uppercase">
                                                         Estado
                                                     </th>
-                                                    <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">
+                                                    <th className="px-4 py-3 text-left text-xs font-medium text-neutral-600 uppercase">
                                                         Ações
                                                     </th>
                                                 </tr>
                                             </thead>
-                                            <tbody className="bg-white divide-y divide-gray-200">
+                                            <tbody className="bg-white divide-y divide-neutral-100">
                                                 {submissions.data?.map((submission) => {
                                                     const isExpanded = expandedSubmissions.has(submission.id);
                                                     const answers = submission.answers || [];
                                                     const sortedAnswers = [...answers].sort((a, b) => (a.question?.order ?? 0) - (b.question?.order ?? 0));
                                                     return (
                                                         <React.Fragment key={submission.id}>
-                                                            <tr className="hover:bg-gray-50">
+                                                            <tr className="hover:bg-neutral-50">
                                                                 <td className="px-4 py-3 w-8">
                                                                     {sortedAnswers.length > 0 && (
                                                                         <button
                                                                             onClick={() => toggleSubmission(submission.id)}
-                                                                            className="text-gray-400 hover:text-gray-600 transition-transform duration-150"
+                                                                            className="text-neutral-600 hover:text-neutral-700 transition-transform duration-150"
                                                                             style={{ transform: isExpanded ? 'rotate(90deg)' : 'none' }}
                                                                         >
                                                                             ▶
@@ -488,37 +469,35 @@ export default function Index({ auth, questionSet, submissions, users, allQuesti
                                                                     )}
                                                                 </td>
                                                                 <td className="px-4 py-3 whitespace-nowrap">
-                                                                    <div className="text-sm font-medium text-gray-900">{submission.user?.name}</div>
-                                                                    <div className="text-sm text-gray-500">{submission.user?.email}</div>
+                                                                    <div className="text-sm font-medium text-neutral-900">{submission.user?.name}</div>
+                                                                    <div className="text-sm text-neutral-600">{submission.user?.email}</div>
                                                                 </td>
-                                                                <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-500">
+                                                                <td className="px-4 py-3 whitespace-nowrap text-sm text-neutral-600">
                                                                     <div>{submission.version?.question_set?.name}</div>
                                                                 </td>
-                                                                <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-500">
+                                                                <td className="px-4 py-3 whitespace-nowrap text-sm text-neutral-600">
                                                                     {new Date(submission.sent_at).toLocaleDateString('pt-PT')}
                                                                 </td>
                                                                 <td className="px-4 py-3 whitespace-nowrap">{getStatusBadge(submission.status)}</td>
                                                                 <td className="px-4 py-3 whitespace-nowrap text-sm">
-                                                                    <Link href={route('post-training-followup.submission.show', submission.id)}>
-                                                                        <SecondaryButton className="text-xs">Ver Detalhes</SecondaryButton>
-                                                                    </Link>
+                                                                    <SecondaryButton href={route('post-training-followup.submission.show', submission.id)} className="text-xs">Ver Detalhes</SecondaryButton>
                                                                 </td>
                                                             </tr>
                                                             {isExpanded && (
-                                                                <tr className="bg-gray-50">
+                                                                <tr className="bg-neutral-50">
                                                                     <td></td>
                                                                     <td colSpan={5} className="px-4 py-4">
                                                                         <div className="space-y-4">
                                                                             {sortedAnswers.map((answer, idx) => (
                                                                                 <div key={answer.id} className="border-l-4 border-primary pl-4">
-                                                                                    <p className="text-xs font-semibold text-gray-500 uppercase mb-1">
+                                                                                    <p className="text-xs font-semibold text-neutral-600 uppercase mb-1">
                                                                                         Pergunta {idx + 1}
                                                                                     </p>
-                                                                                    <p className="text-sm font-medium text-gray-800 mb-1">
+                                                                                    <p className="text-sm font-medium text-neutral-900 mb-1">
                                                                                         {answer.question?.question_text}
                                                                                     </p>
-                                                                                    <p className="text-sm text-gray-600 whitespace-pre-wrap">
-                                                                                        {answer.answer_text || <span className="italic text-gray-400">Sem resposta</span>}
+                                                                                    <p className="text-sm text-neutral-700 whitespace-pre-wrap">
+                                                                                        {answer.answer_text || <span className="italic text-neutral-600">Sem resposta</span>}
                                                                                     </p>
                                                                                 </div>
                                                                             ))}

@@ -1,10 +1,16 @@
 import { Head, Link, router, useForm } from "@inertiajs/react";
 import { useState } from "react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 export default function SimulationsIndex({ auth, simulations, activeTab = 'my', canAssign = false, users = [] }) {
     const isMockMode = auth?.user?.roles?.includes('Trainee') || false;
-    const [currentTab, setCurrentTab] = useState(activeTab);
+    // LF-1156 — o separador vem SEMPRE do servidor. Antes era estado local, que
+    // mudava no clique enquanto `simulations` ainda eram as do separador anterior:
+    // o cartão «público» chamava route(..., undefined) (sem token), o Ziggy lançava
+    // e a página ficava em branco até recarregar.
+    const currentTab = activeTab;
     const [assigningId, setAssigningId] = useState(null);
 
     const formatDate = (dateString) => {
@@ -43,7 +49,7 @@ export default function SimulationsIndex({ auth, simulations, activeTab = 'my', 
     };
 
     const handleTabChange = (tab) => {
-        setCurrentTab(tab);
+        if (tab === currentTab) return;
         router.get(route("simulations.index"), { tab }, {
             preserveState: true,
             preserveScroll: true,
@@ -63,38 +69,38 @@ export default function SimulationsIndex({ auth, simulations, activeTab = 'my', 
     const renderSimulationCard = (simulation) => (
         <div
             key={simulation.id}
-            className="border-2 border-gray-200 rounded-lg p-4 hover:border-lf-blue transition-colors"
+            className="border-2 border-neutral-100 rounded-lg p-4 hover:border-primary transition-colors"
         >
             <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
                 <div className="flex-1">
                     <h3 className="font-bold text-lg text-primary">
                         {getSimulationTypeName(simulation.simulation_type)}
                     </h3>
-                    <p className="text-sm text-gray-600">
+                    <p className="text-sm text-neutral-700">
                         Criada em: {formatDate(simulation.created_at)}
                     </p>
                     {simulation.premium_fractioned && (
-                        <p className="text-sm text-gray-600">
+                        <p className="text-sm text-neutral-700">
                             Prémio: {formatCurrency(simulation.premium_fractioned)}
                         </p>
                     )}
                     {currentTab === 'public' && (
                         <>
                             {simulation.email && (
-                                <p className="text-sm text-gray-600">
+                                <p className="text-sm text-neutral-700">
                                     Email: {simulation.email}
                                 </p>
                             )}
                             {simulation.phone && (
-                                <p className="text-sm text-gray-600">
+                                <p className="text-sm text-neutral-700">
                                     Telefone: {simulation.phone}
                                 </p>
                             )}
-                            <p className="text-sm text-gray-600">
+                            <p className="text-sm text-neutral-700">
                                 Deseja ser contactado: {simulation.wants_contact ? (
                                     <span className="text-green-600 font-semibold">✓ Sim</span>
                                 ) : (
-                                    <span className="text-gray-500">✗ Não</span>
+                                    <span className="text-neutral-600">✗ Não</span>
                                 )}
                             </p>
                             {simulation.assigned_to && (
@@ -107,7 +113,7 @@ export default function SimulationsIndex({ auth, simulations, activeTab = 'my', 
                                     {assigningId === simulation.id ? (
                                         <div className="flex items-center gap-2">
                                             <select
-                                                className="text-sm border rounded px-2 py-1"
+                                                className={cn(fieldClass(), "pr-10")}
                                                 defaultValue={simulation.assigned_id || ''}
                                                 onChange={(e) => handleAssign(simulation.id, e.target.value)}
                                             >
@@ -118,7 +124,7 @@ export default function SimulationsIndex({ auth, simulations, activeTab = 'my', 
                                             </select>
                                             <button
                                                 onClick={() => setAssigningId(null)}
-                                                className="text-gray-500 hover:text-gray-700 text-sm"
+                                                className="text-neutral-600 hover:text-neutral-800 text-sm"
                                             >
                                                 Cancelar
                                             </button>
@@ -136,12 +142,11 @@ export default function SimulationsIndex({ auth, simulations, activeTab = 'my', 
                         </>
                     )}
                 </div>
+                {/* LF-100637 — sempre a página interna: a pública já não mostra os
+                    dados do formulário. */}
                 <Link
-                    href={currentTab === 'public' 
-                        ? route("simulation.view.public", simulation.public_token)
-                        : route("simulation.view", simulation.id)
-                    }
-                    className="bg-lf-blue hover:bg-lf-orange text-white px-6 py-2 rounded-full font-bold transition-colors text-center whitespace-nowrap"
+                    href={route("simulation.view", simulation.id)}
+                    className="bg-primary hover:bg-primary-hover text-white px-6 py-2 rounded-full font-bold transition-colors text-center whitespace-nowrap"
                 >
                     VER DETALHES
                 </Link>
@@ -155,7 +160,7 @@ export default function SimulationsIndex({ auth, simulations, activeTab = 'my', 
             <AuthenticatedLayout
                 user={auth.user}
                 header={
-                    <h2 className="font-semibold text-xl text-gray-800 leading-tight">
+                    <h2 className="font-semibold text-xl text-neutral-900 leading-tight">
                         Simulações
                     </h2>
                 }
@@ -178,20 +183,29 @@ export default function SimulationsIndex({ auth, simulations, activeTab = 'my', 
                         )}
                         
                         <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg">
-                            <div className="p-6 text-gray-900">
-                                <h1 className="text-3xl font-bold text-primary mb-8">
-                                    Simulações
-                                </h1>
+                            <div className="p-6 text-neutral-900">
+                                <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-2 mb-8">
+                                    <h1 className="text-3xl font-bold text-primary">
+                                        Simulações
+                                    </h1>
+                                    {/* LF-1404 — seguros e crédito, do próprio e da equipa. */}
+                                    <Link
+                                        href={route("simulations.history")}
+                                        className="text-sm font-bold text-primary hover:underline"
+                                    >
+                                        Histórico de simulações (seguros e crédito)
+                                    </Link>
+                                </div>
 
                                 {/* Tabs */}
-                                <div className="mb-6 border-b border-gray-200">
+                                <div className="mb-6 border-b border-neutral-100">
                                     <nav className="flex space-x-8" aria-label="Tabs">
                                         <button
                                             onClick={() => handleTabChange('my')}
                                             className={`py-4 px-1 border-b-2 font-medium text-sm ${
                                                 currentTab === 'my'
-                                                    ? 'border-lf-blue text-lf-blue'
-                                                    : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
+                                                    ? 'border-primary text-primary'
+                                                    : 'border-transparent text-neutral-600 hover:text-neutral-800 hover:border-neutral-200'
                                             }`}
                                         >
                                             As Minhas Simulações
@@ -200,8 +214,8 @@ export default function SimulationsIndex({ auth, simulations, activeTab = 'my', 
                                             onClick={() => handleTabChange('public')}
                                             className={`py-4 px-1 border-b-2 font-medium text-sm ${
                                                 currentTab === 'public'
-                                                    ? 'border-lf-blue text-lf-blue'
-                                                    : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
+                                                    ? 'border-primary text-primary'
+                                                    : 'border-transparent text-neutral-600 hover:text-neutral-800 hover:border-neutral-200'
                                             }`}
                                         >
                                             Simulações Públicas
@@ -212,7 +226,7 @@ export default function SimulationsIndex({ auth, simulations, activeTab = 'my', 
                                 {/* Content */}
                                 {simulations.data && simulations.data.length === 0 ? (
                                     <div className="text-center py-12">
-                                        <p className="text-gray-600 mb-4">
+                                        <p className="text-neutral-700 mb-4">
                                             {currentTab === 'my' 
                                                 ? "Ainda não realizou nenhuma simulação."
                                                 : "Não existem simulações públicas disponíveis."
@@ -221,7 +235,7 @@ export default function SimulationsIndex({ auth, simulations, activeTab = 'my', 
                                         {currentTab === 'my' && (
                                             <Link
                                                 href={route("simulate")}
-                                                className="inline-flex items-center rounded-full text-white text-sm font-bold bg-lf-blue uppercase px-6 py-3 hover:bg-lf-orange transition-colors"
+                                                className="inline-flex items-center rounded-full text-white text-sm font-bold bg-primary uppercase px-6 py-3 hover:bg-primary-hover transition-colors"
                                             >
                                                 Criar Simulação
                                             </Link>
@@ -240,10 +254,10 @@ export default function SimulationsIndex({ auth, simulations, activeTab = 'my', 
                                                             <Link
                                                                 key={index}
                                                                 href={url || "#"}
-                                                                className={`px-4 py-2 rounded ${
+                                                                className={`px-4 py-2 rounded-full ${
                                                                     link.active
-                                                                        ? "bg-lf-blue text-white"
-                                                                        : "bg-gray-200 text-gray-700 hover:bg-gray-300"
+                                                                        ? "bg-primary text-white"
+                                                                        : "bg-neutral-100 text-neutral-800 hover:bg-neutral-200"
                                                                 } ${!url ? "opacity-50 cursor-not-allowed" : ""}`}
                                                                 dangerouslySetInnerHTML={{ __html: link.label }}
                                                             />

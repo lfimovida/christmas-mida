@@ -183,7 +183,7 @@ class RealEstateCreditHandoff
                     'proposal_number' => $proposal->number,
                     'client_name' => $buyerName,
                     'submitted_by_name' => $actor->name,
-                    'detail_url' => url("/processos/detalhe/{$proposal->id}"),
+                    'detail_url' => url("/processos/detalhe/{$proposal->detailKey()}"),
                 ], $proposal->fresh(), null, $actor->id);
             } catch (\Throwable $e) {
                 Log::warning('Imobiliário → crédito: aviso de processo por atribuir não saiu', [
@@ -221,7 +221,13 @@ class RealEstateCreditHandoff
             return null;
         }
 
-        $lastHistory = $proposal->proposalStatusHistory()->latest('id')->first();
+        // LF-1628: the portal robot's entry/exit rows are not a change to the credit process
+        $lastHistory = $proposal->proposalStatusHistory()
+            ->where(fn ($q) => $q->whereNotNull('user_id')
+                ->orWhereNull('description')
+                ->orWhere('description', 'not like', addcslashes(\App\Services\PortalRobot\PortalRobotHistory::PREFIX, '\\%_') . '%'))
+            ->where(fn ($q) => \App\Services\WhatsAppConsentHistory::excludePrefixes($q, [\App\Services\WhatsAppConsentHistory::PREFIX]))
+            ->latest('id')->first();
 
         return [
             'id' => $proposal->id,
@@ -241,7 +247,7 @@ class RealEstateCreditHandoff
                 : null,
             'created_at_formatted' => $proposal->created_at?->format('d-m-Y H:i'),
             'last_change_formatted' => $lastHistory?->created_at?->format('d-m-Y H:i'),
-            'detail_url' => route('process.detail', ['processId' => $proposal->id]),
+            'detail_url' => route('process.detail', ['processId' => $proposal->detailKey()]),
         ];
     }
 }

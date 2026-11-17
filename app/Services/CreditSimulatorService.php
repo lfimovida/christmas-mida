@@ -17,6 +17,13 @@ class CreditSimulatorService
 {
     public const COLUMN_LABEL = 'Estimativa L&F';
 
+    /**
+     * LF-1163 — proveniência de uma célula «Impostos de escritura» do Mapa de
+     * Simulações calculada com deedTaxesBreakdown() (e não escrita à mão).
+     * Espelho de SIM_TAX_SOURCE_CALCULATED em resources/js/lib/simulationMap.js.
+     */
+    public const DEED_TAXES_SOURCE = 'calculado_lf';
+
     // LF-14 — tipo de financiamento. O cálculo dos impostos da ESCRITURA varia:
     //  - aquisição: paga IMT + Selo verba 1.1 sobre o valor de aquisição;
     //  - transferência (mudança de banco) e medida 100%: NÃO há compra de imóvel
@@ -104,6 +111,22 @@ class CreditSimulatorService
         }
 
         return $options;
+    }
+
+    /**
+     * LF-1726 — o prazo máximo (anos) que os simuladores de crédito aceitam:
+     * `credit_simulator.max_term_years` (40 por omissão, também quando o valor
+     * é ilegível), nunca acima do teto do segurador.
+     */
+    public static function maxTermYears(): int
+    {
+        $configured = (int) config('credit_simulator.max_term_years', 40);
+        if ($configured < 1) {
+            // Valor ilegível no ambiente (ex.: gralha → 0): o padrão, nunca «1 ano».
+            $configured = 40;
+        }
+
+        return max(1, min(\App\Services\Insurance\RealVidaHabitacaoSimulator::MAX_TERM_YEARS, $configured));
     }
 
     /**
@@ -505,6 +528,56 @@ class CreditSimulatorService
         string $financingType = self::FINANCING_ACQUISITION
     ): float {
         return round(array_sum(self::deedTaxesBreakdown($loanAmount, $acquisitionValue, $years, $financingType)), 2);
+    }
+
+    /**
+     * LF-1163 — os impostos de escritura com os PRESSUPOSTOS por extenso, para
+     * quem os mostra a uma pessoa: a célula do Mapa de Simulações e a Mida.
+     *
+     * É deedTaxesBreakdown() — a mesma tabela de IMT e as mesmas taxas de Selo
+     * que o simulador público usa, lidas de Administração → Simulador de
+     * Crédito (apply()). Nenhuma segunda tabela. O que o simulador não modela
+     * (2.ª habitação, IMT Jovem, Açores/Madeira) fica dito nos pressupostos.
+     *
+     * @return array{total: float, imt: float, selo_aquisicao: float, selo_credito: float, assumptions: array<int, string>, estimated: bool}
+     */
+    public static function deedTaxesQuote(
+        float $loanAmount,
+        ?float $acquisitionValue,
+        int $years,
+        string $financingType = self::FINANCING_ACQUISITION
+    ): array {
+        CreditSimulatorSettings::apply();
+
+        $parts = self::deedTaxesBreakdown($loanAmount, $acquisitionValue, $years, $financingType);
+        $selo = config('credit_simulator.selo');
+        $creditPct = $years >= 5 ? $selo['credito_pct_5_ou_mais_anos'] : $selo['credito_pct_ate_5_anos'];
+
+        $assumptions = [];
+        if ($financingType === self::FINANCING_MEASURE_100) {
+            // Há compra, mas a decisão da L&F (LF-14) tira-lhe os dois impostos.
+            $assumptions[] = self::financingTypeLabel($financingType) . ': sem IMT nem Imposto do Selo da aquisição, só o Imposto do Selo sobre o crédito.';
+        } elseif (! self::paysAcquisitionTaxes($financingType)) {
+            $assumptions[] = self::financingTypeLabel($financingType) . ': sem compra a tributar, só o Imposto do Selo sobre o crédito.';
+        } elseif ($acquisitionValue === null || $acquisitionValue <= 0) {
+            $assumptions[] = 'Sem valor de aquisição: só o Imposto do Selo sobre o crédito.';
+        } else {
+            $assumptions[] = 'IMT de habitação própria e permanente, Continente (2.ª habitação, IMT Jovem e regiões autónomas não considerados).';
+            $assumptions[] = 'Imposto do Selo de ' . self::fmtPct((float) $selo['aquisicao_pct']) . '% sobre a aquisição.';
+        }
+        if ($loanAmount > 0 && $years > 0) {
+            $assumptions[] = 'Imposto do Selo de ' . self::fmtPct((float) $creditPct) . '% sobre o crédito (prazo de ' . $years . ' anos).';
+        }
+
+        return [
+            'total' => round(array_sum($parts), 2),
+            'imt' => round($parts['imt'], 2),
+            'selo_aquisicao' => round($parts['selo_aquisicao'], 2),
+            'selo_credito' => round($parts['selo_credito'], 2),
+            'assumptions' => $assumptions,
+            // Enquanto a L&F não confirmar a tabela em vigor, é uma estimativa.
+            'estimated' => ! CreditSimulatorSettings::confirmationHolds(),
+        ];
     }
 
     /** Percentagem no formato PT do mapa ("3,65"). */

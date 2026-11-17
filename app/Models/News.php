@@ -65,16 +65,19 @@ class News extends Model
         $diffInDays = round($givenDate->diffInDays($currentDate));
         $diffInYears = round($givenDate->diffInYears($currentDate));
 
+        // LF-100369 G11 — o cartão escreve «há {valor}»: sem «atrás» (era
+        // «há 1 anos atrás», plural errado e pleonasmo). «poucos instantes»
+        // para dar «há poucos instantes» em vez de «há agora».
         if ($diffInYears > 0) {
-            return $diffInYears . ' anos' . ($diffInYears > 1 ? 's' : '') . ' atrás';
+            return $diffInYears . ' ano' . ($diffInYears > 1 ? 's' : '');
         } elseif ($diffInDays > 0) {
-            return $diffInDays . ' dia' . ($diffInDays > 1 ? 's' : '') . ' atrás';
+            return $diffInDays . ' dia' . ($diffInDays > 1 ? 's' : '');
         } elseif ($diffInHours > 0) {
-            return $diffInHours . ' hora' . ($diffInHours > 1 ? 's' : '') . ' atrás';
+            return $diffInHours . ' hora' . ($diffInHours > 1 ? 's' : '');
         } elseif ($diffInMinutes > 0) {
-            return $diffInMinutes . ' minuto' . ($diffInMinutes > 1 ? 's' : '') . ' atrás';
+            return $diffInMinutes . ' minuto' . ($diffInMinutes > 1 ? 's' : '');
         } else {
-            return 'agora';
+            return 'poucos instantes';
         }
     }
 

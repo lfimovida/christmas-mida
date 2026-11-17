@@ -18,6 +18,13 @@ use Symfony\Component\HttpFoundation\HeaderUtils;
 
 class DocumentsController extends Controller
 {
+    private const MISSING_FILE_MESSAGE = 'Este documento já não tem ficheiro disponível. Contacte o suporte.';
+
+    private const PURGED_FILE_MESSAGE = 'Este documento foi removido ao abrigo do RGPD.';
+
+    // Same wording as AcademyConsultantContractService's unreadable-file error.
+    private const UNREADABLE_FILE_MESSAGE = 'Não foi possível abrir o ficheiro neste momento. Foi registado um erro; tente novamente mais tarde ou contacte o suporte.';
+
     /**
      * Display a listing of documents accessible by the current user
      */
@@ -129,7 +136,30 @@ class DocumentsController extends Controller
                 && IdentityDocumentAccess::allows($user, $this->documentProposal($document));
         }
 
+        // LF-1482 (revisão do #816): o CC e a Ficha BCFT dos intervenientes de
+        // um processo de imobiliário seguem a regra do PROCESSO, e só ela, como
+        // o CC do crédito acima. Os atalhos de baixo ($isAdmin, assignedUsers,
+        // is_public) davam-nos ao Coordenador Administrativo que não vê o
+        // processo (OWN_ONLY_ROLES no imobiliário).
+        if ($this->isRealEstateClientDocument($document)) {
+            return $user !== null && $this->userSeesRealEstateProcess($user, (int) $document->real_estate_process_id);
+        }
+
         return $this->canAccessDocumentByItsOwnRules($document, $user);
+    }
+
+    /** Um documento de um interveniente de um processo de imobiliário (LF-1482). */
+    private function isRealEstateClientDocument(Document $document): bool
+    {
+        return $document->real_estate_process_id !== null
+            && \App\Models\RealEstateProcess::clientDocumentKind($document->document_type) !== null;
+    }
+
+    /** O mesmo âmbito das listas e do detalhe dos processos de imobiliário. */
+    private function userSeesRealEstateProcess(\App\Models\User $user, int $processId): bool
+    {
+        return $user->hasAnyRole(\App\Models\RealEstateProcess::allowedRoles())
+            && \App\Models\RealEstateProcess::query()->visibleTo($user)->whereKey($processId)->exists();
     }
 
     /**
@@ -137,6 +167,18 @@ class DocumentsController extends Controller
      * CCDocumentController também serve. O CC de um candidato da Academia
      * (candidate_id) não é: esse segue as regras próprias desta porta.
      */
+    /** LF-100733: recibos de comissões e de vencimentos (vivem nos seus pagamentos). */
+    private const PAY_RECEIPT_TYPES = ['commission_receipt', 'salary_receipt'];
+
+    private function isPayReceiptDocument(Document $document): bool
+    {
+        // O tipo e a ligação nascem juntos (DocumentStorageService); a ligação
+        // cobre uma linha que tenha perdido o tipo.
+        return in_array($document->document_type, self::PAY_RECEIPT_TYPES, true)
+            || $document->commission_id !== null
+            || $document->salary_payment_id !== null;
+    }
+
     private function isClientIdentityDocument(Document $document): bool
     {
         return IdentityDocumentAccess::isIdentityDocument($document)
@@ -269,7 +311,8 @@ class DocumentsController extends Controller
         if ($proposal->creator_id === $user->id || $proposal->assigned_id === $user->id) {
             return true;
         }
-        $teamMemberIds = $user->getTeamMembers()->pluck('id')->toArray();
+        // LF-100264: só serve view() e download() — é VER, com a equipa de ver.
+        $teamMemberIds = $user->getTeamViewScope()->pluck('id')->toArray();
         return in_array($proposal->creator_id, $teamMemberIds, true)
             || in_array($proposal->assigned_id, $teamMemberIds, true);
     }
@@ -299,6 +342,10 @@ class DocumentsController extends Controller
 
             if (!$this->canAccessDocument($document, $user)) {
                 abort(403, 'Não tem permissão para visualizar este documento.');
+            }
+
+            if ($this->fileIsUnreadable($document)) {
+                return $this->fileUnavailable(self::UNREADABLE_FILE_MESSAGE, 500);
             }
 
             // Sensitive documents (identity docs + client-submitted required
@@ -331,7 +378,7 @@ class DocumentsController extends Controller
                 ]);
             }
 
-            abort(404, 'Ficheiro não encontrado.');
+            return $this->fileMissing($document);
         } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
             // Let genuine 403/404 responses through instead of masking them as 500.
             throw $e;
@@ -361,6 +408,10 @@ class DocumentsController extends Controller
                 abort(403, 'Não tem permissão para descarregar este documento.');
             }
 
+            if ($this->fileIsUnreadable($document)) {
+                return $this->fileUnavailable(self::UNREADABLE_FILE_MESSAGE, 500);
+            }
+
             // Sensitive documents are encrypted — decrypt and stream them as a
             // download.
             if ($document->encrypted && DocumentStorageService::diskFor($document->path)) {
@@ -378,7 +429,7 @@ class DocumentsController extends Controller
                 return Storage::disk($disk)->download($document->path, $this->friendlyDownloadName($document));
             }
 
-            abort(404, 'Ficheiro não encontrado.');
+            return $this->fileMissing($document);
         } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
             throw $e;
         } catch (\Exception $e) {
@@ -417,6 +468,19 @@ class DocumentsController extends Controller
                     ->orWhereNotNull('policyholder_id')
                     ->orWhereNotNull('insured_person_id')));
 
+        // LF-1482: os documentos dos intervenientes do imobiliário (CC, Ficha
+        // BCFT) também não — vivem no processo, com a regra dele. O whereNull
+        // pela mesma razão de cima: document_type NULL não pode esconder a linha.
+        $query->where(fn ($q) => $q->whereNull('real_estate_process_id')
+            ->orWhereNull('document_type')
+            ->orWhereNotIn('document_type', array_values(\App\Models\RealEstateProcess::CLIENT_DOCUMENT_TYPES)));
+
+        // LF-100733: nem os recibos de comissões e de vencimentos.
+        $query->where(fn ($q) => $q->whereNull('document_type')
+            ->orWhereNotIn('document_type', self::PAY_RECEIPT_TYPES))
+            ->whereNull('commission_id')
+            ->whereNull('salary_payment_id');
+
         // Filter by user if requested
         if ($request->has('user_id') && $request->user_id) {
             $query->whereHas('assignedUsers', function ($q) use ($request) {
@@ -424,12 +488,19 @@ class DocumentsController extends Controller
             });
         }
 
-        $documents = $query->orderBy('created_at', 'desc')->get();
+        // LF-100369 G8 — pesquisa por nome e paginação no servidor. Eram 2 051
+        // documentos numa só página (1,2 MB de HTML, 4 112 botões).
+        $search = trim((string) $request->input('q', ''));
+        if ($search !== '') {
+            $query->where('name', 'like', '%' . str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $search) . '%');
+        }
+
+        $documents = $query->orderBy('created_at', 'desc')->paginate(25)->withQueryString();
 
         // Get all users for filter dropdown
         $users = User::orderBy('name')->get(['id', 'name']);
 
-        $formattedDocuments = $documents->map(function ($doc) {
+        $formattedDocuments = $documents->getCollection()->map(function ($doc) {
             return [
                 'id' => $doc->id,
                 'name' => $doc->name,
@@ -451,8 +522,16 @@ class DocumentsController extends Controller
         });
 
         return Inertia::render('Documents/Index', [
-            'documents' => $formattedDocuments,
+            'documents' => $formattedDocuments->values(),
             'users' => $users,
+            'pagination' => [
+                'current_page' => $documents->currentPage(),
+                'last_page' => $documents->lastPage(),
+                'total' => $documents->total(),
+                'prev_url' => $documents->previousPageUrl(),
+                'next_url' => $documents->nextPageUrl(),
+            ],
+            'filters' => ['q' => $search, 'user_id' => $request->input('user_id')],
         ]);
     }
 
@@ -724,6 +803,23 @@ class DocumentsController extends Controller
             abort(404);
         }
 
+        // LF-1482: nem o CC / a Ficha BCFT de um interveniente do imobiliário.
+        // Atribuí-lo abria-o pela rota genérica (assignedUsers), e trocar-lhe o
+        // ficheiro escrevia bytes em claro numa linha encrypted=1. Remove-se no
+        // processo, que deixa a nota.
+        if ($this->isRealEstateClientDocument($document)) {
+            abort(404);
+        }
+
+        // LF-100733: o recibo de uma comissão ou de um vencimento também não é
+        // peça da biblioteca. Apagá-lo aqui deixava commission_receipts a
+        // apontar para nada, sem repor o estado, e passava por cima da regra
+        // do próprio recibo (o dono, DF ou CEO; nunca numa comissão paga,
+        // LF-100679 / LF-100421). Gere-se na página das comissões/vencimentos.
+        if ($this->isPayReceiptDocument($document)) {
+            abort(404);
+        }
+
         return $document;
     }
 
@@ -734,6 +830,7 @@ class DocumentsController extends Controller
     public function publicView($id)
     {
         $document = $this->findPubliclyServableDocument($id);
+        $this->abortIfUnreadable($document);
         // is_public is the authorization; the file itself sits on the private
         // disk (LF-100089) and is streamed from here, so an imóvel's public
         // brochure keeps working while its non-public siblings in the same
@@ -756,6 +853,7 @@ class DocumentsController extends Controller
     public function publicDownload($id)
     {
         $document = $this->findPubliclyServableDocument($id);
+        $this->abortIfUnreadable($document);
         $disk = DocumentStorageService::diskFor($document->path);
         if (!$disk) {
             abort(404, 'Ficheiro não encontrado.');
@@ -817,6 +915,134 @@ class DocumentsController extends Controller
             $name,
             str_replace('%', '', Str::ascii($name))
         );
+    }
+
+    /**
+     * The public routes have no screen to go back to: an unreadable file stays
+     * the logged 500 there.
+     */
+    private function abortIfUnreadable(Document $document): void
+    {
+        if ($this->fileIsUnreadable($document)) {
+            abort(500, self::UNREADABLE_FILE_MESSAGE);
+        }
+    }
+
+    /**
+     * A file the web user cannot read (typically written by root through
+     * artisan, or inside a root-owned 0700 folder where exists() says false)
+     * failed after this controller's try/catch: view as a logged 500, download
+     * and the public routes as a 200 dying mid-stream. A missing file is not
+     * this case (false); an existing-but-unreadable one is logged (ids and mode
+     * only, never the name) and true.
+     */
+    private function fileIsUnreadable(Document $document): bool
+    {
+        if (!$document->path) {
+            return false;
+        }
+
+        $disk = DocumentStorageService::diskFor($document->path);
+        if ($disk) {
+            $target = Storage::disk($disk)->path($document->path);
+        } else {
+            // exists() is false both for a missing file and for one behind a
+            // folder the web user cannot enter: only the second is our problem.
+            $target = dirname(Storage::disk(DocumentStorageService::DISK)->path($document->path));
+            if (!is_dir($target)) {
+                return false;
+            }
+        }
+
+        if ($this->isReadableFile($target)) {
+            return false;
+        }
+
+        Log::error('Document file exists but is not readable by the web user', [
+            'document_id' => $document->id,
+            'user_id' => Auth::id(),
+            'mode' => substr(sprintf('%o', @fileperms($target) ?: 0), -4),
+            'owner_uid' => @fileowner($target),
+            'process_uid' => function_exists('posix_geteuid') ? posix_geteuid() : null,
+        ]);
+
+        return true;
+    }
+
+    /**
+     * LF-100575: the row exists, the user may open it, but its file is gone.
+     * Logged by id (never the name or path) so the team learns which file to
+     * restore; the user gets a notice instead of a page that reads like a
+     * permissions problem. A row the RGPD withdrawal purged has no file on
+     * purpose: nothing to restore, so it is said and not logged.
+     */
+    private function fileMissing(Document $document)
+    {
+        if ($document->purged_at) {
+            return $this->fileUnavailable(self::PURGED_FILE_MESSAGE, 404);
+        }
+
+        Log::warning('Document file is missing', [
+            'document_id' => $document->id,
+            'user_id' => Auth::id(),
+        ]);
+
+        return $this->fileUnavailable(self::MISSING_FILE_MESSAGE, 404);
+    }
+
+    /**
+     * Answer a file that cannot be served where the user asked for it. A click
+     * on one of these plain links is a page navigation whose Referer is the
+     * screen holding the link: back there with the notice as a flash toast.
+     * With no Referer (a new tab opened with rel=noreferrer, a typed URL) there
+     * is no screen to go back to: the app's error page says it. A preview
+     * (iframe, image) would render a redirect, the whole app, inside the frame,
+     * and a browser that sends no Sec-Fetch-Dest may be such a preview: those
+     * get the sentence alone with the error status. The session's previous URL
+     * is deliberately not a fallback: it can be another document's preview or
+     * download.
+     */
+    private function fileUnavailable(string $message, int $status)
+    {
+        $request = request();
+        $isPage = $request->header('Sec-Fetch-Dest') === 'document';
+        $referer = $request->headers->get('referer');
+
+        if ($isPage && $referer
+            && $referer !== $request->fullUrl()
+            && parse_url($referer, PHP_URL_HOST) === $request->getHost()) {
+            return redirect()->to($referer)->with('error', $message);
+        }
+
+        if ($isPage) {
+            // No screen to go back to (new tab, typed URL): the app's own error
+            // page, with its way home.
+            return response()->view('errors.generic', [
+                'status' => $status,
+                'title' => 'Ficheiro indisponível',
+                'message' => $message,
+            ], $status);
+        }
+
+        return response(
+            '<!DOCTYPE html><html lang="pt-PT"><head><meta charset="utf-8">'
+                . '<meta name="viewport" content="width=device-width, initial-scale=1"></head>'
+                . '<body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;'
+                . 'padding:1rem;box-sizing:border-box;font-family:system-ui,sans-serif;color:#525252;text-align:center">'
+                . '<p style="margin:0">' . e($message) . '</p></body></html>',
+            $status,
+            [
+                'Content-Type' => 'text/html; charset=UTF-8',
+                'X-Content-Type-Options' => 'nosniff',
+                'Cache-Control' => 'private, no-cache, no-store, must-revalidate',
+            ]
+        );
+    }
+
+    /** Separado para os testes (como root, is_readable() é sempre verdadeiro). */
+    protected function isReadableFile(string $absolutePath): bool
+    {
+        return is_readable($absolutePath);
     }
 
     /**

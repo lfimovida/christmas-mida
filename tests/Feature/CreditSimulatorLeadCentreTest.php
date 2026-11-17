@@ -104,6 +104,113 @@ class CreditSimulatorLeadCentreTest extends TestCase
         ], $overrides));
     }
 
+    /** LF-100637 — o mesmo trust do /financiamento: um contacto só não altera a lead. */
+    public function test_a_submission_with_only_someone_elses_email_leaves_the_open_lead_alone(): void
+    {
+        Notification::fake();
+        $ceo = $this->userWithRole('CEO');
+        $lead = $this->makeSimulatorLead([], ['loan_amount' => 180000, 'request_call' => false]);
+        $person = $lead->person;
+
+        $this->simulate(['loan_amount' => 90000]);
+        $this->requestContact([
+            'client_name' => 'Outra Pessoa',
+            'client_email' => 'ana@example.com',
+            'client_phone' => '922222222',
+        ]);
+
+        $lead->refresh();
+        $this->assertSame(1, Lead::count());
+        $this->assertSame('Ana Silva', $lead->name);
+        $this->assertSame('911111111', $lead->phone_normalized);
+        $simulation = $lead->creditSimulation;
+        $this->assertSame(180000.0, (float) $simulation->loan_amount);
+        $this->assertFalse((bool) $simulation->request_call);
+        $this->assertSame(1, (int) $simulation->submission_count);
+        $this->assertSame('911111111', $person->fresh()->phone_normalized);
+        // Fica na cronologia, marcado, e a equipa é avisada com a marca.
+        $this->assertTrue($lead->activities()->where('note', 'like', '%Contactos não confirmados%')
+            ->where('note', 'like', '%922%')->exists());
+        Notification::assertSentTo($ceo, NewCreditSimulationLeadNotification::class,
+            fn ($n) => ($n->toArray($ceo)['data']['contacts_unconfirmed'] ?? null) === true);
+    }
+
+    /** LF-100637 — pedir o email e depois a chamada na mesma página é a mesma pessoa. */
+    public function test_the_same_session_can_add_the_call_and_the_phone_to_its_own_lead(): void
+    {
+        Notification::fake();
+        $this->simulate();
+        $this->requestContact(['client_phone' => '', 'request_email' => true, 'request_call' => false])->assertSessionHasNoErrors();
+        $lead = Lead::sole();
+        $this->assertNull($lead->phone_normalized);
+
+        $this->requestContact(['request_email' => false, 'request_call' => true])->assertSessionHasNoErrors();
+
+        $lead->refresh();
+        $this->assertSame(1, Lead::count());
+        $this->assertSame('912345678', $lead->phone_normalized);
+        $this->assertTrue($lead->creditSimulation->request_call);
+        $this->assertSame(2, $lead->creditSimulation->submission_count);
+    }
+
+    /** LF-100637 — a mesma submissão, noutra sessão, não tem a chave: nada muda na lead. */
+    public function test_another_session_with_the_same_contacts_as_a_one_contact_lead_changes_nothing(): void
+    {
+        Notification::fake();
+        $this->simulate();
+        $this->requestContact(['client_phone' => '', 'request_email' => true, 'request_call' => false])->assertSessionHasNoErrors();
+        $lead = Lead::sole();
+
+        $this->flushSession();
+        $this->simulate();
+        $response = $this->requestContact(['request_email' => false, 'request_call' => true])->assertSessionHasNoErrors();
+
+        // A página diz o mesmo a quem caiu numa lead alheia, e o que diz é verdade.
+        $response->assertSessionHas('success', 'Registámos o seu pedido de contacto.');
+        $this->assertArrayNotHasKey('lead_id', session('credit_simulator_public'));
+
+        $lead->refresh();
+        $this->assertNull($lead->phone_normalized);
+        $this->assertFalse($lead->creditSimulation->request_call);
+        $this->assertTrue($lead->activities()->where('note', 'like', '%Contactos não confirmados%')->exists());
+    }
+
+    /** LF-100637 — um aviso por lead por hora; a cronologia guarda todas as submissões. */
+    public function test_unconfirmed_submissions_do_not_flood_the_team(): void
+    {
+        Notification::fake();
+        $ceo = $this->userWithRole('CEO');
+        $lead = $this->makeSimulatorLead();
+        $submit = function () {
+            $this->flushSession();
+            $this->simulate();
+            $this->requestContact(['client_email' => 'ana@example.com', 'client_phone' => '922222222']);
+        };
+
+        $submit();
+        $submit();
+        Notification::assertSentToTimes($ceo, NewCreditSimulationLeadNotification::class, 1);
+        Notification::assertSentTo($ceo, NewCreditSimulationLeadNotification::class,
+            fn ($n) => ! str_contains($n->toArray($ceo)['title'], 'Nova Lead'));
+        $this->assertSame(2, $lead->activities()->where('note', 'like', '%Contactos não confirmados%')->count());
+
+        $this->travel(61)->minutes();
+        $submit();
+        Notification::assertSentToTimes($ceo, NewCreditSimulationLeadNotification::class, 2);
+
+        $html = view('emails.notifications.new-credit-simulation-lead', ['data' => ['contacts_unconfirmed' => true]])->render();
+        $this->assertStringContainsString('contactos não confirmados', $html);
+        $this->assertStringNotContainsString('sem os restantes', $html);
+        Notification::assertSentTo($ceo, NewCreditSimulationLeadNotification::class,
+            fn ($n) => in_array('922222222', array_map(fn ($c) => substr($c, -9), $n->toArray($ceo)['data']['submitted_contacts'] ?? []), true));
+        $html = view('emails.notifications.new-credit-simulation-lead', ['data' => [
+            'contacts_unconfirmed' => true, 'submitted_contacts' => ['ana@example.com', '+351922222222'],
+        ]])->render();
+        $this->assertStringContainsString('Contactos indicados (não confirmados):', $html);
+        $this->assertStringContainsString('+351922222222', $html);
+        $this->assertStringNotContainsString('Nova Lead', $html);
+    }
+
     /** Uma lead do simulador já no Centro de Leads, sem passar pelo formulário. */
     private function makeSimulatorLead(array $lead = [], array $simulation = []): Lead
     {
@@ -311,7 +418,8 @@ class CreditSimulatorLeadCentreTest extends TestCase
     public static function everyRole(): array
     {
         return [
-            ['Consultant'], ['Trainee'], ['TeamDirector'], ['JuniorDistrictDirector'], ['CreditTeamManager'], ['RealEstateAgent'],
+            // LF-100640: sem o Formando, que já não vê leads reais.
+            ['Consultant'], ['TeamDirector'], ['JuniorDistrictDirector'], ['CreditTeamManager'], ['RealEstateAgent'],
             ['CEO'], ['SuperAdmin'], ['CreditManager'], ['MarketingDirector'], ['OperationsDirector'],
             ['FinancialDirector'], ['NationalCoordinator'], ['Coordinator'], ['AdministrativeCoordinator'],
         ];
@@ -651,6 +759,52 @@ class CreditSimulatorLeadCentreTest extends TestCase
         $this->assertSame(Lead::class, $row->consentable_type);
         $this->assertSame($lead->id, (int) $row->consentable_id);
         $this->assertSame('pending', $lead->marketingState());
+    }
+
+    /**
+     * LF-100180 — uma lead só com telefone que marcou a caixa de marketing não
+     * tem email para o duplo opt-in: o «Pendente de confirmação» nunca se
+     * resolvia. O ecrã e o CSV dizem «Sem email para confirmar» — nunca
+     * «Sim (confirmado)» — e nada no registo canónico a conta como ativa.
+     */
+    public function test_a_phone_only_marketing_yes_reads_as_no_email_to_confirm_on_screen_and_in_the_export(): void
+    {
+        $this->simulate();
+        $this->requestContact(['client_email' => '', 'client_phone' => '912345678', 'marketing_consent' => true, 'request_email' => false, 'request_call' => true])
+            ->assertSessionHasNoErrors();
+
+        $lead = Lead::with('creditSimulation')->firstOrFail();
+        $this->assertNull($lead->email);
+        $this->assertTrue($lead->creditSimulation->marketing_consent);
+        $this->assertSame('no_email', $lead->marketingState());
+
+        $ceo = $this->userWithRole('CEO');
+        $this->actingAs($ceo)
+            ->get(route('leads.show', $lead->id))
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('lead.marketing_state', 'no_email')
+                ->where('lead.marketing_state_label', 'Sem email para confirmar'));
+
+        $response = $this->actingAs($ceo)->get(route('leads.export', ['origin' => 'simulador']));
+        $response->assertOk();
+        $lines = $this->csvLines($response->streamedContent());
+        $this->assertCount(2, $lines);
+        $header = str_getcsv($lines[0], ';');
+        $row = str_getcsv($lines[1], ';');
+        $this->assertSame('Sem email para confirmar', $row[array_search('Marketing', $header, true)]);
+
+        // Nenhum envio pode tratá-la como confirmada: não há linha no registo.
+        $this->assertSame(0, MarketingConsent::query()->active()->count());
+        $this->assertSame(0, MarketingConsent::query()->count());
+    }
+
+    /** Uma lead só com telefone que respondeu «não» continua a ler-se «Não». */
+    public function test_a_phone_only_marketing_no_still_reads_as_declined(): void
+    {
+        $lead = $this->makeSimulatorLead(['email' => null, 'phone' => '912345678'], ['marketing_consent' => false]);
+
+        $this->assertSame('declined', $lead->marketingState());
     }
 
     // -------------------------------------------------------- rotas antigas

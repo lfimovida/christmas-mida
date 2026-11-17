@@ -105,6 +105,59 @@ class RealEstateProcessVisibilityTest extends TestCase
         $this->assertSame(['Dono Três'], $this->listOwnersFor($this->de2));
     }
 
+    /**
+     * LF-100264 — RealEstateProcess::scopeVisibleTo: para ver, a estrutura de
+     * um Diretor de Equipa é toda a que está abaixo dele (decisão do André,
+     * 20/10). Um consultor debaixo do C1 entra nas listas e no detalhe do DE1;
+     * mexer-lhe continua a ser só dos diretos (canEdit, getTeamMembers).
+     */
+    public function test_a_team_director_sees_his_second_level_but_edits_only_his_directs(): void
+    {
+        $deep = $this->userWithRole('Consultant', $this->c1);
+        $p4 = $this->makeProcess($deep, ['owner_name' => 'Dono Fundo']);
+
+        $this->assertSame(['Dono Dois', 'Dono Fundo', 'Dono Um'], $this->listOwnersFor($this->de1));
+        $this->actingAs($this->de1)->get(route('real-estate.process.detail', ['id' => $p4->id]))->assertOk();
+        // O alheio continua de fora.
+        $this->actingAs($this->de1)->get(route('real-estate.process.detail', ['id' => $this->p3->id]))->assertNotFound();
+
+        // EDITAR: encontra-o (ver), mas recusa (editar).
+        $this->actingAs($this->de1)->patchJson(route('real-estate.process.update-priority', ['id' => $p4->id]), ['priority' => 'alta'])
+            ->assertForbidden();
+        $this->actingAs($this->de1)->patchJson(route('real-estate.process.update-priority', ['id' => $this->p1->id]), ['priority' => 'alta'])
+            ->assertOk();
+    }
+
+    /**
+     * LF-100264 — RealEstateProcessController::assignableUsers: criar um
+     * processo em nome de alguém é EDITAR — só os diretos, nunca o 2.º nível.
+     */
+    public function test_a_team_director_creates_on_behalf_of_his_directs_only(): void
+    {
+        $deep = $this->userWithRole('Consultant', $this->c1);
+
+        $this->actingAs($this->de1)->get(route('real-estate.process.create'))
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page->where(
+                'users',
+                fn ($users) => collect($users)->pluck('id')->sort()->values()->all()
+                    === collect([$this->c1->id, $this->c2->id])->sort()->values()->all()
+            ));
+        $this->assertNotNull($deep->id);
+    }
+
+    /** LF-100264 — RealEstateProcessController::canBrowseConsultant: navegar é ver. */
+    public function test_a_team_director_can_browse_his_second_level_consultant(): void
+    {
+        $deep = $this->userWithRole('Consultant', $this->c1);
+        $this->makeProcess($deep, ['owner_name' => 'Dono Fundo']);
+
+        $this->actingAs($this->de1)->get(route('real-estate.process.consultant', ['userId' => $deep->id]))
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('processes', fn ($list) => count($list) === 1));
+        $this->actingAs($this->de1)->get(route('real-estate.process.consultant', ['userId' => $this->c3->id]))->assertNotFound();
+    }
+
     public function test_management_and_the_real_estate_manager_see_everything(): void
     {
         foreach (['RealEstateManager', 'CEO', 'OperationsDirector', 'FinancialDirector'] as $role) {

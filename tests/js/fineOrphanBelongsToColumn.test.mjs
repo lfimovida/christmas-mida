@@ -20,7 +20,7 @@ import { loadModule, plain } from './renderPage.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const { simFineBelongsToColumn, simOrphanedBankNames, simSendFineWarnings } = await loadModule('lib/simulationMap.js');
-const dialogModule = await loadModule('Components/ProcessManagement/SendWithoutFineDialog.jsx');
+const dialogModule = await loadModule('Components/ProcessManagement/SendWithoutFineDialog.jsx', { stubModal: true });
 const cases = JSON.parse(readFileSync(join(here, 'fixtures', 'fineBelongsToColumn.json'), 'utf8'));
 
 // Cenário preenchido (tem uma taxa), com a proveniência de cada coluna.

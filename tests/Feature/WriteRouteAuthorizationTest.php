@@ -62,6 +62,7 @@ class WriteRouteAuthorizationTest extends TestCase
         'POST simulador-credito/simular' => 'LF-264: o simulador interno é para todos os perfis autenticados, como o manual. Sem captura de lead; throttle por utilizador.',
         'POST leads' => 'Criar uma lead é o trabalho normal de qualquer consultor(a). O único campo sensível — o responsável — é validado contra a estrutura de quem cria (validateAssignee).',
         'POST tickets' => 'LF-100391: qualquer utilizador abre um ticket para si próprio (user_id = o autenticado), sem alvo; throttle por utilizador.',
+        'POST visitas-guiadas/{key}' => 'LF-1553: o progresso do próprio nas visitas guiadas (user_id = o autenticado); GuidedTours::record devolve 404 à visita que a função não recebe.',
         'POST web-api/mida/conversations' => 'Abrir uma conversa Mida para si próprio: user_id = Auth::id(), sem alvo externo.',
         'POST api/mock-mode/disable' => 'Desliga o modo simulado da PRÓPRIA sessão (Session::forget); não há alvo nem privilégio a ganhar.',
 
@@ -96,8 +97,12 @@ class WriteRouteAuthorizationTest extends TestCase
         // propósito: um passo novo do assistente tem de ser acrescentado aqui
         // por decisão de alguém, não herdado por um wildcard.
         'POST proposta/sector-de-negocio-post' => 'Passo do assistente; escreve no rascunho da própria sessão.',
+        'POST proposta/rascunhos' => 'LF-324: grava a sessão do assistente do próprio na sua conta (user_id = o autenticado); não há id de alvo, continuar um rascunho só atualiza um que é dele.',
         'POST proposta/upload-cc' => 'CC carregado para o rascunho em sessão (disco privado), ainda sem proposta.',
         'DELETE proposta/delete-cc' => 'Remove o CC do rascunho em sessão, ainda sem proposta.',
+        'POST proposta/confirmar-cc-titular' => 'LF-1591: o consultor diz se o CC em sessão ainda é do titular cujos dados mudaram (mantém ou remove), ainda sem proposta.',
+        'POST proposta/cc-primeiro/ler' => 'LF-1556: o CC do passo da pessoa no rascunho em sessão, ainda sem proposta; a leitura vai só na resposta.',
+        'DELETE proposta/cc-primeiro' => 'LF-1556: remove o CC do passo da pessoa do rascunho em sessão, ainda sem proposta.',
         'POST proposta/upload-documento-importante' => 'Documento carregado para o rascunho em sessão.',
         'DELETE proposta/delete-documento-importante' => 'Remove um documento do rascunho em sessão.',
         'POST proposta/seguros/tipo-de-seguro-post' => 'Passo do assistente de seguros; rascunho em sessão.',

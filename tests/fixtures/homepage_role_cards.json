@@ -1,10 +1,476 @@
 {
-    "_comment": "LF-100326 — cartões da página inicial dos papéis que a ganharam neste card. Lido pelos DOIS lados: tests/js/homepageRoleCards.test.mjs (o componente desenha EXATAMENTE estas rotas com este routeAccess) e tests/Feature/HomepagePerRoleTest.php (o servidor dá este routeAccess a este papel e cada rota abre-lhe com 2xx). Mudar um cartão obriga a mudar isto, e as duas pontas voltam a ser verificadas.",
+    "_comment": "LF-100326 / LF-100361 — cartões da página inicial de TODOS os papéis com página (eram 3 de 21). Lido pelos DOIS lados: tests/js/homepageRoleCards.test.mjs (a página desenha EXATAMENTE estas rotas com estas props; todas as áreas abertas, layout reduzido aos filhos) e tests/Feature/HomepagePerRoleTest.php (o servidor dá estas props a este papel, o ficheiro tem todos os papéis com página, e cada rota abre-lhe com 2xx). Mudar um cartão ou uma prop obriga a mudar isto, e as duas pontas voltam a ser verificadas. `routeAccess` e `props` são o que o servidor entrega à página inicial do papel (props = as outras props partilhadas que os cartões leem: deniedDashboardPanels, homepageNavigation, canRegisterStaff, postTrainingFollowupVisible, canManageMidaVisualAssets); `routes` é o que o teste JS reporta que a página desenha. LF-100369 G7: o cartão «Calendário» saiu das páginas iniciais (a página só diz «em breve»), por isso já não está nas rotas desenhadas.",
     "roles": {
+        "3D Designer": {
+            "page": "Homepage/3DDesigner",
+            "routeAccess": { "reviewProposals": false, "ranking": false, "documents": false, "calendar": false, "dashboardLeads": false, "housingManagement": false, "processes": false, "organograma": false, "realEstateProcesses": false, "commissionsFinancial": false, "dashboardTeam": false, "pdeadsEligible": false, "financialEscriturados": false, "generateCommissions": false, "rvsSync": false, "paymentsInternal": false, "paymentsConsultant": false, "consultantContracts": false, "accounting": false, "processEmail": false, "marketingStudio": false, "midaMeetings": false, "midaMeetingFinance": false, "myContract": false },
+            "props": {
+                "deniedDashboardPanels": ["dashboard.analyse", "dashboard.contracts", "dashboard.team", "dashboard.ddjs", "dashboard.des", "dashboard.cs", "dashboard.payments", "dashboard.close", "dashboard.expenses", "dashboard.total", "dashboard.credit", "dashboard.wallets", "dashboard.production"],
+                "homepageNavigation": {"atRiskPolicies": false, "personalCommissions": false, "leadCentre": false},
+                "canRegisterStaff": false,
+                "postTrainingFollowupVisible": false,
+                "canManageMidaVisualAssets": false
+            },
+            "routes": []
+        },
+        "AcademyDirector": {
+            "page": "Homepage/AcademyDirector",
+            "routeAccess": { "reviewProposals": false, "ranking": true, "documents": true, "calendar": true, "dashboardLeads": true, "housingManagement": false, "processes": false, "organograma": false, "realEstateProcesses": false, "commissionsFinancial": false, "dashboardTeam": false, "pdeadsEligible": false, "financialEscriturados": false, "generateCommissions": false, "rvsSync": false, "paymentsInternal": false, "paymentsConsultant": false, "consultantContracts": false, "accounting": false, "processEmail": false, "marketingStudio": false, "midaMeetings": false, "midaMeetingFinance": false, "myContract": false },
+            "props": {
+                "deniedDashboardPanels": ["dashboard.analyse", "dashboard.contracts", "dashboard.team", "dashboard.ddjs", "dashboard.des", "dashboard.cs", "dashboard.payments", "dashboard.close", "dashboard.expenses", "dashboard.total", "dashboard.credit", "dashboard.wallets", "dashboard.production"],
+                "homepageNavigation": {"atRiskPolicies": false, "personalCommissions": false, "leadCentre": false},
+                "canRegisterStaff": false,
+                "postTrainingFollowupVisible": false,
+                "canManageMidaVisualAssets": false
+            },
+            "routes": [
+                "academy.dashboard",
+                "academy.candidates.index",
+                "academy.classes.index",
+                "academy.trainees.index",
+                "academy.quizzes.index",
+                "academy.documents.index",
+                "academy.schedule.index",
+                "academy.modules.index",
+                "academy.trainer.questions",
+                "post-training-followup.index",
+                "simulate"
+            ]
+        },
+        "AdministrativeCoordinator": {
+            "page": "Homepage/AdministrativeCoordinator",
+            "routeAccess": { "reviewProposals": true, "ranking": true, "documents": true, "calendar": true, "dashboardLeads": true, "housingManagement": true, "processes": true, "organograma": true, "realEstateProcesses": true, "commissionsFinancial": false, "dashboardTeam": false, "pdeadsEligible": false, "financialEscriturados": false, "generateCommissions": false, "rvsSync": false, "paymentsInternal": true, "paymentsConsultant": true, "consultantContracts": true, "accounting": false, "processEmail": false, "marketingStudio": false, "midaMeetings": false, "midaMeetingFinance": false, "myContract": false },
+            "props": {
+                "deniedDashboardPanels": ["dashboard.team", "dashboard.ddjs", "dashboard.des", "dashboard.cs", "dashboard.payments", "dashboard.close", "dashboard.expenses", "dashboard.total", "dashboard.credit", "dashboard.wallets"],
+                "homepageNavigation": {"atRiskPolicies": false, "personalCommissions": false, "leadCentre": false},
+                "canRegisterStaff": true,
+                "postTrainingFollowupVisible": false,
+                "canManageMidaVisualAssets": false
+            },
+            "routes": [
+                "dashboard.analyse",
+                "simulate",
+                "proposal.reset-and-redirect",
+                "proposal.review",
+                "bancos-mutuantes.index",
+                "real-estate.processes",
+                "staff",
+                "organograma.index",
+                "documents",
+                "documents.manage",
+                "ranking.index",
+                "academy.candidates.index",
+                "academy.modules.index"
+            ]
+        },
+        "CEO": {
+            "page": "Homepage/CEO",
+            "routeAccess": { "reviewProposals": true, "ranking": true, "documents": true, "calendar": true, "dashboardLeads": true, "housingManagement": true, "processes": true, "organograma": true, "realEstateProcesses": true, "commissionsFinancial": true, "dashboardTeam": true, "pdeadsEligible": true, "financialEscriturados": true, "generateCommissions": true, "rvsSync": true, "paymentsInternal": true, "paymentsConsultant": true, "consultantContracts": true, "accounting": false, "processEmail": true, "marketingStudio": false, "midaMeetings": true, "midaMeetingFinance": true, "myContract": false },
+            "props": {
+                "deniedDashboardPanels": [],
+                "homepageNavigation": {"atRiskPolicies": true, "personalCommissions": false, "leadCentre": true},
+                "canRegisterStaff": true,
+                "postTrainingFollowupVisible": false,
+                "canManageMidaVisualAssets": false
+            },
+            "routes": [
+                "mida-meetings.index",
+                "dashboard.analyse",
+                "proposal.review",
+                "dashboard.contracts",
+                "ranking.index",
+                "admin.email-settings.index",
+                "admin.marketing-consents.index",
+                "admin.homepage-content.index",
+                "admin.general-settings.index",
+                "admin.credit-simulator-settings.index",
+                "admin.required-documents.index",
+                "post-training-followup.index",
+                "dashboard.team",
+                "simulate",
+                "simulations.index",
+                "leads.index",
+                "simulations.history",
+                "organograma.index",
+                "proposal.reset-and-redirect",
+                "academy.candidates.index",
+                "performance.analysis.team",
+                "staff",
+                "ranking.index",
+                "reminders.at-risk",
+                "academy.dashboard",
+                "academy.candidates.index",
+                "academy.classes.index",
+                "academy.trainees.index",
+                "academy.quizzes.index",
+                "academy.documents.index",
+                "academy.modules.index",
+                "pdeads.eligible",
+                "academy.trainer.questions",
+                "ranking.index",
+                "news.index",
+                "dashboard.leads",
+                "dashboard.credit",
+                "processes",
+                "bancos-mutuantes.index",
+                "proposal.start-funding",
+                "staff",
+                "ranking.index",
+                "real-estate.processes",
+                "admin.houses.index",
+                "admin.real-estate.settings",
+                "admin.real-estate.analytics",
+                "dashboard.payments",
+                "dashboard.expenses",
+                "commissions.financial",
+                "financial.escriturados",
+                "payments.consultant",
+                "payments.internal",
+                "commissions.generate",
+                "rvs.sync",
+                "ranking.index",
+                "reminders.anniversaries",
+                "reminders.at-risk",
+                "admin.commission-settings.index",
+                "pdeads.eligible",
+                "dashboard.wallets",
+                "documents",
+                "ranking.index",
+                "documents.manage",
+                "vouchers.manage"
+            ]
+        },
+        "Consultant": {
+            "page": "Homepage/Consultant",
+            "routeAccess": { "reviewProposals": true, "ranking": true, "documents": true, "calendar": true, "dashboardLeads": true, "housingManagement": false, "processes": true, "organograma": false, "realEstateProcesses": true, "commissionsFinancial": false, "dashboardTeam": false, "pdeadsEligible": false, "financialEscriturados": false, "generateCommissions": false, "rvsSync": false, "paymentsInternal": false, "paymentsConsultant": false, "consultantContracts": false, "accounting": false, "processEmail": false, "marketingStudio": false, "midaMeetings": false, "midaMeetingFinance": false, "myContract": false },
+            "props": {
+                "deniedDashboardPanels": ["dashboard.analyse", "dashboard.contracts", "dashboard.team", "dashboard.ddjs", "dashboard.des", "dashboard.cs", "dashboard.payments", "dashboard.close", "dashboard.expenses", "dashboard.total", "dashboard.credit", "dashboard.wallets", "dashboard.production"],
+                "homepageNavigation": {"atRiskPolicies": true, "personalCommissions": true, "leadCentre": true},
+                "canRegisterStaff": false,
+                "postTrainingFollowupVisible": false,
+                "canManageMidaVisualAssets": false
+            },
+            "routes": [
+                "dashboard",
+                "simulate",
+                "simulations.index",
+                "leads.index",
+                "proposal.reset-and-redirect",
+                "proposal.review",
+                "real-estate.processes",
+                "performance.analysis.personal",
+                "documents",
+                "comissoes",
+                "ranking.index",
+                "reminders.anniversaries",
+                "reminders.at-risk"
+            ]
+        },
+        "Coordinator": {
+            "page": "Homepage/Coordinator",
+            "routeAccess": { "reviewProposals": true, "ranking": true, "documents": true, "calendar": true, "dashboardLeads": true, "housingManagement": false, "processes": true, "organograma": true, "realEstateProcesses": true, "commissionsFinancial": false, "dashboardTeam": false, "pdeadsEligible": false, "financialEscriturados": false, "generateCommissions": false, "rvsSync": false, "paymentsInternal": false, "paymentsConsultant": false, "consultantContracts": false, "accounting": false, "processEmail": false, "marketingStudio": false, "midaMeetings": false, "midaMeetingFinance": false, "myContract": false },
+            "props": {
+                "deniedDashboardPanels": ["dashboard.analyse", "dashboard.contracts", "dashboard.team", "dashboard.payments", "dashboard.close", "dashboard.expenses", "dashboard.total", "dashboard.credit"],
+                "homepageNavigation": {"atRiskPolicies": true, "personalCommissions": true, "leadCentre": true},
+                "canRegisterStaff": false,
+                "postTrainingFollowupVisible": false,
+                "canManageMidaVisualAssets": false
+            },
+            "routes": [
+                "proposal.review",
+                "ranking.index",
+                "simulate",
+                "simulations.index",
+                "leads.index",
+                "simulations.history",
+                "organograma.index",
+                "proposal.reset-and-redirect",
+                "academy.candidates.index",
+                "performance.analysis.personal",
+                "ranking.index",
+                "reminders.at-risk",
+                "academy.dashboard",
+                "academy.candidates.index",
+                "academy.classes.index",
+                "academy.trainees.index",
+                "academy.quizzes.index",
+                "academy.documents.index",
+                "academy.modules.index",
+                "ranking.index",
+                "processes",
+                "ranking.index",
+                "real-estate.processes",
+                "documents",
+                "ranking.index",
+                "comissoes"
+            ]
+        },
+        "CreditManager": {
+            "page": "Homepage/CreditManager",
+            "routeAccess": { "reviewProposals": false, "ranking": true, "documents": true, "calendar": true, "dashboardLeads": true, "housingManagement": false, "processes": true, "organograma": false, "realEstateProcesses": false, "commissionsFinancial": false, "dashboardTeam": false, "pdeadsEligible": false, "financialEscriturados": false, "generateCommissions": false, "rvsSync": false, "paymentsInternal": false, "paymentsConsultant": false, "consultantContracts": false, "accounting": false, "processEmail": false, "marketingStudio": false, "midaMeetings": false, "midaMeetingFinance": false, "myContract": false },
+            "props": {
+                "deniedDashboardPanels": ["dashboard.analyse", "dashboard.contracts", "dashboard.team", "dashboard.ddjs", "dashboard.des", "dashboard.cs", "dashboard.payments", "dashboard.close", "dashboard.expenses", "dashboard.total", "dashboard.wallets", "dashboard.production"],
+                "homepageNavigation": {"atRiskPolicies": false, "personalCommissions": false, "leadCentre": false},
+                "canRegisterStaff": false,
+                "postTrainingFollowupVisible": false,
+                "canManageMidaVisualAssets": false
+            },
+            "routes": [
+                "dashboard",
+                "processes",
+                "bancos-mutuantes.index",
+                "proposal.start-funding",
+                "ranking.index",
+                "documents",
+                "simulate",
+                "admin.required-documents.index"
+            ]
+        },
+        "CreditTeamManager": {
+            "page": "Homepage/CreditTeamManager",
+            "routeAccess": { "reviewProposals": true, "ranking": true, "documents": true, "calendar": true, "dashboardLeads": true, "housingManagement": false, "processes": true, "organograma": false, "realEstateProcesses": false, "commissionsFinancial": false, "dashboardTeam": false, "pdeadsEligible": false, "financialEscriturados": false, "generateCommissions": false, "rvsSync": false, "paymentsInternal": false, "paymentsConsultant": false, "consultantContracts": false, "accounting": false, "processEmail": false, "marketingStudio": false, "midaMeetings": false, "midaMeetingFinance": false, "myContract": false },
+            "props": {
+                "deniedDashboardPanels": ["dashboard.analyse", "dashboard.contracts", "dashboard.team", "dashboard.ddjs", "dashboard.des", "dashboard.cs", "dashboard.payments", "dashboard.close", "dashboard.expenses", "dashboard.total", "dashboard.credit", "dashboard.wallets", "dashboard.production"],
+                "homepageNavigation": {"atRiskPolicies": false, "personalCommissions": true, "leadCentre": false},
+                "canRegisterStaff": false,
+                "postTrainingFollowupVisible": false,
+                "canManageMidaVisualAssets": false
+            },
+            "routes": [
+                "dashboard",
+                "bancos-mutuantes.index",
+                "simulate",
+                "simulations.index",
+                "simulations.history",
+                "proposal.review",
+                "proposal.reset-and-redirect",
+                "comissoes",
+                "performance.analysis.personal",
+                "staff",
+                "ranking.index",
+                "documents"
+            ]
+        },
+        "FinancialDirector": {
+            "page": "Homepage/FinancialDirector",
+            "routeAccess": { "reviewProposals": true, "ranking": true, "documents": true, "calendar": true, "dashboardLeads": true, "housingManagement": false, "processes": true, "organograma": true, "realEstateProcesses": true, "commissionsFinancial": true, "dashboardTeam": false, "pdeadsEligible": true, "financialEscriturados": true, "generateCommissions": true, "rvsSync": true, "paymentsInternal": true, "paymentsConsultant": true, "consultantContracts": true, "accounting": false, "processEmail": false, "marketingStudio": false, "midaMeetings": false, "midaMeetingFinance": false, "myContract": false },
+            "props": {
+                "deniedDashboardPanels": ["dashboard.analyse", "dashboard.team", "dashboard.ddjs", "dashboard.des", "dashboard.cs", "dashboard.credit"],
+                "homepageNavigation": {"atRiskPolicies": true, "personalCommissions": false, "leadCentre": false},
+                "canRegisterStaff": true,
+                "postTrainingFollowupVisible": false,
+                "canManageMidaVisualAssets": false
+            },
+            "routes": [
+                "dashboard.expenses",
+                "dashboard.payments",
+                "commissions.financial",
+                "financial.escriturados",
+                "payments.consultant",
+                "payments.internal",
+                "consultant-contracts.index",
+                "proposal.review",
+                "real-estate.processes",
+                "ranking.index",
+                "documents",
+                "vouchers.manage",
+                "dashboard.wallets",
+                "staff",
+                "organograma.index",
+                "commissions.generate",
+                "rvs.sync",
+                "reminders.at-risk",
+                "admin.commission-settings.index",
+                "pdeads.eligible",
+                "simulate"
+            ]
+        },
+        "JuniorDistrictDirector": {
+            "page": "Homepage/JuniorDistrictDirector",
+            "routeAccess": { "reviewProposals": true, "ranking": true, "documents": true, "calendar": true, "dashboardLeads": true, "housingManagement": false, "processes": true, "organograma": true, "realEstateProcesses": true, "commissionsFinancial": false, "dashboardTeam": true, "pdeadsEligible": false, "financialEscriturados": false, "generateCommissions": false, "rvsSync": false, "paymentsInternal": false, "paymentsConsultant": false, "consultantContracts": false, "accounting": false, "processEmail": false, "marketingStudio": false, "midaMeetings": false, "midaMeetingFinance": false, "myContract": false },
+            "props": {
+                "deniedDashboardPanels": ["dashboard.analyse", "dashboard.contracts", "dashboard.ddjs", "dashboard.des", "dashboard.cs", "dashboard.payments", "dashboard.close", "dashboard.expenses", "dashboard.total", "dashboard.credit", "dashboard.wallets", "dashboard.production"],
+                "homepageNavigation": {"atRiskPolicies": true, "personalCommissions": true, "leadCentre": true},
+                "canRegisterStaff": false,
+                "postTrainingFollowupVisible": false,
+                "canManageMidaVisualAssets": false
+            },
+            "routes": [
+                "dashboard",
+                "ranking.index",
+                "simulate",
+                "leads.index",
+                "simulations.history",
+                "proposal.review",
+                "real-estate.processes",
+                "documents",
+                "academy.candidates.index",
+                "organograma.index",
+                "performance.analysis.personal",
+                "comissoes",
+                "reminders.anniversaries",
+                "reminders.at-risk",
+                "post-training-followup.index"
+            ]
+        },
+        "MarketingDirector": {
+            "page": "Homepage/MarketingDirector",
+            "routeAccess": { "reviewProposals": false, "ranking": true, "documents": true, "calendar": true, "dashboardLeads": true, "housingManagement": true, "processes": false, "organograma": true, "realEstateProcesses": false, "commissionsFinancial": false, "dashboardTeam": false, "pdeadsEligible": false, "financialEscriturados": false, "generateCommissions": false, "rvsSync": false, "paymentsInternal": false, "paymentsConsultant": false, "consultantContracts": false, "accounting": false, "processEmail": false, "marketingStudio": false, "midaMeetings": false, "midaMeetingFinance": false, "myContract": false },
+            "props": {
+                "deniedDashboardPanels": ["dashboard.analyse", "dashboard.contracts", "dashboard.team", "dashboard.ddjs", "dashboard.des", "dashboard.cs", "dashboard.payments", "dashboard.close", "dashboard.expenses", "dashboard.total", "dashboard.credit", "dashboard.wallets", "dashboard.production"],
+                "homepageNavigation": {"atRiskPolicies": false, "personalCommissions": false, "leadCentre": false},
+                "canRegisterStaff": false,
+                "postTrainingFollowupVisible": false,
+                "canManageMidaVisualAssets": false
+            },
+            "routes": [
+                "dashboard",
+                "documents",
+                "ranking.index",
+                "dashboard.leads",
+                "news.index",
+                "organograma.index",
+                "admin.email-settings.index",
+                "admin.marketing-consents.index",
+                "admin.homepage-content.index",
+                "admin.houses.index",
+                "admin.real-estate.settings",
+                "admin.real-estate.analytics",
+                "simulate"
+            ]
+        },
+        "NationalCoordinator": {
+            "page": "Homepage/NationalCoordinator",
+            "routeAccess": { "reviewProposals": true, "ranking": false, "documents": false, "calendar": false, "dashboardLeads": false, "housingManagement": false, "processes": true, "organograma": true, "realEstateProcesses": true, "commissionsFinancial": false, "dashboardTeam": false, "pdeadsEligible": false, "financialEscriturados": false, "generateCommissions": false, "rvsSync": false, "paymentsInternal": false, "paymentsConsultant": false, "consultantContracts": false, "accounting": false, "processEmail": false, "marketingStudio": false, "midaMeetings": false, "midaMeetingFinance": false, "myContract": false },
+            "props": {
+                "deniedDashboardPanels": ["dashboard.analyse", "dashboard.contracts", "dashboard.team", "dashboard.payments", "dashboard.close", "dashboard.expenses", "dashboard.total", "dashboard.credit"],
+                "homepageNavigation": {"atRiskPolicies": true, "personalCommissions": true, "leadCentre": true},
+                "canRegisterStaff": true,
+                "postTrainingFollowupVisible": false,
+                "canManageMidaVisualAssets": false
+            },
+            "routes": [
+                "dashboard",
+                "simulate",
+                "simulations.index",
+                "leads.index",
+                "simulations.history",
+                "organograma.index",
+                "proposal.reset-and-redirect",
+                "academy.candidates.index",
+                "performance.analysis.personal",
+                "staff",
+                "reminders.at-risk",
+                "academy.dashboard",
+                "academy.candidates.index",
+                "academy.classes.index",
+                "academy.trainees.index",
+                "academy.quizzes.index",
+                "academy.modules.index",
+                "processes",
+                "real-estate.processes",
+                "comissoes",
+                "proposal.review"
+            ]
+        },
+        "NorthCoordinator": {
+            "page": "Homepage/NorthCoordinator",
+            "routeAccess": { "reviewProposals": false, "ranking": true, "documents": true, "calendar": true, "dashboardLeads": true, "housingManagement": false, "processes": true, "organograma": true, "realEstateProcesses": false, "commissionsFinancial": false, "dashboardTeam": false, "pdeadsEligible": false, "financialEscriturados": false, "generateCommissions": false, "rvsSync": false, "paymentsInternal": false, "paymentsConsultant": false, "consultantContracts": false, "accounting": false, "processEmail": false, "marketingStudio": false, "midaMeetings": false, "midaMeetingFinance": false, "myContract": false },
+            "props": {
+                "deniedDashboardPanels": ["dashboard.analyse", "dashboard.contracts", "dashboard.team", "dashboard.payments", "dashboard.close", "dashboard.expenses", "dashboard.total", "dashboard.credit"],
+                "homepageNavigation": {"atRiskPolicies": false, "personalCommissions": false, "leadCentre": false},
+                "canRegisterStaff": false,
+                "postTrainingFollowupVisible": false,
+                "canManageMidaVisualAssets": false
+            },
+            "routes": [
+                "dashboard",
+                "ranking.index",
+                "simulate",
+                "simulations.history",
+                "processes",
+                "documents",
+                "academy.candidates.index",
+                "organograma.index",
+                "performance.analysis.personal",
+                "academy.candidates.index",
+                "post-training-followup.index"
+            ]
+        },
+        "OperationsDirector": {
+            "page": "Homepage/OperationsDirector",
+            "routeAccess": { "reviewProposals": false, "ranking": true, "documents": true, "calendar": true, "dashboardLeads": true, "housingManagement": true, "processes": true, "organograma": true, "realEstateProcesses": true, "commissionsFinancial": false, "dashboardTeam": false, "pdeadsEligible": true, "financialEscriturados": false, "generateCommissions": false, "rvsSync": false, "paymentsInternal": false, "paymentsConsultant": false, "consultantContracts": false, "accounting": false, "processEmail": false, "marketingStudio": false, "midaMeetings": false, "midaMeetingFinance": false, "myContract": false },
+            "props": {
+                "deniedDashboardPanels": ["dashboard.contracts", "dashboard.team", "dashboard.payments", "dashboard.close", "dashboard.expenses", "dashboard.total", "dashboard.wallets"],
+                "homepageNavigation": {"atRiskPolicies": true, "personalCommissions": true, "leadCentre": true},
+                "canRegisterStaff": true,
+                "postTrainingFollowupVisible": false,
+                "canManageMidaVisualAssets": false
+            },
+            "routes": [
+                "dashboard.analyse",
+                "ranking.index",
+                "simulate",
+                "simulations.index",
+                "leads.index",
+                "simulations.history",
+                "organograma.index",
+                "proposal.reset-and-redirect",
+                "academy.candidates.index",
+                "performance.analysis.personal",
+                "staff",
+                "ranking.index",
+                "reminders.at-risk",
+                "academy.dashboard",
+                "academy.candidates.index",
+                "academy.classes.index",
+                "academy.trainees.index",
+                "academy.quizzes.index",
+                "academy.documents.index",
+                "academy.modules.index",
+                "pdeads.eligible",
+                "ranking.index",
+                "news.index",
+                "dashboard.credit",
+                "processes",
+                "ranking.index",
+                "real-estate.processes",
+                "admin.houses.index",
+                "admin.real-estate.settings",
+                "admin.real-estate.analytics",
+                "documents",
+                "ranking.index",
+                "documents.manage",
+                "vouchers.manage",
+                "comissoes"
+            ]
+        },
+        "RealEstateAgent": {
+            "page": "Homepage/RealEstateAgent",
+            "routeAccess": { "reviewProposals": false, "ranking": true, "documents": true, "calendar": true, "dashboardLeads": true, "housingManagement": true, "processes": false, "organograma": false, "realEstateProcesses": true, "commissionsFinancial": false, "dashboardTeam": false, "pdeadsEligible": false, "financialEscriturados": false, "generateCommissions": false, "rvsSync": false, "paymentsInternal": false, "paymentsConsultant": false, "consultantContracts": false, "accounting": false, "processEmail": false, "marketingStudio": false, "midaMeetings": false, "midaMeetingFinance": false, "myContract": false },
+            "props": {
+                "deniedDashboardPanels": ["dashboard.analyse", "dashboard.contracts", "dashboard.team", "dashboard.ddjs", "dashboard.des", "dashboard.cs", "dashboard.payments", "dashboard.close", "dashboard.expenses", "dashboard.total", "dashboard.credit", "dashboard.wallets", "dashboard.production"],
+                "homepageNavigation": {"atRiskPolicies": false, "personalCommissions": false, "leadCentre": false},
+                "canRegisterStaff": false,
+                "postTrainingFollowupVisible": false,
+                "canManageMidaVisualAssets": false
+            },
+            "routes": [
+                "admin.houses.index",
+                "real-estate.processes",
+                "simulate"
+            ]
+        },
         "RealEstateManager": {
             "page": "Homepage/RealEstateManager",
-            "cards": "Components/Homepage/Responsibilities/RealEstateManagerResponsibilities.jsx",
-            "routeAccess": { "reviewProposals": false, "ranking": true, "documents": true, "calendar": true, "dashboardLeads": true, "housingManagement": true, "processes": false, "realEstateProcesses": true, "commissionsFinancial": false, "dashboardTeam": false, "pdeadsEligible": false, "financialEscriturados": false, "generateCommissions": false, "rvsSync": false, "paymentsInternal": false, "paymentsConsultant": false, "processEmail": false },
+            "routeAccess": { "reviewProposals": false, "ranking": true, "documents": true, "calendar": true, "dashboardLeads": true, "housingManagement": true, "processes": false, "organograma": false, "realEstateProcesses": true, "commissionsFinancial": false, "dashboardTeam": false, "pdeadsEligible": false, "financialEscriturados": false, "generateCommissions": false, "rvsSync": false, "paymentsInternal": false, "paymentsConsultant": false, "consultantContracts": false, "accounting": false, "processEmail": false, "marketingStudio": false, "midaMeetings": false, "midaMeetingFinance": false, "myContract": false },
+            "props": {
+                "deniedDashboardPanels": ["dashboard.analyse", "dashboard.contracts", "dashboard.team", "dashboard.ddjs", "dashboard.des", "dashboard.cs", "dashboard.payments", "dashboard.close", "dashboard.expenses", "dashboard.total", "dashboard.credit", "dashboard.wallets", "dashboard.production"],
+                "homepageNavigation": {"atRiskPolicies": false, "personalCommissions": false, "leadCentre": false},
+                "canRegisterStaff": false,
+                "postTrainingFollowupVisible": false,
+                "canManageMidaVisualAssets": false
+            },
             "routes": [
                 "real-estate.processes",
                 "admin.houses.index",
@@ -14,44 +480,167 @@
                 "real-estate-agent.statistics",
                 "simulate",
                 "documents",
-                "calendar",
                 "ranking.index"
-            ]
-        },
-        "NorthCoordinator": {
-            "page": "Homepage/NorthCoordinator",
-            "cards": "Components/Homepage/Responsibilities/RegionalCoordinatorResponsibilities.jsx",
-            "routeAccess": { "reviewProposals": false, "ranking": true, "documents": true, "calendar": true, "dashboardLeads": true, "housingManagement": false, "processes": true, "realEstateProcesses": false, "commissionsFinancial": false, "dashboardTeam": false, "pdeadsEligible": false, "financialEscriturados": false, "generateCommissions": false, "rvsSync": false, "paymentsInternal": false, "paymentsConsultant": false, "processEmail": false },
-            "routes": [
-                "dashboard",
-                "ranking.index",
-                "simulate",
-                "processes",
-                "documents",
-                "calendar",
-                "academy.candidates.index",
-                "organograma.index",
-                "performance.analysis.personal",
-                "academy.candidates.index",
-                "post-training-followup.index"
             ]
         },
         "SouthCoordinator": {
             "page": "Homepage/SouthCoordinator",
-            "cards": "Components/Homepage/Responsibilities/RegionalCoordinatorResponsibilities.jsx",
-            "routeAccess": { "reviewProposals": false, "ranking": true, "documents": true, "calendar": true, "dashboardLeads": true, "housingManagement": false, "processes": true, "realEstateProcesses": false, "commissionsFinancial": false, "dashboardTeam": false, "pdeadsEligible": false, "financialEscriturados": false, "generateCommissions": false, "rvsSync": false, "paymentsInternal": false, "paymentsConsultant": false, "processEmail": false },
+            "routeAccess": { "reviewProposals": false, "ranking": true, "documents": true, "calendar": true, "dashboardLeads": true, "housingManagement": false, "processes": true, "organograma": true, "realEstateProcesses": false, "commissionsFinancial": false, "dashboardTeam": false, "pdeadsEligible": false, "financialEscriturados": false, "generateCommissions": false, "rvsSync": false, "paymentsInternal": false, "paymentsConsultant": false, "consultantContracts": false, "accounting": false, "processEmail": false, "marketingStudio": false, "midaMeetings": false, "midaMeetingFinance": false, "myContract": false },
+            "props": {
+                "deniedDashboardPanels": ["dashboard.analyse", "dashboard.contracts", "dashboard.team", "dashboard.payments", "dashboard.close", "dashboard.expenses", "dashboard.total", "dashboard.credit"],
+                "homepageNavigation": {"atRiskPolicies": false, "personalCommissions": false, "leadCentre": false},
+                "canRegisterStaff": false,
+                "postTrainingFollowupVisible": false,
+                "canManageMidaVisualAssets": false
+            },
             "routes": [
                 "dashboard",
                 "ranking.index",
                 "simulate",
+                "simulations.history",
                 "processes",
                 "documents",
-                "calendar",
                 "academy.candidates.index",
                 "organograma.index",
                 "performance.analysis.personal",
                 "academy.candidates.index",
                 "post-training-followup.index"
+            ]
+        },
+        "SuperAdmin": {
+            "page": "Homepage/CEO",
+            "routeAccess": { "reviewProposals": false, "ranking": true, "documents": true, "calendar": true, "dashboardLeads": true, "housingManagement": true, "processes": false, "organograma": true, "realEstateProcesses": true, "commissionsFinancial": false, "dashboardTeam": false, "pdeadsEligible": false, "financialEscriturados": false, "generateCommissions": false, "rvsSync": false, "paymentsInternal": true, "paymentsConsultant": true, "consultantContracts": false, "accounting": false, "processEmail": true, "marketingStudio": false, "midaMeetings": true, "midaMeetingFinance": true, "myContract": false },
+            "props": {
+                "deniedDashboardPanels": ["dashboard.team", "dashboard.ddjs", "dashboard.des", "dashboard.cs", "dashboard.close"],
+                "homepageNavigation": {"atRiskPolicies": true, "personalCommissions": false, "leadCentre": true},
+                "canRegisterStaff": false,
+                "postTrainingFollowupVisible": false,
+                "canManageMidaVisualAssets": false
+            },
+            "routes": [
+                "mida-meetings.index",
+                "dashboard.analyse",
+                "dashboard.contracts",
+                "ranking.index",
+                "admin.email-settings.index",
+                "admin.marketing-consents.index",
+                "admin.homepage-content.index",
+                "admin.general-settings.index",
+                "admin.mida.sources.index",
+                "admin.credit-simulator-settings.index",
+                "admin.required-documents.index",
+                "post-training-followup.index",
+                "simulate",
+                "simulations.index",
+                "leads.index",
+                "simulations.history",
+                "organograma.index",
+                "proposal.reset-and-redirect",
+                "academy.candidates.index",
+                "performance.analysis.team",
+                "ranking.index",
+                "reminders.at-risk",
+                "academy.dashboard",
+                "academy.candidates.index",
+                "academy.classes.index",
+                "academy.trainees.index",
+                "academy.quizzes.index",
+                "academy.documents.index",
+                "academy.modules.index",
+                "ranking.index",
+                "news.index",
+                "dashboard.credit",
+                "ranking.index",
+                "real-estate.processes",
+                "admin.houses.index",
+                "admin.real-estate.settings",
+                "admin.real-estate.analytics",
+                "dashboard.payments",
+                "reminders.anniversaries",
+                "reminders.at-risk",
+                "payments.internal",
+                "documents",
+                "ranking.index",
+                "documents.manage",
+                "vouchers.manage"
+            ]
+        },
+        "TeamDirector": {
+            "page": "Homepage/TeamDirector",
+            "routeAccess": { "reviewProposals": true, "ranking": true, "documents": true, "calendar": true, "dashboardLeads": true, "housingManagement": false, "processes": true, "organograma": true, "realEstateProcesses": true, "commissionsFinancial": false, "dashboardTeam": true, "pdeadsEligible": false, "financialEscriturados": false, "generateCommissions": false, "rvsSync": false, "paymentsInternal": false, "paymentsConsultant": false, "consultantContracts": false, "accounting": false, "processEmail": false, "marketingStudio": false, "midaMeetings": false, "midaMeetingFinance": false, "myContract": false },
+            "props": {
+                "deniedDashboardPanels": ["dashboard.analyse", "dashboard.contracts", "dashboard.ddjs", "dashboard.des", "dashboard.cs", "dashboard.payments", "dashboard.close", "dashboard.expenses", "dashboard.total", "dashboard.credit", "dashboard.wallets", "dashboard.production"],
+                "homepageNavigation": {"atRiskPolicies": true, "personalCommissions": true, "leadCentre": true},
+                "canRegisterStaff": false,
+                "postTrainingFollowupVisible": false,
+                "canManageMidaVisualAssets": false
+            },
+            "routes": [
+                "dashboard",
+                "simulate",
+                "leads.index",
+                "simulations.history",
+                "proposal.reset-and-redirect",
+                "proposal.review",
+                "real-estate.processes",
+                "documents",
+                "academy.candidates.index",
+                "organograma.index",
+                "performance.analysis.personal",
+                "ranking.index",
+                "comissoes",
+                "reminders.anniversaries",
+                "reminders.at-risk",
+                "post-training-followup.index"
+            ]
+        },
+        "Trainee": {
+            "page": "Homepage/Trainee",
+            "routeAccess": { "reviewProposals": true, "ranking": true, "documents": true, "calendar": true, "dashboardLeads": true, "housingManagement": false, "processes": true, "organograma": false, "realEstateProcesses": false, "commissionsFinancial": false, "dashboardTeam": false, "pdeadsEligible": false, "financialEscriturados": false, "generateCommissions": false, "rvsSync": false, "paymentsInternal": false, "paymentsConsultant": false, "consultantContracts": false, "accounting": false, "processEmail": false, "marketingStudio": false, "midaMeetings": false, "midaMeetingFinance": false, "myContract": true },
+            "props": {
+                "deniedDashboardPanels": ["dashboard.analyse", "dashboard.contracts", "dashboard.team", "dashboard.ddjs", "dashboard.des", "dashboard.cs", "dashboard.payments", "dashboard.close", "dashboard.expenses", "dashboard.total", "dashboard.credit", "dashboard.wallets", "dashboard.production"],
+                "homepageNavigation": {"atRiskPolicies": false, "personalCommissions": true, "leadCentre": false},
+                "canRegisterStaff": false,
+                "postTrainingFollowupVisible": false,
+                "canManageMidaVisualAssets": false
+            },
+            "routes": [
+                "academy.trainee.progress",
+                "academy.trainee.formacao",
+                "academy.trainee.quizzes",
+                "academy.trainee.documents",
+                "academy.trainee.schedule",
+                "academy.trainee.contract",
+                "simulate",
+                "dashboard",
+                "simulate",
+                "simulations.index",
+                "proposal.reset-and-redirect",
+                "proposal.review",
+                "performance.analysis.personal",
+                "comissoes"
+            ]
+        },
+        "Trainer": {
+            "page": "Homepage/Trainer",
+            "routeAccess": { "reviewProposals": false, "ranking": true, "documents": true, "calendar": true, "dashboardLeads": true, "housingManagement": false, "processes": false, "organograma": false, "realEstateProcesses": false, "commissionsFinancial": false, "dashboardTeam": false, "pdeadsEligible": false, "financialEscriturados": false, "generateCommissions": false, "rvsSync": false, "paymentsInternal": false, "paymentsConsultant": false, "consultantContracts": false, "accounting": false, "processEmail": false, "marketingStudio": false, "midaMeetings": false, "midaMeetingFinance": false, "myContract": false },
+            "props": {
+                "deniedDashboardPanels": ["dashboard.analyse", "dashboard.contracts", "dashboard.team", "dashboard.ddjs", "dashboard.des", "dashboard.cs", "dashboard.payments", "dashboard.close", "dashboard.expenses", "dashboard.total", "dashboard.credit", "dashboard.wallets", "dashboard.production"],
+                "homepageNavigation": {"atRiskPolicies": false, "personalCommissions": false, "leadCentre": false},
+                "canRegisterStaff": false,
+                "postTrainingFollowupVisible": false,
+                "canManageMidaVisualAssets": false
+            },
+            "routes": [
+                "academy.trainer.dashboard",
+                "academy.trainer.classes.index",
+                "academy.trainer.trainees.index",
+                "academy.trainer.quizzes.index",
+                "academy.trainer.questions",
+                "academy.trainer.schedule.index",
+                "academy.trainer.documents.index",
+                "academy.trainer.modules.index",
+                "simulate"
             ]
         }
     }

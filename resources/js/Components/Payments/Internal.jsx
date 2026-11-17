@@ -3,9 +3,11 @@ import SearchInput from "./SearchInput";
 import SalaryPaymentList from "./SalaryPaymentList";
 import { X } from "lucide-react";
 import UserAvatar from "../UserAvatar";
+import { useSessionFilter } from "@/Utils/useSessionFilter";
 
 export default function PaymentsInternal({ internos = [] }) {
-    const [searchQuery, setSearchQuery] = useState('');
+    // LF-279 — a pesquisa mantém-se até o browser fechar.
+    const [searchQuery, setSearchQuery] = useSessionFilter('search', '');
     const [selectedUser, setSelectedUser] = useState(null);
     
     // Filter users by search query
@@ -26,7 +28,7 @@ export default function PaymentsInternal({ internos = [] }) {
                 <div className="flex items-center justify-between">
                     <button
                         onClick={() => setSelectedUser(null)}
-                        className="flex items-center gap-2 text-primary hover:text-accent"
+                        className="flex items-center gap-2 text-primary hover:text-accent-ink"
                     >
                         <X size={20} />
                         <span>Voltar</span>
@@ -50,7 +52,7 @@ export default function PaymentsInternal({ internos = [] }) {
                 />
             </div>
             
-            <p className="text-accent mb-2 sm:mb-4 text-xs sm:text-sm">SELECIONAR</p>
+            <p className="text-accent-ink mb-2 sm:mb-4 text-xs sm:text-sm">SELECIONAR</p>
             <p className="text-primary font-bold text-2xl sm:text-4xl md:text-5xl lg:text-6xl mb-4 sm:mb-6">
                 INTERNOS
             </p>
@@ -73,12 +75,12 @@ export default function PaymentsInternal({ internos = [] }) {
                                     />
                                 </div>
                                 <b className="text-sm sm:text-base block mb-1">{user.name || 'N/A'}</b>
-                                <span className="text-xs sm:text-sm text-gray-600">{user.role || 'N/A'}</span>
+                                <span className="text-xs sm:text-sm text-neutral-700">{user.role || 'N/A'}</span>
                             </div>
                         </div>
                     ))
                 ) : (
-                    <div className="col-span-1 sm:col-span-2 lg:col-span-3 text-center text-gray-500 py-8">
+                    <div className="col-span-1 sm:col-span-2 lg:col-span-3 text-center text-neutral-600 py-8">
                         {searchQuery ? 'Nenhum resultado encontrado' : 'Nenhum interno encontrado'}
                     </div>
                 )}

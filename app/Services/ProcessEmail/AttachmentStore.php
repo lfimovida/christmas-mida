@@ -43,6 +43,8 @@ class AttachmentStore
         'content_mismatch'   => 'o conteúdo não corresponde ao tipo',
         'executable'         => 'parece um programa ou um script',
         'empty'              => 'ficheiro vazio',
+        // LF-100454: o processo passou o teto de anexos guardados.
+        'process_quota'      => 'o processo passou o limite de anexos guardados; fica no servidor de email',
     ];
 
     /**
@@ -155,6 +157,18 @@ class AttachmentStore
                 'refusal_reason'   => $refusal,
             ];
 
+            // LF-100454 — teto por processo (process_email.max_attachment_bytes_per_process):
+            // acima dele o anexo não é guardado — fica no servidor de email e
+            // a linha diz porquê.
+            if ($mime !== null && self::overProcessQuota((int) $email->proposal_id, strlen($attachment['content']))) {
+                Log::warning('Anexo de email não guardado: o processo passou o limite de anexos', [
+                    'proposal_id' => $email->proposal_id,
+                    'size'        => strlen($attachment['content']),
+                ]);
+                $row['refusal_reason'] = 'process_quota';
+                $mime = null;
+            }
+
             if ($mime !== null) {
                 $path = self::DIRECTORY . '/' . (int) $email->proposal_id . '/' . Str::uuid() . '.' . self::ALLOWED[$mime][0];
                 if ($disk->put($path, Crypt::encrypt($attachment['content'])) === false) {
@@ -174,6 +188,21 @@ class AttachmentStore
 
             ProcessEmailAttachment::create($row);
         }
+    }
+
+    /** Guardar mais $bytes passava o teto deste processo. */
+    public static function overProcessQuota(int $proposalId, int $bytes): bool
+    {
+        $cap = (int) config('process_email.max_attachment_bytes_per_process');
+        if ($cap <= 0 || $proposalId <= 0) {
+            return false;
+        }
+
+        $used = (int) ProcessEmailAttachment::where('proposal_id', $proposalId)
+            ->where('status', ProcessEmailAttachment::STATUS_STORED)
+            ->sum('size');
+
+        return $used + $bytes > $cap;
     }
 
     /** O conteúdo decifrado de um anexo guardado. */
@@ -253,9 +282,12 @@ class AttachmentStore
      */
     public static function deleteRowsFor(int $proposalId): void
     {
+        // Erase derivatives before mutating sources that may be MyISAM.
+        \App\Models\EmailAiSummary::purgeProposal($proposalId);
         ProcessEmailAttachment::where('proposal_id', $proposalId)->delete();
         ProcessEmail::where('proposal_id', $proposalId)->delete();
         \App\Models\ProcessEmailSummary::where('proposal_id', $proposalId)->delete();
+        \App\Models\EmailAiSummary::purgeProposal($proposalId);
     }
 
     public static function purgeFilesFor(int $proposalId): void

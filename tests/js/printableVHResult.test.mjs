@@ -155,14 +155,17 @@ test('o que o ecrã não mostrava continua a não mostrar: só vai para o papel'
     assert.match(html, /<div class="hidden print:block">\s*<br\/>\s*<p><b>Projeção<\/b><\/p>/, 'linha Projeção só na impressão');
     assert.match(html, /<section class="hidden print:block[^"]*">\s*<p>Simulação emitida em/, 'aviso legal só na impressão');
     // O cartão da esquerda que fica no ecrã continua a ser o de sempre (2 cartões).
-    const screenCards = (html.match(/<div class="p-4 md:p-8[^"]*bg-white rounded-3xl[^"]*"/g) || []).length;
+    const screenCards = (html.match(/<div class="p-4 md:p-8[^"]*bg-white rounded-2xl[^"]*"/g) || []).length;
     assert.equal(screenCards, 3, 'no ecrã: pessoas seguras + coberturas à esquerda, datas/prazo à direita');
 });
 
 test('com uma pessoa só, a segunda não aparece; sem fracionamento válido cai no mínimo de 10 €', () => {
+    // Âncora (LF-100369): com duas pessoas o rótulo existe — sem isto, o
+    // negativo abaixo passava com qualquer texto.
+    assert.ok(plain(render({ numPessoas: 2 })).includes('Nome da 2.ª Pessoa'));
     const one = plain(render({ numPessoas: 1 }));
     assert.ok(!one.includes('Pessoa Segura Dois'));
-    assert.ok(!one.includes('Nome da 2º Pessoa'));
+    assert.ok(!one.includes('Nome da 2.ª Pessoa'));
     // 60 €/ano mensal daria 5 € < 10 €: alarga para Trimestral (15 €).
     const small = plain(render({ resultData: { ...resultData, premioTotalAnual: 60 } }));
     assert.ok(small.includes('Prémio: 15,00 €/trimestral'), 'fracionamento ajustado');

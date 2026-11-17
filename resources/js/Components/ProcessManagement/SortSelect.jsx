@@ -46,7 +46,7 @@ export default function SortSelect({ value, onChange, className = "" }) {
             onChange={(e) => onChange(e.target.value)}
             aria-label="Ordenar processos"
             className={`rounded-full bg-white border-none px-4 py-4 text-sm leading-6 cursor-pointer focus:outline-none focus:ring-2 focus:ring-primary/20 ${
-                value ? "text-gray-900" : "text-gray-500"
+                value ? "text-neutral-900" : "text-neutral-600"
             } ${className}`}
         >
             {SORT_OPTIONS.map((option) => (

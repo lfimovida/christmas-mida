@@ -6,6 +6,8 @@ use App\Models\EmailNotificationType;
 use App\Models\Policy;
 use App\Models\User;
 use App\Services\EmailNotificationService;
+use App\Services\Reminders\ClientContactVisibility;
+use App\Support\ClientIdentityScrubber;
 
 /**
  * LF-100307 — apólices que entraram em risco numa sincronização RVS.
@@ -38,7 +40,7 @@ class PolicyPaymentAtRiskNotification extends BaseNotification
             if ($ownerId === null || (int) $notifiable->id === $ownerId) {
                 $toOwner = $mail && ($ownerId === null || self::emailsOwner($ownerId));
 
-                return $toOwner ? ['mail', 'database'] : ['database'];
+                return $toOwner ? ['database', 'mail'] : ['database']; // LF-100506: sininho antes do email
             }
 
             return $mail ? ['mail'] : [];
@@ -85,6 +87,50 @@ class PolicyPaymentAtRiskNotification extends BaseNotification
         }
 
         return false;
+    }
+
+    /**
+     * LF-100353 — este destinatário recebe o nome do tomador? A MESMA função
+     * que a lista «Apólices em Risco» usa linha a linha
+     * (ClientContactVisibility::hidesClientIdentityOf, pelo dono da carteira):
+     * o dono vê os seus clientes seja qual for o cargo; um Coordenador que
+     * recebe a cópia da carteira de outro não. Um endereço solto (sem
+     * utilizador) não tem cargo e fica como sempre.
+     *
+     * Review of #651 (F2): a payload without owner_user_id belongs to nobody,
+     * so the ROLE decides (the same as the list does with a row without an
+     * owner). Treating "no owner" as "mine" handed a coordinator the name the
+     * moment a caller forgot the owner. Real sends always carry it
+     * (AtRiskAlertService::payload); old bell rows are read as stored.
+     */
+    public static function hidesClientFrom(mixed $notifiable, array $data): bool
+    {
+        if (! $notifiable instanceof User) {
+            return false;
+        }
+
+        $ownerId = $data['owner_user_id'] ?? null;
+
+        return $ownerId === null || $ownerId === ''
+            ? ClientContactVisibility::hidesClientIdentity($notifiable)
+            : ClientContactVisibility::hidesClientIdentityOf($notifiable, $ownerId);
+    }
+
+    /** O payload como este destinatário o pode receber (sino, email, cópia). */
+    public static function dataFor(mixed $notifiable, array $data): array
+    {
+        return self::hidesClientFrom($notifiable, $data)
+            ? ClientIdentityScrubber::withoutClientIdentity($data)
+            : $data;
+    }
+
+    /** O sino guarda o que este destinatário pode ver — a mesma regra do email. */
+    public function toArray($notifiable): array
+    {
+        $array = parent::toArray($notifiable);
+        $array['data'] = self::dataFor($notifiable, (array) ($array['data'] ?? []));
+
+        return $array;
     }
 
     private function ownerId(): ?int

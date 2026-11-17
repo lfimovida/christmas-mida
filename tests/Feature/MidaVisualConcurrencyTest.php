@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use PHPUnit\Framework\Attributes\Group;
 use Symfony\Component\Process\Process;
+use Tests\Support\MidaTestDatabase;
 use Tests\TestCase;
 
 #[Group('migrations')]
@@ -19,6 +20,7 @@ class MidaVisualConcurrencyTest extends TestCase
 
     public function test_only_one_activation_wins_when_revision_is_shared(): void
     {
+        MidaTestDatabase::confirm(app());
         // DDL/migrations and RefreshDatabase use a transaction; child processes
         // must see committed fixtures on their separate MySQL connections.
         while (DB::connection()->transactionLevel() > 0) {
@@ -51,12 +53,9 @@ class MidaVisualConcurrencyTest extends TestCase
         try {
             foreach ([$first, $second] as $index => $release) {
                 $ready = $gate.'.ready'.$index;
-                $db = DB::connection()->getConfig();
-                $process = new Process([PHP_BINARY, '-d', 'memory_limit=512M', base_path('tests/Support/midaVisualActivationWorker.php'), 'activate', $root, (string) $actor->id, (string) $release, $gate, $ready], base_path(), array_filter([
-                    'APP_ENV' => 'testing', 'DB_CONNECTION' => 'mysql', 'DB_DATABASE' => 'test_lf_seguros', 'DB_URL' => '',
-                    'DB_HOST' => $db['host'] ?? null, 'DB_PORT' => (string) ($db['port'] ?? 3306),
-                    'DB_USERNAME' => $db['username'] ?? null, 'DB_PASSWORD' => $db['password'] ?? null,
-                ], fn ($value) => $value !== null));
+                $environment = MidaTestDatabase::workerEnvironment(app());
+                $environment['LF_TEST_DB_IDENTITY'] = json_encode((array) DB::selectOne('SELECT DATABASE() AS db, @@hostname AS host, @@port AS port, @@datadir AS datadir'), JSON_THROW_ON_ERROR);
+                $process = new Process([PHP_BINARY, '-d', 'memory_limit=512M', base_path('tests/Support/midaVisualActivationWorker.php'), 'activate', $root, (string) $actor->id, (string) $release, $gate, $ready], base_path(), $environment);
                 $process->start();
                 $workers[] = [$process, $ready];
             }

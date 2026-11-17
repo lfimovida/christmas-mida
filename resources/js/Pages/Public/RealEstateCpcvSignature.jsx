@@ -26,11 +26,11 @@ export default function RealEstateCpcvSignature({ state, token, recipientName, p
     const accepted = (acceptedFormats || "pdf,jpg,jpeg,png").split(",").map((f) => `.${f.trim()}`).join(",");
 
     return (
-        <div className="relative flex min-h-screen w-full items-center justify-center overflow-hidden bg-[#E6E6E6] px-4 py-10 font-sans">
+        <div className="relative flex min-h-screen w-full items-center justify-center overflow-hidden bg-neutral-100 px-4 py-10 font-sans">
             <SeoHead title="CPCV assinado — Imobiliário" />
             <img src="/img/rgpd-flame.webp" alt="" aria-hidden="true" className="pointer-events-none absolute bottom-0 right-[2%] z-0 w-[42%] max-w-[560px] translate-y-[16%] select-none" />
 
-            <div className="relative z-10 mx-auto w-full max-w-5xl rounded-[20px] bg-white px-5 py-10 text-left shadow-[0_12px_40px_rgba(0,0,0,0.08)] sm:px-16 sm:py-16">
+            <div className="relative z-10 mx-auto w-full max-w-5xl rounded-2xl bg-white px-5 py-10 text-left shadow-[0_12px_40px_rgba(0,0,0,0.08)] sm:px-16 sm:py-16">
                 {state === "pending" && (
                     <>
                         <h1 className="text-2xl font-black text-black sm:text-4xl">Envia-nos o CPCV assinado</h1>
@@ -48,18 +48,18 @@ export default function RealEstateCpcvSignature({ state, token, recipientName, p
                                 file={data.file}
                                 onChange={(e) => setData("file", e.target.files?.[0] || null)}
                                 className="mt-3"
-                                buttonClassName="py-2.5 bg-[#E2A90C] text-black hover:bg-[#c9970b]"
+                                buttonClassName="py-2.5 bg-accent text-black hover:bg-accent-hover"
                             />
                             {errors.file && <p className="mt-2 text-xs text-red-600">{errors.file}</p>}
 
                             {progress && (
-                                <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-[#E6E6E6]">
-                                    <div className="h-full bg-[#E2A90C] transition-all" style={{ width: `${progress.percentage}%` }} />
+                                <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-neutral-100">
+                                    <div className="h-full bg-accent transition-all" style={{ width: `${progress.percentage}%` }} />
                                 </div>
                             )}
 
                             <div className="mt-8 flex flex-wrap gap-3">
-                                <button type="submit" disabled={processing} className="w-full rounded-full bg-[#E2A90C] px-8 py-3 text-sm font-bold text-black hover:bg-[#c9970b] disabled:opacity-50 sm:w-auto">
+                                <button type="submit" disabled={processing} className="w-full rounded-full bg-accent px-8 py-3 text-sm font-bold text-black hover:bg-accent-hover disabled:opacity-50 sm:w-auto">
                                     {processing ? "A enviar…" : "Enviar CPCV assinado"}
                                 </button>
                             </div>
@@ -82,10 +82,10 @@ export default function RealEstateCpcvSignature({ state, token, recipientName, p
                                 file={data.file}
                                 onChange={(e) => setData("file", e.target.files?.[0] || null)}
                                 className="mt-4"
-                                buttonClassName="py-2.5 bg-[#E6E6E6] text-black hover:bg-[#d9d9d9]"
+                                buttonClassName="py-2.5 bg-neutral-100 text-black hover:bg-neutral-200"
                             />
                             {errors.file && <p className="mt-2 text-xs text-red-600">{errors.file}</p>}
-                            <button type="submit" disabled={processing} className="mt-4 w-full rounded-full bg-[#E6E6E6] px-6 py-2.5 text-sm font-bold text-black hover:bg-[#d9d9d9] disabled:opacity-50 sm:w-auto">
+                            <button type="submit" disabled={processing} className="mt-4 w-full rounded-full bg-neutral-100 px-6 py-2.5 text-sm font-bold text-black hover:bg-neutral-200 disabled:opacity-50 sm:w-auto">
                                 {processing ? "A enviar…" : "Substituir o documento"}
                             </button>
                         </form>

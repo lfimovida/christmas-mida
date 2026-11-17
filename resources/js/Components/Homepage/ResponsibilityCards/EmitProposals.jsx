@@ -12,8 +12,9 @@ export default function EmitProposalsCard({ ...props }) {
     return (
         <ResponsibilityCard
             Icon={EmitProposalsIcon}
+            tourId="card-emit-proposals"
             title="Emitir Propostas"
-            onClick={route("proposal.business-sector")}
+            onClick={route("proposal.reset-and-redirect")}
             {...props}
         ></ResponsibilityCard>
     );

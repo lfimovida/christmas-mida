@@ -8,17 +8,32 @@ import SingleSelectionInput from "@/Components/SingleSelectionInput";
 import DateInput from "@/Components/DateInput";
 import PhoneNumberInput from "@/Components/PhoneNumberInput";
 import { handleToast } from "@/Components/toast";
-import { saveDraftFromSession, isLocalStorageAvailable } from "@/Utils/draftStorage";
+import { saveDraftFromSession } from "@/Utils/draftStorage";
 import { fillFormWithTestData } from "@/Utils/testDataFiller";
+import CitizenCardFirstStep, { CcReadMark, CitizenCardReviewCheckbox, useCitizenCardFirst } from "@/Components/Proposals/CitizenCardFirstStep";
+import { enterDoesNotSubmit } from "@/lib/enterDoesNotSubmit";
 
-export default function FirstHolder({ auth, stepData, previousRoute }) {
+// LF-1556 — o que a leitura do CC preenche no titular (o resto não está no CC).
+const CC_FIRST_FIELDS = ["name", "birth_date"];
+
+export default function FirstHolder({ auth, stepData, previousRoute, ccFirst = null }) {
     const { data, setData, post, processing, errors } = useForm({
         name: stepData?.name || "",
         birth_date: stepData?.birth_date || "",
         email: stepData?.email || "",
         phone_number: stepData?.phone_number || "",
-        add_next_holder: null,
+        // LF-100561 — the stored answer, so returning to the step shows it.
+        add_next_holder: typeof stepData?.add_next_holder === "boolean" ? stepData.add_next_holder : null,
+        cc_read_reviewed: false,
     });
+
+    const cc = useCitizenCardFirst({ ccFirst, data, setData, fields: CC_FIRST_FIELDS, startWithForm: !!ccFirst?.stored });
+
+    const nextHolderDisplayValue = () => {
+        if (data.add_next_holder === true) return "Sim";
+        if (data.add_next_holder === false) return "Não";
+        return "";
+    };
 
     const handleNextHolderChoice = (data) => {
         if (data == "Sim") {
@@ -45,8 +60,9 @@ export default function FirstHolder({ auth, stepData, previousRoute }) {
             formTitle="1º Titular"
             onFillTestData={handleFillTestData}
         >
-            <form onSubmit={submit}>
-                <div className="flex flex-col gap-5">
+            <form onSubmit={submit} onKeyDown={enterDoesNotSubmit}>
+                <CitizenCardFirstStep cc={cc} ccFirst={ccFirst} personLabel="o 1.º titular" />
+                <div className={cc.showForm ? "flex flex-col gap-5" : "hidden"}>
                     <TextInput
                         id="name"
                         type="text"
@@ -56,6 +72,7 @@ export default function FirstHolder({ auth, stepData, previousRoute }) {
                         onChange={(e) => setData("name", e.target.value)}
                         errorMessage={errors.name && "Insira o nome do cliente"}
                     />
+                    {cc.marked("name") && <CcReadMark />}
 
                     <DateInput
                         id="birth_date"
@@ -70,6 +87,7 @@ export default function FirstHolder({ auth, stepData, previousRoute }) {
                             "Insira uma data de nascimento válida"
                         }
                     />
+                    {cc.marked("birth_date") && <CcReadMark />}
 
                     <TextInput
                         id="email"
@@ -80,14 +98,14 @@ export default function FirstHolder({ auth, stepData, previousRoute }) {
                         onChange={(e) => setData("email", e.target.value)}
                         errorMessage={errors.email}
                     />
-                    <small className="block text-xs text-gray-500 mt-1 mb-2">
+                    <small className="block text-xs text-neutral-600 mt-1 mb-2">
                         Email do cliente: confirme antes de submeter (RGPD será enviado para aqui).
                     </small>
 
                     <PhoneNumberInput
                         id="phone_number"
                         name="phone_number"
-                        title="Contato Telefónico"
+                        title="Contacto telefónico"
                         value={data.phone_number}
                         onChange={(e) => setData("phone_number", e.target.value)}
                         errorMessage={
@@ -100,6 +118,7 @@ export default function FirstHolder({ auth, stepData, previousRoute }) {
                         <SingleSelectionInput
                             options={["Sim", "Não"]}
                             title="Tem segundo titular?"
+                            value={nextHolderDisplayValue()}
                             onChange={handleNextHolderChoice}
                             errorMessage={
                                 errors.add_next_holder &&
@@ -109,24 +128,25 @@ export default function FirstHolder({ auth, stepData, previousRoute }) {
                     </div>
                 </div>
 
+                {cc.showForm && (
+                    <CitizenCardReviewCheckbox
+                        cc={cc}
+                        checked={data.cc_read_reviewed}
+                        onChange={(v) => setData("cc_read_reviewed", v)}
+                        error={errors.cc_read_reviewed}
+                    />
+                )}
+
                 <div className="flex flex-wrap gap-2 mt-5">
                     <BackButton previousRoute={previousRoute} />
                     <SecondaryButton
                         type="button"
                         onClick={async (e) => {
                             e.preventDefault();
-                            if (!isLocalStorageAvailable()) {
-                                handleToast({
-                                    message: 'O armazenamento local não está disponível. Não é possível guardar rascunhos.',
-                                    type: 'error',
-                                });
-                                return;
-                            }
-
                             try {
                                 await saveDraftFromSession(data, 'proposal.first-holder');
                                 handleToast({
-                                    message: 'Rascunho guardado localmente com sucesso!',
+                                    message: 'Rascunho guardado na sua conta.',
                                     type: 'success',
                                 });
                             } catch (error) {
@@ -136,6 +156,7 @@ export default function FirstHolder({ auth, stepData, previousRoute }) {
                                 });
                             }
                         }}
+                        className={cc.showForm ? "" : "hidden"}
                         disabled={processing}
                     >
                         Guardar Rascunho
@@ -147,7 +168,7 @@ export default function FirstHolder({ auth, stepData, previousRoute }) {
                             Ver Rascunhos
                         </SecondaryButton>
                     </Link>
-                    <PrimaryButton disabled={processing} className="ml-2">
+                    <PrimaryButton disabled={processing} className={cc.showForm ? "ml-2" : "hidden"}>
                         Seguinte
                     </PrimaryButton>
                 </div>

@@ -26,7 +26,13 @@ globalThis.route = (name, params) => `/__route__/${name}`;
 // creditIntermediary das props partilhadas (LF-100167); sem eles o rodapé
 // rebenta antes de a página chegar a renderizar.
 const INERTIA_STUB = `
-export const router = { post() {}, get() {}, visit() {} };
+export const router = {
+    post() {}, get() {}, visit() {},
+    // Inertia's router.on(event, cb) returns the unsubscribe function. Modules
+    // that listen at import time (lib/emissionVisitQueue.js, LF-100561) call it
+    // as soon as they load; there is no navigation here, so nothing fires.
+    on() { return () => {}; },
+};
 export const usePage = () => ({ props: {
     errors: {},
     auth: { user: null },
@@ -92,20 +98,36 @@ export async function loadComponent(componentPath, options = {}) {
  * 'Components/ProcessManagement/MessageTextarea.jsx', LF-100174).
  *
  * @param {string} modulePath  caminho relativo a resources/js
- * @param {{inertiaStub?: string}} [options]
+ * @param {{inertiaStub?: string, stubModal?: boolean}} [options]
  * @returns {Promise<object>} o módulo inteiro (default + named exports)
  */
 export async function loadModule(modulePath, options = {}) {
     return loadEntry(join(root, 'resources/js', modulePath), options);
 }
 
-async function loadEntry(entryPoint, { inertiaStub = INERTIA_STUB } = {}) {
+// LF-100369 B4 — o `@/Components/Modal` (Headless UI) monta num portal e, sem
+// DOM, não desenha nada: um modal migrado sairia vazio num render estático.
+// Com `{ stubModal: true }` entra este duplo, que cumpre o CONTRATO do Modal —
+// `show` falso = nada; role="dialog" + aria-modal com o nome do `labelledBy`;
+// a largura do painel (`maxWidth`) na classe. O Modal verdadeiro (Tab preso,
+// Esc, foco devolvido) é testado no browser pelo modalA11y.
+export const MODAL_STUB = `
+import React from 'react';
+export default function Modal({ show = false, children, labelledBy, maxWidth = '2xl', panelClassName = '' }) {
+    if (!show) return null;
+    return React.createElement('div', { role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': labelledBy, className: ('sm:max-w-' + maxWidth + ' ' + panelClassName).trim() }, children);
+}
+`;
+
+async function loadEntry(entryPoint, { inertiaStub = INERTIA_STUB, stubModal = false, aliases = {}, replaceModules = {} } = {}) {
     // O bundle fica DENTRO do projeto (node_modules/.cache): em /tmp o `import`
     // do node não conseguia resolver o `react` que deixámos externo. A pasta
     // apaga-se sozinha no fim do processo (bundleDir, LF-100431).
     const dir = bundleDir('page-');
     const stub = join(dir, 'inertia-stub.js');
     writeFileSync(stub, inertiaStub);
+    const modalStub = join(dir, 'modal-stub.js');
+    if (stubModal) writeFileSync(modalStub, MODAL_STUB);
     const out = join(dir, 'page.mjs');
 
     await build({
@@ -131,11 +153,29 @@ async function loadEntry(entryPoint, { inertiaStub = INERTIA_STUB } = {}) {
         alias: {
             '@': join(root, 'resources/js'),
             '@inertiajs/react': stub,
+            ...(stubModal ? { '@/Components/Modal': modalStub } : {}),
+            // Duplos extra (alias → ficheiro absoluto), p.ex. um layout que só passa os filhos.
+            ...aliases,
         },
         // Preferir a build ESM de cada pacote: a CJS do lucide-react faz
         // `require('react')`, e o react fica externo — um require dinâmico que
         // o bundle ESM não sabe resolver (segunda instância do React, hooks a falhar).
         mainFields: ['module', 'main'],
+        // Substitui um módulo qualquer do projeto, também quando é importado por
+        // caminho relativo (os aliases só apanham `@/...`): chave = caminho
+        // relativo a resources/js sem extensão, valor = ficheiro absoluto do duplo.
+        plugins: Object.keys(replaceModules).length === 0 ? [] : [{
+            name: 'replace-modules',
+            setup(b) {
+                b.onResolve({ filter: /^[.@]/ }, (args) => {
+                    const abs = args.path.startsWith('@/')
+                        ? join(root, 'resources/js', args.path.slice(2))
+                        : resolve(args.resolveDir, args.path);
+                    const rel = abs.slice((join(root, 'resources/js') + '/').length).replace(/\.(jsx?|mjs)$/, '');
+                    return replaceModules[rel] ? { path: replaceModules[rel] } : undefined;
+                });
+            },
+        }],
         loader: { '.jsx': 'jsx', '.js': 'jsx', '.png': 'dataurl', '.svg': 'dataurl', '.jpg': 'dataurl', '.webp': 'dataurl' },
     });
 

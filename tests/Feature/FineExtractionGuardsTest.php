@@ -140,6 +140,25 @@ class FineExtractionGuardsTest extends TestCase
     }
 
     /**
+     * LF-1524 — as definições da leitura da FINE toda, com a env
+     * presente-mas-vazia (docker-compose), caem nos valores por omissão.
+     */
+    public function test_read_everything_settings_with_empty_env_resolve_to_the_defaults(): void
+    {
+        $this->assertSame(150000, $this->fineConfigWithEmptyEnv('FINE_CHUNK_MAX_CHARS')['chunk_max_chars']);
+        // Antes, (int) "" dava 0 = sem limite nenhum; agora o limite de segurança.
+        $this->assertSame(1500000, $this->fineConfigWithEmptyEnv('FINE_MAX_CHARS')['max_chars']);
+        $this->assertTrue($this->fineConfigWithEmptyEnv('FINE_SKIP_REPAYMENT_TABLES')['skip_repayment_tables']);
+        $this->assertSame(240, $this->fineConfigWithEmptyEnv('FINE_TOTAL_BUDGET_SECONDS')['total_budget_seconds']);
+        $this->assertSame(30, $this->fineConfigWithEmptyEnv('FINE_PART_MIN_SECONDS')['part_min_seconds']);
+        $this->assertSame(100000, $this->fineConfigWithEmptyEnv('FINE_TOKENS_PER_MINUTE')['tokens_per_minute']);
+        $this->assertSame(3.0, $this->fineConfigWithEmptyEnv('FINE_CHARS_PER_TOKEN')['chars_per_token']);
+        $this->assertSame(40, $this->fineConfigWithEmptyEnv('FINE_MAX_UPLOAD_MB')['max_upload_mb']);
+        $this->assertSame(30, $this->fineConfigWithEmptyEnv('FINE_OCR_BATCH_PAGES')['ocr_batch_pages']);
+        $this->assertSame(150, $this->fineConfigWithEmptyEnv('FINE_OCR_TOTAL_BUDGET_SECONDS')['ocr_total_budget_seconds']);
+    }
+
+    /**
      * LF-100447 — as definições da leitura por imagem, com a env
      * presente-mas-vazia (docker-compose), caem nos valores por omissão; e a
      * FINE recebe um provider com o tempo limite dela, não os 60 s da Mida.
@@ -147,7 +166,8 @@ class FineExtractionGuardsTest extends TestCase
     public function test_vision_settings_with_empty_env_resolve_to_the_defaults(): void
     {
         $this->assertSame('pdftoppm', $this->fineConfigWithEmptyEnv('FINE_PDFTOPPM_BIN')['pdftoppm_bin']);
-        $this->assertSame(30, $this->fineConfigWithEmptyEnv('FINE_VISION_MAX_PAGES')['vision_max_pages']);
+        // LF-1524 — 200, o limite de segurança (era 30, e as páginas 31+ perdiam-se).
+        $this->assertSame(200, $this->fineConfigWithEmptyEnv('FINE_VISION_MAX_PAGES')['vision_max_pages']);
         $this->assertSame(1024, $this->fineConfigWithEmptyEnv('FINE_VISION_SCALE_TO')['vision_scale_to']);
         $this->assertSame(150, $this->fineConfigWithEmptyEnv('FINE_REQUEST_TIMEOUT_SECONDS')['request_timeout_seconds']);
         $this->assertSame(6, $this->fineConfigWithEmptyEnv('FINE_VISION_MAX_PAGES_PER_PART')['vision_max_pages_per_part']);

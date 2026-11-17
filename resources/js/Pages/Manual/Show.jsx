@@ -2,13 +2,13 @@ import { Head, Link } from "@inertiajs/react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
-import { ArrowLeft, ChevronLeft, ChevronRight, Pencil } from "lucide-react";
+import { ArrowLeft, ChevronLeft, ChevronRight, Compass, Pencil } from "lucide-react";
 
 // Mirror of MidaMessage's markdown component map, adapted for a full article
 // body (slightly larger spacing than a chat bubble).
 const markdownComponents = {
     a: ({ node, ...props }) => (
-        <a {...props} className="text-accent underline underline-offset-2" />
+        <a {...props} className="text-accent-ink underline underline-offset-2" />
     ),
     table: ({ node, ...props }) => (
         <div className="overflow-x-auto my-3">
@@ -28,10 +28,10 @@ const markdownComponents = {
     ul: ({ node, ...props }) => <ul {...props} className="list-disc pl-5 space-y-1 my-2" />,
     ol: ({ node, ...props }) => <ol {...props} className="list-decimal pl-5 space-y-1 my-2" />,
     blockquote: ({ node, ...props }) => (
-        <blockquote {...props} className="border-l-4 border-neutral-300 pl-4 italic text-gray-600 my-3" />
+        <blockquote {...props} className="border-l-4 border-neutral-300 pl-4 italic text-neutral-700 my-3" />
     ),
     code: ({ node, ...props }) => (
-        <code {...props} className="bg-neutral-100 rounded px-1 py-0.5 text-[0.85em]" />
+        <code {...props} className="bg-neutral-100 rounded-lg px-1 py-0.5 text-[0.85em]" />
     ),
     // Fenced blocks (the flow diagram) are wider than a phone. Without this the
     // <pre> pushes the whole article sideways; scrolling it inside its own box
@@ -44,7 +44,7 @@ const markdownComponents = {
     ),
 };
 
-export default function ManualShow({ auth, article, prev = null, next = null, canManage = false }) {
+export default function ManualShow({ auth, article, prev = null, next = null, canManage = false, tour = null }) {
     const images = article.images || [];
 
     return (
@@ -64,7 +64,7 @@ export default function ManualShow({ auth, article, prev = null, next = null, ca
                             {canManage && (
                                 <Link
                                     href={route("admin.manual.edit", article.id)}
-                                    className="inline-flex items-center gap-2 bg-accent hover:bg-accent-dark text-white px-4 py-2 rounded-full font-bold transition-colors text-sm"
+                                    className="inline-flex items-center gap-2 bg-accent hover:bg-accent-dark text-accent-foreground px-4 py-2 rounded-full font-bold transition-colors text-sm"
                                 >
                                     <Pencil className="w-4 h-4" />
                                     Editar
@@ -72,17 +72,28 @@ export default function ManualShow({ auth, article, prev = null, next = null, ca
                             )}
                         </div>
 
-                        <article className="bg-white rounded-lg shadow-sm border border-gray-200 p-6 sm:p-8">
+                        <article className="bg-white rounded-lg shadow-sm border border-neutral-100 p-6 sm:p-8">
                             {article.category && (
-                                <span className="text-xs font-semibold uppercase tracking-wide text-accent">
+                                <span className="text-xs font-semibold uppercase tracking-wide text-accent-ink">
                                     {article.category}
                                 </span>
                             )}
                             <h1 className="text-3xl font-bold text-primary mt-1 mb-3">{article.title}</h1>
 
+                            {/* LF-1553 — o artigo tem visita guiada, e a pessoa pode recebê-la. */}
+                            {tour && (
+                                <Link
+                                    href={tour.url}
+                                    className="mb-6 inline-flex items-center gap-2 bg-accent hover:bg-accent-hover text-accent-foreground px-4 py-2 rounded-full font-bold transition-colors text-sm"
+                                >
+                                    <Compass className="w-4 h-4" />
+                                    Ver visita guiada
+                                </Link>
+                            )}
+
                             {/* Role availability */}
                             <div className="flex flex-wrap items-center gap-2 mb-6 text-sm">
-                                <span className="text-gray-500">Disponível para:</span>
+                                <span className="text-neutral-600">Disponível para:</span>
                                 {article.is_general ? (
                                     <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-green-100 text-green-800">
                                         Todos
@@ -97,7 +108,7 @@ export default function ManualShow({ auth, article, prev = null, next = null, ca
                                         </span>
                                     ))
                                 ) : (
-                                    <span className="text-gray-400 text-xs">—</span>
+                                    <span className="text-neutral-600 text-xs">—</span>
                                 )}
                             </div>
 
@@ -110,7 +121,7 @@ export default function ManualShow({ auth, article, prev = null, next = null, ca
 
                             {/* Image gallery (images may also be inline in the body) */}
                             {images.length > 0 && (
-                                <div className="mt-8 border-t border-gray-200 pt-6">
+                                <div className="mt-8 border-t border-neutral-100 pt-6">
                                     <h2 className="text-lg font-bold text-primary mb-4">Imagens</h2>
                                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                         {images.map((image, index) => (
@@ -118,10 +129,10 @@ export default function ManualShow({ auth, article, prev = null, next = null, ca
                                                 <img
                                                     src={image.image_path}
                                                     alt={image.alt || article.title}
-                                                    className="w-full h-auto rounded-lg border border-gray-200"
+                                                    className="w-full h-auto rounded-lg border border-neutral-100"
                                                 />
                                                 {image.caption && (
-                                                    <figcaption className="text-xs text-gray-500 mt-1">
+                                                    <figcaption className="text-xs text-neutral-600 mt-1">
                                                         {image.caption}
                                                     </figcaption>
                                                 )}
@@ -138,11 +149,11 @@ export default function ManualShow({ auth, article, prev = null, next = null, ca
                                 {prev ? (
                                     <Link
                                         href={route("manual.show", prev.slug)}
-                                        className="flex-1 inline-flex items-center gap-2 bg-white rounded-lg border border-gray-200 hover:border-primary transition-colors p-4"
+                                        className="flex-1 inline-flex items-center gap-2 bg-white rounded-lg border border-neutral-100 hover:border-primary transition-colors p-4"
                                     >
                                         <ChevronLeft className="w-5 h-5 text-primary shrink-0" />
                                         <span className="text-left">
-                                            <span className="block text-xs text-gray-500">Anterior</span>
+                                            <span className="block text-xs text-neutral-600">Anterior</span>
                                             <span className="block font-semibold text-primary text-sm">{prev.title}</span>
                                         </span>
                                     </Link>
@@ -152,10 +163,10 @@ export default function ManualShow({ auth, article, prev = null, next = null, ca
                                 {next ? (
                                     <Link
                                         href={route("manual.show", next.slug)}
-                                        className="flex-1 inline-flex items-center justify-end gap-2 bg-white rounded-lg border border-gray-200 hover:border-primary transition-colors p-4"
+                                        className="flex-1 inline-flex items-center justify-end gap-2 bg-white rounded-lg border border-neutral-100 hover:border-primary transition-colors p-4"
                                     >
                                         <span className="text-right">
-                                            <span className="block text-xs text-gray-500">Seguinte</span>
+                                            <span className="block text-xs text-neutral-600">Seguinte</span>
                                             <span className="block font-semibold text-primary text-sm">{next.title}</span>
                                         </span>
                                         <ChevronRight className="w-5 h-5 text-primary shrink-0" />

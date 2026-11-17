@@ -13,14 +13,15 @@ import { flashToastPayload } from "@/lib/flashToast";
 // LF-1374 — a navegação da área de crédito leva consigo o estreitamento do URL atual.
 import { creditRoute } from "@/lib/creditListScope";
 import { isLeavingFinalStage, leaveFinalStageMessage } from '@/Utils/finalStages';
+import { pressable, PRESSABLE_FOCUS } from "@/lib/pressable";
 
 // Priority Icon Components for Cards
 function PriorityHighIconCard({ className = "" }) {
     return (
         <div className={`bg-primary rounded-lg p-2 flex flex-col items-center justify-center gap-1 ${className}`}>
-            <div className="w-5 h-1 bg-white rounded"></div>
-            <div className="w-4 h-1 bg-white rounded"></div>
-            <div className="w-3 h-1 bg-white rounded"></div>
+            <div className="w-5 h-1 bg-white rounded-lg"></div>
+            <div className="w-4 h-1 bg-white rounded-lg"></div>
+            <div className="w-3 h-1 bg-white rounded-lg"></div>
         </div>
     );
 }
@@ -28,9 +29,9 @@ function PriorityHighIconCard({ className = "" }) {
 function PriorityMediumIconCard({ className = "" }) {
     return (
         <div className={`bg-primary rounded-lg p-2 flex flex-col items-center justify-center gap-1 ${className}`}>
-            <div className="w-5 h-1 bg-white/50 rounded"></div>
-            <div className="w-4 h-1 bg-white rounded"></div>
-            <div className="w-3 h-1 bg-white rounded"></div>
+            <div className="w-5 h-1 bg-white/50 rounded-lg"></div>
+            <div className="w-4 h-1 bg-white rounded-lg"></div>
+            <div className="w-3 h-1 bg-white rounded-lg"></div>
         </div>
     );
 }
@@ -38,9 +39,9 @@ function PriorityMediumIconCard({ className = "" }) {
 function PriorityLowIconCard({ className = "" }) {
     return (
         <div className={`bg-primary rounded-lg p-2 flex flex-col items-center justify-center gap-1 ${className}`}>
-            <div className="w-5 h-1 bg-white/50 rounded"></div>
-            <div className="w-4 h-1 bg-white/50 rounded"></div>
-            <div className="w-3 h-1 bg-white rounded"></div>
+            <div className="w-5 h-1 bg-white/50 rounded-lg"></div>
+            <div className="w-4 h-1 bg-white/50 rounded-lg"></div>
+            <div className="w-3 h-1 bg-white rounded-lg"></div>
         </div>
     );
 }
@@ -48,36 +49,36 @@ function PriorityLowIconCard({ className = "" }) {
 // Icon components for mobile menu
 function PriorityHighIconMenu({ className = "" }) {
     return (
-        <div className={`bg-primary rounded p-1.5 flex flex-col items-center justify-center gap-0.5 ${className}`}>
-            <div className="w-3 h-0.5 bg-white rounded"></div>
-            <div className="w-2.5 h-0.5 bg-white rounded"></div>
-            <div className="w-2 h-0.5 bg-white rounded"></div>
+        <div className={`bg-primary rounded-lg p-1.5 flex flex-col items-center justify-center gap-0.5 ${className}`}>
+            <div className="w-3 h-0.5 bg-white rounded-lg"></div>
+            <div className="w-2.5 h-0.5 bg-white rounded-lg"></div>
+            <div className="w-2 h-0.5 bg-white rounded-lg"></div>
         </div>
     );
 }
 
 function PriorityMediumIconMenu({ className = "" }) {
     return (
-        <div className={`bg-primary rounded p-1.5 flex flex-col items-center justify-center gap-0.5 ${className}`}>
-            <div className="w-3 h-0.5 bg-white/50 rounded"></div>
-            <div className="w-2.5 h-0.5 bg-white rounded"></div>
-            <div className="w-2 h-0.5 bg-white rounded"></div>
+        <div className={`bg-primary rounded-lg p-1.5 flex flex-col items-center justify-center gap-0.5 ${className}`}>
+            <div className="w-3 h-0.5 bg-white/50 rounded-lg"></div>
+            <div className="w-2.5 h-0.5 bg-white rounded-lg"></div>
+            <div className="w-2 h-0.5 bg-white rounded-lg"></div>
         </div>
     );
 }
 
 function PriorityLowIconMenu({ className = "" }) {
     return (
-        <div className={`bg-primary rounded p-1.5 flex flex-col items-center justify-center gap-0.5 ${className}`}>
-            <div className="w-3 h-0.5 bg-white/50 rounded"></div>
-            <div className="w-2.5 h-0.5 bg-white/50 rounded"></div>
-            <div className="w-2 h-0.5 bg-white rounded"></div>
+        <div className={`bg-primary rounded-lg p-1.5 flex flex-col items-center justify-center gap-0.5 ${className}`}>
+            <div className="w-3 h-0.5 bg-white/50 rounded-lg"></div>
+            <div className="w-2.5 h-0.5 bg-white/50 rounded-lg"></div>
+            <div className="w-2 h-0.5 bg-white rounded-lg"></div>
         </div>
     );
 }
 
 function EscrituradosIconMenu({ className = "" }) {
-    return <FaStar className={`w-5 h-5 text-accent ${className}`} />;
+    return <FaStar className={`w-5 h-5 text-accent-ink ${className}`} />;
 }
 
 function DescontinuadosIconMenu({ className = "" }) {
@@ -281,8 +282,8 @@ function ConsultantCard({ consultant, onDragStart, onDragEnd, onMove, availableZ
 
     return (
         <div
-            onClick={handleClick}
-            className={`consultant-card h-full flex flex-col rounded-2xl overflow-hidden cursor-pointer transition-all ${
+            {...pressable(handleClick)}
+            className={`consultant-card h-full flex flex-col rounded-2xl overflow-hidden cursor-pointer transition-all ${PRESSABLE_FOCUS} ${
                 isDraggingLocal ? 'opacity-50 scale-95' : ''
             }`}
         >
@@ -290,7 +291,7 @@ function ConsultantCard({ consultant, onDragStart, onDragEnd, onMove, availableZ
             <div className="bg-white rounded-t-2xl p-4 sm:p-6 flex-1 flex flex-col">
                 <div className="flex justify-between items-start mb-3">
                     <div className="bg-accent rounded-full w-8 h-8 sm:w-10 sm:h-10 flex items-center justify-center flex-shrink-0">
-                        <PersonIcon className="w-5 h-5 sm:w-6 sm:h-6 text-white" />
+                        <PersonIcon className="w-5 h-5 sm:w-6 sm:h-6 text-accent-foreground" />
                     </div>
                     <div className="flex items-center gap-2 flex-shrink-0">
                         <div className="flex-shrink-0">
@@ -305,24 +306,24 @@ function ConsultantCard({ consultant, onDragStart, onDragEnd, onMove, availableZ
                                         className="flex-shrink-0 p-2 -mr-2 -mt-2"
                                         aria-label="Menu de opções"
                                     >
-                                        <FaEllipsisV className="w-6 h-6 text-accent" />
+                                        <FaEllipsisV className="w-6 h-6 text-accent-ink" />
                                     </button>
                                     {showMobileMenu && menuReady && canDrag && availableZones.length > 0 && (
                                         <div
                                             ref={menuRef}
-                                            className="mobile-menu-dropdown fixed bg-white rounded-lg shadow-lg border border-gray-200 z-[9999] min-w-[200px] max-h-[300px] overflow-y-auto"
+                                            className="mobile-menu-dropdown fixed bg-white rounded-lg shadow-lg border border-neutral-100 z-[9999] min-w-[200px] max-h-[300px] overflow-y-auto"
                                             style={{
                                                 top: `${menuPosition.top}px`,
                                                 right: `${menuPosition.right}px`
                                             }}
                                         >
                                                 <div className="p-2">
-                                                    <p className="text-xs font-semibold text-gray-500 px-2 py-1 mb-1">Mover para:</p>
+                                                    <p className="text-xs font-semibold text-neutral-600 px-2 py-1 mb-1">Mover para:</p>
                                                     {availableZones.map((zone) => (
                                                         <button
                                                             key={zone.type}
                                                             onClick={() => handleMoveToZone(zone.type)}
-                                                            className="w-full text-left px-3 py-2 text-sm text-gray-700 hover:bg-primary/10 rounded transition-colors flex items-center gap-2"
+                                                            className="w-full text-left px-3 py-2 text-sm text-neutral-800 hover:bg-primary/10 rounded-full transition-colors flex items-center gap-2"
                                                         >
                                                             <div className="flex-shrink-0">
                                                                 {zone.type === "alta" || zone.type === "media" || zone.type === "baixa" ? (
@@ -346,7 +347,7 @@ function ConsultantCard({ consultant, onDragStart, onDragEnd, onMove, availableZ
                                     onClick={handleIconClick}
                                     className="flex-shrink-0 cursor-move"
                                 >
-                                    <FaArrowsAlt className="w-6 h-6 text-accent" />
+                                    <FaArrowsAlt className="w-6 h-6 text-accent-ink" />
                                 </div>
                             ) : null}
                         </div>
@@ -361,7 +362,7 @@ function ConsultantCard({ consultant, onDragStart, onDragEnd, onMove, availableZ
                     <span className="font-bold">N°</span> GC {consultant.gcNumber}
                 </p>
                 {consultant.gcTeam && (
-                    <span className="inline-block self-start text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-purple-100 text-purple-700 mb-3 whitespace-nowrap">
+                    <span className="inline-block self-start text-xs font-bold px-2.5 py-0.5 rounded-full bg-purple-100 text-purple-700 mb-3 whitespace-nowrap">
                         GC: {consultant.gcTeam}
                     </span>
                 )}
@@ -369,22 +370,22 @@ function ConsultantCard({ consultant, onDragStart, onDragEnd, onMove, availableZ
                     "needs a gestora" in the banner and side menu. Without it, a card
                     with no badge reads as missing data rather than pending work. */}
                 {consultant.gcUnassigned && (
-                    <span className="inline-block self-start text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-warning/15 text-warning mb-3 whitespace-nowrap">
+                    <span className="inline-block self-start text-xs font-bold px-2.5 py-0.5 rounded-full bg-warning/15 text-warning mb-3 whitespace-nowrap">
                         Sem gestora
                     </span>
                 )}
 
                 <div className="flex items-center gap-3 mb-3">
                     <div className="flex gap-2">
-                        <PersonIcon className="w-4 h-4 text-accent" />
+                        <PersonIcon className="w-4 h-4 text-accent-ink" />
                         <span className="text-xs text-black">DE</span>
                     </div>
                     <div className="flex gap-2">
-                        <PersonIcon className="w-4 h-4 text-accent" />
+                        <PersonIcon className="w-4 h-4 text-accent-ink" />
                         <span className="text-xs text-black">DDJ</span>
                     </div>
                     <div className="flex gap-2">
-                        <PersonIcon className="w-4 h-4 text-accent" />
+                        <PersonIcon className="w-4 h-4 text-accent-ink" />
                         <span className="text-xs text-black">C</span>
                     </div>
                 </div>
@@ -626,13 +627,13 @@ export default function CreditManager({ auth, creditManager = null, unassignedMo
             bgColor="bg-secondary"
             user={auth.user}
             header={
-                <h2 className="font-semibold text-xl text-gray-800 leading-tight">
+                <h2 className="font-semibold text-xl text-neutral-900 leading-tight">
                     {unassignedMode ? 'Sem Gestor(a) de Crédito' : `Gestor(a) de Crédito: ${creditManagerName}`}
                 </h2>
             }
         >
             <Head title={unassignedMode ? 'Processos sem Gestor(a) de Crédito' : `Gestor(a) de Crédito: ${creditManagerName}`} />
-            <div className="pt-6 sm:pt-8 md:pt-12 bg-lf-gray min-h-screen">
+            <div className="pt-6 sm:pt-8 md:pt-12 min-h-screen">
                 <div className="flex flex-col lg:flex-row gap-6 lg:gap-8 px-2 sm:px-6 md:px-12 lg:px-6 xl:px-12">
                     {/* Side Menu */}
                     <ProcessManagementSideMenu
@@ -667,10 +668,10 @@ export default function CreditManager({ auth, creditManager = null, unassignedMo
                                         </button>
                                         <button
                                             onClick={() => setIsMobileMenuOpen(true)}
-                                            className="bg-white rounded-lg p-3 shadow-below hover:shadow-lg transition-shadow flex-shrink-0"
+                                            className="bg-white rounded-lg p-3 shadow-sm hover:shadow-lg transition-shadow flex-shrink-0"
                                             aria-label="Abrir menu"
                                         >
-                                            <FaBars className="w-6 h-6 text-accent" />
+                                            <FaBars className="w-6 h-6 text-accent-ink" />
                                         </button>
                                     </div>
                                     {/* Credit manager title */}
@@ -678,7 +679,7 @@ export default function CreditManager({ auth, creditManager = null, unassignedMo
                                         <span className="uppercase font-black text-2xl sm:text-3xl text-primary">
                                             {unassignedMode ? 'PROCESSOS' : 'GESTOR(A) DE CRÉDITO'}
                                         </span>
-                                        <span className="uppercase font-black text-xl sm:text-2xl text-accent mt-1">
+                                        <span className="uppercase font-black text-xl sm:text-2xl text-accent-ink mt-1">
                                             {(creditManagerName).toUpperCase()}
                                         </span>
                                     </div>
@@ -692,10 +693,10 @@ export default function CreditManager({ auth, creditManager = null, unassignedMo
                                 {/* Desktop Layout (>1023px): GC + Search side by side */}
                                 <div className="hidden lg:flex flex-row justify-between items-start gap-4">
                                     <div className="flex flex-col">
-                                        <span className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-primary">
+                                        <h1 className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-primary">
                                             {unassignedMode ? 'PROCESSOS' : 'GESTOR(A) DE CRÉDITO'}
-                                        </span>
-                                        <span className="uppercase font-black text-xl sm:text-2xl md:text-3xl lg:text-4xl text-accent mt-1">
+                                        </h1>
+                                        <span className="uppercase font-black text-xl sm:text-2xl md:text-3xl lg:text-4xl text-accent-ink mt-1">
                                             {(creditManagerName).toUpperCase()}
                                         </span>
                                     </div>
@@ -728,7 +729,7 @@ export default function CreditManager({ auth, creditManager = null, unassignedMo
                                         <div className="mt-6 sm:mt-8 flex justify-center lg:justify-start">
                                             <button
                                                 onClick={() => setShowAllCards(true)}
-                                                className="text-accent font-bold text-base sm:text-lg hover:underline transition-colors"
+                                                className="text-accent-ink font-bold text-base sm:text-lg hover:underline transition-colors"
                                             >
                                                 Ver mais
                                             </button>
@@ -737,12 +738,12 @@ export default function CreditManager({ auth, creditManager = null, unassignedMo
                                 </>
                             ) : (
                                 <div className="flex flex-col items-center justify-center py-12 sm:py-16 md:py-20">
-                                    <div className="bg-white rounded-2xl p-8 sm:p-10 md:p-12 shadow-below max-w-md w-full text-center">
-                                        <PersonIcon className="w-16 h-16 sm:w-20 sm:h-20 md:w-24 md:h-24 text-gray-300 mx-auto mb-4 sm:mb-6" />
+                                    <div className="bg-white rounded-2xl p-8 sm:p-10 md:p-12 shadow-sm max-w-md w-full text-center">
+                                        <PersonIcon className="w-16 h-16 sm:w-20 sm:h-20 md:w-24 md:h-24 text-neutral-600 mx-auto mb-4 sm:mb-6" />
                                         <h3 className="text-primary font-bold text-lg sm:text-xl md:text-2xl mb-2 sm:mb-3">
                                             {searchQuery ? 'Sem resultados' : 'Nenhum cliente encontrado'}
                                         </h3>
-                                        <p className="text-gray-600 text-sm sm:text-base">
+                                        <p className="text-neutral-700 text-sm sm:text-base">
                                             {searchQuery
                                                 ? `Nenhum processo desta lista corresponde a «${searchQuery}».`
                                                 : unassignedMode

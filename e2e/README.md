@@ -75,9 +75,11 @@ dentro do contentor da app e garante, de forma idempotente, um utilizador
 escritas de password fora das rotas de reset). Nunca toca noutros
 utilizadores; o supervisor de uma conta e2e+ é sempre outra conta e2e+
 (Consultor sob o DDJ, Formando sob o DE, Agente sob o Gestor Imobiliário).
-Recusa produção e o DEV.
+Recusa produção e o DEV: pelos dois uuids do DEV (o de antes e o de depois da
+mudança de Coolify de 26/10) e pelo `APP_URL` do contentor (`lf.outsmartis.dev`);
+sem `APP_URL` legível, recusa.
 
-Na staging `lf-staging-authz` (uuid `f11fk8vyq1avqaxi7wahp0yu`) as contas de
+Na staging `lf-staging-authz` (uuid `fiwytxrfiavvgoght0yko89t`) as contas de
 escrita são as `dev+N` sanitizadas + e2e+ para CEO, Coordenador Norte/Sul,
 Gestor Imobiliário e um 2.º Agente Imobiliário (ids 399–403).
 

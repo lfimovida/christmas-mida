@@ -16,7 +16,7 @@ test.describe('Coordenadora Administrativa — Consulta de Contratos', () => {
 
     await gotoReady(page, '/painel/consulta-contratos');
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Consulta de Contratos');
-    await page.getByPlaceholder('Procurar consultor pelo nome…').fill(name);
+    await page.getByPlaceholder('Procurar pelo nome…').fill(name);
     // A pesquisa é uma visita Inertia (?nome=…): esperar que a lista filtrada
     // chegue antes de clicar, senão o clique cai na lista antiga.
     await page.waitForURL((u) => u.searchParams.get('nome') === name);

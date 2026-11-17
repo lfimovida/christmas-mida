@@ -7,12 +7,12 @@ export default function CheckBox({
         default: {
             color: "text-white",
             bgColor: "bg-primary-light",
-            bgChecked: "checked:bg-accent hover:bg-accent text-accent",
+            bgChecked: "checked:bg-accent hover:bg-accent text-accent-ink",
         },
         gray: {
             color: "text-black",
-            bgColor: "bg-gray-300",
-            bgChecked: "bg-gray-500",
+            bgColor: "bg-neutral-200",
+            bgChecked: "bg-neutral-500",
         },
     };
 
@@ -23,7 +23,7 @@ export default function CheckBox({
         <div className="flex items-center space-x-2">
             <input
                 type="checkbox"
-                className={`border-none rounded w-6 h-6 ${
+                className={`border-none rounded-none w-6 h-6 ${
                     checked ? styleSelected.bgChecked : styleSelected.bgColor
                 }`}
                 checked={checked}

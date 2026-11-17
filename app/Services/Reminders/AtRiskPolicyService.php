@@ -182,7 +182,9 @@ class AtRiskPolicyService
             return ['all', true, true];
         }
 
-        $ids = $user->getTeamMembers()->pluck('id')->toArray();
+        // LF-100264: as Cobranças e as páginas de lembretes são VER — a equipa
+        // de ver (um Diretor de Equipa: a estrutura toda, como o DDJ).
+        $ids = $user->getTeamViewScope()->pluck('id')->toArray();
         $ids[] = $user->id;
         $ids = array_values(array_unique($ids));
 
@@ -430,17 +432,26 @@ class AtRiskPolicyService
         // LF-100324 — quem não vê o cliente também não pesquisa por ele: um NIF
         // ou um nome que devolve linhas confirma quem é o tomador tão bem como
         // mostrá-lo (o mesmo que ProposalsController faz à pesquisa da lista).
+        // LF-100353 — salvo na carteira própria: um Coordenador dono da apólice
+        // vê o tomador, por isso também o pesquisa — mas só nas linhas dele.
         $byClient = ! ClientContactVisibility::hidesClientIdentity($this->viewer);
+        $ownId = $this->viewer?->id;
 
         $receipts = $this->scoped($ownerUserIds)
             ->when($reports !== null, fn ($q) => $q->whereIn('report', $reports))
             ->tap(fn ($q) => $this->applyOwner($q, $owner))
             ->with('owner:id,name,phone_number')
-            ->where(function ($q) use ($like, $byOwnerName, $byClient) {
+            ->where(function ($q) use ($like, $byOwnerName, $byClient, $ownId) {
                 $q->where('policy_number', 'like', $like)
                     ->when($byClient, fn ($w) => $w
                         ->orWhere('holder_name', 'like', $like)
                         ->orWhere('taxpayer_number', 'like', $like))
+                    ->when(! $byClient && $ownId !== null, fn ($w) => $w
+                        ->orWhere(fn ($own) => $own
+                            ->where('owner_user_id', $ownId)
+                            ->where(fn ($c) => $c
+                                ->where('holder_name', 'like', $like)
+                                ->orWhere('taxpayer_number', 'like', $like))))
                     ->when($byOwnerName, fn ($w) => $w->orWhereHas('owner', fn ($o) => $o->where('name', 'like', $like)));
             })
             ->tap(fn ($q) => $this->orderDeterministically($q))
@@ -478,14 +489,14 @@ class AtRiskPolicyService
             $receipts->pluck('policy_number'),
         );
         $viewer = $this->viewer;
-        // LF-100324 — os Coordenadores nunca veem o cliente: a linha sai sem
+        // LF-100324 — os Coordenadores não veem o cliente: a linha sai sem
         // nome nem NIF do tomador, pela mesma limpeza que o detalhe da apólice
         // e a lista de propostas lhes aplicam. No payload e não no JSX: o que
         // o browser recebe é o que conta.
-        $hidesClient = ClientContactVisibility::hidesClientIdentity($viewer);
-
+        // LF-100353 — linha a linha, pelo dono: as apólices da carteira do
+        // próprio Coordenador saem com o nome (a mesma função do sino).
         return $receipts->groupBy($key)
-            ->map(function (Collection $group) use ($contacts, $visibility, $viewer, $hidesClient) {
+            ->map(function (Collection $group) use ($contacts, $visibility, $viewer) {
                 $worst = $group->first();
                 $contact = $contacts->contact($worst->taxpayer_number, $worst->policy_id, $worst->holder_name);
                 $showsContact = $visibility->allows($viewer, $worst->policy_id, $worst->policy_number, $worst->report);
@@ -514,6 +525,11 @@ class AtRiskPolicyService
                     'reference_mb'   => $worst->reference_mb,
                     'situacao'       => $worst->situacao,
                 ];
+
+                $hidesClient = ClientContactVisibility::hidesClientIdentityOf($viewer, $worst->owner_user_id);
+                // Diz à página que ESTA linha vem sem o cliente (a carteira
+                // própria de um Coordenador vem com ele).
+                $row['client_identity_hidden'] = $hidesClient;
 
                 return $hidesClient ? ClientIdentityScrubber::withoutClientIdentity($row) : $row;
             })

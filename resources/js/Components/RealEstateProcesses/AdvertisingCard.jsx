@@ -4,6 +4,9 @@ import { FaChevronDown, FaExclamationTriangle, FaExternalLinkAlt, FaEyeSlash, Fa
 import { hasReachedStage } from "@/lib/realEstateProcess";
 import { handleToast, toastFlash } from "@/Components/toast";
 import { useAskDialog } from "@/Components/AskDialog";
+import { Button } from "@/Components/ui/button";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 const toastErrors = (errors, fallback) =>
     handleToast({ message: Object.values(errors || {})[0] || fallback, type: "error" });
@@ -84,11 +87,11 @@ export default function AdvertisingCard({ process, constants, canManage = false 
     }, {});
 
     return (
-        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
+        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-sm">
             {askDialog}
             <div className="flex items-center justify-between gap-3 mb-4">
                 <h3 className="text-primary font-extrabold text-lg sm:text-xl">Anúncio do Imóvel</h3>
-                <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent p-1" title={collapsed ? "Expandir" : "Recolher"}>
+                <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent-ink p-1" title={collapsed ? "Expandir" : "Recolher"}>
                     <FaChevronDown className={`transition-transform ${collapsed ? "-rotate-90" : ""}`} />
                 </button>
             </div>
@@ -98,10 +101,10 @@ export default function AdvertisingCard({ process, constants, canManage = false 
                     {/* ---------------------------------------- estado actual */}
                     <div
                         className={`rounded-2xl px-4 py-4 border-l-8 ${
-                            mine ? "bg-green-50 border-green-500" : byOther ? "bg-amber-50 border-accent" : "bg-gray-50 border-gray-300"
+                            mine ? "bg-green-50 border-green-500" : byOther ? "bg-amber-50 border-accent" : "bg-neutral-50 border-neutral-200"
                         }`}
                     >
-                        <p className={`font-bold flex items-start gap-2 ${mine ? "text-green-800" : byOther ? "text-amber-900" : "text-gray-700"}`}>
+                        <p className={`font-bold flex items-start gap-2 ${mine ? "text-green-800" : byOther ? "text-amber-900" : "text-neutral-800"}`}>
                             {mine ? <FaGlobe className="w-4 h-4 mt-1 flex-shrink-0" /> : <FaEyeSlash className="w-4 h-4 mt-1 flex-shrink-0" />}
                             <span>
                                 {mine
@@ -129,7 +132,7 @@ export default function AdvertisingCard({ process, constants, canManage = false 
                         )}
 
                         {!mine && !byOther && ad.blocked_reason && (
-                            <p className="text-sm text-gray-600 mt-1.5 ml-6">{ad.blocked_reason}</p>
+                            <p className="text-sm text-neutral-700 mt-1.5 ml-6">{ad.blocked_reason}</p>
                         )}
 
                         {/* O link só existe quando o imóvel está mesmo no site —
@@ -140,7 +143,7 @@ export default function AdvertisingCard({ process, constants, canManage = false 
                                 href={ad.public_url}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="mt-3 ml-6 inline-flex items-center gap-2 text-sm font-bold text-accent hover:underline"
+                                className="mt-3 ml-6 inline-flex items-center gap-2 text-sm font-bold text-accent-ink hover:underline"
                             >
                                 <FaExternalLinkAlt className="w-3 h-3" />
                                 Ver no site público
@@ -151,7 +154,7 @@ export default function AdvertisingCard({ process, constants, canManage = false 
                             <button
                                 type="button"
                                 onClick={() => setSuspending(true)}
-                                className="mt-3 ml-6 inline-flex items-center gap-2 rounded-full border border-gray-300 px-4 py-1.5 text-sm font-bold text-gray-700 hover:bg-white"
+                                className="mt-3 ml-6 inline-flex items-center gap-2 rounded-full border border-neutral-200 px-4 py-1.5 text-sm font-bold text-neutral-800 hover:bg-white"
                             >
                                 <FaPause className="w-3 h-3" />
                                 Suspender anúncio
@@ -169,31 +172,35 @@ export default function AdvertisingCard({ process, constants, canManage = false 
                                     rows={2}
                                     maxLength={500}
                                     placeholder="Ex.: o proprietário pediu uma pausa; vamos refazer as fotografias."
-                                    className="w-full rounded-xl border-gray-300 text-sm"
+                                    className={cn(fieldClass({ multiline: true }), "bg-white border-neutral-300 w-full")}
                                 />
-                                <p className="text-xs text-gray-500">
+                                <p className="text-xs text-neutral-600">
                                     O imóvel sai do site já, e o processo continua em «{process.stage}». O motivo fica nas notas do processo.
                                 </p>
                                 <div className="flex flex-wrap gap-2">
-                                    <button type="button" onClick={() => { setSuspending(false); setReason(""); }} className="rounded-full px-4 py-1.5 text-sm font-bold text-gray-600 hover:bg-gray-100">
+                                    <button type="button" onClick={() => { setSuspending(false); setReason(""); }} className="rounded-full px-4 py-1.5 text-sm font-bold text-neutral-700 hover:bg-neutral-50">
                                         Anular
                                     </button>
-                                    <button type="button" onClick={suspend} disabled={busy || !reason.trim()} className="rounded-full bg-accent px-4 py-1.5 text-sm font-bold text-white hover:bg-accent-hover disabled:opacity-50">
+                                    <Button variant="primary" size="sm" type="button" onClick={suspend} disabled={busy || !reason.trim()}>
                                         {busy ? "A suspender…" : "Suspender e retirar do site"}
-                                    </button>
+                                    </Button>
                                 </div>
                             </div>
                         )}
                         {canManage && ad.can_resume && (
-                            <button
+                            <Button variant="primary" size="sm" className="mt-3 ml-6"
                                 type="button"
                                 onClick={resume}
                                 disabled={busy}
-                                className="mt-3 ml-6 inline-flex items-center gap-2 rounded-full bg-accent px-4 py-1.5 text-sm font-bold text-white hover:bg-accent-hover disabled:opacity-50"
                             >
                                 <FaPlay className="w-3 h-3" />
                                 {busy ? "A publicar…" : "Voltar a publicar"}
-                            </button>
+                            </Button>
+                        )}
+                        {/* LF-100650: o que a gestão desligou ou rejeitou não se
+                            retoma daqui; diz-se de quem é, em vez de esconder. */}
+                        {canManage && !ad.can_resume && ad.resume_refusal && (
+                            <p className="text-sm text-neutral-700 mt-1.5 ml-6">{ad.resume_refusal}</p>
                         )}
                     </div>
 
@@ -201,7 +208,7 @@ export default function AdvertisingCard({ process, constants, canManage = false 
                         e quem está a olhar não tem como saber sem descer ao
                         cartão de marketing. */}
                     {mine && ad.photo_count === 0 && (
-                        <p className="text-sm text-amber-800 bg-amber-50 border-l-8 border-accent rounded-xl px-4 py-3 flex items-start gap-2">
+                        <p className="text-sm text-amber-800 bg-amber-50 border-l-8 border-accent rounded-2xl px-4 py-3 flex items-start gap-2">
                             <FaExclamationTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" />
                             <span>
                                 <strong className="block">O anúncio está no ar sem fotografias.</strong>
@@ -210,16 +217,16 @@ export default function AdvertisingCard({ process, constants, canManage = false 
                         </p>
                     )}
                     {mine && !ad.has_listing_text && (
-                        <p className="text-sm text-amber-800 bg-amber-50 border-l-8 border-accent rounded-xl px-4 py-3 flex items-start gap-2">
+                        <p className="text-sm text-amber-800 bg-amber-50 border-l-8 border-accent rounded-2xl px-4 py-3 flex items-start gap-2">
                             <FaExclamationTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" />
                             <span>O anúncio está no ar sem texto. O texto escreve-se no cartão «Marketing do Imóvel».</span>
                         </p>
                     )}
 
                     {/* ------------------------------------------- como funciona */}
-                    <section className="rounded-2xl border border-gray-100 px-4 py-4">
+                    <section className="rounded-2xl border border-neutral-50 px-4 py-4">
                         <h4 className="font-bold text-black text-sm mb-2">Como entra e como sai</h4>
-                        <ul className="text-sm text-gray-700 space-y-1.5 list-disc pl-5">
+                        <ul className="text-sm text-neutral-800 space-y-1.5 list-disc pl-5">
                             <li>
                                 <strong>Entra</strong> quando o processo chega a «{ad.advertising_stage}» — sem ninguém
                                 carregar em nada.
@@ -240,11 +247,11 @@ export default function AdvertisingCard({ process, constants, canManage = false 
                                 </ul>
                             </li>
                         </ul>
-                        <p className="text-sm text-gray-700 mt-3">
+                        <p className="text-sm text-neutral-800 mt-3">
                             <strong>Para tirar do site sem mudar de etapa</strong> usa «Suspender anúncio», acima; o motivo fica
                             nas notas. Voltar a etapa para trás também o retira do site.
                         </p>
-                        <p className="text-xs text-gray-500 mt-3 flex items-start gap-2">
+                        <p className="text-xs text-neutral-600 mt-3 flex items-start gap-2">
                             <FaLock className="w-3 h-3 mt-0.5 flex-shrink-0" />
                             <span>
                                 As fotografias do imóvel seguem a mesma regra: só são visíveis fora da plataforma

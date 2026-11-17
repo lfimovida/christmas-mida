@@ -1,0 +1,256 @@
+[
+ {
+  "participant": {
+   "id": 1,
+   "name": "Ana Alfa"
+  },
+  "words": [
+   {
+    "text": "Bom",
+    "start_timestamp": {
+     "relative": 0.1
+    }
+   },
+   {
+    "text": "dia,",
+    "start_timestamp": {
+     "relative": 0.12000000000000001
+    }
+   },
+   {
+    "text": "esta",
+    "start_timestamp": {
+     "relative": 0.14
+    }
+   },
+   {
+    "text": "é",
+    "start_timestamp": {
+     "relative": 0.16
+    }
+   },
+   {
+    "text": "a",
+    "start_timestamp": {
+     "relative": 0.18
+    }
+   },
+   {
+    "text": "reunião",
+    "start_timestamp": {
+     "relative": 0.2
+    }
+   },
+   {
+    "text": "Alfa",
+    "start_timestamp": {
+     "relative": 0.22
+    }
+   },
+   {
+    "text": "sobre",
+    "start_timestamp": {
+     "relative": 0.24000000000000002
+    }
+   },
+   {
+    "text": "a",
+    "start_timestamp": {
+     "relative": 0.26
+    }
+   },
+   {
+    "text": "campanha",
+    "start_timestamp": {
+     "relative": 0.28
+    }
+   },
+   {
+    "text": "de",
+    "start_timestamp": {
+     "relative": 0.30000000000000004
+    }
+   },
+   {
+    "text": "saúde.",
+    "start_timestamp": {
+     "relative": 0.32
+    }
+   }
+  ]
+ },
+ {
+  "participant": {
+   "id": 2,
+   "name": "Bruno Alfa"
+  },
+  "words": [
+   {
+    "text": "Mida,",
+    "start_timestamp": {
+     "relative": 0.8021250000000004
+    }
+   },
+   {
+    "text": "qual",
+    "start_timestamp": {
+     "relative": 0.8221250000000004
+    }
+   },
+   {
+    "text": "é",
+    "start_timestamp": {
+     "relative": 0.8421250000000005
+    }
+   },
+   {
+    "text": "a",
+    "start_timestamp": {
+     "relative": 0.8621250000000005
+    }
+   },
+   {
+    "text": "carência",
+    "start_timestamp": {
+     "relative": 0.8821250000000004
+    }
+   },
+   {
+    "text": "para",
+    "start_timestamp": {
+     "relative": 0.9021250000000004
+    }
+   },
+   {
+    "text": "partos",
+    "start_timestamp": {
+     "relative": 0.9221250000000004
+    }
+   },
+   {
+    "text": "no",
+    "start_timestamp": {
+     "relative": 0.9421250000000004
+    }
+   },
+   {
+    "text": "plano",
+    "start_timestamp": {
+     "relative": 0.9621250000000005
+    }
+   },
+   {
+    "text": "Alfa?",
+    "start_timestamp": {
+     "relative": 0.9821250000000004
+    }
+   }
+  ]
+ },
+ {
+  "participant": {
+   "id": 1,
+   "name": "Ana Alfa"
+  },
+  "words": [
+   {
+    "text": "Ficou",
+    "start_timestamp": {
+     "relative": 1.504000000000001
+    }
+   },
+   {
+    "text": "decidido",
+    "start_timestamp": {
+     "relative": 1.524000000000001
+    }
+   },
+   {
+    "text": "que",
+    "start_timestamp": {
+     "relative": 1.544000000000001
+    }
+   },
+   {
+    "text": "a",
+    "start_timestamp": {
+     "relative": 1.564000000000001
+    }
+   },
+   {
+    "text": "proposta",
+    "start_timestamp": {
+     "relative": 1.584000000000001
+    }
+   },
+   {
+    "text": "Alfa",
+    "start_timestamp": {
+     "relative": 1.604000000000001
+    }
+   },
+   {
+    "text": "segue",
+    "start_timestamp": {
+     "relative": 1.624000000000001
+    }
+   },
+   {
+    "text": "na",
+    "start_timestamp": {
+     "relative": 1.644000000000001
+    }
+   },
+   {
+    "text": "sexta-feira.",
+    "start_timestamp": {
+     "relative": 1.6640000000000008
+    }
+   }
+  ]
+ },
+ {
+  "participant": {
+   "id": 2,
+   "name": "Bruno Alfa"
+  },
+  "words": [
+   {
+    "text": "Obrigado",
+    "start_timestamp": {
+     "relative": 2.2060000000000013
+    }
+   },
+   {
+    "text": "a",
+    "start_timestamp": {
+     "relative": 2.2260000000000013
+    }
+   },
+   {
+    "text": "todos",
+    "start_timestamp": {
+     "relative": 2.2460000000000013
+    }
+   },
+   {
+    "text": "pela",
+    "start_timestamp": {
+     "relative": 2.2660000000000013
+    }
+   },
+   {
+    "text": "reunião",
+    "start_timestamp": {
+     "relative": 2.2860000000000014
+    }
+   },
+   {
+    "text": "Alfa.",
+    "start_timestamp": {
+     "relative": 2.3060000000000014
+    }
+   }
+  ]
+ }
+]

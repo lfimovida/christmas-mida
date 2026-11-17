@@ -5,6 +5,10 @@ import { Bar } from "react-chartjs-2";
 import RankingTeam from "./RankingTeam";
 import CampanhaSelect from "./CampanhaSelect";
 import InfoTip from "@/Components/InfoTip";
+import "@/lib/chartPt";
+import { formatPercentPt } from "@/lib/formatPt";
+import { Link } from "@inertiajs/react";
+import { useRouteAccess } from "@/Utils/routeAccess";
 
 /**
  * LF-1376 — o separador «Contratos» da Financeira. Dois dos três blocos não
@@ -27,7 +31,7 @@ const BlockTitle = ({ title, hint, className = "font-black text-lg sm:text-xl te
         {title}
         <InfoTip
             label={`Como funciona "${title}"`}
-            className="ml-1 align-middle text-gray-400 hover:text-accent transition-colors"
+            className="ml-1 align-middle text-neutral-400 hover:text-accent transition-colors"
             contentClassName="text-left font-normal"
         >
             {hint}
@@ -37,6 +41,7 @@ const BlockTitle = ({ title, hint, className = "font-black text-lg sm:text-xl te
 
 export default function ContractsDirectorFinancal({ resultados }) {
 
+    const canOpenLibrary = useRouteAccess("consultantContracts");
     const labelColors = { titleColor: "#FF6600", barColor: "#FF6600" }
 
     const labels = resultados?.dash?.labels || ["JAN", "FEV", "MAR", "ABR", "MAI", "JUN", "JUL", "AGO", "SET", "OUT", "NOV", "DEZ"]
@@ -111,6 +116,19 @@ export default function ContractsDirectorFinancal({ resultados }) {
 
     return (
         <>
+            {/* LF-1653 — o caminho para a Consulta de Contratos a partir deste
+                separador (os blocos abaixo não abrem nada). Mesma guarda que a
+                rota: routeAccess.consultantContracts. */}
+            {canOpenLibrary && (
+                <div className="flex justify-end pb-4">
+                    <Link
+                        href={route("consultant-contracts.index")}
+                        className="inline-flex items-center rounded-full bg-accent px-4 py-2 text-sm font-semibold text-white hover:opacity-90"
+                    >
+                        Consulta de Contratos
+                    </Link>
+                </div>
+            )}
             <section className="flex flex-col xl:flex-row gap-4 sm:gap-6">
                 <div className={'w-full xl:w-80 justify-between flex flex-col text-center xl:pr-4'}>
                     <div className={'bg-white p-4 sm:p-6 '} data-dashboard-card="Contratos Assinados Neste Mês">
@@ -118,16 +136,16 @@ export default function ContractsDirectorFinancal({ resultados }) {
                             <b>Contratos Assinados Neste Mês</b>
                             <InfoTip
                                 label={'O que conta em "Contratos Assinados Neste Mês"'}
-                                className="ml-1 align-middle text-gray-400 hover:text-accent transition-colors"
+                                className="ml-1 align-middle text-neutral-400 hover:text-accent transition-colors"
                                 contentClassName="text-left font-normal"
                             >
                                 {HINTS.assinados}
                             </InfoTip>
                         </p>
-                        <p className="text-accent pt-2 pb-2 font-bold text-3xl sm:text-4xl md:text-5xl break-words"><b>{contratosAssinados}</b></p>
+                        <p className="text-accent-ink pt-2 pb-2 font-bold text-3xl sm:text-4xl md:text-5xl break-words"><b>{contratosAssinados}</b></p>
                         {variacaoContratos !== 0 && (
                             <p className={`${variacaoContratos > 0 ? 'text-green-600' : 'text-red-600'} text-xs flex justify-center items-center gap-1`}>
-                                <IoCaretUpOutline className="inline" /> {Math.abs(variacaoContratos)}% vs mês passado
+                                <IoCaretUpOutline className="inline" /> {formatPercentPt(Math.abs(variacaoContratos))} vs mês passado
                             </p>
                         )}
                     </div>

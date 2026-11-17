@@ -22,6 +22,15 @@ class AcademyClassEnrollment extends Model
         'enrollment_date' => 'date',
     ];
 
+    /** LF-100440 — «desistiu»: o formando saiu da turma mas o histórico fica. */
+    public const STATUS_DROPPED = 'dropped';
+
+    /** Inscrições que contam como «está na turma» (tudo menos desistiu). */
+    public function scopeActive($query)
+    {
+        return $query->where($query->getModel()->getTable().'.status', '!=', self::STATUS_DROPPED);
+    }
+
     public function academyClass()
     {
         return $this->belongsTo(AcademyClass::class, 'class_id');

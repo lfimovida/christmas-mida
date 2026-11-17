@@ -370,7 +370,7 @@ export default function SimulationResults({
                         onClick={() => setView(v.key)}
                         className={`px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-colors ${
                             v.key === safeView
-                                ? "bg-accent text-white"
+                                ? "bg-accent text-accent-foreground"
                                 : "bg-neutral-100 text-neutral-600 hover:bg-neutral-200"
                         }`}
                     >
@@ -576,7 +576,7 @@ export default function SimulationResults({
                 </p>
             )}
 
-            <p className="text-xs text-neutral-500 leading-relaxed">
+            <p className="text-xs text-neutral-600 leading-relaxed">
                 Valores indicativos, calculados com pressupostos de taxa da L&F. Não incluem seguro multirriscos, que
                 depende do imóvel. Não constituem uma proposta de crédito — as condições finais dependem sempre da
                 análise dos bancos.

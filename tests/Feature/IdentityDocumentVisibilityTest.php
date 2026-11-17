@@ -27,8 +27,13 @@ use Tests\TestCase;
  * file had never been sent, inviting a duplicate.
  *
  * The rule it must not break, deliberate and documented in
- * Proposal::fundingDocumentSlotStates: a passport does NOT satisfy the Cartão
- * de Cidadão the client is still asked for. It is shown, not validated.
+ * Proposal::fundingDocumentSlotStates: a document of another type than the
+ * holder's does NOT satisfy the one the client is still asked for (a passport
+ * of a holder registered with a CC). It is shown, not validated.
+ *
+ * LF-1104 changed what "the holder's type" means: a holder registered with a
+ * passport (account_holders.identity_document_type) is asked for the passport,
+ * and his passport satisfies the request and enters the validation cycle.
  */
 class IdentityDocumentVisibilityTest extends TestCase
 {
@@ -137,7 +142,7 @@ class IdentityDocumentVisibilityTest extends TestCase
                 continue;
             }
             foreach ($h['required_documents'] ?? [] as $row) {
-                if (($row['title'] ?? null) === 'Cartão de Cidadão') {
+                if ($row['is_cc_slot'] ?? false) { // LF-1650: the title now names the holder's document type
                     return $row;
                 }
             }
@@ -172,13 +177,13 @@ class IdentityDocumentVisibilityTest extends TestCase
     }
 
     /**
-     * The rule that must survive the fix: showing it is not accepting it. The
-     * client is still asked for a Cartão de Cidadão.
+     * The rule that must survive the fix: showing it is not accepting it. A
+     * holder registered with a CC is still asked for the Cartão de Cidadão.
      */
     public function test_a_passport_does_not_satisfy_the_cartao_de_cidadao(): void
     {
         $proposal = $this->makeProcess();
-        $holder = $this->makeHolder($proposal, 'João Silva', 'passport');
+        $holder = $this->makeHolder($proposal, 'João Silva', 'cc');
         $this->makeIdentityDocument($proposal, $holder, 'passport', 'single');
 
         $row = $this->identityRowFor($proposal, $holder);
@@ -191,6 +196,24 @@ class IdentityDocumentVisibilityTest extends TestCase
         $proposal->loadProposalDetails();
         $labels = array_column($proposal->fundingMissingDocumentSlots(false), 'label');
         $this->assertContains('Cartão de Cidadão', $labels);
+    }
+
+    /** LF-1104: a holder registered with a passport is asked for the passport. */
+    public function test_the_passport_of_a_passport_holder_satisfies_the_slot(): void
+    {
+        $proposal = $this->makeProcess();
+        $holder = $this->makeHolder($proposal, 'João Silva', 'passport');
+        $this->makeIdentityDocument($proposal, $holder, 'passport', 'single');
+
+        $row = $this->identityRowFor($proposal, $holder);
+
+        $this->assertFalse((bool) $row['files'][0]['identity_only'], 'é o documento pedido, não arquivo');
+        $this->assertTrue($row['satisfied']);
+
+        $proposal->loadProposalDetails();
+        $labels = array_column($proposal->fundingMissingDocumentSlots(false), 'label');
+        $this->assertNotContains('Cartão de Cidadão', $labels);
+        $this->assertNotContains('Passaporte', $labels);
     }
 
     /** A Cartão de Cidadão keeps satisfying it, exactly as before. */
@@ -216,7 +239,7 @@ class IdentityDocumentVisibilityTest extends TestCase
     public function test_a_passport_stays_out_of_the_validation_cycle(): void
     {
         $proposal = $this->makeProcess();
-        $holder = $this->makeHolder($proposal, 'João Silva', 'passport');
+        $holder = $this->makeHolder($proposal, 'João Silva', 'cc');
         $doc = $this->makeIdentityDocument($proposal, $holder, 'passport', 'single');
 
         $proposal->forceFill(['docs_submitted_at' => now(), 'stage' => 'Documentos em validação'])->save();
@@ -225,8 +248,25 @@ class IdentityDocumentVisibilityTest extends TestCase
 
         $summary = $proposal->fundingValidationSummary();
 
-        $this->assertArrayNotHasKey($doc->id, $summary['files'] ?? []);
+        $this->assertSame(0, $summary['total'], 'o passaporte de um titular com CC não entra no ciclo');
         $this->assertNull($summary['ready'], 'Um processo com só um passaporte não tem ciclo para fechar.');
+    }
+
+    /** LF-1104: the passport of a passport holder IS the requested document, and is validated. */
+    public function test_the_passport_of_a_passport_holder_enters_the_validation_cycle(): void
+    {
+        $proposal = $this->makeProcess();
+        $holder = $this->makeHolder($proposal, 'João Silva', 'passport');
+        $this->makeIdentityDocument($proposal, $holder, 'passport', 'single');
+
+        $proposal->forceFill(['docs_submitted_at' => now(), 'stage' => 'Documentos em validação'])->save();
+        $proposal = $proposal->fresh();
+        $proposal->loadProposalDetails();
+
+        $summary = $proposal->fundingValidationSummary();
+
+        $this->assertSame(1, $summary['total']);
+        $this->assertSame(1, $summary['pending'], 'sem veredicto, à espera da gestora');
     }
     /**
      * LF-100415 (seguimento): o pedido do CC reconhece-se pela chave

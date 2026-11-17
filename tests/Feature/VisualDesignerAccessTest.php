@@ -69,7 +69,8 @@ class VisualDesignerAccessTest extends TestCase
             // identificacao', LF-100170): sem ela o URI não casava com a rota,
             // dava 404 do router e o middleware nem chegava a ser medido.
             $firstAlternative = $pattern !== null ? explode('|', $pattern)[0] : null;
-            foreach (array_filter(['1', 'bust', 'abc', 'a', $firstAlternative]) as $candidate) {
+            // LF-100512: um uuid para as rotas com ->whereUuid() (reuniões da Mida).
+            foreach (array_filter(['1', 'bust', 'abc', 'a', '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d', $firstAlternative]) as $candidate) {
                 if ($pattern === null || preg_match('#^(?:'.$pattern.')$#', $candidate)) {
                     return $candidate;
                 }
@@ -121,7 +122,26 @@ class VisualDesignerAccessTest extends TestCase
         // de leads e comissões da api.
         $this->assertGreaterThan(500, $checked);
         $this->assertSame([], $notRefused);
-        $this->assertSame(['up'], $outsideGroups);
+        // LF-100512: os callbacks do worker das reuniões vivem fora dos grupos
+        // (routes/mida_meet_callbacks.php): sem sessão nem utilizador, com o
+        // token da reunião (a /authority verifica a autoridade do organizador) — não há designer que os possa chamar.
+        // LF-100582: o /assistant é outro callback do worker, do mesmo ficheiro.
+        // Também não tem sessão: exige o callback_token da reunião, a assinatura
+        // HMAC do MIDA_MEET_WORKER_TOKEN, um nonce de uso único e a autoridade
+        // atual do organizador. A sessão de uma designer não lhe dá acesso.
+        // LF-100445: o callback do worker dos vídeos da Academia, pelo mesmo
+        // motivo (routes/academy_video_callbacks.php, token do pedido).
+        // LF-1560: o callback do serviço de sessões dos portais AT/SS
+        // (routes/portal_robot_callbacks.php), sem sessão: autentica pela
+        // assinatura HMAC do pedido, no controlador.
+        sort($outsideGroups);
+        $this->assertSame([
+            'api/academia-videos/{uuid}',
+            'api/mida-meet/{uuid}/assistant',
+            'api/mida-meet/{uuid}/authority', 'api/mida-meet/{uuid}/events', 'api/mida-meet/{uuid}/minutes',
+            'api/mida-meet/{uuid}/state',
+            'internal/portal-robot/sessions/{uuid}/{kind}', 'up',
+        ], $outsideGroups);
 
         $allowed = array_values(array_unique($allowed));
         sort($allowed);
@@ -136,6 +156,7 @@ class VisualDesignerAccessTest extends TestCase
             'admin.mida-assets.release-options',
             'admin.mida-assets.store',
             'cookies',
+            'guided-tours.progress',
             'home',
             'homepage',
             'logout',

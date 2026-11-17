@@ -37,8 +37,8 @@ export const VP_FIELD_LABELS = Object.freeze({
  * antigos mostravam, para o Chrome e o manual não mudarem de vocabulário.
  */
 const TOASTS = Object.freeze({
-    birthDay1Insurance: { message: "Campo obrigatório", description: "Por favor, preencha a data de nascimento do 1º titular." },
-    birthDay2Insurance: { message: "Campo obrigatório", description: "Por favor, preencha a data de nascimento do 2º titular." },
+    birthDay1Insurance: { message: "Campo obrigatório", description: "Por favor, preencha a data de nascimento da 1.ª pessoa segura." },
+    birthDay2Insurance: { message: "Campo obrigatório", description: "Por favor, preencha a data de nascimento da 2.ª pessoa segura." },
     capital: { message: "Campo obrigatório", description: "Por favor, preencha o Capital Seguro." },
     parcel: { message: "Campo obrigatório", description: "Por favor, selecione o Fraccionamento." },
     date: { message: "Campo obrigatório", description: "Por favor, preencha a Data de Início do Contrato." },

@@ -2,18 +2,28 @@ import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Head, router, usePage } from "@inertiajs/react";
 import { PersonIcon } from "@/Components/Icons";
 import { useCallback, useState, useEffect, useRef, useMemo } from "react";
-import { createPortal } from "react-dom";
 import { FaCheck, FaBars, FaFile, FaPlus, FaSpinner, FaArrowLeft, FaTimes, FaEye, FaGlobe, FaChevronDown, FaEnvelope } from "react-icons/fa";
 import { Trash2 } from "lucide-react";
 import ProcessManagementSideMenu from "@/Components/ProcessManagement/ProcessManagementSideMenu";
 import { useSimulationMapPdfGenerator } from "@/Components/ProcessManagement/SimulationMapPdfGenerator";
 import { handleToast } from "@/Components/toast";
 import DeleteConfirmationDialog from "@/Components/DeleteConfirmationDialog";
+import Modal from "@/Components/Modal";
+import { Button } from "@/Components/ui/button";
+// LF-100369 F6 — separadores do detalhe (lógica pura, testada em tests/js).
+import { availableDetailTabs, tabFromSearch, tabFromHash, effectiveTab, tabForSection, urlWithTab, DETAIL_TABS } from "@/lib/processDetailTabs";
+import { replaceUrlKeepingInertia } from "@/lib/inertiaUrl";
+import { normaliseCcInput } from "@/lib/bankCc";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/Components/ui/tabs";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 import { maybeCompressImage } from "@/lib/compressImage";
 import { csrfHeaders } from "@/lib/csrfToken";
 import { CollapseMemoryProvider, useCollapseMemory } from "@/lib/collapseMemory";
+import { loadCollapsed, saveCollapsed, unseenInbound } from "@/lib/whatsappPanel";
 import CancelReasonModal from "@/Components/ProcessManagement/CancelReasonModal";
 import ClientSubmittedDocsCard, { OtherDocumentsCard } from "@/Components/ProcessManagement/ClientSubmittedDocsCard";
+import ExtraDocumentRequestsCard from "@/Components/ProcessManagement/ExtraDocumentRequestsCard";
 import ResendDocsRequestModal from "@/Components/ProcessManagement/ResendDocsRequestModal";
 import SendToBanksModal from "@/Components/ProcessManagement/SendToBanksModal";
 import PropertyDocsCard from "@/Components/ProcessManagement/PropertyDocsCard";
@@ -26,9 +36,11 @@ import MessageTextarea, { MessagePreview } from "@/Components/ProcessManagement/
 import FileInput from "@/Components/FileInput";
 import WhatsAppMedia, { whatsappAttachmentProblem, whatsappSaveCategoryOptions, WHATSAPP_ATTACHMENT_ACCEPT } from "@/Components/ProcessManagement/WhatsAppMedia";
 import AssignmentCard from "@/Components/AssignmentCard";
-import { FINANCING_TYPES, financingTypeLabel } from "@/lib/financingTypes";
+import NotificationChannelCard from "@/Components/ProcessManagement/NotificationChannelCard";
+import { financingTypesFor, financingTypeLabel, isCompanyFinancingType } from "@/lib/financingTypes";
 import { holdersIntegrityBanner, holderDocsStatusLine, docsBannerAction, DOCS_LINE_PENDING } from "@/lib/processHolderIntegrity";
 import axios from "axios";
+import { citizenCardFirst } from "@/lib/citizenCardOcr";
 import {
     SIM_DEFAULT_BANKS,
     SIM_EXPENSE_ROWS,
@@ -66,6 +78,15 @@ import {
     SIM_TAX_KEY,
     simTaxSetCell,
     simTaxCopyToOthers,
+    // LF-1163 — IMT + Imposto do Selo calculados por coluna (simulador de crédito).
+    SIM_TAX_SOURCE_KEY,
+    SIM_TAX_SOURCE_CALCULATED,
+    simFinancingTypeHasDeed,
+    simDeedTaxAutoTargets,
+    simDeedTaxApply,
+    simFineApplyCell,
+    simDeedTaxLedger,
+    SIM_TAB_UID,
     simMatchingScenarioIndex,
     simTokenAfterServerTab,
     simMergeReturnedColumns,
@@ -75,6 +96,7 @@ import {
     simBankMatches,
     simBankNormalize,
     simBankIsCurrentLoan,
+    simChosenBankColumn,
     simAcquisitionDrift,
     simApplyAcquisition,
     simOrphanedBankNames,
@@ -84,8 +106,10 @@ import {
     simDpaCompositionFor,
     simDpaPartsToText,
 } from '@/lib/simulationMap';
+import { useHolderNouns, holderNounsFor } from "@/lib/holderNouns";
 import FineSourceWarning from '@/Components/ProcessManagement/FineSourceWarning';
-import { fineAcquisitionConflict, fineBankOptions, fineGroupTargets, fineNewScenario, fineOfferColumnName, fineSlotConflicts, fineConflictLabel, fineDefaultOfferLabel, fineTargetColumnIndex, fineColumnHasFine, fineColumnOfferCaption, fineDefaultScenarioName, fineTargetScenarioOptions } from '@/lib/fineReview';
+import FineCoverageWarning from '@/Components/ProcessManagement/FineCoverageWarning';
+import { fineAcquisitionConflict, fineBankOptions, fineGroupTargets, fineClampActiveIdx, fineNewScenario, fineOfferColumnName, fineSlotConflicts, fineConflictLabel, fineDefaultOfferLabel, fineTargetColumnIndex, fineColumnHasFine, fineColumnOfferCaption, fineDefaultScenarioName, fineTargetScenarioOptions } from '@/lib/fineReview';
 import { filterPartnerOptions, partnerOptionLabel } from '@/lib/businessPartnerSearch';
 import { flushSimMapSave } from '@/lib/simMapFlush';
 import { buildInsurancePdfBlob, insurancePdfFilename } from "@/Components/ProcessManagement/InsurancePdfGenerator";
@@ -93,16 +117,18 @@ import { buildInsurancePdfBlob, insurancePdfFilename } from "@/Components/Proces
 import { creditRoute } from "@/lib/creditListScope";
 import { BANK_STAGE_LOCKED_TITLE, canSelectStage, isBankStageLocked } from "@/lib/processStageRights";
 import { isLeavingFinalStage, leaveFinalStageMessage } from '@/Utils/finalStages';
+import { rgpdRejectionHeadline } from "@/lib/rgpdConsentLabels";
 
 // RGPD per-holder status pill shown next to each holder card.
 // Data-driven: the consent prop is null when no record exists yet (legacy case
 // for a 2nd holder of an old proposal — we never backfill those).
 function RgpdHolderStatusPill({ consent, onResend, resending, onShowProof, delivery = null }) {
+    const nouns = useHolderNouns();
     if (!consent || consent.status === 'missing') {
         return (
-            <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-gray-100 text-gray-600 text-xs sm:text-sm">
+            <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-neutral-100 text-neutral-700 text-xs sm:text-sm">
                 <span>⚠️</span>
-                <span>Sem pedido de RGPD registado para este titular — ver o aviso no topo da página.</span>
+                <span>Sem pedido de RGPD registado para este {nouns.one} — ver o aviso no topo da página.</span>
             </div>
         );
     }
@@ -117,7 +143,7 @@ function RgpdHolderStatusPill({ consent, onResend, resending, onShowProof, deliv
                 onClick={canOpenProof ? onShowProof : undefined}
                 disabled={!canOpenProof}
                 title={canOpenProof ? 'Ver dados consentidos' : undefined}
-                className={`flex w-full items-center justify-between gap-2 px-3 py-2 rounded-lg bg-green-50 text-green-700 text-xs sm:text-sm text-left ${
+                className={`flex w-full items-center justify-between gap-2 px-3 py-2 rounded-lg bg-green-50 text-success text-xs sm:text-sm text-left ${
                     canOpenProof ? 'hover:bg-green-100 cursor-pointer' : 'cursor-default'
                 }`}
             >
@@ -126,7 +152,7 @@ function RgpdHolderStatusPill({ consent, onResend, resending, onShowProof, deliv
                     <span>RGPD aceite em <strong>{consent.signed_at_formatted}</strong></span>
                 </span>
                 {canOpenProof && (
-                    <span className="text-green-700/70 font-semibold whitespace-nowrap">
+                    <span className="text-success font-semibold whitespace-nowrap">
                         Ver prova →
                     </span>
                 )}
@@ -147,7 +173,7 @@ function RgpdHolderStatusPill({ consent, onResend, resending, onShowProof, deliv
                 {...(canOpenProof
                     ? { type: 'button', onClick: onShowProof, title: 'Ver dados consentidos' }
                     : {})}
-                className={`flex w-full items-center justify-between gap-2 px-3 py-2 rounded-lg bg-red-50 text-red-700 text-xs sm:text-sm text-left ${
+                className={`flex w-full items-center justify-between gap-2 px-3 py-2 rounded-lg bg-red-50 text-danger text-xs sm:text-sm text-left ${
                     canOpenProof ? 'hover:bg-red-100 cursor-pointer' : ''
                 }`}
             >
@@ -159,7 +185,7 @@ function RgpdHolderStatusPill({ consent, onResend, resending, onShowProof, deliv
                     </span>
                 </span>
                 {canOpenProof && (
-                    <span className="text-red-700/70 font-semibold whitespace-nowrap">
+                    <span className="text-danger font-semibold whitespace-nowrap">
                         Ver prova →
                     </span>
                 )}
@@ -189,19 +215,19 @@ function RgpdHolderStatusPill({ consent, onResend, resending, onShowProof, deliv
             </div>
             {onResend && (
                 <div className="flex flex-col items-start sm:items-end gap-0.5">
-                    <button
+                    <Button variant="dark" className="whitespace-nowrap" size="sm"
                         type="button"
                         onClick={onResend}
                         disabled={resending}
-                        className="px-3 py-1 rounded-md bg-primary text-white text-xs font-semibold hover:opacity-90 disabled:opacity-50 whitespace-nowrap"
+
                     >
                         {resending ? 'A enviar…' : (isSuperseded || isEmailInvalid ? 'Enviar novo pedido' : 'Reenviar pedido')}
-                    </button>
+                    </Button>
                     {/* Uma linha, não um modal: reenviar é barato e reversível, e
                         um diálogo numa ação de rotina é atrito que se aprende a
                         despachar sem ler. */}
                     {deliveryNote(delivery, true) && (
-                        <span className="text-[11px] font-normal opacity-80 whitespace-nowrap">
+                        <span className="text-xs font-normal opacity-80 whitespace-nowrap">
                             {deliveryNote(delivery, true)}
                         </span>
                     )}
@@ -237,8 +263,9 @@ function RgpdConsentProofModal({ consent, onClose }) {
     const ci = usePage().props.creditIntermediary;
 
     if (!consent?.proof) return null;
-    const { proof, holder_name, is_first_holder, rejected_at_formatted, rejected_explicit } = consent;
-    const holderTab = is_first_holder ? '1º Titular' : '2º Titular';
+    const { proof, holder_name, is_first_holder, holder_label, rejected_at_formatted, rejected_explicit } = consent;
+    // LF-1494: «Sócio-gerente N» on a company process; the server numbers them.
+    const holderTab = holder_label || (is_first_holder ? '1º Titular' : '2º Titular');
     // A prova continua acessível depois de o titular retirar o consentimento — a
     // prova do Art. 7.º continua a ser nossa. Mas então tem de DIZER que foi
     // retirado: sem isto o documento afirmava, no presente, uma autorização que
@@ -250,13 +277,20 @@ function RgpdConsentProofModal({ consent, onClose }) {
     };
 
     // Locator stamped in the printed footer so a paper/PDF copy can be traced back
-    // to the live process page.
-    const processUrl = typeof window !== 'undefined' ? window.location.href.split('#')[0] : '';
+    // to the live process page. Sem o ?tab= do separador (LF-100369 F6): o
+    // endereço impresso é o do processo, não o da vista em que se estava.
+    const processUrl = (() => {
+        if (typeof window === 'undefined') return '';
+        const u = new URL(window.location.href);
+        u.hash = '';
+        u.searchParams.delete('tab');
+        return u.toString();
+    })();
 
     const ConsentRow = ({ label, value }) => (
-        <div className="flex items-center justify-between gap-4 px-5 py-3.5 border-b border-gray-100 last:border-0">
-            <dt className="font-bold text-gray-900 text-sm">{label}</dt>
-            <dd className="text-right text-gray-500 text-sm break-all">{value || '—'}</dd>
+        <div className="flex items-center justify-between gap-4 px-5 py-3.5 border-b border-neutral-100 last:border-0">
+            <dt className="font-bold text-neutral-900 text-sm">{label}</dt>
+            <dd className="text-right text-neutral-600 text-sm break-all">{value || '—'}</dd>
         </div>
     );
 
@@ -267,22 +301,28 @@ function RgpdConsentProofModal({ consent, onClose }) {
     // empurrar para uma terceira folha — e aí a folha 3 dizia «Página 2 de 2».
     // A etiqueta da secção continua verdadeira em qualquer paginação.
     const ProofFooter = ({ section }) => (
-        <div className="rgpd-proof-footer hidden bg-primary text-white text-center px-8 py-3 rounded-b-xl">
+        <div className="rgpd-proof-footer hidden bg-primary text-white text-center px-8 py-3 rounded-b-2xl">
             <p className="text-xs">
                 Este registo serve como prova do consentimento dado pelo cliente ao abrigo do RGPD
             </p>
-            <p className="mt-1 text-[10px] text-gray-300 break-all">
+            <p className="mt-1 text-xs text-neutral-300 break-all">
                 {processUrl ? `${processUrl} · ` : ''}Processo N° GC {proof.process_gc ?? '—'} · {section}
             </p>
         </div>
     );
 
-    // Rendered through a portal to <body> (sibling of Inertia's #app) so the
-    // print stylesheet can collapse the whole app to the clean proof pages.
-    return createPortal(
-        <div
-            className="rgpd-print-overlay fixed inset-0 z-50 bg-black/50 flex items-start justify-center overflow-y-auto p-4"
-            onClick={onClose}
+    // O Modal partilhado (Headless UI) desenha-se num portal no <body>, irmão do
+    // #app do Inertia, e é isso que deixa a folha de impressão esconder a app
+    // inteira e ficar só com as páginas da prova. O painel leva a classe
+    // `rgpd-print-panel` e o diálogo é apanhado por `:has()` para a impressão
+    // lhe tirar o posicionamento fixo, o fundo escuro e o bloqueio de scroll.
+    return (
+        <Modal
+            show
+            onClose={onClose}
+            maxWidth="3xl"
+            labelledBy="rgpd-proof-title"
+            panelClassName="rgpd-print-panel my-auto"
         >
             {/* Print-only CSS: hide the app behind the modal, neutralise the
                 overlay, force A4 and honour the section page-break. */}
@@ -290,6 +330,28 @@ function RgpdConsentProofModal({ consent, onClose }) {
                 @media print {
                     @page { size: A4; margin: 0; }
                     #app { display: none !important; }
+                    /* O Headless UI bloqueia o scroll da página (overflow: hidden
+                       no <html>) enquanto o diálogo está aberto; na impressão isso
+                       podia cortar a segunda folha. */
+                    html, body { overflow: visible !important; height: auto !important; }
+                    [role="dialog"]:has(.rgpd-print-panel) {
+                        position: static !important;
+                        display: block !important;
+                        overflow: visible !important;
+                        padding: 0 !important;
+                    }
+                    [role="dialog"]:has(.rgpd-print-panel) > [aria-hidden="true"] {
+                        display: none !important;
+                    }
+                    .rgpd-print-panel {
+                        box-shadow: none !important;
+                        border-radius: 0 !important;
+                        max-width: none !important;
+                        width: 100% !important;
+                        margin: 0 !important;
+                        overflow: visible !important;
+                        transform: none !important;
+                    }
                     /* Browsers default "Background graphics" OFF when printing, which
                        would drop the gold band, table headers and black footer and
                        render the white text near-invisible. Force colour fidelity. */
@@ -297,13 +359,6 @@ function RgpdConsentProofModal({ consent, onClose }) {
                     #rgpd-proof-printable * {
                         -webkit-print-color-adjust: exact;
                         print-color-adjust: exact;
-                    }
-                    .rgpd-print-overlay {
-                        position: static !important;
-                        background: none !important;
-                        padding: 0 !important;
-                        display: block !important;
-                        overflow: visible !important;
                     }
                     #rgpd-proof-printable {
                         box-shadow: none !important;
@@ -331,23 +386,22 @@ function RgpdConsentProofModal({ consent, onClose }) {
                 }
             `}</style>
             <div
-                className="bg-white rounded-xl w-full max-w-3xl shadow-xl my-4"
-                onClick={(e) => e.stopPropagation()}
+                className="bg-white w-full"
                 id="rgpd-proof-printable"
             >
                 {/* Toolbar — screen only */}
-                <div className="flex justify-end gap-2 p-4 border-b border-gray-100 print:hidden">
-                    <button
+                <div className="flex justify-end gap-2 p-4 border-b border-neutral-100 print:hidden">
+                    <Button
                         type="button"
                         onClick={handlePrint}
-                        className="px-4 py-2 rounded-md bg-primary text-white text-sm font-semibold hover:opacity-90"
+                        variant="dark" size="md"
                     >
                         Imprimir / Guardar PDF
-                    </button>
+                    </Button>
                     <button
                         type="button"
                         onClick={onClose}
-                        className="ml-1 text-gray-400 hover:text-gray-600"
+                        className="ml-1 text-neutral-600 hover:text-neutral-700"
                         aria-label="Fechar"
                     >
                         <FaTimes className="w-4 h-4" />
@@ -355,7 +409,7 @@ function RgpdConsentProofModal({ consent, onClose }) {
                 </div>
 
                 {/* ============ PÁGINA 1 ============ */}
-                <div className="rgpd-proof-page px-8 sm:px-12 pt-10 pb-8 text-gray-900">
+                <div className="rgpd-proof-page px-8 sm:px-12 pt-10 pb-8 text-neutral-900">
                     {/* Cabeçalho institucional + logótipo */}
                     <div className="flex items-start justify-between gap-6">
                         <p className="text-lg font-bold leading-snug max-w-[80%]">
@@ -373,22 +427,22 @@ function RgpdConsentProofModal({ consent, onClose }) {
                     </div>
 
                     {/* Faixa-título */}
-                    <div className="mt-6 inline-block rounded-full bg-accent px-6 py-2.5">
-                        <span className="text-white text-xl font-extrabold">
+                    <div id="rgpd-proof-title" className="mt-6 inline-block rounded-full bg-accent px-6 py-2.5">
+                        <span className="text-accent-foreground text-xl font-extrabold">
                             Prova de consentimento –{' '}
                         </span>
-                        <span className="text-white text-xl font-medium">
+                        <span className="text-accent-foreground text-xl font-medium">
                             Processo N° GC {proof.process_gc ?? '—'}
                         </span>
                     </div>
 
-                    <p className="mt-4 text-sm text-gray-500">
+                    <p className="mt-4 text-sm text-neutral-600">
                         Aceite em{' '}
-                        <span className="font-bold text-accent-hover">{proof.signed_at_formatted}</span>
+                        <span className="font-bold text-accent-ink">{proof.signed_at_formatted}</span>
                         {proof.financing_type ? (
                             <>
                                 {' · '}Tipo de financiamento:{' '}
-                                <span className="font-bold text-gray-700">{proof.financing_type}</span>
+                                <span className="font-bold text-neutral-700">{financingTypeLabel(proof.financing_type)}</span>
                             </>
                         ) : null}
                     </p>
@@ -396,25 +450,30 @@ function RgpdConsentProofModal({ consent, onClose }) {
                     {/* Carimbo da revogação. Sem isto o documento ficava a afirmar
                         uma autorização em vigor para quem já a tinha retirado. */}
                     {withdrawn && (
-                        <p className="mt-3 rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-sm font-bold text-red-700">
+                        <p className="mt-3 rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-sm font-bold text-danger">
                             Consentimento {rejected_explicit ? 'retirado' : 'expirado'} em{' '}
                             {rejected_at_formatted}. Este registo documenta a autorização que existiu e
                             deixou de vigorar nessa data.
                         </p>
                     )}
 
-                    {/* 1. Consultor Responsável */}
+                    {/* 1. Intermediário de Crédito (LF-1476): a prova vai para os
+                        bancos; o consultor não é intermediário de crédito e não
+                        aparece aqui. */}
                     <p className="mt-6 text-base">
-                        <span className="font-bold">1. Consultor Responsável:</span>{' '}
-                        <span className="text-gray-600">{proof.consultant_name || 'Não atribuído'}</span>
+                        <span className="font-bold">1. Intermediário de Crédito:</span>{' '}
+                        <span className="text-neutral-700">
+                            Liberdade Financeira, Lda
+                            {proof.credit_manager_name ? ` · Gestora responsável: ${proof.credit_manager_name}` : ''}
+                        </span>
                     </p>
 
                     {/* 2. Identificação do Titular */}
                     <h4 className="mt-5 text-base font-bold">
                         2. Identificação do Titular dos Dados Consentidos:
                     </h4>
-                    <div className="mt-3 rounded-xl border border-gray-100 shadow-sm overflow-hidden">
-                        <div className="inline-block rounded-t-xl bg-accent px-5 py-2 text-white font-bold text-sm">
+                    <div className="mt-3 rounded-2xl border border-neutral-100 shadow-sm overflow-hidden">
+                        <div className="inline-block rounded-t-2xl bg-accent px-5 py-2 text-accent-foreground font-bold text-sm">
                             {holderTab}
                         </div>
                         <dl>
@@ -425,10 +484,25 @@ function RgpdConsentProofModal({ consent, onClose }) {
                         </dl>
                     </div>
 
+                    {/* LF-1494: company credit — the managing partner signs in their
+                        own name, representing the company as it was at signing. */}
+                    {proof.company?.name && (
+                        <div className="mt-3 rounded-xl border border-gray-100 shadow-sm overflow-hidden">
+                            <div className="inline-block rounded-t-xl bg-accent px-5 py-2 text-white font-bold text-sm">
+                                Empresa representada
+                            </div>
+                            <dl>
+                                <ConsentRow label="Empresa" value={proof.company.name} />
+                                <ConsentRow label="NIF da empresa" value={proof.company.nif} />
+                                <ConsentRow label="Email da empresa" value={proof.company.email} />
+                            </dl>
+                        </div>
+                    )}
+
                     {/* 3. Histórico de Consentimento Granular */}
                     <h4 className="mt-6 text-base font-bold">3. Histórico de Consentimento Granular</h4>
-                    <div className="mt-3 overflow-hidden rounded-xl border border-gray-100">
-                        <div className="flex bg-accent text-white text-sm font-bold">
+                    <div className="mt-3 overflow-hidden rounded-2xl border border-neutral-100">
+                        <div className="flex bg-accent text-accent-foreground text-sm font-bold">
                             <div className="w-1/2 px-4 py-3">Finalidade do Tratamento</div>
                             <div className="w-1/4 px-4 py-3">Estado do Consentimento</div>
                             <div className="w-1/4 px-4 py-3">Artigo Legal do Fundamento</div>
@@ -445,7 +519,7 @@ function RgpdConsentProofModal({ consent, onClose }) {
                               marketing register says today. Never a fabricated
                               static value. */}
                         <div className="flex text-sm">
-                            <div className="w-1/2 px-4 py-4 text-gray-700">
+                            <div className="w-1/2 px-4 py-4 text-neutral-700">
                                 Intermediação de Crédito e Seguros: Autorização para recolha, tratamento
                                 e transmissão dos dados e documentos às instituições financeiras e
                                 seguradoras mutuantes parceiras.
@@ -454,17 +528,17 @@ function RgpdConsentProofModal({ consent, onClose }) {
                                 <p className="font-bold">[ X ] Autorizado</p>
                                 <p>[&nbsp;&nbsp;] Não Autorizado</p>
                                 {withdrawn && (
-                                    <p className="text-xs font-bold text-red-700">
+                                    <p className="text-xs font-bold text-danger">
                                         Retirado em {rejected_at_formatted}
                                     </p>
                                 )}
                             </div>
-                            <div className="w-1/4 px-4 py-4 text-gray-700">
+                            <div className="w-1/4 px-4 py-4 text-neutral-700">
                                 Regulamento Geral sobre a Proteção de Dados
                             </div>
                         </div>
-                        <div className="flex text-sm border-t border-gray-100">
-                            <div className="w-1/2 px-4 py-4 text-gray-700">
+                        <div className="flex text-sm border-t border-neutral-100">
+                            <div className="w-1/2 px-4 py-4 text-neutral-700">
                                 Comunicações de Marketing: Autorização, opcional e independente, para
                                 utilização dos contactos no envio de novidades, campanhas e ofertas do
                                 Grupo L&F.
@@ -481,7 +555,7 @@ function RgpdConsentProofModal({ consent, onClose }) {
                                         <p className="font-bold">[ X ] Não Autorizado</p>
                                     </>
                                 ) : (
-                                    <p className="text-gray-500">Não recolhido</p>
+                                    <p className="text-neutral-600">Não recolhido</p>
                                 )}
                                 {/* O que o registo operacional diz HOJE, ao lado do
                                     que foi respondido na assinatura. Vence sempre o
@@ -489,17 +563,17 @@ function RgpdConsentProofModal({ consent, onClose }) {
                                     posterior não deixa este documento a afirmar o
                                     contrário do que o registo já sabe. */}
                                 {proof.marketing_registry?.withdrawn_at_formatted ? (
-                                    <p className="text-xs font-bold text-red-700">
+                                    <p className="text-xs font-bold text-danger">
                                         Subscrição anulada em{' '}
                                         {proof.marketing_registry.withdrawn_at_formatted}
                                     </p>
                                 ) : proof.marketing_registry && !proof.marketing_registry.confirmed_at_formatted ? (
-                                    <p className="text-xs text-gray-500">
+                                    <p className="text-xs text-neutral-600">
                                         Por confirmar pelo titular
                                     </p>
                                 ) : null}
                             </div>
-                            <div className="w-1/4 px-4 py-4 text-gray-700">
+                            <div className="w-1/4 px-4 py-4 text-neutral-700">
                                 Consentimento (Art. 6.º, n.º 1, al. a) do RGPD)
                             </div>
                         </div>
@@ -514,14 +588,14 @@ function RgpdConsentProofModal({ consent, onClose }) {
                     <h4 className="mt-6 text-base font-bold">
                         4. Declaração de Vinculação à Política de Privacidade
                     </h4>
-                    <p className="mt-2 text-sm text-gray-700 leading-relaxed">
+                    <p className="mt-2 text-sm text-neutral-700 leading-relaxed">
                         O titular acima identificado declara que tomou conhecimento, leu e aceitou
                         expressamente as{' '}
                         <a
                             href={route('terms-of-use')}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="font-bold text-accent-hover underline"
+                            className="font-bold text-accent-ink underline"
                         >
                             Condições Gerais de Utilização
                         </a>{' '}
@@ -530,7 +604,7 @@ function RgpdConsentProofModal({ consent, onClose }) {
                             href={route('privacy-policy')}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="font-bold text-accent-hover underline"
+                            className="font-bold text-accent-ink underline"
                         >
                             Política de Privacidade
                         </a>{' '}
@@ -543,23 +617,23 @@ function RgpdConsentProofModal({ consent, onClose }) {
                 </div>
 
                 {/* ============ PÁGINA 2 ============ */}
-                <div className="rgpd-proof-page rgpd-page-break px-8 sm:px-12 pt-10 pb-8 text-gray-900">
+                <div className="rgpd-proof-page rgpd-page-break px-8 sm:px-12 pt-10 pb-8 text-neutral-900">
                     {/* 5. Inventário de Documentos Abrangidos */}
                     {Array.isArray(proof.documents) && proof.documents.length > 0 && (
                         <>
                             <h4 className="text-base font-bold">5. Inventário de Documentos Abrangidos</h4>
-                            <div className="mt-3 rounded-xl border border-gray-100 shadow-sm overflow-hidden">
-                                <div className="inline-block rounded-t-xl bg-accent px-5 py-2 text-white font-bold text-sm">
+                            <div className="mt-3 rounded-2xl border border-neutral-100 shadow-sm overflow-hidden">
+                                <div className="inline-block rounded-t-2xl bg-accent px-5 py-2 text-accent-foreground font-bold text-sm">
                                     Documentos Abrangidos
                                 </div>
                                 <ul>
                                     {proof.documents.map((doc, i) => (
                                         <li
                                             key={i}
-                                            className="flex items-center justify-between gap-4 px-5 py-3.5 border-b border-gray-100 last:border-0"
+                                            className="flex items-center justify-between gap-4 px-5 py-3.5 border-b border-neutral-100 last:border-0"
                                         >
-                                            <span className="font-bold text-gray-900 text-sm">{doc.title}</span>
-                                            <span className="text-right text-gray-500 text-sm">
+                                            <span className="font-bold text-neutral-900 text-sm">{doc.title}</span>
+                                            <span className="text-right text-neutral-600 text-sm">
                                                 {doc.satisfied
                                                     ? (doc.files && doc.files.length > 0
                                                         ? `Entregue — ${doc.files.join(', ')}`
@@ -571,11 +645,26 @@ function RgpdConsentProofModal({ consent, onClose }) {
                                 </ul>
                             </div>
                             {proof.docs_submitted && proof.docs_submitted_at_formatted && (
-                                <p className="mt-2 text-xs text-gray-500">
+                                <p className="mt-2 text-xs text-neutral-600">
                                     Documentos submetidos em{' '}
                                     <strong>{proof.docs_submitted_at_formatted}</strong>
                                 </p>
                             )}
+                        </>
+                    )}
+                    {/* LF-1494: a type whose documents are paused has no list yet;
+                        the section stays so the proof keeps its numbering. */}
+                    {!(Array.isArray(proof.documents) && proof.documents.length > 0) && proof.documents_paused && (
+                        <>
+                            <h4 className="text-base font-bold">5. Inventário de Documentos Abrangidos</h4>
+                            <div className="mt-3 rounded-xl border border-gray-100 shadow-sm overflow-hidden">
+                                <div className="inline-block rounded-t-xl bg-accent px-5 py-2 text-white font-bold text-sm">
+                                    Documentos Abrangidos
+                                </div>
+                                <p className="px-5 py-3.5 text-sm text-gray-500">
+                                    A lista de documentos será indicada pela gestora de crédito quando o banco a enviar.
+                                </p>
+                            </div>
                         </>
                     )}
 
@@ -587,14 +676,14 @@ function RgpdConsentProofModal({ consent, onClose }) {
                         Francisco 28/08). Do not reword this into an assertion that
                         deletion happens. */}
                     <h4 className="mt-6 text-base font-bold">6. Salvaguarda Legal e Direitos</h4>
-                    <p className="mt-3 text-sm text-gray-700 leading-relaxed">
+                    <p className="mt-3 text-sm text-neutral-700 leading-relaxed">
                         <span className="font-bold">Prazo de Conservação:</span> Os dados recolhidos para
                         efeitos de intermediação estão sujeitos aos prazos de conservação previstos na{' '}
                         <a
                             href={route('privacy-policy')}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="font-bold text-accent-hover underline"
+                            className="font-bold text-accent-ink underline"
                         >
                             Política de Privacidade
                         </a>{' '}
@@ -603,19 +692,19 @@ function RgpdConsentProofModal({ consent, onClose }) {
                         eliminação dos dados e os efeitos da revogação do consentimento pelo titular
                         regem-se pela mesma política.
                     </p>
-                    <p className="mt-3 text-sm text-gray-700 leading-relaxed">
+                    <p className="mt-3 text-sm text-neutral-700 leading-relaxed">
                         <span className="font-bold">Exercício de Direitos:</span> É garantido ao titular o
                         direito de acesso, retificação, limitação ou apagamento ("direito ao esquecimento")
                         dos seus dados pessoais. Para exercer estes direitos ou retirar este consentimento,
                         o titular deverá enviar um pedido por escrito para o e-mail:
-                        financiamento@lfimovida.pt, contactar o consultor responsável ou clicar no link de
-                        retirada de consentimento disponível no email.
+                        financiamento@lfimovida.pt ou clicar no link de retirada de consentimento
+                        disponível no email.
                     </p>
-                    <p className="mt-3 text-sm text-gray-700 leading-relaxed">
+                    <p className="mt-3 text-sm text-neutral-700 leading-relaxed">
                         <span className="font-bold">Autoridade de Controlo:</span> O titular tem o direito de
                         apresentar reclamação diretamente junto da Comissão Nacional de Proteção de Dados
                         (CNPD) através do endereço{' '}
-                        <a href="https://www.cnpd.pt/" className="font-bold text-accent-hover underline">
+                        <a href="https://www.cnpd.pt/" className="font-bold text-accent-ink underline">
                             https://www.cnpd.pt/
                         </a>
                         .
@@ -626,35 +715,42 @@ function RgpdConsentProofModal({ consent, onClose }) {
 
                 {/* Rodapé — screen only (each printed page carries its own pinned
                     footer via <ProofFooter> above). */}
-                <div className="bg-primary text-white text-center text-xs px-8 py-4 rounded-b-xl print:hidden">
+                <div className="bg-primary text-white text-center text-xs px-8 py-4 rounded-b-2xl print:hidden">
                     <p>Este registo serve como prova do consentimento dado pelo cliente ao abrigo do RGPD</p>
                 </div>
             </div>
-        </div>,
-        document.body
+        </Modal>
     );
 }
 
 // Contact Card Component
-function ContactCard({ title, name, phone, email, emissionDate }) {
+function ContactCard({ title, name, phone, email, emissionDate, extraPeople = [] }) {
     return (
-        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below w-full lg:w-auto lg:min-w-[200px] xl:min-w-[240px]">
-            <h3 className="text-primary font-extrabold text-sm sm:text-base mb-4">{title}</h3>
+        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-sm w-full lg:w-auto lg:min-w-[200px] xl:min-w-[240px]">
+            <h3 className="text-base font-bold text-neutral-900 mb-4">{title}</h3>
             <div className="flex items-start gap-3">
                 <div className="bg-accent rounded-full w-10 h-10 sm:w-12 sm:h-12 flex items-center justify-center flex-shrink-0">
-                    <PersonIcon className="w-6 h-6 text-black" />
+                    <PersonIcon className="w-6 h-6 text-neutral-900" />
                 </div>
                 <div className="flex flex-col gap-1">
-                    <p className="text-black font-medium text-sm sm:text-base">{name}</p>
-                    <p className="text-gray-600 text-xs sm:text-sm">{phone}</p>
-                    <p className="text-gray-600 text-xs sm:text-sm">{email}</p>
+                    <p className="text-neutral-900 font-medium text-sm sm:text-base">{name}</p>
+                    <p className="text-neutral-700 text-xs sm:text-sm">{phone}</p>
+                    <p className="text-neutral-700 text-xs sm:text-sm">{email}</p>
                     {emissionDate && (
-                        <p className="text-gray-500 text-xs mt-1">
+                        <p className="text-neutral-600 text-xs mt-1">
                             Emitido em: {emissionDate}
                         </p>
                     )}
                 </div>
             </div>
+            {extraPeople.map((person) => (
+                <div key={person.label} className="mt-4 pt-3 border-t border-neutral-200" data-testid={`contact-extra-${person.label}`}>
+                    <p className="text-neutral-600 text-xs font-semibold uppercase">{person.label}</p>
+                    <p className="text-neutral-900 font-medium text-sm">{person.name}</p>
+                    {person.phone && <p className="text-neutral-700 text-xs sm:text-sm">{person.phone}</p>}
+                    {person.email && <p className="text-neutral-700 text-xs sm:text-sm">{person.email}</p>}
+                </div>
+            ))}
         </div>
     );
 }
@@ -662,15 +758,15 @@ function ContactCard({ title, name, phone, email, emissionDate }) {
 // Website Submission Card Component
 function WebsiteSubmissionCard() {
     return (
-        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below w-full lg:w-auto lg:min-w-[200px] xl:min-w-[240px]">
-            <h3 className="text-primary font-extrabold text-sm sm:text-base mb-4">Origem do pedido</h3>
+        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-sm w-full lg:w-auto lg:min-w-[200px] xl:min-w-[240px]">
+            <h3 className="text-base font-bold text-neutral-900 mb-4">Origem do pedido</h3>
             <div className="flex items-start gap-3">
                 <div className="bg-accent rounded-full w-10 h-10 sm:w-12 sm:h-12 flex items-center justify-center flex-shrink-0">
-                    <FaGlobe className="w-5 h-5 text-black" />
+                    <FaGlobe className="w-5 h-5 text-neutral-900" />
                 </div>
                 <div className="flex flex-col gap-1">
-                    <p className="text-black font-medium text-sm sm:text-base">Formulário público do website</p>
-                    <p className="text-gray-500 text-xs">Pedido submetido pelo próprio cliente — sem consultor associado.</p>
+                    <p className="text-neutral-900 font-medium text-sm sm:text-base">Formulário público do website</p>
+                    <p className="text-neutral-600 text-xs">Pedido submetido pelo próprio cliente — sem consultor associado.</p>
                 </div>
             </div>
         </div>
@@ -682,25 +778,25 @@ function WebsiteSubmissionCard() {
 function ResponsibleCard({ responsible, isAlsoSubmitter = false, emissionDate }) {
     if (!responsible) return null;
     return (
-        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below w-full lg:w-auto lg:min-w-[200px] xl:min-w-[240px]">
-            <h3 className="text-primary font-extrabold text-sm sm:text-base mb-4">
+        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-sm w-full lg:w-auto lg:min-w-[200px] xl:min-w-[240px]">
+            <h3 className="text-base font-bold text-neutral-900 mb-4">
                 {isAlsoSubmitter ? 'Responsável / Submetido por' : 'Responsável pelo Processo'}
             </h3>
             <div className="flex items-start gap-3">
                 <div className="bg-accent rounded-full w-10 h-10 sm:w-12 sm:h-12 flex items-center justify-center flex-shrink-0">
-                    <PersonIcon className="w-6 h-6 text-black" />
+                    <PersonIcon className="w-6 h-6 text-neutral-900" />
                 </div>
                 <div className="flex flex-col gap-1">
-                    <p className="text-black font-medium text-sm sm:text-base">{responsible.name || 'N/A'}</p>
-                    <p className="text-gray-600 text-xs sm:text-sm">{responsible.phone || 'N/A'}</p>
-                    <p className="text-gray-600 text-xs sm:text-sm">{responsible.email || 'N/A'}</p>
+                    <p className="text-neutral-900 font-medium text-sm sm:text-base">{responsible.name || 'N/A'}</p>
+                    <p className="text-neutral-700 text-xs sm:text-sm">{responsible.phone || 'N/A'}</p>
+                    <p className="text-neutral-700 text-xs sm:text-sm">{responsible.email || 'N/A'}</p>
                     {responsible.assigned_at && (
-                        <p className="text-gray-500 text-xs mt-1">
+                        <p className="text-neutral-600 text-xs mt-1">
                             Responsável desde: {responsible.assigned_at}
                         </p>
                     )}
                     {isAlsoSubmitter && emissionDate && (
-                        <p className="text-gray-500 text-xs mt-1">
+                        <p className="text-neutral-600 text-xs mt-1">
                             Emitido em: {emissionDate}
                         </p>
                     )}
@@ -774,37 +870,43 @@ function GcManagerCard({ gcManager, canAssign = false, gcOptions = [], proposalI
     };
 
     return (
-        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below w-full lg:w-auto lg:min-w-[200px] xl:min-w-[240px]">
-            {offerResponsible && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true">
-                    <div className="bg-white rounded-2xl shadow-lg max-w-md w-full p-5 sm:p-6">
-                        <h4 className="text-primary font-extrabold text-base sm:text-lg mb-2">Definir também como responsável?</h4>
-                        <p className="text-gray-700 text-sm sm:text-base">
+        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-sm w-full lg:w-auto lg:min-w-[200px] xl:min-w-[240px]">
+            <Modal
+                show={!!offerResponsible}
+                onClose={() => setOfferResponsible(null)}
+                closeable={!savingResponsible}
+                maxWidth="md"
+                labelledBy="gc-offer-responsible-title"
+            >
+                {offerResponsible && (
+                    <div className="p-5 sm:p-6">
+                        <h2 id="gc-offer-responsible-title" className="text-xl font-bold text-neutral-900 mb-2">Definir também como responsável?</h2>
+                        <p className="text-neutral-700 text-sm sm:text-base">
                             Este processo ainda não tem responsável atribuído. Queres que <strong>{offerResponsible.name}</strong> fique também como responsável pelo acompanhamento?
                         </p>
                         <div className="flex justify-end gap-2 mt-5">
-                            <button
+                            <Button variant="ghost"
                                 type="button"
                                 onClick={() => setOfferResponsible(null)}
                                 disabled={savingResponsible}
-                                className="px-4 py-2 rounded-lg text-sm font-medium text-gray-700 hover:bg-gray-100 disabled:opacity-50"
+
                             >
                                 Agora não
-                            </button>
-                            <button
+                            </Button>
+                            <Button
                                 type="button"
                                 onClick={confirmResponsible}
                                 disabled={savingResponsible}
-                                className="px-4 py-2 rounded-lg text-sm font-bold bg-primary text-white hover:opacity-90 disabled:opacity-50"
+                                variant="dark" size="md"
                             >
                                 {savingResponsible ? 'A guardar…' : 'Sim, definir'}
-                            </button>
+                            </Button>
                         </div>
                     </div>
-                </div>
-            )}
+                )}
+            </Modal>
             <div className="flex items-center justify-between gap-2 mb-4">
-                <h3 className="text-primary font-extrabold text-sm sm:text-base">Gestor(a) de Crédito</h3>
+                <h3 className="text-base font-bold text-neutral-900">Gestor(a) de Crédito</h3>
                 {canAssign && !isEditing && (
                     <button
                         type="button"
@@ -812,7 +914,7 @@ function GcManagerCard({ gcManager, canAssign = false, gcOptions = [], proposalI
                             setSelectedId(gcManager?.id ? String(gcManager.id) : "");
                             setIsEditing(true);
                         }}
-                        className="text-xs font-bold text-accent hover:underline whitespace-nowrap"
+                        className="text-xs font-bold text-accent-ink hover:underline whitespace-nowrap"
                     >
                         {gcManager ? 'Alterar' : 'Atribuir'}
                     </button>
@@ -823,7 +925,7 @@ function GcManagerCard({ gcManager, canAssign = false, gcOptions = [], proposalI
                     <select
                         value={selectedId}
                         onChange={(e) => setSelectedId(e.target.value)}
-                        className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary bg-white"
+                        className={cn(fieldClass(), "w-full")}
                     >
                         {/* No "unassign" option: assigning is a one-way triage step, so
                             handing a process back means picking the Super Gestor(a)
@@ -836,55 +938,55 @@ function GcManagerCard({ gcManager, canAssign = false, gcOptions = [], proposalI
                         ))}
                     </select>
                     <div className="flex gap-2">
-                        <button
+                        <Button
                             type="button"
                             onClick={handleSave}
                             disabled={isSaving || !selectedId}
-                            className="bg-accent text-black px-3 py-1.5 rounded-lg text-xs font-medium hover:bg-accent/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                            variant="primary" size="sm"
                         >
                             {isSaving ? 'A guardar...' : 'Guardar'}
-                        </button>
-                        <button
+                        </Button>
+                        <Button variant="secondary" size="sm"
                             type="button"
                             onClick={() => setIsEditing(false)}
                             disabled={isSaving}
-                            className="bg-gray-100 text-gray-700 px-3 py-1.5 rounded-lg text-xs font-medium hover:bg-gray-200 transition-colors disabled:opacity-50"
+
                         >
                             Cancelar
-                        </button>
+                        </Button>
                     </div>
                 </div>
             ) : (
                 <div className="flex items-start gap-3">
                     <div className="bg-accent rounded-full w-10 h-10 sm:w-12 sm:h-12 flex items-center justify-center flex-shrink-0">
-                        <PersonIcon className="w-6 h-6 text-black" />
+                        <PersonIcon className="w-6 h-6 text-neutral-900" />
                     </div>
                     {/* min-w-0 lets the long email wrap instead of forcing the card wider */}
                     <div className="flex flex-col gap-1 min-w-0">
                         {gcManager ? (
                             <>
-                                <p className="text-black font-medium text-sm sm:text-base break-words">{gcManager.name}</p>
-                                <p className="text-gray-600 text-xs sm:text-sm">{gcManager.phone}</p>
-                                <p className="text-gray-600 text-xs sm:text-sm break-words">{gcManager.email}</p>
+                                <p className="text-neutral-900 font-medium text-sm sm:text-base break-words">{gcManager.name}</p>
+                                <p className="text-neutral-700 text-xs sm:text-sm">{gcManager.phone}</p>
+                                <p className="text-neutral-700 text-xs sm:text-sm break-words">{gcManager.email}</p>
                             </>
                         ) : (
                             /* Empty means "not triaged yet" — website submissions, plus
                                any legacy process created before assignment-on-create. */
-                            <p className="text-black font-medium text-sm sm:text-base">Por atribuir</p>
+                            <p className="text-neutral-900 font-medium text-sm sm:text-base">Por atribuir</p>
                         )}
                     </div>
                 </div>
             )}
             {history.length > 0 && (
-                <div className="mt-4 pt-3 border-t border-gray-100">
+                <div className="mt-4 pt-3 border-t border-neutral-100">
                     <button
                         type="button"
                         onClick={() => setHistoryExpanded((v) => !v)}
                         aria-expanded={historyExpanded}
-                        className="w-full flex items-center justify-between text-left text-xs font-bold text-gray-700 hover:text-gray-900"
+                        className="w-full flex items-center justify-between text-left text-xs font-bold text-neutral-700 hover:text-neutral-900"
                     >
                         <span>Histórico de atribuições ({history.length})</span>
-                        <FaChevronDown className={`w-3 h-3 text-gray-400 transition-transform ${historyExpanded ? 'rotate-180' : ''}`} />
+                        <FaChevronDown className={`w-3 h-3 text-neutral-600 transition-transform ${historyExpanded ? 'rotate-180' : ''}`} />
                     </button>
                     {historyExpanded && (
                         // Timeline rather than a flat list: the entries are a sequence,
@@ -902,7 +1004,7 @@ function GcManagerCard({ gcManager, canAssign = false, gcOptions = [], proposalI
                         // history should use all of it, not sit in a narrow strip.
                         <ul className="mt-3 space-y-3 w-full lg:max-w-[240px] max-h-52 overflow-y-auto pr-1">
                             {history.map((h, i) => (
-                                <li key={i} className="border-l-2 border-gray-200 pl-3">
+                                <li key={i} className="border-l-2 border-neutral-200 pl-3">
                                     {/* An automatic row is labelled "Automático" rather
                                         than carrying a name: nobody chose this GC, so
                                         putting a person there would read as a decision
@@ -911,7 +1013,7 @@ function GcManagerCard({ gcManager, canAssign = false, gcOptions = [], proposalI
                                         creator, and a website submission names the
                                         origin, both already on the adjacent cards. The
                                         full sentence stays on the status-history record. */}
-                                    <p className="text-[11px] text-gray-400 leading-tight break-words">
+                                    <p className="text-xs text-neutral-600 leading-tight break-words">
                                         {h.at_formatted}
                                         {!h.automatic && h.by_name ? ` · ${h.by_name}` : ''}
                                     </p>
@@ -925,7 +1027,7 @@ function GcManagerCard({ gcManager, canAssign = false, gcOptions = [], proposalI
                                         Same green pill the pending-side card uses, so
                                         "Automático" looks the same wherever it appears. */}
                                     {h.automatic && (
-                                        <span className="inline-block mt-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-green-100 text-green-800">
+                                        <span className="inline-block mt-1 text-xs font-semibold px-2 py-0.5 rounded-full bg-green-100 text-success">
                                             Automático
                                         </span>
                                     )}
@@ -942,12 +1044,12 @@ function GcManagerCard({ gcManager, canAssign = false, gcOptions = [], proposalI
                                         the card prints for the *current* state, and
                                         seeing it inside the history is what made the
                                         entry ambiguous in the first place. */}
-                                    <p className="mt-1 text-xs text-gray-500 leading-snug break-words">
-                                        <span className="text-gray-400">De: </span>
+                                    <p className="mt-1 text-xs text-neutral-600 leading-snug break-words">
+                                        <span className="text-neutral-600">De: </span>
                                         {h.from || 'Sem gestor(a) atribuído(a)'}
                                     </p>
-                                    <p className="text-xs font-semibold text-gray-900 leading-snug break-words">
-                                        <span className="font-normal text-gray-400">Para: </span>
+                                    <p className="text-xs font-semibold text-neutral-900 leading-snug break-words">
+                                        <span className="font-normal text-neutral-600">Para: </span>
                                         {h.to || 'Sem gestor(a) atribuído(a)'}
                                     </p>
                                 </li>
@@ -1028,14 +1130,14 @@ function BusinessPartnerCard({ partner, canAssign = false, partnerOptions = [], 
     const newInvalid = isNew && (!newPartner.name.trim() || !newPartner.email.trim());
 
     return (
-        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below w-full lg:w-auto lg:min-w-[200px] xl:min-w-[240px]">
+        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-sm w-full lg:w-auto lg:min-w-[200px] xl:min-w-[240px]">
             <div className="flex items-center justify-between gap-2 mb-4">
-                <h3 className="text-primary font-extrabold text-sm sm:text-base">Parceiro de Negócio</h3>
+                <h3 className="text-base font-bold text-neutral-900">Parceiro de Negócio</h3>
                 {canAssign && !isEditing && (
                     <button
                         type="button"
                         onClick={startEditing}
-                        className="text-xs font-bold text-accent hover:underline whitespace-nowrap"
+                        className="text-xs font-bold text-accent-ink hover:underline whitespace-nowrap"
                     >
                         {partner ? 'Alterar' : 'Associar'}
                     </button>
@@ -1050,33 +1152,33 @@ function BusinessPartnerCard({ partner, canAssign = false, partnerOptions = [], 
                                 value={newPartner.name}
                                 onChange={(e) => setNewPartner((p) => ({ ...p, name: e.target.value }))}
                                 placeholder="Nome"
-                                className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary bg-white"
+                                className={cn(fieldClass(), "w-full")}
                             />
                             <input
                                 type="email"
                                 value={newPartner.email}
                                 onChange={(e) => setNewPartner((p) => ({ ...p, email: e.target.value }))}
                                 placeholder="Email"
-                                className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary bg-white"
+                                className={cn(fieldClass(), "w-full")}
                             />
                             <input
                                 type="tel"
                                 value={newPartner.phone}
                                 onChange={(e) => setNewPartner((p) => ({ ...p, phone: e.target.value }))}
                                 placeholder="Telefone (opcional)"
-                                className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary bg-white"
+                                className={cn(fieldClass(), "w-full")}
                             />
                             <input
                                 type="text"
                                 value={newPartner.nif}
                                 onChange={(e) => setNewPartner((p) => ({ ...p, nif: e.target.value }))}
                                 placeholder="NIF (opcional)"
-                                className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary bg-white"
+                                className={cn(fieldClass(), "w-full")}
                             />
                             <button
                                 type="button"
                                 onClick={() => setIsNew(false)}
-                                className="text-xs font-bold text-accent hover:underline self-start"
+                                className="text-xs font-bold text-accent-ink hover:underline self-start"
                             >
                                 Escolher contacto existente
                             </button>
@@ -1089,15 +1191,15 @@ function BusinessPartnerCard({ partner, canAssign = false, partnerOptions = [], 
                                 onChange={(e) => setPartnerSearch(e.target.value)}
                                 placeholder="Pesquisar nome, email ou telefone"
                                 aria-label="Pesquisar Parceiro de Negócio"
-                                className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary bg-white"
+                                className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary bg-white"
                             />
                             {partnerQuery && partnerMatchCount === 0 && (
-                                <p className="text-xs text-gray-500">Nenhum parceiro corresponde à pesquisa.</p>
+                                <p className="text-xs text-neutral-600">Nenhum parceiro corresponde à pesquisa.</p>
                             )}
                             <select
                                 value={selectedId}
                                 onChange={(e) => setSelectedId(e.target.value)}
-                                className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary bg-white"
+                                className={cn(fieldClass(), "w-full")}
                             >
                                 <option value="">Sem parceiro</option>
                                 {filteredPartnerOptions.map((p) => (
@@ -1107,41 +1209,41 @@ function BusinessPartnerCard({ partner, canAssign = false, partnerOptions = [], 
                             <button
                                 type="button"
                                 onClick={() => setIsNew(true)}
-                                className="text-xs font-bold text-accent hover:underline self-start"
+                                className="text-xs font-bold text-accent-ink hover:underline self-start"
                             >
                                 + Novo contacto
                             </button>
                         </>
                     )}
                     <div className="flex gap-2">
-                        <button
+                        <Button
                             type="button"
                             onClick={handleSave}
                             disabled={isSaving || newInvalid}
-                            className="bg-accent text-black px-3 py-1.5 rounded-lg text-xs font-medium hover:bg-accent/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                            variant="primary" size="sm"
                         >
                             {isSaving ? 'A guardar...' : 'Guardar'}
-                        </button>
-                        <button
+                        </Button>
+                        <Button variant="secondary" size="sm"
                             type="button"
                             onClick={() => setIsEditing(false)}
                             disabled={isSaving}
-                            className="bg-gray-100 text-gray-700 px-3 py-1.5 rounded-lg text-xs font-medium hover:bg-gray-200 transition-colors disabled:opacity-50"
+
                         >
                             Cancelar
-                        </button>
+                        </Button>
                     </div>
                 </div>
             ) : (
                 partner ? (
                     <div className="flex items-start gap-3">
                         <div className="bg-accent rounded-full w-10 h-10 sm:w-12 sm:h-12 flex items-center justify-center flex-shrink-0">
-                            <PersonIcon className="w-6 h-6 text-black" />
+                            <PersonIcon className="w-6 h-6 text-neutral-900" />
                         </div>
                         <div className="flex flex-col gap-1 min-w-0">
-                            <p className="text-black font-medium text-sm sm:text-base break-words">{partner.name}</p>
-                            <p className="text-gray-600 text-xs sm:text-sm">{partner.phone}</p>
-                            <p className="text-gray-600 text-xs sm:text-sm break-words">{partner.email}</p>
+                            <p className="text-neutral-900 font-medium text-sm sm:text-base break-words">{partner.name}</p>
+                            <p className="text-neutral-700 text-xs sm:text-sm">{partner.phone}</p>
+                            <p className="text-neutral-700 text-xs sm:text-sm break-words">{partner.email}</p>
                         </div>
                     </div>
                 ) : (
@@ -1150,7 +1252,7 @@ function BusinessPartnerCard({ partner, canAssign = false, partnerOptions = [], 
                     // entirely otherwise), so instead of a fake contact shell with an
                     // empty avatar we show a quiet empty state; the "Associar" action
                     // lives in the header.
-                    <p className="text-gray-400 text-sm italic">Ainda sem Parceiro de Negócio associado.</p>
+                    <p className="text-neutral-600 text-sm italic">Ainda sem Parceiro de Negócio associado.</p>
                 )
             )}
         </div>
@@ -1174,16 +1276,16 @@ function PendingSideCard({ pendingSide, isManual = false, canEdit = false, onSel
     const otherSides = allSides.filter(s => s.id !== pendingSide);
 
     return (
-        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below w-full h-full flex flex-col">
+        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-sm w-full h-full flex flex-col">
             <div className="flex items-start justify-between gap-2 mb-2">
-                <h3 className="text-primary font-extrabold text-base sm:text-lg">
+                <h2 className="text-xl font-bold text-neutral-900">
                     De que lado estão as pendências?
-                </h3>
-                <span className={`shrink-0 text-[11px] font-semibold px-2 py-0.5 rounded-full ${isManual ? 'bg-amber-100 text-amber-800' : 'bg-green-100 text-green-800'}`}>
+                </h2>
+                <span className={`shrink-0 text-xs font-semibold px-2 py-0.5 rounded-full ${isManual ? 'bg-amber-100 text-amber-800' : 'bg-green-100 text-success'}`}>
                     {isManual ? 'Manual' : 'Automático'}
                 </span>
             </div>
-            <p className="text-gray-500 text-xs sm:text-sm mb-4">
+            <p className="text-neutral-600 text-xs sm:text-sm mb-4">
                 {isManual
                     ? 'Definida manualmente — não muda automaticamente com a etapa.'
                     : 'Atualizada automaticamente conforme a etapa do processo.'}
@@ -1194,9 +1296,9 @@ function PendingSideCard({ pendingSide, isManual = false, canEdit = false, onSel
                     className="bg-accent rounded-full w-24 h-24 sm:w-28 sm:h-28 md:w-32 md:h-32 flex items-center justify-center mb-4"
                     title={activeSide.fullLabel}
                 >
-                    <PersonIcon className="w-12 h-12 sm:w-16 sm:h-16 text-black" />
+                    <PersonIcon className="w-12 h-12 sm:w-16 sm:h-16 text-neutral-900" />
                 </div>
-                <p className="text-black font-medium text-base sm:text-lg mb-6">{activeSide.fullLabel}</p>
+                <p className="text-neutral-900 font-medium text-base sm:text-lg mb-6">{activeSide.fullLabel}</p>
 
                 {/* Other sides — clickable to pin manually when the user can edit */}
                 <div className="flex gap-3 sm:gap-4">
@@ -1204,9 +1306,9 @@ function PendingSideCard({ pendingSide, isManual = false, canEdit = false, onSel
                         const content = (
                             <>
                                 <div className="bg-accent rounded-full w-10 h-10 sm:w-12 sm:h-12 flex items-center justify-center">
-                                    <side.icon className="w-6 h-6 text-black" />
+                                    <side.icon className="w-6 h-6 text-neutral-900" />
                                 </div>
-                                <span className="mt-2 text-xs sm:text-sm text-black">{side.label}</span>
+                                <span className="mt-2 text-xs sm:text-sm text-neutral-900">{side.label}</span>
                             </>
                         );
                         return canEdit ? (
@@ -1231,20 +1333,20 @@ function PendingSideCard({ pendingSide, isManual = false, canEdit = false, onSel
                     <button
                         type="button"
                         onClick={() => onAuto?.()}
-                        className="mt-5 text-xs sm:text-sm font-semibold text-primary hover:underline"
+                        className="mt-5 text-xs sm:text-sm font-semibold text-neutral-800 hover:underline"
                     >
                         Voltar a automático
                     </button>
                 )}
 
                 {/* Legend so new gestores don't have to hover to decode GC / C. */}
-                <p className="mt-6 text-[11px] sm:text-xs text-gray-500 text-center leading-relaxed">
-                    <span className="font-semibold text-gray-700">GC</span> = Gestão de Crédito
+                <p className="mt-6 text-xs text-neutral-600 text-center leading-relaxed">
+                    <span className="font-semibold text-neutral-700">GC</span> = Gestão de Crédito
                     {' · '}
-                    <span className="font-semibold text-gray-700">C</span> = Consultor
+                    <span className="font-semibold text-neutral-700">C</span> = Consultor
                 </p>
                 {canEdit && !isManual && (
-                    <p className="mt-2 text-[11px] text-gray-400 text-center">
+                    <p className="mt-2 text-xs text-neutral-600 text-center">
                         Clique num lado para o definir manualmente.
                     </p>
                 )}
@@ -1257,7 +1359,7 @@ function PendingSideCard({ pendingSide, isManual = false, canEdit = false, onSel
 // LF-100483: etapas de destino que enviam email ao cliente sem passar pelo modal do motivo.
 const STAGES_WITH_CLIENT_EMAIL_NO_REASON = ['Crédito Aprovado', 'Escriturado'];
 
-function ProcessStageCard({ stages, currentStage, persistedStage, onStageChange, onSave, isSaving = false, canEdit = true, canSetFinalStage = false, canSetBankStages = false, isLegacyProcess = false, resendClientEmail = false, onResendClientEmailChange = null }) {
+function ProcessStageCard({ stages, currentStage, persistedStage, onStageChange, onSave, isSaving = false, canEdit = true, canSetFinalStage = false, canSetBankStages = false, isLegacyProcess = false, resendClientEmail = false, onResendClientEmailChange = null, documentsPaused = false, rgpdComplete = false, docsRequestPending = false, onSendDocsRequest = null, sendingDocsRequest = false }) {
     // "Novo" and "RGPD Submetido" are transient/legacy under the new flow
     // (fresh proposals never rest at those stages — see ProposalStatusHistory
     // for the RGPD-complete audit instead). We hide them as DESTINATIONS, but
@@ -1318,11 +1420,83 @@ function ProcessStageCard({ stages, currentStage, persistedStage, onStageChange,
         "Banco Selecionado": "Definido automaticamente quando o cliente confirma o banco escolhido na página que lhe enviaste.",
     };
 
+    // Only for a financing type whose documents request is paused on
+    // Documentos Exigidos. Nothing asks for documents, so the documents stages
+    // can never be reached: once every holder has signed the RGPD, the credit
+    // team may move the process straight to «Simulação banco».
+    const nouns = useHolderNouns();
+    const pausedOverrides = documentsPaused ? {
+        "Documentos requisitados": "Em pausa neste tipo de financiamento (Administração → Documentos Exigidos).",
+        "Documentos em validação": "Em pausa neste tipo de financiamento (Administração → Documentos Exigidos).",
+        "Documentos Aprovados": "Em pausa neste tipo de financiamento (Administração → Documentos Exigidos).",
+        "Simulação banco": `Disponível quando todos os ${nouns.many} tiverem assinado o RGPD.`,
+    } : {};
+    const unlockedByPausedDocs = (stage) => documentsPaused && rgpdComplete && stage === "Simulação banco";
+
+    // One notice only (Ricardo, 13/10): once every partner has signed and the
+    // process still sits in «RGPD enviado», the same block turns green and
+    // carries the «RGPD completo» message; there is no second banner above
+    // the partner cards.
+    const readyToJump = documentsPaused && rgpdComplete && anchorStage === "RGPD enviado";
+    // The type was published after every holder had signed: nothing sent the
+    // documents request by itself, and «Reenviar pedido» only exists after a
+    // first send — so the first send is offered here.
+    const requestNotSent = !documentsPaused && docsRequestPending && anchorStage === "RGPD enviado";
+    const pausedNotice = requestNotSent ? (
+        <div className="mb-6 rounded-xl border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800" role="status">
+            <p className="font-bold">RGPD completo — o pedido de documentos ainda não saiu.</p>
+            <p className="mt-1">
+                Todos os {nouns.many} assinaram, mas a lista de documentos deste tipo foi publicada depois das
+                assinaturas. Envia o pedido agora: o cliente recebe o link e o processo passa para «Documentos requisitados».
+            </p>
+            {canEdit && onSendDocsRequest && (
+                <button
+                    type="button"
+                    onClick={onSendDocsRequest}
+                    disabled={sendingDocsRequest}
+                    className="mt-3 rounded-full bg-accent px-5 py-2 text-sm font-bold text-white hover:bg-accent-hover disabled:opacity-50"
+                >
+                    {sendingDocsRequest ? 'A enviar…' : 'Enviar pedido de documentos'}
+                </button>
+            )}
+        </div>
+    ) : !documentsPaused ? null : readyToJump ? (
+        <div className="mb-6 rounded-xl border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800" role="status">
+            <p className="font-bold">RGPD completo — todos os {nouns.many} assinaram.</p>
+            <p className="mt-1">
+                O pedido de documentos deste tipo está em pausa, por isso não foi enviado nenhum pedido ao
+                cliente: <strong>podes passar o processo diretamente para «Simulação banco»</strong>.
+            </p>
+        </div>
+    ) : (
+        <div className="mb-6 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900" role="note">
+            <p className="font-bold">Documentos em pausa neste tipo de financiamento</p>
+            <p className="mt-1">
+                O pedido de documentos deste tipo está em pausa (Administração → Documentos Exigidos), por isso a
+                plataforma não pede nenhum ao cliente e as etapas de documentos ficam bloqueadas.
+                {!rgpdComplete && <> Quando todos os {nouns.many} assinarem o RGPD, podes passar o processo diretamente para «Simulação banco».</>}
+            </p>
+        </div>
+    );
+
     return (
-        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below w-full h-full flex flex-col">
-            <h3 className="text-primary font-extrabold text-base sm:text-lg mb-6">
+        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-sm w-full h-full flex flex-col">
+            <h2 className="text-xl font-bold text-neutral-900 mb-6">
                 Em que etapa se encontra o processo?
-            </h3>
+            </h2>
+            {/* LF-100369 D9 — as razões estavam só no `title` (rato): quem não
+                pode mudar a etapa via as caixas desativadas sem explicação. */}
+            {!canEdit && (
+                <p className="-mt-4 mb-4 text-sm text-neutral-700">
+                    A etapa é mudada pela gestão de crédito; aqui vês em que ponto está o processo.
+                </p>
+            )}
+            {canEdit && !isLegacyProcess && (
+                <p className="-mt-4 mb-4 text-sm text-neutral-700">
+                    As etapas com 🔒 mudam sozinhas: com o RGPD aceite, os documentos do cliente, o envio aos bancos e a escolha do banco.
+                </p>
+            )}
+            {pausedNotice}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 mb-6 flex-1">
                 {allStages.map((stage) => {
                     // LF-100462 — etapas do banco só para a gestão de crédito
@@ -1331,7 +1505,8 @@ function ProcessStageCard({ stages, currentStage, persistedStage, onStageChange,
                     // Auto-managed stages are only locked for processes driven by
                     // the online flow. Legacy processes (no token/RGPD) are managed
                     // manually, so these stages stay selectable for them.
-                    const isAutoManaged = (stage in autoManagedStages) && !isLegacyProcess;
+                    const isAutoManaged = (stage in autoManagedStages) && !isLegacyProcess && !unlockedByPausedDocs(stage);
+                    const lockedTitle = pausedOverrides[stage] || autoManagedStages[stage];
                     const isCurrent = currentStage === stage;
                     // Auto-managed stages remain non-selectable even when the
                     // current value (you can't manually re-confirm them either).
@@ -1340,7 +1515,7 @@ function ProcessStageCard({ stages, currentStage, persistedStage, onStageChange,
                     return (
                         <label
                             key={stage}
-                            title={isAutoManaged ? autoManagedStages[stage] : (bankStageLocked ? BANK_STAGE_LOCKED_TITLE : undefined)}
+                            title={isAutoManaged ? lockedTitle : (bankStageLocked ? BANK_STAGE_LOCKED_TITLE : undefined)}
                             className={`flex items-center gap-2 ${canSelectThisStage ? 'cursor-pointer' : 'cursor-not-allowed opacity-50'}`}
                         >
                             <div className="relative">
@@ -1351,20 +1526,23 @@ function ProcessStageCard({ stages, currentStage, persistedStage, onStageChange,
                                     disabled={!canSelectThisStage}
                                     className="sr-only"
                                 />
-                                <div className={`w-5 h-5 border-2 rounded ${
+                                <div className={`w-5 h-5 border-2 rounded-lg ${
                                     isCurrent
                                         ? 'bg-primary border-primary'
-                                        : 'border-gray-300'
+                                        : 'border-neutral-300'
                                 } flex items-center justify-center`}>
                                     {isCurrent && (
                                         <FaCheck className="w-3 h-3 text-white" />
                                     )}
                                 </div>
                             </div>
-                            <span className="text-sm sm:text-base text-black flex items-center gap-1">
+                            <span className="text-sm sm:text-base text-neutral-900 flex items-center gap-1">
                                 {stage}
                                 {isAutoManaged && (
-                                    <span className="text-[10px] text-gray-500 font-normal" aria-hidden="true">🔒</span>
+                                    <>
+                                        <span className="text-xs text-neutral-600 font-normal" aria-hidden="true">🔒</span>
+                                        <span className="sr-only">({autoManagedStages[stage]})</span>
+                                    </>
                                 )}
                             </span>
                         </label>
@@ -1376,30 +1554,30 @@ function ProcessStageCard({ stages, currentStage, persistedStage, onStageChange,
                 Descontinuado pedem-no no modal do motivo.) */}
             {canEdit && onResendClientEmailChange && currentStage !== persistedStage
                 && STAGES_WITH_CLIENT_EMAIL_NO_REASON.includes(currentStage) && (
-                <label className="flex items-start gap-2 mb-3 text-sm text-gray-700">
+                <label className="flex items-start gap-2 mb-3 text-sm text-neutral-800">
                     <input
                         type="checkbox"
-                        className="mt-0.5 rounded border-gray-300"
+                        className="mt-0.5 rounded-lg border-neutral-200"
                         checked={!!resendClientEmail}
                         onChange={(e) => onResendClientEmailChange(e.target.checked)}
                         disabled={isSaving}
                     />
                     <span>
                         Enviar de novo o email ao cliente
-                        <span className="block text-xs text-gray-500">
+                        <span className="block text-xs text-neutral-600">
                             Só conta se o cliente já recebeu o email desta etapa; sem isto, não é repetido.
                         </span>
                     </span>
                 </label>
             )}
             {canEdit && (
-                <button
+                <Button variant="primary" className="w-full lg:w-auto lg:self-start mt-auto"
                     onClick={onSave}
                     disabled={isSaving}
-                    className="w-full lg:w-auto lg:self-start lg:px-8 bg-accent text-black text-sm py-3 rounded-lg font-medium hover:bg-accent/90 transition-colors mt-auto disabled:opacity-50"
+
                 >
                     {isSaving ? "A guardar..." : "Guardar"}
-                </button>
+                </Button>
             )}
         </div>
     );
@@ -1466,21 +1644,21 @@ function RequiredDocChecklistRow({ row, proposalId, holderId, canUpload, canDele
     const hasFiles = row.files.length > 0;
 
     return (
-        <div className="border border-gray-200 rounded-lg p-3 bg-white">
+        <div className="border border-neutral-200 rounded-lg p-3 bg-white">
             <div className="flex items-center justify-between gap-2 mb-2">
                 <div className="flex items-center gap-2 min-w-0">
-                    <span className={row.satisfied ? 'text-green-600' : (row.is_required === false ? 'text-gray-400' : 'text-orange-500')}>
+                    <span className={row.satisfied ? 'text-success' : (row.is_required === false ? 'text-neutral-600' : 'text-warning')}>
                         {row.satisfied ? '✓' : (row.is_required === false ? '○' : '⚠')}
                     </span>
-                    <span className="text-sm font-semibold text-gray-800 truncate" title={row.title}>
+                    <span className="text-sm font-semibold text-neutral-800 truncate" title={row.title}>
                         {row.title}
                         {row.is_required === false && (
-                            <span className="ml-1.5 text-xs font-normal text-gray-400">(opcional)</span>
+                            <span className="ml-1.5 text-xs font-normal text-neutral-600">(opcional)</span>
                         )}
                     </span>
                 </div>
                 {!row.satisfied && row.is_required !== false && (
-                    <span className="text-xs text-orange-600 font-medium whitespace-nowrap">Em falta</span>
+                    <span className="text-xs text-warning font-medium whitespace-nowrap">Em falta</span>
                 )}
             </div>
 
@@ -1493,7 +1671,7 @@ function RequiredDocChecklistRow({ row, proposalId, holderId, canUpload, canDele
                                 // to view/download something the server can't serve.
                                 <div
                                     key={f.id}
-                                    className="flex items-center justify-between gap-2 bg-gray-100 border border-gray-200 rounded px-2 py-1 text-gray-500"
+                                    className="flex items-center justify-between gap-2 bg-neutral-100 border border-neutral-200 rounded-lg px-2 py-1 text-neutral-600"
                                     title="Documento removido após retirada de consentimento RGPD"
                                 >
                                     <span className="flex items-center gap-1.5 min-w-0 text-xs italic">
@@ -1502,12 +1680,12 @@ function RequiredDocChecklistRow({ row, proposalId, holderId, canUpload, canDele
                                     </span>
                                 </div>
                             ) : (
-                                <div key={f.id} className="flex items-center justify-between gap-2 bg-green-50 border border-green-200 rounded px-2 py-1">
+                                <div key={f.id} className="flex items-center justify-between gap-2 bg-green-50 border border-green-200 rounded-lg px-2 py-1">
                                     <a
                                         href={route('documents.view', f.id)}
                                         target="_blank"
                                         rel="noopener noreferrer"
-                                        className="flex items-center gap-1.5 min-w-0 text-xs text-green-800 hover:underline"
+                                        className="flex items-center gap-1.5 min-w-0 text-xs text-success hover:underline"
                                         title={`Ver ${f.name}`}
                                     >
                                         <FaEye className="flex-shrink-0" size={12} />
@@ -1518,7 +1696,7 @@ function RequiredDocChecklistRow({ row, proposalId, holderId, canUpload, canDele
                                             type="button"
                                             onClick={() => setConfirm({ kind: 'remove', id: f.id })}
                                             disabled={removingId === f.id}
-                                            className="text-xs text-red-600 hover:text-red-700 whitespace-nowrap disabled:opacity-50"
+                                            className="text-xs text-danger hover:text-danger-hover whitespace-nowrap disabled:opacity-50"
                                             title="Remover documento"
                                         >
                                             {removingId === f.id ? '…' : '✕'}
@@ -1538,18 +1716,16 @@ function RequiredDocChecklistRow({ row, proposalId, holderId, canUpload, canDele
                                 className="hidden"
                                 onChange={(e) => uploadFiles(e.target.files)}
                             />
-                            <button
+                            <Button
                                 type="button"
                                 onClick={() => setConfirm({ kind: 'add' })}
                                 disabled={isUploading}
-                                className={`text-xs font-semibold rounded px-3 py-1.5 disabled:opacity-50 ${
-                                    hasFiles
-                                        ? 'border border-dashed border-gray-300 text-gray-600 hover:border-primary hover:text-primary'
-                                        : 'bg-[#E2A90C] text-white hover:opacity-90'
-                                }`}
+                                variant={hasFiles ? 'secondary' : 'primary'}
+                                size="sm"
+                                className={hasFiles ? 'border-dashed' : undefined}
                             >
                                 {isUploading ? 'A enviar…' : hasFiles ? '+ Adicionar' : 'Carregar'}
-                            </button>
+                            </Button>
                         </>
                     )}
                 </>
@@ -1660,12 +1836,16 @@ function deliveryNote(delivery, forRgpd = false) {
                 : 'Vai só por email — o cliente não autorizou o WhatsApp ao assinar o RGPD';
         case 'no_usable_phone':
             return 'Vai só por email — o número não é utilizável pelo WhatsApp';
+        // LF-1164 — a GC escolheu «Email» no canal das notificações do processo.
+        case 'process_email_only':
+            return 'Vai só por email — o canal das notificações deste processo é «Email»';
         default:
             return 'Vai só por email';
     }
 }
 
-function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, holderId, proposalId, firstHolderOptIn = false, rgpdResendDelivery = null, docsResendDelivery = null, whatsappOptIn = false, whatsappOptInAt = null, whatsappOptInBy = null, whatsappOptInSource = null, whatsappPhoneUsable = true, requiredDocuments = [], docsSubmitted = false, docsHasToken = false, docsReturnedAt = null, docsReturnedNote = null, docsSentAt = null, canEdit = true, canViewDocuments = true, rgpdConsent = null, onRgpdResend = null, rgpdResending = false, onShowRgpdProof = null, docsRequestHasToken = false, resendAsksStage = false, resendStage = null, resendOnlyReturn = false, slotsMismatchType = null, canRepairSlots = false, repairBlockedReason = null, fundingProposal = null, addedAt = null, addedBy = null, onRemove = null, removing = false, canRemindDocs = false, docsRemindCount = 0, docsReminderSentToday = false, onDocsReminder = null }) {
+function HolderCard({ holderNumber, title = null, isCompany = false, holderName, email, phone, nif, birthDate, holderId, proposalId, firstHolderOptIn = false, rgpdResendDelivery = null, docsResendDelivery = null, whatsappOptIn = false, whatsappOptInAt = null, whatsappOptInBy = null, whatsappOptInSource = null, whatsappPhoneUsable = true, requiredDocuments = [], docsSubmitted = false, docsHasToken = false, docsReturnedAt = null, docsReturnedNote = null, docsSentAt = null, canEdit = true, canViewDocuments = true, rgpdConsent = null, onRgpdResend = null, rgpdResending = false, onShowRgpdProof = null, docsRequestHasToken = false, resendAsksStage = false, resendStage = null, resendOnlyReturn = false, slotsMismatchType = null, canRepairSlots = false, repairBlockedReason = null, fundingProposal = null, addedAt = null, addedBy = null, onRemove = null, removing = false, canRemindDocs = false, docsRemindCount = 0, docsReminderSentToday = false, onDocsReminder = null }) {
+    const nouns = useHolderNouns();
     const [isEditing, setIsEditing] = useState(false);
     // Uma caixa por titular: a chave leva o id para as duas se lembrarem em
     // separado (LF-1086).
@@ -1776,12 +1956,17 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                 email: emailValue,
                 phone: phoneValue,
                 whatsapp_opt_in: whatsappOptInValue,
+                // LF-1646: what the card showed when it was opened. The server
+                // only touches the consent when the box differs from this, so a
+                // name save never re-enables a consent the client withdrew
+                // on the public page while the card was open.
+                whatsapp_opt_in_seen: !!whatsappOptIn,
                 birth_date: birthDateValue || null
             }, {
                 preserveScroll: true,
                 onSuccess: () => {
                     setIsEditing(false);
-                    handleToast({ message: 'Titular guardado', type: 'success' });
+                    handleToast({ message: `${nouns.One} guardado`, type: 'success', overridesFlash: true });
                 },
                 onError: (errors) => {
                     handleToast({
@@ -1805,15 +1990,15 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
     };
 
     return (
-        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
+        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-sm">
             {/* Header: Title, Edit Button and collapse chevron */}
             <div className="flex justify-between items-center mb-6">
-                <h3 className="text-primary font-extrabold text-base sm:text-lg">
-                    Nome do {holderNumber}° Titular
-                </h3>
+                <h2 className="text-xl font-bold text-neutral-900">
+                    {title || `Nome do ${holderNumber}° Titular`}
+                </h2>
                 <div className="flex items-center gap-2">
                     {canEdit && (
-                        <button
+                        <Button variant="primary"
                             onClick={() => {
                                 if (isEditing) {
                                     handleSave();
@@ -1822,12 +2007,11 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                                 }
                             }}
                             disabled={isSaving}
-                            className="bg-accent text-white px-5 py-2 rounded-full text-sm font-bold hover:bg-accent-hover transition-colors disabled:opacity-50"
                         >
                             {isSaving ? "A guardar..." : (isEditing ? "Guardar" : "Editar")}
-                        </button>
+                        </Button>
                     )}
-                    <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent p-1" title={collapsed ? "Expandir" : "Recolher"}>
+                    <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent-ink p-1" title={collapsed ? "Expandir" : "Recolher"}>
                         <FaChevronDown className={`transition-transform ${collapsed ? "-rotate-90" : ""}`} />
                     </button>
                 </div>
@@ -1839,7 +2023,7 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                 documentos dele começam aqui, não no início do processo. */}
             {addedAt && (
                 <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-                    <p className="text-xs text-gray-500">
+                    <p className="text-xs text-neutral-600">
                         Adicionado ao processo em <strong>{addedAt}</strong>
                         {addedBy ? <> por <strong>{addedBy}</strong></> : null}.
                     </p>
@@ -1848,9 +2032,9 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                             type="button"
                             onClick={onRemove}
                             disabled={removing}
-                            className="text-xs font-semibold text-red-600 hover:text-red-700 underline disabled:opacity-50"
+                            className="text-xs font-semibold text-danger hover:text-danger-hover underline disabled:opacity-50"
                         >
-                            {removing ? 'A remover…' : 'Remover titular'}
+                            {removing ? 'A remover…' : (isCompany ? 'Remover sócio-gerente' : 'Remover titular')}
                         </button>
                     )}
                 </div>
@@ -1860,11 +2044,11 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                 titular original, não encerra o processo — mas trava-o até a
                 gestora decidir, por isso a saída tem de estar aqui. */}
             {addedAt && rgpdConsent?.status === 'rejected' && (
-                <div className="mb-6 rounded-lg bg-red-50 text-red-800 text-sm px-4 py-3">
+                <div className="mb-6 rounded-lg bg-red-50 text-danger text-sm px-4 py-3">
                     <p>
-                        <strong>Este titular recusou o RGPD</strong>
+                        <strong>Este {nouns.one} recusou o RGPD</strong>
                         {rgpdConsent.rejected_at_formatted ? <> em {rgpdConsent.rejected_at_formatted}</> : null}.
-                        {' '}O processo <strong>não</strong> foi encerrado, mas não avança enquanto ele constar como titular.
+                        {' '}O processo <strong>não</strong> foi encerrado, mas não avança enquanto ele constar como {nouns.one}.
                     </p>
                     <p className="mt-1">
                         Remove-o para o processo voltar ao ponto onde estava, ou corrige os dados dele e envia um novo pedido.
@@ -1875,17 +2059,13 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
             <div className="mb-6 space-y-4">
                 {/* Name Field */}
                 <div>
-                    <label className="block text-sm font-bold text-gray-700 mb-2">Nome</label>
+                    <label className="block text-sm font-bold text-neutral-700 mb-2">Nome</label>
                     <input
                         type="text"
                         value={nameValue}
                         onChange={(e) => setNameValue(e.target.value)}
                         disabled={!isEditing}
-                        className={`w-full px-4 py-2 border rounded-lg text-sm ${
-                            isEditing
-                                ? 'bg-white border-gray-300 text-gray-700'
-                                : 'bg-gray-100 border-gray-300 text-gray-700'
-                        }`}
+                        className={cn(fieldClass(), "disabled:text-neutral-800")}
                         placeholder="Nome completo"
                     />
                 </div>
@@ -1893,28 +2073,24 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                 {/* Birth Date + NIF - Side by Side */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
-                        <label className="block text-sm font-bold text-gray-700 mb-2">Data de Nascimento</label>
+                        <label className="block text-sm font-bold text-neutral-700 mb-2">Data de Nascimento</label>
                         <input
                             type="date"
                             value={birthDateValue}
                             onChange={(e) => setBirthDateValue(e.target.value)}
                             disabled={!isEditing}
                             max={todayIso}
-                            className={`w-full px-4 py-2 border rounded-lg text-sm ${
-                                isEditing
-                                    ? 'bg-white border-gray-300 text-gray-700'
-                                    : 'bg-gray-100 border-gray-300 text-gray-700'
-                            }`}
+                            className={cn(fieldClass(), "disabled:text-neutral-800")}
                         />
                     </div>
                     <div>
-                        <label className="block text-sm font-bold text-gray-700 mb-2">NIF</label>
+                        <label className="block text-sm font-bold text-neutral-700 mb-2">NIF</label>
                         <input
                             type="text"
                             value={nif || ''}
                             disabled
                             placeholder="Por preencher pelo cliente"
-                            className="w-full px-4 py-2 border rounded-lg text-sm bg-gray-100 border-gray-300 text-gray-700"
+                            className={cn(fieldClass(), "w-full disabled:text-neutral-800")}
                         />
                     </div>
                 </div>
@@ -1923,24 +2099,20 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     {/* Email Field */}
                     <div>
-                        <label className="block text-sm font-bold text-gray-700 mb-2">Email</label>
+                        <label className="block text-sm font-bold text-neutral-700 mb-2">Email</label>
                         <input
                             type="email"
                             value={emailValue}
                             onChange={(e) => setEmailValue(e.target.value)}
                             disabled={!isEditing}
-                            className={`w-full px-4 py-2 border rounded-lg text-sm ${
-                                isEditing
-                                    ? 'bg-white border-gray-300 text-gray-700'
-                                    : 'bg-gray-100 border-gray-300 text-gray-700'
-                            }`}
+                            className={cn(fieldClass(), "disabled:text-neutral-800")}
                             placeholder="cliente@email.pt"
                         />
                     </div>
 
                     {/* Phone Contact Field */}
                     <div>
-                        <label className="block text-sm font-bold text-gray-700 mb-2">
+                        <label className="block text-sm font-bold text-neutral-700 mb-2">
                             Contacto Telefónico do Cliente
                         </label>
                         <input
@@ -1948,11 +2120,7 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                             value={phoneValue}
                             onChange={(e) => setPhoneValue(e.target.value)}
                             disabled={!isEditing}
-                            className={`w-full px-4 py-2 border rounded-lg text-sm ${
-                                isEditing
-                                    ? 'bg-white border-gray-300 text-gray-700'
-                                    : 'bg-gray-100 border-gray-300 text-gray-700'
-                            }`}
+                            className={cn(fieldClass(), "disabled:text-neutral-800")}
                             placeholder="+351 911 111 111"
                         />
                     </div>
@@ -1977,24 +2145,25 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                        caixa dele — que fica ali por cima, desmarcada — passava a
                        contradizer este texto. Quem lê o processo acreditaria que
                        há mensagens a sair para alguém. */
-                    <div className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-xs text-gray-600">
+                    <div className="rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs text-neutral-700">
                         {firstHolderOptIn ? (
                             <>
-                                O contacto por WhatsApp é acordado com o <span className="font-bold">1.º titular</span>,
-                                que é quem o canal contacta. O pedido de documentos é único e cobre os dois titulares;
-                                este titular recebe tudo por email.
+                                O contacto por WhatsApp é acordado com o <span className="font-bold">{isCompany ? '1.º sócio-gerente' : '1.º titular'}</span>,
+                                que é quem o canal contacta.
+                                {/* LF-1494: a company process has no documents request (paused). */}
+                                {isCompany ? ' Este sócio-gerente recebe tudo por email.' : ' O pedido de documentos é único e cobre todos os titulares; este titular recebe tudo por email.'}
                             </>
                         ) : (
                             <>
-                                <span className="font-bold">Este processo não usa WhatsApp</span> — o 1.º titular não
+                                <span className="font-bold">Este processo não usa WhatsApp</span> — o {isCompany ? '1.º sócio-gerente' : '1.º titular'} não
                                 autorizou o contacto por essa via. O WhatsApp, quando existe, é acordado só com ele;
-                                este titular recebe sempre tudo por email.
+                                {isCompany ? ' este sócio-gerente' : ' este titular'} recebe sempre tudo por email.
                             </>
                         )}
                     </div>
                 ) : (
                 <div>
-                    <label className={`flex items-center gap-2 text-sm ${isEditing ? 'text-gray-700 cursor-pointer' : 'text-gray-500'}`}>
+                    <label className={`flex items-center gap-2 text-sm ${isEditing ? 'text-neutral-700 cursor-pointer' : 'text-neutral-600'}`}>
                         <input
                             type="checkbox"
                             checked={whatsappOptInValue}
@@ -2014,12 +2183,12 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                                 setWhatsappOptInValue(e.target.checked);
                             }}
                             disabled={!isEditing}
-                            className="h-4 w-4 rounded border-gray-300 text-primary focus:ring-primary disabled:opacity-60"
+                            className="h-4 w-4 rounded-none border-neutral-300 text-neutral-800 focus:ring-primary disabled:opacity-60"
                         />
                         <span>O cliente autorizou o contacto via WhatsApp (RGPD)</span>
                     </label>
                     {whatsappOptIn && (
-                        <p className="mt-1 ml-6 text-xs text-gray-500">
+                        <p className="mt-1 ml-6 text-xs text-neutral-600">
                             {whatsappOptInAt
                                 ? `Registado a ${whatsappOptInAt} ${whatsappConsentActor(whatsappOptInSource, whatsappOptInBy)}`.trim()
                                 : 'Registado antes de passarmos a guardar a data — sem registo de quando nem por quem'}
@@ -2029,7 +2198,7 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                         este aviso é indistinguível de um titular contactável, e
                         o WhatsApp limita-se a não sair. */}
                     {whatsappOptIn && !whatsappPhoneUsable && (
-                        <p className="mt-1 ml-6 rounded border border-amber-300 bg-amber-50 px-2 py-1 text-xs text-amber-800">
+                        <p className="mt-1 ml-6 rounded-lg border border-amber-300 bg-amber-50 px-2 py-1 text-xs text-amber-800">
                             Autorizou o contacto por WhatsApp, mas o número não é utilizável pelo canal.
                             Corrige o contacto acima para o WhatsApp poder sair.
                         </p>
@@ -2041,7 +2210,7 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
             {/* RGPD — estado do consentimento (dentro do card). */}
             {rgpdConsent && (
                 <div className="mb-6">
-                    <label className="block text-sm font-bold text-gray-700 mb-2">RGPD</label>
+                    <label className="block text-sm font-bold text-neutral-700 mb-2">RGPD</label>
                     <RgpdHolderStatusPill
                         consent={rgpdConsent}
                         onResend={onRgpdResend}
@@ -2071,7 +2240,7 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                             type="button"
                             onClick={() => setRepairOpen(true)}
                             disabled={resendingDocs}
-                            className="px-4 py-1.5 rounded-full bg-accent text-white text-sm font-bold hover:bg-accent-hover disabled:opacity-50 whitespace-nowrap"
+                            className="px-4 py-1.5 rounded-full bg-accent text-accent-foreground text-sm font-bold hover:bg-accent-hover disabled:opacity-50 whitespace-nowrap"
                         >
                             Reenviar e devolver
                         </button>
@@ -2080,7 +2249,7 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
             )}
             {canViewDocuments && docsRequestHasToken && docsLine !== null && (
                 <div className="mb-2">
-                    <label className="block text-sm font-bold text-gray-700 mb-2">Documentos</label>
+                    <label className="block text-sm font-bold text-neutral-700 mb-2">Documentos</label>
                     {docsLine === DOCS_LINE_PENDING ? (
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-4 py-3 rounded-lg bg-amber-50 text-amber-800 text-sm">
                             <span className="flex items-center gap-2">
@@ -2120,23 +2289,23 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                                     title={docsReminderSentToday
                                         ? 'Já foi enviado um lembrete a este cliente hoje'
                                         : `Pede confirmação e envia ao cliente só os ${docsMissing} documentos em falta`}
-                                    className="px-4 py-1.5 rounded-full bg-accent text-white text-sm font-bold hover:bg-accent-hover disabled:opacity-50 whitespace-nowrap"
+                                    className="px-4 py-1.5 rounded-full bg-accent text-accent-foreground text-sm font-bold hover:bg-accent-hover disabled:opacity-50 whitespace-nowrap"
                                 >
                                     {docsReminderSentToday ? 'Lembrado hoje' : `Lembrar cliente (${docsMissing} em falta)`}
                                 </button>
                             )}
                             {onRgpdResend !== undefined && holderNumber === 1 && !docsReturnedAt && docsBannerAction({ docsSubmitted, docsMissing, canRemind: canRemindDocs }) === 'resend' && (
                                 <div className="flex flex-col items-start sm:items-end gap-0.5">
-                                    <button
+                                    <Button variant="primary" className="whitespace-nowrap" size="sm"
                                         type="button"
                                         onClick={onResendClick}
                                         disabled={resendingDocs}
-                                        className="px-4 py-1.5 rounded-full bg-accent text-white text-sm font-bold hover:bg-accent-hover disabled:opacity-50 whitespace-nowrap"
+
                                     >
                                         {resendingDocs ? 'A reenviar…' : 'Reenviar Pedido'}
-                                    </button>
+                                    </Button>
                                     {deliveryNote(docsResendDelivery) && (
-                                        <span className="text-[11px] text-gray-500 whitespace-nowrap">
+                                        <span className="text-xs text-neutral-600 whitespace-nowrap">
                                             {deliveryNote(docsResendDelivery)}
                                         </span>
                                     )}
@@ -2144,7 +2313,7 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                             )}
                         </div>
                     ) : (
-                        <div className="flex items-center gap-2 px-4 py-3 rounded-lg bg-green-50 text-green-700 text-sm">
+                        <div className="flex items-center gap-2 px-4 py-3 rounded-lg bg-green-50 text-success text-sm">
                             <span>✅</span>
                             <span>Todos os documentos foram submetidos{docsTotal ? ` (${docsTotal})` : ''}.</span>
                         </div>
@@ -2170,14 +2339,18 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                 autorização acompanha o titular, por isso tudo passa a sair para
                 o número novo. Âmbar pela mesma razão do diálogo de baixo: é uma
                 ação legítima (o cliente mudou de número), só pede atenção. */}
-            {phoneChangeConfirmOpen && (
-                <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
-                    <div className="bg-white rounded-xl p-6 sm:p-8 max-w-lg w-full shadow-xl">
-                        <h3 className="text-lg font-bold text-gray-900 mb-2">
+            <Modal
+                show={phoneChangeConfirmOpen}
+                onClose={() => setPhoneChangeConfirmOpen(false)}
+                maxWidth="lg"
+                labelledBy={`holdercard-${holderId ?? holderNumber}-phone-change-title`}
+            >
+                    <div className="p-6 sm:p-8">
+                        <h2 id={`holdercard-${holderId ?? holderNumber}-phone-change-title`} className="text-xl font-bold text-neutral-900 mb-2">
                             Mudar o número do WhatsApp?
-                        </h3>
+                        </h2>
 
-                        <p className="text-sm text-gray-600 mb-3">
+                        <p className="text-sm text-neutral-700 mb-3">
                             {holderName || 'Este titular'} autorizou o contacto por WhatsApp no número
                             {' '}<strong>{phone || '—'}</strong>. Ao guardar, as mensagens de WhatsApp deste
                             processo passam a ser enviadas para <strong>{phoneValue || '—'}</strong>.
@@ -2201,37 +2374,41 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                         </div>
 
                         <div className="flex justify-end gap-2 mt-4">
-                            <button
+                            <Button variant="secondary"
                                 type="button"
                                 autoFocus
+                                data-autofocus
                                 onClick={() => setPhoneChangeConfirmOpen(false)}
-                                className="px-4 py-2 rounded-md border border-gray-300 text-gray-700 text-sm font-semibold hover:bg-gray-50"
+
                             >
                                 Rever o número
-                            </button>
-                            <button
+                            </Button>
+                            <Button
                                 type="button"
                                 onClick={() => {
                                     setPhoneChangeConfirmOpen(false);
                                     saveHolder();
                                 }}
-                                className="px-4 py-2 rounded-md bg-amber-600 text-white text-sm font-semibold hover:bg-amber-700"
+                                variant="primary" size="md"
                             >
                                 Confirmar e guardar
-                            </button>
+                            </Button>
                         </div>
                     </div>
-                </div>
-            )}
+            </Modal>
 
-            {withdrawConsentOpen && (
-                <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
-                    <div className="bg-white rounded-xl p-6 sm:p-8 max-w-lg w-full shadow-xl">
-                        <h3 className="text-lg font-bold text-gray-900 mb-2">
+            <Modal
+                show={withdrawConsentOpen}
+                onClose={() => setWithdrawConsentOpen(false)}
+                maxWidth="lg"
+                labelledBy={`holdercard-${holderId ?? holderNumber}-withdraw-whatsapp-title`}
+            >
+                    <div className="p-6 sm:p-8">
+                        <h2 id={`holdercard-${holderId ?? holderNumber}-withdraw-whatsapp-title`} className="text-xl font-bold text-neutral-900 mb-2">
                             Retirar a autorização de WhatsApp?
-                        </h3>
+                        </h2>
 
-                        <p className="text-sm text-gray-600 mb-3">
+                        <p className="text-sm text-neutral-700 mb-3">
                             {whatsappConsentOrigin(whatsappOptInSource, whatsappOptInBy, whatsappOptInAt)}
                         </p>
 
@@ -2261,7 +2438,7 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                                         precisamente aquele cujo email não chega. */}
                                     {rgpdAwaitingSignature && (
                                         <li>
-                                            O <strong>RGPD deste titular ainda está por assinar</strong>. O pedido
+                                            O <strong>RGPD deste {nouns.one} ainda está por assinar</strong>. O pedido
                                             de assinatura e os lembretes seguem hoje por email <em>e</em> por
                                             WhatsApp; sem esta autorização passam a sair só por email. Se o RGPD
                                             é para avançar, convém deixar assinar primeiro e retirar a
@@ -2279,7 +2456,7 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                             titulares, retirar a autorização de um não cala o
                             outro, e prometer que cala é uma garantia que o
                             código não dá. */}
-                        <p className="text-sm text-gray-600 mb-4">
+                        <p className="text-sm text-neutral-700 mb-4">
                             Ao guardar o titular, apaga-se também tudo o que comprova o consentimento — a
                             data, a origem, o texto que foi aceite e o IP — que o RGPD nos obriga a poder
                             demonstrar. É <strong>irreversível</strong>. A partir daí,
@@ -2292,28 +2469,28 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                             decorrer (a caixa e a edição do titular) e "Cancelar"
                             não diria qual das duas se estava a anular. */}
                         <div className="flex justify-end gap-2 mt-4">
-                            <button
+                            <Button variant="secondary"
                                 type="button"
                                 autoFocus
+                                data-autofocus
                                 onClick={() => setWithdrawConsentOpen(false)}
-                                className="px-4 py-2 rounded-md border border-gray-300 text-gray-700 text-sm font-semibold hover:bg-gray-50"
+
                             >
                                 Manter a autorização
-                            </button>
-                            <button
+                            </Button>
+                            <Button
                                 type="button"
                                 onClick={() => {
                                     setWhatsappOptInValue(false);
                                     setWithdrawConsentOpen(false);
                                 }}
-                                className="px-4 py-2 rounded-md bg-amber-600 text-white text-sm font-semibold hover:bg-amber-700"
+                                variant="primary" size="md"
                             >
                                 Retirar autorização
-                            </button>
+                            </Button>
                         </div>
                     </div>
-                </div>
-            )}
+            </Modal>
 
             <ResendDocsRequestModal
                 open={resendChoiceOpen}
@@ -2344,7 +2521,7 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
 // enviado" while he catches up. What is NOT undone matters just as much — the
 // 1st titular keeps everything he already submitted and everything already
 // validated — so the card says both.
-function AddSecondHolderCard({ proposalId, currentStage, firstHolderName }) {
+function AddSecondHolderCard({ proposalId, currentStage, firstHolderName, isCompany = false }) {
     const [open, setOpen] = useState(false);
     const [confirming, setConfirming] = useState(false);
     const [saving, setSaving] = useState(false);
@@ -2375,7 +2552,7 @@ function AddSecondHolderCard({ proposalId, currentStage, firstHolderName }) {
             onError: (errs) => {
                 setErrors(errs || {});
                 handleToast({
-                    message: 'Não foi possível adicionar o 2.º titular',
+                    message: isCompany ? 'Não foi possível adicionar o sócio-gerente' : 'Não foi possível adicionar o 2.º titular',
                     description: Object.values(errs || {})[0] || 'Verifica os dados e tenta novamente.',
                     type: 'error',
                 });
@@ -2386,40 +2563,62 @@ function AddSecondHolderCard({ proposalId, currentStage, firstHolderName }) {
 
     const field = (label, name, type = 'text', placeholder = '') => (
         <div>
-            <label className="block text-sm font-bold text-gray-700 mb-2">{label}</label>
+            <label className="block text-sm font-bold text-neutral-700 mb-2">{label}</label>
             <input
                 type={type}
                 value={form[name]}
                 onChange={update(name)}
                 placeholder={placeholder}
-                className="w-full px-4 py-2 border rounded-lg text-sm bg-white border-gray-300 text-gray-700"
+                className={cn(fieldClass(), "w-full")}
             />
-            {errors[name] && <p className="mt-1 text-xs text-red-600">{errors[name]}</p>}
+            {errors[name] && <p className="mt-1 text-xs text-danger">{errors[name]}</p>}
         </div>
     );
 
     return (
-        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
+        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-sm">
             <div className="flex justify-between items-center gap-4">
-                <h3 className="text-primary font-extrabold text-base sm:text-lg">
-                    Adicionar 2.º Titular
-                </h3>
-                <button
+                <h2 className="text-xl font-bold text-neutral-900">
+                    {isCompany ? 'Adicionar sócio-gerente' : 'Adicionar 2.º Titular'}
+                </h2>
+                <Button
                     type="button"
                     onClick={() => setOpen((v) => !v)}
-                    className="bg-accent text-white px-5 py-2 rounded-full text-sm font-bold hover:bg-accent-hover transition-colors"
+                    variant="primary" size="md"
                 >
                     {open ? 'Cancelar' : '+ Adicionar'}
-                </button>
+                </Button>
             </div>
 
-            {!open ? (
-                <p className="mt-3 text-sm text-gray-600">
+            {!open && isCompany ? (
+                // LF-1494: no limit on managing partners; each signs their own RGPD.
+                <p className="mt-3 text-sm text-neutral-700">
+                    Se a empresa tiver mais sócios-gerentes, acrescenta-os aqui. Cada um recebe o seu
+                    pedido de RGPD, com os dados da empresa.
+                </p>
+            ) : !open ? (
+                <p className="mt-3 text-sm text-neutral-700">
                     O processo tem apenas {firstHolderName ? <strong>{firstHolderName}</strong> : 'um titular'} como
                     titular. Se o crédito passar a ser pedido por duas pessoas, acrescenta aqui o 2.º titular.
                 </p>
             ) : (
                 <div className="mt-5 space-y-4">
+                    {isCompany ? (
+                    <div className="rounded-lg bg-amber-50 text-amber-800 text-sm px-4 py-3 space-y-1">
+                        <p>
+                            <strong>O que acontece a seguir:</strong> o novo sócio-gerente recebe o pedido de
+                            RGPD dele, com os dados da empresa. O RGPD do processo só fica completo quando
+                            todos os sócios-gerentes tiverem assinado.
+                        </p>
+                        {rewinds && (
+                            <p>
+                                O processo recua de <strong>«{currentStage}»</strong> para
+                                <strong> «RGPD enviado»</strong> até ele assinar; se recusar ou nunca assinar,
+                                podes removê-lo.
+                            </p>
+                        )}
+                    </div>
+                    ) : (
                     <div className="rounded-lg bg-amber-50 text-amber-800 text-sm px-4 py-3 space-y-1">
                         <p>
                             <strong>O que acontece a seguir:</strong> o novo titular recebe o pedido de RGPD dele
@@ -2435,30 +2634,31 @@ function AddSecondHolderCard({ proposalId, currentStage, firstHolderName }) {
                             </p>
                         )}
                     </div>
+                    )}
 
                     {errors.titular && (
-                        <p className="text-sm text-red-600">{errors.titular}</p>
+                        <p className="text-sm text-danger">{errors.titular}</p>
                     )}
 
                     {field('Nome', 'name', 'text', 'Nome completo')}
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         {field('Data de Nascimento', 'birth_date', 'date')}
-                        {field('NIF (opcional)', 'nif', 'text', 'Preenchido pelo titular no RGPD')}
+                        {field('NIF (opcional)', 'nif', 'text', isCompany ? 'Preenchido no RGPD' : 'Preenchido pelo titular no RGPD')}
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                        {field('Email', 'email', 'email', 'titular2@email.pt')}
+                        {field('Email', 'email', 'email', isCompany ? 'socio@empresa.pt' : 'titular2@email.pt')}
                         {field('Contacto Telefónico', 'phone', 'tel', '+351 911 111 111')}
                     </div>
 
                     <div className="flex justify-end">
-                        <button
+                        <Button
                             type="button"
                             onClick={handleSubmit}
                             disabled={saving}
-                            className="bg-accent text-white px-6 py-2 rounded-full text-sm font-bold hover:bg-accent-hover disabled:opacity-50"
+                            variant="primary" size="md"
                         >
                             {saving ? 'A adicionar…' : 'Adicionar e enviar RGPD'}
-                        </button>
+                        </Button>
                     </div>
                 </div>
             )}
@@ -2467,16 +2667,18 @@ function AddSecondHolderCard({ proposalId, currentStage, firstHolderName }) {
                 isOpen={confirming}
                 onClose={() => setConfirming(false)}
                 onConfirm={handleSubmit}
-                title="Adicionar 2.º titular a um processo em curso"
-                description={
-                    `O processo está em «${currentStage}» e vai recuar para «RGPD enviado» até `
+                title={isCompany ? 'Adicionar sócio-gerente a um processo em curso' : 'Adicionar 2.º titular a um processo em curso'}
+                description={isCompany
+                    ? `O processo está em «${currentStage}» e vai recuar para «RGPD enviado» até `
+                        + `${form.name || 'o novo sócio-gerente'} assinar o RGPD. Se ele recusar ou nunca assinar, podes removê-lo para retomar.`
+                    : `O processo está em «${currentStage}» e vai recuar para «RGPD enviado» até `
                     + `${form.name || 'o novo titular'} assinar o RGPD e entregar os documentos dele. `
                     + 'A documentação que o 1.º titular já submeteu — e as validações já feitas — mantêm-se. '
                     + 'Até ele assinar, a página de documentos do cliente fica em espera e não aceita nada; '
                     + 'assim que assinar, o pedido de documentos é reenviado com as categorias dos dois e o '
                     + 'processo volta a andar sozinho. Se ele recusar ou nunca assinar, podes removê-lo para retomar.'
                 }
-                confirmText="Adicionar titular"
+                confirmText={isCompany ? 'Adicionar sócio-gerente' : 'Adicionar titular'}
                 loading={saving}
             />
         </div>
@@ -2489,6 +2691,7 @@ function AddSecondHolderCard({ proposalId, currentStage, firstHolderName }) {
 // nem lista. `preset="whatsapp"` abre-o já atribuído ao Cliente e com a via
 // WhatsApp ligada.
 function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false, canEmailClient = false, hasPartner = false, whatsappMeta = null, composerOnly = false, preset = 'note', onDone = null, onCancel = null }) {
+    const holderNouns = useHolderNouns();
     const [notes, setNotes] = useState(initialNotes || []);
     const [newNote, setNewNote] = useState("");
     const [isSaving, setIsSaving] = useState(false);
@@ -2572,7 +2775,7 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
     // partes do ecrã não dizerem o mesmo de maneiras diferentes.
     const whatsappChannelHint = !assign.cliente
         ? 'O WhatsApp só chega ao cliente — atribui a nota ao Cliente para ativares esta via.'
-        : (whatsappReplyHint(replyMeta) || 'O canal de WhatsApp não está disponível neste momento.');
+        : (whatsappReplyHint(replyMeta, holderNouns) || 'O canal de WhatsApp não está disponível neste momento.');
 
     // "Todos" só pode marcar o que está disponível.
     const availableChannels = [
@@ -2710,7 +2913,7 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
     };
 
     const newNoteForm = canAdd ? (
-        <div className={composerOnly ? "space-y-4" : "border-t border-gray-100 pt-5 mt-5 space-y-4"}>
+        <div className={composerOnly ? "space-y-4" : "border-t border-neutral-100 pt-5 mt-5 space-y-4"}>
             {/* 8 linhas e redimensionável (LF-100174). */}
             <MessageTextarea
                 value={newNote}
@@ -2720,23 +2923,23 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
 
             {/* Atribuição */}
             <div>
-                <button type="button" onClick={() => setAssignOpen((v) => !v)} className="w-full flex items-center justify-between bg-gray-100 rounded-xl px-4 py-3 text-sm text-gray-600">
+                <button type="button" onClick={() => setAssignOpen((v) => !v)} className="w-full flex items-center justify-between bg-neutral-100 rounded-2xl px-4 py-3 text-sm text-neutral-600">
                     <span>A quem queres atribuir esta nota?</span>
                     <FaChevronDown className={`text-accent transition-transform ${assignOpen ? "rotate-180" : ""}`} />
                 </button>
                 {assignOpen && (
-                    <div className="bg-gray-100 rounded-xl px-4 py-3 mt-2 space-y-2.5">
+                    <div className="bg-neutral-100 rounded-2xl px-4 py-3 mt-2 space-y-2.5">
                         {/* #159: o slot "consultor" é o interlocutor interno
                             e o rótulo depende de quem escreve — Gestora de
                             Crédito (autor Consultor) ou Consultor (autor GC/CEO). */}
-                        <label className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
-                            <input type="checkbox" checked={assign.consultor} onChange={(e) => setAssign((a) => ({ ...a, consultor: e.target.checked }))} className="w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent" /> {counterpartLabel}
+                        <label className="flex items-center gap-2 text-sm text-neutral-700 cursor-pointer">
+                            <input type="checkbox" checked={assign.consultor} onChange={(e) => setAssign((a) => ({ ...a, consultor: e.target.checked }))} className="w-5 h-5 rounded-lg border-neutral-300 text-accent focus:ring-accent" /> {counterpartLabel}
                         </label>
-                        <label className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
-                            <input type="checkbox" checked={assign.cliente} onChange={(e) => setAssign((a) => ({ ...a, cliente: e.target.checked }))} className="w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent" /> Cliente
+                        <label className="flex items-center gap-2 text-sm text-neutral-700 cursor-pointer">
+                            <input type="checkbox" checked={assign.cliente} onChange={(e) => setAssign((a) => ({ ...a, cliente: e.target.checked }))} className="w-5 h-5 rounded-lg border-neutral-300 text-accent focus:ring-accent" /> Cliente
                         </label>
-                        <label className={`flex items-center gap-2 text-sm ${hasPartner ? "text-gray-700 cursor-pointer" : "text-gray-400 cursor-not-allowed"}`} title={hasPartner ? undefined : "Associe um Parceiro de Negócio ao processo para o poder incluir."}>
-                            <input type="checkbox" disabled={!hasPartner} checked={hasPartner && assign.parceiro} onChange={(e) => setAssign((a) => ({ ...a, parceiro: e.target.checked }))} className="w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent disabled:opacity-50" /> Parceiro de Negócio
+                        <label className={`flex items-center gap-2 text-sm ${hasPartner ? "text-neutral-700 cursor-pointer" : "text-neutral-400 cursor-not-allowed"}`} title={hasPartner ? undefined : "Associe um Parceiro de Negócio ao processo para o poder incluir."}>
+                            <input type="checkbox" disabled={!hasPartner} checked={hasPartner && assign.parceiro} onChange={(e) => setAssign((a) => ({ ...a, parceiro: e.target.checked }))} className="w-5 h-5 rounded-lg border-neutral-300 text-accent focus:ring-accent disabled:opacity-50" /> Parceiro de Negócio
                         </label>
                     </div>
                 )}
@@ -2744,24 +2947,24 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
 
             {/* Canais de entrega */}
             <div>
-                <button type="button" onClick={() => setChannelsOpen((v) => !v)} className="w-full flex items-center justify-between bg-gray-100 rounded-xl px-4 py-3 text-sm text-gray-600 text-left gap-2">
+                <button type="button" onClick={() => setChannelsOpen((v) => !v)} className="w-full flex items-center justify-between bg-neutral-100 rounded-2xl px-4 py-3 text-sm text-neutral-600 text-left gap-2">
                     <span>Por que via queres que seja entregue um alerta desta nota?</span>
                     <FaChevronDown className={`text-accent transition-transform flex-shrink-0 ${channelsOpen ? "rotate-180" : ""}`} />
                 </button>
                 {channelsOpen && (
-                    <div className="bg-gray-100 rounded-xl px-4 py-3 mt-2 space-y-2.5">
+                    <div className="bg-neutral-100 rounded-2xl px-4 py-3 mt-2 space-y-2.5">
                         {[
                             ["email", "Email", false, undefined],
                             ["site", `Site (apenas ${counterpartLabel.toLowerCase()})`, siteDisabled, `O Site só se aplica ao interlocutor interno — inclui ${counterpartLabel} na atribuição para o ativar.`],
                             ["whatsapp", "WhatsApp (só ao cliente)", whatsappDisabled, whatsappChannelHint],
                         ].map(([k, lbl, disabled, why]) => (
-                            <label key={k} className={`flex items-center gap-2 text-sm ${disabled ? "text-gray-400 cursor-not-allowed" : "text-gray-700 cursor-pointer"}`} title={disabled ? why : undefined}>
-                                <input type="checkbox" disabled={disabled} checked={disabled ? false : channels[k]} onChange={(e) => setChannels((c) => ({ ...c, [k]: e.target.checked }))} className="w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent disabled:opacity-50" /> {lbl}
+                            <label key={k} className={`flex items-center gap-2 text-sm ${disabled ? "text-neutral-400 cursor-not-allowed" : "text-neutral-700 cursor-pointer"}`} title={disabled ? why : undefined}>
+                                <input type="checkbox" disabled={disabled} checked={disabled ? false : channels[k]} onChange={(e) => setChannels((c) => ({ ...c, [k]: e.target.checked }))} className="w-5 h-5 rounded-lg border-neutral-300 text-accent focus:ring-accent disabled:opacity-50" /> {lbl}
                             </label>
                         ))}
                         {canAttach && (
                             <div className="ml-7 space-y-1">
-                                <p className="text-xs font-bold text-gray-600">
+                                <p className="text-xs font-bold text-neutral-600">
                                     Anexo para o cliente (opcional) — PDF até 100 MB ou imagem JPG/PNG até 5 MB
                                 </p>
                                 {/* The platform's pt-PT file field (LF-100384): the
@@ -2771,10 +2974,10 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
                                     file={attachment}
                                     accept={WHATSAPP_ATTACHMENT_ACCEPT}
                                     onChange={(e) => setAttachment(e.target.files?.[0] || null)}
-                                    buttonClassName="bg-white text-primary hover:bg-gray-100 border border-gray-200"
+                                    buttonClassName="bg-white text-primary hover:bg-neutral-100 border border-neutral-200"
                                 />
                                 {attachment && !attachmentProblem && (
-                                    <p className="text-[11px] text-gray-500">
+                                    <p className="text-[11px] text-neutral-500">
                                         Segue por WhatsApp a seguir ao texto da nota.{" "}
                                         <button type="button" onClick={clearAttachment} className="font-bold underline underline-offset-2">Remover</button>
                                     </p>
@@ -2787,7 +2990,7 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
                         {/* "Todos" = todas as vias DISPONÍVEIS. Enumera-se a partir do
                             estado em vez de as listar à mão: com os canais escritos um a
                             um, o terceiro ficava de fora sem ninguém dar por isso. */}
-                        <label className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
+                        <label className="flex items-center gap-2 text-sm text-neutral-700 cursor-pointer">
                             <input
                                 type="checkbox"
                                 checked={availableChannels.length > 0 && availableChannels.every((k) => channels[k])}
@@ -2795,7 +2998,7 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
                                     ...c,
                                     ...Object.fromEntries(availableChannels.map((k) => [k, e.target.checked])),
                                 }))}
-                                className="w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent"
+                                className="w-5 h-5 rounded-lg border-neutral-300 text-accent focus:ring-accent"
                             /> Todos
                         </label>
                     </div>
@@ -2804,13 +3007,13 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
 
             {/* LF-100467 — destinatário explícito da cópia ao cliente. */}
             {showRecipient && (
-                <div className="bg-gray-100 rounded-xl px-4 py-3 space-y-1.5" data-testid="note-recipient">
-                    <label htmlFor="note-recipient-select" className="block text-sm font-bold text-gray-700">Enviar ao cliente: a quem?</label>
+                <div className="bg-neutral-100 rounded-2xl px-4 py-3 space-y-1.5" data-testid="note-recipient">
+                    <label htmlFor="note-recipient-select" className="block text-sm font-bold text-neutral-700">Enviar ao cliente: a quem?</label>
                     <select
                         id="note-recipient-select"
                         value={holderId}
                         onChange={(e) => setHolderId(e.target.value)}
-                        className="w-full rounded-lg border-gray-300 text-sm"
+                        className="w-full rounded-lg border-neutral-300 text-sm"
                     >
                         {recipients.map((r) => (
                             <option key={r.id} value={String(r.id)}>{r.label}{r.name ? ` ${r.name}` : ''}</option>
@@ -2818,11 +3021,11 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
                     </select>
                     {selectedRecipient && selectedRecipient.reply_state !== 'ok' && (
                         <p className="text-xs text-amber-700" data-testid="note-recipient-hint">
-                            WhatsApp indisponível para o {selectedRecipient.label}: {whatsappReplyHint(selectedRecipient)}
+                            WhatsApp indisponível para o {selectedRecipient.label}: {whatsappReplyHint(selectedRecipient, holderNouns)}
                         </p>
                     )}
                     {selectedRecipient && (
-                        <p className="text-xs text-gray-600">
+                        <p className="text-xs text-neutral-600">
                             {channels.whatsapp && <span>WhatsApp: {selectedRecipient.phone || 'sem telefone'}</span>}
                             {channels.whatsapp && channels.email && ' · '}
                             {channels.email && <span>Email: {selectedRecipient.email || 'sem email'}</span>}
@@ -2844,12 +3047,12 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
     if (composerOnly) return newNoteForm;
 
     return (
-        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
+        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-sm">
             {/* Header */}
             <div className="flex items-center justify-between mb-6">
-                <h3 className="text-primary font-extrabold text-base sm:text-lg">Notas sobre o processo</h3>
+                <h2 className="text-xl font-bold text-neutral-900">Notas sobre o processo</h2>
                 <div className="flex items-center gap-2">
-                    <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent p-1" title={collapsed ? "Expandir" : "Recolher"}>
+                    <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent-ink p-1" title={collapsed ? "Expandir" : "Recolher"}>
                         <FaChevronDown className={`transition-transform ${collapsed ? "-rotate-90" : ""}`} />
                     </button>
                 </div>
@@ -2867,25 +3070,25 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
                         parágrafos, não uma linha, e 400px mostravam duas. */}
                     <div className="space-y-4 max-h-[400px] lg:max-h-[640px] overflow-y-auto">
                         {notes.length === 0 ? (
-                            <p className="text-gray-500 text-sm py-4">Ainda não há notas. Adiciona a primeira abaixo.</p>
+                            <p className="text-neutral-600 text-sm py-4">Ainda não há notas. Adiciona a primeira abaixo.</p>
                         ) : (
                             notes.map((note) => (
                                 <div key={note.id}>
-                                    <span className="block text-sm font-bold text-gray-900 mb-1">{note.user.role_label || note.user.name}</span>
+                                    <span className="block text-sm font-bold text-neutral-900 mb-1">{note.user.role_label || note.user.name}</span>
                                     <div className="flex items-center gap-3">
-                                        <div className="bg-accent text-black text-xs font-black w-11 h-11 rounded-full flex items-center justify-center flex-shrink-0">
+                                        <div className="bg-accent text-neutral-900 text-xs font-black w-11 h-11 rounded-full flex items-center justify-center flex-shrink-0">
                                             {note.user.role_code || (note.user.name?.[0] || "?").toUpperCase()}
                                         </div>
                                         {/* rounded-2xl e não rounded-full (LF-100174): numa
                                             nota de vários parágrafos o raio da pílula crescia
                                             com a altura e comia o texto nos cantos. */}
-                                        <div className="flex-1 bg-gray-100 rounded-2xl px-4 py-2.5 text-sm text-gray-700 min-w-0">
+                                        <div className="flex-1 bg-neutral-100 rounded-2xl px-4 py-2.5 text-sm text-neutral-700 min-w-0">
                                             <span className="whitespace-pre-wrap break-words">{note.note}</span>
                                         </div>
-                                        <span className="text-xs text-gray-500 whitespace-nowrap">{formatDatePt(note.created_at)}</span>
+                                        <span className="text-xs text-neutral-600 whitespace-nowrap">{formatDatePt(note.created_at)}</span>
                                     </div>
                                     {(note.assigned_to || (note.delivery_channels && note.delivery_channels.length > 0)) && (
-                                        <div className="ml-14 mt-1 text-[11px] text-gray-400">
+                                        <div className="ml-14 mt-1 text-xs text-neutral-600">
                                             {assignedLabel(note.assigned_to, note.user) && <span>Para: {assignedLabel(note.assigned_to, note.user)}{note.recipient_label ? ` (${note.recipient_label})` : ''}</span>}
                                             {channelsSummary(note.delivery_channels) && <span>{assignedLabel(note.assigned_to, note.user) ? " · " : ""}Via: {channelsSummary(note.delivery_channels)}</span>}
                                         </div>
@@ -2984,6 +3187,8 @@ function buildSimMapPayload(scenarios) {
                     // "próprio" já não governa nada (vai vazia; ver o comum acima).
                     impostosEscritura: s.expenses.impostosEscritura?.[origIndex] || "",
                     impostosEscrituraProprio: "",
+                    // LF-1163: "calculado_lf" quando é o nosso cálculo de IMT + Selo.
+                    impostosEscrituraFonte: s.expenses.impostosEscrituraFonte?.[origIndex] || "",
                     // Total mensal recorrente — VAZIO enquanto faltar uma das
                     // parcelas (prestação / seguro de vida / multirriscos). Um
                     // "0,00€" gravado aqui viajava para o relatório FINE (que lê
@@ -3029,7 +3234,7 @@ function simMapClock(date) {
 function SimMapSaveStatus({ status, lastSavedAt, onRetry, onReload, onForceSave }) {
     if (status === 'saving') {
         return (
-            <span className="inline-flex items-center gap-1.5 text-xs text-gray-500">
+            <span className="inline-flex items-center gap-1.5 text-xs text-neutral-600">
                 <FaSpinner className="animate-spin" /> A guardar…
             </span>
         );
@@ -3041,7 +3246,7 @@ function SimMapSaveStatus({ status, lastSavedAt, onRetry, onReload, onForceSave 
         // Both exits must exist; a conflict with only "Recarregar" is a dead end
         // that silently throws away everything typed since.
         return (
-            <span className="inline-flex items-center gap-2 text-xs text-amber-600 font-medium">
+            <span className="inline-flex items-center gap-2 text-xs text-warning font-medium">
                 Alterado por outro utilizador
                 <button type="button" onClick={onReload} className="underline hover:no-underline">Recarregar</button>
                 <button type="button" onClick={onForceSave} className="underline hover:no-underline">Guardar assim mesmo</button>
@@ -3050,7 +3255,7 @@ function SimMapSaveStatus({ status, lastSavedAt, onRetry, onReload, onForceSave 
     }
     if (status === 'error') {
         return (
-            <span className="inline-flex items-center gap-2 text-xs text-red-600 font-medium">
+            <span className="inline-flex items-center gap-2 text-xs text-danger font-medium">
                 Erro ao guardar
                 <button type="button" onClick={onRetry} className="underline hover:no-underline">Tentar novamente</button>
             </span>
@@ -3058,7 +3263,7 @@ function SimMapSaveStatus({ status, lastSavedAt, onRetry, onReload, onForceSave 
     }
     if (lastSavedAt) {
         return (
-            <span className="inline-flex items-center gap-1.5 text-xs text-green-600 font-medium">
+            <span className="inline-flex items-center gap-1.5 text-xs text-success font-medium">
                 Última gravação automática efetuada a {simMapClock(lastSavedAt)}
             </span>
         );
@@ -3066,7 +3271,7 @@ function SimMapSaveStatus({ status, lastSavedAt, onRetry, onReload, onForceSave 
     // Nunca gravado (mapa novo): sem botão e sem carimbo, o espaço ficaria vazio
     // e nada diria à GC que o mapa se grava sozinho.
     return (
-        <span className="inline-flex items-center gap-1.5 text-xs text-gray-500">
+        <span className="inline-flex items-center gap-1.5 text-xs text-neutral-600">
             As alterações são guardadas automaticamente.
         </span>
     );
@@ -3082,15 +3287,15 @@ function FineConflictChoice({ conflicts = [], bankName = '', choice = '', replac
     const offerName = fineOfferColumnName(bankName, offerLabel);
     return (
         <fieldset className="mb-3 rounded-lg border border-amber-300 bg-amber-50 p-3" data-testid="fine-conflict-choice">
-            <legend className="px-1 text-[11px] sm:text-xs font-semibold text-amber-800">
+            <legend className="px-1 text-xs font-semibold text-amber-800">
                 Este banco já tem {conflicts.length === 1 ? 'uma FINE' : `${conflicts.length} FINEs`} neste cenário
             </legend>
-            <p className="text-[10px] sm:text-[11px] text-amber-800 mb-2">
+            <p className="text-xs text-amber-800 mb-2">
                 {conflicts.map(f => `«${fineConflictLabel(f, bankName)}»`).join(', ')}.
                 {' '}O que é esta FINE?
             </p>
             {canBeMain && (
-                <label className="flex items-start gap-2 text-xs sm:text-sm text-gray-800 mb-2 cursor-pointer">
+                <label className="flex items-start gap-2 text-xs sm:text-sm text-neutral-900 mb-2 cursor-pointer">
                     <input
                         type="radio"
                         name={radioName}
@@ -3101,11 +3306,11 @@ function FineConflictChoice({ conflicts = [], bankName = '', choice = '', replac
                     />
                     <span>
                         <strong>Submeter como a FINE principal do banco</strong>
-                        <span className="block text-[10px] sm:text-[11px] text-gray-600">Este banco não tem FINE principal neste cenário: esta fica na coluna «{bankName}», e as outras mantêm-se.</span>
+                        <span className="block text-xs text-neutral-700">Este banco não tem FINE principal neste cenário: esta fica na coluna «{bankName}», e as outras mantêm-se.</span>
                     </span>
                 </label>
             )}
-            <label className="flex items-start gap-2 text-xs sm:text-sm text-gray-800 mb-2 cursor-pointer">
+            <label className="flex items-start gap-2 text-xs sm:text-sm text-neutral-900 mb-2 cursor-pointer">
                 <input
                     type="radio"
                     name={radioName}
@@ -3116,7 +3321,7 @@ function FineConflictChoice({ conflicts = [], bankName = '', choice = '', replac
                 />
                 <span>
                     <strong>Substituir a FINE existente</strong>
-                    <span className="block text-[10px] sm:text-[11px] text-gray-600">É a versão atualizada da mesma FINE: a anterior é apagada e esta fica no lugar dela, na mesma coluna do mapa.</span>
+                    <span className="block text-xs text-neutral-700">É a versão atualizada da mesma FINE: a anterior é apagada e esta fica no lugar dela, na mesma coluna do mapa.</span>
                 </span>
             </label>
             {choice === 'replace' && conflicts.length > 1 && (
@@ -3124,7 +3329,7 @@ function FineConflictChoice({ conflicts = [], bankName = '', choice = '', replac
                     aria-label="FINE a substituir"
                     value={replaceFineId || ''}
                     onChange={(e) => onChange({ replaceFineId: e.target.value })}
-                    className="w-full rounded-lg px-3 py-2 mb-2 text-sm bg-white text-gray-800 border border-amber-200 focus:ring-2 focus:ring-primary"
+                    className="w-full rounded-lg px-3 py-2 mb-2 text-sm bg-white text-neutral-900 border border-amber-200 focus:ring-2 focus:ring-primary"
                 >
                     <option value="">Escolher a FINE a substituir…</option>
                     {conflicts.map(f => (
@@ -3132,7 +3337,7 @@ function FineConflictChoice({ conflicts = [], bankName = '', choice = '', replac
                     ))}
                 </select>
             )}
-            <label className="flex items-start gap-2 text-xs sm:text-sm text-gray-800 cursor-pointer">
+            <label className="flex items-start gap-2 text-xs sm:text-sm text-neutral-900 cursor-pointer">
                 <input
                     type="radio"
                     name={radioName}
@@ -3143,12 +3348,12 @@ function FineConflictChoice({ conflicts = [], bankName = '', choice = '', replac
                 />
                 <span>
                     <strong>Nova coluna neste cenário</strong>
-                    <span className="block text-[10px] sm:text-[11px] text-gray-600">É outra oferta do mesmo banco para o mesmo caso: as duas FINEs ficam, em colunas lado a lado, no mesmo cenário.</span>
+                    <span className="block text-xs text-neutral-700">É outra oferta do mesmo banco para o mesmo caso: as duas FINEs ficam, em colunas lado a lado, no mesmo cenário.</span>
                 </span>
             </label>
             {choice === 'new_offer' && (
                 <div className="mt-2 pl-6">
-                    <label className="block text-[10px] sm:text-[11px] font-semibold text-gray-700 mb-1" htmlFor={inputId}>
+                    <label className="block text-xs font-semibold text-neutral-800 mb-1" htmlFor={inputId}>
                         Nome da nova coluna (cabeçalho)
                     </label>
                     <input
@@ -3157,9 +3362,9 @@ function FineConflictChoice({ conflicts = [], bankName = '', choice = '', replac
                         maxLength={60}
                         value={offerLabel || ''}
                         onChange={(e) => onChange({ offerLabel: e.target.value })}
-                        className="w-full rounded-lg px-3 py-2 text-sm bg-white text-gray-800 border border-amber-200 focus:ring-2 focus:ring-primary"
+                        className="w-full rounded-lg px-3 py-2 text-sm bg-white text-neutral-900 border border-amber-200 focus:ring-2 focus:ring-primary"
                     />
-                    <p className="text-[10px] sm:text-[11px] text-gray-600 mt-1">
+                    <p className="text-xs text-neutral-700 mt-1">
                         {offerName
                             ? <>A coluna vai chamar-se <strong>«{offerName}»</strong>.</>
                             : <>Escreva o que distingue esta oferta (ex.: «{bankName} – Aquisição + obras»).</>}
@@ -3167,7 +3372,7 @@ function FineConflictChoice({ conflicts = [], bankName = '', choice = '', replac
                 </div>
             )}
             {allowNewScenario && (
-                <label className="flex items-start gap-2 text-xs sm:text-sm text-gray-800 mt-2 cursor-pointer">
+                <label className="flex items-start gap-2 text-xs sm:text-sm text-neutral-900 mt-2 cursor-pointer">
                     <input
                         type="radio"
                         name={radioName}
@@ -3178,13 +3383,13 @@ function FineConflictChoice({ conflicts = [], bankName = '', choice = '', replac
                     />
                     <span>
                         <strong>Novo cenário</strong>
-                        <span className="block text-[10px] sm:text-[11px] text-gray-600">É outro caso (montante ou finalidade diferentes): abre um separador novo no mapa, com tabela própria, onde entram depois as FINEs dos outros bancos para esse caso. A FINE existente mantém-se onde está.</span>
+                        <span className="block text-xs text-neutral-700">É outro caso (montante ou finalidade diferentes): abre um separador novo no mapa, com tabela própria, onde entram depois as FINEs dos outros bancos para esse caso. A FINE existente mantém-se onde está.</span>
                     </span>
                 </label>
             )}
             {allowNewScenario && choice === 'new_scenario' && (
                 <div className="mt-2 pl-6">
-                    <label className="block text-[10px] sm:text-[11px] font-semibold text-gray-700 mb-1" htmlFor={scenarioInputId}>
+                    <label className="block text-xs font-semibold text-neutral-800 mb-1" htmlFor={scenarioInputId}>
                         Nome do novo cenário (nome do separador)
                     </label>
                     <input
@@ -3193,9 +3398,9 @@ function FineConflictChoice({ conflicts = [], bankName = '', choice = '', replac
                         maxLength={60}
                         value={scenarioName || ''}
                         onChange={(e) => onChange({ scenarioName: e.target.value })}
-                        className="w-full rounded-lg px-3 py-2 text-sm bg-white text-gray-800 border border-amber-200 focus:ring-2 focus:ring-primary"
+                        className="w-full rounded-lg px-3 py-2 text-sm bg-white text-neutral-900 border border-amber-200 focus:ring-2 focus:ring-primary"
                     />
-                    <p className="text-[10px] sm:text-[11px] text-gray-600 mt-1">
+                    <p className="text-xs text-neutral-700 mt-1">
                         Pode mudar o nome mais tarde, no próprio separador.
                     </p>
                 </div>
@@ -3204,7 +3409,7 @@ function FineConflictChoice({ conflicts = [], bankName = '', choice = '', replac
     );
 }
 
-function SimulationMapCard({ processId, proposalId, processNumber = "", clientName = "", initialScenarios = [], initialMapVersion = 0, initialMapSavedAt = null, canEdit = false, defaultLoanCapital = "", financingType = "", exclusiveBankColumn = null, defaultAcquisition = "", onRegisterPdf = null, fineExtractionEnabled = false, bankContacts = [], onRegisterFineAnalyzer = null, onFineAnalyzingChange = null, onFineErrorChange = null, lifeQuoteCoverages = "", bankFines = [], dpaCompositions = {} }) {
+export function SimulationMapCard({ processId, proposalId, processNumber = "", clientName = "", initialScenarios = [], initialMapVersion = 0, initialMapSavedAt = null, canEdit = false, defaultLoanCapital = "", financingType = "", exclusiveBankColumn = null, defaultAcquisition = "", onRegisterPdf = null, fineExtractionEnabled = false, bankContacts = [], onRegisterFineAnalyzer = null, onFineAnalyzingChange = null, onFineErrorChange = null, lifeQuoteCoverages = "", bankFines = [], dpaCompositions = {}, bankChoice = {} }) {
     // Multiopções (cenários) + coluna "ATUAL" só nas Transferências: o cliente já
     // tem um empréstimo e quer comparar a situação atual com as opções de mudança.
     const isTransfer = financingType === 'Transferência';
@@ -3222,7 +3427,16 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
         return [simBlankScenario(0, capital, isTransfer, acquisition, null, exclusiveBankColumn)];
     };
 
-    const [scenarios, setScenarios] = useState(() => buildScenarios(initialScenarios, defaultLoanCapital, defaultAcquisition));
+    // LF-1163: os impostos de escritura já pedidos, por separador (identidade
+    // estável, não a posição — ver simDeedTaxLedger). O mapa com que a página
+    // abre fica registado como está: abrir um processo não recalcula nada.
+    const deedTaxLedger = useRef(null);
+    if (!deedTaxLedger.current) deedTaxLedger.current = simDeedTaxLedger();
+    const [scenarios, setScenarios] = useState(() => {
+        const list = buildScenarios(initialScenarios, defaultLoanCapital, defaultAcquisition);
+        deedTaxLedger.current.prime(list);
+        return list;
+    });
 
     // Auto-save plumbing: refs so the debounce/flush logic always sees the latest
     // state without re-subscribing effects on every keystroke.
@@ -3277,6 +3491,9 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
         const keepIdx = pendingHere
             ? pending.idx
             : simMatchingScenarioIndex(rebuilt, previous, activeIdx);
+        // LF-1163: o eco de uma gravação são os mesmos separadores (herdam a
+        // identidade e os pedidos em curso); outro mapa conta como aberto agora.
+        deedTaxLedger.current.carry(rebuilt, scenariosRef.current);
         setScenarios(rebuilt);
         setActiveIdx(Math.min(Math.max(keepIdx, 0), rebuilt.length - 1));
         // Freshly-loaded backend state IS the saved baseline — not dirty.
@@ -3307,6 +3524,19 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
     const acquisitionDrift = simAcquisitionDrift(scenarios, defaultAcquisition);
     const banks = activeScenario.banks;
     const editableInputs = canEdit && view === "mensal";
+
+    // LF-1109 — the client's pick on the public bank-choice page paints that
+    // bank's column green in every view of the map, but only on the tab of the
+    // scenario the client chose: the server resolves it by fingerprint and, when
+    // the tabs were renumbered after the choice, no tab claims it. Column
+    // matching is the shared library's (simChosenBankColumn: exact name first,
+    // then the canonical bank, never the ATUAL column). bankChoice is in
+    // LIVE_SYNC_PROPS, so "Reabrir escolha" clears the highlight without F5.
+    const chosenBankColumn = simChosenBankColumn(activeScenario, activeIdx, bankChoice);
+    const isChosenBank = (bankIndex) => bankIndex === chosenBankColumn;
+    const chosenTooltip = chosenBankColumn !== -1
+        ? `Cliente escolheu este banco${bankChoice?.selected_at ? ` em ${bankChoice.selected_at}` : ''}`
+        : '';
     // Linhas visíveis dependem da vista (1º mês esconde recorrentes; mensal/anual
     // escondem os custos únicos; período mostra tudo). Os custos únicos editam-se
     // na aba "1º Mês"; as restantes linhas editam-se no "Mensal".
@@ -3322,7 +3552,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
         const text = simDpaPartsToText(parts);
         return (
             <span
-                className="text-[9px] sm:text-[10px] text-gray-500 leading-tight text-center"
+                className="text-xs text-neutral-600 leading-tight text-center"
                 title={`O DPA deste banco é a soma de: ${text}. Composição definida pela L&F nas definições do simulador.`}
             >
                 {text}
@@ -3518,7 +3748,12 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                     proposed: info.value,
                     current,
                     confidence: conf,
-                    low: conf == null || conf < threshold,
+                    // LF-100212 — o servidor também confere valores e coerência
+                    // (FineValueChecks): os motivos vêm em `review`, em pt-PT.
+                    review: Array.isArray(info.review) ? info.review : [],
+                    // Notas só informativas (montante vs. pedido): sem «Rever».
+                    notes: Array.isArray(info.notes) ? info.notes : [],
+                    low: conf == null || conf < threshold || (Array.isArray(info.review) && info.review.length > 0),
                     // Default: keep out fields that would overwrite a value the GC
                     // already typed — those start unchecked so nothing is lost by
                     // accident; empty cells, and cells still holding the process
@@ -3535,7 +3770,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
         // sem aviso. Os blocos sem campos saem ANTES, para os destinos serem
         // calculados sobre a mesma lista nos dois sítios.
         const groups = rawGroups.filter(group => Object.keys(group.mapped || {}).length > 0);
-        const targets = fineGroupTargets(scenariosRef.current, groups, activeIdx, scenarioOpts);
+        const targets = fineGroupTargets(scenariosRef.current, groups, fineClampActiveIdx(scenarioOpts.activeIdx ?? activeIdx, scenariosRef.current.length), scenarioOpts);
         return groups.map((group, gi) => {
             const target = targets[gi];
             const existing = target.idx >= 0
@@ -3561,7 +3796,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
             // LF-100380: a escolha substituir/nova oferta era sobre o banco
             // anterior — recomeça.
             ...FINE_CHOICE_RESET,
-            groups: buildFineGroups(prev.rawGroups, bankName, prev.threshold, undefined, { scenarioType: prev.scenarioType || null, targetKey: prev.scenarioKey || null }),
+            groups: buildFineGroups(prev.rawGroups, bankName, prev.threshold, undefined, { scenarioType: prev.scenarioType || null, targetKey: prev.scenarioKey || null, activeIdx: prev.activeIdx }),
         } : prev);
     };
 
@@ -3584,6 +3819,8 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
     // LF-1467: o que a GC escolheu para esta FINE, em termos de cenário do mapa
     // (fineGroupTargets): um cenário NOVO, ou um cenário extra que já existe.
     const fineReviewScenarioOpts = (review) => ({
+        // LF-1405: o separador ativo QUANDO a FINE foi analisada — pré-visualização e aplicação usam o mesmo.
+        activeIdx: review.activeIdx,
         scenarioType: review.scenarioType || null,
         newScenario: review.fineChoice === 'new_scenario' && fineReviewConflicts(review).length > 0,
         targetKey: review.scenarioKey || null,
@@ -3657,6 +3894,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
     const analyzeFineFile = async (file) => {
         if (!file || !proposalId || fineAnalyzing) return;
         lastFineFileRef.current = file;
+        const analysedIdx = activeIdx;
         setFineError(null);
 
         setFineAnalyzing(true);
@@ -3724,7 +3962,8 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                 fineBankName,
                 rawGroups,
                 threshold,
-                groups: buildFineGroups(rawGroups, initialBank, threshold),
+                groups: buildFineGroups(rawGroups, initialBank, threshold, undefined, { activeIdx: analysedIdx }),
+                activeIdx: analysedIdx,
                 extractionId: data?.extraction_id ?? null,
                 bankContactId: initialBank ? fineContactIdFor(initialBank) : null,
                 // LF-100181 — cada FINE é de UM cenário. O que a extração
@@ -3738,6 +3977,8 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                 purpose: data?.fine_purpose || '',
                 // LF-100447 — a FINE lida por OCR/imagens pede confirmação com o documento.
                 source: data?.source || 'text',
+                // LF-1524 — páginas lidas / total: avisa quando ficaram páginas por ler.
+                coverage: data?.coverage || null,
                 ...FINE_CHOICE_RESET,
             });
         } catch (err) {
@@ -3895,7 +4136,8 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
             if (newScenarioKey) {
                 mapVersionRef.current = simTokenAfterServerTab(mapVersionRef.current, data?.scenario);
             }
-            const targets = fineGroupTargets(next, groups || [], activeIdx, {
+            const targetIdx = fineClampActiveIdx(fineReview.activeIdx ?? activeIdx, next.length);
+            const targets = fineGroupTargets(next, groups || [], targetIdx, {
                 scenarioType: scenarioType || null,
                 newScenario: !!newScenarioKey,
                 targetKey: fineReview.scenarioKey || null,
@@ -3924,7 +4166,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                     // Transferência a ATUAL existe sempre (fineNewScenario).
                     // LF-1467: o bloco do «Novo cenário» nasce com a chave e o nome dados.
                     const scenarioExtra = target.extra && newScenarioKey ? { key: newScenarioKey, name: newScenarioName } : {};
-                    next = [...next, fineNewScenario(next[activeIdx] || next[0], group.type, { isTransfer, seeds: fineColumnSeeds, scenarios: next, ...scenarioExtra })];
+                    next = [...next, fineNewScenario(next[targetIdx] || next[0], group.type, { isTransfer, seeds: fineColumnSeeds, scenarios: next, ...scenarioExtra })];
                     idx = next.length - 1;
                     created += 1;
                 }
@@ -3957,9 +4199,8 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                     // célula do BPI e só essa (08/09 — o Selo sobre o crédito muda
                     // com o montante que cada banco aprova). Para os levar às outras
                     // colunas há a ação "copiar para as outras colunas" na célula.
-                    if (clone[f.bucket] && clone[f.bucket][f.col]) {
-                        clone[f.bucket][f.col][col] = f.proposed;
-                    }
+                    // LF-1163: the bank's deed-tax figure stops being «calculated».
+                    simFineApplyCell(clone, f.bucket, f.col, col, f.proposed);
                 }
                 // Auto-simulação do seguro (LF-1099): com os dados ACABADOS de
                 // aplicar nesta coluna. Nunca por cima de um valor que a GC
@@ -4069,6 +4310,90 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
             });
         } finally {
             setFineSubmitting(false);
+        }
+    };
+
+    // ---- LF-1163: impostos de escritura (IMT + Imposto do Selo) calculados ----
+    // A conta é a do simulador de crédito (mesma tabela de IMT, mesmas taxas de
+    // Selo, no servidor): este editor só pede e escreve. Pré-preenche as colunas
+    // com oferta cuja célula está vazia ou já era nossa, e acompanha a aquisição,
+    // o empréstimo e a duração quando mudam; nunca escreve sobre um valor da GC.
+    // Só reage a MUDANÇAS feitas nesta sessão (uma FINE aplicada, uma célula
+    // editada): abrir um processo não reescreve sozinho um mapa já gravado —
+    // que pode já estar na página do cliente. Para esse há «calcular» na célula.
+    const [deedTaxInfo, setDeedTaxInfo] = useState({}); // "banco|col" → resposta (pressupostos)
+    const [deedTaxBusy, setDeedTaxBusy] = useState(null);
+    const requestDeedTaxes = async (target) => {
+        const { data } = await axios.post(route('process.deed-taxes', { id: proposalId }), {
+            valor_aquisicao: target.valorAquisicao,
+            loan_amount: target.valorEmprestimo,
+            duracao: target.duracao,
+        });
+        return data;
+    };
+    const deedTaxTitle = (info) => [
+        'Calculado com a tabela de IMT e as taxas de Imposto do Selo do simulador de crédito.',
+        ...(info?.assumptions || []),
+        info?.estimated ? 'Tabela ainda por confirmar pela L&F: é uma estimativa.' : null,
+        'Pode escrever outro valor por cima.',
+    ].filter(Boolean).join(' ');
+    // Crédito Pessoal / ao Consumo: sem escritura, nada a calcular (nem sozinho, nem na célula).
+    const deedTaxApplies = simFinancingTypeHasDeed(financingType);
+    const deedTaxAutoKey = canEdit && proposalId && deedTaxApplies
+        ? JSON.stringify(simDeedTaxAutoTargets(activeScenario).map(t => [t.col, t.key]))
+        : '[]';
+    useEffect(() => {
+        if (!canEdit || !proposalId || !activeScenario || !deedTaxApplies) return undefined;
+        // Por identidade do separador: apagar um separador já não faz o
+        // seguinte herdar os pedidos (e as lacunas) da posição dele.
+        const pending = deedTaxLedger.current.pending(activeScenario);
+        if (pending.length === 0) return undefined;
+        const tabUid = activeScenario[SIM_TAB_UID];
+        const timer = setTimeout(async () => {
+            for (const t of pending) {
+                deedTaxLedger.current.mark(tabUid, t);
+                try {
+                    const data = await requestDeedTaxes(t);
+                    setDeedTaxInfo(prev => ({ ...prev, [`${t.bank}|${t.col}`]: data }));
+                    setScenarios(prev => prev.map(sc => {
+                        if (sc?.[SIM_TAB_UID] !== tabUid || sc.banks?.[t.col] !== t.bank) return sc;
+                        const clone = JSON.parse(JSON.stringify(sc));
+                        // Reavaliado à chegada: a GC pode ter escrito entretanto.
+                        return simDeedTaxApply(clone, t.col, simFmtMoney(data.total)) ? clone : sc;
+                    }));
+                } catch {
+                    // Sem empréstimo/duração legíveis: a célula fica como está, para a GC.
+                }
+            }
+        }, 600);
+        return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [deedTaxAutoKey, activeIdx]);
+    // Ação explícita na célula: calcula e escreve, mesmo por cima de um valor à mão.
+    const calculateDeedTaxes = async (bankIndex) => {
+        if (!proposalId) return;
+        const ex = activeScenario.expenses;
+        setDeedTaxBusy(bankIndex);
+        try {
+            const data = await requestDeedTaxes({
+                valorAquisicao: ex.valorAquisicao?.[bankIndex] || '',
+                valorEmprestimo: ex.valorEmprestimo?.[bankIndex] || '',
+                duracao: ex.duracao?.[bankIndex] || '',
+            });
+            setDeedTaxInfo(prev => ({ ...prev, [`${banks[bankIndex]}|${bankIndex}`]: data }));
+            setActive(sc => {
+                if (!sc.expenses[SIM_TAX_SOURCE_KEY]) sc.expenses[SIM_TAX_SOURCE_KEY] = sc.banks.map(() => '');
+                sc.expenses[SIM_TAX_SOURCE_KEY][bankIndex] = SIM_TAX_SOURCE_CALCULATED;
+                simDeedTaxApply(sc, bankIndex, simFmtMoney(data.total));
+            });
+        } catch (err) {
+            handleToast({
+                message: 'Não foi possível calcular os impostos',
+                description: err?.response?.data?.message || 'Preencha o valor à mão.',
+                type: 'error',
+            });
+        } finally {
+            setDeedTaxBusy(null);
         }
     };
 
@@ -4529,7 +4854,11 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
     // mantém-se: com poucos bancos o mapa não estica até às bordas do cartão.
     const LABEL_COL_MIN = 160;
     const BANK_COL_MIN = 130;
-    const gridMinWidth = LABEL_COL_MIN + Math.max(banks.length, 1) * BANK_COL_MIN;
+    // + os espaços entre colunas (até gap-4 = 16px, em `lg`): sem eles a grelha
+    // é mais larga do que o invólucro e o fundo branco do cabeçalho fixo pára
+    // antes da última coluna (LF-1143).
+    const GAP_MAX = 16;
+    const gridMinWidth = LABEL_COL_MIN + Math.max(banks.length, 1) * BANK_COL_MIN + banks.length * GAP_MAX;
     const gridStyle = {
         gridTemplateColumns: `minmax(${LABEL_COL_MIN}px, 1.2fr) repeat(${banks.length}, minmax(${BANK_COL_MIN}px, 1fr))`,
         maxWidth: `${(banks.length + 1) * 220}px`,
@@ -4548,7 +4877,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
         return (
             <span className="flex flex-col items-center leading-tight" title={`Falta: ${missing.join(', ')}`}>
                 <span>—</span>
-                <span className="text-[9px] font-normal opacity-80">falta {missing.join(', ')}</span>
+                <span className="text-xs font-normal opacity-80">falta {missing.join(', ')}</span>
             </span>
         );
     };
@@ -4557,10 +4886,10 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
         <div className="p-4 sm:p-6">
             {/* Title */}
             <div className="flex justify-between items-center mb-4">
-                <h3 className="text-primary font-extrabold text-base sm:text-lg">
+                <h2 className="text-xl font-bold text-neutral-900">
                     Mapa de simulações
-                </h3>
-                <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent p-1" title={collapsed ? "Expandir" : "Recolher"}>
+                </h2>
+                <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent-ink p-1" title={collapsed ? "Expandir" : "Recolher"}>
                     <FaChevronDown className={`transition-transform ${collapsed ? "-rotate-90" : ""}`} />
                 </button>
             </div>
@@ -4579,7 +4908,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                     <div
                         key={idx}
                         className={`flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs sm:text-sm font-medium cursor-pointer transition-colors ${
-                            idx === activeIdx ? 'bg-primary text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                            idx === activeIdx ? 'bg-primary text-white' : 'bg-neutral-100 text-neutral-700 hover:bg-neutral-200'
                         }`}
                         onClick={() => {
                             // A escolha à mão manda: descarta a seleção que a
@@ -4591,13 +4920,13 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                     >
                         <span>{scenarioLabels[idx]}</span>
                         {!simScenarioIsFilled(sc) && (
-                            <span className={`text-[9px] uppercase tracking-wide ${idx === activeIdx ? 'text-white/70' : 'text-gray-400'}`}>vazio</span>
+                            <span className={`text-xs uppercase tracking-wide ${idx === activeIdx ? 'text-white/70' : 'text-neutral-600'}`}>vazio</span>
                         )}
                         {canEdit && scenarios.length > 1 && (
                             <button
                                 onClick={(e) => { e.stopPropagation(); handleRemoveScenario(idx); }}
                                 title="Remover cenário"
-                                className={`text-base font-bold leading-none ${idx === activeIdx ? 'text-white/80 hover:text-white' : 'text-red-400 hover:text-red-600'}`}
+                                className={`text-base font-bold leading-none ${idx === activeIdx ? 'text-white/80 hover:text-white' : 'text-neutral-600 hover:text-danger-hover'}`}
                             >
                                 ×
                             </button>
@@ -4608,7 +4937,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                     <select
                         value=""
                         onChange={(e) => { if (e.target.value) handleAddScenario(e.target.value); }}
-                        className="rounded-lg px-3 py-1.5 text-xs sm:text-sm font-medium bg-gray-100 text-gray-700 hover:bg-gray-200 transition-colors border-none focus:outline-none focus:ring-2 focus:ring-primary"
+                        className={cn(fieldClass(), "w-auto")}
                     >
                         <option value="">+ Cenário de taxa</option>
                         {missingScenarioTypes.map(t => (
@@ -4617,13 +4946,13 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                     </select>
                 )}
                 {canEdit && isTransfer && (
-                    <button
+                    <Button variant="secondary" size="sm"
                         onClick={() => handleAddScenario(null)}
                         title="Multiopções — o cliente quer pedir mais dinheiro (só Transferência de Crédito). Cria um cenário com a mesma estrutura para preencheres a oferta do novo montante."
-                        className="rounded-lg px-3 py-1.5 text-xs sm:text-sm font-medium bg-gray-100 text-gray-700 hover:bg-gray-200 transition-colors"
+
                     >
                         + Multiopções
-                    </button>
+                    </Button>
                 )}
             </div>
             )}
@@ -4652,21 +4981,21 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                         value={activeScenario.name}
                         onChange={(e) => setActive(s => { s.name = e.target.value; })}
                         placeholder="Nome do cenário"
-                        className="rounded-lg px-3 py-2 text-xs sm:text-sm text-gray-700 bg-gray-100 border-none focus:outline-none focus:ring-2 focus:ring-primary w-40"
+                        className={cn(fieldClass(), "w-40")}
                     />
                 )}
                 {activeScenario.type && !(canEdit && activeScenario.key) && (
-                    <span className="rounded-lg px-3 py-2 text-xs sm:text-sm font-semibold text-primary bg-primary/10">
+                    <span className="rounded-lg px-3 py-2 text-xs sm:text-sm font-semibold text-neutral-800 bg-primary/10">
                         {scenarioLabels[activeIdx]}
                     </span>
                 )}
-                <div className="flex items-center gap-1 ml-auto bg-gray-100 rounded-lg p-1">
+                <div className="flex items-center gap-1 ml-auto bg-neutral-100 rounded-lg p-1">
                     {SIM_VIEWS.map(v => (
                         <button
                             key={v.key}
                             onClick={() => setView(v.key)}
-                            className={`rounded-md px-3 py-1 text-[10px] sm:text-xs font-medium transition-colors ${
-                                view === v.key ? 'bg-primary text-white' : 'text-gray-600 hover:text-gray-900'
+                            className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+                                view === v.key ? 'bg-primary text-white' : 'text-neutral-700 hover:text-neutral-900'
                             }`}
                         >
                             {v.label}
@@ -4675,7 +5004,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                 </div>
             </div>
             {view !== 'mensal' && (
-                <p className="text-[10px] sm:text-xs text-gray-400 mb-3 -mt-3">
+                <p className="text-xs text-neutral-600 mb-3 -mt-3">
                     Valores calculados automaticamente a partir da vista Mensal. Para editar, muda para “Mensal”.
                 </p>
             )}
@@ -4690,7 +5019,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                 valor no pedido (ou aplicar uma FINE que leu outro) deixa o mapa
                 com um valor que já não é o do pedido, e ninguém dava por isso. */}
             {acquisitionDrift.length > 0 && (
-                <div className="mb-3 -mt-1 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-800 sm:text-xs">
+                <div className="mb-3 -mt-1 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-800 sm:text-xs">
                     <strong>O Valor de Aquisição do mapa está desatualizado.</strong> O pedido tem{' '}
                     {simFmtMoney(simParseNum(defaultAcquisition))}, mas {acquisitionDrift.length === 1 ? 'uma coluna tem' : `${acquisitionDrift.length} colunas têm`} outro
                     valor{acquisitionDrift.length === 1 && acquisitionDrift[0].bank ? ` («${acquisitionDrift[0].bank}»: ${acquisitionDrift[0].value})` : ''}.
@@ -4707,7 +5036,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
             )}
 
             {isTransfer && !simBankIsCurrentLoan(scenarios[activeIdx]?.banks?.[0] || '') && (
-                <p className="mb-3 -mt-1 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-800 sm:text-xs">
+                <p className="mb-3 -mt-1 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-800 sm:text-xs">
                     <strong>A 1.ª coluna é o empréstimo que o cliente tem hoje</strong>, não uma proposta.
                     Mantém a palavra <strong>ATUAL</strong> no nome dela (por exemplo «BCP ATUAL») — é assim
                     que o PDF a separa das opções de transferência, em vez de a imprimir como mais uma oferta.
@@ -4717,13 +5046,33 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
             {/* Mapa de Simulações — despesas + taxas NUM SÓ scroll horizontal:
                 uma única região de scroll para as colunas dos bancos nunca se
                 desalinharem (antes cada tabela rolava por si). */}
-            <div className="mb-6 overflow-x-auto -mx-4 sm:-mx-6 px-4 sm:px-6">
-                <div style={{ minWidth: gridMinWidth }}>
+            {/* LF-1143: o scroll é DESTE contentor (horizontal e vertical, com teto de
+                altura) e não da página: a 1.ª coluna (rótulos) fica fixa à esquerda e
+                a linha dos bancos fixa em cima — com 6-8 bancos nunca se perde o
+                banco a que uma célula pertence. Todas as linhas da grelha são filhas
+                diretas do invólucro, por isso o seletor cobre-as sem tocar em cada
+                uma. */}
+            <div
+                data-testid="sim-map-scroll"
+                className="mb-6 overflow-auto max-h-[75vh] -mx-4 sm:-mx-6 px-4 sm:px-6"
+            >
+                <div
+                    style={{ minWidth: gridMinWidth }}
+                    className="[&_.grid>*:first-child]:sticky [&_.grid>*:first-child]:left-0 [&_.grid>*:first-child]:z-10 [&_.grid>*:first-child]:bg-white [&_.grid>*:first-child]:pr-2 [&_.grid>*:first-child]:before:content-[''] [&_.grid>*:first-child]:before:absolute [&_.grid>*:first-child]:before:right-full [&_.grid>*:first-child]:before:top-0 [&_.grid>*:first-child]:before:h-full [&_.grid>*:first-child]:before:w-4 sm:[&_.grid>*:first-child]:before:w-6 [&_.grid>*:first-child]:before:bg-white"
+                >
                     {/* Table Header */}
-                    <div className="grid gap-2 sm:gap-3 lg:gap-4 mb-3 pt-1" style={gridStyle}>
-                        <div className="text-xs sm:text-sm md:text-base font-bold text-gray-700 flex items-center">Bancos</div>
+                    <div className="grid gap-2 sm:gap-3 lg:gap-4 pb-3 pt-1 sticky top-0 z-20 bg-white" style={gridStyle}>
+                        <div className="text-xs sm:text-sm md:text-base font-bold text-neutral-700 flex items-center">Bancos</div>
                         {banks.map((bank, index) => (
-                            <div key={index} className="flex items-center justify-center">
+                            <div key={index} className={`flex flex-col items-center justify-center rounded-lg ${isChosenBank(index) ? 'bg-green-50 ring-2 ring-green-500 p-1' : ''}`}>
+                                {isChosenBank(index) && (
+                                    <span
+                                        title={chosenTooltip}
+                                        className="mb-1 inline-flex max-w-full items-center justify-center gap-1 rounded-full bg-green-600 text-white text-[9px] sm:text-[10px] font-semibold leading-tight text-center px-2 py-0.5"
+                                    >
+                                        <FaCheck className="w-2.5 h-2.5 flex-shrink-0" /> Escolha do cliente
+                                    </span>
+                                )}
                                 {canEdit ? (
                                     /* LF-1108: os botões de análise de FINE por coluna saíram —
                                        o upload de FINEs é ÚNICO, em baixo ("Adiciona mais
@@ -4735,14 +5084,14 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                                 value={bank}
                                                 title={bank || undefined}
                                                 onChange={(e) => handleBankNameChange(index, e.target.value)}
-                                                className="rounded-lg px-2 py-1 text-[10px] sm:text-xs md:text-sm font-medium text-gray-700 bg-gray-100 border-none focus:outline-none focus:ring-2 focus:ring-primary w-full text-center"
+                                                className="rounded-lg px-2 py-1 text-xs md:text-sm font-medium text-neutral-700 bg-neutral-100 border-none focus:outline-none focus:ring-2 focus:ring-primary w-full text-center"
                                                 placeholder="Banco"
                                             />
                                             {banks.length > 1 && (
                                                 <button
                                                     onClick={() => handleRemoveBank(index)}
                                                     title="Remover banco"
-                                                    className="text-red-400 hover:text-red-600 text-base font-bold leading-none flex-shrink-0"
+                                                    className="text-neutral-600 hover:text-danger-hover text-base font-bold leading-none flex-shrink-0"
                                                 >
                                                     ×
                                                 </button>
@@ -4750,16 +5099,16 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                         </div>
                                         {/* LF-100380: two columns of one bank — say which offer this is. */}
                                         {fineColumnOfferCaption(banks, index) && (
-                                            <span className="text-[10px] font-semibold text-primary text-center truncate" title={bank} data-testid="bank-offer-caption">
+                                            <span className="text-xs font-semibold text-primary text-center truncate" title={bank} data-testid="bank-offer-caption">
                                                 {fineColumnOfferCaption(banks, index)}
                                             </span>
                                         )}
                                     </div>
                                 ) : (
-                                    <span className="flex flex-col items-center text-[10px] sm:text-xs md:text-sm font-medium text-gray-700 text-center" title={bank || undefined}>
+                                    <span className="flex flex-col items-center text-xs md:text-sm font-medium text-neutral-700 text-center" title={bank || undefined}>
                                         {bank}
                                         {fineColumnOfferCaption(banks, index) && (
-                                            <span className="text-[10px] font-semibold text-primary truncate" data-testid="bank-offer-caption">{fineColumnOfferCaption(banks, index)}</span>
+                                            <span className="text-xs font-semibold text-primary truncate" data-testid="bank-offer-caption">{fineColumnOfferCaption(banks, index)}</span>
                                         )}
                                     </span>
                                 )}
@@ -4770,14 +5119,14 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                     {/* Expense Rows */}
                     {visibleExpenseRows.map((expense) => (
                         <div key={expense.key} className="grid gap-2 sm:gap-3 lg:gap-4 mb-2" style={gridStyle}>
-                            <div className="text-[10px] sm:text-xs md:text-sm font-medium text-gray-700 flex items-center flex-wrap">
+                            <div className="text-xs md:text-sm font-medium text-neutral-700 flex items-center flex-wrap">
                                 {expense.label}
                                 {view === "final" && expense.kind === "onetime" && (
-                                    <span className="text-[9px] sm:text-[10px] text-gray-400 ml-1">(uma vez, na escritura)</span>
+                                    <span className="text-xs text-neutral-600 ml-1">(uma vez, na escritura)</span>
                                 )}
                                 {expense.key === "seguroVida" && (
                                     <span
-                                        className="text-[9px] sm:text-[10px] text-gray-400 ml-1"
+                                        className="text-xs text-neutral-600 ml-1"
                                         title="O seguro de vida da FINE do banco não é usado — o seguro aplicado é o nosso (Real Vida)."
                                     >
                                         (o nosso)
@@ -4796,6 +5145,10 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                             if (expense.key === 'seguroVida' && s.expenses.seguroVidaFonte) {
                                                 s.expenses.seguroVidaFonte[bankIndex] = '';
                                             }
+                                            // LF-1163: e deixa de ser o nosso cálculo de IMT + Selo.
+                                            if (expense.key === SIM_TAX_KEY && s.expenses[SIM_TAX_SOURCE_KEY]) {
+                                                s.expenses[SIM_TAX_SOURCE_KEY][bankIndex] = '';
+                                            }
                                         })}
                                         onBlur={expense.kind === 'duration' ? undefined : () => setActive(s => {
                                             const v = s.expenses[expense.key][bankIndex];
@@ -4803,7 +5156,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                             const formatted = simFmtMoney(simParseNum(v));
                                             s.expenses[expense.key][bankIndex] = formatted;
                                         })}
-                                        className="rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm text-gray-700 border-none focus:outline-none focus:ring-2 focus:ring-primary w-full bg-gray-100"
+                                        className={`rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-xs md:text-sm text-neutral-700 border-none focus:outline-none focus:ring-2 focus:ring-primary w-full ${isChosenBank(bankIndex) ? 'bg-green-50' : 'bg-neutral-100'}`}
                                     />
                                     {/* Impostos de escritura: de cada banco (08/09 — o Selo
                                         sobre o crédito muda com o montante aprovado por cada
@@ -4816,10 +5169,42 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                             type="button"
                                             onClick={() => setActive(s => simTaxCopyToOthers(s, bankIndex))}
                                             title="Copiar este valor de IMT + Imposto do Selo para as outras colunas do cenário. Cada coluna continua editável depois."
-                                            className="self-center text-[9px] sm:text-[10px] text-gray-400 hover:text-primary underline underline-offset-2"
+                                            className="self-center text-xs text-neutral-600 hover:text-neutral-900 underline underline-offset-2"
                                         >
                                             copiar para as outras colunas
                                         </button>
+                                    )}
+                                    {/* LF-1163: o valor calculado diz que o é (e com que
+                                        pressupostos); senão, a ação para o calcular. */}
+                                    {expense.key === SIM_TAX_KEY && proposalId && !simBankIsCurrentLoan(bank) && !deedTaxApplies && (
+                                        <span
+                                            className="text-xs text-neutral-500 text-center"
+                                            title={`Num ${financingTypeLabel(financingType)} não há escritura de imóvel: os impostos de escritura não se calculam.`}
+                                            data-testid="deed-tax-no-deed"
+                                        >
+                                            sem escritura
+                                        </span>
+                                    )}
+                                    {expense.key === SIM_TAX_KEY && proposalId && !simBankIsCurrentLoan(bank) && deedTaxApplies && (
+                                        activeScenario.expenses[SIM_TAX_SOURCE_KEY]?.[bankIndex] === SIM_TAX_SOURCE_CALCULATED ? (
+                                            <span
+                                                className="text-xs text-success bg-green-50 rounded-lg px-1.5 py-0.5 text-center"
+                                                title={deedTaxTitle(deedTaxInfo[`${bank}|${bankIndex}`])}
+                                                data-testid="deed-tax-calculated"
+                                            >
+                                                calculado (IMT + Selo)
+                                            </span>
+                                        ) : (
+                                            <button
+                                                type="button"
+                                                onClick={() => calculateDeedTaxes(bankIndex)}
+                                                disabled={deedTaxBusy != null}
+                                                title="Calcular o IMT e o Imposto do Selo com o Valor de Aquisição, o Valor do empréstimo e a Duração desta coluna (tabela do simulador de crédito)"
+                                                className="self-center text-xs text-neutral-600 hover:text-neutral-900 underline underline-offset-2 disabled:opacity-50 inline-flex items-center gap-1"
+                                            >
+                                                {deedTaxBusy === bankIndex ? (<><FaSpinner className="animate-spin" /> a calcular…</>) : 'calcular'}
+                                            </button>
+                                        )
                                     )}
                                     {expense.key === 'custosOperacao' && dpaCompositionHint(bank)}
                                     {/* Seguro de vida: calculado pelo NOSSO simulador (Real
@@ -4831,7 +5216,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                     {expense.key === 'seguroVida' && proposalId && (
                                         activeScenario.expenses.seguroVidaFonte?.[bankIndex] ? (
                                             <span
-                                                className="text-[9px] sm:text-[10px] text-green-700 bg-green-50 rounded px-1.5 py-0.5 text-center"
+                                                className="text-xs text-success bg-green-50 rounded-lg px-1.5 py-0.5 text-center"
                                                 title={`Valor ESTIMADO: prémio mensal do 1.º ano calculado pelo nosso simulador (Real Vida) com a data de nascimento dos titulares, o montante e o prazo desta coluna.${lifeQuoteCoverages ? ` Coberturas: ${lifeQuoteCoverages}.` : ''} A Real Vida recalcula o prémio todos os anos com a idade e o capital em dívida.`}
                                             >
                                                 estimado pelo nosso simulador
@@ -4842,7 +5227,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                                 onClick={() => quoteLifeInsurance(bankIndex)}
                                                 disabled={lifeQuoteBank != null}
                                                 title="Recalcular o nosso seguro de vida (Real Vida) com os dados do processo e desta coluna"
-                                                className="self-center text-[9px] sm:text-[10px] text-gray-400 hover:text-primary underline underline-offset-2 disabled:opacity-50 inline-flex items-center gap-1"
+                                                className="self-center text-xs text-neutral-600 hover:text-neutral-900 underline underline-offset-2 disabled:opacity-50 inline-flex items-center gap-1"
                                             >
                                                 {lifeQuoteBank === bankIndex ? (<><FaSpinner className="animate-spin" /> a simular…</>) : 'recalcular'}
                                             </button>
@@ -4852,7 +5237,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                 ) : (
                                     <div key={bankIndex} className="flex flex-col gap-1">
                                     <div
-                                        className="rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm text-gray-700 w-full bg-gray-200 min-h-[30px] sm:min-h-[36px] flex items-center"
+                                        className={`rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-xs md:text-sm w-full min-h-[30px] sm:min-h-[36px] flex items-center ${isChosenBank(bankIndex) ? 'bg-green-100 text-green-900' : 'bg-neutral-200 text-neutral-700'}`}
                                     >
                                         {expense.kind === 'duration'
                                             ? (activeScenario.expenses.duracao[bankIndex] || '—')
@@ -4874,17 +5259,17 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                     {view === "final" ? (
                         <>
                             <div className="grid gap-2 sm:gap-3 lg:gap-4 mt-4" style={gridStyle}>
-                                <div className="text-[10px] sm:text-xs md:text-sm font-semibold text-gray-600 flex items-center">
+                                <div className="text-xs md:text-sm font-semibold text-neutral-700 flex items-center">
                                     Despesas recorrentes (período completo)
                                 </div>
                                 {banks.map((bank, bankIndex) => (
-                                    <div key={bankIndex} className="rounded-lg px-2 sm:px-3 lg:px-4 py-2 sm:py-3 text-[10px] sm:text-xs md:text-sm font-semibold text-center flex items-center justify-center min-h-[32px] sm:min-h-[40px] w-full bg-gray-200 text-gray-800">
+                                    <div key={bankIndex} className={`rounded-lg px-2 sm:px-3 lg:px-4 py-2 sm:py-3 text-xs md:text-sm font-semibold text-center flex items-center justify-center min-h-[32px] sm:min-h-[40px] w-full ${isChosenBank(bankIndex) ? 'bg-green-100 text-green-900' : 'bg-neutral-200 text-neutral-800'}`}>
                                         {renderTotal(bankIndex, SIM_RECURRING_FINAL_KEYS, simRecurringTotalOrNull(activeScenario, bankIndex, "final"))}
                                     </div>
                                 ))}
                             </div>
                             <div className="grid gap-2 sm:gap-3 lg:gap-4 mt-2" style={gridStyle}>
-                                <div className="text-[10px] sm:text-xs md:text-sm font-semibold text-gray-600 flex items-center">
+                                <div className="text-xs md:text-sm font-semibold text-neutral-700 flex items-center">
                                     {/* "impostos incluídos" é literal: inclui IMT + Selo,
                                         ao contrário do "Valor aproximado a pagar de
                                         Escritura" do relatório por email, que só soma
@@ -4892,17 +5277,17 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                     Custos de escritura, impostos incluídos (uma vez)
                                 </div>
                                 {banks.map((bank, bankIndex) => (
-                                    <div key={bankIndex} className="rounded-lg px-2 sm:px-3 lg:px-4 py-2 sm:py-3 text-[10px] sm:text-xs md:text-sm font-semibold text-center flex items-center justify-center min-h-[32px] sm:min-h-[40px] w-full bg-gray-200 text-gray-800">
+                                    <div key={bankIndex} className={`rounded-lg px-2 sm:px-3 lg:px-4 py-2 sm:py-3 text-xs md:text-sm font-semibold text-center flex items-center justify-center min-h-[32px] sm:min-h-[40px] w-full ${isChosenBank(bankIndex) ? 'bg-green-100 text-green-900' : 'bg-neutral-200 text-neutral-800'}`}>
                                         {renderTotal(bankIndex, SIM_ESCRITURA_TOTAL_KEYS, simOnetimeTotalOrNull(activeScenario, bankIndex))}
                                     </div>
                                 ))}
                             </div>
                             <div className="grid gap-2 sm:gap-3 lg:gap-4 mt-2" style={gridStyle}>
-                                <div className="text-[10px] sm:text-xs md:text-sm font-bold text-gray-700 flex items-center">
+                                <div className="text-xs md:text-sm font-bold text-neutral-700 flex items-center">
                                     Custo total da operação
                                 </div>
                                 {banks.map((bank, bankIndex) => (
-                                    <div key={bankIndex} className="rounded-lg px-2 sm:px-3 lg:px-4 py-2 sm:py-3 lg:py-4 text-[10px] sm:text-xs md:text-sm font-bold text-center flex items-center justify-center min-h-[36px] sm:min-h-[44px] md:min-h-[48px] w-full bg-accent text-black">
+                                    <div key={bankIndex} title={isChosenBank(bankIndex) ? chosenTooltip : undefined} className={`rounded-lg px-2 sm:px-3 lg:px-4 py-2 sm:py-3 lg:py-4 text-xs md:text-sm font-bold text-center flex items-center justify-center min-h-[36px] sm:min-h-[44px] md:min-h-[48px] w-full ${isChosenBank(bankIndex) ? 'bg-green-600 text-white' : 'bg-accent text-neutral-900'}`}>
                                         {renderTotal(bankIndex, simTotalKeysForView("final"), simTotalValueOrNull(activeScenario, bankIndex, "final"))}
                                     </div>
                                 ))}
@@ -4910,13 +5295,14 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                         </>
                     ) : (
                         <div className="grid gap-2 sm:gap-3 lg:gap-4 mt-4" style={gridStyle}>
-                            <div className="text-[10px] sm:text-xs md:text-sm font-bold text-gray-700 flex items-center">
+                            <div className="text-xs md:text-sm font-bold text-neutral-700 flex items-center">
                                 Despesas Totais
                             </div>
                             {banks.map((bank, bankIndex) => (
                                 <div
                                     key={bankIndex}
-                                    className="rounded-lg px-2 sm:px-3 lg:px-4 py-2 sm:py-3 lg:py-4 text-[10px] sm:text-xs md:text-sm font-bold text-center flex items-center justify-center min-h-[36px] sm:min-h-[44px] md:min-h-[48px] w-full bg-accent text-black"
+                                    title={isChosenBank(bankIndex) ? chosenTooltip : undefined}
+                                    className={`rounded-lg px-2 sm:px-3 lg:px-4 py-2 sm:py-3 lg:py-4 text-xs md:text-sm font-bold text-center flex items-center justify-center min-h-[36px] sm:min-h-[44px] md:min-h-[48px] w-full ${isChosenBank(bankIndex) ? 'bg-green-600 text-white' : 'bg-accent text-neutral-900'}`}
                                 >
                                     {renderTotal(bankIndex, simTotalKeysForView(view), simTotalValueOrNull(activeScenario, bankIndex, view))}
                                 </div>
@@ -4925,14 +5311,16 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                     )}
                     {/* Rates — na MESMA região de scroll das despesas: Spread, TAN e
                         estrutura acompanham sempre as colunas dos bancos. */}
-                    <div className="mt-6">
-                        {SIM_RATE_ROWS.map((rate) => (
-                            <div key={rate.key} className="grid gap-2 sm:gap-3 lg:gap-4 mb-2" style={gridStyle}>
-                                <div className="text-[10px] sm:text-xs md:text-sm font-medium text-gray-700 flex items-center flex-wrap">
+                    {/* Sem invólucro: as linhas têm de ser irmãs das outras para a
+                        1.ª coluna fixa as apanhar (LF-1143). */}
+                    <>
+                        {SIM_RATE_ROWS.map((rate, rateIdx) => (
+                            <div key={rate.key} className={`grid gap-2 sm:gap-3 lg:gap-4 mb-2 ${rateIdx === 0 ? 'mt-6' : ''}`} style={gridStyle}>
+                                <div className="text-xs md:text-sm font-medium text-neutral-700 flex items-center flex-wrap">
                                     {rate.label}
                                     {rate.key === 'estruturaTaxa' && (
                                         <span
-                                            className="text-[9px] sm:text-[10px] text-gray-400 ml-1"
+                                            className="text-xs text-neutral-600 ml-1"
                                             title="A prestação futura em taxa variável não é calculada nem apresentada — a Euribor a 2-3 anos é desconhecida. Comunica-se o spread e a estrutura da taxa."
                                         >
                                             (em vez de prestações futuras)
@@ -4962,12 +5350,12 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                                 delete e.currentTarget.dataset.focusValue;
                                             }}
                                             placeholder={rate.kind === 'text' ? 'Ex.: Fixa 24 meses a 3,1%, depois Euribor 6M + 0,9%' : undefined}
-                                            className="rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm text-gray-700 border-none focus:outline-none focus:ring-2 focus:ring-primary w-full bg-gray-100"
+                                            className={`rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-xs md:text-sm text-neutral-700 border-none focus:outline-none focus:ring-2 focus:ring-primary w-full ${isChosenBank(bankIndex) ? 'bg-green-50' : 'bg-neutral-100'}`}
                                         />
                                     ) : (
                                         <div
                                             key={bankIndex}
-                                            className="rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm text-gray-700 w-full bg-gray-200 min-h-[30px] sm:min-h-[36px] flex items-center"
+                                            className={`rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-xs md:text-sm w-full min-h-[30px] sm:min-h-[36px] flex items-center ${isChosenBank(bankIndex) ? 'bg-green-100 text-green-900' : 'bg-neutral-200 text-neutral-700'}`}
                                         >
                                             {activeScenario.rates[rate.key]?.[bankIndex] || ''}
                                         </div>
@@ -4975,7 +5363,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                 ))}
                             </div>
                         ))}
-                    </div>
+                    </>
                 </div>
             </div>
 
@@ -4986,7 +5374,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                 Suprimir a vista para cenários variáveis é decisão de produto.
                 (Fora da região de scroll: texto corrido a largura total.) */}
             {view === "final" && (
-                <p className="text-[10px] sm:text-xs text-gray-500 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2 mb-6 -mt-2">
+                <p className="text-xs text-neutral-600 bg-neutral-50 border border-neutral-200 rounded-lg px-3 py-2 mb-6 -mt-2">
                     Os totais até ao fim do empréstimo assumem que a mensalidade do período
                     inicial se mantém durante todo o prazo. Em taxa variável ou mista a
                     prestação muda quando o período inicial termina, conforme a Euribor em
@@ -5002,12 +5390,12 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                     não aparece quando só existe uma (banks.length > 1), portanto
                     a coluna também não se perde. */}
                 {canEdit && !exclusiveBankColumn && (
-                    <button
+                    <Button variant="secondary"
                         onClick={handleAddBank}
-                        className="bg-gray-100 text-gray-700 px-4 py-2 rounded-lg text-sm font-medium hover:bg-gray-200 transition-colors"
+
                     >
                         + Adicionar banco
-                    </button>
+                    </Button>
                 )}
                 {/* Sem botão "Guardar": o mapa grava-se sozinho. Só fica o estado
                     da gravação automática (pedido da Margarida, 21/08). */}
@@ -5033,10 +5421,10 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                         />
                     </div>
                 )}
-                <button
+                <Button
                     onClick={handleDownloadPdf}
                     disabled={isGenerating}
-                    className="bg-primary text-white px-6 py-2 rounded-lg text-sm font-medium hover:bg-primary/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+                    variant="dark" size="md"
                 >
                     {isGenerating ? (
                         <>
@@ -5046,7 +5434,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                     ) : (
                         "Faz Download do PDF"
                     )}
-                </button>
+                </Button>
             </div>
             </div>
 
@@ -5061,53 +5449,65 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                 />
             )}
 
-            {/* FINE review modal — GC confirms the suggestion before it hits the map. */}
-            {removeScenarioAsk && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={() => setRemoveScenarioAsk(null)}>
-                    <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-2xl p-6 w-full max-w-md shadow-xl" data-testid="remove-scenario-confirm">
-                        <h3 className="text-lg font-black text-primary mb-3">Remover o cenário «{removeScenarioAsk.label}»?</h3>
-                        <p className="text-sm text-gray-600 mb-4">
+            <Modal
+                show={!!removeScenarioAsk}
+                onClose={() => setRemoveScenarioAsk(null)}
+                maxWidth="md"
+                labelledBy="remove-scenario-title"
+                panelClassName="p-6"
+            >
+                {removeScenarioAsk && (
+                    <div data-testid="remove-scenario-confirm">
+                        <h2 id="remove-scenario-title" className="text-xl font-bold text-neutral-900 mb-3">Remover o cenário «{removeScenarioAsk.label}»?</h2>
+                        <p className="text-sm text-neutral-700 mb-4">
                             Este cenário tem {removeScenarioAsk.count === 1 ? '1 FINE' : `${removeScenarioAsk.count} FINEs`}: voltam ao cenário base do mesmo tipo de taxa
                             como ofertas extra («banco – {removeScenarioAsk.label}»), sem tocar nas colunas que lá estão: a
                             coluna de cada uma passa para o cenário base com os seus valores; uma FINE sem valores neste
                             separador fica como oferta extra (sem coluna). O resto da tabela deste separador é apagado.
                         </p>
                         <div className="flex justify-end gap-2">
-                            <button type="button" onClick={() => setRemoveScenarioAsk(null)}
-                                className="px-5 py-2 rounded-lg border border-gray-300 text-gray-600 font-bold hover:bg-gray-50">
+                            <Button type="button" variant="secondary" onClick={() => setRemoveScenarioAsk(null)}>
                                 Cancelar
-                            </button>
-                            <button type="button" onClick={() => { const i = removeScenarioAsk.index; setRemoveScenarioAsk(null); removeScenarioNow(i); }}
-                                className="px-6 py-2 rounded-lg bg-red-600 text-white font-bold hover:bg-red-700">
+                            </Button>
+                            <Button type="button" variant="danger" onClick={() => { const i = removeScenarioAsk.index; setRemoveScenarioAsk(null); removeScenarioNow(i); }}>
                                 Remover cenário
-                            </button>
+                            </Button>
                         </div>
                     </div>
-                </div>
-            )}
+                )}
+            </Modal>
+
+            {/* FINE review modal — GC confirms the suggestion before it hits the map. */}
+            <Modal
+                show={!!fineReview}
+                onClose={closeFineReview}
+                maxWidth="lg"
+                labelledBy="fine-review-title"
+                panelClassName="my-auto"
+            >
             {fineReview && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={closeFineReview}>
-                    <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg max-h-[85vh] overflow-y-auto p-5 sm:p-6" onClick={(e) => e.stopPropagation()}>
+                    <div className="max-h-[85vh] overflow-y-auto p-5 sm:p-6">
                         <div className="flex items-start justify-between mb-1">
-                            <h4 className="text-primary font-extrabold text-base sm:text-lg">
+                            <h2 id="fine-review-title" className="text-xl font-bold text-neutral-900">
                                 Análise da FINE{fineReview.bankName ? ` — ${fineReview.bankName}` : ''}
-                            </h4>
-                            <button onClick={closeFineReview} className="text-gray-400 hover:text-gray-700 text-lg leading-none">×</button>
+                            </h2>
+                            <button type="button" onClick={closeFineReview} aria-label="Fechar" className="text-neutral-600 hover:text-neutral-700 text-lg leading-none">×</button>
                         </div>
 
                         <FineSourceWarning source={fineReview.source} />
+                        <FineCoverageWarning coverage={fineReview.coverage} />
 
                         {/* LF-1108 — o banco desta FINE. O mais provável (BankNameMatcher
                             sobre o mutuante da Secção 1) vem pré-selecionado; a GC pode
                             corrigir. Sem sugestão com confiança, fica por escolher. */}
                         <div className="mb-3">
-                            <label className="block text-[11px] sm:text-xs font-semibold text-gray-700 mb-1">
+                            <label className="block text-xs font-semibold text-neutral-700 mb-1">
                                 Banco desta FINE
                             </label>
                             <select
                                 value={fineReview.bankName || ''}
                                 onChange={(e) => changeFineReviewBank(e.target.value)}
-                                className="w-full rounded-lg px-3 py-2 text-sm bg-gray-100 text-gray-800 border-0 focus:ring-2 focus:ring-primary"
+                                className={cn(fieldClass(), "w-full")}
                             >
                                 <option value="">Escolher o banco…</option>
                                 {fineReview.options.map((o) => (
@@ -5115,11 +5515,11 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                 ))}
                             </select>
                             {fineReview.suggestedBank ? (
-                                <p className="text-[10px] sm:text-[11px] text-gray-500 mt-1">
+                                <p className="text-xs text-neutral-600 mt-1">
                                     Banco detetado na FINE: <strong>{fineReview.fineBankName || fineReview.suggestedBank}</strong> — pré-selecionado automaticamente. Corrija se não for o certo.
                                 </p>
                             ) : (
-                                <p className="text-[10px] sm:text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-md px-2 py-1.5 mt-1">
+                                <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1.5 mt-1">
                                     {fineReview.fineBankName
                                         ? <>A FINE identifica o mutuante <strong>«{fineReview.fineBankName}»</strong>, que não corresponde com confiança a nenhuma coluna do mapa — confirme a escolha do banco.</>
                                         : <>Não foi possível identificar o banco desta FINE com confiança — escolha o banco manualmente.</>}
@@ -5129,7 +5529,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                 mutuante da FINE — a troca é por vezes intencional. */}
                             {fineReview.bankName && fineReview.fineBankName
                                 && !simBankMatches(fineReview.fineBankName, fineReview.bankName) && (
-                                <p className="text-[10px] sm:text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-md px-2 py-1.5 mt-1">
+                                <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1.5 mt-1">
                                     Esta FINE parece ser do <strong>«{fineReview.fineBankName}»</strong>, mas vai ser
                                     aplicada na coluna <strong>«{fineReview.bankName}»</strong>. Confirme que é o banco certo.
                                 </p>
@@ -5139,27 +5539,32 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                             três cenários manda TRÊS FINEs, e é este campo que as
                             distingue: sem ele, a segunda substituía a primeira. */}
                         <div className="mb-3">
-                            <label className="block text-[11px] sm:text-xs font-semibold text-gray-700 mb-1">
+                            <label className="block text-xs font-semibold text-neutral-700 mb-1">
                                 Cenário desta FINE
                             </label>
                             <select
                                 value={fineReview.scenarioType || ''}
-                                onChange={(e) => setFineReview(prev => prev ? {
-                                    ...prev,
-                                    scenarioType: e.target.value,
-                                    // LF-1467: o cenário extra era de outro tipo.
-                                    scenarioKey: '',
-                                    // LF-100380: outro cenário, outras FINEs em conflito.
-                                    ...FINE_CHOICE_RESET,
-                                    groups: buildFineGroups(prev.rawGroups, prev.bankName, prev.threshold),
-                                } : prev)}
-                                className="w-full rounded-lg px-3 py-2 text-sm bg-gray-100 text-gray-800 border-0 focus:ring-2 focus:ring-primary"
+                                onChange={(e) => setFineReview(prev => {
+                                    if (!prev) return prev;
+                                    const next = {
+                                        ...prev,
+                                        scenarioType: e.target.value,
+                                        // LF-1467: o cenário extra era de outro tipo.
+                                        scenarioKey: '',
+                                        // LF-100380: outro cenário, outras FINEs em conflito.
+                                        ...FINE_CHOICE_RESET,
+                                    };
+                                    // LF-1405: a pré-visualização sai do estado NOVO (tipo, chave e
+                                    // escolha já repostos), tal como a aplicação o vai ler.
+                                    return { ...next, groups: buildFineGroups(next.rawGroups, next.bankName, next.threshold, undefined, fineReviewScenarioOpts(next)) };
+                                })}
+                                className={cn(fieldClass(), "w-full")}
                             >
                                 {simFineScenarioOptions().map((o) => (
                                     <option key={o.value || 'none'} value={o.value}>{o.label}</option>
                                 ))}
                             </select>
-                            <p className="text-[10px] sm:text-[11px] text-gray-500 mt-1">
+                            <p className="text-xs text-neutral-600 mt-1">
                                 {fineReview.scenarioDetected
                                     ? <>Cenário detetado na FINE: <strong>{simFineScenarioLabel(fineReview.scenarioDetected)}</strong> — pré-selecionado automaticamente. Corrija se não for o certo.</>
                                     : <>A extração não identificou o cenário desta FINE — escolha-o para o cliente a ver na coluna certa.</>}
@@ -5168,7 +5573,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                         {/* LF-1467 — dois ou mais cenários do mesmo tipo: em qual entra esta FINE. */}
                         {fineReview.scenarioType && fineTargetScenarioOptions(scenarios, fineReview.scenarioType).length > 1 && (
                             <div className="mb-3">
-                                <label className="block text-[11px] sm:text-xs font-semibold text-gray-700 mb-1" htmlFor="fine-target-scenario">
+                                <label className="block text-xs font-semibold text-neutral-800 mb-1" htmlFor="fine-target-scenario">
                                     Separador onde esta FINE entra
                                 </label>
                                 <select
@@ -5179,7 +5584,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                         const next = { ...prev, scenarioKey: e.target.value, ...FINE_CHOICE_RESET };
                                         return { ...next, groups: buildFineGroups(next.rawGroups, next.bankName, next.threshold, undefined, fineReviewScenarioOpts(next)) };
                                     })}
-                                    className="w-full rounded-lg px-3 py-2 text-sm bg-gray-100 text-gray-800 border-0 focus:ring-2 focus:ring-primary"
+                                    className="w-full rounded-lg px-3 py-2 text-sm bg-neutral-50 text-neutral-900 border-0 focus:ring-2 focus:ring-primary"
                                 >
                                     {fineTargetScenarioOptions(scenarios, fineReview.scenarioType).map(({ key, idx }) => (
                                         <option key={key || 'default'} value={key}>{scenarioLabels[idx]}</option>
@@ -5201,7 +5606,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                 scenarioName={fineReview.scenarioName}
                             />
                         )}
-                        <p className="text-[11px] sm:text-xs text-gray-500 mb-2">
+                        <p className="text-xs text-neutral-600 mb-2">
                             {fineReview.groups.length > 0 ? (
                                 <>Valores extraídos automaticamente, um bloco por cenário descrito na FINE.
                                 Reveja, assinale os que quer aplicar (os campos com baixa confiança estão
@@ -5214,7 +5619,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                             disponível ao cliente; os valores assinalados são copiados para o mapa e guardados
                             automaticamente.
                         </p>
-                        <p className="text-[11px] sm:text-xs text-gray-500 mb-4">
+                        <p className="text-xs text-neutral-600 mb-4">
                             Não são extraídas prestações futuras em taxa variável: a Euribor daqui a
                             2-3 anos é desconhecida, por isso comunica-se o <strong>spread</strong> e a
                             <strong> estrutura da taxa</strong>. O <strong>seguro de vida</strong> da FINE
@@ -5225,9 +5630,9 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                             {fineReview.groups.map((group, gi) => (
                             <div key={gi}>
                                 <div className="flex items-center gap-2 mb-2">
-                                    <span className="text-xs sm:text-sm font-bold text-gray-800">{group.extra && String(fineReview.scenarioName || '').trim() ? fineReview.scenarioName.trim() : group.label}</span>
+                                    <span className="text-xs sm:text-sm font-bold text-neutral-800">{group.extra && String(fineReview.scenarioName || '').trim() ? fineReview.scenarioName.trim() : group.label}</span>
                                     {group.isNew && (
-                                        <span className="text-[9px] sm:text-[10px] font-bold text-primary bg-primary/10 rounded px-1.5 py-0.5">
+                                        <span className="text-xs font-bold text-neutral-800 bg-primary/10 rounded-lg px-1.5 py-0.5">
                                             novo cenário
                                         </span>
                                     )}
@@ -5237,7 +5642,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                 <label
                                     key={f.col}
                                     className={`flex items-start gap-3 rounded-lg border p-3 cursor-pointer transition-colors ${
-                                        f.low ? 'border-amber-300 bg-amber-50' : 'border-gray-200 bg-gray-50'
+                                        f.low ? 'border-amber-300 bg-amber-50' : 'border-neutral-200 bg-neutral-50'
                                     }`}
                                 >
                                     <input
@@ -5248,29 +5653,35 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                     />
                                     <div className="flex-1 min-w-0">
                                         <div className="flex items-center gap-2 flex-wrap">
-                                            <span className="text-xs sm:text-sm font-semibold text-gray-800">{f.label}</span>
+                                            <span className="text-xs sm:text-sm font-semibold text-neutral-800">{f.label}</span>
                                             {f.low ? (
-                                                <span className="text-[9px] sm:text-[10px] font-bold text-amber-700 bg-amber-200 rounded px-1.5 py-0.5">
+                                                <span className="text-xs font-bold text-amber-700 bg-amber-200 rounded-lg px-1.5 py-0.5">
                                                     Rever{f.confidence != null ? ` · ${Math.round(f.confidence * 100)}%` : ''}
                                                 </span>
                                             ) : (
-                                                <span className="text-[9px] sm:text-[10px] font-bold text-green-700 bg-green-100 rounded px-1.5 py-0.5">
+                                                <span className="text-xs font-bold text-success bg-green-100 rounded-lg px-1.5 py-0.5">
                                                     {f.confidence != null ? `${Math.round(f.confidence * 100)}%` : 'OK'}
                                                 </span>
                                             )}
                                         </div>
-                                        <div className="text-[11px] sm:text-xs text-gray-600 mt-1">
-                                            <span className="text-primary font-medium">{f.proposed}</span>
+                                        <div className="text-xs text-neutral-700 mt-1">
+                                            <span className="text-neutral-800 font-medium">{f.proposed}</span>
                                             {f.current ? (
-                                                <span className="text-gray-400"> (atual: {f.current})</span>
+                                                <span className="text-neutral-600"> (atual: {f.current})</span>
                                             ) : null}
                                         </div>
                                         {f.conflict && (
-                                            <p className="mt-1 text-[11px] sm:text-xs text-amber-700">
+                                            <p className="mt-1 text-xs text-amber-700">
                                                 A FINE indica {f.conflict.fine}; o pedido tem {f.conflict.process} — fica o do pedido.
                                                 Assinale este campo só se a FINE é que está certa.
                                             </p>
                                         )}
+                                        {f.review?.map((reason, ri) => (
+                                            <p key={ri} className="mt-1 text-xs text-amber-700">{reason}. Confirme com a FINE.</p>
+                                        ))}
+                                        {f.notes?.map((note, ni) => (
+                                            <p key={`n${ni}`} className="mt-1 text-xs text-neutral-600">{note}.</p>
+                                        ))}
                                     </div>
                                 </label>
                             ))}
@@ -5280,27 +5691,27 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                         </div>
 
                         <div className="flex justify-end gap-3">
-                            <button
+                            <Button variant="secondary"
                                 onClick={closeFineReview}
                                 disabled={fineSubmitting}
-                                className="bg-gray-100 text-gray-700 px-4 py-2 rounded-lg text-sm font-medium hover:bg-gray-200 transition-colors disabled:opacity-50"
+
                             >
                                 Cancelar
-                            </button>
-                            <button
+                            </Button>
+                            <Button
                                 onClick={applyFineReview}
                                 disabled={fineSubmitting || !fineReview.bankName || fineChoiceMissing(fineReview)}
                                 title={!fineReview.bankName
                                     ? 'Escolha primeiro o banco desta FINE'
                                     : (fineChoiceMissing(fineReview) ? 'Escolha substituir a FINE existente ou criar um novo cenário de comparação' : undefined)}
-                                className="bg-accent text-black px-5 py-2 rounded-lg text-sm font-medium hover:bg-accent/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-2"
+                                variant="primary" size="md"
                             >
                                 {fineSubmitting ? (<><FaSpinner className="animate-spin" /> A submeter…</>) : 'Aplicar e submeter FINE'}
-                            </button>
+                            </Button>
                         </div>
                     </div>
-                </div>
             )}
+            </Modal>
         </div>
     );
 }
@@ -5329,8 +5740,23 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcqu
         notes: details.notes || "",
         downPayment: details.downPayment ? details.downPayment.replace('€', '').trim() : "",
         loanCapital: details.loanCapital ? details.loanCapital.replace('€', '').trim() : "",
-        acquisitionValue: details.acquisitionValue ? details.acquisitionValue.replace('€', '').trim() : ""
+        acquisitionValue: details.acquisitionValue ? details.acquisitionValue.replace('€', '').trim() : "",
+        companyName: details.companyName || "",
+        companyNif: details.companyNif || "",
+        companyEmail: details.companyEmail || "",
     });
+
+    // LF-1494: a company type is chosen on creation and never switched; the
+    // company is edited here, on the same card, by the credit-management roles
+    // only (others receive masked values and must not send them back).
+    const isCompany = isCompanyFinancingType(details.financingType);
+    const companyPayload = () => (isCompany && canEditAcquisition ? {
+        company_name: formData.companyName,
+        company_nif: formData.companyNif,
+        company_email: formData.companyEmail,
+    } : {});
+    const typeOptions = financingTypesFor({ current: details.financingType })
+        .filter((t) => !!t.company === isCompany);
 
     // Whether the client had already submitted (or had docs approved) for the
     // previous type — drives the reinforced modal copy and the reopen behaviour.
@@ -5394,6 +5820,7 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcqu
             down_payment: formatToTwoDecimals(formData.downPayment),
             loan_capital: formatToTwoDecimals(formData.loanCapital),
             acquisition_value: formatToTwoDecimals(formData.acquisitionValue),
+            ...companyPayload(),
             log_type_change: false, // a revert/cancel is never logged
         }, {
             preserveScroll: true,
@@ -5435,6 +5862,7 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcqu
                 down_payment: formatToTwoDecimals(formData.downPayment),
                 loan_capital: formatToTwoDecimals(formData.loanCapital),
                 acquisition_value: formatToTwoDecimals(formData.acquisitionValue),
+                ...companyPayload(),
                 // Log the change now only if it's final (no resend modal will follow,
                 // which would log its own entry).
                 log_type_change: typeChanged && !willPromptResend,
@@ -5476,20 +5904,20 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcqu
     };
 
     return (
-        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below relative">
+        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-sm relative">
             <div className="flex justify-between items-center mb-6">
-                <h3 className="text-primary font-extrabold text-base sm:text-lg">Detalhes</h3>
+                <h2 className="text-xl font-bold text-neutral-900">Detalhes</h2>
                 <div className="flex items-center gap-2">
                     {canEdit && (
-                        <button
+                        <Button
                             onClick={isEditing ? handleSave : handleEdit}
                             disabled={isSaving}
-                            className="bg-accent text-black px-4 py-2 rounded-lg text-sm font-medium hover:bg-accent/90 transition-colors disabled:opacity-50"
+                            variant="primary" size="md"
                         >
                             {isSaving ? "A guardar..." : (isEditing ? "Guardar" : "Editar")}
-                        </button>
+                        </Button>
                     )}
-                    <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent p-1" title={collapsed ? "Expandir" : "Recolher"}>
+                    <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent-ink p-1" title={collapsed ? "Expandir" : "Recolher"}>
                         <FaChevronDown className={`transition-transform ${collapsed ? "-rotate-90" : ""}`} />
                     </button>
                 </div>
@@ -5497,7 +5925,7 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcqu
 
             <div className={`space-y-4 ${collapsed ? 'hidden' : ''}`}>
                 <div>
-                    <label className="block text-sm font-bold text-gray-700 mb-2">
+                    <label className="block text-sm font-bold text-neutral-700 mb-2">
                         Tipo de Financiamento
                     </label>
                     {isEditing && (
@@ -5505,12 +5933,12 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcqu
                             value={formData.financingType}
                             onChange={(e) => setFormData({ ...formData, financingType: e.target.value })}
                             required
-                            disabled={!!typeLockedReason}
+                            disabled={!!typeLockedReason || isCompany}
                             title={typeLockedReason || undefined}
-                            className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary bg-white disabled:bg-gray-100 disabled:text-gray-500"
+                            className={cn(fieldClass(), "w-full")}
                         >
                             <option value="" disabled>Selecione o tipo de financiamento</option>
-                            {FINANCING_TYPES.map((t) => (
+                            {typeOptions.map((t) => (
                                 <option key={t.value} value={t.value}>{t.label}</option>
                             ))}
                         </select>
@@ -5518,24 +5946,61 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcqu
                     {/* LF-100475: sem o direito de etapa o tipo não muda depois da
                         documentação submetida (o servidor também recusa). */}
                     {isEditing && typeLockedReason && (
-                        <p className="mt-2 text-xs text-gray-600">{typeLockedReason}</p>
+                        <p className="mt-2 text-xs text-neutral-700">{typeLockedReason}</p>
+                    )}
+                    {isEditing && isCompany && !typeLockedReason && (
+                        <p className="mt-2 text-xs text-gray-600">
+                            O tipo de um crédito a empresa é escolhido ao criar o processo e não pode ser trocado.
+                        </p>
                     )}
                     {isEditing && isLegacyDocsNoResend && (
-                        <p className="mt-2 text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-md px-3 py-2">
+                        <p className="mt-2 text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
                             ⚠️ Processo anterior ao pedido de documentos online. Ao alterar o tipo, o pedido
                             de documentos <strong>não é reenviado automaticamente</strong> — contacte o cliente
                             para atualizar a documentação.
                         </p>
                     )}
                     {!isEditing && (
-                        <div className="w-full px-4 py-2 bg-gray-100 rounded-lg text-gray-700 min-h-[38px] flex items-center">
+                        <div className="w-full px-4 py-2 bg-neutral-100 rounded-lg text-neutral-700 min-h-[38px] flex items-center">
                             {financingTypeLabel(details.financingType) || '\u00A0'}
                         </div>
                     )}
                 </div>
 
+                {isCompany && (
+                    <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                        {[
+                            { key: 'companyName', label: 'Empresa', type: 'text' },
+                            { key: 'companyNif', label: 'NIF da empresa', type: 'text', inputMode: 'numeric', maxLength: 9 },
+                            { key: 'companyEmail', label: 'Email da empresa', type: 'email' },
+                        ].map(({ key, label, ...input }) => (
+                            <div key={key} className="min-w-0">
+                                <label htmlFor={`details-${key}`} className="block text-sm font-bold text-gray-700 mb-2">
+                                    {label}
+                                </label>
+                                {isEditing && canEditAcquisition ? (
+                                    <input
+                                        id={`details-${key}`}
+                                        {...input}
+                                        value={formData[key]}
+                                        onChange={(e) => setFormData({
+                                            ...formData,
+                                            [key]: key === 'companyNif' ? e.target.value.replace(/\D/g, '').slice(0, 9) : e.target.value,
+                                        })}
+                                        className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary"
+                                    />
+                                ) : (
+                                    <div className={`w-full px-4 py-2 bg-gray-100 rounded-lg text-gray-700 min-h-[38px] flex items-center ${key === 'companyEmail' ? 'break-all' : 'break-words'}`}>
+                                        {details[key] || '\u00A0'}
+                                    </div>
+                                )}
+                            </div>
+                        ))}
+                    </div>
+                )}
+
                 <div>
-                    <label className="block text-sm font-bold text-gray-700 mb-2">
+                    <label className="block text-sm font-bold text-neutral-700 mb-2">
                         Notas sobre o processo
                     </label>
                     {isEditing ? (
@@ -5543,17 +6008,17 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcqu
                             value={formData.notes}
                             onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
                             rows={4}
-                            className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary"
+                            className={cn(fieldClass({ multiline: true }), "w-full")}
                         />
                     ) : (
-                        <div className="w-full px-4 py-2 bg-gray-100 rounded-lg text-gray-700 min-h-[100px] flex items-start">
+                        <div className="w-full px-4 py-2 bg-neutral-100 rounded-lg text-neutral-700 min-h-[100px] flex items-start">
                             {details.notes || '\u00A0'}
                         </div>
                     )}
                 </div>
 
                 <div className="mb-4">
-                    <label className="block text-sm font-bold text-gray-700 mb-2">
+                    <label className="block text-sm font-bold text-neutral-700 mb-2">
                         Valor de Aquisição
                     </label>
                     {isEditing && canEditAcquisition ? (
@@ -5572,18 +6037,18 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcqu
                                 }
                                 setFormData({ ...formData, acquisitionValue: value });
                             }}
-                            className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-accent"
+                            className={cn(fieldClass(), "w-full")}
                         />
                     ) : (
-                        <div className="w-full px-4 py-2 bg-gray-100 rounded-lg text-gray-700 min-h-[38px] flex items-center">
+                        <div className="w-full px-4 py-2 bg-neutral-100 rounded-lg text-neutral-700 min-h-[38px] flex items-center">
                             {details.acquisitionValue || ' '}
                         </div>
                     )}
                     {isEditing && !canEditAcquisition && (
-                        <p className="text-xs text-gray-400 mt-1">Só editável pela Gestão de Crédito.</p>
+                        <p className="text-xs text-neutral-600 mt-1">Só editável pela Gestão de Crédito.</p>
                     )}
                     {details.acquisitionValueSubmitted && (
-                        <p className="text-xs text-gray-400 mt-1">
+                        <p className="text-xs text-neutral-600 mt-1">
                             Submetido pelo consultor: {details.acquisitionValueSubmitted}
                         </p>
                     )}
@@ -5591,7 +6056,7 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcqu
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
-                        <label className="block text-sm font-bold text-gray-700 mb-2">
+                        <label className="block text-sm font-bold text-neutral-700 mb-2">
                             Valor de Entrada
                         </label>
                         {isEditing ? (
@@ -5611,17 +6076,17 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcqu
                                     }
                                     setFormData({ ...formData, downPayment: value });
                                 }}
-                                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-accent"
+                                className={cn(fieldClass(), "w-full")}
                             />
                         ) : (
-                        <div className="w-full px-4 py-2 bg-gray-100 rounded-lg text-gray-700 min-h-[38px] flex items-center">
+                        <div className="w-full px-4 py-2 bg-neutral-100 rounded-lg text-neutral-700 min-h-[38px] flex items-center">
                             {details.downPayment || '\u00A0'}
                         </div>
                         )}
                     </div>
 
                     <div>
-                        <label className="block text-sm font-bold text-gray-700 mb-2">
+                        <label className="block text-sm font-bold text-neutral-700 mb-2">
                             Capital de Empréstimo
                         </label>
                         {isEditing ? (
@@ -5641,10 +6106,10 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcqu
                                     }
                                     setFormData({ ...formData, loanCapital: value });
                                 }}
-                                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-accent"
+                                className={cn(fieldClass(), "w-full")}
                             />
                         ) : (
-                            <div className="w-full px-4 py-2 bg-gray-100 rounded-lg text-gray-700 min-h-[38px] flex items-center">
+                            <div className="w-full px-4 py-2 bg-neutral-100 rounded-lg text-neutral-700 min-h-[38px] flex items-center">
                                 {details.loanCapital || '\u00A0'}
                             </div>
                         )}
@@ -5656,28 +6121,28 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcqu
                 there's always a record of when/who changed the type. Collapsed by
                 default; only shown when there's at least one change. */}
             {typeChangeHistory.length > 0 && (
-                <div className="mt-6 pt-4 border-t border-gray-100">
+                <div className="mt-6 pt-4 border-t border-neutral-100">
                     <button
                         type="button"
                         onClick={() => setHistoryExpanded((v) => !v)}
                         aria-expanded={historyExpanded}
-                        className="w-full flex items-center justify-between text-left text-sm font-bold text-gray-700 hover:text-gray-900"
+                        className="w-full flex items-center justify-between text-left text-sm font-bold text-neutral-700 hover:text-neutral-900"
                     >
                         <span>Histórico de alterações ({typeChangeHistory.length})</span>
-                        <FaChevronDown className={`w-3 h-3 text-gray-400 transition-transform ${historyExpanded ? 'rotate-180' : ''}`} />
+                        <FaChevronDown className={`w-3 h-3 text-neutral-600 transition-transform ${historyExpanded ? 'rotate-180' : ''}`} />
                     </button>
                     {historyExpanded && (
                         <ul className="space-y-2 mt-3">
                             {typeChangeHistory.map((h, i) => (
-                                <li key={i} className="text-sm text-gray-600 flex flex-col sm:flex-row sm:items-center sm:gap-2">
-                                    <span className="text-xs text-gray-400 whitespace-nowrap">
+                                <li key={i} className="text-sm text-neutral-700 flex flex-col sm:flex-row sm:items-center sm:gap-2">
+                                    <span className="text-xs text-neutral-600 whitespace-nowrap">
                                         {h.at_formatted}{h.by_name ? ` · ${h.by_name}` : ''}
                                     </span>
-                                    <span className="text-gray-800">
-                                        {h.label && <span className="text-xs font-semibold text-gray-500 mr-1">{h.label}:</span>}
-                                        {(h.from || '—')} <span className="text-gray-400">→</span> <strong>{h.to || '—'}</strong>
+                                    <span className="text-neutral-800">
+                                        {h.label && <span className="text-xs font-semibold text-neutral-600 mr-1">{h.label}:</span>}
+                                        {(h.from || '—')} <span className="text-neutral-600">→</span> <strong>{h.to || '—'}</strong>
                                         {h.resent && (
-                                            <span className="ml-2 text-xs text-gray-400">(documentos reenviados)</span>
+                                            <span className="ml-2 text-xs text-neutral-600">(documentos reenviados)</span>
                                         )}
                                     </span>
                                 </li>
@@ -5691,13 +6156,17 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcqu
                 Mandatory outcome: either change the type AND resend, or cancel and
                 revert the type — never leave it half-done. Backdrop click does not
                 dismiss (must choose). */}
-            {resendModalOpen && (
-                <div
-                    className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
-                >
-                    <div className="bg-white rounded-xl p-6 sm:p-8 max-w-lg w-full shadow-xl">
-                        <h3 className="text-lg font-bold text-gray-900 mb-2">Tipo de financiamento alterado</h3>
-                        <p className="text-sm text-gray-600 mb-4">
+            {/* closeable={false}: nem o Esc nem o clique fora fecham — é preciso
+                escolher uma das duas saídas. */}
+            <Modal
+                show={resendModalOpen}
+                closeable={false}
+                maxWidth="lg"
+                labelledBy="type-change-resend-title"
+            >
+                    <div className="p-6 sm:p-8">
+                        <h2 id="type-change-resend-title" className="text-xl font-bold text-neutral-900 mb-2">Tipo de financiamento alterado</h2>
+                        <p className="text-sm text-neutral-700 mb-4">
                             {docsAlreadySubmitted ? (
                                 <>O cliente já tinha submetido documentos para o tipo anterior. Ao confirmar,
                                 o pedido será <strong>reaberto</strong> e reenviado, e o cliente terá de submeter a
@@ -5710,26 +6179,25 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcqu
                             )}
                         </p>
                         <div className="flex justify-end gap-2 mt-4">
-                            <button
+                            <Button variant="secondary"
                                 type="button"
                                 onClick={handleCancelTypeChange}
                                 disabled={isResending}
-                                className="px-4 py-2 rounded-md border border-gray-300 text-gray-700 text-sm font-semibold hover:bg-gray-50 disabled:opacity-50"
+
                             >
                                 Cancelar
-                            </button>
-                            <button
+                            </Button>
+                            <Button
                                 type="button"
                                 onClick={handleResendForTypeChange}
                                 disabled={isResending}
-                                className="px-4 py-2 rounded-md bg-accent text-black text-sm font-semibold hover:bg-accent/90 disabled:opacity-50"
+                                variant="primary" size="md"
                             >
                                 {isResending ? 'A processar…' : 'Confirmar e reenviar'}
-                            </button>
+                            </Button>
                         </div>
                     </div>
-                </div>
-            )}
+            </Modal>
         </div>
     );
 }
@@ -5743,15 +6211,15 @@ function EmailLogCard({ logs = [] }) {
     const visibleLogs = expanded ? logs : logs.slice(0, 5);
 
     return (
-        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
+        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-sm">
             <div className="flex items-center justify-between mb-4">
-                <h3 className="text-primary font-extrabold text-base sm:text-lg">Emails enviados</h3>
-                <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent p-1" title={collapsed ? "Expandir" : "Recolher"}>
+                <h2 className="text-xl font-bold text-neutral-900">Emails enviados</h2>
+                <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent-ink p-1" title={collapsed ? "Expandir" : "Recolher"}>
                     <FaChevronDown className={`transition-transform ${collapsed ? "-rotate-90" : ""}`} />
                 </button>
             </div>
             {!collapsed && (logs.length === 0 ? (
-                <p className="text-sm text-gray-500">
+                <p className="text-sm text-neutral-600">
                     Ainda não foi registado o envio de emails neste processo. (O registo abrange apenas emails enviados após a ativação desta funcionalidade.)
                 </p>
             ) : (
@@ -5759,23 +6227,23 @@ function EmailLogCard({ logs = [] }) {
                     <div className="space-y-2">
                         {visibleLogs.map((log) => (
                             <div key={log.id} className={`flex flex-col sm:flex-row sm:items-start gap-1 sm:gap-3 rounded-lg px-3 py-2 ${
-                                log.failed ? 'bg-red-50 border border-red-200' : 'bg-gray-50'
+                                log.failed ? 'bg-red-50 border border-red-200' : 'bg-neutral-50'
                             }`}>
-                                <span className="text-xs text-gray-500 whitespace-nowrap sm:w-28">{log.sent_at_formatted}</span>
+                                <span className="text-xs text-neutral-600 whitespace-nowrap sm:w-28">{log.sent_at_formatted}</span>
                                 <div className="flex-1 min-w-0">
-                                    <p className="text-sm font-semibold text-gray-800 truncate">{log.type_name}</p>
+                                    <p className="text-sm font-semibold text-neutral-800 truncate">{log.type_name}</p>
                                     {/* Qual foi o email, não só de que tipo era
                                         (LF-1085) — é este registo que a Mida lê
                                         para saber o que já foi comunicado. */}
                                     {log.subject && (
-                                        <p className="text-xs font-medium text-gray-700 truncate" title={log.subject}>{log.subject}</p>
+                                        <p className="text-xs font-medium text-neutral-700 truncate" title={log.subject}>{log.subject}</p>
                                     )}
                                     {/* O mesmo leitor da Comunicação com os Bancos
                                         (LF-100174): o resumo tem agora até 1000
                                         caracteres com parágrafos, e um line-clamp-2
                                         só os mostrava no tooltip do rato. */}
-                                    <MessagePreview text={log.body_preview} className="text-xs text-gray-500" />
-                                    <p className="text-[11px] text-gray-400 truncate">
+                                    <MessagePreview text={log.body_preview} className="text-xs text-neutral-600" />
+                                    <p className="text-xs text-neutral-600 truncate">
                                         Para: {log.recipient_name ? `${log.recipient_name} — ` : ''}{log.recipient_email}
                                     </p>
                                     {/* Porque é que NÃO saiu — mensagem do relay,
@@ -5785,7 +6253,7 @@ function EmailLogCard({ logs = [] }) {
                                         sabe se corrige o email do titular, se liga
                                         ao cliente, ou se é configuração. */}
                                     {log.failed && log.error && (
-                                        <p className="text-[11px] font-medium text-red-700 break-words" title={log.error}>
+                                        <p className="text-xs font-medium text-danger break-words" title={log.error}>
                                             Não foi enviado: {log.error}
                                             {log.attempts > 1 ? ` (${log.attempts} tentativas)` : ''}
                                         </p>
@@ -5796,7 +6264,7 @@ function EmailLogCard({ logs = [] }) {
                                         partir do mapa. Sem isto dois envios do
                                         mesmo processo liam-se igual. */}
                                     {log.insurance_attachment && log.insurance_attachment !== 'none' && (
-                                        <p className="text-[11px] text-gray-500 truncate"
+                                        <p className="text-xs text-neutral-600 truncate"
                                             title={log.insurance_attachment_name || undefined}>
                                             Simulação de seguro: {log.insurance_attachment === 'uploaded'
                                                 ? `ficheiro carregado pela Gestora de Crédito${log.insurance_attachment_name ? ` (${log.insurance_attachment_name})` : ''}`
@@ -5804,22 +6272,22 @@ function EmailLogCard({ logs = [] }) {
                                         </p>
                                     )}
                                     {log.insurance_attachment === 'none' && (
-                                        <p className="text-[11px] text-gray-400 truncate">Sem simulação de seguro em anexo.</p>
+                                        <p className="text-xs text-neutral-600 truncate">Sem simulação de seguro em anexo.</p>
                                     )}
                                 </div>
                                 {/* Um envio que não saiu (LF-1118) não pode
                                     ler-se como mais um email enviado. */}
                                 {log.failed && (
-                                    <span className="text-[11px] font-bold px-2 py-1 rounded-full whitespace-nowrap bg-red-100 text-red-700">
+                                    <span className="text-xs font-bold px-2 py-1 rounded-full whitespace-nowrap bg-red-100 text-danger">
                                         Falhou
                                     </span>
                                 )}
                                 {/* Um lembrete disparado pela equipa não tem
                                     calendário, por isso só sai o dia. */}
                                 {(log.is_manual || log.reminder_day != null) && (
-                                    <span className={`text-[11px] font-bold px-2 py-1 rounded-full whitespace-nowrap ${
+                                    <span className={`text-xs font-bold px-2 py-1 rounded-full whitespace-nowrap ${
                                         log.is_manual ? 'bg-blue-100 text-blue-700'
-                                            : log.is_final_day ? 'bg-red-100 text-red-700'
+                                            : log.is_final_day ? 'bg-red-100 text-danger'
                                             : 'bg-amber-100 text-amber-700'
                                     }`}>
                                         {log.is_manual
@@ -5836,7 +6304,7 @@ function EmailLogCard({ logs = [] }) {
                         <button
                             type="button"
                             onClick={() => setExpanded((v) => !v)}
-                            className="mt-3 text-sm font-semibold text-primary hover:underline"
+                            className="mt-3 text-sm font-semibold text-neutral-800 hover:underline"
                         >
                             {expanded ? 'Mostrar menos' : `Mostrar todos (${logs.length})`}
                         </button>
@@ -5854,16 +6322,17 @@ function EmailLogCard({ logs = [] }) {
 // Meta's 24h customer-service window (anchored on the client's last message) —
 // outside it, only pre-approved templates are allowed, and the hint says so.
 const WHATSAPP_STATUS_STYLES = {
-    queued:    { label: 'Em fila',   className: 'bg-gray-100 text-gray-600' },
+    queued:    { label: 'Em fila',   className: 'bg-neutral-100 text-neutral-700' },
     sent:      { label: 'Enviado',   className: 'bg-blue-100 text-blue-700' },
-    delivered: { label: 'Entregue',  className: 'bg-emerald-100 text-emerald-700' },
-    read:      { label: 'Lido',      className: 'bg-green-100 text-green-700' },
-    failed:    { label: 'Falhou',    className: 'bg-red-100 text-red-700' },
+    delivered: { label: 'Entregue',  className: 'bg-emerald-100 text-success' },
+    read:      { label: 'Lido',      className: 'bg-green-100 text-success' },
+    failed:    { label: 'Falhou',    className: 'bg-red-100 text-danger' },
+    not_sent_test: { label: 'Não enviado (ambiente de testes)', className: 'bg-amber-100 text-amber-700' },
 };
 
 // Hints for every reply_state except 'ok' (server-computed; the server is the
 // gate — this is only the explanation shown instead of the reply box).
-function whatsappReplyHint(meta) {
+function whatsappReplyHint(meta, nouns = holderNounsFor(null)) {
     switch (meta?.reply_state) {
         case 'disabled':
             return 'O envio por WhatsApp está desligado nas Definições de Email.';
@@ -5878,22 +6347,22 @@ function whatsappReplyHint(meta) {
         // a resposta em texto livre, e um modelo nunca se dispara daqui. Traduzir
         // os keys para português deixava a lista legível e na mesma inútil.
         case 'no_conversation':
-            return 'O cliente ainda não escreveu neste processo. Só é possível escrever-lhe texto livre nas 24 horas seguintes a uma mensagem dele — é uma regra da Meta, não uma definição nossa. As mensagens automáticas do processo continuam a sair normalmente; para falar com ele agora, usa o email ou o telefone no cartão do titular.';
+            return `O cliente ainda não escreveu neste processo. Só é possível escrever-lhe texto livre nas 24 horas seguintes a uma mensagem dele — é uma regra da Meta, não uma definição nossa. As mensagens automáticas do processo continuam a sair normalmente; para falar com ele agora, usa o email ou o telefone no cartão do ${nouns.one}.`;
         case 'window_closed':
-            return `A janela de 24 horas fechou${meta?.window_expires_at_formatted ? ` (terminou a ${meta.window_expires_at_formatted})` : ''} e só reabre quando o cliente voltar a escrever. As mensagens automáticas do processo continuam a sair normalmente; para falar com ele agora, usa o email ou o telefone no cartão do titular.`;
+            return `A janela de 24 horas fechou${meta?.window_expires_at_formatted ? ` (terminou a ${meta.window_expires_at_formatted})` : ''} e só reabre quando o cliente voltar a escrever. As mensagens automáticas do processo continuam a sair normalmente; para falar com ele agora, usa o email ou o telefone no cartão do ${nouns.one}.`;
         // Escreveu o 2.º titular, e só ele. O canal fala com o 1.º titular, por
         // isso não há para onde responder aqui — mas a mensagem está no fio e
         // tem de ser respondida por alguma via.
         case 'second_holder_only':
-            return 'Quem escreveu foi o 2.º titular. O WhatsApp do processo é o do 1.º titular, por isso a resposta não pode sair por aqui — responde-lhe por email ou telefone, pelo cartão do titular.';
+            return `Quem escreveu foi o ${nouns.second}. O WhatsApp do processo é o do ${nouns.first}, por isso a resposta não pode sair por aqui — responde-lhe por email ou telefone, pelo cartão do ${nouns.one}.`;
         case 'no_opt_in':
-            return 'O cliente ainda não autorizou o WhatsApp, por isso não é possível responder-lhe aqui. Pode autorizar ao assinar o RGPD; se te deu autorização por outra via, regista-a no cartão do titular.';
+            return `O cliente ainda não autorizou o WhatsApp, por isso não é possível responder-lhe aqui. Pode autorizar ao assinar o RGPD; se te deu autorização por outra via, regista-a no cartão do ${nouns.one}.`;
         // A conversa foi aberta por um número que não é o contacto atual do
         // titular — ou o contacto foi corrigido depois de o cliente escrever,
         // ou a mensagem nunca foi do cliente. Responder por ali mandaria os
         // dados do processo para o telemóvel errado.
         case 'phone_mismatch':
-            return 'O número que iniciou esta conversa não corresponde ao telefone do titular no processo, por isso a resposta está bloqueada — para não responder à pessoa errada. Confirma o contacto no cartão do titular.';
+            return `O número que iniciou esta conversa não corresponde ao telefone do ${nouns.one} no processo, por isso a resposta está bloqueada — para não responder à pessoa errada. Confirma o contacto no cartão do ${nouns.one}.`;
         default:
             return null;
     }
@@ -5911,7 +6380,7 @@ function WhatsAppSamePhoneNotice({ meta = null }) {
             {others.map((p, i) => (
                 <span key={p.id}>
                     {i > 0 && ", "}
-                    <a href={creditRoute("process.detail", { processId: p.id })} className="font-bold underline underline-offset-2">{p.number}</a>{" "}
+                    <a href={creditRoute("process.detail", { processId: p.key || p.id })} className="font-bold underline underline-offset-2">{p.number}</a>{" "}
                     ({p.stage})
                 </span>
             ))}
@@ -5925,11 +6394,23 @@ function WhatsAppSamePhoneNotice({ meta = null }) {
 // next to Email and Site, instead of in a second composer hidden inside this
 // panel. What stays here is the explanation of WHY the channel is unavailable,
 // which is the question this panel can answer and the notes card cannot.
-function WhatsAppLogCard({ logs = [], meta = null, proposalId = null, saveCategoryOptions = [], holderOptions = [] }) {
+function WhatsAppLogCard({ logs = [], meta = null, proposalId = null, userId = null, saveCategoryOptions = [], holderOptions = [] }) {
+    const holderNouns = useHolderNouns();
     const [expanded, setExpanded] = useState(false);
+    // LF-1477: painel minimizável; preferência por utilizador (todos os processos).
+    const [panelCollapsed, setPanelCollapsed] = useState(() => loadCollapsed(typeof window !== 'undefined' ? window.localStorage : null, userId, logs.length));
+    const seenIds = useRef(new Set(logs.map((l) => l.id)));
+    useEffect(() => { if (!panelCollapsed) seenIds.current = new Set(logs.map((l) => l.id)); }, [panelCollapsed, logs]);
+    const unseen = panelCollapsed ? unseenInbound(logs, seenIds.current) : 0;
+    const togglePanel = () => {
+        const next = !panelCollapsed;
+        setPanelCollapsed(next);
+        saveCollapsed(typeof window !== 'undefined' ? window.localStorage : null, userId, next);
+    };
+    const countLabel = `${logs.length} ${logs.length === 1 ? 'mensagem' : 'mensagens'}`;
     // Thread is oldest→newest; when collapsed show the most recent 10.
     const visibleLogs = expanded ? logs : logs.slice(-10);
-    const hint = whatsappReplyHint(meta);
+    const hint = whatsappReplyHint(meta, holderNouns);
 
     // LF-1462: o sino liga a #conversa-whatsapp — a conversa fica bem abaixo do
     // topo do processo. Só ao montar, e só se o endereço pedir este painel.
@@ -5940,10 +6421,26 @@ function WhatsAppLogCard({ logs = [], meta = null, proposalId = null, saveCatego
     }, []);
 
     return (
-        <div id="conversa-whatsapp" className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
-            <h3 className="text-primary font-extrabold text-base sm:text-lg mb-4">
-                Conversa WhatsApp
-            </h3>
+        <div id="conversa-whatsapp" className="bg-white rounded-2xl p-4 sm:p-6 shadow-sm">
+            <div className={`flex items-center justify-between gap-2 ${panelCollapsed ? '' : 'mb-4'}`}>
+                <h2 className="text-xl font-bold text-neutral-900">
+                    Conversa WhatsApp
+                    {logs.length > 0 && (
+                        <span className="ml-2 text-xs font-normal text-gray-500">
+                            {panelCollapsed && logs[logs.length - 1]?.sent_at_formatted ? `${logs[logs.length - 1].sent_at_formatted} · ` : ''}{countLabel}
+                        </span>
+                    )}
+                    {unseen > 0 && (
+                        <span className="ml-2 rounded-full bg-emerald-600 px-2 py-0.5 text-[11px] font-bold text-white" data-testid="whatsapp-unseen">
+                            {unseen} {unseen === 1 ? 'nova' : 'novas'}
+                        </span>
+                    )}
+                </h2>
+                <button type="button" onClick={togglePanel} className="text-accent p-1" title={panelCollapsed ? 'Expandir' : 'Recolher'} aria-expanded={!panelCollapsed} aria-controls="conversa-whatsapp-corpo">
+                    <FaChevronDown className={`transition-transform ${panelCollapsed ? '-rotate-90' : ''}`} />
+                </button>
+            </div>
+            <div id="conversa-whatsapp-corpo" hidden={panelCollapsed}>
 
             {/* O mesmo número em mais do que um processo aberto — o cliente que
                 volta para um segundo crédito, ou um casal com um telemóvel. A
@@ -5958,7 +6455,7 @@ function WhatsAppLogCard({ logs = [], meta = null, proposalId = null, saveCatego
                     {meta.other_processes_same_phone.map((p, i) => (
                         <span key={p.id}>
                             {i > 0 && ", "}
-                            <a href={creditRoute("process.detail", { processId: p.id })} className="font-bold underline underline-offset-2">
+                            <a href={creditRoute("process.detail", { processId: p.key || p.id })} className="font-bold underline underline-offset-2">
                                 {p.number}
                             </a>{" "}
                             ({p.stage})
@@ -5968,7 +6465,7 @@ function WhatsAppLogCard({ logs = [], meta = null, proposalId = null, saveCatego
                 </div>
             )}
             {logs.length === 0 ? (
-                <p className="text-sm text-gray-500">
+                <p className="text-sm text-neutral-600">
                     Ainda não há mensagens WhatsApp neste processo. (Requer a integração ativa e o consentimento do cliente.)
                 </p>
             ) : (
@@ -5977,7 +6474,7 @@ function WhatsAppLogCard({ logs = [], meta = null, proposalId = null, saveCatego
                         <button
                             type="button"
                             onClick={() => setExpanded((v) => !v)}
-                            className="mb-3 text-sm font-semibold text-primary hover:underline"
+                            className="mb-3 text-sm font-semibold text-neutral-800 hover:underline"
                         >
                             {expanded ? 'Mostrar menos' : `Mostrar conversa completa (${logs.length})`}
                         </button>
@@ -5997,16 +6494,16 @@ function WhatsAppLogCard({ logs = [], meta = null, proposalId = null, saveCatego
                                 : (log.type_key === 'manual_reply' ? 'Resposta manual' : log.type_name);
                             return (
                                 <div key={log.id} className={`flex ${isInbound ? 'justify-start' : 'justify-end'}`}>
-                                    <div className={`max-w-[85%] sm:max-w-[70%] rounded-xl px-3 py-2 ${isInbound ? 'bg-gray-100' : 'bg-emerald-50'}`}>
-                                        <p className="text-[11px] font-bold text-gray-500 mb-0.5">
+                                    <div className={`max-w-[85%] sm:max-w-[70%] rounded-2xl px-3 py-2 ${isInbound ? 'bg-neutral-100' : 'bg-emerald-50'}`}>
+                                        <p className="text-xs font-bold text-neutral-600 mb-0.5">
                                             {heading}
                                             {!isInbound && who && <span className="font-normal"> (para {who})</span>}
                                             <span className="font-normal"> · {log.phone}</span>
                                         </p>
                                         {log.body ? (
-                                            <p className="text-sm text-gray-800 whitespace-pre-wrap break-words">{log.body}</p>
+                                            <p className="text-sm text-neutral-800 whitespace-pre-wrap break-words">{log.body}</p>
                                         ) : log.media ? null : (
-                                            <p className="text-sm text-gray-500 italic">{isInbound ? 'Mensagem sem texto' : `Modelo: ${log.type_name || log.type_key}`}</p>
+                                            <p className="text-sm text-neutral-600 italic">{isInbound ? 'Mensagem sem texto' : `Modelo: ${log.type_name || log.type_key}`}</p>
                                         )}
                                         {/* O ficheiro da mensagem (LF-100371). */}
                                         <WhatsAppMedia
@@ -6016,7 +6513,7 @@ function WhatsAppLogCard({ logs = [], meta = null, proposalId = null, saveCatego
                                             categoryOptions={saveCategoryOptions}
                                             holderOptions={holderOptions}
                                         />
-                                        <p className="text-[11px] text-gray-500 mt-1 flex items-center gap-2 justify-end">
+                                        <p className="text-xs text-neutral-600 mt-1 flex items-center gap-2 justify-end">
                                             <span>{log.sent_at_formatted}</span>
                                             {!isInbound && (
                                                 <span className={`font-bold px-1.5 py-0.5 rounded-full ${status.className}`}>
@@ -6034,7 +6531,7 @@ function WhatsAppLogCard({ logs = [], meta = null, proposalId = null, saveCatego
 
             {/* The window is open: say so and point to where one writes. */}
             {meta?.reply_state === 'ok' ? (
-                <p className="mt-4 border-t border-gray-100 pt-4 text-xs text-gray-500">
+                <p className="mt-4 border-t border-neutral-100 pt-4 text-xs text-neutral-600">
                     Podes escrever ao cliente em <strong>Notas sobre o processo</strong>, atribuindo
                     a nota ao Cliente e escolhendo a via <strong>WhatsApp</strong>
                     {meta?.can_attach ? ' (com um PDF ou uma imagem em anexo, se quiseres)' : ''}
@@ -6043,8 +6540,9 @@ function WhatsAppLogCard({ logs = [], meta = null, proposalId = null, saveCatego
                         : '.'}
                 </p>
             ) : hint ? (
-                <p className="mt-4 border-t border-gray-100 pt-4 text-xs text-gray-500">{hint}</p>
+                <p className="mt-4 border-t border-neutral-100 pt-4 text-xs text-neutral-600">{hint}</p>
             ) : null}
+            </div>
         </div>
     );
 }
@@ -6082,9 +6580,9 @@ function DevReminderDebugCard({ proposalId }) {
 
     return (
         <div className="bg-amber-50 border-2 border-dashed border-amber-400 rounded-2xl p-4 sm:p-6">
-            <h3 className="text-amber-800 font-extrabold text-base sm:text-lg mb-1">
+            <h2 className="text-xl font-bold text-neutral-900 mb-1">
                 🛠️ DEV — Simulador de lembretes
-            </h3>
+            </h2>
             <p className="text-xs text-amber-700 mb-4">
                 Recua a data de envio ({window_ === 'rgpd' ? 'consentimentos RGPD pendentes' : 'pedido de documentos'}) para simular o dia N da janela e corre os comandos reais de lembrete/expiração para este processo. Apenas visível fora de produção.
             </p>
@@ -6094,7 +6592,7 @@ function DevReminderDebugCard({ proposalId }) {
                     <select
                         value={window_}
                         onChange={(e) => setWindow(e.target.value)}
-                        className="block mt-1 w-full max-w-full rounded-lg border-amber-300 text-sm"
+                        className={cn(fieldClass(), "mt-1 w-full max-w-full")}
                     >
                         <option value="rgpd">RGPD (7 dias — lembretes 2, 4, 6, 7; expira ≥ 8)</option>
                         <option value="docs">Documentos (30 dias a contar do pedido — lembretes 5,10,15,20,25 + 26–30; cancela ≥ 31, incluindo submissões parciais, exceto documentação completa à espera de validação)</option>
@@ -6108,7 +6606,7 @@ function DevReminderDebugCard({ proposalId }) {
                         max="60"
                         value={day}
                         onChange={(e) => setDay(e.target.value)}
-                        className="block mt-1 w-24 rounded-lg border-amber-300 text-sm"
+                        className={cn(fieldClass(), "mt-1 w-24")}
                     />
                 </label>
                 <label className="flex items-center gap-2 text-xs font-bold text-amber-800 pb-2">
@@ -6116,21 +6614,21 @@ function DevReminderDebugCard({ proposalId }) {
                         type="checkbox"
                         checked={reset}
                         onChange={(e) => setReset(e.target.checked)}
-                        className="rounded border-amber-300"
+                        className="rounded-none border-amber-300"
                     />
                     Limpar registo de lembretes desta janela (permite repetir dias)
                 </label>
-                <button
+                <Button
                     type="button"
                     onClick={run}
                     disabled={running}
-                    className="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-sm font-bold disabled:opacity-50"
+                    variant="primary" size="md"
                 >
                     {running ? 'A correr…' : 'Simular dia e disparar'}
-                </button>
+                </Button>
             </div>
             {output && (
-                <pre className="mt-4 text-[11px] leading-relaxed bg-amber-100 text-amber-900 rounded-lg p-3 whitespace-pre-wrap">{output}</pre>
+                <pre className="mt-4 text-xs leading-relaxed bg-amber-100 text-amber-900 rounded-lg p-3 whitespace-pre-wrap">{output}</pre>
             )}
         </div>
     );
@@ -6160,29 +6658,37 @@ const bankShort = (name) => FINE_BANK_SHORT[bankNorm(name)] || (name || "").toUp
 const BANK_COL_ORDER = ["CGD", "BPI", "SANTANDER", "UCI", "CA", "BANKINTER", "NOVOBANCO"];
 
 // Marca uma célula cujo valor foi definido NESTE processo (override) em vez de
-// vir do cadastro global do banco. Com permissão de edição é um botão que repõe
-// o valor global; sem ela, é só a etiqueta.
+// vir da camada de baixo (padrão da gestora ou predefinição da empresa). Com
+// permissão de edição é um botão que repõe o contacto INTEIRO da camada de baixo
+// (LF-1102: o contacto vale por inteiro); sem ela, é só a etiqueta.
 function GestorOverrideMark({ onReset = null }) {
     const label = "definido neste processo";
     if (!onReset) {
-        return <div className="mt-1 text-[10px] text-accent/70 text-center truncate" title={label}>{label}</div>;
+        return <div className="mt-1 text-xs text-accent-ink text-center truncate" title={label}>{label}</div>;
     }
     return (
         <button
             type="button"
             onClick={onReset}
-            title="Repor o valor do cadastro global do banco"
-            className="mt-1 w-full text-[10px] text-accent/70 hover:text-accent text-center truncate"
+            title="Repor o contacto habitual deste banco (padrão da gestora ou predefinição da empresa)"
+            className="mt-1 w-full text-xs text-accent-ink hover:text-accent-ink text-center truncate"
         >
             {label} ✕
         </button>
     );
 }
 
+// LF-1102 — origem do contacto resolvido (BankManagerPrecedence::SOURCE_*).
+const BANK_CONTACT_SOURCE_LABEL = {
+    process: 'definido neste processo',
+    gc: 'padrão da gestora',
+    company: 'predefinição da empresa',
+};
+
 function GestorPill({ value, placeholder, overridden = false }) {
     return (
         <div>
-            <div className={`rounded-lg px-3 py-2 text-center text-sm truncate ${value ? "bg-gray-100 text-gray-800" : "bg-gray-100 text-accent/70"}`} title={value || ""}>
+            <div className={`rounded-lg px-3 py-2 text-center text-sm truncate ${value ? "bg-neutral-100 text-neutral-800" : "bg-neutral-100 text-accent-ink"}`} title={value || ""}>
                 {value || placeholder}
             </div>
             {overridden && <GestorOverrideMark />}
@@ -6190,11 +6696,11 @@ function GestorPill({ value, placeholder, overridden = false }) {
     );
 }
 
-// Campo editável do Gestor Responsável (Nome / Email / Contacto). Grava um
-// override POR PROCESSO (proposal_bank_managers) ao sair do campo (blur) — não
-// toca no cadastro global do banco. O override MANDA sobre o cadastro global
-// (ver mergeBankManager() no ProcessManagementController); apagar o campo limpa
-// o override e a célula volta ao valor global. Só editável pela gestão de
+// Campo editável do Gestor Responsável (Nome / Email / Contacto). Grava POR
+// PROCESSO (proposal_bank_managers) ao sair do campo (blur) — não toca no padrão
+// da gestora nem nas predefinições da empresa. O contacto do processo manda por
+// inteiro (LF-1102, BankManagerPrecedence); apagar um campo devolve-lhe o valor
+// da camada de baixo e o ✕ repõe o contacto todo. Só editável pela gestão de
 // crédito; caso contrário mostra o valor em leitura.
 function GestorCell({ proposalId, bank, field, placeholder, type = "text", canManage }) {
     const [val, setVal] = useState(bank[field] || "");
@@ -6212,13 +6718,23 @@ function GestorCell({ proposalId, bank, field, placeholder, type = "text", canMa
         router.patch(route('process.update-bank-manager', { id: proposalId }), { bank_name: bank.bank_name, [field]: next || null }, {
             preserveScroll: true,
             preserveState: true,
-            onSuccess: () => handleToast({ message: next ? 'Gestor atualizado.' : 'Reposto o valor global.', type: 'success' }),
+            onSuccess: () => handleToast({ message: next ? 'Gestor atualizado.' : 'Reposto o valor habitual.', type: 'success' }),
             onError: (e) => handleToast({ message: 'Não foi possível guardar', description: Object.values(e)[0] || 'Tenta novamente.', type: 'error' }),
             onFinish: () => setSaving(false),
         });
     };
 
-    const reset = () => { setVal(""); persist(""); };
+    // LF-1102: repõe o contacto inteiro deste banco (os três campos).
+    const reset = () => {
+        setSaving(true);
+        router.patch(route('process.update-bank-manager', { id: proposalId }), { bank_name: bank.bank_name, reset: true }, {
+            preserveScroll: true,
+            preserveState: true,
+            onSuccess: () => handleToast({ message: 'Reposto o contacto habitual deste banco.', type: 'success' }),
+            onError: (e) => handleToast({ message: 'Não foi possível repor', description: Object.values(e)[0] || 'Tenta novamente.', type: 'error' }),
+            onFinish: () => setSaving(false),
+        });
+    };
 
     return (
         <div>
@@ -6229,15 +6745,58 @@ function GestorCell({ proposalId, bank, field, placeholder, type = "text", canMa
                 onBlur={() => persist(val.trim())}
                 placeholder={placeholder}
                 disabled={saving}
-                className={`w-full rounded-lg px-3 py-2 text-center text-sm text-gray-800 border-0 focus:ring-2 focus:ring-accent placeholder-accent/60 disabled:opacity-60 ${overridden ? "bg-accent/10 ring-1 ring-accent/30" : "bg-gray-100"}`}
+                className={`w-full rounded-lg px-3 py-2 text-center text-sm text-neutral-800 border-0 focus:ring-2 focus:ring-accent placeholder-accent/60 disabled:opacity-60 ${overridden ? "bg-accent/10 ring-1 ring-accent/30" : "bg-neutral-100"}`}
             />
             {overridden && <GestorOverrideMark onReset={reset} />}
         </div>
     );
 }
 
+// LF-1100 — emails em CC deste banco NESTE processo (um ou mais, separados por
+// vírgula). Seguem em todos os envios do processo para o banco: documentos,
+// envios agendados e lembretes automáticos. Grava ao sair do campo; vazio limpa.
+// Não há CC no cadastro do banco, por isso não há valor global a repor.
+function BankCcCell({ proposalId, bankName, emails = [], canManage }) {
+    const joined = (emails || []).join(", ");
+    const [val, setVal] = useState(joined);
+    const [saving, setSaving] = useState(false);
+    useEffect(() => { setVal(joined); }, [joined]);
+
+    if (!canManage) return <GestorPill value={joined} placeholder="Sem CC" />;
+
+    const persist = (next) => {
+        if (normaliseCcInput(next) === normaliseCcInput(joined)) return; // sem alteração
+        setSaving(true);
+        router.patch(route('process.update-bank-manager-cc', { id: proposalId }), { bank_name: bankName, cc: next || null }, {
+            preserveScroll: true,
+            preserveState: true,
+            onSuccess: () => handleToast({ message: next ? 'CC do banco atualizado.' : 'CC do banco limpo.', type: 'success' }),
+            onError: (e) => {
+                setVal(joined);
+                handleToast({ message: 'Não foi possível guardar o CC', description: Object.values(e)[0] || 'Tenta novamente.', type: 'error' });
+            },
+            onFinish: () => setSaving(false),
+        });
+    };
+
+    return (
+        <input
+            type="text"
+            value={val}
+            onChange={(e) => setVal(e.target.value)}
+            onBlur={() => persist(val.trim())}
+            placeholder="email1, email2"
+            aria-label={`Emails em CC — ${bankName}`}
+            disabled={saving}
+            className={`w-full rounded-lg px-3 py-2 text-center text-sm text-neutral-800 border-0 focus:ring-2 focus:ring-accent placeholder-accent/60 disabled:opacity-60 ${joined ? "bg-accent/10 ring-1 ring-accent/30" : "bg-neutral-100"}`}
+        />
+    );
+}
+
 function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {}, bankChoice = {}, canManage = false, getMapPdfBlob = null, getActiveScenarioIndex = null, aiEnabled = false, onAnalyzeFine = null, fineAnalyzing = false, getInsurancePdfBlob = null, fineError = null, onRetryFine = null, onDismissFineError = null, flushMapSave = null, orphanedBankNames = [], getSendFineWarnings = null }) {
     const [showReport, setShowReport] = useState(false);
+    // LF-1100 — CC por banco deste processo, lido da página (prop processBankCc).
+    const bankCc = usePage().props.processBankCc || {};
     // LF-100233 — colunas sem FINE válida à espera de confirmação no «Enviar»
     // (null = diálogo fechado).
     const [sendFineWarnings, setSendFineWarnings] = useState(null);
@@ -6361,7 +6920,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                 if (fileRef.current) fileRef.current.value = '';
             },
             // A refusal (e.g. the slot changed meanwhile) keeps the dialog open.
-            onError: (e) => handleToast({ message: 'Falha no upload', description: Object.values(e)[0] || 'PDF, máx. 20MB.', type: 'error' }),
+            onError: (e) => handleToast({ message: 'Falha no upload', description: Object.values(e)[0] || 'A FINE tem de ser um ficheiro PDF.', type: 'error' }),
             onFinish: () => setUploading(false),
         });
     };
@@ -6608,10 +7167,10 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
     };
 
     return (
-        <div className="p-4 sm:p-6 border-t border-gray-100">
+        <div className="p-4 sm:p-6 border-t border-neutral-100">
             <div className="flex justify-between items-center mb-4">
-                <h3 className="text-primary font-extrabold text-base sm:text-lg">Bancos Mutuantes</h3>
-                <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent p-1" title={collapsed ? "Expandir" : "Recolher"}>
+                <h2 className="text-xl font-bold text-neutral-900">Bancos Mutuantes</h2>
+                <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent-ink p-1" title={collapsed ? "Expandir" : "Recolher"}>
                     <FaChevronDown className={`transition-transform ${collapsed ? "-rotate-90" : ""}`} />
                 </button>
             </div>
@@ -6630,56 +7189,69 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                 <table className="w-full border-collapse" style={{ maxWidth: `${(ordered.length + 1) * 220}px` }}>
                     <thead>
                         <tr>
-                            <th className="text-left align-bottom font-bold text-gray-900 pb-3 pr-4 w-44">Dados do Gestor Responsável</th>
+                            <th className="text-left align-bottom font-bold text-neutral-900 pb-3 pr-4 w-44">Dados do Gestor Responsável</th>
                             {ordered.map((b) => (
-                                <th key={b.id} className="text-center font-bold text-gray-900 pb-3 px-2 min-w-[110px]">{bankShort(b.bank_name)}</th>
+                                <th key={b.id} className="text-center font-bold text-neutral-900 pb-3 px-2 min-w-[110px]">
+                                    {bankShort(b.bank_name)}
+                                    {/* LF-1102 — de que camada vem o contacto. */}
+                                    <span className="block text-xs font-normal text-neutral-600">{BANK_CONTACT_SOURCE_LABEL[b.source] || ''}</span>
+                                </th>
                             ))}
                         </tr>
                     </thead>
                     <tbody>
+                        {/* LF-1755: o número da L&F em cada banco (Bancos Mutuantes), só leitura. */}
                         <tr>
-                            <td className="text-sm text-gray-700 py-2 pr-4 whitespace-nowrap">Nome</td>
+                            <td className="text-sm text-neutral-700 py-2 pr-4 whitespace-nowrap">Nº interno L&amp;F</td>
+                            {ordered.map((b) => (<td key={b.id} className="px-2 py-2 align-top text-sm font-semibold text-neutral-900">{b.lf_internal_number || <span className="font-normal text-neutral-500">—</span>}</td>))}
+                        </tr>
+                        <tr>
+                            <td className="text-sm text-neutral-700 py-2 pr-4 whitespace-nowrap">Nome</td>
                             {ordered.map((b) => (<td key={b.id} className="px-2 py-2 align-top"><GestorCell proposalId={proposalId} bank={b} field="gestor_nome" placeholder="Nome Apelido" canManage={canManage} /></td>))}
                         </tr>
                         <tr>
-                            <td className="text-sm text-gray-700 py-2 pr-4">Email</td>
+                            <td className="text-sm text-neutral-700 py-2 pr-4">Email</td>
                             {ordered.map((b) => (<td key={b.id} className="px-2 py-2 align-top"><GestorCell proposalId={proposalId} bank={b} field="email" type="email" placeholder="Email" canManage={canManage} /></td>))}
                         </tr>
                         <tr>
-                            <td className="text-sm text-gray-700 py-2 pr-4 whitespace-nowrap">Contacto Telefónico</td>
+                            <td className="text-sm text-neutral-700 py-2 pr-4 whitespace-nowrap">Contacto Telefónico</td>
                             {ordered.map((b) => (<td key={b.id} className="px-2 py-2 align-top"><GestorCell proposalId={proposalId} bank={b} field="gestor_contacto" placeholder="Contacto" canManage={canManage} /></td>))}
+                        </tr>
+                        <tr>
+                            <td className="text-sm text-neutral-700 py-2 pr-4 whitespace-nowrap">CC (um ou mais emails)</td>
+                            {ordered.map((b) => (<td key={b.id} className="px-2 py-2 align-top"><BankCcCell proposalId={proposalId} bankName={b.bank_name} emails={bankCc?.[b.bank_name] || []} canManage={canManage} /></td>))}
                         </tr>
                     </tbody>
                 </table>
-                <p className="mt-2 text-xs text-gray-500">
-                    Preenchido a partir do cadastro global do banco. O que escreveres aqui vale só neste processo.
+                <p className="mt-2 text-xs text-neutral-600">
+                    Preenchido a partir do padrão da gestora do processo ou, sem ele, das predefinições da empresa (Bancos Mutuantes). O que escreveres aqui vale só neste processo.
                 </p>
             </div>
 
             {/* FINES submetidas */}
-            <div className="mt-8 border-t border-gray-100 pt-6">
+            <div className="mt-8 border-t border-neutral-100 pt-6">
                 <div className="flex items-center gap-3 mb-4">
-                    <h3 className="font-black text-lg text-gray-900">FINES submetidas</h3>
-                    <span className="inline-flex items-center justify-center min-w-[24px] h-6 px-1.5 rounded-full bg-accent text-white text-xs font-bold">{fines.length}</span>
+                    <h3 className="text-base font-bold text-neutral-900">FINES submetidas</h3>
+                    <span className="inline-flex items-center justify-center min-w-[24px] h-6 px-1.5 rounded-full bg-accent text-accent-foreground text-xs font-bold">{fines.length}</span>
                 </div>
                 <div className="flex flex-wrap gap-4">
                     {fines.map((f) => (
                         <div key={f.id} className="relative w-28 group">
-                            <a href={f.url} target="_blank" rel="noreferrer" className="block bg-white border border-gray-200 rounded-xl p-3 hover:shadow-md transition-shadow">
+                            <a href={f.url} target="_blank" rel="noreferrer" className="block bg-white border border-neutral-200 rounded-2xl p-3 hover:shadow-lg transition-shadow">
                                 <div className="flex items-center justify-center h-14 mb-2">
-                                    <FaFile className="text-accent w-9 h-9" />
+                                    <FaFile className="text-accent-ink w-9 h-9" />
                                 </div>
-                                <div className="text-center text-xs font-semibold text-gray-800 truncate" title={f.original_name}>{(f.original_name || 'FINE').replace(/\.pdf$/i, '')}</div>
-                                <div className="text-center text-[10px] text-gray-400 truncate">{f.bank_name ? bankShort(f.bank_name) : 'Sem banco'}</div>
+                                <div className="text-center text-xs font-semibold text-neutral-800 truncate" title={f.original_name}>{(f.original_name || 'FINE').replace(/\.pdf$/i, '')}</div>
+                                <div className="text-center text-xs text-neutral-600 truncate">{f.bank_name ? bankShort(f.bank_name) : 'Sem banco'}</div>
                                 {/* LF-100181 — duas FINEs do mesmo banco só se
                                     distinguem pelo cenário; a lista tem de o dizer. */}
-                                <div className="text-center text-[10px] text-gray-500 truncate" title={simFineScenarioLabel(f.scenario_type)}>
+                                <div className="text-center text-xs text-neutral-600 truncate" title={simFineScenarioLabel(f.scenario_type)}>
                                     {f.scenario_label || 'Sem cenário'}{f.scenario_name ? ` · ${f.scenario_name}` : ''}
                                 </div>
                                 {/* LF-100380 — uma oferta a mais do mesmo banco no
                                     mesmo cenário: o nome da coluna dela no mapa. */}
                                 {f.offer_label && (
-                                    <div className="text-center text-[10px] font-semibold text-primary truncate" title={f.offer_label}>
+                                    <div className="text-center text-xs font-semibold text-primary truncate" title={f.offer_label}>
                                         {f.offer_label}
                                     </div>
                                 )}
@@ -6689,7 +7261,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                                     value={f.scenario_type || ''}
                                     onChange={(e) => assignFineScenario(f.id, e.target.value)}
                                     title="Corrigir o cenário desta FINE"
-                                    className="mt-1 w-full rounded-lg px-1 py-1 text-[10px] bg-gray-100 text-gray-700 border-0 focus:ring-2 focus:ring-accent"
+                                    className="mt-1 w-full rounded-lg px-1 py-1 text-xs bg-neutral-100 text-neutral-700 border-0 focus:ring-2 focus:ring-accent"
                                 >
                                     {simFineScenarioOptions().map((o) => (
                                         <option key={o.value || 'none'} value={o.value}>{o.label}</option>
@@ -6697,7 +7269,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                                 </select>
                             )}
                             {canManage && (
-                                <button type="button" onClick={() => removeFine(f.id)} title="Remover" className="absolute -top-2 -right-2 bg-white border border-gray-200 rounded-full w-5 h-5 flex items-center justify-center text-red-400 hover:text-red-600 opacity-0 group-hover:opacity-100 transition-opacity">
+                                <button type="button" onClick={() => removeFine(f.id)} title="Remover" className="absolute -top-2 -right-2 bg-white border border-neutral-200 rounded-full w-5 h-5 flex items-center justify-center text-neutral-600 hover:text-danger-hover opacity-0 group-hover:opacity-100 transition-opacity">
                                     <FaTimes size={10} />
                                 </button>
                             )}
@@ -6713,17 +7285,17 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                             onClick={() => (onAnalyzeFine ? onAnalyzeFine() : fileRef.current?.click())}
                             disabled={uploading || fineAnalyzing}
                             title={onAnalyzeFine ? 'Carregar uma FINE: os valores são extraídos e o banco é sugerido automaticamente' : undefined}
-                            className="w-28 border-2 border-dashed border-accent/60 rounded-xl p-3 hover:bg-accent/5 transition-colors disabled:opacity-50"
+                            className="w-28 border-2 border-dashed border-accent/60 rounded-full p-3 hover:bg-accent/5 transition-colors disabled:opacity-50"
                         >
-                            <div className="flex items-center justify-center h-14 mb-2 text-accent">
+                            <div className="flex items-center justify-center h-14 mb-2 text-accent-ink">
                                 {(uploading || fineAnalyzing) ? <FaSpinner className="animate-spin w-8 h-8" /> : <FaPlus className="w-8 h-8" />}
                             </div>
-                            <div className="text-center text-xs font-semibold text-accent leading-tight">
+                            <div className="text-center text-xs font-semibold text-accent-ink leading-tight">
                                 {fineAnalyzing
                                     ? (fineSlow ? <>A aguardar<br />o serviço de IA…</> : <>A analisar<br />a FINE…</>)
                                     : <>Adiciona<br />mais FINES</>}
                             </div>
-                            <div className="text-center text-[10px] text-accent/60">Pdf</div>
+                            <div className="text-center text-xs text-accent-ink">Pdf</div>
                         </button>
                     )}
                     <input ref={fileRef} type="file" accept="application/pdf" className="hidden" onChange={(e) => askFineBank(e.target.files?.[0])} />
@@ -6732,23 +7304,22 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                 {/* LF-100211 (U1): o erro da análise fica aqui até a GC o fechar
                     ou carregar outra FINE — o toast desaparece em ~4 s. */}
                 {canManage && fineError && (
-                    <div role="alert" data-testid="fine-analyze-error" className="mt-3 flex items-start gap-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                    <div role="alert" data-testid="fine-analyze-error" className="mt-3 flex items-start gap-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-danger">
                         <div className="flex-1 min-w-0">
                             <p className="font-semibold">Não foi possível analisar a FINE{fineError.fileName ? ` «${fineError.fileName}»` : ''}</p>
                             <p className="break-words">{fineError.message}</p>
                         </div>
                         {onRetryFine && (
-                            <button
+                            <Button variant="secondary" size="sm" className="text-danger shrink-0"
                                 type="button"
                                 onClick={onRetryFine}
                                 disabled={fineAnalyzing}
-                                className="shrink-0 rounded-md border border-red-300 bg-white px-2 py-1 font-semibold text-red-700 hover:bg-red-100 disabled:opacity-50"
                             >
                                 {fineAnalyzing ? 'A analisar…' : 'Tentar de novo'}
-                            </button>
+                            </Button>
                         )}
                         {onDismissFineError && (
-                            <button type="button" onClick={onDismissFineError} title="Fechar" aria-label="Fechar aviso" className="shrink-0 p-1 text-red-400 hover:text-red-700">
+                            <button type="button" onClick={onDismissFineError} title="Fechar" aria-label="Fechar aviso" className="shrink-0 p-1 text-neutral-600 hover:text-danger-hover">
                                 <FaTimes size={10} />
                             </button>
                         )}
@@ -6759,7 +7330,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                     escolha do cliente. Em vez de falhar em silêncio, avisa e deixa
                     associar aqui mesmo. */}
                 {finesWithoutBank.length > 0 && (
-                    <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3">
+                    <div className="mt-4 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3">
                         <p className="text-sm text-amber-800 font-semibold mb-2">
                             {finesWithoutBank.length === 1
                                 ? '1 FINE sem banco associado — não aparece ao cliente.'
@@ -6772,7 +7343,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                                     <select
                                         defaultValue=""
                                         onChange={(e) => { if (e.target.value) assignFineBank(f.id, e.target.value); }}
-                                        className="rounded-lg px-2 py-1 text-xs bg-white text-gray-800 border border-amber-200 focus:ring-2 focus:ring-accent"
+                                        className={cn(fieldClass(), "w-auto")}
                                     >
                                         <option value="">Associar a um banco…</option>
                                         {ordered.map((b) => (
@@ -6789,35 +7360,35 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
             {/* Relatório para o cliente */}
             {canManage && (
                 <div className="mt-8">
-                    <button type="button" onClick={() => setShowReport(true)} className="w-full bg-accent text-white py-3 rounded-lg font-bold hover:bg-accent/90 transition-colors inline-flex items-center justify-center gap-2">
+                    <Button variant="primary" className="w-full" type="button" onClick={() => setShowReport(true)}>
                         <FaEnvelope /> Escrever relatório para enviar ao cliente
-                    </button>
+                    </Button>
                     {clientReport?.status === 'sent' && (
-                        <p className="text-xs text-green-600 mt-2 font-semibold text-center">✓ Relatório já enviado ao cliente.</p>
+                        <p className="text-xs text-success mt-2 font-semibold text-center">✓ Relatório já enviado ao cliente.</p>
                     )}
 
                     {/* Escolha do banco pelo cliente (página pública — LF-100065). */}
                     {bankChoice?.selected_bank_name ? (
-                        <div className="mt-3 flex flex-wrap items-center gap-2 bg-green-50 border border-green-200 rounded-xl px-4 py-3">
+                        <div className="mt-3 flex flex-wrap items-center gap-2 bg-green-50 border border-green-200 rounded-2xl px-4 py-3">
                             <span className="w-2.5 h-2.5 rounded-full bg-green-500 shrink-0" />
-                            <p className="text-sm text-green-800 flex-1 min-w-0">
+                            <p className="text-sm text-success flex-1 min-w-0">
                                 Cliente escolheu <strong>{bankChoice.selected_bank_name}</strong>
                                 {bankChoice.selected_at ? <> em <strong>{bankChoice.selected_at}</strong></> : null}.
                             </p>
                             <button type="button" onClick={() => setReopenChoiceOpen(true)}
-                                className="text-xs font-semibold text-green-700 hover:underline shrink-0">
+                                className="text-xs font-semibold text-success hover:underline shrink-0">
                                 Reabrir escolha
                             </button>
                         </div>
                     ) : bankChoice?.sent_at ? (
-                        <div className="mt-3 flex flex-wrap items-center gap-2 bg-gray-50 border border-gray-200 rounded-xl px-4 py-3">
-                            <p className="text-sm text-gray-600 flex-1 min-w-0">
+                        <div className="mt-3 flex flex-wrap items-center gap-2 bg-neutral-50 border border-neutral-200 rounded-2xl px-4 py-3">
+                            <p className="text-sm text-neutral-700 flex-1 min-w-0">
                                 Aguarda a escolha do banco pelo cliente (link enviado em {bankChoice.sent_at}).
                             </p>
                             {bankChoice.url && (
                                 <button type="button"
                                     onClick={() => { navigator.clipboard?.writeText(bankChoice.url); handleToast({ message: 'Link de escolha copiado.', type: 'success' }); }}
-                                    className="text-xs font-semibold text-gray-700 hover:underline shrink-0">
+                                    className="text-xs font-semibold text-neutral-700 hover:underline shrink-0">
                                     Copiar link
                                 </button>
                             )}
@@ -6827,11 +7398,18 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
             )}
 
             {/* A que banco pertence a FINE acabada de escolher. */}
+            {/* Esc/clique fora = Cancelar, mas não a meio do envio (como antes). */}
+            <Modal
+                show={!!pendingFine}
+                onClose={cancelFine}
+                closeable={!uploading}
+                maxWidth="lg"
+                labelledBy="pending-fine-title"
+            >
             {pendingFine && (
-                <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onClick={() => !uploading && cancelFine()}>
-                    <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-2xl p-6 w-full max-w-lg shadow-xl">
-                        <h3 className="text-lg font-black text-primary mb-3">A que banco e cenário corresponde esta FINE?</h3>
-                        <p className="text-sm text-gray-600 mb-4">
+                    <div className="p-6">
+                        <h2 id="pending-fine-title" className="text-xl font-bold text-neutral-900 mb-3">A que banco e cenário corresponde esta FINE?</h2>
+                        <p className="text-sm text-neutral-700 mb-4">
                             <strong>{pendingFine.name}</strong> — o banco escolhido é o que liga esta FINE à coluna
                             correspondente na página de simulações do cliente, e o cenário é o que a coloca no
                             separador certo (um banco com três cenários manda três FINEs).
@@ -6840,7 +7418,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                             value={pendingFineBankId}
                             onChange={(e) => { setPendingFineBankId(e.target.value); setPendingFineChoice(NO_FINE_CHOICE); }}
                             disabled={uploading}
-                            className="w-full rounded-lg px-3 py-2 text-sm bg-gray-100 text-gray-800 border-0 focus:ring-2 focus:ring-accent mb-5"
+                            className={cn(fieldClass(), "w-full mb-5")}
                         >
                             {ordered.map((b) => (
                                 <option key={b.id} value={String(b.id)}>{bankShort(b.bank_name)}</option>
@@ -6851,7 +7429,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                             value={pendingFineScenario}
                             onChange={(e) => { setPendingFineScenario(e.target.value); setPendingFineChoice(NO_FINE_CHOICE); }}
                             disabled={uploading}
-                            className="w-full rounded-lg px-3 py-2 text-sm bg-gray-100 text-gray-800 border-0 focus:ring-2 focus:ring-accent mb-5"
+                            className={cn(fieldClass(), "w-full mb-5")}
                         >
                             {simFineScenarioOptions().map((o) => (
                                 <option key={o.value || 'none'} value={o.value}>{o.label}</option>
@@ -6871,53 +7449,62 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                             />
                         )}
                         <div className="flex justify-end gap-2">
-                            <button type="button" onClick={cancelFine} disabled={uploading}
-                                className="px-5 py-2 rounded-lg border border-gray-300 text-gray-600 font-bold hover:bg-gray-50 disabled:opacity-60">
+                            <Button variant="secondary" type="button" onClick={cancelFine} disabled={uploading}
+>
                                 Cancelar
-                            </button>
-                            <button type="button" onClick={addFine} disabled={uploading || pendingFineChoiceMissing}
+                            </Button>
+                            <Button type="button" onClick={addFine} disabled={uploading || pendingFineChoiceMissing}
                                 title={pendingFineChoiceMissing ? 'Escolha substituir a FINE existente ou criar um novo cenário de comparação' : undefined}
-                                className="px-6 py-2 rounded-lg bg-accent text-white font-bold hover:bg-accent/90 disabled:opacity-60 inline-flex items-center gap-2">
+                                variant="primary" size="md">
                                 {uploading ? (<><FaSpinner className="animate-spin" /> A enviar…</>) : 'Submeter FINE'}
-                            </button>
+                            </Button>
                         </div>
                     </div>
-                </div>
             )}
+            </Modal>
 
             {/* Confirmação de reabertura da escolha do banco. */}
-            {reopenChoiceOpen && (
-                <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onClick={() => setReopenChoiceOpen(false)}>
-                    <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-2xl p-6 w-full max-w-lg shadow-xl">
-                        <h3 className="text-lg font-black text-primary mb-3">Reabrir a escolha do banco?</h3>
-                        <p className="text-sm text-gray-600 mb-4">
+            <Modal
+                show={reopenChoiceOpen}
+                onClose={() => setReopenChoiceOpen(false)}
+                maxWidth="lg"
+                labelledBy="reopen-bank-choice-title"
+            >
+                    <div className="p-6">
+                        <h2 id="reopen-bank-choice-title" className="text-xl font-bold text-neutral-900 mb-3">Reabrir a escolha do banco?</h2>
+                        <p className="text-sm text-neutral-700 mb-4">
                             A escolha registada (<strong>{bankChoice?.selected_bank_name}</strong>) é apagada e a página pública volta a
                             aceitar uma nova escolha do cliente. A etapa do processo não é alterada — ajusta-a no seletor de etapas se for preciso.
                         </p>
                         <div className="flex justify-end gap-2">
-                            <button type="button" onClick={() => setReopenChoiceOpen(false)}
-                                className="px-5 py-2 rounded-lg border border-gray-300 text-gray-600 font-bold hover:bg-gray-50">
+                            <Button variant="secondary" type="button" onClick={() => setReopenChoiceOpen(false)}
+>
                                 Cancelar
-                            </button>
-                            <button type="button" onClick={reopenChoice}
-                                className="px-6 py-2 rounded-lg bg-primary text-white font-bold hover:bg-primary/90">
+                            </Button>
+                            <Button type="button" onClick={reopenChoice}
+                                variant="dark" size="md">
                                 Reabrir escolha
-                            </button>
+                            </Button>
                         </div>
                     </div>
-                </div>
-            )}
+            </Modal>
             </div>
 
             {/* Editor do relatório (modal) */}
-            {showReport && (
-                <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onClick={() => !busy && setShowReport(false)}>
-                    {/* max-w-4xl + scroll próprio (LF-100174): o relatório é o
-                        texto mais longo que a GC escreve no processo, e com o
-                        rascunho da Mida por baixo o modal já não cabia num
-                        portátil sem scroll — que antes não tinha. */}
-                    <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-2xl p-6 w-full max-w-4xl max-h-[92vh] overflow-y-auto shadow-xl">
-                        <h3 className="text-lg font-black text-primary mb-4">Relatório para o cliente</h3>
+            {/* Esc/clique fora fecham, mas não a meio de um pedido (como antes).
+                max-w-4xl + scroll próprio (LF-100174): o relatório é o texto mais
+                longo que a GC escreve no processo, e com o rascunho da Mida por
+                baixo o modal já não cabia num portátil sem scroll. */}
+            <Modal
+                show={showReport}
+                onClose={() => setShowReport(false)}
+                closeable={!busy}
+                maxWidth="4xl"
+                labelledBy="client-report-title"
+                panelClassName="my-auto max-h-[92vh] overflow-y-auto"
+            >
+                    <div className="p-6">
+                        <h2 id="client-report-title" className="text-xl font-bold text-neutral-900 mb-4">Relatório para o cliente</h2>
                         <MessageTextarea
                             variant="outlined"
                             rows={12}
@@ -6933,33 +7520,33 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                         {aiEnabled && (
                             <div className="mb-4 rounded-lg border border-accent/30 bg-accent/5 p-3">
                                 <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-                                    <span className="text-sm font-bold text-primary">Rascunho da Mida</span>
-                                    <button type="button" onClick={generateAiDraft} disabled={aiBusy}
-                                        className="px-3 py-1.5 rounded-lg border border-accent text-accent text-xs font-bold hover:bg-accent/10 disabled:opacity-50 inline-flex items-center gap-2">
+                                    <span className="text-sm font-bold text-neutral-800">Rascunho da Mida</span>
+                                    <Button variant="secondary" size="sm" type="button" onClick={generateAiDraft} disabled={aiBusy}
+>
                                         {aiBusy ? (<><FaSpinner className="animate-spin" /> {aiSlow ? 'A aguardar o serviço de IA…' : 'A gerar…'}</>) : (aiDraft ? 'Gerar de novo' : 'Gerar rascunho com a Mida')}
-                                    </button>
+                                    </Button>
                                 </div>
-                                <p className="text-[11px] text-gray-500 mb-2">
+                                <p className="text-xs text-neutral-600 mb-2">
                                     Gerado a partir do <strong>mapa de simulações aprovado</strong> (não da FINE), seguindo a
                                     estrutura dos relatórios das Gestoras de Crédito. <strong>Não contém recomendação de
                                     banco</strong> — a escolha é do cliente. Revê e edita antes de usar.
                                 </p>
-                                {aiError && <p className="text-xs text-red-600 mb-2">{aiError}</p>}
+                                {aiError && <p className="text-xs text-danger mb-2">{aiError}</p>}
                                 {aiDraft && (
                                     <>
                                         {aiDraftIsPrevious && (
-                                            <p data-testid="ai-draft-previous" className="text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded px-2 py-1 mb-2">
+                                            <p data-testid="ai-draft-previous" className="text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1 mb-2">
                                                 Rascunho anterior — a nova geração falhou, este não é um rascunho novo.
                                             </p>
                                         )}
                                         {draftFineNotice.excluded.length > 0 && (
-                                            <p data-testid="ai-draft-excluded-banks" className="text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded px-2 py-1 mb-2">
+                                            <p data-testid="ai-draft-excluded-banks" className="text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1 mb-2">
                                                 Excluído(s) deste rascunho por não ter(em) FINE válida no mapa: {draftFineNotice.excluded.join(', ')}. Confirma
                                                 os valores dessas colunas — ou remove-as — antes de enviar o relatório.
                                             </p>
                                         )}
                                         {draftFineNotice.stale.length > 0 && (
-                                            <p data-testid="ai-draft-stale-banks" className="text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded px-2 py-1 mb-2">
+                                            <p data-testid="ai-draft-stale-banks" className="text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1 mb-2">
                                                 Sem FINE válida no mapa: {draftFineNotice.stale.join(', ')}. Este rascunho pode ter sido gerado antes
                                                 disso e ainda os pode incluir — gera de novo antes de o usar.
                                             </p>
@@ -6967,12 +7554,12 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                                         {/* Lado da leitura (LF-100174): o rascunho lê-se
                                             sem scroll interno e puxa-se se for preciso. */}
                                         <MessageTextarea readOnly variant="outlined" value={aiDraft} rows={10}
-                                            className={`mb-2 ${aiDraftIsPrevious ? '!border-amber-200 !bg-amber-50/40 !text-gray-500' : ''}`} />
+                                            className={`mb-2 ${aiDraftIsPrevious ? '!border-amber-200 !bg-amber-50/40 !text-neutral-500' : ''}`} />
                                         <div className="flex justify-end">
-                                            <button type="button" onClick={insertAiDraft}
-                                                className="px-3 py-1.5 rounded-lg bg-accent text-white text-xs font-bold hover:bg-accent/90">
+                                            <Button type="button" onClick={insertAiDraft}
+                                                variant="primary" size="sm">
                                                 {aiDraftIsPrevious ? 'Inserir o rascunho anterior' : 'Inserir no relatório'}
-                                            </button>
+                                            </Button>
                                         </div>
                                     </>
                                 )}
@@ -6983,48 +7570,48 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                             Sem ficheiro, o email leva a simulação que geramos a
                             partir do mapa (LF-1099), exatamente como até aqui.
                             Com ficheiro, leva o da Real Vida e não o nosso. */}
-                        <div className="mb-4 rounded-lg border border-gray-200 p-3">
+                        <div className="mb-4 rounded-lg border border-neutral-200 p-3">
                             <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
-                                <span className="text-sm font-bold text-primary">Simulação de seguro (opcional)</span>
+                                <span className="text-sm font-bold text-neutral-800">Simulação de seguro (opcional)</span>
                                 {!uploadedInsurance && (
-                                    <button type="button" onClick={() => insuranceFileRef.current?.click()} disabled={insuranceBusy}
-                                        className="px-3 py-1.5 rounded-lg border border-accent text-accent text-xs font-bold hover:bg-accent/10 disabled:opacity-50 inline-flex items-center gap-2">
+                                    <Button variant="secondary" size="sm" type="button" onClick={() => insuranceFileRef.current?.click()} disabled={insuranceBusy}
+>
                                         {insuranceBusy ? (<><FaSpinner className="animate-spin" /> A carregar…</>) : 'Carregar PDF'}
-                                    </button>
+                                    </Button>
                                 )}
                             </div>
-                            <p className="text-[11px] text-gray-500">
+                            <p className="text-xs text-neutral-600">
                                 Carrega aqui a simulação emitida pela <strong>Real Vida</strong> para seguir no email em vez da que o
                                 sistema gera a partir do mapa. Sem ficheiro, segue a gerada — como até aqui. PDF, máx. 20MB.
                             </p>
                             {uploadedInsurance ? (
                                 <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-green-50 border border-green-200 px-3 py-2">
-                                    <FaFile className="text-green-600 shrink-0" />
+                                    <FaFile className="text-success shrink-0" />
                                     <a
                                         href={route('process.client-report.insurance.view', { id: proposalId })}
                                         target="_blank"
                                         rel="noreferrer"
-                                        className="text-sm font-semibold text-green-800 hover:underline truncate max-w-[260px]"
+                                        className="text-sm font-semibold text-success hover:underline truncate max-w-[260px]"
                                         title={uploadedInsurance.name}
                                     >
                                         {uploadedInsurance.name || 'Simulação de seguro.pdf'}
                                     </a>
                                     {uploadedInsurance.uploaded_at && (
-                                        <span className="text-[11px] text-green-700">carregada em {uploadedInsurance.uploaded_at}</span>
+                                        <span className="text-xs text-success">carregada em {uploadedInsurance.uploaded_at}</span>
                                     )}
                                     <div className="ml-auto flex items-center gap-2">
                                         <button type="button" onClick={() => insuranceFileRef.current?.click()} disabled={insuranceBusy}
-                                            className="text-xs font-semibold text-green-700 hover:underline disabled:opacity-50">
+                                            className="text-xs font-semibold text-success hover:underline disabled:opacity-50">
                                             Substituir
                                         </button>
                                         <button type="button" onClick={removeInsurance} disabled={insuranceBusy}
-                                            className="text-xs font-semibold text-red-600 hover:underline disabled:opacity-50">
+                                            className="text-xs font-semibold text-danger hover:underline disabled:opacity-50">
                                             Remover
                                         </button>
                                     </div>
                                 </div>
                             ) : (
-                                <p className="mt-2 text-[11px] text-gray-400">
+                                <p className="mt-2 text-xs text-neutral-600">
                                     Nenhum ficheiro carregado — segue a simulação gerada pelo sistema.
                                 </p>
                             )}
@@ -7033,15 +7620,14 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                         </div>
 
                         <div className="flex flex-wrap justify-end gap-2">
-                            <button type="button" onClick={() => setShowReport(false)} disabled={busy} className="px-5 py-2 rounded-lg border border-gray-300 text-gray-600 font-bold hover:bg-gray-50 disabled:opacity-50">Cancelar</button>
-                            <button type="button" onClick={() => saveReport('draft')} disabled={busy} className="px-5 py-2 rounded-lg border border-accent text-accent font-bold hover:bg-accent/10 disabled:opacity-50">Guardar Rascunho</button>
-                            <button type="button" onClick={requestSend} disabled={busy} className="px-6 py-2 rounded-lg bg-accent text-white font-bold hover:bg-accent/90 inline-flex items-center gap-2 disabled:opacity-50">
+                            <Button type="button" onClick={() => setShowReport(false)} disabled={busy} variant="secondary" size="md">Cancelar</Button>
+                            <Button type="button" onClick={() => saveReport('draft')} disabled={busy} variant="secondary" size="md">Guardar Rascunho</Button>
+                            <Button type="button" onClick={requestSend} disabled={busy} variant="primary" size="md">
                                 {busy ? (<><FaSpinner className="animate-spin" /> A processar…</>) : 'Enviar'}
-                            </button>
+                            </Button>
                         </div>
                     </div>
-                </div>
-            )}
+            </Modal>
             <SendWithoutFineDialog
                 warnings={sendFineWarnings}
                 onCancel={() => setSendFineWarnings(null)}
@@ -7092,6 +7678,7 @@ const LIVE_SYNC_PROPS = [
     'bankEmailLogs',
     'bankResponses',
     'banksDailyReminderTime',
+    'banksReminderInterval',
     'banksRespondedAt',
     'banksRespondedByName',
     // Comunicação com os bancos (#189). Sem estes, o botão "Enviar para os
@@ -7112,6 +7699,8 @@ const LIVE_SYNC_PROPS = [
     'bankFines',
     'clientReport',
     'processBankManagers',
+    // LF-1100: CC por banco deste processo.
+    'processBankCc',
     // LF-100449: o contacto RESOLVIDO que o cartão «Comunicação com os Bancos»,
     // o modal de envio e o mapa leem. Sem ele no fio, uma correção feita noutra
     // sessão (matriz do Mapa) nunca chegava a este cartão: o envio seguinte
@@ -7265,7 +7854,9 @@ function useLiveProcessState({ processId, revision, paused }) {
     }, [processId]);
 }
 
-export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, permissions = {}, bankContacts = [], bankSendDraft = null, scheduledBankSends = [], bankEmailLogs = [], bankResponses = {}, banksDailyReminderTime = null, banksAutoRemindersEnabled = false, banksFirstSentAt = null, banksNextReminderOn = null, bankChoice = {}, banksRespondedAt = null, banksRespondedByName = null, showBanksCommunication = false, canSendDocumentsToBanks = false, processBankManagers = [], bankFines = [], clientReport = {}, ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, showOtherDocuments = false, importantDocuments = [], showSimulationMap = false, exclusiveBankColumn = null, stageIsTerminal = false, docsComplete = false, docsTotalCount = 0, docsValidation = null, docsRefreshDue = false, docsRefreshDueAt = null, isCoordinator = false, assignableUsers = [], gcOptions = [], partnerOptions = [], devDebug = {}, fineExtractionEnabled = false, lifeQuoteCoverages = "", stagePendingSideMap = {}, stateRevision = null, dpaCompositions = {}, timelineEnabled = false }) {
+export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, permissions = {}, bankContacts = [], bankSendDraft = null, scheduledBankSends = [], bankEmailLogs = [], bankResponses = {}, banksDailyReminderTime = null, banksReminderInterval = 1, banksAutoRemindersEnabled = false, banksFirstSentAt = null, banksNextReminderOn = null, bankChoice = {}, banksRespondedAt = null, banksRespondedByName = null, showBanksCommunication = false, canSendDocumentsToBanks = false, processBankManagers = [], bankFines = [], clientReport = {}, ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, showOtherDocuments = false, importantDocuments = [], showSimulationMap = false, exclusiveBankColumn = null, stageIsTerminal = false, docsComplete = false, docsTotalCount = 0, docsValidation = null, docsRefreshDue = false, docsRefreshDueAt = null, isCoordinator = false, assignableUsers = [], gcOptions = [], partnerOptions = [], devDebug = {}, fineExtractionEnabled = false, lifeQuoteCoverages = "", stagePendingSideMap = {}, stateRevision = null, dpaCompositions = {}, timelineEnabled = false, notificationChannel = null }) {
+    // LF-1494: «sócio-gerente» on a company process, «titular» otherwise.
+    const holderNouns = useHolderNouns();
     // Modal "Enviar aos bancos" (aberto pelo botão "Enviar seleção para bancos"
     // do painel de documentos submetidos, com os documentos selecionados).
     const [bankModalOpen, setBankModalOpen] = useState(false);
@@ -7359,6 +7950,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     const isRgpdRejected = proposal?.stage === 'Recusado RGPD';
     const rgpdConsent = proposal?.rgpdConsent;
     const rgpdConsentsByHolder = proposal?.rgpdConsentsByHolder || [];
+    // #691 F3: effective «Extrair dados do CC» state (flag + per-titular RGPD consent).
+    const citizenCardOcr = proposal?.citizenCardOcr ?? null;
     const docsRequest = proposal?.docsRequest || {};
     // LF-1460 — documentos do imóvel para a avaliação (null sem acesso aos documentos).
     const propertyDocsRequest = proposal?.propertyDocsRequest || null;
@@ -7374,7 +7967,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         || rgpdConsent?.rejected_at_formatted
         || '';
     const rejectedHolderLabel = rejectedHolderConsent
-        ? `${rejectedHolderConsent.is_first_holder ? '1º' : '2º'} titular (${rejectedHolderConsent.holder_name})`
+        ? `${rejectedHolderConsent.holder_label || `${rejectedHolderConsent.is_first_holder ? '1º' : '2º'} titular`} (${rejectedHolderConsent.holder_name})`
         : 'O cliente';
     // Three distinct paths land in "Recusado RGPD" — backend tells us which
     // one so the banner doesn't fall back to the wrong copy (specifically the
@@ -7401,6 +7994,16 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     const getRgpdConsentForHolder = (holderId) =>
         rgpdConsentsByHolder.find(c => c.account_holder_id === holderId) || null;
 
+    // LF-1494: on a company process with documents paused, nothing moves the
+    // process on once every managing partner has signed; say so instead of
+    // leaving «RGPD enviado» looking stuck.
+    const rgpdAllSigned = rgpdConsentsByHolder.length > 0
+        && rgpdConsentsByHolder.every((c) => c.status === 'signed');
+    const pausedRgpdComplete = !!proposal?.fundingProposal?.documents_paused && rgpdAllSigned;
+    // Published type, every holder signed, no request ever sent (it was paused
+    // when they signed): the stage card offers the first send.
+    const docsRequestPending = !proposal?.fundingProposal?.documents_paused && rgpdAllSigned && !docsRequest.has_token;
+
     // Top-of-page status banner — surfaces what (if anything) needs attention
     // without forcing the consultor to scroll to the holder cards. Holder names
     // inside the message are rendered as clickable links that smooth-scroll to
@@ -7425,7 +8028,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         // we're listing right now).
         const totalHolders = rgpdConsentsByHolder.length;
         const labelFor = (c) =>
-            (totalHolders > 1 ? `${c.is_first_holder ? '1º titular' : '2º titular'} (${c.holder_name})` : c.holder_name);
+            (totalHolders > 1 ? `${c.holder_label || (c.is_first_holder ? '1º titular' : '2º titular')} (${c.holder_name})` : c.holder_name);
 
         // Case: every holder is missing a consent record. Two very different
         // situations share this shape and the message must not confuse them
@@ -7548,7 +8151,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                 ))}
                             </>
                         )}
-                        {' '}Corrige os dados do titular afetado e reenvia.
+                        {' '}Corrige os dados do {holderNouns.one} afetado e reenvia.
                     </>
                 ),
             });
@@ -7698,6 +8301,11 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     // cadeia). Usado para mostrar o cartão também em processos vindos do site,
     // depois de terem um responsável atribuído.
     const hasSuperior = !!proposal?.supervisor?.name;
+    // LF-289: DE e DDJ da cadeia do responsável, sob o cartão do superior.
+    const superiorExtraPeople = [
+        proposal?.supervisor?.team_director && { label: 'DE', ...proposal.supervisor.team_director },
+        proposal?.supervisor?.district_director && { label: 'DDJ', ...proposal.supervisor.district_director },
+    ].filter(Boolean);
 
     // Gestor(a) de Crédito ASSIGNED to this process (LF-148) — rendered as its
     // own card so she never masquerades as "Superior Hierárquico" (issue 290).
@@ -7747,6 +8355,9 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         loanCapital: fundingProposal.loan_capital ? `${parseFloat(fundingProposal.loan_capital).toFixed(2)}€` : "",
         acquisitionValue: fundingProposal.acquisition_value ? `${parseFloat(fundingProposal.acquisition_value).toFixed(2)}€` : "",
         acquisitionValueSubmitted: fundingProposal.acquisition_value_submitted ? `${parseFloat(fundingProposal.acquisition_value_submitted).toFixed(2)}€` : "",
+        companyName: fundingProposal.company_name || "",
+        companyNif: fundingProposal.company_nif || "",
+        companyEmail: fundingProposal.company_email || "",
     };
 
     // Get account holders (first_holder can be 1/0 or "1"/"0" depending on serialization/env)
@@ -7781,12 +8392,26 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     }
 
     const hasSecondHolder = !!holder2Data.id;
+    // LF-1494: on a company process the holders are the managing partners, as
+    // many as the company has; every other process has at most a 2nd holder.
+    const isCompanyProcess = isCompanyFinancingType(proposal?.fundingProposal?.financing_type);
+    const otherHolders = isCompanyProcess
+        ? accountHolders.filter(isSecondHolder)
+        : (holder2Data.id ? [holder2Data] : []);
+    // Every holder with the label the document panels show: «Sócio-gerente N»
+    // on a company process, «1º/2º Titular» otherwise.
+    const labeledHolders = [
+        ...(holder1Data.id ? [{ holder: holder1Data, label: isCompanyProcess ? 'Sócio-gerente 1' : '1º Titular' }] : []),
+        ...otherHolders.map((h, i) => ({ holder: h, label: isCompanyProcess ? `Sócio-gerente ${i + 2}` : '2º Titular' })),
+    ];
 
     // The "Documentos comuns" section only makes sense with two holders (to
     // distinguish shared docs from each holder's). With a single holder there is
     // nothing to distinguish, so the shared required documents are folded into
     // that holder's list instead.
-    const holder1RequiredDocuments = hasSecondHolder
+    // More than one person (a 2º titular, or managing partners 2..N).
+    const multiHolder = labeledHolders.length > 1;
+    const holder1RequiredDocuments = multiHolder
         ? (holder1Data.required_documents || [])
         : [...(holder1Data.required_documents || []), ...sharedRequiredDocuments];
 
@@ -7821,7 +8446,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                 }
                 return { ...c, category_status: status };
             })
-            .sort((a, b) => a.order - b.order);
+            .sort((a, b) => citizenCardFirst(a, b) || a.order - b.order);
     };
 
     // Identity type per titular, and whether this process was registered with
@@ -7853,7 +8478,13 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         const groups = [];
         // holderId travels with the group: uploading identification is per titular
         // and per side, so the card must know who the column belongs to.
-        if (hasSecondHolder) {
+        if (isCompanyProcess) {
+            // LF-1494: one group per managing partner, «Sócio-gerente N».
+            labeledHolders.forEach(({ holder, label }) => groups.push({ label, holderId: holder.id, identityType: identityTypeByHolder.get(holder.id), categories: buildCategoriesFrom(holder.required_documents) }));
+            if ((sharedRequiredDocuments || []).length) {
+                groups.push({ label: 'Documentos Comuns', categories: buildCategoriesFrom(sharedRequiredDocuments) });
+            }
+        } else if (hasSecondHolder) {
             groups.push({ label: '1º Titular', holderId: holder1Data.id, identityType: identityTypeByHolder.get(holder1Data.id), categories: buildCategoriesFrom(holder1Data.required_documents) });
             groups.push({ label: '2º Titular', holderId: holder2Data.id, identityType: identityTypeByHolder.get(holder2Data.id), categories: buildCategoriesFrom(holder2Data.required_documents) });
             if ((sharedRequiredDocuments || []).length) {
@@ -7863,7 +8494,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
             groups.push({ label: null, holderId: holder1Data.id, identityType: identityTypeByHolder.get(holder1Data.id), categories: buildCategoriesFrom(holder1RequiredDocuments) });
         }
         return groups.filter((g) => g.categories.length > 0);
-    }, [hasSecondHolder, holder1Data.id, holder1Data.required_documents, holder2Data.id, holder2Data.required_documents, sharedRequiredDocuments, holder1RequiredDocuments, identityTypeByHolder]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [hasSecondHolder, holder1Data.id, holder1Data.required_documents, holder2Data.id, holder2Data.required_documents, sharedRequiredDocuments, holder1RequiredDocuments, identityTypeByHolder, isCompanyProcess, accountHolders]);
 
     // When each bank last heard from this process. bankEmailLogs arrives newest
     // first, so the first row per bank is the latest one.
@@ -7872,7 +8504,9 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         for (const log of (bankEmailLogs || [])) {
             // A failed attempt (LF-1118) is not something the bank "heard".
             if (log.failed) continue;
-            if (log.bank_name && !out[log.bank_name]) out[log.bank_name] = log.sent_at_formatted;
+            // By the bank's current registry name (LF-100133).
+            const name = log.current_bank_name || log.bank_name;
+            if (name && !out[name]) out[name] = log.sent_at_formatted;
         }
         return out;
     }, [bankEmailLogs]);
@@ -7925,18 +8559,17 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     // Lista fundida (todas as categorias) — usada pela lista "Documentos carregados".
     const submittedCategories = useMemo(
         () => buildCategoriesFrom([
-            ...(holder1Data.required_documents || []),
-            ...(holder2Data.required_documents || []),
+            ...labeledHolders.flatMap(({ holder }) => holder.required_documents || []),
             ...sharedRequiredDocuments,
         ]),
-        [holder1Data.required_documents, holder2Data.required_documents, sharedRequiredDocuments]
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [accountHolders, isCompanyProcess, sharedRequiredDocuments]
     );
 
     // Opções para o "Outros Documentos": categorias (slot) únicas por id + titulares.
     const docCategoryOptions = useMemo(() => {
         const src = [
-            ...(holder1Data.required_documents || []),
-            ...(holder2Data.required_documents || []),
+            ...labeledHolders.flatMap(({ holder }) => holder.required_documents || []),
             ...sharedRequiredDocuments,
         ];
         const byId = new Map();
@@ -7949,7 +8582,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                 byId.set(r.required_document_id, { id: r.required_document_id, title: r.title, is_per_holder: r.is_per_holder !== false, is_cc_slot: !!r.is_cc_slot });
             }
         }
-        let opts = [...byId.values()];
+        let opts = [...byId.values()].sort(citizenCardFirst);
         // LF-253: quem só pode submeter (o Consultor, canViewDocuments=false) não
         // carrega identificação por aqui — o slot do Cartão de Cidadão encaminha
         // para cc-documents.upload, vedado à rede comercial (403 → 500). Fica fora
@@ -7958,14 +8591,14 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
             opts = opts.filter((c) => !c.is_cc_slot);
         }
         return opts;
-    }, [holder1Data.required_documents, holder2Data.required_documents, sharedRequiredDocuments, effectivePermissions.canViewDocuments]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [accountHolders, isCompanyProcess, sharedRequiredDocuments, effectivePermissions.canViewDocuments]);
 
-    const docHolderOptions = useMemo(() => {
-        const opts = [];
-        if (holder1Data.id) opts.push({ id: holder1Data.id, label: '1º Titular' });
-        if (holder2Data.id) opts.push({ id: holder2Data.id, label: '2º Titular' });
-        return opts;
-    }, [holder1Data.id, holder2Data.id]);
+    const docHolderOptions = useMemo(
+        () => labeledHolders.map(({ holder, label }) => ({ id: holder.id, label })),
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [labeledHolders.map(({ holder, label }) => `${holder.id}:${label}`).join('|')]
+    );
 
     // How many files each category already holds, per titular, so the upload can
     // warn before piling more on top. Shared categories are keyed 'shared'.
@@ -7978,11 +8611,11 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                 counts[key] = (counts[key] || 0) + (r.files || []).filter((f) => !f.purged).length;
             }
         };
-        add(holder1Data.required_documents, holder1Data.id);
-        add(holder2Data.required_documents, holder2Data.id);
+        labeledHolders.forEach(({ holder }) => add(holder.required_documents, holder.id));
         add(sharedRequiredDocuments, 'shared');
         return counts;
-    }, [holder1Data.id, holder1Data.required_documents, holder2Data.id, holder2Data.required_documents, sharedRequiredDocuments]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [accountHolders, isCompanyProcess, sharedRequiredDocuments]);
 
     // Identification is not an ordinary category: it is stored encrypted, split by
     // side, and re-uploading a side replaces it. The card needs to know which slot
@@ -8021,8 +8654,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
             const name = holder?.holderName || holder?.name;
             return name && name !== 'N/A' ? `${prefix} · ${name}` : prefix;
         };
-        const holder1Label = holderLabel('1º Titular', holder1Data);
-        const holder2Label = holderLabel('2º Titular', holder2Data);
+        const holder1Label = holderLabel(labeledHolders[0]?.label || '1º Titular', holder1Data);
+        const others = labeledHolders.slice(1).map(({ holder, label }) => ({ holder, label: holderLabel(label, holder) }));
 
         // clientVisible drives the delete warning: only files filed under a
         // checklist category reach the client's upload page (the public page
@@ -8032,7 +8665,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
             .map((d) => ({ id: d.id, name: d.name, holderLabel: label, categoryLabel: null, clientVisible: false }));
         const freeAttachments = [
             ...tag(holder1Data.documents, holder1Label),
-            ...(holder2Data.id ? tag(holder2Data.documents, holder2Label) : []),
+            ...others.flatMap(({ holder, label }) => tag(holder.documents, label)),
         ];
 
         const staffUploads = (rows, label) => (rows || []).flatMap((r) =>
@@ -8042,10 +8675,10 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         );
         const staffUploadsInSlots = [
             ...staffUploads(holder1Data.required_documents, holder1Label),
-            ...(holder2Data.id ? staffUploads(holder2Data.required_documents, holder2Label) : []),
+            ...others.flatMap(({ holder, label }) => staffUploads(holder.required_documents, label)),
             // Shared documents have no titular of their own; with a single
             // holder everything is his, so they carry his label instead.
-            ...staffUploads(sharedRequiredDocuments, hasSecondHolder ? 'Documentos Comuns' : holder1Label),
+            ...staffUploads(sharedRequiredDocuments, multiHolder ? 'Documentos Comuns' : holder1Label),
         ];
 
         const seen = new Set();
@@ -8054,7 +8687,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
             seen.add(d.id);
             return true;
         });
-    }, [holder1Data, holder2Data, hasSecondHolder, sharedRequiredDocuments]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [holder1Data, holder2Data, hasSecondHolder, sharedRequiredDocuments, accountHolders, isCompanyProcess]);
 
     // Process notes
     const [processNotes, setProcessNotes] = useState(
@@ -8100,9 +8734,9 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                 preserveScroll: true,
                 preserveState: false,
                 onFinish: () => setHolderRemoving(prev => ({ ...prev, [holderId]: false })),
-                onSuccess: () => handleToast({ message: 'Titular removido do processo', type: 'success' }),
+                onSuccess: () => handleToast({ message: `${holderNouns.One} removido do processo`, type: 'success' }),
                 onError: (errors) => handleToast({
-                    message: 'Não foi possível remover o titular',
+                    message: `Não foi possível remover o ${holderNouns.one}`,
                     description: Object.values(errors || {})[0],
                     type: 'error',
                 }),
@@ -8126,6 +8760,24 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                 onFinish: () => setDocsResending(false),
                 onSuccess: (page) => handleToast(resendToast(page, 'Pedido de documentos reenviado ao cliente')),
                 onError: (errors) => handleToast({ message: errors?.docs_resend || 'Falha ao reenviar pedido de documentos', type: 'error' }),
+            }
+        );
+    }, [proposal?.id]);
+
+    // The first send of a request that never went out (see ProcessStageCard):
+    // the same endpoint, a first-send message.
+    const handleDocsFirstSend = useCallback(() => {
+        if (!proposal?.id) return;
+        setDocsResending(true);
+        router.post(
+            route('process.docs-request.resend', { proposalId: proposal.id }),
+            {},
+            {
+                preserveScroll: true,
+                preserveState: false,
+                onFinish: () => setDocsResending(false),
+                onSuccess: (page) => handleToast(resendToast(page, 'Pedido de documentos enviado ao cliente')),
+                onError: (errors) => handleToast({ message: errors?.docs_resend || 'Falha ao enviar o pedido de documentos', type: 'error' }),
             }
         );
     }, [proposal?.id]);
@@ -8167,20 +8819,74 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         });
     }, [proposal?.id]);
 
+    // ── Separadores (LF-100369 F6) ─────────────────────────────────────────
+    // As condições de cada bloco ficam aqui com nome, e o JSX usa estes mesmos
+    // nomes: é o que decide se um separador aparece e se o bloco se desenha lá
+    // dentro, e as duas coisas não podem divergir (um separador vazio, ou um
+    // bloco num separador sem gatilho).
+    const showHoldersSection = !isCoordinator;
+    const showDocsPanel = !isCoordinator && effectivePermissions.canViewDocuments && (showOtherDocuments || docsSubmitted || docsReturned || hasIdentityDocuments);
+    const showImportantDocs = !isCoordinator && effectivePermissions.canViewDocuments && importantDocuments.length > 0;
+    const showOtherDocsCard = !isCoordinator && (effectivePermissions.canViewDocuments || effectivePermissions.canUploadDocuments) && showOtherDocuments;
+    const showBanksCommunicationCard = effectivePermissions.canViewDocuments && showBanksCommunication;
+    const detailTabs = availableDetailTabs({
+        holders: showHoldersSection,
+        documents: showDocsPanel || showImportantDocs || showOtherDocsCard || showPropertyDocs,
+        banks: showBanksCommunicationCard || showSimulationMap,
+    });
+    // O separador inicial: o de uma âncora do endereço (o sino abre
+    // #conversa-whatsapp, LF-1462), senão o ?tab=, senão o primeiro.
+    const [activeTabRaw, setActiveTabRaw] = useState(() => (
+        typeof window !== 'undefined'
+            ? (tabFromHash(window.location.hash, detailTabs) ?? tabFromSearch(window.location.search, detailTabs))
+            : detailTabs[0]
+    ));
+    const activeTab = effectiveTab(activeTabRaw, detailTabs);
+    const detailTabsKey = detailTabs.join(',');
+
+    // O separador vai para o URL (?tab=) — sem visita Inertia — para o
+    // recarregar, o «voltar» e o redirect-back dos formulários (o Referer leva
+    // a query) voltarem ao mesmo separador. Vai pelo router do Inertia
+    // (lib/inertiaUrl): só com o history, a visita seguinte repunha o URL sem
+    // ?tab=.
+    useEffect(() => {
+        if (typeof window === 'undefined') return;
+        const next = urlWithTab(window.location.href, activeTab, detailTabs);
+        if (next === window.location.href) return;
+        replaceUrlKeepingInertia(next, router);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [activeTab, detailTabsKey]);
+
+    // Mostrar uma secção pelo id: primeiro o separador certo, depois o scroll.
+    // Os painéis inativos ficam montados mas com display:none, sem caixa para
+    // onde rolar — por isso o scroll espera pelo frame seguinte à troca.
+    const showSection = useCallback((sectionId, block = 'start') => {
+        const tab = tabForSection(sectionId, detailTabs);
+        if (tab) setActiveTabRaw(tab);
+        const scroll = () => {
+            const el = document.getElementById(sectionId);
+            if (el) el.scrollIntoView({ behavior: 'smooth', block });
+        };
+        if (tab && tab !== activeTab && typeof window !== 'undefined' && window.requestAnimationFrame) {
+            window.requestAnimationFrame(() => window.requestAnimationFrame(scroll));
+        } else {
+            scroll();
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [detailTabsKey, activeTab]);
+
     // Smooth-scroll to a specific holder card. Used by the status banner so the
     // consultant can click a holder name and land directly on the actionable card.
     const scrollToHolder = useCallback((holderId) => {
         if (!holderId) return;
-        const el = document.getElementById(`holder-${holderId}`);
-        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }, []);
+        showSection(`holder-${holderId}`);
+    }, [showSection]);
 
     // Smooth-scroll to the docs-request section so a banner link can jump
     // directly to where the actionable info (public URL + resend button) lives.
     const scrollToDocsSection = useCallback(() => {
-        const el = document.getElementById('docs-request-section');
-        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }, []);
+        showSection('docs-request-section');
+    }, [showSection]);
 
     // Get stage counts and issuers from backend
     const stagesData = stages.map(s => ({ number: s.count, label: s.label }));
@@ -8212,7 +8918,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     // Vigia o servidor enquanto a página está aberta: o cliente pode submeter os
     // documentos (e a etapa mudar sozinha) sem esta sessão ter feito nada.
     useLiveProcessState({
-        processId: proposal?.id ?? processId,
+        processId: proposal?.number || proposal?.id || processId,
         revision: stateRevision,
         paused: isSaving
             || isDeleting
@@ -8258,7 +8964,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
             onSuccess: (page) => {
                 const warning = page?.props?.flash?.warning;
                 if (warning) {
-                    handleToast({ message: 'Processo guardado, mas o email ao cliente não saiu', description: warning, type: 'warning' });
+                    handleToast({ message: 'Processo guardado, mas o email ao cliente não saiu', description: warning, type: 'warning', overridesFlash: true });
                 } else {
                     handleToast({ message: 'Processo guardado com sucesso!', type: 'success' });
                 }
@@ -8412,14 +9118,14 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                 {/* Delete Button - CEO & CreditManager */}
                 {canDeleteProcess && proposal?.id && (
                     <div className="flex justify-end px-2 sm:px-6 md:px-12 lg:px-6 xl:px-12 mb-4">
-                        <button
+                        <Button
                             type="button"
                             onClick={() => setIsDeleteDialogOpen(true)}
-                            className="flex items-center gap-2 px-4 py-2 bg-red-600 hover:bg-red-700 text-white font-semibold rounded-full transition-colors"
+                            variant="danger" size="md"
                         >
                             <Trash2 size={18} />
                             Eliminar Processo
-                        </button>
+                        </Button>
                     </div>
                 )}
                 <div className="flex flex-col lg:flex-row gap-6 lg:gap-8 px-2 sm:px-6 md:px-12 lg:px-6 xl:px-12">
@@ -8444,223 +9150,45 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
 
                     {/* Main Content */}
                     <div className="flex-1 min-w-0">
-                        {/* Header Section with Contact Cards */}
+                        {/* Cabeçalho: voltar/menu (móvel) e o h1 da página. Os cartões das
+                            pessoas (responsável, GC, superior, parceiro) passaram para o
+                            separador «Resumo» (LF-100369 F6). */}
                         <section className="mb-6 sm:mb-8">
-                            {/* Mobile Layout (<=1023px): Process Title + Menu Button on top, Contact Cards below */}
-                            <div className="lg:hidden">
-                                {/* Top Row: Back Button + Menu Button */}
-                                <div className="flex justify-between items-center mb-4">
-                                    <button
-                                        onClick={handleBack}
-                                        className="flex items-center gap-2 text-primary font-bold text-base hover:underline transition-colors"
-                                    >
-                                        <FaArrowLeft className="w-4 h-4" />
-                                        Voltar
-                                    </button>
-                                    <button
-                                        onClick={() => setIsMobileMenuOpen(true)}
-                                        className="bg-white rounded-lg p-3 shadow-below hover:shadow-lg transition-shadow flex-shrink-0"
-                                        aria-label="Abrir menu"
-                                    >
-                                        <FaBars className="w-6 h-6 text-accent" />
-                                    </button>
-                                </div>
-                                {/* Process Title */}
-                                <div className="flex flex-col mb-4">
-                                    <span className="uppercase font-black text-2xl sm:text-3xl text-primary">
-                                        PROCESSO
-                                    </span>
-                                    <span className="font-black text-xl sm:text-2xl text-accent mt-1">
-                                        N° GC {displayNumber}
-                                    </span>
-                                    {gcTeamName && (
-                                        <span className="self-start mt-2 text-xs font-bold px-3 py-1 rounded-full bg-purple-100 text-purple-700 whitespace-nowrap">
-                                            GC: {gcTeamName}
-                                        </span>
-                                    )}
-                                </div>
-                                {/* Contact Cards on Mobile */}
-                                {isPublicSubmission ? (
-                                    <div className="grid grid-cols-1 gap-4 sm:gap-6">
-                                        <ResponsibleCard responsible={proposal?.responsible} />
-                                        <WebsiteSubmissionCard />
-                                        <GcManagerCard
-                                            gcManager={gcManagerData}
-                                            hasResponsible={hasResponsible}
-                                            canReassign={effectivePermissions.canReassign}
-                                            canAssign={effectivePermissions.canAssignGc}
-                                            gcOptions={gcOptions}
-                                            proposalId={proposal?.id}
-                                            history={gcAssignmentHistory}
-                                        />
-                                        {hasSuperior && (
-                                            <ContactCard
-                                                title="Superior Hierárquico"
-                                                name={superiorData.name}
-                                                phone={superiorData.phone}
-                                                email={superiorData.email}
-                                            />
-                                        )}
-                                        {(businessPartnerData || effectivePermissions.canAssignPartner) && (
-                                            <BusinessPartnerCard
-                                                partner={businessPartnerData}
-                                                canAssign={effectivePermissions.canAssignPartner}
-                                                partnerOptions={partnerOptions}
-                                                proposalId={proposal?.id}
-                                            />
-                                        )}
-                                    </div>
-                                ) : (
-                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-6">
-                                        {hasResponsible && (
-                                            <ResponsibleCard
-                                                responsible={proposal?.responsible}
-                                                isAlsoSubmitter={responsibleIsSubmitter}
-                                                emissionDate={proposal?.created_at_formatted}
-                                            />
-                                        )}
-                                        {!responsibleIsSubmitter && (
-                                            <ContactCard
-                                                title="Submetido por"
-                                                name={consultantData.name}
-                                                phone={consultantData.phone}
-                                                email={consultantData.email}
-                                                emissionDate={proposal?.created_at_formatted}
-                                            />
-                                        )}
-                                        <GcManagerCard
-                                            gcManager={gcManagerData}
-                                            hasResponsible={hasResponsible}
-                                            canReassign={effectivePermissions.canReassign}
-                                            canAssign={effectivePermissions.canAssignGc}
-                                            gcOptions={gcOptions}
-                                            proposalId={proposal?.id}
-                                            history={gcAssignmentHistory}
-                                        />
-                                        {(businessPartnerData || effectivePermissions.canAssignPartner) && (
-                                            <BusinessPartnerCard
-                                                partner={businessPartnerData}
-                                                canAssign={effectivePermissions.canAssignPartner}
-                                                partnerOptions={partnerOptions}
-                                                proposalId={proposal?.id}
-                                            />
-                                        )}
-                                        {hasSuperior && (
-                                            <ContactCard
-                                                title="Superior Hierárquico"
-                                                name={superiorData.name}
-                                                phone={superiorData.phone}
-                                                email={superiorData.email}
-                                            />
-                                        )}
-                                    </div>
-                                )}
+                            {/* Mobile Layout (<=1023px): Back Button + Menu Button on top */}
+                            <div className="lg:hidden flex justify-between items-center mb-4">
+                                <button
+                                    onClick={handleBack}
+                                    className="flex items-center gap-2 text-neutral-800 font-bold text-base hover:underline transition-colors"
+                                >
+                                    <FaArrowLeft className="w-4 h-4" />
+                                    Voltar
+                                </button>
+                                <button
+                                    onClick={() => setIsMobileMenuOpen(true)}
+                                    className="bg-white rounded-lg p-3 shadow-sm hover:shadow-lg transition-shadow flex-shrink-0"
+                                    aria-label="Abrir menu"
+                                >
+                                    <FaBars className="w-6 h-6 text-accent-ink" />
+                                </button>
                             </div>
-
-                            {/* Desktop Layout (>1023px): Process Title + Contact Cards side by side */}
-                            <div className="hidden lg:flex flex-row flex-wrap justify-between items-start gap-6">
-                                <div className="flex flex-col flex-shrink-0">
-                                    <span className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-primary">
-                                        PROCESSO
+                            {/* O único h1 da página (30 px / 900), igual em todos os tamanhos. */}
+                            <div className="flex flex-col">
+                                <h1 className="flex flex-col font-black text-3xl">
+                                    <span className="uppercase text-neutral-900">PROCESSO</span>
+                                    <span className="text-accent-ink mt-1">N° GC {displayNumber}</span>
+                                </h1>
+                                {gcTeamName && (
+                                    <span className="self-start mt-2 text-xs font-bold px-3 py-1 rounded-full bg-purple-100 text-purple-700 whitespace-nowrap">
+                                        GC: {gcTeamName}
                                     </span>
-                                    <span className="font-black text-xl sm:text-2xl md:text-3xl lg:text-4xl text-accent mt-1">
-                                        N° GC {displayNumber}
-                                    </span>
-                                    {gcTeamName && (
-                                        <span className="self-start mt-2 text-xs font-bold px-3 py-1 rounded-full bg-purple-100 text-purple-700 whitespace-nowrap">
-                                            GC: {gcTeamName}
-                                        </span>
-                                    )}
-                                </div>
-                                {/* Contact Cards on Desktop - aligned to end.
-                                    min-w-0 rather than flex-shrink-0: the latter pinned this
-                                    row at its 3-card max-content width, so between the lg
-                                    breakpoint and roughly 1300px the last card overflowed
-                                    off-screen and was unreachable. Letting the row shrink is
-                                    what allows its own flex-wrap to move cards to a 2nd line. */}
-                                {isPublicSubmission ? (
-                                    // Com o Superior Hierárquico são 4 cartões: passam a ocupar
-                                    // uma linha própria em grelha (4 colunas em ecrã largo, 2×2
-                                    // em médio) para não haver um cartão a "cair" para baixo.
-                                    <div className={hasSuperior
-                                        ? "basis-full grid grid-cols-2 xl:grid-cols-4 gap-4 xl:gap-6"
-                                        : "flex flex-wrap justify-end gap-4 xl:gap-6 min-w-0"}>
-                                        <ResponsibleCard responsible={proposal?.responsible} />
-                                        <WebsiteSubmissionCard />
-                                        <GcManagerCard
-                                            gcManager={gcManagerData}
-                                            hasResponsible={hasResponsible}
-                                            canReassign={effectivePermissions.canReassign}
-                                            canAssign={effectivePermissions.canAssignGc}
-                                            gcOptions={gcOptions}
-                                            proposalId={proposal?.id}
-                                            history={gcAssignmentHistory}
-                                        />
-                                        {hasSuperior && (
-                                            <ContactCard
-                                                title="Superior Hierárquico"
-                                                name={superiorData.name}
-                                                phone={superiorData.phone}
-                                                email={superiorData.email}
-                                            />
-                                        )}
-                                        {(businessPartnerData || effectivePermissions.canAssignPartner) && (
-                                            <BusinessPartnerCard
-                                                partner={businessPartnerData}
-                                                canAssign={effectivePermissions.canAssignPartner}
-                                                partnerOptions={partnerOptions}
-                                                proposalId={proposal?.id}
-                                            />
-                                        )}
-                                    </div>
-                                ) : (
-                                    <div className="flex flex-wrap justify-end gap-4 xl:gap-6 min-w-0">
-                                        {hasResponsible && (
-                                            <ResponsibleCard
-                                                responsible={proposal?.responsible}
-                                                isAlsoSubmitter={responsibleIsSubmitter}
-                                                emissionDate={proposal?.created_at_formatted}
-                                            />
-                                        )}
-                                        {!responsibleIsSubmitter && (
-                                            <ContactCard
-                                                title="Submetido por"
-                                                name={consultantData.name}
-                                                phone={consultantData.phone}
-                                                email={consultantData.email}
-                                                emissionDate={proposal?.created_at_formatted}
-                                            />
-                                        )}
-                                        <GcManagerCard
-                                            gcManager={gcManagerData}
-                                            hasResponsible={hasResponsible}
-                                            canReassign={effectivePermissions.canReassign}
-                                            canAssign={effectivePermissions.canAssignGc}
-                                            gcOptions={gcOptions}
-                                            proposalId={proposal?.id}
-                                            history={gcAssignmentHistory}
-                                        />
-                                        {(businessPartnerData || effectivePermissions.canAssignPartner) && (
-                                            <BusinessPartnerCard
-                                                partner={businessPartnerData}
-                                                canAssign={effectivePermissions.canAssignPartner}
-                                                partnerOptions={partnerOptions}
-                                                proposalId={proposal?.id}
-                                            />
-                                        )}
-                                        {hasSuperior && (
-                                            <ContactCard
-                                                title="Superior Hierárquico"
-                                                name={superiorData.name}
-                                                phone={superiorData.phone}
-                                                email={superiorData.email}
-                                            />
-                                        )}
-                                    </div>
                                 )}
                             </div>
                         </section>
 
+                        {/* Avisos e etapa ficam ACIMA dos separadores: o que bloqueia ou pede
+                            ação (RGPD, emails não entregues, processo sem responsável, etapa
+                            e pendência) vê-se sempre, em qualquer separador. */}
+                        <h2 className="sr-only">Estado e avisos do processo</h2>
                         {/* Needs-responsible banner — a process submitted through the
                             public website has no owner. Surfaced at the very top so the
                             Gestora de Crédito / CEO see it immediately, and only shown to
@@ -8674,17 +9202,14 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                 <div className="bg-orange-50 border-l-4 border-orange-500 rounded-lg p-4 sm:p-5 shadow-sm flex items-start gap-3">
                                     <div className="text-2xl leading-none">👤</div>
                                     <div className="flex-1">
-                                        <h3 className="text-orange-800 font-bold text-base sm:text-lg mb-1">
+                                        <h3 className="text-base font-bold mb-1 text-orange-800">
                                             Processo sem responsável
                                         </h3>
                                         <p className="text-orange-700 text-sm sm:text-base">
                                             Este pedido foi submetido pelo cliente através do website e ainda não tem responsável atribuído.{' '}
                                             <button
                                                 type="button"
-                                                onClick={() => {
-                                                    const el = document.getElementById('assignment-section');
-                                                    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                                                }}
+                                                onClick={() => showSection('assignment-section', 'center')}
                                                 className="underline font-semibold hover:opacity-80 cursor-pointer"
                                             >
                                                 Atribuir responsável
@@ -8706,12 +9231,12 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                 <div className="bg-red-50 border-l-4 border-red-500 rounded-lg p-4 sm:p-5 shadow-sm flex items-start gap-3">
                                     <div className="text-2xl leading-none">⛔</div>
                                     <div className="flex-1 min-w-0">
-                                        <h3 className="font-bold text-base sm:text-lg mb-1 text-red-800">
+                                        <h3 className="text-base font-bold mb-1 text-danger">
                                             {proposal.clientEmailFailures.length === 1
                                                 ? 'Email ao cliente não entregue'
                                                 : `${proposal.clientEmailFailures.length} emails ao cliente não entregues`}
                                         </h3>
-                                        <ul className="text-sm sm:text-base text-red-700 space-y-1">
+                                        <ul className="text-sm sm:text-base text-danger space-y-1">
                                             {proposal.clientEmailFailures.map((f) => (
                                                 <li key={f.id} className="break-words">
                                                     <span className="font-semibold">{f.type_name}</span>
@@ -8722,9 +9247,9 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                                 </li>
                                             ))}
                                         </ul>
-                                        <p className="text-xs sm:text-sm text-red-700 mt-2">
-                                            O cliente <strong>não foi avisado</strong>. Confirma o email do titular (edita-o no cartão do
-                                            titular) e reenvia o email em causa — o aviso desaparece quando um envio do mesmo tipo
+                                        <p className="text-xs sm:text-sm text-danger mt-2">
+                                            O cliente <strong>não foi avisado</strong>. Confirma o email do {holderNouns.one} (edita-o no cartão do
+                                            {' '}{holderNouns.one}) e reenvia o email em causa — o aviso desaparece quando um envio do mesmo tipo
                                             chegar ao cliente. O detalhe fica em «Emails enviados».
                                         </p>
                                     </div>
@@ -8738,7 +9263,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                             proposals + the existing red rejection banner cover those). */}
                         {proposalStatusBanner && (() => {
                             const toneClasses = {
-                                green: { box: 'bg-green-50 border-green-500', title: 'text-green-800', body: 'text-green-700' },
+                                green: { box: 'bg-green-50 border-green-500', title: 'text-success', body: 'text-success' },
                                 orange: { box: 'bg-orange-50 border-orange-500', title: 'text-orange-800', body: 'text-orange-700' },
                                 blue: { box: 'bg-blue-50 border-blue-500', title: 'text-blue-800', body: 'text-blue-700' },
                                 yellow: { box: 'bg-yellow-50 border-yellow-500', title: 'text-yellow-800', body: 'text-yellow-700' },
@@ -8749,7 +9274,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                 <div className={`border-l-4 rounded-lg p-4 sm:p-5 shadow-sm flex items-start gap-3 ${t.box}`}>
                                     <div className="text-2xl leading-none">{proposalStatusBanner.icon}</div>
                                     <div className="flex-1">
-                                        <h3 className={`font-bold text-base sm:text-lg mb-1 ${t.title}`}>
+                                        <h3 className={`text-base font-bold mb-1 ${t.title}`}>
                                             {proposalStatusBanner.title}
                                         </h3>
                                         <p className={`text-sm sm:text-base ${t.body}`}>
@@ -8777,19 +9302,19 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                 <div className="bg-red-50 border-l-4 border-red-500 rounded-lg p-4 sm:p-5 shadow-sm">
                                     <div className="flex items-start gap-3">
                                         <div className="flex-shrink-0 mt-0.5">
-                                            <svg className="w-6 h-6 text-red-600" fill="currentColor" viewBox="0 0 20 20">
+                                            <svg className="w-6 h-6 text-danger" fill="currentColor" viewBox="0 0 20 20">
                                                 <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clipRule="evenodd" />
                                             </svg>
                                         </div>
                                         <div className="flex-1">
-                                            <h3 className="text-red-800 font-bold text-base sm:text-lg mb-1">
-                                                Proposta recusada — RGPD não aceite
+                                            <h3 className="text-base font-bold mb-1 text-danger">
+                                                {rgpdRejectionHeadline(rgpdRejectionKind)}
                                             </h3>
-                                            <p className="text-red-700 text-sm sm:text-base">
+                                            <p className="text-danger text-sm sm:text-base">
                                                 {rgpdRejectionReason}
                                                 {rgpdRejectionDate ? ` (${rgpdRejectionDate})` : ''}.
                                             </p>
-                                            <p className="text-red-700 text-sm sm:text-base mt-2">
+                                            <p className="text-danger text-sm sm:text-base mt-2">
                                                 Esta proposta está num estado terminal e não pode ser editada.
                                                 Para retomar com o cliente, crie uma <strong>nova proposta</strong>.
                                                 Pode continuar a adicionar notas para registar follow-up.
@@ -8827,290 +9352,653 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             isLegacyProcess={!!proposal?.isLegacyProcess}
                                             resendClientEmail={resendClientEmail}
                                             onResendClientEmailChange={setResendClientEmail}
+                                            documentsPaused={!!proposal?.fundingProposal?.documents_paused}
+                                            rgpdComplete={pausedRgpdComplete}
+                                            docsRequestPending={docsRequestPending}
+                                            onSendDocsRequest={handleDocsFirstSend}
+                                            sendingDocsRequest={docsResending}
                                         />
                                     </div>
                                 </div>
                             </section>
                         )}
 
-                        {/* Details Section */}
-                        <section className="mb-6 sm:mb-8">
-                            <DetailsCard
-                                details={detailsData}
-                                onEdit={() => {}}
-                                proposalId={proposal?.id}
-                                canEdit={effectivePermissions.canEditFundingDetails}
-                                canEditAcquisition={effectivePermissions.canEditAcquisition}
-                                docsRequest={docsRequest}
-                                typeLockedReason={effectivePermissions.financingTypeLockedReason || null}
-                                typeChangeHistory={proposal?.typeChangeHistory || []}
-                                currentStage={currentStage}
-                            />
-                        </section>
+                        {/* Separadores (LF-100369 F6). Os painéis inativos ficam MONTADOS
+                            (forceMount) e só escondidos: uploads a meio, rascunhos, o
+                            auto-save do mapa e o polling continuam como antes. O ativo vai
+                            para o URL (?tab=). */}
+                        <Tabs value={activeTab} onValueChange={setActiveTabRaw}>
+                            <div className="-mx-2 px-2 overflow-x-auto">
+                                {/* A página tem fundo neutral-100, o mesmo da TabsList por omissão:
+                                    a lista fica branca e o separador ativo escuro. */}
+                                <TabsList aria-label="Secções do processo" className="w-max min-w-full sm:min-w-0 justify-start bg-white shadow-sm">
+                                    {DETAIL_TABS.filter((t) => detailTabs.includes(t.id)).map((t) => (
+                                        <TabsTrigger key={t.id} value={t.id} className="px-4 hover:text-neutral-900 data-[state=active]:bg-neutral-800 data-[state=active]:text-white">
+                                            {t.label}
+                                        </TabsTrigger>
+                                    ))}
+                                </TabsList>
+                            </div>
 
-                        {/* Assignment Section - Only show for users with reassign permission */}
-                        {!isRgpdRejected && effectivePermissions.canReassign && assignableUsers && assignableUsers.length > 0 && (
-                            <section id="assignment-section" className="mb-6 sm:mb-8">
-                                <AssignmentCard
-                                    itemId={proposal?.id}
-                                    currentAssignedId={proposal?.responsible?.id || null}
-                                    assignableUsers={assignableUsers}
-                                    routeName="process.update-assignment"
-                                    title={proposal?.responsible?.id ? "Reatribuir Processo" : "Atribuir Responsável"}
-                                    itemType="processo"
-                                />
-                            </section>
-                        )}
-
-                        {/* Holders Section - Hide for Coordinator */}
-                        {!isCoordinator && (
-                            <section className="mb-6 sm:mb-8">
-                                <div className="flex flex-col gap-4 sm:gap-6">
-                                    <div className="flex flex-col gap-2" id={holder1Data.id ? `holder-${holder1Data.id}` : undefined}>
-                                        <HolderCard
-                                            holderNumber={1}
-                                            holderName={holder1Data.holderName || holder1Data.name}
-                                            email={holder1Data.email}
-                                            phone={holder1Data.phone || holder1Data.phone_number}
-                                            nif={holder1Data.nif}
-                                            birthDate={holder1Data.birth_date}
-                                            holderId={holder1Data.id}
-                                            proposalId={proposal?.id}
-                                            rgpdResendDelivery={holder1Data.rgpd_resend_delivery}
-                                            docsResendDelivery={holder1Data.docs_resend_delivery}
-                                            resendAsksStage={!!docsRequest.resend_asks_stage}
-                                            resendStage={proposal?.stage}
-                                            resendOnlyReturn={!!docsRequest.analysis_closed}
-                                            slotsMismatchType={docsRequest.slots_type_mismatch || null}
-                                            canRepairSlots={!!docsRequest.can_repair_slots}
-                                            repairBlockedReason={docsRequest.repair_slots_blocked_reason || null}
-                                            whatsappOptIn={holder1Data.whatsapp_opt_in}
-                                            whatsappOptInAt={holder1Data.whatsapp_opt_in_at}
-                                            whatsappOptInBy={holder1Data.whatsapp_opt_in_by}
-                                            whatsappOptInSource={holder1Data.whatsapp_opt_in_source}
-                                            whatsappPhoneUsable={holder1Data.whatsapp_phone_usable !== false}
-                                            requiredDocuments={holder1RequiredDocuments}
-                                            docsSubmitted={docsSubmitted}
-                                            canRemindDocs={!!docsRequest.can_remind}
-                                            docsRemindCount={(docsRequest.missing_documents || []).length}
-                                            docsReminderSentToday={!!docsRequest.reminder_sent_today}
-                                            onDocsReminder={() => setDocsReminderOpen(true)}
-                                            docsHasToken={docsRequest.has_token}
-                                            docsReturnedAt={!docsSubmitted ? docsRequest.last_rejection_at_formatted : null}
-                                            docsReturnedNote={docsRequest.last_rejection_note}
-                                            docsSentAt={docsRequest.sent_at_formatted}
-                                            canEdit={effectivePermissions.canEditAccountHolder}
-                                            canViewDocuments={effectivePermissions.canViewDocuments}
-                                            docsRequestHasToken={docsRequest.has_token}
-                                            fundingProposal={proposal?.fundingProposal}
-                                            rgpdConsent={holder1Data.id ? getRgpdConsentForHolder(holder1Data.id) : null}
-                                            onRgpdResend={holder1Data.id ? (() => handleRgpdResend(holder1Data.id)) : null}
-                                            rgpdResending={!!rgpdResending[holder1Data.id]}
-                                            onShowRgpdProof={holder1Data.id ? (() => setRgpdProofConsent(getRgpdConsentForHolder(holder1Data.id))) : null}
-                                        />
+                            {/* Resumo — intervenientes, detalhes do financiamento e atribuição */}
+                            <TabsContent value="resumo" forceMount className="mt-6 data-[state=inactive]:hidden">
+                                {/* Intervenientes — os cartões que estavam no cabeçalho, agora
+                                    numa só grelha (antes havia uma cópia para o móvel e outra
+                                    para o ecrã largo, cada uma com o seu estado). */}
+                                <section className="mb-6 sm:mb-8" aria-labelledby="detail-people-title">
+                                    <h2 id="detail-people-title" className="text-xl font-bold text-neutral-900 mb-4">Intervenientes</h2>
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 sm:gap-6">
+                                        {isPublicSubmission ? (
+                                            <>
+                                                    <ResponsibleCard responsible={proposal?.responsible} />
+                                                    <WebsiteSubmissionCard />
+                                                    <GcManagerCard
+                                                        gcManager={gcManagerData}
+                                                        hasResponsible={hasResponsible}
+                                                        canReassign={effectivePermissions.canReassign}
+                                                        canAssign={effectivePermissions.canAssignGc}
+                                                        gcOptions={gcOptions}
+                                                        proposalId={proposal?.id}
+                                                        history={gcAssignmentHistory}
+                                                    />
+                                                    {hasSuperior && (
+                                                        <ContactCard
+                                                            title="Superior Hierárquico"
+                                                            name={superiorData.name}
+                                                            phone={superiorData.phone}
+                                                            email={superiorData.email}
+                                                            extraPeople={superiorExtraPeople}
+                                                        />
+                                                    )}
+                                                    {(businessPartnerData || effectivePermissions.canAssignPartner) && (
+                                                        <BusinessPartnerCard
+                                                            partner={businessPartnerData}
+                                                            canAssign={effectivePermissions.canAssignPartner}
+                                                            partnerOptions={partnerOptions}
+                                                            proposalId={proposal?.id}
+                                                        />
+                                                    )}
+                                            </>
+                                        ) : (
+                                            <>
+                                                    {hasResponsible && (
+                                                        <ResponsibleCard
+                                                            responsible={proposal?.responsible}
+                                                            isAlsoSubmitter={responsibleIsSubmitter}
+                                                            emissionDate={proposal?.created_at_formatted}
+                                                        />
+                                                    )}
+                                                    {!responsibleIsSubmitter && (
+                                                        <ContactCard
+                                                            title="Submetido por"
+                                                            name={consultantData.name}
+                                                            phone={consultantData.phone}
+                                                            email={consultantData.email}
+                                                            emissionDate={proposal?.created_at_formatted}
+                                                        />
+                                                    )}
+                                                    <GcManagerCard
+                                                        gcManager={gcManagerData}
+                                                        hasResponsible={hasResponsible}
+                                                        canReassign={effectivePermissions.canReassign}
+                                                        canAssign={effectivePermissions.canAssignGc}
+                                                        gcOptions={gcOptions}
+                                                        proposalId={proposal?.id}
+                                                        history={gcAssignmentHistory}
+                                                    />
+                                                    {(businessPartnerData || effectivePermissions.canAssignPartner) && (
+                                                        <BusinessPartnerCard
+                                                            partner={businessPartnerData}
+                                                            canAssign={effectivePermissions.canAssignPartner}
+                                                            partnerOptions={partnerOptions}
+                                                            proposalId={proposal?.id}
+                                                        />
+                                                    )}
+                                                    {hasSuperior && (
+                                                        <ContactCard
+                                                            title="Superior Hierárquico"
+                                                            name={superiorData.name}
+                                                            phone={superiorData.phone}
+                                                            email={superiorData.email}
+                                                            extraPeople={superiorExtraPeople}
+                                                        />
+                                                    )}
+                                            </>
+                                        )}
                                     </div>
-                                    {holder2Data.id && (
-                                        <div className="flex flex-col gap-2" id={`holder-${holder2Data.id}`}>
-                                            <HolderCard
-                                                holderNumber={2}
-                                                holderName={holder2Data.holderName || holder2Data.name}
-                                                email={holder2Data.email}
-                                                phone={holder2Data.phone || holder2Data.phone_number}
-                                                nif={holder2Data.nif}
-                                                birthDate={holder2Data.birth_date}
-                                                holderId={holder2Data.id}
-                                                proposalId={proposal?.id}
-                                                firstHolderOptIn={!!holder1Data.whatsapp_opt_in}
-                                                rgpdResendDelivery={holder2Data.rgpd_resend_delivery}
-                                            docsResendDelivery={holder2Data.docs_resend_delivery}
-                                            whatsappOptIn={holder2Data.whatsapp_opt_in}
-                                                whatsappOptInAt={holder2Data.whatsapp_opt_in_at}
-                                                whatsappOptInBy={holder2Data.whatsapp_opt_in_by}
-                                                whatsappOptInSource={holder2Data.whatsapp_opt_in_source}
-                                                whatsappPhoneUsable={holder2Data.whatsapp_phone_usable !== false}
-                                                requiredDocuments={holder2Data.required_documents || []}
-                                                docsSubmitted={docsSubmitted}
-                                                docsHasToken={docsRequest.has_token}
-                                                docsReturnedAt={!docsSubmitted ? docsRequest.last_rejection_at_formatted : null}
-                                                docsReturnedNote={docsRequest.last_rejection_note}
-                                            docsSentAt={docsRequest.sent_at_formatted}
-                                                canEdit={effectivePermissions.canEditAccountHolder}
-                                                canViewDocuments={effectivePermissions.canViewDocuments}
-                                                docsRequestHasToken={docsRequest.has_token}
-                                                fundingProposal={proposal?.fundingProposal}
-                                                rgpdConsent={getRgpdConsentForHolder(holder2Data.id)}
-                                                onRgpdResend={() => handleRgpdResend(holder2Data.id)}
-                                                rgpdResending={!!rgpdResending[holder2Data.id]}
-                                                onShowRgpdProof={() => setRgpdProofConsent(getRgpdConsentForHolder(holder2Data.id))}
-                                                addedAt={holder2Data.added_at_formatted}
-                                                addedBy={holder2Data.added_by_name}
-                                                onRemove={effectivePermissions.canAddAccountHolder
-                                                    ? (() => setHolderToRemove(holder2Data))
-                                                    : null}
-                                                removing={!!holderRemoving[holder2Data.id]}
+                                </section>
+
+                                {/* Details Section */}
+                                <section className="mb-6 sm:mb-8">
+                                    <DetailsCard
+                                        details={detailsData}
+                                        onEdit={() => {}}
+                                        proposalId={proposal?.id}
+                                        canEdit={effectivePermissions.canEditFundingDetails}
+                                        canEditAcquisition={effectivePermissions.canEditAcquisition}
+                                        docsRequest={docsRequest}
+                                        typeLockedReason={effectivePermissions.financingTypeLockedReason || null}
+                                        typeChangeHistory={proposal?.typeChangeHistory || []}
+                                        currentStage={currentStage}
+                                    />
+                                </section>
+
+                                {/* Assignment Section - Only show for users with reassign permission */}
+                                {!isRgpdRejected && effectivePermissions.canReassign && assignableUsers && assignableUsers.length > 0 && (
+                                    <section id="assignment-section" className="mb-6 sm:mb-8">
+                                        <AssignmentCard
+                                            itemId={proposal?.id}
+                                            currentAssignedId={proposal?.responsible?.id || null}
+                                            assignableUsers={assignableUsers}
+                                            routeName="process.update-assignment"
+                                            title={proposal?.responsible?.id ? "Reatribuir Processo" : "Atribuir Responsável"}
+                                            itemType="processo"
+                                        />
+                                    </section>
+                                )}
+                            </TabsContent>
+
+                            {/* Titulares — cartões dos titulares, RGPD por titular e 2.º titular */}
+                            <TabsContent value="titulares" forceMount className="mt-6 data-[state=inactive]:hidden">
+                                {showHoldersSection && (
+                                    // LF-1164 — canal das notificações automáticas
+                                    // ao cliente (sem estado, o cartão não desenha nada).
+                                    <NotificationChannelCard
+                                        proposalId={proposal?.id}
+                                        state={notificationChannel}
+                                    />
+                                )}
+                                {/* Holders Section - Hide for Coordinator */}
+                                {showHoldersSection && (
+                                    <section className="mb-6 sm:mb-8">
+                                        <div className="flex flex-col gap-4 sm:gap-6">
+                                            <div className="flex flex-col gap-2" id={holder1Data.id ? `holder-${holder1Data.id}` : undefined}>
+                                                <HolderCard
+                                                    holderNumber={1}
+                                                    title={isCompanyProcess ? 'Sócio-gerente 1' : null}
+                                                    isCompany={isCompanyProcess}
+                                                    holderName={holder1Data.holderName || holder1Data.name}
+                                                    email={holder1Data.email}
+                                                    phone={holder1Data.phone || holder1Data.phone_number}
+                                                    nif={holder1Data.nif}
+                                                    birthDate={holder1Data.birth_date}
+                                                    holderId={holder1Data.id}
+                                                    proposalId={proposal?.id}
+                                                    rgpdResendDelivery={holder1Data.rgpd_resend_delivery}
+                                                    docsResendDelivery={holder1Data.docs_resend_delivery}
+                                                    resendAsksStage={!!docsRequest.resend_asks_stage}
+                                                    resendStage={proposal?.stage}
+                                                    resendOnlyReturn={!!docsRequest.analysis_closed}
+                                                    slotsMismatchType={docsRequest.slots_type_mismatch || null}
+                                                    canRepairSlots={!!docsRequest.can_repair_slots}
+                                                    repairBlockedReason={docsRequest.repair_slots_blocked_reason || null}
+                                                    whatsappOptIn={holder1Data.whatsapp_opt_in}
+                                                    whatsappOptInAt={holder1Data.whatsapp_opt_in_at}
+                                                    whatsappOptInBy={holder1Data.whatsapp_opt_in_by}
+                                                    whatsappOptInSource={holder1Data.whatsapp_opt_in_source}
+                                                    whatsappPhoneUsable={holder1Data.whatsapp_phone_usable !== false}
+                                                    requiredDocuments={holder1RequiredDocuments}
+                                                    docsSubmitted={docsSubmitted}
+                                                    canRemindDocs={!!docsRequest.can_remind}
+                                                    docsRemindCount={(docsRequest.missing_documents || []).length}
+                                                    docsReminderSentToday={!!docsRequest.reminder_sent_today}
+                                                    onDocsReminder={() => setDocsReminderOpen(true)}
+                                                    docsHasToken={docsRequest.has_token}
+                                                    docsReturnedAt={!docsSubmitted ? docsRequest.last_rejection_at_formatted : null}
+                                                    docsReturnedNote={docsRequest.last_rejection_note}
+                                                    docsSentAt={docsRequest.sent_at_formatted}
+                                                    canEdit={effectivePermissions.canEditAccountHolder}
+                                                    canViewDocuments={effectivePermissions.canViewDocuments}
+                                                    docsRequestHasToken={docsRequest.has_token}
+                                                    fundingProposal={proposal?.fundingProposal}
+                                                    rgpdConsent={holder1Data.id ? getRgpdConsentForHolder(holder1Data.id) : null}
+                                                    onRgpdResend={holder1Data.id ? (() => handleRgpdResend(holder1Data.id)) : null}
+                                                    rgpdResending={!!rgpdResending[holder1Data.id]}
+                                                    onShowRgpdProof={holder1Data.id ? (() => setRgpdProofConsent(getRgpdConsentForHolder(holder1Data.id))) : null}
+                                                />
+                                            </div>
+                                            {otherHolders.map((h, i) => (
+                                                <div key={h.id} className="flex flex-col gap-2" id={`holder-${h.id}`}>
+                                                    <HolderCard
+                                                        holderNumber={i + 2}
+                                                        title={isCompanyProcess ? `Sócio-gerente ${i + 2}` : null}
+                                                        isCompany={isCompanyProcess}
+                                                        holderName={h.holderName || h.name}
+                                                        email={h.email}
+                                                        phone={h.phone || h.phone_number}
+                                                        nif={h.nif}
+                                                        birthDate={h.birth_date}
+                                                        holderId={h.id}
+                                                        proposalId={proposal?.id}
+                                                        firstHolderOptIn={!!holder1Data.whatsapp_opt_in}
+                                                        rgpdResendDelivery={h.rgpd_resend_delivery}
+                                                    docsResendDelivery={h.docs_resend_delivery}
+                                                    whatsappOptIn={h.whatsapp_opt_in}
+                                                        whatsappOptInAt={h.whatsapp_opt_in_at}
+                                                        whatsappOptInBy={h.whatsapp_opt_in_by}
+                                                        whatsappOptInSource={h.whatsapp_opt_in_source}
+                                                        whatsappPhoneUsable={h.whatsapp_phone_usable !== false}
+                                                        requiredDocuments={h.required_documents || []}
+                                                        docsSubmitted={docsSubmitted}
+                                                        docsHasToken={docsRequest.has_token}
+                                                        docsReturnedAt={!docsSubmitted ? docsRequest.last_rejection_at_formatted : null}
+                                                        docsReturnedNote={docsRequest.last_rejection_note}
+                                                    docsSentAt={docsRequest.sent_at_formatted}
+                                                        canEdit={effectivePermissions.canEditAccountHolder}
+                                                        canViewDocuments={effectivePermissions.canViewDocuments}
+                                                        docsRequestHasToken={docsRequest.has_token}
+                                                        fundingProposal={proposal?.fundingProposal}
+                                                        rgpdConsent={getRgpdConsentForHolder(h.id)}
+                                                        onRgpdResend={() => handleRgpdResend(h.id)}
+                                                        rgpdResending={!!rgpdResending[h.id]}
+                                                        onShowRgpdProof={() => setRgpdProofConsent(getRgpdConsentForHolder(h.id))}
+                                                        addedAt={h.added_at_formatted}
+                                                        addedBy={h.added_by_name}
+                                                        onRemove={effectivePermissions.canAddAccountHolder
+                                                            ? (() => setHolderToRemove(h))
+                                                            : null}
+                                                        removing={!!holderRemoving[h.id]}
+                                                    />
+                                                </div>
+                                            ))}
+                                            {(!hasSecondHolder || isCompanyProcess) && effectivePermissions.canAddAccountHolder && (
+                                                <AddSecondHolderCard
+                                                    proposalId={proposal?.id}
+                                                    currentStage={currentStage}
+                                                    firstHolderName={holder1Data.holderName || holder1Data.name}
+                                                    isCompany={isCompanyProcess}
+                                                />
+                                            )}
+                                            <DeleteConfirmationDialog
+                                                isOpen={!!holderToRemove}
+                                                onClose={() => setHolderToRemove(null)}
+                                                onConfirm={() => handleRemoveHolder(holderToRemove?.id)}
+                                                title={`Remover ${holderToRemove?.name || 'o titular'} do processo`}
+                                                description={isCompanyProcess
+                                                    ? 'Este sócio-gerente foi acrescentado a meio do processo. Ao removê-lo, o consentimento RGPD '
+                                                        + 'e as mensagens dele são apagados; os outros sócios-gerentes não são tocados. '
+                                                        + 'Esta ação não pode ser desfeita.'
+                                                    :
+                                                    'Este titular foi acrescentado a meio do processo. Ao removê-lo, os documentos, '
+                                                    + 'o consentimento RGPD e as mensagens de WhatsApp dele são apagados — o RGPD, os documentos '
+                                                    + 'e a conversa do 1.º titular não são tocados, e o processo volta ao ponto onde estava. '
+                                                    + 'Esta ação não pode ser desfeita.'
+                                                }
+                                                confirmText={isCompanyProcess ? 'Remover sócio-gerente' : 'Remover titular'}
+                                                loading={!!holderRemoving[holderToRemove?.id]}
                                             />
                                         </div>
-                                    )}
-                                    {!hasSecondHolder && effectivePermissions.canAddAccountHolder && (
-                                        <AddSecondHolderCard
+                                    </section>
+                                )}
+                            </TabsContent>
+
+                            {/* Documentos — documentos do processo, documento importante, outros documentos e documentos do imóvel */}
+                            <TabsContent value="documentos" forceMount className="mt-6 data-[state=inactive]:hidden">
+                                {/* Unified panel for the titulars' documents — replaces the old
+                                    per-titular + shared checklists and the "Documentos de
+                                    Identificação" section: a single table grouped by category,
+                                    with per-document status, multi-select and bulk actions.
+                                    Shows as soon as the agent registered identification; the
+                                    validation chrome and the "Documentos Submetidos pelo
+                                    Cliente" title only kick in once the client actually
+                                    submits. */}
+                                {showDocsPanel && (
+                                    <section id="docs-request-section" className="mb-6 sm:mb-8">
+                                        <ClientSubmittedDocsCard
+                                            canExtractCitizenCard={!!effectivePermissions.canViewDocuments && !!effectivePermissions.canEditAccountHolder && !isRgpdRejected}
+                                            citizenCardOcr={citizenCardOcr}
+                                            groups={docGroups}
                                             proposalId={proposal?.id}
-                                            currentStage={currentStage}
-                                            firstHolderName={holder1Data.holderName || holder1Data.name}
+                                            // LF-100442 — advanced by the team: the client submitted nothing.
+                                            title={(docsSubmitted || docsReturned) && !docsRequest.advanced_by_team ? 'Documentos Submetidos pelo Cliente' : 'Documentos do Processo'}
+                                            showSubmissionChrome={docsSubmitted}
+                                            returnedAt={docsReturned ? docsRequest.last_rejection_at_formatted : null}
+                                            returnedNote={docsReturned ? docsRequest.last_rejection_note : null}
+                                            canRemind={!!docsRequest.can_remind}
+                                            reminderOpen={docsReminderOpen}
+                                            onReminderOpenChange={setDocsReminderOpen}
+                                            canResendReturn={!!docsRequest.can_validate}
+                                            onResendReturn={handleResendReturn}
+                                            resendingReturn={resendingReturn}
+                                            missingDocuments={docsRequest.missing_documents || []}
+                                            clientName={docsRequest.client_name || null}
+                                            clientEmail={docsRequest.client_email || null}
+                                            reminderSentToday={!!docsRequest.reminder_sent_today}
+                                            lastReminderAt={docsRequest.last_reminder_at_formatted || null}
+                                            onSendReminder={handleSendDocsReminder}
+                                            canManageIdentity={canManageIdentity}
+                                            canManage={!!docsRequest.can_validate && !docsApproved}
+                                            // LF-1097 — invalidar um documento já validado: só depois
+                                            // da aprovação e até às etapas terminais, exclusive. O
+                                            // backend impõe as mesmas condições.
+                                            // Also while a devolution is open: a second approved
+                                            // document found wrong joins the correction list and the
+                                            // devolution email goes out again.
+                                            canInvalidate={!!docsRequest.can_validate && !stageIsTerminal && (docsApproved || docsReturned)}
+                                            pendingBankSends={(scheduledBankSends || []).filter((s) => s.status === 'pending').length}
+                                            stageAfterApproval={docsRequest.stage_after_approval || null}
+                                            staffAdvance={docsRequest.staff_advance || null}
+                                            // Downloading is not validating: it follows whoever can
+                                            // already see the documents and outlives the cycle.
+                                            canDownload={!!effectivePermissions.canViewDocuments}
+                                            downloadHistory={docsRequest.download_history || []}
+                                            // Deletion available in every phase, on every file (user
+                                            // decision 19/08) — uniform with "Outros Documentos". The
+                                            // dialog carries the phase-aware warning; docsApproved
+                                            // picks that copy.
+                                            canDelete={!!effectivePermissions.canDeleteDocuments}
+                                            docsApproved={docsApproved}
+                                            lastSubmission={docsRequest.advanced_by_team ? null : (docsRequest.submitted_at_formatted || null)}
+                                            submissionHistory={docsRequest.submission_history || []}
+                                            approvedAt={docsRequest.approved_at_formatted || null}
+                                            rejectionHistory={docsRequest.rejection_history || []}
+                                            validation={docsValidation}
+                                            docsRefreshDue={docsRefreshDue}
+                                            docsRefreshDueAt={docsRefreshDueAt}
+                                            onSendToBanks={openBankModal}
+                                            // Repeated, partial sends: the button survives the
+                                            // first send and the appearance of the box, and
+                                            // only leaves when the process closes
+                                            // (canSendDocumentsToBanks, LF-353/LF-1151).
+                                            canSendToBanks={!!effectivePermissions.canSendToBanks && canSendDocumentsToBanks}
+                                            hasBankSendDraft={!!bankSendDraft}
                                         />
-                                    )}
-                                    <DeleteConfirmationDialog
-                                        isOpen={!!holderToRemove}
-                                        onClose={() => setHolderToRemove(null)}
-                                        onConfirm={() => handleRemoveHolder(holderToRemove?.id)}
-                                        title={`Remover ${holderToRemove?.name || 'o titular'} do processo`}
-                                        description={
-                                            'Este titular foi acrescentado a meio do processo. Ao removê-lo, os documentos, '
-                                            + 'o consentimento RGPD e as mensagens de WhatsApp dele são apagados — o RGPD, os documentos '
-                                            + 'e a conversa do 1.º titular não são tocados, e o processo volta ao ponto onde estava. '
-                                            + 'Esta ação não pode ser desfeita.'
-                                        }
-                                        confirmText="Remover titular"
-                                        loading={!!holderRemoving[holderToRemove?.id]}
-                                    />
-                                </div>
-                            </section>
-                        )}
-
-                        {/* Unified panel for the titulars' documents — replaces the old
-                            per-titular + shared checklists and the "Documentos de
-                            Identificação" section: a single table grouped by category,
-                            with per-document status, multi-select and bulk actions.
-                            Shows as soon as the agent registered identification; the
-                            validation chrome and the "Documentos Submetidos pelo
-                            Cliente" title only kick in once the client actually
-                            submits. */}
-                        {!isCoordinator && effectivePermissions.canViewDocuments && (showOtherDocuments || docsSubmitted || docsReturned || hasIdentityDocuments) && (
-                            <section id="docs-request-section" className="mb-6 sm:mb-8">
-                                <ClientSubmittedDocsCard
-                                    groups={docGroups}
-                                    proposalId={proposal?.id}
-                                    // LF-100442 — advanced by the team: the client submitted nothing.
-                                    title={(docsSubmitted || docsReturned) && !docsRequest.advanced_by_team ? 'Documentos Submetidos pelo Cliente' : 'Documentos do Processo'}
-                                    showSubmissionChrome={docsSubmitted}
-                                    returnedAt={docsReturned ? docsRequest.last_rejection_at_formatted : null}
-                                    returnedNote={docsReturned ? docsRequest.last_rejection_note : null}
-                                    canRemind={!!docsRequest.can_remind}
-                                    reminderOpen={docsReminderOpen}
-                                    onReminderOpenChange={setDocsReminderOpen}
-                                    canResendReturn={!!docsRequest.can_validate}
-                                    onResendReturn={handleResendReturn}
-                                    resendingReturn={resendingReturn}
-                                    missingDocuments={docsRequest.missing_documents || []}
-                                    clientName={docsRequest.client_name || null}
-                                    clientEmail={docsRequest.client_email || null}
-                                    reminderSentToday={!!docsRequest.reminder_sent_today}
-                                    lastReminderAt={docsRequest.last_reminder_at_formatted || null}
-                                    onSendReminder={handleSendDocsReminder}
-                                    canManageIdentity={canManageIdentity}
-                                    canManage={!!docsRequest.can_validate && !docsApproved}
-                                    // LF-1097 — invalidar um documento já validado: só depois
-                                    // da aprovação e até às etapas terminais, exclusive. O
-                                    // backend impõe as mesmas condições.
-                                    // Also while a devolution is open: a second approved
-                                    // document found wrong joins the correction list and the
-                                    // devolution email goes out again.
-                                    canInvalidate={!!docsRequest.can_validate && !stageIsTerminal && (docsApproved || docsReturned)}
-                                    pendingBankSends={(scheduledBankSends || []).filter((s) => s.status === 'pending').length}
-                                    stageAfterApproval={docsRequest.stage_after_approval || null}
-                                    staffAdvance={docsRequest.staff_advance || null}
-                                    // Downloading is not validating: it follows whoever can
-                                    // already see the documents and outlives the cycle.
-                                    canDownload={!!effectivePermissions.canViewDocuments}
-                                    downloadHistory={docsRequest.download_history || []}
-                                    // Deletion available in every phase, on every file (user
-                                    // decision 19/08) — uniform with "Outros Documentos". The
-                                    // dialog carries the phase-aware warning; docsApproved
-                                    // picks that copy.
-                                    canDelete={!!effectivePermissions.canDeleteDocuments}
-                                    docsApproved={docsApproved}
-                                    lastSubmission={docsRequest.advanced_by_team ? null : (docsRequest.submitted_at_formatted || null)}
-                                    submissionHistory={docsRequest.submission_history || []}
-                                    approvedAt={docsRequest.approved_at_formatted || null}
-                                    rejectionHistory={docsRequest.rejection_history || []}
-                                    validation={docsValidation}
-                                    docsRefreshDue={docsRefreshDue}
-                                    docsRefreshDueAt={docsRefreshDueAt}
-                                    onSendToBanks={openBankModal}
-                                    // Repeated, partial sends: the button survives the
-                                    // first send and the appearance of the box, and
-                                    // only leaves when the process closes
-                                    // (canSendDocumentsToBanks, LF-353/LF-1151).
-                                    canSendToBanks={!!effectivePermissions.canSendToBanks && canSendDocumentsToBanks}
-                                    hasBankSendDraft={!!bankSendDraft}
-                                />
-                            </section>
-                        )}
-
-                        {/* "Outros Documentos" — upload livre (categoria + titular +
-                            drag-drop). Substitui o "Outros documentos" por titular.
-                            Visível de "Documentos requisitados" (RGPD aceite) em
-                            diante, terminais incluídos — ver showOtherDocuments no
-                            ProcessManagementController. Upload sempre disponível
-                            (decisão do cliente 19/08), exceto em "Recusado RGPD",
-                            onde canEditProposal recusa qualquer edição. */}
-                        {/* LF-249 — "Documento Importante" anexado na emissão. Secção
-                            própria, sempre visível a quem pode ver documentos
-                            (independente da janela "Outros Documentos"). */}
-                        {!isCoordinator && effectivePermissions.canViewDocuments && importantDocuments.length > 0 && (
-                            <section className="mb-6 sm:mb-8">
-                                <div className="rounded-xl border border-gray-200 bg-white p-5">
-                                    <h3 className="text-primary uppercase font-bold text-base mb-3">Documento Importante</h3>
-                                    <div className="rounded-xl border border-gray-100 divide-y divide-gray-100">
-                                        {importantDocuments.map((d) => (
-                                            <div key={d.id} className="flex items-center gap-3 px-3 sm:px-4 py-2.5 hover:bg-gray-50">
-                                                <div className="flex-1 min-w-0">
-                                                    <p className="truncate text-sm text-gray-700" title={d.name}>{d.name}</p>
-                                                </div>
-                                                <a
-                                                    href={route('documents.view', d.id)}
-                                                    target="_blank"
-                                                    rel="noreferrer"
-                                                    className="inline-flex items-center gap-1.5 rounded-full border border-gray-200 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-50 shrink-0"
-                                                >
-                                                    Visualizar
-                                                </a>
-                                                <a
-                                                    href={route('documents.download', d.id)}
-                                                    className="inline-flex items-center gap-1.5 rounded-full bg-primary px-3 py-1.5 text-xs font-semibold text-white hover:bg-primary-hover shrink-0"
-                                                >
-                                                    Descarregar
-                                                </a>
+                                        {/* LF-1101 — pedidos «Outros documentos» (opcionais, título da gestora). */}
+                                        {docsRequest?.extra_requests && (
+                                            <div id="extra-doc-requests-section" className="mt-6">
+                                                <ExtraDocumentRequestsCard proposalId={proposal?.id} requests={docsRequest.extra_requests} />
                                             </div>
-                                        ))}
+                                        )}
+                                    </section>
+                                )}
+
+                                {/* "Outros Documentos" — upload livre (categoria + titular +
+                                    drag-drop). Substitui o "Outros documentos" por titular.
+                                    Visível de "Documentos requisitados" (RGPD aceite) em
+                                    diante, terminais incluídos — ver showOtherDocuments no
+                                    ProcessManagementController. Upload sempre disponível
+                                    (decisão do cliente 19/08), exceto em "Recusado RGPD",
+                                    onde canEditProposal recusa qualquer edição. */}
+                                {/* LF-249 — "Documento Importante" anexado na emissão. Secção
+                                    própria, sempre visível a quem pode ver documentos
+                                    (independente da janela "Outros Documentos"). */}
+                                {showImportantDocs && (
+                                    <section className="mb-6 sm:mb-8">
+                                        <div className="rounded-2xl border border-neutral-200 bg-white p-5">
+                                            <h2 className="text-xl font-bold text-neutral-900 mb-3">Documento Importante</h2>
+                                            <div className="rounded-2xl border border-neutral-100 divide-y divide-neutral-100">
+                                                {importantDocuments.map((d) => (
+                                                    <div key={d.id} className="flex items-center gap-3 px-3 sm:px-4 py-2.5 hover:bg-neutral-50">
+                                                        <div className="flex-1 min-w-0">
+                                                            <p className="truncate text-sm text-neutral-700" title={d.name}>{d.name}</p>
+                                                        </div>
+                                                        <Button variant="secondary" size="sm" className="shrink-0" asChild>
+                                                            <a
+                                                                href={route('documents.view', d.id)}
+                                                                target="_blank"
+                                                                rel="noreferrer"
+                                                            >
+                                                                Visualizar
+                                                            </a>
+                                                        </Button>
+                                                        <Button variant="dark" size="sm" className="shrink-0" asChild>
+                                                            <a href={route('documents.download', d.id)}>
+                                                                Descarregar
+                                                            </a>
+                                                        </Button>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        </div>
+                                    </section>
+                                )}
+
+                                {/* LF-253: também aparece a quem só pode SUBMETER (Consultor
+                                    no seu processo) — aí sem a lista de documentos já
+                                    carregados (canView=false), apenas o upload. */}
+                                {showOtherDocsCard && (
+                                    <section className="mb-6 sm:mb-8">
+                                        <OtherDocumentsCard
+                                            canExtractCitizenCard={!!effectivePermissions.canViewDocuments && !!effectivePermissions.canEditAccountHolder && !isRgpdRejected}
+                                            citizenCardOcr={citizenCardOcr}
+                                            rgpdWithdrawn={isRgpdRejected}
+                                            rgpdRejectionKind={proposal?.rgpdRejectionKind}
+                                            proposalId={proposal?.id}
+                                            categoryOptions={docCategoryOptions}
+                                            holderOptions={docHolderOptions}
+                                            existingDocuments={otherDocuments}
+                                            categoryCounts={docCategoryCounts}
+                                            identityCategoryId={identityCategoryId}
+                                            identitySlotsByHolder={identitySlotsByHolder}
+                                            canView={effectivePermissions.canViewDocuments}
+                                            canUpload={effectivePermissions.canUploadDocuments && proposal?.stage !== 'Recusado RGPD'}
+                                            canDelete={effectivePermissions.canDeleteDocuments && proposal?.stage !== 'Recusado RGPD'}
+                                            docsSubmitted={docsSubmitted}
+                                            docsApproved={docsApproved}
+                                        />
+                                    </section>
+                                )}
+
+                                {/* LF-1460 — Documentos do Imóvel (avaliação bancária): o pedido
+                                    ao cliente, o que ele já enviou e «Avaliação pedida em
+                                    <data>» (estado dentro de Banco Selecionado). */}
+                                {showPropertyDocs && (
+                                    <section id="property-docs-section" className="mb-6 sm:mb-8">
+                                        <PropertyDocsCard proposalId={proposal?.id} request={propertyDocsRequest} />
+                                    </section>
+                                )}
+                            </TabsContent>
+
+                            {/* Bancos e simulações — comunicação com os bancos, mapa de simulações e bancos mutuantes */}
+                            <TabsContent value="bancos" forceMount className="mt-6 data-[state=inactive]:hidden">
+                                {/* Comunicação com os Bancos — lembretes e emails aos bancos
+                                    (pedido de simulações). Só existe depois de a GC ter
+                                    interagido com os bancos através de "Enviar para os
+                                    bancos" (envio ou agendamento) — até lá o ponto de
+                                    entrada é esse botão no painel de documentos, que
+                                    agora continua lá para os envios seguintes (LF-353).
+                                    Posição: por baixo das notas, decisão do cliente 18/08. */}
+                                {showBanksCommunicationCard && (
+                                    <section className="mb-6 sm:mb-8">
+                                        <BanksCommunicationCard
+                                            proposalId={proposal?.id}
+                                            bankContacts={bankContacts}
+                                            scheduledBankSends={scheduledBankSends}
+                                            bankEmailLogs={bankEmailLogs}
+                                            bankResponses={bankResponses}
+                                            banksDailyReminderTime={banksDailyReminderTime}
+                                            banksReminderInterval={banksReminderInterval}
+                                            banksAutoRemindersEnabled={banksAutoRemindersEnabled}
+                                            banksFirstSentAt={banksFirstSentAt}
+                                            banksNextReminderOn={banksNextReminderOn}
+                                            processDocuments={bankAttachableDocuments}
+                                            banksRespondedAt={banksRespondedAt}
+                                            banksRespondedByName={banksRespondedByName}
+                                            canManage={effectivePermissions.canSendToBanks}
+                                        />
+                                    </section>
+                                )}
+
+                                {/* Mapa de Simulações + Bancos Mutuantes (Gestor Responsável, FINES,
+                                    relatório) — no MESMO card, separados por uma linha. Both
+                                    belong to the bank-negotiation phase, so they appear from
+                                    "Documentos Aprovados" onwards; see showSimulationMap in
+                                    ProcessManagementController. */}
+                                {showSimulationMap && (
+                                <section className="mb-6 sm:mb-8">
+                                    <div className="bg-white rounded-2xl shadow-sm overflow-hidden">
+                                        {/* key={proposal?.id}: navegar entre processos remonta o
+                                            cartão do zero — nenhum estado do mapa (cenários, refs
+                                            de auto-save, revisão de FINE) sobrevive a uma troca de
+                                            processo (endurecimento barato apurado na LF-1127). */}
+                                        <SimulationMapCard
+                                            key={proposal?.id}
+                                            processId={processId}
+                                            proposalId={proposal?.id}
+                                            processNumber={displayNumber}
+                                            initialScenarios={proposal?.simulationScenarios || []}
+                                            initialMapVersion={proposal?.simulationMapVersion || 0}
+                                            initialMapSavedAt={proposal?.simulationMapSavedAt || null}
+                                            canEdit={effectivePermissions.canEditSimulationMap}
+                                            defaultLoanCapital={fundingProposal.loan_capital ? parseFloat(fundingProposal.loan_capital).toFixed(2) : ""}
+                                            financingType={fundingProposal.financing_type || ""}
+                                            exclusiveBankColumn={exclusiveBankColumn}
+                                            defaultAcquisition={fundingProposal.acquisition_value ? parseFloat(fundingProposal.acquisition_value).toFixed(2) : ""}
+                                            onRegisterPdf={(fn, idx, insuranceFn, flushSaveFn, orphaned, sendFineWarningsFn) => {
+                                                mapPdfBlobRef.current = fn;
+                                                sendFineWarningsRef.current = sendFineWarningsFn || null;
+                                                mapScenarioIdxRef.current = idx;
+                                                insurancePdfBlobRef.current = insuranceFn || null;
+                                                mapFlushSaveRef.current = flushSaveFn || null;
+                                                // LF-100233 — só atualiza o estado quando o conjunto muda de facto,
+                                                // para não gerar um re-render a cada render do SimulationMapCard.
+                                                const next = orphaned || [];
+                                                setOrphanedBankNames(prev => (
+                                                    prev.length === next.length && prev.every((v, i) => v === next[i])
+                                                ) ? prev : next);
+                                            }}
+                                            fineExtractionEnabled={fineExtractionEnabled}
+                                            lifeQuoteCoverages={lifeQuoteCoverages}
+                                            bankContacts={bankContacts}
+                                            clientName={holder1Data.id ? (holder1Data.holderName || holder1Data.name || '') : ''}
+                                            onRegisterFineAnalyzer={(fn, actions) => { fineAnalyzerRef.current = fn; fineActionsRef.current = actions || null; }}
+                                            onFineAnalyzingChange={setFineAnalyzing}
+                                            onFineErrorChange={setFineAnalyzeError}
+                                            bankFines={bankFines}
+                                            bankChoice={bankChoice}
+                                            dpaCompositions={dpaCompositions}
+                                        />
+                                        {effectivePermissions.canSendToBanks && (
+                                            <BanksProcessCard
+                                                proposalId={proposal?.id}
+                                                banks={processBankManagers}
+                                                fines={bankFines}
+                                                clientReport={clientReport}
+                                                getMapPdfBlob={() => (mapPdfBlobRef.current ? mapPdfBlobRef.current() : null)}
+                                                getActiveScenarioIndex={() => mapScenarioIdxRef.current ?? 0}
+                                                getInsurancePdfBlob={() => (insurancePdfBlobRef.current ? insurancePdfBlobRef.current() : null)}
+                                                flushMapSave={() => (mapFlushSaveRef.current ? mapFlushSaveRef.current() : Promise.resolve(true))}
+                                                orphanedBankNames={orphanedBankNames}
+                                                getSendFineWarnings={() => (sendFineWarningsRef.current ? sendFineWarningsRef.current() : [])}
+                                                bankChoice={bankChoice}
+                                                canManage={effectivePermissions.canSendToBanks}
+                                                aiEnabled={fineExtractionEnabled}
+                                                onAnalyzeFine={fineExtractionEnabled && effectivePermissions.canEditSimulationMap ? () => fineAnalyzerRef.current?.() : null}
+                                                fineAnalyzing={fineAnalyzing}
+                                                fineError={fineAnalyzeError}
+                                                onRetryFine={() => fineActionsRef.current?.retry?.()}
+                                                onDismissFineError={() => fineActionsRef.current?.dismiss?.()}
+                                            />
+                                        )}
                                     </div>
-                                </div>
-                            </section>
-                        )}
+                                </section>
+                                )}
+                            </TabsContent>
 
-                        {/* LF-253: também aparece a quem só pode SUBMETER (Consultor
-                            no seu processo) — aí sem a lista de documentos já
-                            carregados (canView=false), apenas o upload. */}
-                        {!isCoordinator && (effectivePermissions.canViewDocuments || effectivePermissions.canUploadDocuments) && showOtherDocuments && (
-                            <section className="mb-6 sm:mb-8">
-                                <OtherDocumentsCard
-                                    rgpdWithdrawn={isRgpdRejected}
-                                    rgpdRejectionKind={proposal?.rgpdRejectionKind}
-                                    proposalId={proposal?.id}
-                                    categoryOptions={docCategoryOptions}
-                                    holderOptions={docHolderOptions}
-                                    existingDocuments={otherDocuments}
-                                    categoryCounts={docCategoryCounts}
-                                    identityCategoryId={identityCategoryId}
-                                    identitySlotsByHolder={identitySlotsByHolder}
-                                    canView={effectivePermissions.canViewDocuments}
-                                    canUpload={effectivePermissions.canUploadDocuments && proposal?.stage !== 'Recusado RGPD'}
-                                    canDelete={effectivePermissions.canDeleteDocuments && proposal?.stage !== 'Recusado RGPD'}
-                                    docsSubmitted={docsSubmitted}
-                                    docsApproved={docsApproved}
-                                />
-                            </section>
-                        )}
+                            {/* Notas e histórico — notas, conversa de WhatsApp, email do processo, emails enviados e simulador DEV */}
+                            <TabsContent value="notas" forceMount className="mt-6 data-[state=inactive]:hidden">
+                                {/* LF-100452 — a timeline única substitui as Notas, a Conversa
+                                    WhatsApp, o Email do processo e os Emails enviados. Com
+                                    PROCESS_TIMELINE_ENABLED=false voltam os quatro cartões. */}
+                                {timelineEnabled && !proposal?.is_mock ? (
+                                    <section className="mb-6 sm:mb-8">
+                                        {/* LF-1469 — «Enviar email» (ao cliente) é um dos três botões
+                                            da caixa: o botão solto que aqui estava saiu. O mesmo
+                                            modal, os envios e as respostas pelo link vivem no fio,
+                                            em «Emails». */}
+                                        <ProcessTimeline
+                                            proposalId={proposal?.id}
+                                            detailKey={proposal?.number || proposal?.id}
+                                            revision={stateRevision}
+                                            userId={auth?.user?.id}
+                                            canAddNote={effectivePermissions.canAddProcessNote}
+                                            canEmailClient={!!effectivePermissions.canSendClientEmail}
+                                            whatsappMeta={proposal?.whatsappMeta || null}
+                                            whatsappHint={whatsappReplyHint(proposal?.whatsappMeta || null, holderNouns)}
+                                            notice={<WhatsAppSamePhoneNotice meta={proposal?.whatsappMeta || null} />}
+                                            saveCategoryOptions={whatsappSaveCategoryOptions(docCategoryOptions, identityCategoryId)}
+                                            holderOptions={docHolderOptions}
+                                            onDocumentsChanged={() => router.reload({ only: LIVE_SYNC_PROPS, preserveScroll: true, preserveState: true })}
+                                            renderNoteComposer={({ preset, onDone, onCancel }) => (
+                                                <ProcessNotesCard
+                                                    key={preset}
+                                                    composerOnly
+                                                    preset={preset}
+                                                    onDone={onDone}
+                                                    onCancel={onCancel}
+                                                    proposalId={proposal?.id}
+                                                    auth={auth}
+                                                    canAdd={effectivePermissions.canAddProcessNote}
+                                                    hasPartner={!!businessPartnerData}
+                                                    whatsappMeta={proposal?.whatsappMeta || null}
+                                                />
+                                            )}
+                                        />
+                                    </section>
+                                ) : (
+                                <section className="mb-6 sm:mb-8">
+                                    <ProcessNotesCard
+                                        proposalId={proposal?.id}
+                                        initialNotes={proposal?.process_notes || []}
+                                        auth={auth}
+                                        canAdd={effectivePermissions.canAddProcessNote}
+                                        canEmailClient={!proposal?.is_mock && !!effectivePermissions.canSendClientEmail}
+                                        hasPartner={!!businessPartnerData}
+                                        whatsappMeta={proposal?.whatsappMeta || null}
+                                    />
+                                </section>
+                                )}
 
+                                {/* WhatsApp conversation — read-only thread (LF-152). Writing
+                                    to the client is in "Notas sobre o processo". */}
+                                {!timelineEnabled && !proposal?.is_mock && (
+                                    <section className="mb-6 sm:mb-8">
+                                        <WhatsAppLogCard
+                                            logs={proposal?.whatsappLogs || []}
+                                            meta={proposal?.whatsappMeta || null}
+                                            proposalId={proposal?.id}
+                                            userId={auth?.user?.id}
+                                            saveCategoryOptions={whatsappSaveCategoryOptions(docCategoryOptions, identityCategoryId)}
+                                            holderOptions={docHolderOptions}
+                                        />
+                                    </section>
+                                )}
+
+                                {/* Email do processo (LF-100372): os emails da caixa da
+                                    gestora ligados a este processo, nos dois sentidos,
+                                    com resposta e «Guardar como documento». Só para a
+                                    regra dos Bancos Mutuantes (permissão do servidor). */}
+                                {!timelineEnabled && !proposal?.is_mock && effectivePermissions.canUseProcessEmail && (
+                                    <section className="mb-6 sm:mb-8">
+                                        <ProcessEmailCard
+                                            proposalId={proposal?.id}
+                                            revision={stateRevision}
+                                            onDocumentsChanged={() => router.reload({ only: LIVE_SYNC_PROPS, preserveScroll: true, preserveState: true })}
+                                        />
+                                    </section>
+                                )}
+
+                                {/* Sent Emails Registry.
+                                    Below the conversation, not above it: the bottom
+                                    margin is the one that has to stay conditional,
+                                    because whichever card sits last here is followed by
+                                    the DEV simulator only outside production. */}
+                                {!timelineEnabled && !proposal?.is_mock && (
+                                    <section className={devDebug?.remindersEnabled ? "mb-6 sm:mb-8" : ""}>
+                                        <EmailLogCard logs={proposal?.emailLogs || []} />
+                                    </section>
+                                )}
+
+                                {/* DEV-only reminder-day simulator */}
+                                {devDebug?.remindersEnabled && !proposal?.is_mock && (
+                                    <section>
+                                        <DevReminderDebugCard proposalId={proposal?.id} />
+                                    </section>
+                                )}
+                            </TabsContent>
+                        </Tabs>
+
+                        {/* Modais da página (fora dos separadores: abrem por cima de todos). */}
                         {/* Modal de envio (imediato / agendado) aos bancos. */}
                         <SendToBanksModal
                             open={bankModalOpen}
@@ -9144,217 +10032,6 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                             resendClientEmail={resendClientEmail}
                             onResendClientEmailChange={setResendClientEmail}
                         />
-
-                        {/* LF-100452 — a timeline única substitui as Notas, a Conversa
-                            WhatsApp, o Email do processo e os Emails enviados. Com
-                            PROCESS_TIMELINE_ENABLED=false voltam os quatro cartões. */}
-                        {timelineEnabled && !proposal?.is_mock ? (
-                            <section className="mb-6 sm:mb-8">
-                                {/* LF-1459 — «Enviar email ao cliente» (e as respostas dos
-                                    links) vive fora da timeline: é um compositor com o seu
-                                    estado, como o das notas. O envio aparece na timeline
-                                    como «Enviado pela plataforma». */}
-                                {!!effectivePermissions.canSendClientEmail && (
-                                    <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below mb-4">
-                                        <ClientEmailPanel proposalId={proposal?.id} />
-                                    </div>
-                                )}
-                                <ProcessTimeline
-                                    proposalId={proposal?.id}
-                                    revision={stateRevision}
-                                    userId={auth?.user?.id}
-                                    canAddNote={effectivePermissions.canAddProcessNote}
-                                    whatsappMeta={proposal?.whatsappMeta || null}
-                                    whatsappHint={whatsappReplyHint(proposal?.whatsappMeta || null)}
-                                    notice={<WhatsAppSamePhoneNotice meta={proposal?.whatsappMeta || null} />}
-                                    saveCategoryOptions={whatsappSaveCategoryOptions(docCategoryOptions, identityCategoryId)}
-                                    holderOptions={docHolderOptions}
-                                    onDocumentsChanged={() => router.reload({ only: LIVE_SYNC_PROPS, preserveScroll: true, preserveState: true })}
-                                    renderNoteComposer={({ preset, onDone, onCancel }) => (
-                                        <ProcessNotesCard
-                                            key={preset}
-                                            composerOnly
-                                            preset={preset}
-                                            onDone={onDone}
-                                            onCancel={onCancel}
-                                            proposalId={proposal?.id}
-                                            auth={auth}
-                                            canAdd={effectivePermissions.canAddProcessNote}
-                                            hasPartner={!!businessPartnerData}
-                                            whatsappMeta={proposal?.whatsappMeta || null}
-                                        />
-                                    )}
-                                />
-                            </section>
-                        ) : (
-                        <section className="mb-6 sm:mb-8">
-                            <ProcessNotesCard
-                                proposalId={proposal?.id}
-                                initialNotes={proposal?.process_notes || []}
-                                auth={auth}
-                                canAdd={effectivePermissions.canAddProcessNote}
-                                canEmailClient={!proposal?.is_mock && !!effectivePermissions.canSendClientEmail}
-                                hasPartner={!!businessPartnerData}
-                                whatsappMeta={proposal?.whatsappMeta || null}
-                            />
-                        </section>
-                        )}
-
-                        {/* LF-1460 — Documentos do Imóvel (avaliação bancária): o pedido
-                            ao cliente, o que ele já enviou e «Avaliação pedida em
-                            <data>» (estado dentro de Banco Selecionado). */}
-                        {showPropertyDocs && (
-                            <section id="property-docs-section" className="mb-6 sm:mb-8">
-                                <PropertyDocsCard proposalId={proposal?.id} request={propertyDocsRequest} />
-                            </section>
-                        )}
-
-                        {/* Comunicação com os Bancos — lembretes e emails aos bancos
-                            (pedido de simulações). Só existe depois de a GC ter
-                            interagido com os bancos através de "Enviar para os
-                            bancos" (envio ou agendamento) — até lá o ponto de
-                            entrada é esse botão no painel de documentos, que
-                            agora continua lá para os envios seguintes (LF-353).
-                            Posição: por baixo das notas, decisão do cliente 18/08. */}
-                        {effectivePermissions.canViewDocuments && showBanksCommunication && (
-                            <section className="mb-6 sm:mb-8">
-                                <BanksCommunicationCard
-                                    proposalId={proposal?.id}
-                                    bankContacts={bankContacts}
-                                    scheduledBankSends={scheduledBankSends}
-                                    bankEmailLogs={bankEmailLogs}
-                                    bankResponses={bankResponses}
-                                    banksDailyReminderTime={banksDailyReminderTime}
-                                    banksAutoRemindersEnabled={banksAutoRemindersEnabled}
-                                    banksFirstSentAt={banksFirstSentAt}
-                                    banksNextReminderOn={banksNextReminderOn}
-                                    processDocuments={bankAttachableDocuments}
-                                    banksRespondedAt={banksRespondedAt}
-                                    banksRespondedByName={banksRespondedByName}
-                                    canManage={effectivePermissions.canSendToBanks}
-                                />
-                            </section>
-                        )}
-
-                        {/* Mapa de Simulações + Bancos Mutuantes (Gestor Responsável, FINES,
-                            relatório) — no MESMO card, separados por uma linha. Both
-                            belong to the bank-negotiation phase, so they appear from
-                            "Documentos Aprovados" onwards; see showSimulationMap in
-                            ProcessManagementController. */}
-                        {showSimulationMap && (
-                        <section className="mb-6 sm:mb-8">
-                            <div className="bg-white rounded-2xl shadow-below overflow-hidden">
-                                {/* key={proposal?.id}: navegar entre processos remonta o
-                                    cartão do zero — nenhum estado do mapa (cenários, refs
-                                    de auto-save, revisão de FINE) sobrevive a uma troca de
-                                    processo (endurecimento barato apurado na LF-1127). */}
-                                <SimulationMapCard
-                                    key={proposal?.id}
-                                    processId={processId}
-                                    proposalId={proposal?.id}
-                                    processNumber={displayNumber}
-                                    initialScenarios={proposal?.simulationScenarios || []}
-                                    initialMapVersion={proposal?.simulationMapVersion || 0}
-                                    initialMapSavedAt={proposal?.simulationMapSavedAt || null}
-                                    canEdit={effectivePermissions.canEditSimulationMap}
-                                    defaultLoanCapital={fundingProposal.loan_capital ? parseFloat(fundingProposal.loan_capital).toFixed(2) : ""}
-                                    financingType={fundingProposal.financing_type || ""}
-                                    exclusiveBankColumn={exclusiveBankColumn}
-                                    defaultAcquisition={fundingProposal.acquisition_value ? parseFloat(fundingProposal.acquisition_value).toFixed(2) : ""}
-                                    onRegisterPdf={(fn, idx, insuranceFn, flushSaveFn, orphaned, sendFineWarningsFn) => {
-                                        mapPdfBlobRef.current = fn;
-                                        sendFineWarningsRef.current = sendFineWarningsFn || null;
-                                        mapScenarioIdxRef.current = idx;
-                                        insurancePdfBlobRef.current = insuranceFn || null;
-                                        mapFlushSaveRef.current = flushSaveFn || null;
-                                        // LF-100233 — só atualiza o estado quando o conjunto muda de facto,
-                                        // para não gerar um re-render a cada render do SimulationMapCard.
-                                        const next = orphaned || [];
-                                        setOrphanedBankNames(prev => (
-                                            prev.length === next.length && prev.every((v, i) => v === next[i])
-                                        ) ? prev : next);
-                                    }}
-                                    fineExtractionEnabled={fineExtractionEnabled}
-                                    lifeQuoteCoverages={lifeQuoteCoverages}
-                                    bankContacts={bankContacts}
-                                    clientName={holder1Data.id ? (holder1Data.holderName || holder1Data.name || '') : ''}
-                                    onRegisterFineAnalyzer={(fn, actions) => { fineAnalyzerRef.current = fn; fineActionsRef.current = actions || null; }}
-                                    onFineAnalyzingChange={setFineAnalyzing}
-                                    onFineErrorChange={setFineAnalyzeError}
-                                    bankFines={bankFines}
-                                    dpaCompositions={dpaCompositions}
-                                />
-                                {effectivePermissions.canSendToBanks && (
-                                    <BanksProcessCard
-                                        proposalId={proposal?.id}
-                                        banks={processBankManagers}
-                                        fines={bankFines}
-                                        clientReport={clientReport}
-                                        getMapPdfBlob={() => (mapPdfBlobRef.current ? mapPdfBlobRef.current() : null)}
-                                        getActiveScenarioIndex={() => mapScenarioIdxRef.current ?? 0}
-                                        getInsurancePdfBlob={() => (insurancePdfBlobRef.current ? insurancePdfBlobRef.current() : null)}
-                                        flushMapSave={() => (mapFlushSaveRef.current ? mapFlushSaveRef.current() : Promise.resolve(true))}
-                                        orphanedBankNames={orphanedBankNames}
-                                        getSendFineWarnings={() => (sendFineWarningsRef.current ? sendFineWarningsRef.current() : [])}
-                                        bankChoice={bankChoice}
-                                        canManage={effectivePermissions.canSendToBanks}
-                                        aiEnabled={fineExtractionEnabled}
-                                        onAnalyzeFine={fineExtractionEnabled && effectivePermissions.canEditSimulationMap ? () => fineAnalyzerRef.current?.() : null}
-                                        fineAnalyzing={fineAnalyzing}
-                                        fineError={fineAnalyzeError}
-                                        onRetryFine={() => fineActionsRef.current?.retry?.()}
-                                        onDismissFineError={() => fineActionsRef.current?.dismiss?.()}
-                                    />
-                                )}
-                            </div>
-                        </section>
-                        )}
-
-                        {/* WhatsApp conversation — read-only thread (LF-152). Writing
-                            to the client is in "Notas sobre o processo". */}
-                        {!timelineEnabled && !proposal?.is_mock && (
-                            <section className="mb-6 sm:mb-8">
-                                <WhatsAppLogCard
-                                    logs={proposal?.whatsappLogs || []}
-                                    meta={proposal?.whatsappMeta || null}
-                                    proposalId={proposal?.id}
-                                    saveCategoryOptions={whatsappSaveCategoryOptions(docCategoryOptions, identityCategoryId)}
-                                    holderOptions={docHolderOptions}
-                                />
-                            </section>
-                        )}
-
-                        {/* Email do processo (LF-100372): os emails da caixa da
-                            gestora ligados a este processo, nos dois sentidos,
-                            com resposta e «Guardar como documento». Só para a
-                            regra dos Bancos Mutuantes (permissão do servidor). */}
-                        {!timelineEnabled && !proposal?.is_mock && effectivePermissions.canUseProcessEmail && (
-                            <section className="mb-6 sm:mb-8">
-                                <ProcessEmailCard
-                                    proposalId={proposal?.id}
-                                    revision={stateRevision}
-                                    onDocumentsChanged={() => router.reload({ only: LIVE_SYNC_PROPS, preserveScroll: true, preserveState: true })}
-                                />
-                            </section>
-                        )}
-
-                        {/* Sent Emails Registry.
-                            Below the conversation, not above it: the bottom
-                            margin is the one that has to stay conditional,
-                            because whichever card sits last here is followed by
-                            the DEV simulator only outside production. */}
-                        {!timelineEnabled && !proposal?.is_mock && (
-                            <section className={devDebug?.remindersEnabled ? "mb-6 sm:mb-8" : ""}>
-                                <EmailLogCard logs={proposal?.emailLogs || []} />
-                            </section>
-                        )}
-
-                        {/* DEV-only reminder-day simulator */}
-                        {devDebug?.remindersEnabled && !proposal?.is_mock && (
-                            <section>
-                                <DevReminderDebugCard proposalId={proposal?.id} />
-                            </section>
-                        )}
                     </div>
                 </div>
             </div>

@@ -40,6 +40,7 @@ import IconLFAdvogada from "../IconLF/IconLFAdvogada";
 import IconLFSeguros from "../IconLF/IconLFSeguros";
 import IconLFDiversos from "../IconLF/IconLFDiversos";
 import InfoTip from "@/Components/InfoTip";
+import { formatMoneyPt, formatPercentPt } from "@/lib/formatPt";
 
 /**
  * LF-1376 — o que cada número deste separador conta, lido em
@@ -71,7 +72,7 @@ const BlockTitle = ({ title, hint }) => (
         {title}
         <InfoTip
             label={`Como funciona "${title}"`}
-            className="ml-1 align-middle text-gray-400 hover:text-accent transition-colors"
+            className="ml-1 align-middle text-neutral-400 hover:text-accent transition-colors"
             contentClassName="text-left font-normal"
         >
             {hint}
@@ -86,7 +87,7 @@ const NumberCard = ({ title, hint, children }) => (
             {title}
             <InfoTip
                 label={`O que conta em "${title}"`}
-                className="ml-1 align-middle text-gray-400 hover:text-accent transition-colors"
+                className="ml-1 align-middle text-neutral-400 hover:text-accent transition-colors"
                 contentClassName="text-left font-normal"
             >
                 {hint}
@@ -115,14 +116,14 @@ export default function ExpensesDashboard({ resultados }) {
 
     return (
         <div className="py-6 sm:py-8 md:py-12 px-4 sm:px-6 md:px-12 lg:px-20">
-            <section className="py-4 sm:py-6 md:py-8 px-4 sm:px-6 md:px-10 pt-6 sm:pt-8 md:pt-10 mb-4 sm:mb-6 bg-white rounded-3xl rounded-tr-none flex flex-col space-y-6 sm:space-y-8">
+            <section className="py-4 sm:py-6 md:py-8 px-4 sm:px-6 md:px-10 pt-6 sm:pt-8 md:pt-10 mb-4 sm:mb-6 bg-white rounded-2xl rounded-tr-none flex flex-col space-y-6 sm:space-y-8">
                 <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0 mb-4">
                     <BlockTitle title="Total de Despesas e Entradas deste Mês" hint={HINTS.chart} />
                     <div className="w-full sm:w-40 flex justify-start sm:justify-end gap-2 sm:gap-0">
                         <span className="flex text-xs mr-1 text-primary whitespace-nowrap">
                             <IoAtCircle className="mr-1 p-0.5" /> Entradas
                         </span>
-                        <span className="flex text-xs mr-1 text-accent whitespace-nowrap">
+                        <span className="flex text-xs mr-1 text-accent-ink whitespace-nowrap">
                             <IoAtCircle className="mr-1 p-0.5" /> Despesas
                         </span>
                     </div>
@@ -147,13 +148,13 @@ export default function ExpensesDashboard({ resultados }) {
                     {(expenseItems.length > 0 ? expenseItems : []).map((item, index) => {
                         return (
                             <div key={index + 1} className="pt-0 pl-0 p-2 sm:p-4">
-                                <div className="bg-white text-center shadow-md p-2 sm:p-3">
+                                <div className="bg-white text-center shadow-sm p-2 sm:p-3">
                                     <p className="flex justify-center">
                                         {item.icon}
                                     </p>
                                     <p className="text-xs pt-2 break-words">{item.text}</p>
                                     <p className="font-black text-lg sm:text-xl md:text-2xl pb-2 text-primary break-words">
-                                        {item.value}€
+                                        {formatMoneyPt(item.value)}
                                     </p>
                                 </div>
                             </div>
@@ -163,23 +164,23 @@ export default function ExpensesDashboard({ resultados }) {
                 </div>
                 <div className={"w-full xl:w-1/2 p-4 sm:p-6 bg-white rounded-2xl"}>
                     <NumberCard title="Total de Gastos deste Mês" hint={HINTS.totalGastos}>
-                        <p className="font-black text-2xl sm:text-3xl md:text-4xl pb-2 text-accent break-words">
-                            {totalGastos.toLocaleString("de-DE")}€
+                        <p className="font-black text-2xl sm:text-3xl md:text-4xl pb-2 text-accent-ink break-words">
+                            {formatMoneyPt(totalGastos)}
                         </p>
                         {variacaoGastos !== 0 && (
                             <p className={`${variacaoGastos > 0 ? 'text-green-600' : 'text-red-600'} pb-2 text-xs pl-4 relative`}>
-                                <IoCaretUpOutline className="absolute left-0" /> {Math.abs(variacaoGastos)}%
+                                <IoCaretUpOutline className="absolute left-0" /> {formatPercentPt(Math.abs(variacaoGastos))}
                                 vs mês passado
                             </p>
                         )}
                     </NumberCard>
                     <NumberCard title="Total de Entradas deste Mês" hint={HINTS.totalEntradas}>
-                        <p className="font-black text-2xl sm:text-3xl md:text-4xl pb-2 text-accent break-words">
-                            {totalEntradas.toLocaleString("de-DE")}€
+                        <p className="font-black text-2xl sm:text-3xl md:text-4xl pb-2 text-accent-ink break-words">
+                            {formatMoneyPt(totalEntradas)}
                         </p>
                         {variacaoEntradas !== 0 && (
                             <p className={`${variacaoEntradas > 0 ? 'text-green-600' : 'text-red-600'} pb-2 text-xs pl-4 relative`}>
-                                <IoCaretUpOutline className="absolute left-0" /> {Math.abs(variacaoEntradas)}%
+                                <IoCaretUpOutline className="absolute left-0" /> {formatPercentPt(Math.abs(variacaoEntradas))}
                                 vs mês passado
                             </p>
                         )}
@@ -192,7 +193,7 @@ export default function ExpensesDashboard({ resultados }) {
                                         key={index + 1}
                                         className="pt-0 pl-0 p-2 sm:p-4 fill-white"
                                     >
-                                        <div className="bg-accent text-center text-white shadow-md p-2 sm:p-3">
+                                        <div className="bg-accent text-center text-accent-foreground shadow-sm p-2 sm:p-3">
                                             <p className="flex justify-center">
                                                 {item.icon}
                                             </p>
@@ -200,7 +201,7 @@ export default function ExpensesDashboard({ resultados }) {
                                                 {item.text}
                                             </p>
                                             <p className="font-black text-base sm:text-lg pb-2 break-words">
-                                                {item.value}€
+                                                {formatMoneyPt(item.value)}
                                             </p>
                                         </div>
                                     </div>

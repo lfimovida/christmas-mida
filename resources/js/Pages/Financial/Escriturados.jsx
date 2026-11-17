@@ -1,7 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
-import { Head, router, usePage } from "@inertiajs/react";
+import { Head, router } from "@inertiajs/react";
 import PrimaryButton from "@/Components/PrimaryButton";
+import Modal from "@/Components/Modal";
+import { Button } from "@/Components/ui/button";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 import { handleToast } from "@/Components/toast";
 import { ChevronDown, ChevronRight, Folder, FolderOpen, Info } from 'lucide-react';
 
@@ -11,7 +15,6 @@ const MONTH_NAMES = [
 ];
 
 export default function Escriturados({ auth, proposals = [], deededByMonth = [] }) {
-    const { flash } = usePage().props;
     const [selectedIds, setSelectedIds] = useState(new Set());
     const [rowOverrides, setRowOverrides] = useState({});
     const [isProcessing, setIsProcessing] = useState(false);
@@ -31,16 +34,6 @@ export default function Escriturados({ auth, proposals = [], deededByMonth = [] 
             return next;
         });
     };
-
-    // Handle flash messages
-    useEffect(() => {
-        if (flash?.success) {
-            handleToast({ message: flash.success, type: 'success' });
-        }
-        if (flash?.error) {
-            handleToast({ message: flash.error, type: 'error' });
-        }
-    }, [flash]);
 
     const handleSelectAll = () => {
         if (selectedIds.size === proposals.length) {
@@ -168,21 +161,27 @@ export default function Escriturados({ auth, proposals = [], deededByMonth = [] 
         <AuthenticatedLayout
             user={auth.user}
             header={
-                <h2 className="font-semibold text-xl text-gray-800 leading-tight">
+                <h2 className="font-semibold text-xl text-neutral-900 leading-tight">
                     Financiamentos Escriturados
                 </h2>
             }
         >
             <Head title="Financiamentos Escriturados" />
 
-            {confirmOpen && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true">
-                    <div className="bg-white rounded-2xl shadow-lg w-full max-w-3xl max-h-[85vh] flex flex-col">
-                        <div className="p-5 sm:p-6 border-b border-gray-200">
-                            <h3 className="text-primary font-extrabold text-lg">
+            {/* Modal partilhado (LF-100369 B4): Esc e clique fora = Cancelar, e não fecha a meio do pedido */}
+            <Modal
+                show={confirmOpen}
+                onClose={() => setConfirmOpen(false)}
+                closeable={!isProcessing}
+                maxWidth="3xl"
+                labelledBy="escriturados-confirm-title"
+                panelClassName="mb-0 max-h-[85vh] flex flex-col"
+            >
+                        <div className="p-5 sm:p-6 border-b border-neutral-200">
+                            <h3 id="escriturados-confirm-title" className="text-primary font-extrabold text-lg">
                                 Marcar {selectedIds.size} proposta(s) como prontas para comissões
                             </h3>
-                            <p className="text-gray-600 text-sm mt-1">
+                            <p className="text-neutral-600 text-sm mt-1">
                                 Confirma quem recebe a produção de cada processo. Depois de criado o
                                 financiamento, esta atribuição não pode ser alterada.
                             </p>
@@ -194,13 +193,13 @@ export default function Escriturados({ auth, proposals = [], deededByMonth = [] 
                                 const selected = producerSelections[p.id] ?? '';
                                 const nobody = selected === '';
                                 return (
-                                    <div key={p.id} className={`rounded-lg border p-3 ${nobody ? 'border-amber-300 bg-amber-50' : 'border-gray-200'}`}>
+                                    <div key={p.id} className={`rounded-2xl border p-3 ${nobody ? 'border-warning/30 bg-warning-light' : 'border-neutral-200'}`}>
                                         <div className="flex flex-wrap items-center justify-between gap-2">
                                             <div className="min-w-0">
-                                                <p className="font-semibold text-sm text-gray-900 truncate">
+                                                <p className="font-semibold text-sm text-neutral-900 truncate">
                                                     {p.number || `Processo #${p.id}`}
                                                 </p>
-                                                <p className="text-xs text-gray-500">
+                                                <p className="text-xs text-neutral-600">
                                                     {formatCurrency(
                                                         (rowOverrides[p.id]?.loan_capital ?? p.proposal_details?.loan_capital)
                                                         || p.proposal_details?.requested_capital
@@ -208,13 +207,14 @@ export default function Escriturados({ auth, proposals = [], deededByMonth = [] 
                                                 </p>
                                             </div>
                                             <div className="flex flex-col items-end gap-1">
-                                                <label className="text-[11px] uppercase font-bold text-gray-500">
+                                                <label htmlFor={`producer-${p.id}`} className="text-xs uppercase font-bold text-neutral-600">
                                                     Produção para
                                                 </label>
                                                 <select
+                                                    id={`producer-${p.id}`}
                                                     value={selected}
                                                     onChange={(e) => setProducerSelections(prev => ({ ...prev, [p.id]: e.target.value }))}
-                                                    className="border border-gray-300 rounded-lg text-sm px-3 py-1.5 bg-white min-w-[220px]"
+                                                    className={cn(fieldClass(), "w-auto min-w-[220px]")}
                                                 >
                                                     {/* Only people already attached to this process, so a
                                                         correction stays a correction. "Ninguém" is a real
@@ -227,7 +227,7 @@ export default function Escriturados({ auth, proposals = [], deededByMonth = [] 
                                             </div>
                                         </div>
                                         {nobody && (
-                                            <p className="text-xs text-amber-800 mt-2">
+                                            <p className="text-xs text-warning mt-2">
                                                 Ninguém recebe comissão de produção por este processo.
                                                 {Object.keys(choices).length === 0
                                                     ? ' Não há no processo nenhuma pessoa elegível — define um responsável antes de escriturar, se quiseres que alguém receba.'
@@ -239,40 +239,37 @@ export default function Escriturados({ auth, proposals = [], deededByMonth = [] 
                             })}
                         </div>
 
-                        <div className="flex justify-end gap-2 p-5 sm:p-6 border-t border-gray-200">
-                            <button
+                        <div className="flex justify-end gap-2 p-5 sm:p-6 border-t border-neutral-200">
+                            <Button variant="secondary"
                                 type="button"
                                 onClick={() => setConfirmOpen(false)}
                                 disabled={isProcessing}
-                                className="px-4 py-2 rounded-lg text-sm font-medium text-gray-700 hover:bg-gray-100 disabled:opacity-50"
                             >
                                 Cancelar
-                            </button>
-                            <button
+                            </Button>
+                            <Button
                                 type="button"
+                                variant="primary"
                                 onClick={submitBulkUpdate}
                                 disabled={isProcessing}
-                                className="px-4 py-2 rounded-lg text-sm font-bold bg-primary text-white hover:opacity-90 disabled:opacity-50"
                             >
                                 {isProcessing ? 'A processar…' : 'Confirmar'}
-                            </button>
+                            </Button>
                         </div>
-                    </div>
-                </div>
-            )}
+            </Modal>
 
             <div className="py-12">
                 <div className="max-w-7xl mx-auto sm:px-6 lg:px-8">
                     <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg">
-                        <div className="p-6 text-gray-900">
+                        <div className="p-6 text-neutral-900">
                             <div className="mb-6">
-                                <p className="text-sm text-gray-600 mb-4">
+                                <p className="text-sm text-neutral-700 mb-4">
                                     Selecione as propostas que foram escrituradas e que devem ser marcadas como prontas para comissões.
                                     Os valores de capital e a data de escritura podem ser ajustados antes de confirmar.
                                 </p>
 
                                 {proposals.length === 0 ? (
-                                    <div className="text-center py-8 text-gray-500">
+                                    <div className="text-center py-8 text-neutral-600">
                                         Não existem propostas com estágio "Escriturado" à espera de processamento.
                                     </div>
                                 ) : (
@@ -284,7 +281,7 @@ export default function Escriturados({ auth, proposals = [], deededByMonth = [] 
                                                         type="checkbox"
                                                         checked={selectedIds.size === proposals.length && proposals.length > 0}
                                                         onChange={handleSelectAll}
-                                                        className="mr-2 h-4 w-4 text-primary focus:ring-primary border-gray-300 rounded"
+                                                        className="mr-2 h-4 w-4 text-primary focus:ring-primary border-neutral-200 rounded-none"
                                                     />
                                                     <span className="text-sm font-medium">
                                                         Selecionar todas ({proposals.length})
@@ -292,7 +289,7 @@ export default function Escriturados({ auth, proposals = [], deededByMonth = [] 
                                                 </label>
 
                                                 {selectedIds.size > 0 && (
-                                                    <span className="text-sm text-gray-600">
+                                                    <span className="text-sm text-neutral-700">
                                                         {selectedIds.size} selecionada(s)
                                                     </span>
                                                 )}
@@ -308,48 +305,48 @@ export default function Escriturados({ auth, proposals = [], deededByMonth = [] 
                                         </div>
 
                                         <div className="overflow-x-auto">
-                                            <table className="min-w-full divide-y divide-gray-200">
-                                                <thead className="bg-gray-50">
+                                            <table className="min-w-full divide-y divide-neutral-100">
+                                                <thead className="bg-neutral-50">
                                                     <tr>
-                                                        <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider"></th>
-                                                        <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Número</th>
-                                                        <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Produção para</th>
-                                                        <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Estado Atual</th>
-                                                        <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Capital Solicitado</th>
-                                                        <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Capital Empréstimo</th>
-                                                        <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Data Escritura</th>
-                                                        <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Mês Comissão</th>
-                                                        <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Data Criação</th>
+                                                        <th className="px-4 py-3 text-left text-xs font-medium text-neutral-600 uppercase tracking-wider"></th>
+                                                        <th className="px-4 py-3 text-left text-xs font-medium text-neutral-600 uppercase tracking-wider">Número</th>
+                                                        <th className="px-4 py-3 text-left text-xs font-medium text-neutral-600 uppercase tracking-wider">Produção para</th>
+                                                        <th className="px-4 py-3 text-left text-xs font-medium text-neutral-600 uppercase tracking-wider">Estado Atual</th>
+                                                        <th className="px-4 py-3 text-left text-xs font-medium text-neutral-600 uppercase tracking-wider">Capital Solicitado</th>
+                                                        <th className="px-4 py-3 text-left text-xs font-medium text-neutral-600 uppercase tracking-wider">Capital Empréstimo</th>
+                                                        <th className="px-4 py-3 text-left text-xs font-medium text-neutral-600 uppercase tracking-wider">Data Escritura</th>
+                                                        <th className="px-4 py-3 text-left text-xs font-medium text-neutral-600 uppercase tracking-wider">Mês Comissão</th>
+                                                        <th className="px-4 py-3 text-left text-xs font-medium text-neutral-600 uppercase tracking-wider">Data Criação</th>
                                                     </tr>
                                                 </thead>
-                                                <tbody className="bg-white divide-y divide-gray-200">
+                                                <tbody className="bg-white divide-y divide-neutral-100">
                                                     {proposals.map((proposal) => {
                                                         const isSelected = selectedIds.has(proposal.id);
                                                         const overrides = rowOverrides[proposal.id] || {};
                                                         return (
-                                                            <tr key={proposal.id} className={isSelected ? 'bg-blue-50' : 'hover:bg-gray-50'}>
+                                                            <tr key={proposal.id} className={isSelected ? 'bg-blue-50' : 'hover:bg-neutral-50'}>
                                                                 <td className="px-4 py-3 whitespace-nowrap">
                                                                     <input
                                                                         type="checkbox"
                                                                         checked={isSelected}
                                                                         onChange={() => handleSelectOne(proposal.id, proposal)}
-                                                                        className="h-4 w-4 text-primary focus:ring-primary border-gray-300 rounded"
+                                                                        className="h-4 w-4 text-primary focus:ring-primary border-neutral-200 rounded-none"
                                                                     />
                                                                 </td>
-                                                                <td className="px-4 py-3 whitespace-nowrap text-sm font-medium text-gray-900">
+                                                                <td className="px-4 py-3 whitespace-nowrap text-sm font-medium text-neutral-900">
                                                                     {proposal.number || 'N/A'}
                                                                 </td>
                                                                 {/* Who gets the production — the same person the
                                                                     confirmation dialog proposes. Showing the creator
                                                                     here meant a reassigned process listed one name in
                                                                     the table and another in the dialog. */}
-                                                                <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-500">
+                                                                <td className="px-4 py-3 whitespace-nowrap text-sm text-neutral-600">
                                                                     {proposal.producer_name || <span className="text-amber-700">Ninguém</span>}
                                                                 </td>
-                                                                <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-500">
+                                                                <td className="px-4 py-3 whitespace-nowrap text-sm text-neutral-600">
                                                                     {proposal.status?.name || 'N/A'}
                                                                 </td>
-                                                                <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-500">
+                                                                <td className="px-4 py-3 whitespace-nowrap text-sm text-neutral-600">
                                                                     {isSelected ? (
                                                                         <input
                                                                             type="number"
@@ -357,14 +354,14 @@ export default function Escriturados({ auth, proposals = [], deededByMonth = [] 
                                                                             step="0.01"
                                                                             value={overrides.requested_capital ?? ''}
                                                                             onChange={e => handleOverrideChange(proposal.id, 'requested_capital', e.target.value)}
-                                                                            className="w-32 border border-gray-300 rounded px-2 py-1 text-sm"
+                                                                            className={cn(fieldClass(), "w-32")}
                                                                             placeholder="Capital"
                                                                         />
                                                                     ) : (
                                                                         formatCurrency(proposal.proposal_details?.requested_capital)
                                                                     )}
                                                                 </td>
-                                                                <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-500">
+                                                                <td className="px-4 py-3 whitespace-nowrap text-sm text-neutral-600">
                                                                     {isSelected ? (
                                                                         <input
                                                                             type="number"
@@ -372,39 +369,39 @@ export default function Escriturados({ auth, proposals = [], deededByMonth = [] 
                                                                             step="0.01"
                                                                             value={overrides.loan_capital ?? ''}
                                                                             onChange={e => handleOverrideChange(proposal.id, 'loan_capital', e.target.value)}
-                                                                            className="w-32 border border-gray-300 rounded px-2 py-1 text-sm"
+                                                                            className={cn(fieldClass(), "w-32")}
                                                                             placeholder="Empréstimo"
                                                                         />
                                                                     ) : (
                                                                         formatCurrency(proposal.proposal_details?.loan_capital)
                                                                     )}
                                                                 </td>
-                                                                <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-500">
+                                                                <td className="px-4 py-3 whitespace-nowrap text-sm text-neutral-600">
                                                                     {isSelected ? (
                                                                         <input
                                                                             type="date"
                                                                             value={overrides.deed_date || todayIso}
                                                                             onChange={e => handleOverrideChange(proposal.id, 'deed_date', e.target.value)}
-                                                                            className="border border-gray-300 rounded px-2 py-1 text-sm"
+                                                                            className={fieldClass()}
                                                                         />
                                                                     ) : (
-                                                                        <span className="text-gray-400">—</span>
+                                                                        <span className="text-neutral-600">—</span>
                                                                     )}
                                                                 </td>
-                                                                <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-500">
+                                                                <td className="px-4 py-3 whitespace-nowrap text-sm text-neutral-600">
                                                                     {isSelected ? (
                                                                         <input
                                                                             type="month"
                                                                             value={overrides.commission_month || (overrides.deed_date || todayIso).slice(0, 7)}
                                                                             onChange={e => handleOverrideChange(proposal.id, 'commission_month', e.target.value)}
-                                                                            className="border border-gray-300 rounded px-2 py-1 text-sm"
+                                                                            className={fieldClass()}
                                                                             title="Mês em que o crédito conta para comissões"
                                                                         />
                                                                     ) : (
-                                                                        <span className="text-gray-400">—</span>
+                                                                        <span className="text-neutral-600">—</span>
                                                                     )}
                                                                 </td>
-                                                                <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-500">
+                                                                <td className="px-4 py-3 whitespace-nowrap text-sm text-neutral-600">
                                                                     {formatDate(proposal.created_at)}
                                                                 </td>
                                                             </tr>
@@ -421,14 +418,14 @@ export default function Escriturados({ auth, proposals = [], deededByMonth = [] 
 
                     {/* Deeded financings organised into monthly folders */}
                     <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg mt-6">
-                        <div className="p-6 text-gray-900">
+                        <div className="p-6 text-neutral-900">
                             <h3 className="font-semibold text-lg mb-1">Escriturados por Mês</h3>
-                            <p className="text-sm text-gray-600 mb-4">
+                            <p className="text-sm text-neutral-700 mb-4">
                                 Histórico de financiamentos escriturados, organizados por mês de escritura.
                             </p>
 
                             {deededByMonth.length === 0 ? (
-                                <div className="text-center py-8 text-gray-500">
+                                <div className="text-center py-8 text-neutral-600">
                                     Ainda não existem financiamentos escriturados.
                                 </div>
                             ) : (
@@ -436,36 +433,36 @@ export default function Escriturados({ auth, proposals = [], deededByMonth = [] 
                                     {deededByMonth.map((folder) => {
                                         const isOpen = openMonths.has(folder.key);
                                         return (
-                                            <div key={folder.key} className="border border-gray-200 rounded-lg">
+                                            <div key={folder.key} className="border border-neutral-100 rounded-lg">
                                                 <button
                                                     type="button"
                                                     onClick={() => toggleMonth(folder.key)}
-                                                    className="w-full flex items-center justify-between px-4 py-3 hover:bg-gray-50"
+                                                    className="w-full flex items-center justify-between px-4 py-3 hover:bg-neutral-50"
                                                 >
                                                     <div className="flex items-center gap-3">
-                                                        {isOpen ? <ChevronDown size={18} className="text-gray-400" /> : <ChevronRight size={18} className="text-gray-400" />}
+                                                        {isOpen ? <ChevronDown size={18} className="text-neutral-600" /> : <ChevronRight size={18} className="text-neutral-600" />}
                                                         {isOpen ? <FolderOpen size={20} className="text-primary" /> : <Folder size={20} className="text-primary" />}
                                                         <span className="font-medium capitalize">{monthLabel(folder.year, folder.month)}</span>
-                                                        <span className="text-sm text-gray-500">
+                                                        <span className="text-sm text-neutral-600">
                                                             {folder.count} {folder.count === 1 ? 'escriturado' : 'escriturados'}
                                                         </span>
                                                     </div>
-                                                    <span className="text-sm font-semibold text-gray-700">{formatCurrency(folder.total)}</span>
+                                                    <span className="text-sm font-semibold text-neutral-800">{formatCurrency(folder.total)}</span>
                                                 </button>
 
                                                 {isOpen && (
-                                                    <div className="border-t border-gray-200 overflow-x-auto">
-                                                        <table className="min-w-full divide-y divide-gray-200">
-                                                            <thead className="bg-gray-50">
+                                                    <div className="border-t border-neutral-100 overflow-x-auto">
+                                                        <table className="min-w-full divide-y divide-neutral-100">
+                                                            <thead className="bg-neutral-50">
                                                                 <tr>
-                                                                    <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Número</th>
-                                                                    <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Produção para</th>
-                                                                    <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Data Escritura</th>
-                                                                    <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Mês Comissão</th>
-                                                                    <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Montante</th>
+                                                                    <th className="px-4 py-2 text-left text-xs font-medium text-neutral-600 uppercase tracking-wider">Número</th>
+                                                                    <th className="px-4 py-2 text-left text-xs font-medium text-neutral-600 uppercase tracking-wider">Produção para</th>
+                                                                    <th className="px-4 py-2 text-left text-xs font-medium text-neutral-600 uppercase tracking-wider">Data Escritura</th>
+                                                                    <th className="px-4 py-2 text-left text-xs font-medium text-neutral-600 uppercase tracking-wider">Mês Comissão</th>
+                                                                    <th className="px-4 py-2 text-left text-xs font-medium text-neutral-600 uppercase tracking-wider">Montante</th>
                                                                 </tr>
                                                             </thead>
-                                                            <tbody className="bg-white divide-y divide-gray-200">
+                                                            <tbody className="bg-white divide-y divide-neutral-100">
                                                                 {folder.items.map((item) => {
                                                                     // Highlight when the commission pays in a different
                                                                     // month than the deed's folder, so the divergence is
@@ -473,16 +470,16 @@ export default function Escriturados({ auth, proposals = [], deededByMonth = [] 
                                                                     const differs = item.commission_month
                                                                         && (item.commission_month !== folder.month || item.commission_year !== folder.year);
                                                                     return (
-                                                                        <tr key={item.id} className="hover:bg-gray-50">
-                                                                            <td className="px-4 py-2 whitespace-nowrap text-sm font-medium text-gray-900">{item.number || 'N/A'}</td>
-                                                                            <td className="px-4 py-2 whitespace-nowrap text-sm text-gray-500">{item.consultor || 'N/A'}</td>
-                                                                            <td className="px-4 py-2 whitespace-nowrap text-sm text-gray-500">{formatDate(item.deed_date)}</td>
+                                                                        <tr key={item.id} className="hover:bg-neutral-50">
+                                                                            <td className="px-4 py-2 whitespace-nowrap text-sm font-medium text-neutral-900">{item.number || 'N/A'}</td>
+                                                                            <td className="px-4 py-2 whitespace-nowrap text-sm text-neutral-600">{item.consultor || 'N/A'}</td>
+                                                                            <td className="px-4 py-2 whitespace-nowrap text-sm text-neutral-600">{formatDate(item.deed_date)}</td>
                                                                             <td className="px-4 py-2 whitespace-nowrap text-sm">
                                                                                 {item.commission_month ? (
                                                                                     <span
                                                                                         className={differs
                                                                                             ? 'inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800 capitalize cursor-help'
-                                                                                            : 'text-gray-500 capitalize'}
+                                                                                            : 'text-neutral-600 capitalize'}
                                                                                         title={differs
                                                                                             ? `Este processo foi escriturado em ${monthLabel(folder.year, folder.month).toLowerCase()}, mas a comissão é paga em ${monthLabel(item.commission_year, item.commission_month).toLowerCase()} (mês escolhido ao marcar como pronto para comissões).`
                                                                                             : undefined}
@@ -491,10 +488,10 @@ export default function Escriturados({ auth, proposals = [], deededByMonth = [] 
                                                                                         {monthLabel(item.commission_year, item.commission_month)}
                                                                                     </span>
                                                                                 ) : (
-                                                                                    <span className="text-gray-400">—</span>
+                                                                                    <span className="text-neutral-600">—</span>
                                                                                 )}
                                                                             </td>
-                                                                            <td className="px-4 py-2 whitespace-nowrap text-sm text-gray-500">{formatCurrency(item.deed_amount)}</td>
+                                                                            <td className="px-4 py-2 whitespace-nowrap text-sm text-neutral-600">{formatCurrency(item.deed_amount)}</td>
                                                                         </tr>
                                                                     );
                                                                 })}

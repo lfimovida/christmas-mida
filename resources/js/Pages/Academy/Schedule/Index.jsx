@@ -1,9 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Head, Link, usePage } from '@inertiajs/react';
+import { Head, Link } from '@inertiajs/react';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
-import { handleToast } from '@/Components/toast';
 import { FaCalendarAlt, FaMapMarkerAlt, FaChalkboardTeacher, FaBook, FaUserTie, FaUser } from 'react-icons/fa';
 
 export default function Index({ auth, schedules, classes, modules, trainers, trainees, isTrainer, isAcademyDirector = false }) {
@@ -11,15 +10,6 @@ export default function Index({ auth, schedules, classes, modules, trainers, tra
     const [filterMonth, setFilterMonth] = useState(new Date().getMonth());
     const [filterYear, setFilterYear] = useState(new Date().getFullYear());
 
-    const { flash } = usePage().props;
-    useEffect(() => {
-        if (flash?.success) {
-            handleToast({ type: 'success', message: flash.success });
-        }
-        if (flash?.error) {
-            handleToast({ type: 'error', message: flash.error });
-        }
-    }, [flash]);
 
     const getTraineeName = (trainee) => {
         if (trainee?.user?.name) return trainee.user.name;
@@ -46,7 +36,7 @@ export default function Index({ auth, schedules, classes, modules, trainers, tra
             case 'cancelled':
                 return 'bg-red-100 text-red-800';
             default:
-                return 'bg-gray-100 text-gray-800';
+                return 'bg-neutral-50 text-neutral-900';
         }
     };
 
@@ -170,28 +160,26 @@ export default function Index({ auth, schedules, classes, modules, trainers, tra
                 <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
                     {/* Page Header */}
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
-                        <h2 className="font-semibold text-2xl text-gray-800 leading-tight">Calendário</h2>
+                        <h2 className="font-semibold text-2xl text-neutral-900 leading-tight">Calendário</h2>
                         <div className="flex gap-2">
-                            <div className="flex rounded-md shadow-sm">
+                            <div className="flex rounded-lg shadow-sm">
                                 <button
                                     type="button"
                                     onClick={() => setViewMode('list')}
-                                    className={`relative inline-flex items-center px-4 py-2 rounded-l-md border border-gray-300 bg-white text-sm font-medium ${viewMode === 'list' ? 'text-blue-600 ring-1 ring-blue-500 border-blue-500 z-10' : 'text-gray-700 hover:bg-gray-50'}`}
+                                    className={`relative inline-flex items-center px-4 py-2 rounded-l-lg border border-neutral-200 bg-white text-sm font-medium ${viewMode === 'list' ? 'text-blue-600 ring-1 ring-blue-500 border-blue-500 z-10' : 'text-neutral-800 hover:bg-neutral-50'}`}
                                 >
                                     Lista
                                 </button>
                                 <button
                                     type="button"
                                     onClick={() => setViewMode('calendar')}
-                                    className={`relative -ml-px inline-flex items-center px-4 py-2 rounded-r-md border border-gray-300 bg-white text-sm font-medium ${viewMode === 'calendar' ? 'text-blue-600 ring-1 ring-blue-500 border-blue-500 z-10' : 'text-gray-700 hover:bg-gray-50'}`}
+                                    className={`relative -ml-px inline-flex items-center px-4 py-2 rounded-r-lg border border-neutral-200 bg-white text-sm font-medium ${viewMode === 'calendar' ? 'text-blue-600 ring-1 ring-blue-500 border-blue-500 z-10' : 'text-neutral-800 hover:bg-neutral-50'}`}
                                 >
                                     Calendário
                                 </button>
                             </div>
                             {(isAcademyDirector || isTrainer) && (
-                                <Link href={route(isTrainer ? 'academy.trainer.schedule.create' : 'academy.schedule.create')}>
-                                    <PrimaryButton>+ Criar Agendamento</PrimaryButton>
-                                </Link>
+                                <PrimaryButton href={route(isTrainer ? 'academy.trainer.schedule.create' : 'academy.schedule.create')}>+ Criar Agendamento</PrimaryButton>
                             )}
                         </div>
                     </div>
@@ -200,14 +188,14 @@ export default function Index({ auth, schedules, classes, modules, trainers, tra
                         /* List View */
                         <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg">
                             {scheduleGroups.length > 0 ? (
-                                <div className="divide-y divide-gray-200">
+                                <div className="divide-y divide-neutral-100">
                                     {scheduleGroups.map(({ schedule, sessions }) => {
                                         const multi = sessions.length > 1;
                                         return (
                                         <div key={schedule.id} className="p-4">
                                             {/* Agendamento header (shown once) */}
                                             <div className="flex items-center gap-2 mb-1 flex-wrap">
-                                                <h3 className={`font-semibold text-lg ${schedule.status === 'completed' ? 'text-green-700' : schedule.status === 'cancelled' ? 'text-gray-400 line-through' : 'text-gray-900'}`}>
+                                                <h3 className={`font-semibold text-lg ${schedule.status === 'completed' ? 'text-green-700' : schedule.status === 'cancelled' ? 'text-neutral-600 line-through' : 'text-neutral-900'}`}>
                                                     {schedule.title}
                                                 </h3>
                                                 <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${
@@ -220,9 +208,9 @@ export default function Index({ auth, schedules, classes, modules, trainers, tra
                                                 </span>
                                             </div>
                                             {schedule.description && (
-                                                <p className="text-gray-600 text-sm mb-2 line-clamp-1">{schedule.description}</p>
+                                                <p className="text-neutral-700 text-sm mb-2 line-clamp-1">{schedule.description}</p>
                                             )}
-                                            <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-gray-500 mb-3">
+                                            <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-neutral-600 mb-3">
                                                 <span className="flex items-center gap-1">
                                                     <FaCalendarAlt className="w-3 h-3" />
                                                     {multi ? `${sessions.length} sessões · ${sessionRange(sessions)}` : sessionRange(sessions)}
@@ -234,30 +222,30 @@ export default function Index({ auth, schedules, classes, modules, trainers, tra
                                             </div>
 
                                             {/* Sessions — each clickable, opens the detail focused on that day */}
-                                            <div className="rounded-lg border border-gray-200 divide-y divide-gray-100 overflow-hidden">
+                                            <div className="rounded-lg border border-neutral-100 divide-y divide-neutral-50 overflow-hidden">
                                                 {sessions.map((session, i) => {
                                                     const trainerName = trainerNameFor(schedule, session);
                                                     return (
                                                         <Link
                                                             key={session.id ?? i}
                                                             href={showRouteFor(schedule, session)}
-                                                            className="flex items-center justify-between gap-3 px-3 py-2 hover:bg-gray-50 transition-colors"
+                                                            className="flex items-center justify-between gap-3 px-3 py-2 hover:bg-neutral-50 transition-colors"
                                                         >
                                                             <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-sm min-w-0">
                                                                 {multi && (
-                                                                    <span className="px-1.5 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-700 flex-shrink-0">
+                                                                    <span className="px-1.5 py-0.5 rounded-lg text-xs font-medium bg-neutral-50 text-neutral-800 flex-shrink-0">
                                                                         Sessão {(session.ordem ?? i) + 1}
                                                                     </span>
                                                                 )}
-                                                                <span className="text-gray-700">
+                                                                <span className="text-neutral-800">
                                                                     {formatDateTime(session.start_time)}
                                                                     {session.end_time ? ` — ${formatTime(session.end_time)}` : ''}
                                                                 </span>
                                                                 {trainerName && (
-                                                                    <span className="flex items-center gap-1 text-gray-500"><FaUserTie className="w-3 h-3" /> {trainerName}</span>
+                                                                    <span className="flex items-center gap-1 text-neutral-600"><FaUserTie className="w-3 h-3" /> {trainerName}</span>
                                                                 )}
                                                             </div>
-                                                            <svg className="w-4 h-4 text-gray-400 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                            <svg className="w-4 h-4 text-neutral-600 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                                                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 5l7 7-7 7" />
                                                             </svg>
                                                         </Link>
@@ -270,11 +258,9 @@ export default function Index({ auth, schedules, classes, modules, trainers, tra
                                 </div>
                             ) : (
                                 <div className="p-8 text-center">
-                                    <p className="text-gray-500 mb-4">Nenhum agendamento disponível</p>
+                                    <p className="text-neutral-600 mb-4">Nenhum agendamento disponível</p>
                                     {(isAcademyDirector || isTrainer) && (
-                                        <Link href={route(isTrainer ? 'academy.trainer.schedule.create' : 'academy.schedule.create')}>
-                                            <PrimaryButton>Criar Primeiro Agendamento</PrimaryButton>
-                                        </Link>
+                                        <PrimaryButton href={route(isTrainer ? 'academy.trainer.schedule.create' : 'academy.schedule.create')}>Criar Primeiro Agendamento</PrimaryButton>
                                     )}
                                 </div>
                             )}
@@ -293,7 +279,7 @@ export default function Index({ auth, schedules, classes, modules, trainers, tra
                                             setFilterMonth(filterMonth - 1);
                                         }
                                     }}
-                                    className="p-2 hover:bg-gray-100 rounded-lg"
+                                    className="p-2 hover:bg-neutral-50 rounded-lg"
                                 >
                                     <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 19l-7-7 7-7" />
@@ -311,7 +297,7 @@ export default function Index({ auth, schedules, classes, modules, trainers, tra
                                             setFilterMonth(filterMonth + 1);
                                         }
                                     }}
-                                    className="p-2 hover:bg-gray-100 rounded-lg"
+                                    className="p-2 hover:bg-neutral-50 rounded-lg"
                                 >
                                     <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 5l7 7-7 7" />
@@ -324,7 +310,7 @@ export default function Index({ auth, schedules, classes, modules, trainers, tra
                             <div className="grid grid-cols-7 gap-1 min-w-[560px]">
                                 {/* Week days header */}
                                 {weekDays.map((day) => (
-                                    <div key={day} className="p-2 text-center text-sm font-medium text-gray-500">
+                                    <div key={day} className="p-2 text-center text-sm font-medium text-neutral-600">
                                         {day}
                                     </div>
                                 ))}
@@ -343,10 +329,10 @@ export default function Index({ auth, schedules, classes, modules, trainers, tra
                                         <div
                                             key={dateStr}
                                             className={`p-1 min-h-[80px] border rounded-lg ${
-                                                isToday ? 'border-blue-500 bg-blue-50' : 'border-gray-200'
+                                                isToday ? 'border-blue-500 bg-blue-50' : 'border-neutral-100'
                                             }`}
                                         >
-                                            <div className={`text-sm font-medium mb-1 ${isToday ? 'text-blue-600' : 'text-gray-700'}`}>
+                                            <div className={`text-sm font-medium mb-1 ${isToday ? 'text-blue-600' : 'text-neutral-800'}`}>
                                                 {day.getDate()}
                                             </div>
                                             <div className="space-y-1">
@@ -361,7 +347,7 @@ export default function Index({ auth, schedules, classes, modules, trainers, tra
                                                         <Link
                                                             key={`${schedule.id}-${session.id ?? i}`}
                                                             href={showRouteFor(schedule, session)}
-                                                            className={`block px-1 py-0.5 rounded text-xs truncate ${
+                                                            className={`block px-1 py-0.5 rounded-full text-xs truncate ${
                                                                 schedule.schedule_type === 'aula'
                                                                     ? 'bg-blue-100 text-blue-800 hover:bg-blue-200'
                                                                     : 'bg-green-100 text-green-800 hover:bg-green-200'
@@ -372,7 +358,7 @@ export default function Index({ auth, schedules, classes, modules, trainers, tra
                                                     );
                                                 })}
                                                 {daySchedules.length > 2 && (
-                                                    <div className="text-xs text-gray-500 px-1">
+                                                    <div className="text-xs text-neutral-600 px-1">
                                                         +{daySchedules.length - 2} mais
                                                     </div>
                                                 )}

@@ -18,6 +18,8 @@ import MonetaryInput from "../MonetaryInput";
 import { handleToast } from "@/Components/toast";
 import { fetchWithCsrfRetry } from "@/lib/fetchWithCsrfRetry";
 import { validateHealthForm, householdWithoutRow, clearedHousehold } from "@/lib/healthFormRules";
+import { simulatorFailureContact } from "@/lib/simulatorFailureContact";
+import { pushUrlKeepingPage } from "@/lib/historyGuard";
 
 export default function SimulatorHealth({ familyRelationships, isPublic = false, consultor = null }) {
     const [loading, setLoading] = useState(false);
@@ -128,13 +130,7 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false,
             {loading && <Loader></Loader>}
             <GuestLayout title="Simulador Saúde">
                 <div className="pt-16 sm:pt-20 md:pt-12 px-4 md:px-8 lg:px-40">
-                    <section className="flex justify-center">
-                        <div className="w-full flex justify-between items-center">
-                            <span className="uppercase font-black text-2xl md:text-4xl lg:text-5xl text-primary">
-                                SIMULADOR SAÚDE
-                            </span>
-                        </div>
-                    </section>
+                    {/* LF-100369 F2 — o título já é o <h1> do GuestLayout; o repetido saiu. */}
 
                     {isPublic ? (
                         // LF-100257 — o contacto (email/telefone + consentimento)
@@ -168,7 +164,7 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false,
                         </div>
                     )}
 
-                    <div className="w-full p-4 md:p-8 mb-6 md:mb-8 bg-white rounded-3xl">
+                    <div className="w-full p-4 md:p-8 mb-6 md:mb-8 bg-white rounded-2xl">
                         <div className="p-2 md:p-4 pb-2 text-primary">
                             {errors.generic && (
                                 <InputError
@@ -176,9 +172,9 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false,
                                     message={errors.generic}
                                 />
                             )}
-                            <div>
+                            <label className="inline-flex items-center min-h-11 cursor-pointer">
                                 <Checkbox
-                                    className="bg-gray-100 p-3 checked:bg-primary"
+                                    className="bg-neutral-50 p-3 checked:bg-primary"
                                     onClick={() => {
                                         if (hasPolicyholder) {
                                             setFormData((prev) => ({
@@ -192,13 +188,13 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false,
                                 <span className="p-4">
                                     Este seguro é para si?
                                 </span>
-                            </div>
+                            </label>
 
                             {hasPolicyholder && (
-                                <div className="p-2 md:p-4 w-full md:w-1/4 rounded-3xl">
+                                <div className="p-2 md:p-4 w-full md:w-1/4 rounded-2xl">
                                     <NumberInput
                                         name="policyHolderAge"
-                                        className={`text-center font-semibold bg-gray-100 text-primary p-4 placeholder:text-primary placeholder:font-light`}
+                                        className={`text-center font-semibold bg-neutral-50 text-primary p-4 placeholder:text-primary placeholder:font-light`}
                                         placeholder={"Idade"}
                                         value={formData.policyHolderAge}
                                         onChange={handleInputChange}
@@ -209,9 +205,11 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false,
                             )}
                         </div>
                         <div className="p-2 md:p-4 mt-2 pb-2 text-primary">
-                            <div className="flex items-center cursor-pointer" onClick={toggleHousehold}>
+                            {/* LF-100369 C2 — <label>: dá nome à caixa e o clique no
+                                texto chega à caixa sem um segundo handler. */}
+                            <label className="flex items-center cursor-pointer">
                                 <Checkbox
-                                    className="bg-gray-100 p-3 checked:bg-lf-blue flex-shrink-0"
+                                    className="bg-neutral-50 p-3 checked:bg-primary flex-shrink-0"
                                     checked={householdSelected}
                                     onChange={toggleHousehold}
                                 ></Checkbox>
@@ -219,7 +217,7 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false,
                                     Adicione o seu agregado familiar e beneficie
                                     de descontos
                                 </span>
-                            </div>
+                            </label>
                         </div>
 
                         {householdSelected &&
@@ -250,12 +248,12 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false,
                                     </span>
                                 </div>
 
-                                <div className="p-2 md:p-4 w-full md:w-1/3 rounded-3xl">
+                                <div className="p-2 md:p-4 w-full md:w-1/3 rounded-2xl">
                                     <MonetaryInput
                                         name="amount"
                                         value={formData.amount}
-                                        onChange={handleInputChange}
-                                        className={` font-semibold bg-gray-100 text-primary p-2 placeholder:text-primary placeholder:font-light w-full md:w-1/2`}
+                                        onChange={(e) => setFormData((prev) => ({ ...prev, amount: e.target.value }))}
+                                        className={` font-semibold bg-neutral-50 text-primary p-2 placeholder:text-primary placeholder:font-light w-full md:w-1/2`}
                                     />
                                 </div>
                             </div>
@@ -358,7 +356,7 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false,
 
                                         // Update URL for Google Analytics tracking (public simulator only)
                                         if (isPublic) {
-                                            window.history.pushState({}, '', '/simulacao-concluida-saude');
+                                            pushUrlKeepingPage('/simulacao-concluida-saude');
                                         }
 
                                         // Track conversion for public simulator
@@ -381,7 +379,7 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false,
                                     setLoading(false);
                                 }
                             }}
-                            className="bg-accent hover:bg-lf-blue text-white p-3 md:p-4 text-lg md:text-2xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
+                            className="bg-accent hover:bg-accent-hover text-accent-foreground p-3 md:p-4 text-lg md:text-2xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
                         >
                             Simular
                         </Button>
@@ -389,11 +387,11 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false,
                 </div>
                 <div ref={resultsRef}>
                 {resultsSlot === "loading" && <SimulatorResultSkeleton />}
-                {resultsSlot === "error" && <SimulatorResultError />}
+                {resultsSlot === "error" && <SimulatorResultError contact={simulatorFailureContact({ isPublic, consultor, aboutUrl: route("about") })} />}
                 {resultsSlot === "results" && <SimulatorHealthResult data={resultData} simulationToken={resultData.simulation_token} isPublic={isPublic} onNewSimulation={() => {
                     // Restore original URL for Google Analytics tracking (public simulator only)
                     if (isPublic) {
-                        window.history.pushState({}, '', '/publico/simular/saude');
+                        pushUrlKeepingPage('/publico/simular/saude');
                     }
                 }} />}
                 </div>

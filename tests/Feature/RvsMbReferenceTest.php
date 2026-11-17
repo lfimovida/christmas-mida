@@ -51,13 +51,15 @@ class RvsMbReferenceTest extends TestCase
 
     public function test_the_importer_stores_the_mb_entity_and_reference(): void
     {
-        $path = $this->writeExport('em cobrança', '21800', '123456789012345');
+        // LF-1140: a Multibanco reference is 9 digits (it was a 15-digit
+        // placeholder here, which the importer now rejects as malformed).
+        $path = $this->writeExport('em cobrança', '21800', '123456789');
 
         app(RvsSnapshotImporter::class)->import($path, 'cancellation-process');
 
         $receipt = RvsSnapshotReceipt::firstOrFail();
         $this->assertSame('21800', $receipt->entity_mb);
-        $this->assertSame('123456789012345', $receipt->reference_mb);
+        $this->assertSame('123456789', $receipt->reference_mb);
 
         @unlink($path);
     }
