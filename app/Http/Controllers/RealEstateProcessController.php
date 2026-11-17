@@ -96,6 +96,16 @@ class RealEstateProcessController extends Controller
     }
 
     /**
+     * LF-100389 — who may write in the process's team WhatsApp conversation:
+     * whoever may add a note to it (the same rule, so the two never diverge).
+     * The caller has already checked canOpen() and visibleTo().
+     */
+    public function canMessageClient(RealEstateProcess $process): bool
+    {
+        return $this->canEdit($process, 'add_note');
+    }
+
+    /**
      * Quem pode fazer o quê num processo. Mesma forma do crédito, com uma
      * diferença deliberada: aqui o consultor trabalha o processo sozinho (não
      * há Gestor(a) de Crédito a meio), por isso pode mudar etapa, prioridade e
@@ -905,6 +915,9 @@ class RealEstateProcessController extends Controller
         }
 
         return Inertia::render('RealEstateProcesses/Detail', [
+            // LF-100389 — conversa WhatsApp da equipa de Imobiliário (null com a
+            // flag desligada).
+            'teamWhatsApp' => \App\Services\TeamWhatsApp\TeamWhatsApp::panelForRealEstate(Auth::user(), $process, $this->canMessageClient($process)),
             'process' => [
                 'id' => $process->id,
                 'number' => $process->number,

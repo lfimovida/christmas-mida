@@ -18,7 +18,7 @@ function boot(opts = {}) {
   const tabs = new Map([[1, { id: 1, url: 'https://lf.outsmartis.dev/mida', status: 'complete' }]]);
   if (opts.session && opts.session.runTabId) tabs.set(opts.session.runTabId, { id: opts.session.runTabId, url: PAGE, status: 'complete' });
   let nextTab = 10;
-  const calls = { stored: null, exec: [], created: [], updated: [], downloads: [], rules: [], order: [], discarded: [], grouped: [], groupUpdates: [] };
+  const calls = { stored: null, exec: [], created: [], updated: [], downloads: [], rules: [], order: [], discarded: [], grouped: [], groupUpdates: [], typed: [], scrolled: [], back: [] };
   const downloads = new Map();
   const driver = opts.driver || {};
   const chrome = {
@@ -33,17 +33,30 @@ function boot(opts = {}) {
     permissions: { contains: async ({ origins }) => opts.granted !== false && JSON.stringify(origins) === '["https://*/*"]' },
     // LF-100716: the run tab's denylist rules (session rules).
     declarativeNetRequest: {
-      updateSessionRules: async (u) => { calls.rules.push(JSON.parse(JSON.stringify(u))); calls.order.push(u.addRules.length ? 'rules_on' : 'rules_off'); },
+      // Vitor 17/11: opts.rulesFail(u) -> true makes Chrome refuse that update.
+      updateSessionRules: async (u) => {
+        if (opts.rulesFail && opts.rulesFail(u, calls)) { calls.order.push('rules_refused'); throw new Error('quota'); }
+        calls.rules.push(JSON.parse(JSON.stringify(u)));
+        calls.order.push(!u.addRules.length ? 'rules_off' : (u.addRules.length === 1 && u.addRules[0].id === 7 && u.removeRuleIds.length === 1 ? 'post_on' : 'rules_on'));
+        if (u.addRules.length === 0 && u.removeRuleIds.length === 1 && u.removeRuleIds[0] === 7) calls.order[calls.order.length - 1] = 'post_off';
+      },
     },
     // LF-100714: the run tab's «Mida» group.
     tabGroups: { update: async (id, props) => { calls.groupUpdates.push({ id, ...props }); return { id }; } },
     tabs: {
       group: async ({ tabIds }) => { calls.grouped.push(JSON.parse(JSON.stringify(tabIds))); return 5; },
       onUpdated: events(), onRemoved: events(),
+      remove: async (id) => { tabs.delete(id); calls.order.push(`remove ${id}`); },
       get: async (id) => { if (!tabs.has(id)) throw new Error('no tab'); return { ...tabs.get(id) }; },
       create: async ({ url, active }) => {
         const t = { id: nextTab++, url, status: 'complete', active };
         tabs.set(t.id, t); calls.created.push({ url, active }); return { ...t };
+      },
+      // LF-100715: back = the tab's own history (opts.noHistory: nothing to go back to).
+      goBack: async (id) => {
+        if (opts.noHistory) throw new Error('Cannot find a next page in history.');
+        calls.back.push(id);
+        setTimeout(() => { chrome.tabs.onUpdated.fire(id, { status: 'loading' }); chrome.tabs.onUpdated.fire(id, { status: 'complete' }); }, 5);
       },
       update: async (id, { url, active }) => {
         const t = tabs.get(id); if (url) t.url = url; calls.updated.push({ id, url, active }); calls.order.push(`goto ${url}`); return { ...t };
@@ -56,11 +69,14 @@ function boot(opts = {}) {
         const s = func.toString();
         const t = tabs.get(target.tabId);
         if (s.includes('.snapshot()')) return [{ result: { url: t.url, title: 'T', text: '', links: [] } }];
-        if (s.includes('removeOverlay')) return [{ result: true }];
-        if (s.includes('__doPostBack')) { if (driver.onPostback) driver.onPostback(); return [{ result: true }]; }
+        if (s.includes('removeOverlay')) { calls.order.push('driver_stop'); return [{ result: true }]; }
+        if (s.includes('__doPostBack')) { calls.order.push('postback'); if (driver.onPostback) driver.onPostback(); return [{ result: driver.postback === undefined ? true : driver.postback }]; }
         // LF-100714 (Vitor): onClick/onResolve run while the driver call is in flight (the cursor animation).
         if (s.includes('.click(')) { if (driver.onClick) driver.onClick(); return [{ result: driver.click || { ok: true, kind: 'href' } }]; }
         if (s.includes('resolveDownload')) { if (driver.onResolve) driver.onResolve(); return [{ result: driver.resolveDownload }]; }
+        // LF-100715
+        if (s.includes('typeInto')) { calls.typed.push(JSON.parse(JSON.stringify(args))); return [{ result: driver.typeInto || { ok: true } }]; }
+        if (s.includes('scrollPage')) { calls.scrolled.push(args[0]); return [{ result: true }]; }
         return [{}];
       },
     },
@@ -141,11 +157,13 @@ test('start opens a new active tab, injects the driver and returns a snapshot; r
   const r = await w.send('start', START);
   assert.equal(r.ok, true);
   assert.equal(r.result.url, PAGE);
-  assert.deepEqual(w.calls.created, [{ url: PAGE, active: true }]);
+  // Vitor 17/11: a blank tab first, its rules, THEN the site.
+  assert.deepEqual(w.calls.created, [{ url: 'about:blank', active: true }]);
+  assert.deepEqual(w.calls.updated.map((u) => u.url), [PAGE]);
   assert.ok(w.calls.exec.some((c) => c.files && c.files.includes('driver.js')));
   await w.send('start', START);
   assert.equal(w.calls.created.length, 1);
-  assert.equal(w.calls.updated.length, 1);
+  assert.equal(w.calls.updated.length, 2);
 });
 
 test('commands before start report no_run_tab; bad payloads report bad_request', async () => {
@@ -340,7 +358,7 @@ test('LF-100716: switch on but the server in list mode (web not asked) → list 
   // A list run stays a list run: a later command cannot widen it.
   assert.equal((await w.send('start', START)).ok, true);
   assert.equal((await w.send('open', { url: WEB, hosts: H, web: true })).error, 'host_not_allowed');
-  assert.deepEqual(w.calls.updated, [], 'refused before navigating');
+  assert.deepEqual(w.calls.updated.map((u) => u.url), [PAGE], 'only the start navigated: the open was refused before navigating');
 });
 
 test('LF-100716: both on → any https site; the denylist is refused at start and on open', async () => {
@@ -401,9 +419,11 @@ test('LF-100716: a whole-web run puts the denylist rules on the run tab BEFORE i
   assert.deepEqual(w.calls.created, [{ url: 'about:blank', active: true }]);
   assert.deepEqual(w.calls.order.slice(0, 2), ['rules_on', `goto ${WEB}`]);
   const on = w.calls.rules[0];
-  assert.deepEqual(on.removeRuleIds, [1, 2, 3, 4, 5, 6]);
-  assert.equal(on.addRules.length, 5, 'sem lista explícita, sem regra 6');
-  for (const r of on.addRules) {
+  assert.deepEqual(on.removeRuleIds, [1, 2, 3, 4, 5, 6, 7]);
+  // LF-100715: + the POST rule (7), since a whole-web run never allows postbacks.
+  assert.equal(on.addRules.length, 6, 'sem lista explícita, sem regra 6; com a regra 7 (POST)');
+  assert.equal(on.addRules[5].id, 7);
+  for (const r of on.addRules.slice(0, 5)) {
     assert.deepEqual(r.condition.tabIds, [10]);
     assert.deepEqual(r.condition.resourceTypes, ['main_frame', 'sub_frame', 'xmlhttprequest']);
     assert.equal(r.action.type, 'block');
@@ -413,13 +433,14 @@ test('LF-100716: a whole-web run puts the denylist rules on the run tab BEFORE i
   for (const d of ['cgd.pt', RV]) assert.ok(on.addRules[4].condition.requestDomains.includes(d), d);
   assert.equal(on.addRules[4].condition.excludedRequestDomains, undefined, 'nunca exclusões (apanhariam subdomínios)');
   await w.send('stop', {});
-  assert.deepEqual(w.calls.rules.at(-1), { removeRuleIds: [1, 2, 3, 4, 5, 6], addRules: [] });
+  assert.deepEqual(w.calls.rules.at(-1), { removeRuleIds: [1, 2, 3, 4, 5, 6, 7], addRules: [] });
 });
 
-test('LF-100716: a list run gets no whole-web rules (and clears any left over)', async () => {
+test('LF-100716: a list run gets no whole-web rules (and clears any left over): only the POST block', async () => {
   const w = boot({ webMode: true });
   assert.equal((await w.send('start', START)).ok, true);
-  assert.ok(w.calls.rules.every((u) => u.addRules.length === 0));
+  assert.ok(w.calls.rules.every((u) => u.addRules.every((r) => r.id === 7)));
+  assert.deepEqual(w.calls.rules[0].removeRuleIds, [1, 2, 3, 4, 5, 6, 7]);
 });
 
 test('LF-100716: a redirect off-host also removes the run tab rules', async () => {
@@ -670,6 +691,166 @@ test('LF-100714: the default limits are 10 minutes, 30 actions and a 25 s pause 
   assert.equal(w.lib.LIMITS.pauseWaitMs, 25000);
 });
 
+// ------------------------------------------------------------- LF-100715: type, scroll, back, no POST
+
+const SITE_START = { url: PAGE, hosts: H, allowPostback: false };
+
+test('LF-100715 (Vitor 17/11): every run blocks POST navigations from the run tab, the policy portal (postbacks) included', async () => {
+  const w = boot();
+  assert.equal((await w.send('start', SITE_START)).ok, true);
+  const on = w.calls.rules.at(-1);
+  assert.deepEqual(on.addRules, [{ id: 7, priority: 3, action: { type: 'block' },
+    condition: { tabIds: [10], resourceTypes: ['main_frame', 'sub_frame'], requestMethods: ['post'] } }]);
+  await w.send('stop', {});
+  assert.deepEqual(w.calls.rules.at(-1).addRules, [], 'removed at stop');
+
+  const portal = boot();
+  assert.equal((await portal.send('start', START)).ok, true);
+  assert.deepEqual(portal.calls.rules.at(-1).addRules.map((r) => r.id), [7], 'the policy portal run is blocked too (only our own postback lifts it)');
+  assert.deepEqual(portal.calls.order.slice(0, 2), ['rules_on', `goto ${PAGE}`], 'before the first load');
+});
+
+test('Vitor 17/11: list mode installs the rules BEFORE the site loads; if Chrome refuses them the site is never opened', async () => {
+  const w = boot();
+  assert.equal((await w.send('start', SITE_START)).ok, true);
+  assert.deepEqual(w.calls.order.slice(0, 2), ['rules_on', `goto ${PAGE}`]);
+
+  const bad = boot({ rulesFail: (u) => u.addRules.length > 0 });
+  const r = await bad.send('start', SITE_START);
+  assert.equal(r.error, 'rules_failed');
+  assert.ok(!bad.calls.updated.some((u) => u.url === PAGE), 'the site was never opened');
+  assert.ok(bad.calls.order.includes('remove 10'), 'the blank tab it made is closed');
+  assert.equal((await bad.send('snapshot', {})).error, 'stopped_by_user', 'and no later command runs');
+
+  // An existing run tab whose new rules are refused is not navigated either (and is not closed).
+  let adds = 0;
+  const again = boot({ rulesFail: (u) => u.addRules.length > 0 && ++adds > 1 });
+  assert.equal((await again.send('start', SITE_START)).ok, true);
+  const before = again.calls.updated.length;
+  assert.equal((await again.send('start', SITE_START)).error, 'rules_failed');
+  assert.equal(again.calls.updated.length, before);
+  assert.ok(!again.calls.order.some((o) => o.startsWith('remove')));
+});
+
+test('Vitor 17/11: no declarativeNetRequest at all = fail closed (start refused, nothing opened)', async () => {
+  const w = boot();
+  delete w.chrome.declarativeNetRequest;
+  assert.equal((await w.send('start', START)).error, 'rules_failed');
+  assert.ok(!w.calls.updated.some((u) => u.url === PAGE));
+});
+
+test('Vitor 17/11: a portal postback lifts the POST block only for its own navigation, then puts it back', async () => {
+  const w = boot({ driver: { click: { ok: true, kind: 'postback', target: 'ctl00$x', argument: '' },
+    onPostback: () => setTimeout(() => { w.chrome.tabs.onUpdated.fire(10, { status: 'loading' }); w.chrome.tabs.onUpdated.fire(10, { status: 'complete' }); }, 5) } });
+  assert.equal((await w.send('start', START)).ok, true);
+  w.calls.order.length = 0;
+  assert.equal((await w.send('click', { n: 1, hosts: H, allowPostback: true })).ok, true);
+  assert.deepEqual(w.calls.order, ['post_off', 'postback', 'post_on']);
+  assert.deepEqual(w.calls.rules.at(-1).addRules, [{ id: 7, priority: 3, action: { type: 'block' },
+    condition: { tabIds: [10], resourceTypes: ['main_frame', 'sub_frame'], requestMethods: ['post'] } }]);
+});
+
+test('Vitor 17/11: postback fail-closed paths: lift refused → nothing fired; put-back refused → the run stops; not a link → block back', async () => {
+  const click = { ok: true, kind: 'postback', target: 'ctl00$x', argument: '' };
+  const lift = boot({ driver: { click }, rulesFail: (u) => u.addRules.length === 0 && u.removeRuleIds.length === 1 });
+  await lift.send('start', START);
+  assert.equal((await lift.send('click', { n: 1, hosts: H, allowPostback: true })).error, 'rules_failed');
+  assert.ok(!lift.calls.order.includes('postback'), 'nothing fired without the block lifted');
+
+  const back = boot({ driver: { click }, rulesFail: (u) => u.addRules.length === 1 && u.removeRuleIds.length === 1 });
+  await back.send('start', START);
+  assert.equal((await back.send('click', { n: 1, hosts: H, allowPostback: true })).error, 'rules_failed');
+  assert.equal(back.calls.order.at(-1), 'driver_stop', 'the run is stopped');
+  assert.equal((await back.send('snapshot', {})).error, 'stopped_by_user');
+
+  const nolink = boot({ driver: { click, postback: false } });
+  await nolink.send('start', START);
+  nolink.calls.order.length = 0;
+  assert.equal((await nolink.send('click', { n: 1, hosts: H, allowPostback: true })).error, 'not_a_link');
+  assert.deepEqual(nolink.calls.order, ['post_off', 'postback', 'post_on']);
+});
+
+test('Vitor 17/11: a run started without postbacks never lifts the block, even if a command asks', async () => {
+  const w = boot({ driver: { click: { ok: true, kind: 'postback', target: 'ctl00$x', argument: '' } } });
+  await w.send('start', SITE_START);
+  w.calls.order.length = 0;
+  assert.equal((await w.send('click', { n: 1, hosts: H, allowPostback: true })).error, 'postback_not_allowed');
+  assert.deepEqual(w.calls.order, []);
+});
+
+test('Vitor 17/11: «Parar» while a postback is in flight: the block is not re-added over the stopped run', async () => {
+  let w;
+  w = boot({ driver: { click: { ok: true, kind: 'postback', target: 'ctl00$x', argument: '' },
+    onPostback: () => setTimeout(() => { w.send('stop', {}); }, 1) } });
+  await w.send('start', START);
+  w.calls.order.length = 0;
+  const r = await w.send('click', { n: 1, hosts: H, allowPostback: true });
+  assert.equal(r.error, 'stopped_by_user');
+  assert.ok(!w.calls.order.includes('post_on'), w.calls.order.join(','));
+  assert.equal(w.calls.rules.at(-1).addRules.length, 0, 'rules stay removed');
+});
+
+test('Vitor 17/11: a postback download lifts the block for its own navigation and puts it back', async () => {
+  const w = boot({ driver: { resolveDownload: { ok: true, kind: 'postback', target: 'ctl00$dl', argument: '' },
+    onPostback: () => setTimeout(() => w.chrome.downloads.download({ url: `https://${RV}/Agentes/Doc.aspx` }), 2) } });
+  await w.send('start', START);
+  w.calls.order.length = 0;
+  const r = await w.send('fetch', { n: 2, hosts: H, allowPostback: true });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(w.calls.order.filter((o) => o.startsWith('post')), ['post_off', 'postback', 'post_on']);
+});
+
+test('Vitor 17/11: «Parar» reaches the driver through stop() (cancels an action still animating)', async () => {
+  const w = boot();
+  await w.send('start', START);
+  await w.send('stop', {});
+  const call = w.calls.exec.filter((c) => c.func && c.func.includes('removeOverlay')).at(-1);
+  assert.match(call.func, /__midaDriver\.stop\(\)/);
+});
+
+test('LF-100715: type sends field n and the text to the driver, then a fresh snapshot; never a submit flag', async () => {
+  const w = boot();
+  await w.send('start', SITE_START);
+  const r = await w.send('type', { f: 2, text: 'Real Habitação', hosts: H });
+  assert.equal(r.ok, true);
+  assert.equal(typeof r.result.url, 'string', 'the answer is the page after typing');
+  assert.deepEqual(w.calls.typed[0].slice(0, 2), [2, 'Real Habitação']);
+  assert.equal((await w.send('type', { f: 2, text: 'x', hosts: H, submit: true })).error, 'bad_request');
+  assert.equal((await w.send('type', { f: 2, text: 'linha\nnova', hosts: H })).error, 'bad_request');
+  assert.equal((await w.send('type', { f: 2, text: 'x'.repeat(201), hosts: H })).error, 'bad_request');
+  assert.equal(w.calls.typed.length, 1);
+});
+
+test('LF-100715: the driver refusing a field passes through (sensitive, gone)', async () => {
+  const w = boot({ driver: { typeInto: { ok: false, error: 'field_not_allowed' } } });
+  await w.send('start', SITE_START);
+  assert.equal((await w.send('type', { f: 1, text: 'abc', hosts: H })).error, 'field_not_allowed');
+});
+
+test('LF-100715: scroll and back answer with a snapshot; back with no history is no_history', async () => {
+  const w = boot();
+  await w.send('start', SITE_START);
+  assert.equal((await w.send('scroll', { direction: 'down', hosts: H })).ok, true);
+  assert.deepEqual(w.calls.scrolled, ['down']);
+  assert.equal((await w.send('scroll', { direction: 'left', hosts: H })).error, 'bad_request');
+  assert.equal((await w.send('back', { hosts: H })).ok, true);
+  assert.deepEqual(w.calls.back, [10]);
+  assert.equal((await w.send('back', { hosts: H, url: 'https://evil.pt/' })).error, 'bad_request', 'back never takes a URL');
+
+  const n = boot({ noHistory: true });
+  await n.send('start', SITE_START);
+  assert.equal((await n.send('back', { hosts: H })).error, 'no_history');
+});
+
+test('LF-100715: type, scroll and back count as actions (the 30-action limit)', async () => {
+  const w = boot();
+  await w.send('start', SITE_START);
+  w.lib.LIMITS.runActions = 3;
+  assert.equal((await w.send('scroll', { direction: 'down', hosts: H })).ok, true);
+  assert.equal((await w.send('type', { f: 1, text: 'a', hosts: H })).ok, true);
+  assert.equal((await w.send('back', { hosts: H })).error, 'run_limit');
+});
+
 // ------------------------------------------------------------- LF-100714 (Vitor's validation of #1168)
 
 const RUN = { id: 'ext', tab: { id: 10 } };
@@ -769,6 +950,28 @@ test('LF-100714: with no pause, clicks and snapshots behave as before (no re-rea
   assert.equal(clicks(w), 1);
   const s = await w.send('snapshot', {});
   assert.equal(s.result.reread, undefined);
+});
+
+test('LF-100714 (Vitor) × LF-100715: type follows the same pause rules (animation pause, stale field number)', async () => {
+  const w = boot({ driver: { typeInto: { ok: false, error: 'paused' } } });
+  await w.send('start', SITE_START);
+  const pending = w.send('type', { f: 1, text: 'abc', hosts: H });
+  setTimeout(() => w.raw({ kind: 'driver-resume' }, RUN), 150);
+  const r = await pending;
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.result.reread, true, 'driver refused during the animation → the current page');
+
+  const v = boot();
+  await v.send('start', SITE_START);
+  v.raw({ kind: 'driver-pause' }, RUN);
+  await new Promise((res) => setTimeout(res, 20));
+  v.tabs.get(10).url = `https://${RV}/Agentes/Outra.aspx`;
+  const waiting = v.send('type', { f: 2, text: 'Real', hosts: H });
+  setTimeout(() => v.raw({ kind: 'driver-resume' }, RUN), 150);
+  const r2 = await waiting;
+  assert.equal(r2.result.reread, true);
+  assert.equal(r2.result.url, `https://${RV}/Agentes/Outra.aspx`);
+  assert.deepEqual(v.calls.typed, [], 'the stale field number was never typed into');
 });
 
 // ------------------------------------------------------------- LF-100714 (Vitor's re-test of 3abe5cc74)
@@ -942,4 +1145,48 @@ test('LF-100714 (Vitor 2nd re-test 1): after a navigation during the pause, the 
   w.chrome.tabs.onUpdated.fire(10, { status: 'complete' }, {});
   const shown = await eventually(() => w.calls.exec.slice(before).some((c) => c.func && c.func.includes('setPaused') && c.args[0] === true && c.args[1] === 'p-9'), true);
   assert.equal(shown, true, 'setPaused(true, "p-9") on the new page');
+});
+
+// t41 review of #1176 @44904c5 (type late reply).
+test('LF-100714 × LF-100715 (Vitor re-test 2/3 for type): a late «paused» reply re-reads, does not re-pause, and refunds', async () => {
+  let w;
+  // Adapted to pause ids (Vitor's 2nd re-test): the driver's notice, «Continuar» and reply all name p-1.
+  const drv = { typeInto: { ok: false, error: 'paused', pause: 'p-1' } };
+  drv.onType = true;
+  w = boot({ driver: drv });
+  const origExec = w.chrome.scripting.executeScript;
+  w.chrome.scripting.executeScript = async (inj) => {
+    const s = String(inj.func || '');
+    if (s.includes('typeInto') && drv.onType) { drv.onType = false; w.raw({ kind: 'driver-pause', pause: 'p-1' }, RUN); w.raw({ kind: 'driver-resume', pause: 'p-1' }, RUN); }
+    return origExec(inj);
+  };
+  w.lib.LIMITS.runActions = 2; w.lib.LIMITS.pauseWaitMs = 400;
+  w.lib.LIMITS.typeSettleMs = 0; // time only the pause wait, not the list-redraw settle
+  await w.send('start', SITE_START);
+  const r = await w.send('type', { f: 1, text: 'abc', hosts: H });
+  assert.equal(r.ok, true, JSON.stringify(r)); assert.equal(r.result.reread, true);
+  drv.typeInto = { ok: true };
+  const t0 = Date.now();
+  const n = await w.send('type', { f: 1, text: 'abc', hosts: H });
+  assert.ok(Date.now() - t0 < 300, 'not paused'); assert.equal(n.ok, true, `refunded: ${JSON.stringify(n)}`);
+  assert.equal((await w.send('type', { f: 1, text: 'x', hosts: H })).error, 'run_limit');
+});
+
+test('LF-100714 × LF-100715 (Vitor 2nd re-test): type refused, pause notice 650 ms later: waits for «Continuar» of that pause; refund stored', async () => {
+  let w;
+  w = boot({ driver: { typeInto: { ok: false, error: 'paused', pause: 'p-1' }, onType: true } });
+  const origExec = w.chrome.scripting.executeScript;
+  w.chrome.scripting.executeScript = async (inj) => {
+    if (String(inj.func || '').includes('typeInto')) setTimeout(() => w.raw({ kind: 'driver-pause', pause: 'p-1' }, RUN), 650);
+    return origExec(inj);
+  };
+  await w.send('start', SITE_START);
+  const pending = w.send('type', { f: 1, text: 'abc', hosts: H });
+  setTimeout(() => w.raw({ kind: 'driver-resume', pause: 'p-1' }, RUN), 900);
+  const t0 = Date.now();
+  const r = await pending;
+  assert.equal(r.result.reread, true);
+  assert.ok(Date.now() - t0 >= 850, 'returned only after «Continuar»');
+  assert.equal(w.calls.stored.actions, 1, 'the refused type is not charged, in storage');
+  assert.equal(w.calls.typed.length, 1, 'one driver call (refused), no retry');
 });
