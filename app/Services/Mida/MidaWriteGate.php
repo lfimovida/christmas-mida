@@ -87,6 +87,7 @@ final class MidaWriteGate
         'decide_real_estate_offer' => 'Decidir uma proposta de compra no processo de Imobiliário',
         'create_real_estate_process' => 'Criar processo de Imobiliário',
         'request_real_estate_property_documents' => 'Pedir os documentos do imóvel ao proprietário (Imobiliário)',
+        'remind_real_estate_owner' => 'Enviar agora o lembrete ao proprietário (Imobiliário)',
         'send_real_estate_rgpd' => 'Enviar o pedido RGPD ao proprietário (Imobiliário)',
         'add_real_estate_offer' => 'Registar proposta de compra no processo de Imobiliário',
         'create_house' => 'Criar imóvel (rascunho)',

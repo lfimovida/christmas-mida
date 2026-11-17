@@ -127,6 +127,16 @@ class RealEstateProcessController extends Controller
     }
 
     /**
+     * LF-1836 — quem pode disparar o lembrete ao proprietário neste processo
+     * (a regra de sendReminderNow: canEdit 'reminders'), para a Mida recusar
+     * antes de pré-visualizar. O chamador já verificou canOpen() e visibleTo().
+     */
+    public function canSendOwnerReminder(RealEstateProcess $process): bool
+    {
+        return $this->canEdit($process, 'reminders');
+    }
+
+    /**
      * LF-1830 — quem pode registar uma proposta de compra neste processo (a
      * regra de storeOffer: canEdit 'offers'), para a Mida recusar antes de
      * pré-visualizar. O chamador já verificou canOpen() e visibleTo().
