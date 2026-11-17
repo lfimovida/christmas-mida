@@ -51,4 +51,10 @@ final class Features
     {
         return (bool) config('features.accounting', false);
     }
+
+    /** LF-1712 — Plataforma 2.0, agenda de trabalho (PLATFORM_V2_AGENDA_ENABLED). */
+    public static function agenda(): bool
+    {
+        return (bool) config('features.platform_v2_agenda', false);
+    }
 }

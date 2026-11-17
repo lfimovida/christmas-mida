@@ -84,6 +84,9 @@ final class AccountDeletionGuard
      */
     public const NOT_RETAINED = [
         'academy_video_feedback.user_id' => 'reações da própria pessoa aos vídeos',
+        // LF-1712: a agenda de trabalho da própria pessoa; apagada também pelo
+        // User::deleting (no DEV há MyISAM, onde a cascata não existe).
+        'agenda_entries.owner_user_id' => 'agenda de trabalho da própria pessoa',
         'academy_video_notes.user_id' => 'notas pessoais nos vídeos',
         'academy_video_progress.user_id' => 'progresso pessoal nos vídeos',
         'academy_video_questions.user_id' => 'perguntas da própria pessoa nos vídeos (e as respostas a elas)',

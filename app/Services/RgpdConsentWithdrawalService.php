@@ -339,6 +339,7 @@ class RgpdConsentWithdrawalService
         self::purgeDocuments($proposal);
         self::purgeFines($proposal);
         self::deleteBankSendDrafts($proposal);
+        self::deleteAgendaEntries($proposal);
         self::purgeClientReport($proposal);
         self::anonymiseProcessFreeText($proposal);
         self::anonymiseOriginatingLeads($proposal);
@@ -783,6 +784,20 @@ class RgpdConsentWithdrawalService
         }
 
         \App\Models\BankSendDraft::where('proposal_id', $proposal->id)->delete();
+    }
+
+    /**
+     * LF-1712 — as entradas de agenda ligadas ao processo: o título é escrito
+     * pela equipa e pode nomear o cliente. Apagadas (não anonimizadas): uma
+     * reunião sem processo não tem valor.
+     */
+    private static function deleteAgendaEntries(?Proposal $proposal): void
+    {
+        if (! $proposal) {
+            return;
+        }
+
+        \App\Models\AgendaEntry::where('subject_type', 'processo')->where('subject_id', $proposal->id)->delete();
     }
 
     /**

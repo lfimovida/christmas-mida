@@ -134,6 +134,7 @@ final class RouteCapabilities
         // ------------------------------------------------ Rede comercial
         'ranking.index' => 'ranking.ver',
         'calendar' => 'calendario.ver',
+        'agenda.entries.index' => 'calendario.ver',
         'documents' => 'documentos.ver',
         'documents.download' => 'documentos.ver',
         'documents.view' => 'documentos.ver',

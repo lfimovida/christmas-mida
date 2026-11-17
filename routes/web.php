@@ -695,6 +695,11 @@ Route::middleware('auth')->group(function () {
     Route::get('/vales/{id}/descarregar', [VouchersController::class, 'download'])->name('vouchers.download');
 
     Route::get('/calendario', CalendarController::class)->name('calendar')->middleware('national-coordinator.blocked');
+    // LF-1712 (AG3, S1) — a agenda da própria pessoa, só leitura. 404 com a
+    // flag PLATFORM_V2_AGENDA_ENABLED desligada (no controlador).
+    Route::get('/agenda/entradas', [\App\Http\Controllers\AgendaEntryController::class, 'index'])
+        ->name('agenda.entries.index')
+        ->middleware(['national-coordinator.blocked', 'throttle:60,1']);
 
     // LF-1404 — histórico das simulações internas (seguros e crédito) do
     // próprio e da sua estrutura. Fora do insurance.access: um perfil só de
