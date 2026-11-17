@@ -191,6 +191,9 @@ class MidaToolRegistry
         'mark_notification_read' => 'A marcar a notificação como lida…',
         'add_process_note' => 'A registar a nota no processo…',
         'send_real_estate_rgpd' => 'A enviar o pedido RGPD ao proprietário…',
+        'add_real_estate_offer' => 'A registar a proposta de compra…',
+        'create_house' => 'A criar o imóvel (rascunho)…',
+        'add_real_estate_note' => 'A registar a nota no processo de Imobiliário…',
         'update_process_priority' => 'A alterar a prioridade do processo…',
         'update_process_stage' => 'A mover a etapa do processo…',
         'assign_process' => 'A atribuir o processo…',
@@ -474,6 +477,12 @@ class MidaToolRegistry
         'start_insurance_proposal',
         // LF-1831 (LF-1825, imobiliário)
         'send_real_estate_rgpd',
+        // LF-1830 (LF-1825, imobiliário)
+        'add_real_estate_offer',
+        // LF-1829 (LF-1825 #23)
+        'create_house',
+        // LF-1828 (LF-1825 #26)
+        'add_real_estate_note',
     ];
 
     /**
@@ -533,6 +542,16 @@ class MidaToolRegistry
             // LF-1831 — quem abre os Processos de Imobiliário (o checkAccess da rota);
             // o processo, a regra canEdit 'rgpd' e o estado do RGPD são verificados na execução.
             $name === 'send_real_estate_rgpd' => \App\Http\Controllers\RealEstateProcessController::canOpen($user),
+            // LF-1830 — quem abre os Processos de Imobiliário (o checkAccess da rota);
+            // o processo, a regra das propostas e o bloqueio da etapa são verificados na execução.
+            $name === 'add_real_estate_offer' => \App\Http\Controllers\RealEstateProcessController::canOpen($user),
+            // LF-1829 — a Gestão de Imóveis (o middleware HousingManagementAccess da
+            // rota, que a chamada direta ao controlador não passa: volta a ser
+            // verificado na execução).
+            $name === 'create_house' => \App\Support\HousingManagementAccess::allows($user),
+            // LF-1828 — quem abre os Processos de Imobiliário (o checkAccess da rota);
+            // o processo e a regra da nota são verificados na execução.
+            $name === 'add_real_estate_note' => \App\Http\Controllers\RealEstateProcessController::canOpen($user),
             in_array($name, ['navigate_platform', 'get_current_user', 'remember', 'forget', 'search_user_manual',
                 'search_product_docs', 'search_internal_docs', 'search_dre', 'search_asf', 'search_bdp', 'search_impic'], true) => true,
             // LF-1163: the public credit simulator's own IMT + Selo formula (open to
@@ -1089,6 +1108,9 @@ class MidaToolRegistry
                 'mark_notification_read' => $this->markNotificationRead($args, $user),
                 'add_process_note' => $this->addProcessNote($args, $user),
                 'send_real_estate_rgpd' => $this->sendRealEstateRgpd($args, $user),
+                'add_real_estate_offer' => $this->addRealEstateOffer($args, $user),
+                'create_house' => $this->createHouse($args, $user),
+                'add_real_estate_note' => $this->addRealEstateNote($args, $user),
                 'update_process_priority' => $this->updateProcessPriority($args, $user),
                 'update_process_stage' => $this->updateProcessStage($args, $user),
                 'assign_process' => $this->assignProcess($args, $user),
@@ -2851,6 +2873,117 @@ class MidaToolRegistry
         );
     }
 
+    /**
+     * LF-1829 (LF-1825 #23) — «Criar imóvel» da Gestão de Imóveis, como
+     * RASCUNHO: a Mida nunca publica (publicar pede fotografias e o Certificado
+     * Energético, LF-1502, e isso fica no ecrã). A escrita é a ação real
+     * (Admin\HouseController::store) com is_active=false; para o Agente de
+     * Imobiliário o próprio store põe-no como agente e a casa «pendente».
+     * HousingManagementAccess é o middleware da rota: a chamada direta não o
+     * atravessa, por isso é verificado aqui também.
+     */
+    private function createHouse(array $args, User $user): array
+    {
+        if (! \App\Support\HousingManagementAccess::allows($user)) {
+            return $this->fail('Sem acesso à Gestão de Imóveis.');
+        }
+        if ($form = $this->collectFields('create_house', [
+            'listing_type' => ['label' => 'Venda ou arrendamento', 'required' => true, 'type' => 'enum', 'allowed' => ['buy', 'rent'], 'hint' => 'buy = venda; rent = arrendamento.'],
+            'property_type' => ['label' => 'Tipo de imóvel', 'required' => true, 'example' => 'Moradia T3'],
+            'location' => ['label' => 'Morada', 'required' => true],
+            'city' => ['label' => 'Concelho / cidade', 'required' => true],
+            'price' => ['label' => 'Preço (€)', 'required' => true, 'type' => 'number'],
+            'bedrooms' => ['label' => 'Quartos', 'required' => true, 'type' => 'integer'],
+            'bathrooms' => ['label' => 'Casas de banho', 'required' => true, 'type' => 'integer'],
+            'area' => ['label' => 'Área (m²)', 'required' => true, 'type' => 'number'],
+            'district' => ['label' => 'Freguesia / zona'],
+            'title' => ['label' => 'Título do anúncio'],
+            'description' => ['label' => 'Descrição'],
+            'year_built' => ['label' => 'Ano de construção', 'type' => 'integer'],
+            'energy_rating' => ['label' => 'Classe energética', 'example' => 'B'],
+        ], $args)) {
+            return $form;
+        }
+
+        // Como na proposta de compra (t3z): «240.000» é 240 mil, não 240,00 €.
+        $price = MidaEuroAmount::parse($args['price']);
+        if ($price === null || $price <= 0) {
+            return $this->fail('Preço inválido: indique só o valor em euros, por exemplo 240000 ou 240.000.');
+        }
+        $area = MidaEuroAmount::parse($args['area']);
+        if ($area === null || $area <= 0) {
+            return $this->fail('Área inválida: indique só os m², por exemplo 108 ou 108,5.');
+        }
+
+        $payload = array_filter([
+            'listing_type' => $args['listing_type'],
+            'property_type' => trim((string) $args['property_type']),
+            'location' => trim((string) $args['location']),
+            'city' => trim((string) $args['city']),
+            'price' => $price,
+            'bedrooms' => $args['bedrooms'],
+            'bathrooms' => $args['bathrooms'],
+            'area' => $area,
+            'district' => isset($args['district']) ? trim((string) $args['district']) : null,
+            'title' => isset($args['title']) ? trim((string) $args['title']) : null,
+            'description' => $args['description'] ?? null,
+            'year_built' => $args['year_built'] ?? null,
+            'energy_rating' => $args['energy_rating'] ?? null,
+        ], fn ($v) => $v !== null && $v !== '') + ['is_active' => false];
+
+        if ($this->isDryRun($args)) {
+            return $this->preview('create_house', array_filter([
+                'ação' => 'CRIAR um imóvel em rascunho (não publicado)',
+                'tipo' => $payload['property_type'],
+                'negócio' => $payload['listing_type'] === 'rent' ? 'arrendamento' : 'venda',
+                'morada' => $payload['location'],
+                'concelho' => $payload['city'],
+                'freguesia' => $payload['district'] ?? null,
+                'preço' => MidaEuroAmount::format($price),
+                'quartos' => $payload['bedrooms'],
+                'casas de banho' => $payload['bathrooms'],
+                'área' => MidaEuroAmount::format($area, 'm²'),
+                'título' => $payload['title'] ?? null,
+                'ano' => $payload['year_built'] ?? null,
+                'classe energética' => $payload['energy_rating'] ?? null,
+                'descrição' => $payload['description'] ?? null,
+                'depois' => 'fotografias, documentos e publicação no ecrã Gestão de Imóveis',
+            ], fn ($v) => $v !== null));
+        }
+
+        // store() redirects to the list without the id: the row is the one this
+        // call created (its own created event), never «the newest house with
+        // this address», which a parallel save by someone else could be.
+        $createdId = null;
+        $capturing = true;
+        \Illuminate\Support\Facades\Event::listen('eloquent.created: '.\App\Models\House::class,
+            function ($house) use (&$createdId, &$capturing) {
+                if ($capturing && $createdId === null) {
+                    $createdId = (int) $house->id;
+                }
+            });
+
+        try {
+            return $this->invokeController(
+                fn () => app(\App\Http\Controllers\Admin\HouseController::class)->store($this->makeRequest($payload, $user)),
+                $user,
+                function () use (&$createdId, &$capturing) {
+                    $capturing = false;
+                    $house = $createdId === null ? null : \App\Models\House::find($createdId);
+                    if (! $house) {
+                        return $this->fail('O imóvel não parece ter sido criado.');
+                    }
+
+                    return $this->ok(['success' => true, 'house_id' => $house->id, 'published' => (bool) $house->is_active,
+                        'url' => '/admin/imoveis/'.$house->id.'/editar',
+                        'next' => 'Rascunho criado. Fotografias, documentos e publicação fazem-se no ecrã do imóvel.']);
+                }
+            );
+        } finally {
+            $capturing = false;
+        }
+    }
+
     private function createdLeadFromRedirect($response): array
     {
         $url = method_exists($response, 'getTargetUrl') ? (string) $response->getTargetUrl() : '';
@@ -3161,6 +3294,137 @@ class MidaToolRegistry
         return $this->invokeController(
             fn () => app(ProcessManagementController::class)
                 ->addProcessNote($this->makeRequest(['note' => $note], $user), $proposal->id),
+            $user
+        );
+    }
+
+    /**
+     * LF-1828 (LF-1825 #26) — «Adicionar nota» no processo de Imobiliário.
+     * O processo procura-se no âmbito da própria página (visibleTo); um que a
+     * pessoa não vê nunca é nomeado. A escrita é a ação real
+     * (RealEstateProcessController::addNote): mesma validação e mesma regra
+     * (canEdit 'add_note', verificada já antes da pré-visualização), por isso
+     * quem só lê (Direção Financeira, Coordenação Administrativa) é recusado
+     * como no ecrã.
+     */
+    private function addRealEstateNote(array $args, User $user): array
+    {
+        $ref = trim((string) ($args['process'] ?? ''));
+        $visible = \App\Models\RealEstateProcess::query()->visibleTo($user);
+        $process = $ref === '' ? null : (ctype_digit($ref)
+            ? (clone $visible)->whereKey((int) $ref)->first() ?? (clone $visible)->where('number', $ref)->first()
+            : (clone $visible)->where('number', $ref)->first());
+        if (! $process) {
+            return $this->fail('Processo de Imobiliário não encontrado ou sem acesso.');
+        }
+        if (! app(\App\Http\Controllers\RealEstateProcessController::class)->canAddNote($process)) {
+            return $this->fail('Não tem permissão para adicionar notas a este processo de Imobiliário.');
+        }
+        $note = trim((string) ($args['note'] ?? ''));
+        if ($note === '') {
+            return $this->fail('O texto da nota é obrigatório.');
+        }
+        if (mb_strlen($note) > 5000) {
+            return $this->fail('A nota tem mais de 5000 caracteres.');
+        }
+
+        if ($this->isDryRun($args)) {
+            return $this->preview('add_real_estate_note', [
+                'process' => $process->number ?? $process->id,
+                'note' => $note,
+            ]);
+        }
+
+        return $this->invokeController(
+            fn () => app(\App\Http\Controllers\RealEstateProcessController::class)
+                ->addNote($this->makeRequest(['note' => $note], $user), $process->id),
+            $user
+        );
+    }
+
+    /**
+     * LF-1830 (LF-1825, imobiliário) — «Registar proposta» de um comprador no
+     * processo de Imobiliário. O processo procura-se no âmbito da página
+     * (visibleTo); um que a pessoa não vê nunca é nomeado. As regras do ecrã
+     * vêm antes da pré-visualização: canEdit 'offers' (quem só lê é recusado)
+     * e offersBlockReason() (antes do «Anúncio do Imóvel» ou com o portão por
+     * passar, a frase do próprio ecrã). A escrita é a ação real
+     * (RealEstateProcessController::storeOffer): mesma validação, e a proposta
+     * nasce registada pela pessoa, origem «consultor».
+     */
+    private function addRealEstateOffer(array $args, User $user): array
+    {
+        $ref = trim((string) ($args['process'] ?? ''));
+        $visible = \App\Models\RealEstateProcess::query()->visibleTo($user);
+        $process = $ref === '' ? null : (ctype_digit($ref)
+            ? (clone $visible)->whereKey((int) $ref)->first() ?? (clone $visible)->where('number', $ref)->first()
+            : (clone $visible)->where('number', $ref)->first());
+        if (! $process) {
+            return $this->fail('Processo de Imobiliário não encontrado ou sem acesso.');
+        }
+        if (! app(\App\Http\Controllers\RealEstateProcessController::class)->canManageOffers($process)) {
+            return $this->fail('Não tem permissão para registar propostas de compra neste processo de Imobiliário.');
+        }
+        if ($reason = $process->offersBlockReason()) {
+            return $this->fail($reason);
+        }
+
+        if ($form = $this->collectFields('add_real_estate_offer', [
+            'buyer_name' => ['label' => 'Nome do comprador', 'required' => true],
+            'amount' => ['label' => 'Valor da proposta (€)', 'required' => true, 'type' => 'number'],
+            'buyer_email' => ['label' => 'Email do comprador'],
+            'buyer_phone' => ['label' => 'Telefone do comprador'],
+            'buyer_nif' => ['label' => 'NIF do comprador'],
+            'wants_our_credit' => ['label' => 'Quer crédito pela L&F', 'type' => 'boolean'],
+            'message' => ['label' => 'Mensagem do comprador'],
+            'consultant_notes' => ['label' => 'Notas internas'],
+            'received_at' => ['label' => 'Recebida em', 'example' => '2026-11-17'],
+        ], $args)) {
+            return $form;
+        }
+
+        // t3z (MED): «250.000» é 250 mil para quem lê e 250,00 € para `numeric`.
+        // Só passa um valor com uma leitura; a pré-visualização mostra-o lido.
+        $amount = MidaEuroAmount::parse($args['amount']);
+        if ($amount === null || $amount <= 0) {
+            return $this->fail('Valor da proposta inválido: indique só o valor em euros, por exemplo 250000 ou 250.000,50.');
+        }
+
+        $payload = array_filter([
+            'buyer_name' => trim((string) $args['buyer_name']),
+            'amount' => $amount,
+            'buyer_email' => isset($args['buyer_email']) ? trim((string) $args['buyer_email']) : null,
+            'buyer_phone' => isset($args['buyer_phone']) ? trim((string) $args['buyer_phone']) : null,
+            'buyer_nif' => isset($args['buyer_nif']) ? trim((string) $args['buyer_nif']) : null,
+            'wants_our_credit' => isset($args['wants_our_credit']) ? (bool) $args['wants_our_credit'] : null,
+            'message' => $args['message'] ?? null,
+            'consultant_notes' => $args['consultant_notes'] ?? null,
+            'received_at' => $args['received_at'] ?? null,
+        ], fn ($v) => $v !== null && $v !== '');
+
+        if ($this->isDryRun($args)) {
+            $house = $process->resolvedHouse();
+
+            return $this->preview('add_real_estate_offer', array_filter([
+                'ação' => 'REGISTAR uma proposta de compra (fica registada em seu nome)',
+                'processo' => $process->number ?? $process->id,
+                'comprador' => $payload['buyer_name'],
+                'valor' => MidaEuroAmount::format($amount),
+                'preço pedido' => $house?->askingPrice() !== null ? MidaEuroAmount::format((float) $house->askingPrice()) : null,
+                'email' => $payload['buyer_email'] ?? null,
+                'telefone' => $payload['buyer_phone'] ?? null,
+                'NIF' => $payload['buyer_nif'] ?? null,
+                'quer crédito L&F' => array_key_exists('wants_our_credit', $payload) ? ($payload['wants_our_credit'] ? 'sim' : 'não') : null,
+                'recebida em' => $payload['received_at'] ?? null,
+                'mensagem' => $payload['message'] ?? null,
+                'notas internas' => $payload['consultant_notes'] ?? null,
+                'depois' => 'aceitar, recusar ou enviar ao proprietário faz-se no ecrã do processo',
+            ], fn ($v) => $v !== null));
+        }
+
+        return $this->invokeController(
+            fn () => app(\App\Http\Controllers\RealEstateProcessController::class)
+                ->storeOffer($this->makeRequest($payload, $user), $process->id),
             $user
         );
     }
@@ -5138,6 +5402,46 @@ class MidaToolRegistry
                     ],
                 ],
             ],
+            'add_real_estate_offer' => [
+                'roles' => '*',
+                'def' => [
+                    'name' => 'add_real_estate_offer',
+                    'description' => 'Regista uma proposta de compra de um comprador num processo de IMOBILIÁRIO (fica registada em nome do utilizador, como «Registar proposta» no ecrã). Não aceita nem recusa propostas. Só funciona a partir da etapa «Anúncio do Imóvel». ESCRITA: chame primeiro com dry_run=true para pré-visualizar; só após confirmação do utilizador chame com dry_run=false. Nunca invente nome nem valor: pergunte.',
+                    'parameters' => [
+                        'type' => 'object',
+                        'required' => ['process', 'dry_run'],
+                        'properties' => [
+                            'process' => ['type' => 'string', 'description' => 'Número do processo de Imobiliário (como aparece no ecrã) ou o seu id.'],
+                            'buyer_name' => ['type' => 'string', 'description' => 'Nome do comprador.'],
+                            'amount' => ['type' => 'number', 'description' => 'Valor da proposta em euros, só o número (ex.: 250000).'],
+                            'buyer_email' => ['type' => 'string'],
+                            'buyer_phone' => ['type' => 'string'],
+                            'buyer_nif' => ['type' => 'string'],
+                            'wants_our_credit' => ['type' => 'boolean', 'description' => 'O comprador quer crédito pela L&F.'],
+                            'message' => ['type' => 'string', 'description' => 'Mensagem do comprador (até 2000 caracteres).'],
+                            'consultant_notes' => ['type' => 'string', 'description' => 'Notas internas (até 2000 caracteres).'],
+                            'received_at' => ['type' => 'string', 'description' => 'Data em que a proposta chegou (AAAA-MM-DD); por omissão, agora.'],
+                            'dry_run' => ['type' => 'boolean', 'description' => 'true = pré-visualizar (obrigatório na 1ª chamada); false = gravar.'],
+                        ],
+                    ],
+                ],
+            ],
+            'add_real_estate_note' => [
+                'roles' => '*',
+                'def' => [
+                    'name' => 'add_real_estate_note',
+                    'description' => 'Adiciona uma nota a um processo de IMOBILIÁRIO (não de crédito: para esses use add_process_note). ESCRITA: chame primeiro com dry_run=true para pré-visualizar; só após confirmação do utilizador chame com dry_run=false.',
+                    'parameters' => [
+                        'type' => 'object',
+                        'required' => ['process', 'note', 'dry_run'],
+                        'properties' => [
+                            'process' => ['type' => 'string', 'description' => 'Número do processo de Imobiliário (como aparece no ecrã) ou o seu id.'],
+                            'note' => ['type' => 'string', 'description' => 'Texto da nota (até 5000 caracteres).'],
+                            'dry_run' => ['type' => 'boolean', 'description' => 'true = pré-visualizar (obrigatório na 1ª chamada); false = gravar.'],
+                        ],
+                    ],
+                ],
+            ],
             'update_process_priority' => [
                 'roles' => self::PROCESS_EDIT_ROLES,
                 'def' => [
@@ -5430,6 +5734,35 @@ class MidaToolRegistry
                             'priority_flag' => ['type' => 'boolean'],
                             'rating' => ['type' => 'integer', 'description' => '0 a 3 estrelas.'],
                             'assigned_consultant_id' => ['type' => 'integer', 'description' => 'Consultor responsável, da estrutura do utilizador.'],
+                            'dry_run' => ['type' => 'boolean'],
+                        ],
+                    ],
+                ],
+            ],
+            'create_house' => [
+                'roles' => '*',
+                'def' => [
+                    'name' => 'create_house',
+                    'description' => 'Cria um imóvel na Gestão de Imóveis como RASCUNHO (não publicado). Use para «cria o imóvel T3 em Vila Real, 240 mil». '
+                        .'Nunca publica: fotografias, documentos, Certificado Energético e a publicação fazem-se no ecrã do imóvel (diga-o). '
+                        .'Se faltarem dados devolve status="missing_fields" — pergunte-os UM de cada vez e nunca os invente. ESCRITA: dry_run=true primeiro, dry_run=false após confirmação.',
+                    'parameters' => [
+                        'type' => 'object',
+                        'required' => ['dry_run'],
+                        'properties' => [
+                            'listing_type' => ['type' => 'string', 'enum' => ['buy', 'rent'], 'description' => 'buy = venda; rent = arrendamento.'],
+                            'property_type' => ['type' => 'string', 'description' => 'Ex.: Moradia T3, Apartamento T2.'],
+                            'location' => ['type' => 'string', 'description' => 'Morada.'],
+                            'city' => ['type' => 'string'],
+                            'district' => ['type' => 'string', 'description' => 'Freguesia / zona.'],
+                            'price' => ['type' => 'number', 'description' => 'Preço em euros.'],
+                            'bedrooms' => ['type' => 'integer'],
+                            'bathrooms' => ['type' => 'integer'],
+                            'area' => ['type' => 'number', 'description' => 'Área em m².'],
+                            'title' => ['type' => 'string'],
+                            'description' => ['type' => 'string'],
+                            'year_built' => ['type' => 'integer'],
+                            'energy_rating' => ['type' => 'string', 'description' => 'Classe energética (até 2 caracteres, ex. A+, B).'],
                             'dry_run' => ['type' => 'boolean'],
                         ],
                     ],

@@ -85,6 +85,9 @@ final class MidaWriteGate
     private const TITLES = [
         'add_process_note' => 'Adicionar nota ao processo',
         'send_real_estate_rgpd' => 'Enviar o pedido RGPD ao proprietário (Imobiliário)',
+        'add_real_estate_offer' => 'Registar proposta de compra no processo de Imobiliário',
+        'create_house' => 'Criar imóvel (rascunho)',
+        'add_real_estate_note' => 'Adicionar nota ao processo de Imobiliário',
         'update_process_priority' => 'Alterar a prioridade do processo',
         'update_process_stage' => 'Alterar a etapa do processo',
         'assign_process' => 'Atribuir o processo',
