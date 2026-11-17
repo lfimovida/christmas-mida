@@ -618,10 +618,22 @@ class WhatsAppWebhookController extends Controller
     {
         $days = max((int) config('services.whatsapp.reply_routing_days', 30), 1);
 
-        $last = WhatsAppMessage::where('direction', 'outbound')
-            ->where('phone', $phone)
+        // Only a conversation a PERSON had with this number binds (André, 12/11,
+        // option B). An automatic template does not: typing someone's number on
+        // another process with the opt-in ticked makes the platform send the RGPD
+        // request there on its own, and that send would then pull the owner's
+        // replies into that process. A message a person tied to a process from
+        // «WhatsApp por associar» (user_id set by the association) counts as
+        // that conversation too, so the next messages follow it.
+        $last = WhatsAppMessage::where('phone', $phone)
             ->whereNotNull('proposal_id')
-            ->whereIn('status', self::DELIVERED_STATUSES)
+            ->where(function ($q) {
+                $q->where(fn ($q) => $q->where('direction', 'outbound')
+                    ->where('type_key', WhatsAppService::MANUAL_REPLY_TYPE)
+                    ->whereIn('status', self::DELIVERED_STATUSES))
+                    ->orWhere(fn ($q) => $q->where('direction', 'inbound')
+                        ->whereNotNull('user_id'));
+            })
             ->where('created_at', '>=', now()->subDays($days))
             ->orderByDesc('created_at')
             ->orderByDesc('id')

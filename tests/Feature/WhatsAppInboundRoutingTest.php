@@ -6,6 +6,7 @@ use App\Models\Proposal;
 use App\Models\WhatsAppMessage;
 use App\Models\WhatsAppUnmatchedMessage;
 use App\Services\WhatsAppInboundAlertService;
+use App\Services\WhatsAppService;
 use Database\Seeders\EmailNotificationTypesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Notifications\DatabaseNotification;
@@ -43,12 +44,19 @@ class WhatsAppInboundRoutingTest extends TestCase
             'type' => 'text', 'text' => ['body' => $body]]);
     }
 
-    private function sentTo(Proposal $proposal, int $holderId, string $status = 'delivered'): WhatsAppMessage
+    /**
+     * A message we sent to the number. By default a reply a person wrote from the
+     * process (the only kind that binds, André 12/11 option B); pass a template
+     * key for an automatic send.
+     */
+    private function sentTo(Proposal $proposal, int $holderId, string $status = 'delivered', string $typeKey = WhatsAppService::MANUAL_REPLY_TYPE): WhatsAppMessage
     {
+        $manual = $typeKey === WhatsAppService::MANUAL_REPLY_TYPE;
+
         return WhatsAppMessage::create([
             'direction' => 'outbound', 'wa_message_id' => 'wamid.OUT' . uniqid(),
-            'phone' => self::E164, 'type_key' => 'funding_documents_request',
-            'template_name' => 'funding_documents_request', 'body' => 'Pedido de documentos',
+            'phone' => self::E164, 'type_key' => $typeKey,
+            'template_name' => $manual ? null : $typeKey, 'body' => $manual ? 'Bom dia, falta o recibo' : 'Pedido de documentos',
             'status' => $status, 'proposal_id' => $proposal->id, 'account_holder_id' => $holderId,
         ]);
     }
@@ -88,6 +96,53 @@ class WhatsAppInboundRoutingTest extends TestCase
     // ---------------------------------------------------------------
     // 2. Vários processos abertos e nenhum envio recente: fila
     // ---------------------------------------------------------------
+
+    public function test_an_automatic_template_does_not_bind_the_reply(): void
+    {
+        // The number was typed on another process with the opt-in ticked, and the
+        // platform sent the RGPD request there on its own: that must not pull the
+        // owner's messages into that process (André 12/11, option B).
+        $this->makeWaProcess(number: '9001');
+        [$planted, $plantedHolder] = $this->makeWaProcess(number: '9002');
+        $this->sentTo($planted, $plantedHolder->id, 'delivered', 'rgpd_consent_request');
+
+        $this->text('wamid.T1');
+
+        $this->assertSame(0, WhatsAppMessage::where('direction', 'inbound')->count());
+        $this->assertSame('ambiguous_phone', WhatsAppUnmatchedMessage::where('wa_message_id', 'wamid.T1')->value('reason'));
+    }
+
+    public function test_a_manual_reply_wins_over_a_later_automatic_template(): void
+    {
+        [$own, $ownHolder] = $this->makeWaProcess(number: '9001');
+        [$other, $otherHolder] = $this->makeWaProcess(number: '9002');
+        $this->sentTo($own, $ownHolder->id, 'read')->forceFill(['created_at' => now()->subDays(3)])->save();
+        $this->sentTo($other, $otherHolder->id, 'delivered', 'funding_documents_reminder');
+
+        $this->text('wamid.T2', 'Segue o recibo');
+
+        $this->assertSame($own->id, WhatsAppMessage::where('wa_message_id', 'wamid.T2')->value('proposal_id'),
+            'the reminder the other process sent on its own does not take the reply from the gestora\'s conversation');
+    }
+
+    public function test_after_a_person_associates_a_message_the_next_ones_follow_it(): void
+    {
+        [$a, $aHolder] = $this->makeWaProcess(number: '9001');
+        $this->makeWaProcess(number: '9002');
+        $this->text('wamid.A1', 'Primeira');
+        $held = WhatsAppUnmatchedMessage::where('wa_message_id', 'wamid.A1')->firstOrFail();
+        $this->assertSame('ambiguous_phone', $held->reason);
+
+        $this->actingAs($this->makeWaUser('CreditManager'))
+            ->post(route('whatsapp-unmatched.associate', $held->id), ['account_holder_id' => $aHolder->id, 'update_phone' => true])
+            ->assertSessionHasNoErrors();
+
+        $this->text('wamid.A2', 'Segunda');
+
+        $this->assertSame($a->id, WhatsAppMessage::where('wa_message_id', 'wamid.A2')->value('proposal_id'),
+            '«as mensagens seguintes deste número entram sozinhas no processo»');
+        $this->assertNull(WhatsAppUnmatchedMessage::where('wa_message_id', 'wamid.A2')->value('reason'));
+    }
 
     public function test_two_open_processes_without_a_recent_send_go_to_the_queue_and_the_manager_picks(): void
     {
@@ -160,7 +215,7 @@ class WhatsAppInboundRoutingTest extends TestCase
     {
         [$refused, $refusedHolder] = $this->makeWaProcess(number: '9001');
         [$live] = $this->makeWaProcess(number: '9002');
-        $this->sentTo($refused, $refusedHolder->id);   // o pedido de consentimento
+        $this->sentTo($refused, $refusedHolder->id);   // the gestora wrote to the client before the refusal
         $refused->forceFill(['stage' => 'Recusado RGPD'])->save();
 
         $this->text('wamid.G2');
