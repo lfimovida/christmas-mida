@@ -107,8 +107,10 @@ final class MidaChannelDoorwayTest extends TestCase
 
         $this->inbound('olá', [], null)[0]->assertStatus(401);
         $this->inbound('olá', [], 'another-key-entirely')[0]->assertStatus(401);
-        // Signed, then tampered with.
-        [, , $raw] = $this->inbound('olá');
+        // Signed, then tampered with (built here, never sent untampered: that would be a real turn).
+        $raw = json_encode(['channel' => 'discord', 'account' => '1001', 'message_id' => 'm-tamper',
+            'text' => 'olá', 'direct' => true, 'nonce' => 'nonce-'.Str::random(24),
+            'sent_at' => now()->utc()->toIso8601String()], JSON_UNESCAPED_UNICODE);
         $this->call('POST', '/mida/channel/inbound', [], [], [], ['CONTENT_TYPE' => 'application/json',
             'HTTP_X_MIDA_CHANNEL_SIGNATURE' => hash_hmac('sha256', $raw, self::KEY)], str_replace('olá', 'adeus', $raw))->assertStatus(401);
 
