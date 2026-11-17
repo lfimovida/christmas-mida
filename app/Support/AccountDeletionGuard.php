@@ -94,6 +94,9 @@ final class AccountDeletionGuard
         // LF-1404: o resumo das simulações de crédito que a própria pessoa
         // fez no simulador interno (sem dados do cliente; sem filhos).
         'internal_credit_simulations.user_id' => 'resumo das simulações de crédito internas da própria pessoa',
+        // LF-1558: apagados pelo User::deleting (MarketingStudioGeneration::purgeForUser),
+        // linhas e ficheiros, também em MyISAM onde a cascata não existe.
+        'marketing_studio_generations.user_id' => 'pedidos e imagens da própria pessoa no Estúdio de Marketing',
         'mida_conversations.user_id' => 'conversas da própria pessoa com a Mida',
         'mida_memories.user_id' => 'memórias da Mida sobre a própria pessoa',
         'notification_preferences.user_id' => 'preferências da própria pessoa',

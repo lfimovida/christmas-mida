@@ -17,7 +17,7 @@ export default function ManualCreate({ auth, categories, roles }) {
                 }
             >
                 <div className="py-12">
-                    <div className="max-w-5xl mx-auto sm:px-6 lg:px-8">
+                    <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
                         <div className="mb-6">
                             <Link
                                 href={route("admin.manual.index")}
