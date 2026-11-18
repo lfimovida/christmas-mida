@@ -256,6 +256,23 @@ class MidaWriteGateAuditTest extends TestCase
         $this->assertSame(MidaWriteGate::NOT_CONFIRMED, $gate->authorize('add_process_note', $args, $user, $chat->id, 'confirmo '.$unknown));
     }
 
+    /**
+     * A06 (t44 LOW on #1544): an expired reference that was never superseded,
+     * named while another action is pending, is NOT_CONFIRMED, not SUPERSEDED.
+     */
+    public function test_an_expired_unsuperseded_reference_while_another_is_pending_is_not_confirmed(): void
+    {
+        [$user, $proposal, $chat] = $this->fixture('expired-ref');
+        $gate = app(MidaWriteGate::class);
+        $old = $this->presented($gate, $user, $proposal, $chat, 'A', 1);
+        $this->presented($gate, $user, $proposal, $chat, 'alta', 2, 'update_process_priority');
+        DB::table('mida_write_actions')->where('id', $old['id'])->update(['expires_at' => now()->subMinute()]);
+        $this->assertNull(DB::table('mida_write_actions')->where('id', $old['id'])->value('superseded_at'), 'precondition: the note was never superseded');
+
+        $this->assertSame(MidaWriteGate::NOT_CONFIRMED, $gate->authorize('add_process_note',
+            ['process_id' => $proposal->id, 'note' => 'A', 'dry_run' => false], $user, $chat->id, 'confirmo '.$old['reference']));
+    }
+
     /** A08: a message confirming two references at once confirms neither. */
     public function test_two_references_in_one_confirmation_are_refused(): void
     {
