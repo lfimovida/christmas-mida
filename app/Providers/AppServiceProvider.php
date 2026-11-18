@@ -547,6 +547,23 @@ class AppServiceProvider extends ServiceProvider
             Limit::perMinute(600)->by('mida-meet-ip:'.$request->ip()),
         ]);
 
+        // LF-1843 — a porta de canais da Mida: 20 turnos/10 min por conta externa
+        // (canal + id) e 200/dia por utilizador ligado — só para pedidos com a
+        // assinatura certa, para quem não tem a chave não gastar o balde de uma
+        // conta verdadeira — e um teto por IP para tudo o resto.
+        RateLimiter::for('mida-channel-inbound', function (Request $request) {
+            $limits = [Limit::perMinute(300)->by('mida-channel-ip:'.$request->ip())];
+            $who = \App\Http\Controllers\MidaChannelInboundController::signedAccount($request);
+            if ($who !== null) {
+                $limits[] = Limit::perMinutes(10, 20)->by('mida-channel:'.hash('sha256', $who['channel'].'|'.$who['account']));
+                if ($who['user_id'] !== null) {
+                    $limits[] = Limit::perDay(200)->by('mida-channel-user:'.$who['user_id']);
+                }
+            }
+
+            return $limits;
+        });
+
         // LF-100445 — o worker dos vídeos de formação devolve um resultado por
         // vídeo (poucos por minuto). Mesmo desenho do de cima: por token e por IP.
         RateLimiter::for('academy-video-callback', fn (Request $request) => [

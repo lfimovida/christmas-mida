@@ -157,6 +157,13 @@ return [
     ],
 
     'mida' => [
+        // LF-1843 — a porta de canais (Discord, depois WhatsApp/Telegram): um OpenClaw
+        // sem modelo reencaminha cada mensagem para POST /mida/channel/inbound, assinada
+        // com esta chave. Desligada, ou sem chave, a rota responde 503.
+        'channel_doorway' => [
+            'enabled' => EnvDefault::get('MIDA_CHANNEL_DOORWAY_ENABLED', false),
+            'key' => EnvDefault::get('MIDA_CHANNEL_DOORWAY_KEY', ''),
+        ],
         'email_context_enabled' => EnvDefault::get('MIDA_EMAIL_CONTEXT_ENABLED', false),
         'enabled' => EnvDefault::get('MIDA_ENABLED', false),
         // LF-1559 — a Mida age na plataforma: contexto da página aberta (registo

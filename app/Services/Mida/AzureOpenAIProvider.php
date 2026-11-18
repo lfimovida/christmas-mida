@@ -51,6 +51,13 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
     /** LF-100363 — o pedido passou a janela de contexto do modelo (400 context_length_exceeded). */
     public const CONTEXT_EXCEEDED_MESSAGE = 'Esta conversa ficou demasiado longa para a Mida — comece uma conversa nova para continuar.';
 
+    /**
+     * LF-100883 — o Azure recusou o pedido pelo filtro de conteúdo (400
+     * `content_filter`, p.ex. o escudo de jailbreak dispara com «ignora as
+     * instruções anteriores»). Repetir o mesmo texto dá o mesmo 400.
+     */
+    public const CONTENT_FILTERED_MESSAGE = 'O serviço de IA recusou este pedido pelas suas regras de conteúdo — repetir o mesmo texto dá o mesmo resultado.';
+
     /** @var Closure(float): void */
     private readonly Closure $sleeper;
 
@@ -698,6 +705,15 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
         return $payload;
     }
 
+    /** Azure's 400 when its content filter (incl. the jailbreak shield) refuses the prompt. */
+    private static function contentFiltered(#[SensitiveParameter] string $body): bool
+    {
+        $error = json_decode($body, true)['error'] ?? null;
+
+        return is_array($error) && (($error['code'] ?? null) === 'content_filter'
+            || ($error['innererror']['code'] ?? null) === 'ResponsibleAIPolicyViolation');
+    }
+
     /** Azure's `error.code` when prompt + max_tokens exceed the model's window. */
     private static function exceedsContext(#[SensitiveParameter] string $body): bool
     {
@@ -709,23 +725,66 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
             || str_contains(mb_strtolower($body), 'maximum context length');
     }
 
+    /** Content-filter categories whose flag may be logged (names only, never text). */
+    private const FILTER_CATEGORIES = ['hate', 'sexual', 'violence', 'self_harm', 'profanity', 'jailbreak', 'indirect_attack', 'protected_material_text', 'protected_material_code', 'custom_blocklists'];
+
+    /**
+     * LF-100895 — what of a failed response may be logged: the error code, the
+     * inner error code and the names of the content filters that fired. A code
+     * is kept only when it looks like an identifier, so free text (the message,
+     * an echoed prompt) can never ride along.
+     *
+     * @return array{code: ?string, inner_code: ?string, filtered: list<string>}
+     */
+    public static function safeErrorCodes(#[SensitiveParameter] string $body): array
+    {
+        $error = json_decode($body, true)['error'] ?? null;
+        $error = is_array($error) ? $error : [];
+        $identifier = static fn ($value) => is_string($value) && preg_match('/^[A-Za-z0-9_.-]{1,64}$/D', $value) === 1 ? $value : null;
+        $inner = is_array($error['innererror'] ?? null) ? $error['innererror'] : [];
+        $results = is_array($inner['content_filter_result'] ?? null) ? $inner['content_filter_result'] : [];
+
+        $filtered = [];
+        foreach (self::FILTER_CATEGORIES as $category) {
+            $result = $results[$category] ?? null;
+            if (is_array($result) && (($result['filtered'] ?? false) === true || ($result['detected'] ?? false) === true)) {
+                $filtered[] = $category;
+            }
+        }
+
+        return [
+            'code' => $identifier($error['code'] ?? null),
+            'inner_code' => $identifier($inner['code'] ?? null),
+            'filtered' => $filtered,
+        ];
+    }
+
     private function httpFailure(int $status, #[SensitiveParameter] string $body, bool $streaming, int $rateLimitedAttempts, float $waited, int $latencyMs): RuntimeException
 
 
     {
-        Log::error('Mida '.$this->label().' error', [
+        // LF-100895 — the body stays out of the log (it can echo the prompt);
+        // only the provider's machine codes and which filters fired go in, so a
+        // 400 can be told apart: content filter, bad request, context.
+        $codes = self::safeErrorCodes($body);
+        Log::error('Mida '.$this->label().' error', array_filter([
             'status' => $status,
             'streaming' => $streaming,
 
             'rate_limited_attempts' => $rateLimitedAttempts,
             'waited_s' => round($waited, 1),
             'latency_ms' => $latencyMs,
-        ]);
+            'error_code' => $codes['code'],
+            'inner_error_code' => $codes['inner_code'],
+            'filtered' => $codes['filtered'],
+        ], fn ($value) => $value !== null && $value !== []));
 
         if ($status === 429) {
             $message = $this->rateLimitBudgetSeconds !== null
                 ? self::RATE_LIMITED_MESSAGE
                 : 'O serviço de IA está sobrecarregado. Tente novamente dentro de alguns minutos.';
+        } elseif ($status === 400 && self::contentFiltered($body)) {
+            $message = self::CONTENT_FILTERED_MESSAGE;
         } elseif ($status === 400 && self::exceedsContext($body)) {
             // LF-100363 — o pedido não cabe na janela do modelo. Repetir dá o
             // mesmo 400; só uma conversa nova (histórico vazio) volta a caber.
@@ -734,7 +793,7 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
             $message = 'Falha ao contactar o serviço de IA (HTTP '.$status.').';
         }
 
-        return new MidaProviderException($message, $status);
+        return new MidaProviderException($message, $status, $codes['inner_code'] ?? $codes['code']);
     }
 
     /**
