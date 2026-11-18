@@ -428,6 +428,8 @@ class User extends Authenticatable implements MustVerifyEmail
             \Illuminate\Support\Facades\DB::table('mida_daily_usage')->where('user_id', $user->getKey())->delete();
             // LF-1784 — o uso de IA por chamada desta pessoa (sem FK, mida_*).
             \Illuminate\Support\Facades\DB::table('mida_ai_usage')->where('user_id', $user->getKey())->delete();
+            // LF-1843 — contas externas ligadas à Mida (sem cascata em MyISAM).
+            \Illuminate\Support\Facades\DB::table('mida_channel_identities')->where('user_id', $user->getKey())->delete();
             // LF-324 — os rascunhos da emissão levam dados de clientes; o dev
             // tem MyISAM, onde o cascadeOnDelete da FK não faz nada.
             \App\Models\ProposalDraft::query()->where('user_id', $user->getKey())->delete();
