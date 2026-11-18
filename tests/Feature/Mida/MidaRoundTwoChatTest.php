@@ -119,7 +119,9 @@ class MidaRoundTwoChatTest extends TestCase
         app(\App\Services\Mida\MidaFragmentStore::class)->purge((int) $removed);
         $remaining = $answer->fresh()->content;
         $this->assertStringNotContainsString($removedNumber.' —', $remaining);
-        $this->assertStringContainsString('Foram encontrados '.$size, $remaining);
+        // LF-101078: singular for one process, never «1 processos».
+        $this->assertStringContainsString($size === 1 ? 'Foi encontrado 1 processo' : 'Foram encontrados '.$size.' processos', $remaining);
+        $this->assertStringNotContainsString(' 1 processos', $remaining);
         if ($preservedNumber) {
             $this->assertStringContainsString($preservedNumber.' —', $remaining);
         }
