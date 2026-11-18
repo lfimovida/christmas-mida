@@ -1578,6 +1578,17 @@ class DashboardController extends Controller
      */
     private function structureScopeIds(User $user): ?array
     {
+        return self::companyScopeIdsFor($user);
+    }
+
+    /**
+     * LF-1861 — structureScopeIds() for callers outside a dashboard request
+     * (Mida's company production reads exactly the ids this screen reads).
+     *
+     * @return int[]|null
+     */
+    public static function companyScopeIdsFor(User $user): ?array
+    {
         // LF-100503 — qualquer papel governado conta, não só o primeiro: um
         // [Consultor + Diretor de Operações em `propria_estrutura`] ficava sem
         // limite e o separador Leads mostrava-lhe a empresa toda.
@@ -1591,7 +1602,7 @@ class DashboardController extends Controller
         // (revisão do LF-1380). A raiz vem incluída. memberIds() e não
         // subtreeByRoot([$user->id]): este reduz o ramo do próprio observador a
         // [ele] (LF-100342, #422) — ver subtreeMembers().
-        return array_values(array_map('intval', $this->structure()->memberIds($user->id)));
+        return array_values(array_map('intval', ProductionStructure::forRequest()->memberIds($user->id)));
     }
 
     /**
