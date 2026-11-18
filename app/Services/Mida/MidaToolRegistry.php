@@ -1294,6 +1294,19 @@ class MidaToolRegistry
 
     private function getProcessEmailContext(array $args, User $user): array
     {
+        // LF-101077: people say the process NUMBER («5103», «GC 5103»); the
+        // model used to pass it as process_id and got the access refusal for a
+        // process the person can read. Resolve it as get_process does, inside
+        // the same lookup scope (it never widens who sees what). An unresolved
+        // number becomes an invalid id, so the refusal stays identical for a
+        // missing and an inaccessible process (MidaEmailChatTest).
+        if (array_key_exists('process_number', $args)) {
+            $reference = $args['process_number'];
+            unset($args['process_number']);
+            if ($reference !== null && $reference !== '') {
+                $args['process_id'] = self::findProcessByReference(fn () => $this->processLookupQuery($user), $reference, byNumberFirst: true)?->id ?? 0;
+            }
+        }
         // Bind the process fence before reading any email bytes. A later
         // lifecycle version must never authorise an earlier source payload.
         $processId = filter_var($args['process_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
@@ -4524,9 +4537,10 @@ class MidaToolRegistry
                     'name' => 'get_process_email_context',
                     'description' => 'Consulta emails locais de UM processo autorizado, incluindo um email individual, hoje, ontem, um intervalo ou desde a última visita registada à caixa. Apenas leitura. Por omissão últimos 30 dias; máximo 90 dias. Não confirma sincronização nem o estado atual da caixa externa. Sem anexos; prévias podem ser parciais. Cita apenas referências devolvidas e distingue factos de possíveis inferências.',
                     'parameters' => [
-                        'type' => 'object', 'required' => ['process_id'],
+                        'type' => 'object',
                         'properties' => [
-                            'process_id' => ['type' => 'integer', 'minimum' => 1],
+                            'process_number' => ['type' => 'string', 'description' => 'Número do processo tal como o utilizador o diz ou aparece na plataforma (ex.: 5011, GC 5011, LFS.09.011). Preferir este.'],
+                            'process_id' => ['type' => 'integer', 'minimum' => 1, 'description' => 'ID interno do processo, só quando vier de outra ferramenta.'],
                             'period' => ['type' => 'string', 'enum' => ['recent', 'today', 'yesterday', 'explicit', 'since_last_visit']],
                             'source_type' => ['type' => 'string', 'enum' => ['process_email', 'proposal_email_log']],
                             'source_id' => ['type' => 'integer', 'minimum' => 1, 'description' => 'ID de uma fonte local conhecida; nunca inventar IDs.'],
