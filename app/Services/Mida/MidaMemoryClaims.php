@@ -33,6 +33,20 @@ class MidaMemoryClaims
 
     public const REMEMBER_UNDONE = 'Não ficou memorizado: diga-me de novo a preferência que quer que guarde.';
 
+    public const CHANNEL_UNDONE = 'Por este canal não consigo guardar nem esquecer preferências: peça-o à Mida na plataforma.';
+
+    /**
+     * A channel turn is read-only (no remember/forget tool): the «diga-me qual» /
+     * «diga-me de novo» lines become one line saying where to do it.
+     */
+    public static function channelReadOnly(string $content): string
+    {
+        $content = str_replace([self::FORGET_UNDONE, self::REMEMBER_UNDONE], self::CHANNEL_UNDONE, $content);
+        $line = preg_quote(self::CHANNEL_UNDONE, '/');
+
+        return preg_replace('/'.$line.'(\s*'.$line.')+/u', self::CHANNEL_UNDONE, $content) ?? $content;
+    }
+
     /**
      * «Esquece isso», «esqueça a preferência», «apaga essa memória»: an order to
      * Mida (imperative/infinitive) WITH an object. Never the user's own

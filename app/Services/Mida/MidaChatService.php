@@ -488,13 +488,14 @@ class MidaChatService
             $totalTokens += $response['total_tokens'];
 
             $isToolTurn = $response['finish_reason'] === 'tool_calls' && ! empty($response['tool_calls']);
-            if (! $isToolTurn && ! $memoryNudged && ! $forgetAttempted && ! $emailMode && ! $this->meetingTurn
+            if (! $isToolTurn && ! $memoryNudged && ! $forgetAttempted && ! $emailMode && ! $this->meetingTurn && ! $this->channelTurn
                 && $i < $maxIterations - 1 && MidaMemoryClaims::forgetRequest($userText)
                 && ($keys = app(MidaMemoryService::class)->all($user)->pluck('key')->all()) !== []) {
                 // LF-100935 — asked to forget and answered without calling forget
                 // (DEV round 7: «Vou esquecer…», 0 tool calls, memory kept). One
                 // more round with the stored keys; the reply rewrite below
                 // covers a model that still does not call it.
+                // Not in a meeting or channel turn: forget is not offered there.
                 $memoryNudged = true;
                 $bufferedDeltas = [];
                 $messages[] = ['role' => 'assistant', 'content' => (string) ($response['content'] ?? '')];
@@ -751,6 +752,11 @@ class MidaChatService
                 $final['content'], $userText, $forgottenCount, $rememberedValues,
                 $forgottenCount === 0 && MidaMemoryClaims::forgetRequest($userText) && app(MidaMemoryService::class)->all($user)->isNotEmpty(),
             );
+            if ($this->channelTurn) {
+                // A channel turn cannot call remember/forget (read-only): «diga-me qual»
+                // asks for a retry that can never work there (t41 LOW on #1359).
+                $rewritten = MidaMemoryClaims::channelReadOnly($rewritten);
+            }
             if ($rewritten !== $final['content']) {
                 // The buffered deltas are the model's words: the stored message is sent instead.
                 $bufferedDeltas = [];
