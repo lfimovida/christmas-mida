@@ -23,6 +23,12 @@ Route::middleware(['auth'])->group(function () {
 
             Route::post('/revisao/proposta/seguros/{id}', [ProposalsController::class, 'reviewInsuranceProposalPost'])->middleware('authz:getRoleNames')->name('proposal.review-insurance-specific-post');
 
+            // LF-1773 — «Alterar» the client's contact authorisation on the proposal page.
+            Route::post('/revisao/proposta/seguros/{id}/autorizacao-contacto', [\App\Http\Controllers\ContactConsentController::class, 'updateForProposal'])
+                ->whereNumber('id')
+                ->middleware('authz:proposalWritableBy')
+                ->name('proposal.insurance-contact-consent');
+
             Route::delete('/revisao/proposta/seguros/{id}', [ProposalsController::class, 'deleteInsuranceProposal'])->middleware('authz:getRoleNames')->name('proposal.delete-insurance');
 
             Route::post('/revisao/proposta/seguros/{id}/cancelar', [ProposalsController::class, 'cancelInsuranceProposal'])->middleware('authz:getRoleNames')->name('proposal.cancel');

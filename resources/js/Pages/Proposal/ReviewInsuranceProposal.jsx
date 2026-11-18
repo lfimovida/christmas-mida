@@ -25,6 +25,7 @@ import { handleToast } from "@/Components/toast";
 import AssignmentCard from "@/Components/AssignmentCard";
 import PolicyPriceHistory from "@/Components/PolicyPriceHistory";
 import PolicyNumberHistory from "@/Components/PolicyNumberHistory";
+import ContactConsentSection from "@/Components/ContactConsent/ContactConsentSection";
 
 export default function ReviewInsuranceProposal({
     auth,
@@ -44,6 +45,7 @@ export default function ReviewInsuranceProposal({
     flash,
     canReassign = false,
     assignableUsers = [],
+    contactConsent = null,
 }) {
     // Safety check - ensure proposal exists
     if (!proposal) {
@@ -752,6 +754,9 @@ export default function ReviewInsuranceProposal({
                     {/* Coluna Esquerda */}
                     <div className="w-full lg:w-1/2 lg:pr-8 rounded-lg space-y-4">
                         <DetailsProposal proposal={proposal} isCoordinator={isCoordinator} />
+
+                        {/* LF-1773 — autorização de contacto do cliente (email / WhatsApp). */}
+                        <ContactConsentSection consent={contactConsent} look="proposal" />
 
                         {/* CC Documents Section - Hide for Coordinator */}
                         {!isCoordinator && (

@@ -34,6 +34,9 @@ class InsuranceContactConsentPolicyPageTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        // The app reads insurance as sector id 1 (Proposal::proposalDetails,
+        // InsuranceProposalViewAccess); the seeder then finds it by name.
+        DB::table('business_sectors')->insertOrIgnore(['id' => 1, 'name' => 'Seguros', 'slug' => 'insurances']);
         $this->seedRealEstateWorld();
 
         $this->type = InsuranceType::forceCreate([
@@ -235,7 +238,56 @@ class InsuranceContactConsentPolicyPageTest extends TestCase
         $this->assertSame(2, $other->contactConsents()->count(), 'another client is untouched');
     }
 
+    // ---- the proposal page (where the review list opens an issued policy) --
+
+    public function test_the_proposal_page_shows_the_answers_and_its_creator_may_change_them(): void
+    {
+        $owner = $this->insuranceUser('Consultant');
+        [$policy, $holder] = $this->policyWithHolder($owner);
+        ClientContactConsent::record($holder, ['email' => true, 'whatsapp' => false], ClientContactConsent::SOURCE_CONSULTANT_DECLARED, ClientContactConsent::CONSULTANT_QUESTIONS, $owner);
+
+        $consent = $this->proposalProps($owner, $policy->proposal_id)['contactConsent'];
+        $this->assertTrue($consent['email']);
+        $this->assertFalse($consent['whatsapp']);
+        $this->assertTrue($consent['can_edit']);
+        $this->assertSame(route('proposal.insurance-contact-consent', ['id' => $policy->proposal_id]), $consent['update_url']);
+
+        $this->actingAs($owner)
+            ->post(route('proposal.insurance-contact-consent', ['id' => $policy->proposal_id]), ['email' => false, 'whatsapp' => true, 'note' => 'pediu por telefone'])
+            ->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertSame(['email' => false, 'whatsapp' => true], ClientContactConsent::currentFor($holder));
+        $this->assertDatabaseHas('client_contact_consents', ['consentable_id' => $holder->id, 'source' => ClientContactConsent::SOURCE_CONSULTANT_CHANGED, 'recorded_by' => $owner->id, 'note' => 'pediu por telefone']);
+    }
+
+    public function test_on_the_proposal_page_who_only_reads_cannot_change_and_a_coordinator_sees_nothing(): void
+    {
+        $coordinator = $this->insuranceUser('Coordinator');
+        $owner = $this->insuranceUser('Consultant', $coordinator);
+        [$policy, $holder] = $this->policyWithHolder($owner);
+        $url = route('proposal.insurance-contact-consent', ['id' => $policy->proposal_id]);
+
+        $fd = $this->insuranceUser('FinancialDirector');
+        $consent = $this->proposalProps($fd, $policy->proposal_id)['contactConsent'];
+        $this->assertNotNull($consent);
+        $this->assertFalse($consent['can_edit']);
+        $this->actingAs($fd)->post($url, ['email' => false, 'whatsapp' => false])->assertForbidden();
+
+        // The coordinator opens the proposal with the client anonymised (LF-1374).
+        $this->assertNull($this->proposalProps($coordinator, $policy->proposal_id)['contactConsent']);
+        $this->actingAs($coordinator)->post($url, ['email' => false, 'whatsapp' => false])->assertNotFound();
+
+        // Another consultant cannot open the proposal.
+        $this->actingAs($this->insuranceUser('Consultant'))->post($url, ['email' => false, 'whatsapp' => false])->assertNotFound();
+
+        $this->assertSame(0, $holder->contactConsents()->count());
+    }
+
     // ---- helpers -----------------------------------------------------------
+
+    private function proposalProps(User $user, int $proposalId): array
+    {
+        return $this->actingAs($user)->get(route('proposal.review-insurance-specific', ['id' => $proposalId]))->assertOk()->viewData('page')['props'];
+    }
 
     private function insuranceUser(string $role, ?User $supervisor = null): User
     {
@@ -269,7 +321,7 @@ class InsuranceContactConsentPolicyPageTest extends TestCase
     /** @return array{0: Policy, 1: Policyholder} */
     private function policyWithHolder(User $owner): array
     {
-        $sectorId = (int) \App\Models\BusinessSector::where('slug', 'insurances')->value('id');
+        $sectorId = 1;
         $proposal = Proposal::create([
             'business_sector_id' => $sectorId,
             'proposal_status_id' => DB::table('proposal_statuses')->insertGetId(['name' => 'Aprovada ' . uniqid(), 'slug' => 'aprovada-' . uniqid(), 'business_sector_id' => $sectorId]),

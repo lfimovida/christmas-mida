@@ -5,6 +5,10 @@ namespace App\Http\Controllers;
 use App\Models\ClientContactConsent;
 use App\Models\Policy;
 use App\Models\Policyholder;
+use App\Models\Proposal;
+use App\Models\User;
+use App\Services\Reminders\ClientContactVisibility;
+use App\Support\InsuranceProposalViewAccess;
 use App\Services\TeamWhatsApp\TeamWhatsApp;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -51,6 +55,58 @@ class ContactConsentController extends Controller
         );
 
         return back()->with('success', 'Autorização de contacto atualizada.');
+    }
+
+    /** «Alterar» on the insurance proposal page (where the review list opens an issued policy). */
+    public function updateForProposal(Request $request, int $id): RedirectResponse
+    {
+        $user = Auth::user();
+        $proposal = Proposal::findOrFail($id);
+
+        if (! self::proposalShowsConsentTo($user, $proposal)) {
+            abort(404);
+        }
+        if (! self::proposalWritableBy($user, $proposal)) {
+            abort(403, 'Sem permissão para alterar a autorização de contacto desta proposta.');
+        }
+
+        $holder = $proposal->insuranceProposal?->policyHolder;
+        abort_if($holder === null, 404);
+
+        $validated = $this->validated($request);
+
+        ClientContactConsent::record(
+            $holder,
+            [
+                ClientContactConsent::CHANNEL_EMAIL => (bool) $validated['email'],
+                ClientContactConsent::CHANNEL_WHATSAPP => (bool) $validated['whatsapp'],
+            ],
+            ClientContactConsent::SOURCE_CONSULTANT_CHANGED,
+            ClientContactConsent::CONSULTANT_QUESTIONS,
+            $user,
+            $request->ip(),
+            $request->userAgent(),
+            $validated['note'] ?? null,
+        );
+
+        return back()->with('success', 'Autorização de contacto atualizada.');
+    }
+
+    /**
+     * Who sees the section on the proposal page: who may open the page and is
+     * shown the client (a coordinator gets the client anonymised, LF-1374).
+     */
+    public static function proposalShowsConsentTo(User $user, Proposal $proposal): bool
+    {
+        return InsuranceProposalViewAccess::refusal($user, $proposal) === null
+            && ! in_array($user->getRoleNames()->first(), ClientContactVisibility::NEVER_ROLES, true);
+    }
+
+    /** Who may change it: the proposal's creator, the team heads, the admin coordinator and the CEO. */
+    public static function proposalWritableBy(User $user, Proposal $proposal): bool
+    {
+        return self::proposalShowsConsentTo($user, $proposal)
+            && ((int) $proposal->creator_id === (int) $user->id || $user->hasAnyRole(TeamWhatsApp::POLICY_WRITE_ROLES));
     }
 
     /** @return array{email: bool, whatsapp: bool, note: ?string} */

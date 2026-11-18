@@ -28,7 +28,13 @@ function Pill({ label, value }) {
  * on the policy (and proposal) page: the answer in force, where it came from,
  * «Alterar» for who may write to the client, and the history.
  */
-export default function ContactConsentSection({ consent }) {
+// The host page's card and heading look, so the section matches its neighbours.
+const LOOKS = {
+    policy: { card: "mb-6 rounded-2xl bg-white p-6 shadow-sm", title: "text-lg font-semibold text-accent-ink" },
+    proposal: { card: "rounded-2xl bg-white p-4 sm:p-6 lg:p-8", title: "text-xl font-bold uppercase text-primary" },
+};
+
+export default function ContactConsentSection({ consent, look = "policy" }) {
     const [open, setOpen] = useState(false);
     const [email, setEmail] = useState(null);
     const [whatsapp, setWhatsapp] = useState(null);
@@ -62,9 +68,9 @@ export default function ContactConsentSection({ consent }) {
     };
 
     return (
-        <section className="mb-6 rounded-2xl bg-white p-6 shadow-sm" aria-labelledby="contact-consent-title" data-testid="contact-consent-section">
+        <section className={LOOKS[look].card} aria-labelledby="contact-consent-title" data-testid="contact-consent-section">
             <div className="flex flex-wrap items-center justify-between gap-3">
-                <h2 id="contact-consent-title" className="text-lg font-semibold text-accent-ink">Autorização de contacto</h2>
+                <h2 id="contact-consent-title" className={LOOKS[look].title}>Autorização de contacto</h2>
                 {consent.can_edit && (
                     <Button type="button" variant="secondary" size="sm" className="min-h-[44px]" onClick={openDialog}>
                         Alterar

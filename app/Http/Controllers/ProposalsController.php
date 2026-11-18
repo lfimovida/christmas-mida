@@ -1368,6 +1368,15 @@ class ProposalsController extends Controller
             // LF-249 — mesma regra de privacidade que os cartões de cidadão:
             // escondido do Coordenador.
             'importantDocuments' => $isCoordinator ? [] : $importantDocuments,
+            // LF-1773 — the client's contact authorisation (null for who does
+            // not see the client).
+            'contactConsent' => $insuranceProposal?->policyHolder && \App\Http\Controllers\ContactConsentController::proposalShowsConsentTo($user, $proposal)
+                ? \App\Support\ContactConsentSummary::for(
+                    $insuranceProposal->policyHolder,
+                    \App\Http\Controllers\ContactConsentController::proposalWritableBy($user, $proposal),
+                    route('proposal.insurance-contact-consent', ['id' => $proposal->id]),
+                )
+                : null,
         ]);
     }
 
