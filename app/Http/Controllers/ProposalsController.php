@@ -2823,7 +2823,27 @@ class ProposalsController extends Controller
             // LF-100389 — conversa WhatsApp da equipa de Seguros (null com a
             // flag desligada ou para quem não vê o cliente desta apólice).
             'teamWhatsApp' => \App\Services\TeamWhatsApp\TeamWhatsApp::panelForPolicy($user, $policy),
+            // LF-1773 — the client's contact authorisation (null for who does
+            // not see the client, or a policy with no in-app policyholder).
+            'contactConsent' => self::policyContactConsent($user, $policy),
         ]);
+    }
+
+    private static function policyContactConsent(User $user, Policy $policy): ?array
+    {
+        if (! \App\Services\TeamWhatsApp\TeamWhatsApp::policyVisibleTo($user, $policy)) {
+            return null;
+        }
+        $holder = \App\Models\Policyholder::forPolicy($policy);
+        if ($holder === null) {
+            return null;
+        }
+
+        return \App\Support\ContactConsentSummary::for(
+            $holder,
+            \App\Services\TeamWhatsApp\TeamWhatsApp::policyWritableBy($user, $policy),
+            route('proposal.policy-contact-consent', ['id' => $policy->id]),
+        );
     }
 
     /**

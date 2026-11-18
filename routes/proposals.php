@@ -13,6 +13,12 @@ Route::middleware(['auth'])->group(function () {
 
             Route::get('/revisao/apolice/{id}', [ProposalsController::class, 'reviewPolicy'])->name('proposal.review-policy');
 
+            // LF-1773 — «Alterar» the client's contact authorisation, at the client's request.
+            Route::post('/revisao/apolice/{id}/autorizacao-contacto', [\App\Http\Controllers\ContactConsentController::class, 'updateForPolicy'])
+                ->whereNumber('id')
+                ->middleware('authz:policyWritableBy')
+                ->name('proposal.policy-contact-consent');
+
             Route::get('/revisao/proposta/seguros/{id}', [ProposalsController::class, 'reviewInsuranceProposal'])->name('proposal.review-insurance-specific');
 
             Route::post('/revisao/proposta/seguros/{id}', [ProposalsController::class, 'reviewInsuranceProposalPost'])->middleware('authz:getRoleNames')->name('proposal.review-insurance-specific-post');

@@ -1,0 +1,149 @@
+import { useState } from "react";
+import { router } from "@inertiajs/react";
+import Modal from "@/Components/Modal";
+import { Button } from "@/Components/ui/button";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
+import YesNoToggle from "@/Components/ContactConsent/YesNoToggle";
+
+const PILL = {
+    true: { cls: "bg-surface-positive-subtle text-fg-positive", mark: "✓", text: "autorizado" },
+    false: { cls: "bg-surface-negative-subtle text-fg-negative", mark: "✗", text: "não autorizado" },
+    null: { cls: "bg-surface-muted text-fg-secondary", mark: "?", text: "por perguntar" },
+};
+
+const yesNo = (value) => (value === true ? "Sim" : value === false ? "Não" : "—");
+
+function Pill({ label, value }) {
+    const p = PILL[String(value ?? null)];
+    return (
+        <span className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-sm font-bold ${p.cls}`} data-testid={`contact-consent-${label.toLowerCase()}`} data-value={String(value ?? null)}>
+            {label} <span aria-hidden="true">{p.mark}</span> {p.text}
+        </span>
+    );
+}
+
+/**
+ * LF-1773 — the client's authorisation to be contacted by email and WhatsApp,
+ * on the policy (and proposal) page: the answer in force, where it came from,
+ * «Alterar» for who may write to the client, and the history.
+ */
+export default function ContactConsentSection({ consent }) {
+    const [open, setOpen] = useState(false);
+    const [email, setEmail] = useState(null);
+    const [whatsapp, setWhatsapp] = useState(null);
+    const [note, setNote] = useState("");
+    const [error, setError] = useState(null);
+    const [saving, setSaving] = useState(false);
+
+    if (!consent) return null;
+
+    const openDialog = () => {
+        setEmail(consent.email);
+        setWhatsapp(consent.whatsapp);
+        setNote("");
+        setError(null);
+        setOpen(true);
+    };
+
+    const save = (event) => {
+        event.preventDefault();
+        if (email === null || whatsapp === null) {
+            setError("Responde às duas perguntas.");
+            return;
+        }
+        setSaving(true);
+        router.post(consent.update_url, { email, whatsapp, note: note.trim() || null }, {
+            preserveScroll: true,
+            onSuccess: () => setOpen(false),
+            onError: (errors) => setError(errors.email || errors.whatsapp || errors.note || "Não foi possível guardar."),
+            onFinish: () => setSaving(false),
+        });
+    };
+
+    return (
+        <section className="mb-6 rounded-2xl bg-white p-6 shadow-sm" aria-labelledby="contact-consent-title" data-testid="contact-consent-section">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+                <h2 id="contact-consent-title" className="text-lg font-semibold text-accent-ink">Autorização de contacto</h2>
+                {consent.can_edit && (
+                    <Button type="button" variant="secondary" size="sm" className="min-h-[44px]" onClick={openDialog}>
+                        Alterar
+                    </Button>
+                )}
+            </div>
+
+            <div className="mt-3 flex flex-wrap gap-2">
+                <Pill label="Email" value={consent.email} />
+                <Pill label="WhatsApp" value={consent.whatsapp} />
+            </div>
+
+            <p className="mt-2 text-xs text-fg-secondary" data-testid="contact-consent-origin">
+                {consent.never_asked
+                    ? `Proposta criada antes desta pergunta: os emails continuam a sair como até aqui.${consent.can_edit ? " Pergunta ao cliente e usa «Alterar»." : ""}`
+                    : consent.origin}
+            </p>
+            {consent.email === false && (
+                <p className="mt-1 text-xs text-fg-secondary">Os emails automáticos a este cliente não são enviados (ficam registados nas Comunicações).</p>
+            )}
+
+            {consent.history.length > 0 && (
+                <div className="mt-5 border-t border-line-subtle pt-4">
+                    <h3 className="text-sm font-bold text-fg-primary">Histórico da autorização</h3>
+                    <ol className="mt-2 flex flex-col gap-2" data-testid="contact-consent-history">
+                        {consent.history.map((line, index) => (
+                            <li key={`${line.at}-${index}`} className="text-sm">
+                                <span className="font-semibold">Email {yesNo(line.email)} · WhatsApp {yesNo(line.whatsapp)}</span>
+                                <span className="block text-xs text-fg-secondary">
+                                    {line.source_label} · {line.at_formatted}
+                                    {line.note ? ` · «${line.note}»` : ""}
+                                </span>
+                            </li>
+                        ))}
+                    </ol>
+                </div>
+            )}
+
+            <Modal show={open} onClose={() => !saving && setOpen(false)} maxWidth="lg" labelledBy="contact-consent-dialog-title">
+                <form onSubmit={save} className="p-6" noValidate>
+                    <h3 id="contact-consent-dialog-title" className="text-lg font-bold text-fg-primary">Alterar autorização de contacto</h3>
+                    <p className="mt-1 text-sm text-fg-secondary">Usa isto quando o cliente te pede para mudar. Fica registado em teu nome.</p>
+
+                    {[
+                        { key: "email", label: consent.questions.email, value: email, set: setEmail },
+                        { key: "whatsapp", label: consent.questions.whatsapp, value: whatsapp, set: setWhatsapp },
+                    ].map((q) => (
+                        <div key={q.key} className="flex flex-col gap-2 border-t border-line-subtle py-3 first-of-type:border-t-0 sm:flex-row sm:items-center sm:justify-between">
+                            <span id={`contact-consent-dialog-${q.key}`} className="text-sm font-bold">{q.label}</span>
+                            <YesNoToggle
+                                value={q.value}
+                                onChange={(v) => { q.set(v); setError(null); }}
+                                labelledBy={`contact-consent-dialog-${q.key}`}
+                                invalid={!!error && q.value === null}
+                                disabled={saving}
+                            />
+                        </div>
+                    ))}
+
+                    <label htmlFor="contact-consent-note" className="mt-2 block text-sm font-bold">Nota (opcional)</label>
+                    <textarea
+                        id="contact-consent-note"
+                        value={note}
+                        maxLength={500}
+                        onChange={(e) => setNote(e.target.value)}
+                        placeholder="Ex.: o cliente pediu por telefone a 16-11"
+                        className={cn(fieldClass({ multiline: true }), "mt-1 min-h-[72px] w-full")}
+                    />
+
+                    {error && (
+                        <p role="alert" className="mt-3 inline-block rounded-lg bg-surface-negative-subtle px-3 py-1.5 text-sm font-bold text-fg-negative">{error}</p>
+                    )}
+
+                    <div className="mt-5 flex flex-wrap justify-end gap-2">
+                        <Button type="button" variant="secondary" onClick={() => setOpen(false)} disabled={saving} className="min-h-[44px]">Cancelar</Button>
+                        <Button type="submit" disabled={saving} className="min-h-[44px]">{saving ? "A guardar…" : "Guardar"}</Button>
+                    </div>
+                </form>
+            </Modal>
+        </section>
+    );
+}

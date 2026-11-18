@@ -1,0 +1,302 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\ClientContactConsent;
+use App\Models\InsuranceClientEmailLog;
+use App\Models\InsuranceType;
+use App\Models\Policy;
+use App\Models\Policyholder;
+use App\Models\PolicyStatus;
+use App\Models\Proposal;
+use App\Models\TeamWhatsAppMessage;
+use App\Models\User;
+use App\Services\TeamWhatsApp\TeamWhatsApp;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Tests\Concerns\MakesRealEstateProcesses;
+use Tests\TestCase;
+
+/**
+ * LF-1773 — the client's contact authorisation on the policy page: what each
+ * profile sees, «Alterar», the WhatsApp gate and the emails in Comunicações.
+ */
+class InsuranceContactConsentPolicyPageTest extends TestCase
+{
+    use MakesRealEstateProcesses;
+    use RefreshDatabase;
+
+    private InsuranceType $type;
+
+    private PolicyStatus $active;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->seedRealEstateWorld();
+
+        $this->type = InsuranceType::forceCreate([
+            'business_sector_id' => \App\Models\BusinessSector::where('slug', 'insurances')->value('id'), 'name' => 'Vida Teste', 'slug' => 'vida-teste', 'rv_code' => 'VT',
+        ]);
+        $this->active = PolicyStatus::firstWhere('slug', 'active')
+            ?? PolicyStatus::forceCreate(['name' => 'Ativa', 'slug' => 'active']);
+
+        Http::fake();
+    }
+
+    public function test_the_owner_sees_the_answers_the_origin_and_may_change_them(): void
+    {
+        $owner = $this->insuranceUser('Consultant');
+        [$policy, $holder] = $this->policyWithHolder($owner);
+        ClientContactConsent::record($holder, ['email' => true, 'whatsapp' => false], ClientContactConsent::SOURCE_CONSULTANT_DECLARED, ClientContactConsent::CONSULTANT_QUESTIONS, $owner);
+
+        $consent = $this->props($owner, $policy)['contactConsent'];
+
+        $this->assertTrue($consent['email']);
+        $this->assertFalse($consent['whatsapp']);
+        $this->assertFalse($consent['never_asked']);
+        $this->assertStringStartsWith('Declarado pelo consultor (' . $owner->name . ') · ', $consent['origin']);
+        $this->assertTrue($consent['can_edit']);
+        $this->assertSame(route('proposal.policy-contact-consent', ['id' => $policy->id]), $consent['update_url']);
+    }
+
+    public function test_alterar_records_a_new_line_in_the_users_name_with_the_note(): void
+    {
+        $owner = $this->insuranceUser('Consultant');
+        [$policy, $holder] = $this->policyWithHolder($owner);
+        ClientContactConsent::record($holder, ['email' => true, 'whatsapp' => false], ClientContactConsent::SOURCE_CONSULTANT_DECLARED, ClientContactConsent::CONSULTANT_QUESTIONS, $owner);
+
+        $this->actingAs($owner)
+            ->post(route('proposal.policy-contact-consent', ['id' => $policy->id]), ['email' => false, 'whatsapp' => true, 'note' => '  a cliente prefere WhatsApp  '])
+            ->assertRedirect()->assertSessionHasNoErrors();
+
+        $this->assertSame(['email' => false, 'whatsapp' => true], ClientContactConsent::currentFor($holder));
+        $this->assertDatabaseHas('client_contact_consents', [
+            'consentable_id' => $holder->id,
+            'channel' => 'email',
+            'granted' => false,
+            'source' => ClientContactConsent::SOURCE_CONSULTANT_CHANGED,
+            'recorded_by' => $owner->id,
+            'note' => 'a cliente prefere WhatsApp',
+        ]);
+        $history = $this->props($owner, $policy)['contactConsent']['history'];
+        $this->assertCount(2, $history);
+        $this->assertSame('Alterado pela equipa (' . $owner->name . ')', $history[0]['source_label']);
+    }
+
+    public function test_an_old_proposal_reads_por_perguntar_and_can_be_answered_with_alterar(): void
+    {
+        $owner = $this->insuranceUser('Consultant');
+        [$policy, $holder] = $this->policyWithHolder($owner);
+
+        $consent = $this->props($owner, $policy)['contactConsent'];
+        $this->assertNull($consent['email']);
+        $this->assertNull($consent['whatsapp']);
+        $this->assertTrue($consent['never_asked']);
+
+        $this->actingAs($owner)
+            ->post(route('proposal.policy-contact-consent', ['id' => $policy->id]), ['email' => true, 'whatsapp' => true])
+            ->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertSame(['email' => true, 'whatsapp' => true], ClientContactConsent::currentFor($holder));
+    }
+
+    public function test_alterar_needs_both_answers(): void
+    {
+        $owner = $this->insuranceUser('Consultant');
+        [$policy, $holder] = $this->policyWithHolder($owner);
+
+        $this->actingAs($owner)
+            ->post(route('proposal.policy-contact-consent', ['id' => $policy->id]), ['email' => true])
+            ->assertSessionHasErrors('whatsapp');
+        $this->assertSame(0, $holder->contactConsents()->count());
+    }
+
+    public function test_who_only_reads_the_policy_sees_the_answers_but_cannot_change_them(): void
+    {
+        $owner = $this->insuranceUser('Consultant');
+        [$policy, $holder] = $this->policyWithHolder($owner);
+        $fd = $this->insuranceUser('FinancialDirector');
+
+        $consent = $this->props($fd, $policy)['contactConsent'];
+        $this->assertNotNull($consent);
+        $this->assertFalse($consent['can_edit']);
+        $this->assertNull($consent['update_url']);
+
+        $this->actingAs($fd)
+            ->post(route('proposal.policy-contact-consent', ['id' => $policy->id]), ['email' => false, 'whatsapp' => false])
+            ->assertForbidden();
+        $this->assertSame(0, $holder->contactConsents()->count());
+    }
+
+    public function test_who_does_not_see_the_client_gets_nothing_and_a_404(): void
+    {
+        $coordinator = $this->insuranceUser('Coordinator');
+        $owner = $this->insuranceUser('Consultant', $coordinator);
+        [$policy, $holder] = $this->policyWithHolder($owner);
+
+        $this->assertNull($this->props($coordinator, $policy)['contactConsent']);
+        $this->actingAs($coordinator)
+            ->post(route('proposal.policy-contact-consent', ['id' => $policy->id]), ['email' => false, 'whatsapp' => false])
+            ->assertNotFound();
+        // Another consultant cannot open the policy at all.
+        $this->actingAs($this->insuranceUser('Consultant'))
+            ->post(route('proposal.policy-contact-consent', ['id' => $policy->id]), ['email' => false, 'whatsapp' => false])
+            ->assertNotFound();
+        $this->assertSame(0, $holder->contactConsents()->count());
+    }
+
+    public function test_a_policy_with_no_in_app_policyholder_shows_no_section(): void
+    {
+        $owner = $this->insuranceUser('Consultant');
+        $policy = $this->policy($owner, null);
+
+        $this->assertNull($this->props($owner, $policy)['contactConsent']);
+        $this->actingAs($owner)
+            ->post(route('proposal.policy-contact-consent', ['id' => $policy->id]), ['email' => true, 'whatsapp' => true])
+            ->assertNotFound();
+    }
+
+    // ---- WhatsApp gate and emails in Comunicações -------------------------
+
+    public function test_whatsapp_no_closes_the_composer_and_the_routes_refuse(): void
+    {
+        config(['features.whatsapp_teams' => true]);
+        $owner = $this->insuranceUser('Consultant');
+        [$policy, $holder] = $this->policyWithHolder($owner);
+        ClientContactConsent::record($holder, ['email' => true, 'whatsapp' => false], ClientContactConsent::SOURCE_CONSULTANT_DECLARED, ClientContactConsent::CONSULTANT_QUESTIONS, $owner);
+        TeamWhatsApp::recordSimulatedInbound('seguros', TeamWhatsApp::SUBJECT_POLICY, $policy->id, null, 'Olá');
+
+        $panel = $this->props($owner, $policy)['teamWhatsApp'];
+        $this->assertFalse($panel['can_write']);
+        $this->assertFalse($panel['consent']['ok']);
+        $this->assertStringContainsString('o cliente não autorizou este canal', $panel['consent']['label']);
+
+        $this->actingAs($owner)
+            ->post(route('team-whatsapp.send', ['subject' => 'apolice', 'id' => $policy->id]), ['body' => 'Olá de volta'])
+            ->assertForbidden();
+        $this->actingAs($owner)
+            ->post(route('team-whatsapp.meeting', ['subject' => 'apolice', 'id' => $policy->id]), [
+                'platform' => 'zoom', 'join_url' => 'https://zoom.us/j/123', 'starts_at' => now()->addDay()->format('Y-m-d\TH:i'),
+            ])
+            ->assertForbidden();
+        $this->assertSame(0, TeamWhatsAppMessage::where('direction', 'outbound')->count());
+    }
+
+    public function test_whatsapp_yes_or_not_asked_keeps_the_composer(): void
+    {
+        config(['features.whatsapp_teams' => true]);
+        $owner = $this->insuranceUser('Consultant');
+        [$policy, $holder] = $this->policyWithHolder($owner);
+
+        $panel = $this->props($owner, $policy)['teamWhatsApp'];
+        $this->assertTrue($panel['can_write']);
+        $this->assertStringContainsString('por perguntar', $panel['consent']['label']);
+
+        ClientContactConsent::record($holder, ['email' => true, 'whatsapp' => true], ClientContactConsent::SOURCE_CLIENT_PAGE, ClientContactConsent::CLIENT_QUESTIONS);
+        $panel = $this->props($owner, $policy)['teamWhatsApp'];
+        $this->assertTrue($panel['can_write']);
+        $this->assertTrue($panel['consent']['ok']);
+
+        $this->actingAs($owner)
+            ->post(route('team-whatsapp.send', ['subject' => 'apolice', 'id' => $policy->id]), ['template' => array_key_first(\App\Services\TeamWhatsApp\TeamWhatsAppTemplates::forTeam('seguros', 'Tomador', $owner->name)) ?? 'x'])
+            ->assertRedirect();
+    }
+
+    public function test_the_client_emails_appear_in_comunicacoes_sent_and_held_back(): void
+    {
+        config(['features.whatsapp_teams' => true]);
+        $owner = $this->insuranceUser('Consultant');
+        [$policy, $holder] = $this->policyWithHolder($owner);
+        InsuranceClientEmailLog::create(['policy_id' => $policy->id, 'policyholder_id' => $holder->id, 'email_type_key' => 'policy_created_client', 'recipient_email' => 'c@example.invalid', 'status' => 'sent', 'sent_at' => now()->subDay()]);
+        InsuranceClientEmailLog::create(['policy_id' => $policy->id, 'policyholder_id' => $holder->id, 'email_type_key' => 'policy_payment_overdue_client', 'recipient_email' => 'c@example.invalid', 'status' => 'blocked', 'reason' => 'no_email_consent', 'sent_at' => now()]);
+
+        $emails = array_values(array_filter($this->props($owner, $policy)['teamWhatsApp']['timeline'], fn ($i) => $i['channel'] === 'email'));
+
+        $this->assertSame(['Aviso de pagamento em atraso', 'Apólice emitida — pedido de opinião'], array_column($emails, 'body'));
+        $this->assertSame(['Não enviado: cliente sem autorização de contacto por email', 'Enviado'], array_column($emails, 'status_label'));
+    }
+
+    public function test_the_answers_and_the_email_log_go_with_the_policyholder(): void
+    {
+        $owner = $this->insuranceUser('Consultant');
+        [$policy, $holder] = $this->policyWithHolder($owner);
+        ClientContactConsent::record($holder, ['email' => true, 'whatsapp' => true], ClientContactConsent::SOURCE_CONSULTANT_DECLARED, ClientContactConsent::CONSULTANT_QUESTIONS, $owner);
+        InsuranceClientEmailLog::create(['policy_id' => null, 'policyholder_id' => $holder->id, 'email_type_key' => 'policy_created_client', 'recipient_email' => 'c@example.invalid', 'status' => 'sent', 'sent_at' => now()]);
+        $other = $this->policyWithHolder($owner)[1];
+        ClientContactConsent::record($other, ['email' => true, 'whatsapp' => true], ClientContactConsent::SOURCE_CONSULTANT_DECLARED, ClientContactConsent::CONSULTANT_QUESTIONS, $owner);
+
+        $holder->delete();
+
+        $this->assertSame(0, ClientContactConsent::where('consentable_id', $holder->id)->where('consentable_type', $holder->getMorphClass())->count());
+        $this->assertSame(0, InsuranceClientEmailLog::where('policyholder_id', $holder->id)->count());
+        $this->assertSame(2, $other->contactConsents()->count(), 'another client is untouched');
+    }
+
+    // ---- helpers -----------------------------------------------------------
+
+    private function insuranceUser(string $role, ?User $supervisor = null): User
+    {
+        return $this->userWithRole($role, $supervisor, ['can_access_insurance' => true]);
+    }
+
+    private function props(User $user, Policy $policy): array
+    {
+        return $this->actingAs($user)->get(route('proposal.review-policy', ['id' => $policy->id]))->assertOk()->viewData('page')['props'];
+    }
+
+    private function policy(User $owner, ?int $proposalId): Policy
+    {
+        static $n = 0;
+
+        return Policy::create([
+            'number' => '73/' . str_pad((string) ++$n, 6, '0', STR_PAD_LEFT),
+            'start_date' => now()->subMonth()->toDateString(),
+            'is_reactivated' => false,
+            'base_api' => 100,
+            'complementary_api' => 0,
+            'holder_name' => 'Tomador Teste',
+            'taxpayer_number' => '249876543',
+            'insurance_type_id' => $this->type->id,
+            'policy_status_id' => $this->active->id,
+            'user_id' => $owner->id,
+            'proposal_id' => $proposalId,
+        ]);
+    }
+
+    /** @return array{0: Policy, 1: Policyholder} */
+    private function policyWithHolder(User $owner): array
+    {
+        $sectorId = (int) \App\Models\BusinessSector::where('slug', 'insurances')->value('id');
+        $proposal = Proposal::create([
+            'business_sector_id' => $sectorId,
+            'proposal_status_id' => DB::table('proposal_statuses')->insertGetId(['name' => 'Aprovada ' . uniqid(), 'slug' => 'aprovada-' . uniqid(), 'business_sector_id' => $sectorId]),
+            'creator_id' => $owner->id,
+            'stage' => 'Novo',
+            'priority' => 'media',
+        ]);
+        $detailsId = DB::table('insurance_proposals')->insertGetId([
+            'proposal_id' => $proposal->id,
+            'insurance_type_id' => $this->type->id,
+            'policyholder_first_insured' => true,
+            'iban' => 'PT50000000000000000000000',
+            'payment_splitting_id' => DB::table('payment_splittings')->value('id')
+                ?? DB::table('payment_splittings')->insertGetId(['name' => 'Mensal', 'order' => 0, 'rv_code' => 77]),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        $holderId = DB::table('policyholders')->insertGetId([
+            'name' => 'Tomador Teste',
+            'taxpayer_number' => '249876543',
+            'email' => 'tomador@example.invalid',
+            'phone_number' => '912345678',
+            'address' => 'Rua Teste 1',
+            'zip_code' => '1000-001',
+            'insurance_proposal_id' => $detailsId,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        return [$this->policy($owner, $proposal->id), Policyholder::findOrFail($holderId)];
+    }
+}
