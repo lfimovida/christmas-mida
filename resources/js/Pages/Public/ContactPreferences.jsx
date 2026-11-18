@@ -81,8 +81,8 @@ export default function ContactPreferences({ token, firstName, insuranceName, em
                             <p className="mt-4 leading-relaxed text-neutral-700">
                                 {insuranceName ? (
                                     <>
-                                        No teu seguro <span className="font-bold text-black">{insuranceName}</span>, o teu consultor
-                                        registou as respostas abaixo.
+                                        Na tua proposta de <span className="font-bold text-black">{insuranceName}</span>, o teu
+                                        consultor registou as respostas abaixo.
                                     </>
                                 ) : (
                                     "O teu consultor registou as respostas abaixo."

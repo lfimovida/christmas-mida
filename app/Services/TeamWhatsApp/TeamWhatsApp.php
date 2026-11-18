@@ -193,6 +193,9 @@ final class TeamWhatsApp
             injectRoute: route('team-whatsapp.simulate-inbound', ['subject' => 'apolice', 'id' => $policy->id]),
             // LF-1772 fatia 2: as apólices não têm email do cliente.
             meeting: TeamMeetings::panel(self::SUBJECT_POLICY, (int) $policy->id, false, route('team-whatsapp.meeting', ['subject' => 'apolice', 'id' => $policy->id])),
+            writeBlockedLabel: $whatsapp === false && self::policyWritableBy($user, $policy)
+                ? 'Sem mensagens nem convites por WhatsApp: o cliente não autorizou este canal.'
+                : null,
         );
     }
 
@@ -234,6 +237,7 @@ final class TeamWhatsApp
         ?string $clientPhoneLabel, bool $phoneUsable, array $consent, bool $canWrite,
         ?string $senderName, array $emails, string $sendRoute, string $injectRoute,
         ?array $meeting = null,
+        ?string $writeBlockedLabel = null,
     ): array {
         $number = self::teamNumber($team);
         $messages = TeamWhatsAppMessage::query()
@@ -281,6 +285,7 @@ final class TeamWhatsApp
             'templates' => TeamWhatsAppTemplates::forTeam($team, $greetName, $senderName),
             'routes' => ['send' => $sendRoute, 'simulate_inbound' => $injectRoute],
             'meeting' => $meeting,
+            'write_blocked_label' => $writeBlockedLabel,
         ];
     }
 

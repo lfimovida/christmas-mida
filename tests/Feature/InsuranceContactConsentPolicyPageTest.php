@@ -171,6 +171,7 @@ class InsuranceContactConsentPolicyPageTest extends TestCase
         $this->assertFalse($panel['can_write']);
         $this->assertFalse($panel['consent']['ok']);
         $this->assertStringContainsString('o cliente não autorizou este canal', $panel['consent']['label']);
+        $this->assertSame('Sem mensagens nem convites por WhatsApp: o cliente não autorizou este canal.', $panel['write_blocked_label']);
 
         $this->actingAs($owner)
             ->post(route('team-whatsapp.send', ['subject' => 'apolice', 'id' => $policy->id]), ['body' => 'Olá de volta'])
@@ -192,6 +193,7 @@ class InsuranceContactConsentPolicyPageTest extends TestCase
         $panel = $this->props($owner, $policy)['teamWhatsApp'];
         $this->assertTrue($panel['can_write']);
         $this->assertStringContainsString('por perguntar', $panel['consent']['label']);
+        $this->assertNull($panel['write_blocked_label']);
 
         ClientContactConsent::record($holder, ['email' => true, 'whatsapp' => true], ClientContactConsent::SOURCE_CLIENT_PAGE, ClientContactConsent::CLIENT_QUESTIONS);
         $panel = $this->props($owner, $policy)['teamWhatsApp'];
