@@ -363,7 +363,10 @@ export class Meeting {
         if (!this.captureControl || this.meta.joinNoticeAt || !this.meta.botId || typeof this.deps.recall?.sendChat !== 'function') return;
         this.meta.joinNoticeAt = new Date().toISOString();
         this.save();
+        // LF-101083 (t43 a1): the send is confirmed apart, so maybeGreet only drops the spoken greeting
+        // when the chat notice really went out; a failed send keeps the spoken notice.
         Promise.resolve().then(() => this.deps.recall.sendChat(this.meta.botId, config.joinNotice))
+            .then(() => { this.meta.joinNoticeSentAt = new Date().toISOString(); this.save(); })
             .catch((e) => log(this.sid, `join notice not sent: ${String(e?.message || e).slice(0, 200)}`));
     }
 
@@ -826,14 +829,19 @@ export class Meeting {
         this.meta.greeted = true;
         this.save();
         // LF-101083 (André 18/11): in a controlled meeting the chat join notice already says who she is
-        // and that the meeting is recorded (joinNotice), so she no longer speaks a greeting on entering.
+        // and that the meeting is recorded (joinNotice), so she no longer speaks a greeting on entering,
+        // but only when that notice was confirmed sent by the time the greeting is due (t43 a1: a failed
+        // or still-pending send must never leave a recorded meeting without any notice).
         // Legacy meetings have no chat notice: the spoken greeting stays their only recording notice.
-        if (this.captureControl) {
-            this.decision('greet', { reason: 'chat join notice only, no spoken greeting', spoken: false });
-            return;
-        }
-        this.greetTimer = setTimeout(() => { this.greetTimer = null; this.enqueueSpeak(config.greeting); }, 2500);
-        this.decision('greet', { reason: 'avatar page connected and recording live', spoken: true });
+        this.greetTimer = setTimeout(() => {
+            this.greetTimer = null;
+            if (this.captureControl && this.meta.joinNoticeSentAt) {
+                this.decision('greet', { reason: 'chat join notice sent, no spoken greeting', spoken: false });
+                return;
+            }
+            this.enqueueSpeak(config.greeting);
+            this.decision('greet', { reason: this.captureControl ? 'chat join notice not confirmed: spoken greeting kept' : 'avatar page connected and recording live', spoken: true });
+        }, 2500);
     }
 
     // ---------- proactive hints (chat only, never spoken) ----------
