@@ -14,6 +14,8 @@ class PublicTokenScrubber
     public const PUBLIC_PREFIXES = [
         'simulacoes', 'rgpd', 'rgpd-imobiliario', 'contrato-angariacao', 'documentos-imovel',
         'proposta-imovel', 'propostas-imovel', 'cpcv-imobiliario', 'docs', 'resposta', 'escolha',
+        // LF-1773 — preferências de contacto do cliente de seguros.
+        'contacto',
     ];
 
     /** Parâmetros de query cujo valor identifica ou autoriza alguém. */

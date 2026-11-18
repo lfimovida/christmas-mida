@@ -1,0 +1,164 @@
+import { useEffect, useRef, useState } from "react";
+import { useForm, usePage } from "@inertiajs/react";
+import SeoHead from "@/Components/SeoHead";
+import GuestFooter from "@/Components/Guest/GuestFooter";
+import { Button } from "@/Components/ui/button";
+import YesNoToggle from "@/Components/ContactConsent/YesNoToggle";
+
+const yesNo = (value) => (value === true ? "Sim" : value === false ? "Não" : "—");
+
+/**
+ * LF-1773 — /publico/contacto/{token}: the insurance client confirms or changes
+ * whether we may contact them by email and by WhatsApp. Same look and «tu»
+ * register as the credit RGPD page; starts from the answer in force.
+ */
+export default function ContactPreferences({ token, firstName, insuranceName, email, phone, questions, answers, savedAt }) {
+    const { errors: pageErrors } = usePage().props;
+    const { data, setData, post, processing, errors, clearErrors } = useForm({
+        email: answers?.email ?? null,
+        whatsapp: answers?.whatsapp ?? null,
+    });
+    // After a confirmation the server sends savedAt: show the done state until
+    // the client asks to change again.
+    const [editing, setEditing] = useState(!savedAt);
+    const doneHeading = useRef(null);
+    const formHeading = useRef(null);
+
+    useEffect(() => {
+        if (savedAt) {
+            setEditing(false);
+        }
+    }, [savedAt]);
+
+    useEffect(() => {
+        (editing ? formHeading : doneHeading).current?.focus();
+    }, [editing]);
+
+    const missing = data.email === null || data.whatsapp === null;
+    const [triedEmpty, setTriedEmpty] = useState(false);
+    const error = (triedEmpty && missing) || errors.email || errors.whatsapp || pageErrors?.email || pageErrors?.whatsapp
+        ? "Responde às duas perguntas para confirmar."
+        : null;
+
+    const submit = (event) => {
+        event.preventDefault();
+        if (missing) {
+            setTriedEmpty(true);
+            return;
+        }
+        post(route("public.contact-preferences.update", { token }), { preserveScroll: true });
+    };
+
+    const choose = (field, value) => {
+        setData(field, value);
+        clearErrors(field);
+    };
+
+    const rows = [
+        { field: "email", question: questions.email, detail: email },
+        { field: "whatsapp", question: questions.whatsapp, detail: phone },
+    ];
+
+    return (
+        <>
+            <div className="relative flex min-h-screen w-full items-center justify-center overflow-hidden bg-neutral-100 px-4 py-10 font-sans">
+                <SeoHead title="Preferências de contacto" noindex />
+
+                <img
+                    src="/img/rgpd-flame.webp"
+                    alt=""
+                    aria-hidden="true"
+                    className="pointer-events-none absolute bottom-0 right-[2%] z-0 w-[42%] max-w-[560px] translate-y-[16%] select-none"
+                />
+
+                <main className="relative z-10 mx-auto w-full max-w-5xl rounded-2xl bg-white px-5 py-10 text-left shadow-lg sm:px-16 sm:py-16">
+                    {editing ? (
+                        <form onSubmit={submit} noValidate>
+                            <h1 ref={formHeading} tabIndex={-1} className="text-2xl font-black text-black outline-none sm:text-4xl">
+                                Como preferes ser contactado?
+                            </h1>
+                            <h2 className="mt-5 text-xl font-bold text-black sm:text-2xl">Olá{firstName ? `, ${firstName}` : ""}!</h2>
+                            <p className="mt-4 leading-relaxed text-neutral-700">
+                                {insuranceName ? (
+                                    <>
+                                        No teu seguro <span className="font-bold text-black">{insuranceName}</span>, o teu consultor
+                                        registou as respostas abaixo.
+                                    </>
+                                ) : (
+                                    "O teu consultor registou as respostas abaixo."
+                                )}{" "}
+                                Confirma-as ou muda o que quiseres: vale sempre a tua última escolha.
+                            </p>
+
+                            <div className="mt-6 overflow-hidden rounded-2xl">
+                                {rows.map(({ field, question, detail }) => (
+                                    <div
+                                        key={field}
+                                        className="flex flex-col gap-3 border-b border-white bg-neutral-100 px-5 py-4 last:border-b-0 sm:flex-row sm:items-center sm:justify-between"
+                                    >
+                                        <div id={`contact-q-${field}`} className="text-sm font-bold text-black">
+                                            {question}
+                                            {detail && <span className="mt-0.5 block break-all text-xs font-medium text-neutral-600">{detail}</span>}
+                                        </div>
+                                        <YesNoToggle
+                                            value={data[field]}
+                                            onChange={(value) => choose(field, value)}
+                                            labelledBy={`contact-q-${field}`}
+                                            invalid={!!error && data[field] === null}
+                                            describedBy={error ? "contact-error" : undefined}
+                                        />
+                                    </div>
+                                ))}
+                            </div>
+
+                            {error && (
+                                <p id="contact-error" role="alert" className="mt-3 inline-block rounded-lg bg-surface-negative-subtle px-3 py-1.5 text-sm font-bold text-fg-negative">
+                                    {error}
+                                </p>
+                            )}
+
+                            <p className="mt-4 text-sm leading-relaxed text-neutral-600">
+                                Usamos estes contactos apenas para assuntos do teu seguro (apólice, pagamentos e renovações), de acordo com a{" "}
+                                <a href={route("privacy-policy")} target="_blank" rel="noopener noreferrer" className="font-bold text-accent-ink underline">
+                                    Política de Privacidade
+                                </a>{" "}
+                                do Grupo L&amp;F. Podes mudar esta escolha a qualquer momento, nesta página ou com o teu consultor.
+                            </p>
+
+                            <div className="mt-7">
+                                <Button type="submit" size="lg" disabled={processing}>
+                                    {processing ? "A guardar…" : "Confirmar preferências"}
+                                </Button>
+                            </div>
+                        </form>
+                    ) : (
+                        <div role="status" className="text-center">
+                            <h1 ref={doneHeading} tabIndex={-1} className="text-2xl font-black text-black outline-none sm:text-4xl">
+                                Preferências registadas
+                            </h1>
+                            <h2 className="mt-5 text-xl font-bold text-black sm:text-2xl">Obrigado{firstName ? `, ${firstName}` : ""}!</h2>
+                            <p className="mt-4 leading-relaxed text-neutral-700">Vamos contactar-te só pelos canais que autorizaste.</p>
+                            <dl className="mx-auto mt-6 max-w-md rounded-2xl bg-neutral-100 px-5 py-4 text-left text-sm">
+                                <div className="flex justify-between py-1">
+                                    <dt className="font-bold">Email</dt>
+                                    <dd>{yesNo(data.email)}</dd>
+                                </div>
+                                <div className="flex justify-between py-1">
+                                    <dt className="font-bold">WhatsApp</dt>
+                                    <dd>{yesNo(data.whatsapp)}</dd>
+                                </div>
+                            </dl>
+                            <p className="mt-4 text-sm text-neutral-600">
+                                Registado em {savedAt}. Podes voltar a esta página pelo mesmo link para mudar.
+                            </p>
+                            <Button type="button" variant="secondary" onClick={() => setEditing(true)} className="mt-4 min-h-[44px]">
+                                Mudar outra vez
+                            </Button>
+                        </div>
+                    )}
+                </main>
+            </div>
+            <GuestFooter />
+        </>
+    );
+}

@@ -4,6 +4,8 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\MorphMany;
+use Illuminate\Support\Str;
 
 class Policyholder extends Model
 {
@@ -19,6 +21,17 @@ class Policyholder extends Model
         'resides_in_portugal' => 'boolean',
     ];
 
+    protected static function booted(): void
+    {
+        // LF-1773 — the contact answers and the email log go with the
+        // policyholder: the consents table is polymorphic (no FK) and the
+        // log's FK cascade is a no-op on MyISAM tables.
+        static::deleted(function (Policyholder $holder) {
+            $holder->contactConsents()->delete();
+            InsuranceClientEmailLog::where('policyholder_id', $holder->id)->delete();
+        });
+    }
+
     public function insuranceProposal()
     {
         return $this->belongsTo(InsuranceProposal::class);
@@ -27,5 +40,42 @@ class Policyholder extends Model
     public function gender()
     {
         return $this->belongsTo(Gender::class);
+    }
+
+    /** LF-1773: the client's answers on being contacted by email / WhatsApp. */
+    public function contactConsents(): MorphMany
+    {
+        return $this->morphMany(ClientContactConsent::class, 'consentable');
+    }
+
+    /**
+     * LF-1773: the policyholder captured in the app for this policy, through
+     * its own proposal. Policies imported from Real Vida without an in-app
+     * proposal have none.
+     */
+    public static function forPolicy(Policy $policy): ?self
+    {
+        if (! $policy->proposal_id) {
+            return null;
+        }
+
+        return self::query()
+            ->whereHas('insuranceProposal', fn ($q) => $q->where('proposal_id', $policy->proposal_id))
+            ->orderByDesc('id')
+            ->first();
+    }
+
+    /**
+     * LF-1773: the token of the client's contact-preferences page, created on
+     * first use. The same link keeps working, so the client can come back and
+     * change the answers.
+     */
+    public function contactPreferencesToken(): string
+    {
+        if (! $this->contact_preferences_token) {
+            $this->forceFill(['contact_preferences_token' => Str::random(64)])->save();
+        }
+
+        return $this->contact_preferences_token;
     }
 }

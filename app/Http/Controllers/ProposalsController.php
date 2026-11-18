@@ -1609,11 +1609,18 @@ class ProposalsController extends Controller
                 $clientEmail = $policyholder?->email;
 
                 if ($clientEmail && filter_var($clientEmail, FILTER_VALIDATE_EMAIL)) {
-                    \App\Services\EmailNotificationService::send('policy_created_client', [
+                    // LF-1773: with email authorised, the client gets the link
+                    // to confirm or change the answers. «Não» is held back by
+                    // EmailNotificationService; «not asked» sends without it.
+                    $emailAuthorised = \App\Models\ClientContactConsent::currentFor($policyholder)[\App\Models\ClientContactConsent::CHANNEL_EMAIL] === true;
+                    \App\Services\EmailNotificationService::send('policy_created_client', array_filter([
                         'policy_number' => $policyNumber,
                         'client_name' => $policyholder->name ?? null,
                         'proposal_id' => $proposal->id,
-                    ], $policy, $clientEmail);
+                        'contact_preferences_url' => $emailAuthorised
+                            ? route('public.contact-preferences.show', ['token' => $policyholder->contactPreferencesToken()])
+                            : null,
+                    ], fn ($v) => $v !== null), $policy, $clientEmail);
                 }
             } catch (\Exception $e) {
                 \Illuminate\Support\Facades\Log::warning('Failed to send policy created client notification: ' . $e->getMessage());

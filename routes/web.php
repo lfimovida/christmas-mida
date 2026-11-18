@@ -336,6 +336,14 @@ Route::group(['prefix' => 'publico', 'middleware' => [\App\Http\Middleware\NoRef
         ->middleware('throttle:rgpd-withdrawal')
         ->name('public.real-estate-rgpd.withdraw');
 
+    // LF-1773: the insurance client confirms or changes whether we may
+    // contact them by email and by WhatsApp. 64-character token on the
+    // policyholder, no login; the same link can be used again.
+    Route::get('/contacto/{token}', [\App\Http\Controllers\ContactPreferencesController::class, 'show'])->name('public.contact-preferences.show');
+    Route::post('/contacto/{token}', [\App\Http\Controllers\ContactPreferencesController::class, 'update'])
+        ->middleware('throttle:public-token-action')
+        ->name('public.contact-preferences.update');
+
     // LF-1772 (fatia 2): o cliente autoriza (ou recusa / retira) que a Mida
     // grave as reuniões do seu registo e faça a ata. Token de 64 caracteres,
     // sem autenticação; pedido uma vez por registo.

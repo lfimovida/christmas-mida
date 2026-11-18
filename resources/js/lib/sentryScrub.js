@@ -17,6 +17,8 @@ const TOKEN_PREFIXES = [
     'docs',
     'resposta',
     'escolha',
+    // LF-1773 — preferências de contacto do cliente de seguros.
+    'contacto',
 ];
 
 const alternatives = TOKEN_PREFIXES.map((p) => p.replace(/[-]/g, '\\-')).join('|');
