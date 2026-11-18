@@ -1255,8 +1255,14 @@ class MidaToolRegistry
             $query->where('priority', $args['priority']);
         }
         if (! empty($args['search'])) {
+            // LF-1862: the /processos search — holder name, number or id
+            // (ProcessManagementController::index), inside the same scope.
             $term = '%'.$args['search'].'%';
-            $query->where(fn ($q) => $q->where('number', 'like', $term));
+            $holderProcesses = \App\Models\FundingProposal::whereHas('accountHolders', fn ($h) => $h->where('name', 'like', $term))
+                ->select('proposal_id');
+            $query->where(fn ($q) => $q->where($q->getModel()->qualifyColumn('number'), 'like', $term)
+                ->orWhere($q->getModel()->qualifyColumn('id'), 'like', $term)
+                ->orWhereIn($q->getModel()->qualifyColumn('id'), $holderProcesses));
         }
 
         $total = (clone $query)->count();
@@ -1267,8 +1273,9 @@ class MidaToolRegistry
             ->orderByDesc('updated_at')->limit($limit)->get();
 
         $userNames = $this->userNameMap($rows);
+        $screen = $this->processScreenFields($rows, $user);
 
-        $data = $rows->map(fn ($p) => [
+        $data = $rows->map(fn ($p) => $screen[$p->id] + [
             'id' => $p->id,
             'number' => $p->number,
             'stage' => $p->stage,
@@ -1290,6 +1297,40 @@ class MidaToolRegistry
 
         return $this->ok(['returned' => $data->count(), 'total_matching' => $total, 'processes' => $data])
             + ['process_versions' => $processVersions];
+    }
+
+    /**
+     * LF-1862 — the fields a /processos row shows (transformProposal): the
+     * client (the company on a company process, LF-1494; else the first
+     * holder), requested capital, deed date, and the credit manager only for
+     * the roles that see the «GC» badge. Rows already passed the scope and
+     * the withdrawal fence; list_processes/get_process link the turn to every
+     * process they return (proposalsTouched), so these names are purged with
+     * a withdrawal like the rest of the turn.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    private function processScreenFields($rows, User $user): array
+    {
+        $details = \App\Models\FundingProposal::whereIn('proposal_id', $rows->pluck('id')->all())
+            ->with('accountHolders')->get()->keyBy('proposal_id');
+        $seesGc = in_array($user->getRoleNames()->first(), \App\Http\Controllers\ProcessManagementController::CREDIT_MANAGER_GROUPING_ROLES, true);
+        $gcNames = $seesGc ? User::whereIn('id', $rows->pluck('credit_manager_id')->filter()->unique()->all())->pluck('name', 'id') : collect();
+
+        $fields = [];
+        foreach ($rows as $p) {
+            $d = $details[$p->id] ?? null;
+            $company = $d && \App\Support\FinancingType::isCompany($d->financing_type) ? $d->company_name : null;
+            $holder = $d?->accountHolders->firstWhere('first_holder', true);
+            $fields[$p->id] = array_filter([
+                'client_name' => $company ?: $holder?->name,
+                'requested_capital' => $d?->requested_capital !== null ? (float) $d->requested_capital : null,
+                'deed_date' => optional($p->escriturado_at)->toDateString(),
+                'credit_manager' => $seesGc && $p->credit_manager_id ? ($gcNames[$p->credit_manager_id] ?? null) : null,
+            ], fn ($v) => $v !== null && $v !== '');
+        }
+
+        return $fields;
     }
 
     private function getProcessEmailContext(array $args, User $user): array
@@ -1330,7 +1371,7 @@ class MidaToolRegistry
 
         $names = $this->userNameMap(collect([$proposal]));
 
-        return $this->ok([
+        return $this->ok($this->processScreenFields(collect([$proposal]), $user)[$proposal->id] + [
             'id' => $proposal->id,
             // O processo RESOLVIDO: é por ele que a conversa fica ligada (RGPD).
             'process_id' => $proposal->id,
@@ -4634,7 +4675,7 @@ class MidaToolRegistry
                         'properties' => [
                             'stage' => ['type' => 'string', 'description' => 'Filtrar por etapa exata (ex.: "Documentos em validação").'],
                             'priority' => ['type' => 'string', 'enum' => ['alta', 'media', 'baixa'], 'description' => 'Filtrar por prioridade.'],
-                            'search' => ['type' => 'string', 'description' => 'Procurar pelo número do processo.'],
+                            'search' => ['type' => 'string', 'description' => 'Procurar pelo nome de um titular ou pelo número do processo (como a pesquisa de /processos).'],
                             'limit' => ['type' => 'integer', 'description' => 'Máx. de resultados (1-50, por omissão 20).'],
                         ],
                     ],
