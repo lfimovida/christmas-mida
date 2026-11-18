@@ -39,7 +39,8 @@ class PersonRequest extends FormRequest
 
         $isForeignTaxpayer = $this->boolean('taxpayer_number_is_foreign');
 
-        $isPolicyHolderRoute = $this->routeIs('proposal.policyholder-post');
+        // LF-1694 — o passo «Tomador» da proposta 2.0 grava o mesmo tomador.
+        $isPolicyHolderRoute = $this->routeIs('proposal.policyholder-post', 'proposal.insurance.holder-post');
         $entityType = $isPolicyHolderRoute ? $this->input('entity_type', 'singular') : 'singular';
         $isCompany = $isPolicyHolderRoute && $entityType === 'company';
 
@@ -130,7 +131,7 @@ class PersonRequest extends FormRequest
             $rules['health_issues'] = ['nullable', 'string', 'max:1000'];
         }
 
-        if ($this->routeIs('proposal.policyholder-post') || $this->routeIs('proposal.fourth-insured-person-post')){
+        if ($this->routeIs('proposal.policyholder-post', 'proposal.insurance.holder-post') || $this->routeIs('proposal.fourth-insured-person-post')){
             $rules['add_new_insured_person'] = 'nullable';
         } else if ($this->routeIs('proposal.second-insured-person-post')) {
 
@@ -166,7 +167,7 @@ class PersonRequest extends FormRequest
                 $step = session()->get('proposal')['current_route'] ?? null;
                 // A company policyholder has no CC (the page hides the step and
                 // the box); its files are dropped when the step is stored.
-                $isCompany = $this->routeIs('proposal.policyholder-post') && $this->input('entity_type') === 'company';
+                $isCompany = $this->routeIs('proposal.policyholder-post', 'proposal.insurance.holder-post') && $this->input('entity_type') === 'company';
                 if (! $isCompany && \App\Support\EmissionCitizenCard::needsReview(is_string($step) ? $step : null) && ! $this->boolean('cc_read_reviewed')) {
                     $validator->errors()->add('cc_read_reviewed', \App\Support\EmissionCitizenCard::REVIEW_MESSAGE);
                 }
@@ -196,7 +197,7 @@ class PersonRequest extends FormRequest
             'taxpayer_number.required' => 'O número de contribuinte é obrigatório.',
             'taxpayer_number.regex' => $this->boolean('taxpayer_number_is_foreign')
                 ? 'O NIF estrangeiro deve ser alfanumérico.'
-                : ($this->routeIs('proposal.policyholder-post') && $this->input('entity_type') === 'company'
+                : ($this->routeIs('proposal.policyholder-post', 'proposal.insurance.holder-post') && $this->input('entity_type') === 'company'
                     ? 'O NIF de empresa deve começar por 5, 6, 7, 8 ou 9 e ter 9 dígitos.'
                     : 'O NIF de pessoa singular deve começar por 1, 2 ou 3 e ter 9 dígitos.'),
             'entity_type.required' => 'Indique o tipo de tomador (Pessoa Singular ou Empresa).',

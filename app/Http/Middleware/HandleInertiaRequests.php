@@ -272,6 +272,8 @@ class HandleInertiaRequests extends Middleware
                 'experimental' => Features::experimental(),
                 // LF-1683 — banda escura da Plataforma 2.0 (desligada por omissão).
                 'platformV2Shell' => Features::platformV2Shell(),
+                // LF-1694 — proposta de seguro 2.0 (desligada por omissão).
+                'insuranceProposal2' => Features::insuranceProposal2(),
             ],
         ];
     }

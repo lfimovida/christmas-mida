@@ -52,6 +52,12 @@ final class Features
         return (bool) config('features.accounting', false);
     }
 
+    /** LF-1694 — proposta de seguro 2.0, 5 passos (INSURANCE_PROPOSAL_2_ENABLED). */
+    public static function insuranceProposal2(): bool
+    {
+        return (bool) config('features.insurance_proposal_2', false);
+    }
+
     /** LF-100389 — conversa WhatsApp das equipas de Seguros e Imobiliário (fase 1, sem envio). */
     public static function whatsappTeams(): bool
     {

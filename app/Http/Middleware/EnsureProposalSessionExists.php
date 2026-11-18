@@ -20,6 +20,8 @@ class EnsureProposalSessionExists
             'proposal.business-sector',
             'proposal.reset-and-redirect',
             'proposal.start-funding',
+            // LF-1694 — entrada da proposta de seguro 2.0 (semeia a sessão).
+            'proposal.insurance.start',
         ], true)) {
             return $next($request);
         }
