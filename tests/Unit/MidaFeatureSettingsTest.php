@@ -210,7 +210,7 @@ class MidaFeatureSettingsTest extends TestCase
         $this->assertSame(['azure', 'https://example-openai.azure.com', 'gpt-mail', '2024-10-21'], $identity());
 
         $this->set('email_summary', 'mistral', 'mistral-small-latest');
-        $this->assertSame(['mistral', null, 'mistral-small-latest', null], $identity());
+        $this->assertSame(['mistral', 'https://api.mistral.ai/v1', 'mistral-small-latest', null], $identity());
     }
 
     // ------------------------------------------------------------ mistral --

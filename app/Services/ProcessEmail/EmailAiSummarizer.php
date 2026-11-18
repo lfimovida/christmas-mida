@@ -332,12 +332,13 @@ class EmailAiSummarizer
         // LF-1846 (t40 a1 MED) — any other non-Azure host (mistral,
         // openai_compatible) keys on its own name + model: a summary made by
         // one model is never served as another's.
-        if ($this->provider->name() !== 'azure') {
-            return [$this->provider->name(), null, $this->configuredModel(), null];
+        if (in_array($this->provider->name(), ['mistral', 'openai_compatible'], true)) {
+            return [$this->provider->name(), config('services.mida.'.$this->provider->name().'.base_url'), $this->configuredModel(), null];
         }
 
-        // Azure keeps its old key shape; a per-feature deployment replaces the default one.
-        return ['azure', config('services.mida.azure.endpoint'), $this->configuredModel(), config('services.mida.azure.api_version')];
+        // Azure (and any test double) keeps its old key shape; a per-feature
+        // Azure deployment replaces the default one.
+        return [$this->provider->name(), config('services.mida.azure.endpoint'), $this->configuredModel(), config('services.mida.azure.api_version')];
     }
 
     /** The model asked first (FIREWORKS_MODEL or the Azure deployment), stable across fallbacks. */
