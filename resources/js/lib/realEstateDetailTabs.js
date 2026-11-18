@@ -5,7 +5,7 @@
 // Lógica pura, testável sem React:
 // • quais separadores existem para ESTE processo (André 18/11: um separador
 //   sem conteúdo ainda ESCONDE-SE, como no crédito — p. ex. «Propostas e CPCV»
-//   antes da etapa «Propostas Recebidas»);
+//   antes da etapa «Anúncio do Imóvel»);
 // • o separador inicial (`?tab=`) e o URL com o separador — reaproveitados do
 //   crédito, que já os tem testados;
 // • os contadores: só quando há alguma coisa a tratar, nunca «6/6»;
@@ -24,7 +24,9 @@ export const RE_DETAIL_TABS = [
 ];
 
 export const MARKETING_STAGE = "Marketing do Imóvel";
-export const OFFERS_STAGE = "Propostas Recebidas";
+// As propostas abrem com o anúncio, não com «Propostas Recebidas»: é a mesma
+// regra do servidor (RealEstateProcess::offersBlockReason, ADVERTISING_STAGE).
+export const OFFERS_STAGE = "Anúncio do Imóvel";
 export const DOCUMENTS_STAGE = "Requisição de Documentos do Imóvel";
 
 // A etapa mais adiantada a que o processo já chegou: a de agora ou uma do

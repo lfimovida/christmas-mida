@@ -3,7 +3,9 @@
 //
 // Mutações experimentadas (cada uma deixa um teste vermelho):
 // • em `reachedStage`, usar só `process.stage` em vez de `furthestStageIndex`
-//   → «um processo fechado depois do anúncio mantém o Marketing»;
+//   → «um processo fechado depois do marketing mantém o Marketing»;
+// • `OFFERS_STAGE` de volta a «Propostas Recebidas» → «Propostas com o anúncio»
+//   (t41 a1 MED: as propostas abrem em «Anúncio do Imóvel», offersBlockReason);
 // • em `pendingCounts`, contar `missing_required` sem a etapa dos documentos
 //   → «antes da Requisição de Documentos não há documentos em falta»;
 // • em `summaryTiles`, devolver o separador mesmo escondido
@@ -39,21 +41,24 @@ test('num processo novo só há Resumo, Proprietário, Imóvel e Notas (os vazio
     assert.deepEqual(availableReDetailTabs({ stage: 'Novo' }, STAGES), ['resumo', 'proprietario', 'imovel', 'notas']);
 });
 
-test('Marketing aparece na etapa «Marketing do Imóvel»; Propostas na «Propostas Recebidas»', () => {
-    assert.deepEqual(availableReDetailTabs({ stage: 'Anúncio do Imóvel' }, STAGES), ['resumo', 'proprietario', 'imovel', 'marketing', 'notas']);
+test('Marketing aparece na etapa «Marketing do Imóvel»; Propostas com o anúncio (as propostas abrem em «Anúncio do Imóvel», como no servidor)', () => {
+    assert.deepEqual(availableReDetailTabs({ stage: 'Marketing do Imóvel' }, STAGES), ['resumo', 'proprietario', 'imovel', 'marketing', 'notas']);
+    assert.deepEqual(availableReDetailTabs({ stage: 'Anúncio do Imóvel' }, STAGES), ['resumo', 'proprietario', 'imovel', 'marketing', 'propostas', 'notas']);
     assert.deepEqual(availableReDetailTabs({ stage: 'CPCV' }, STAGES), ['resumo', 'proprietario', 'imovel', 'marketing', 'propostas', 'notas']);
 });
 
 test('uma proposta registada antes da etapa já mostra Propostas e CPCV', () => {
-    const tabs = availableReDetailTabs({ stage: 'Anúncio do Imóvel', offers: { items: [{ id: 1 }] } }, STAGES);
+    const tabs = availableReDetailTabs({ stage: 'Marketing do Imóvel', offers: { items: [{ id: 1 }] } }, STAGES);
     assert.ok(tabs.includes('propostas'));
 });
 
-test('um processo fechado depois do anúncio mantém o Marketing', () => {
-    const p = { stage: 'Recusado', stage_history: [{ from: 'Marketing do Imóvel', to: 'Anúncio do Imóvel' }, { from: 'Anúncio do Imóvel', to: 'Recusado' }] };
+test('um processo fechado depois do marketing mantém o Marketing (e só ganha Propostas se chegou ao anúncio)', () => {
+    const p = { stage: 'Recusado', stage_history: [{ from: 'Requisição de Documentos do Imóvel', to: 'Marketing do Imóvel' }, { from: 'Marketing do Imóvel', to: 'Recusado' }] };
     assert.ok(reachedStage(p, 'Marketing do Imóvel', STAGES));
     assert.ok(availableReDetailTabs(p, STAGES).includes('marketing'));
     assert.ok(!availableReDetailTabs(p, STAGES).includes('propostas'));
+    const advertised = { stage: 'Recusado', stage_history: [{ from: 'Marketing do Imóvel', to: 'Anúncio do Imóvel' }, { from: 'Anúncio do Imóvel', to: 'Recusado' }] };
+    assert.ok(availableReDetailTabs(advertised, STAGES).includes('propostas'));
 });
 
 test('Comunicações só com conversa para mostrar', () => {
