@@ -23,6 +23,7 @@ class MidaLeadsParityTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        $this->withoutVite(); // the screen props are what we compare, not the bundle
         foreach (['CEO', 'Consultant', 'TeamDirector'] as $role) {
             Role::findOrCreate($role, 'web');
         }
