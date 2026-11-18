@@ -2427,7 +2427,7 @@ class MidaToolRegistry
         $total = max(0, $total - ($countBeforeValidation - $records->count()));
         $rows = $records->map(fn (Lead $lead) => $this->leadReadRow($lead, $user))->values();
 
-        $result = $this->ok(['returned' => $rows->count(), 'total_matching' => $total, 'leads' => $rows])
+        $result = $this->ok(['returned' => $rows->count(), 'total_matching' => $total, 'leads' => $rows, 'pool' => self::leadPool($user)])
             + ['process_links' => $records->pluck('proposal_id', 'id')->all()];
         $result['process_versions'] = [];
         foreach (self::proposalsTouched('list_leads', [], $result) as $id) {
@@ -2499,7 +2499,24 @@ class MidaToolRegistry
                 'perdidas' => (int) $owned()->where('status', 'perdido')->count(),
                 'taxa_conversao_pct' => $reportTotal > 0 ? round($won / $reportTotal * 100, 1) : 0.0,
             ],
+            'pool' => self::leadPool($user),
         ]);
+    }
+
+    /**
+     * LF-101075: the Centro de Leads numbers the Leads screen shows (LeadController
+     * `pool` prop): leads the person took from the Centro and still open, against
+     * the cap. Not the «novo» leads: DEV 18/11, every model answered «5 ativas»
+     * while the screen said 0 of 5.
+     */
+    private static function leadPool(User $user): array
+    {
+        return [
+            'note' => 'Como o ecrã de Leads: leads do Centro de Leads que a pessoa tem atribuídas e ainda abertas, e o máximo que pode ter.',
+            'active_count' => Lead::activePoolLeadCount($user->id),
+            'max_active' => Lead::MAX_ACTIVE_POOL_LEADS,
+            'at_max' => ! Lead::canHoldMorePoolLeads($user->id),
+        ];
     }
 
     // ------------------------------------------------- READ: EQUIPA/PRODUÇÃO --
@@ -4957,7 +4974,7 @@ class MidaToolRegistry
                 'roles' => '*',
                 'def' => [
                     'name' => 'list_leads',
-                    'description' => 'Lista leads visíveis para o utilizador (as suas / da sua estrutura, mais as que estão no Centro de Leads por atribuir), com estado, interesse, origem, data de criação e último contacto. Cada lead traz `whose`: «sua» (do utilizador), «estrutura» (de alguém da sua estrutura), «centro_de_leads» (disponível no Centro de Leads para quem a apanhar) ou «por_atribuir». Diga «tem»/«as suas leads» só para whose=sua; as do Centro de Leads são «disponíveis no Centro de Leads», nunca do utilizador. Para períodos («esta semana», «este mês») use created_from/created_to em vez de filtrar as datas à mão.',
+                    'description' => 'Lista leads visíveis para o utilizador (as suas / da sua estrutura, mais as que estão no Centro de Leads por atribuir), com estado, interesse, origem, data de criação e último contacto. Cada lead traz `whose`: «sua» (do utilizador), «estrutura» (de alguém da sua estrutura), «centro_de_leads» (disponível no Centro de Leads para quem a apanhar) ou «por_atribuir». Diga «tem»/«as suas leads» só para whose=sua; as do Centro de Leads são «disponíveis no Centro de Leads», nunca do utilizador. Para períodos («esta semana», «este mês») use created_from/created_to em vez de filtrar as datas à mão. `pool` traz as leads do Centro que o utilizador tem ativas e o máximo (active_count/max_active), como o ecrã de Leads.',
                     'parameters' => [
                         'type' => 'object',
                         'properties' => [
@@ -4976,7 +4993,7 @@ class MidaToolRegistry
                 'roles' => '*',
                 'def' => [
                     'name' => 'get_leads_pipeline_counts',
-                    'description' => 'Contagem das leads visíveis por estado do funil (total/by_status: inclui o Centro de Leads), por de quem são (by_whose) e os números do Relatório de Leads (report: só as suas e da estrutura — novas, em tratamento, ganhas, perdidas, taxa de conversão). Para «as minhas leads» use report ou by_whose.sua, nunca o total.',
+                    'description' => 'Contagem das leads visíveis por estado do funil (total/by_status: inclui o Centro de Leads), por de quem são (by_whose) e os números do Relatório de Leads (report: só as suas e da estrutura — novas, em tratamento, ganhas, perdidas, taxa de conversão), e as leads do Centro de Leads que tem ativas face ao máximo (pool: active_count/max_active, como o ecrã de Leads; perguntas «quantas leads do centro tenho ativas / qual é o meu máximo» respondem-se com pool, nunca contando as «novo»). Para «as minhas leads» use report ou by_whose.sua, nunca o total.',
                     'parameters' => ['type' => 'object', 'properties' => (object) []],
                 ],
             ],
