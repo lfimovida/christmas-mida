@@ -787,9 +787,10 @@ class RgpdConsentWithdrawalService
     }
 
     /**
-     * LF-1712 — as entradas de agenda ligadas ao processo: o título é escrito
-     * pela equipa e pode nomear o cliente. Apagadas (não anonimizadas): uma
-     * reunião sem processo não tem valor.
+     * LF-1712 — as entradas de agenda ligadas ao processo e às leads que o
+     * originaram (as mesmas que o anonymiseOriginatingLeads() anonimiza): o
+     * título é escrito pela equipa e pode nomear o cliente. Apagadas (não
+     * anonimizadas): uma reunião sem o registo não tem valor.
      */
     private static function deleteAgendaEntries(?Proposal $proposal): void
     {
@@ -797,7 +798,13 @@ class RgpdConsentWithdrawalService
             return;
         }
 
-        \App\Models\AgendaEntry::where('subject_type', 'processo')->where('subject_id', $proposal->id)->delete();
+        $leadIds = \App\Models\Lead::where('proposal_id', $proposal->id)->pluck('id');
+        \App\Models\AgendaEntry::where(function ($q) use ($proposal, $leadIds) {
+            $q->where(fn ($p) => $p->where('subject_type', 'processo')->where('subject_id', $proposal->id));
+            if ($leadIds->isNotEmpty()) {
+                $q->orWhere(fn ($l) => $l->where('subject_type', 'lead')->whereIn('subject_id', $leadIds->all()));
+            }
+        })->delete();
     }
 
     /**
