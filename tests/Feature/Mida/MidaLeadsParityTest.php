@@ -24,7 +24,7 @@ class MidaLeadsParityTest extends TestCase
     {
         parent::setUp();
         $this->withoutVite(); // the screen props are what we compare, not the bundle
-        foreach (['CEO', 'Consultant', 'TeamDirector', 'JuniorDistrictDirector'] as $role) {
+        foreach ([...\Tests\Fixtures\MidaEvalGrader::ALL_ROLES, 'CreditTeamManager'] as $role) {
             Role::findOrCreate($role, 'web');
         }
         $this->consultant = User::factory()->create();
