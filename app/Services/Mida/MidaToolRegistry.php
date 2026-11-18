@@ -308,6 +308,9 @@ class MidaToolRegistry
      * Um teste (MidaProcessLinkTest) obriga qualquer ferramenta com um parâmetro
      * `process_id` a estar aqui, para uma ferramenta nova não escapar calada.
      */
+    /** Etapas em que um processo já não está «em curso» (contagens e «mais antigo aberto»). */
+    public const CLOSED_PROCESS_STAGES = ['Escriturado', 'Cancelado', 'Descontinuado', 'Recusado RGPD'];
+
     public const PROCESS_ARGUMENT = [
         'get_process_email_context' => 'process_id',
         'get_process' => 'id',
@@ -1321,7 +1324,9 @@ class MidaToolRegistry
 
     private function getProcess(array $args, User $user): array
     {
-        $proposal = $this->processFromArgs($args, 'id', fn () => $this->processLookupQuery($user));
+        $proposal = $this->hasProcessReference($args, 'id')
+            ? $this->processFromArgs($args, 'id', fn () => $this->processLookupQuery($user))
+            : $this->processByPosition($args['which'] ?? null, $this->processLookupQuery($user));
         if (! $proposal) {
             return $this->fail('Processo não encontrado ou sem acesso.');
         }
@@ -2159,7 +2164,7 @@ class MidaToolRegistry
         $byPriority = (clone $base)->selectRaw('priority, COUNT(*) as total')
             ->groupBy('priority')->pluck('total', 'priority');
 
-        $terminal = ['Escriturado', 'Cancelado', 'Descontinuado', 'Recusado RGPD'];
+        $terminal = self::CLOSED_PROCESS_STAGES;
 
         if ($sourceIds !== [] && app(MidaFragmentStore::class)->withdrawnProcessIds($sourceIds) !== []) {
             return $this->fail('A origem da informação deixou de estar disponível.');
@@ -2240,6 +2245,29 @@ class MidaToolRegistry
     }
 
     /** O processo pedido por uma ferramenta: `process_number` (o que se diz) ou o campo do id. */
+    private function hasProcessReference(array $args, string $idField): bool
+    {
+        // Um id 0 ou vazio que o modelo junta a «which» não é uma referência.
+        return ! in_array(trim((string) ($args['process_number'] ?? '')), ['', '0'], true)
+            || ! in_array(trim((string) ($args[$idField] ?? '')), ['', '0'], true);
+    }
+
+    /**
+     * LF-101015 — «o meu processo mais recente» / «o mais antigo ainda aberto»:
+     * o servidor escolhe UM processo dentro do mesmo âmbito do get_process, para
+     * a Mida abrir o detalhe sem passar pela lista (a lista fecha o turno com as
+     * linhas da plataforma, MidaChatService). Sem posição reconhecida: nenhum.
+     */
+    private function processByPosition(mixed $which, $query): ?Proposal
+    {
+        return match ($which) {
+            'mais_recente' => $query->orderByDesc('created_at')->orderByDesc('id')->first(),
+            'mais_antigo_aberto' => $query->whereNotIn('stage', self::CLOSED_PROCESS_STAGES)
+                ->orderBy('created_at')->orderBy('id')->first(),
+            default => null,
+        };
+    }
+
     private function processFromArgs(array $args, string $idField, callable $scope): ?Proposal
     {
         return isset($args['process_number']) && $args['process_number'] !== ''
@@ -4716,12 +4744,13 @@ class MidaToolRegistry
                 'roles' => ProcessManagementAccess::midaRoles(),
                 'def' => [
                     'name' => 'get_process',
-                    'description' => 'Obtém o detalhe de um processo de crédito (etapa, prioridade, responsável, notas recentes) pelo seu ID.',
+                    'description' => 'Obtém o detalhe de um processo de crédito (etapa, prioridade, responsável, notas recentes) pelo número, pelo ID ou pela posição. Para «o meu processo mais recente» ou «o mais antigo ainda aberto» usa which em vez de list_processes; depois usa o id devolvido nas outras ferramentas do processo (documentos, nota).',
                     'parameters' => [
                         'type' => 'object',
                         'properties' => [
                             'process_number' => ['type' => 'string', 'description' => 'Número do processo tal como o utilizador o diz ou aparece na plataforma (ex.: 5011, GC 5011, LFS.09.011). Preferir este.'],
                             'id' => ['type' => 'integer', 'description' => 'ID interno do processo, só quando vier de outra ferramenta.'],
+                            'which' => ['type' => 'string', 'enum' => ['mais_recente', 'mais_antigo_aberto'], 'description' => 'Sem número nem ID: o processo criado mais recentemente, ou o mais antigo que ainda não está fechado (escriturado, cancelado, descontinuado, recusado RGPD), entre os que o utilizador vê.'],
                         ],
                     ],
                 ],
@@ -4857,7 +4886,7 @@ class MidaToolRegistry
                 'roles' => '*',
                 'def' => [
                     'name' => 'list_commission_months',
-                    'description' => 'Lista os meses de comissão visíveis (mais recentes primeiro) com o valor líquido de cada um. Use para responder a "quanto ganhei nos últimos meses" ou para descobrir que meses existem antes de pedir o detalhe.',
+                    'description' => 'Lista os últimos meses de comissão visíveis (mais recentes primeiro, no máximo 24) com o valor líquido de cada um. Use para responder a "quanto ganhei nos últimos meses" ou para descobrir que meses existem antes de pedir o detalhe. Para um mês concreto (ex.: fevereiro de 2019) use get_commission_summary com year e month: um mês fora desta lista pode existir.',
                     'parameters' => [
                         'type' => 'object',
                         'properties' => [
