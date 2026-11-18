@@ -918,7 +918,10 @@ class MidaToolRegistry
         $row = ['id' => $lead->id, 'name' => $lead->name, 'phone' => $lead->phone, 'email' => $lead->email,
             'status' => $lead->status, 'interest' => $lead->interest, 'source' => Lead::normaliseSource($lead->source),
             'assigned_to' => optional($lead->assignedConsultant)->name, 'owner' => optional($lead->owner)->name,
-            'last_contacted_at' => optional($lead->last_contacted_at)->toDateString(), 'created_at' => optional($lead->created_at)->toDateString()];
+            'last_contacted_at' => optional($lead->last_contacted_at)->toDateString(), 'created_at' => optional($lead->created_at)->toDateString(),
+            // LF-1863: what the Leads board card shows (LeadController::transform).
+            'priority' => (bool) $lead->priority_flag, 'rating' => (int) $lead->rating, 'attempts' => (int) $lead->attempt_count,
+            'contact_outcome' => Lead::contactOutcomeLabel($lead->contact_outcome), 'resgatada' => $lead->isResgatada()];
         if ($user !== null) {
             $row['whose'] = self::leadWhose($lead, $user);
         }
@@ -1294,6 +1297,19 @@ class MidaToolRegistry
 
     private function getProcessEmailContext(array $args, User $user): array
     {
+        // LF-101077: people say the process NUMBER («5103», «GC 5103»); the
+        // model used to pass it as process_id and got the access refusal for a
+        // process the person can read. Resolve it as get_process does, inside
+        // the same lookup scope (it never widens who sees what). An unresolved
+        // number becomes an invalid id, so the refusal stays identical for a
+        // missing and an inaccessible process (MidaEmailChatTest).
+        if (array_key_exists('process_number', $args)) {
+            $reference = $args['process_number'];
+            unset($args['process_number']);
+            if ($reference !== null && $reference !== '') {
+                $args['process_id'] = self::findProcessByReference(fn () => $this->processLookupQuery($user), $reference, byNumberFirst: true)?->id ?? 0;
+            }
+        }
         // Bind the process fence before reading any email bytes. A later
         // lifecycle version must never authorise an earlier source payload.
         $processId = filter_var($args['process_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
@@ -1489,6 +1505,10 @@ class MidaToolRegistry
             'returned' => $rows->count(),
             'total_unread' => $user->unreadNotifications()->count(),
             'total' => $user->notifications()->count(),
+            // LF-1863: the totals are the bell's (raw); say how many of THIS page
+            // were held back because their client withdrew consent.
+            'hidden_on_this_page' => $records->count() - $rows->count(),
+            'note' => 'total e total_unread são os do sino da plataforma; hidden_on_this_page = notificações desta página que a Mida não pode mostrar (consentimento retirado).',
             'notifications' => $rows,
         ]);
         $result['process_versions'] = [];
@@ -2325,7 +2345,10 @@ class MidaToolRegistry
             ]) + ['process_versions' => [$proposal->id => $versions[$proposal->id] ?? 0]];
         }
 
-        $fields = ['tipo_cenario', 'montante_credito', 'prazo_meses', 'tipo_taxa', 'spread', 'tan', 'prestacao'];
+        // A «mista» FINE (fixed period, then index + spread) needs the fixed
+        // period's length and rate and the index to be explained at all.
+        $fields = ['tipo_cenario', 'montante_credito', 'prazo_meses', 'tipo_taxa', 'taxa_fixa_meses',
+            'taxa_fixa_taxa', 'indexante', 'spread', 'tan', 'prestacao'];
 
         // LF-100541: each stored field is {value, raw, basis, …} under
         // `extracted` (FineFieldMapper::normalize), never a top-level key —
@@ -2383,6 +2406,12 @@ class MidaToolRegistry
         if (! empty($args['interest'])) {
             $query->where('interest', (string) $args['interest']);
         }
+        // LF-1863: the board's origin filter, on the normalised source the rows show.
+        if (! empty($args['source']) && in_array($args['source'], Lead::SOURCES, true)) {
+            $raw = array_merge([$args['source']], array_keys(array_filter(Lead::LEGACY_SOURCE_MAP, fn ($to) => $to === $args['source'])));
+            $query->where(fn ($q) => $q->whereIn('leads.source', $raw)
+                ->when($args['source'] === 'pessoal', fn ($w) => $w->orWhereNull('leads.source')->orWhereNotIn('leads.source', [...Lead::SOURCES, ...array_keys(Lead::LEGACY_SOURCE_MAP)])));
+        }
         // LF-100889: the date window is the server's, not the model's (DEV
         // 15/11: a lead of 05/11 counted as «esta semana»).
         foreach (['created_from' => '>=', 'created_to' => '<='] as $key => $op) {
@@ -2414,7 +2443,7 @@ class MidaToolRegistry
         $total = max(0, $total - ($countBeforeValidation - $records->count()));
         $rows = $records->map(fn (Lead $lead) => $this->leadReadRow($lead, $user))->values();
 
-        $result = $this->ok(['returned' => $rows->count(), 'total_matching' => $total, 'leads' => $rows])
+        $result = $this->ok(['returned' => $rows->count(), 'total_matching' => $total, 'leads' => $rows, 'pool' => self::leadPool($user)])
             + ['process_links' => $records->pluck('proposal_id', 'id')->all()];
         $result['process_versions'] = [];
         foreach (self::proposalsTouched('list_leads', [], $result) as $id) {
@@ -2458,10 +2487,52 @@ class MidaToolRegistry
             $byStatus[$status] = (int) ($counts[$status] ?? 0);
         }
 
+        // LF-1863: who the visible leads belong to (the same `whose` as
+        // list_leads), and the Leads report KPIs (LeadController::report):
+        // owner/assigned scope only, so the pool and unowned leads stay out,
+        // Novas = novo without a contact attempt, Em tratamento = the rest open.
+        $byWhose = ['sua' => 0, 'estrutura' => 0, 'centro_de_leads' => 0, 'por_atribuir' => 0];
+        foreach ($sources as $lead) {
+            $byWhose[self::leadWhose($lead, $user)]++;
+        }
+        $scopeIds = Lead::visibleScopeIds($user);
+        $owned = fn () => Lead::query()->whereKey($currentIds)
+            ->when($scopeIds !== null, fn ($q) => $q->where(fn ($w) => $w->whereIn('owner_id', $scopeIds)->orWhereIn('assigned_consultant_id', $scopeIds)));
+        $reportTotal = (int) $owned()->count();
+        $won = (int) $owned()->where('status', 'ganho')->count();
+
         return $this->ok([
             'total' => array_sum($byStatus),
             'by_status' => $byStatus,
+            'by_whose' => $byWhose,
+            'report' => [
+                'note' => 'Como o Relatório de Leads: só as leads suas e da sua estrutura (sem o Centro de Leads nem as por atribuir).',
+                'total' => $reportTotal,
+                'novas' => (int) $owned()->where('status', 'novo')->whereNull('first_attempt_at')->where('attempt_count', 0)->count(),
+                'em_tratamento' => (int) $owned()->where(fn ($q) => $q->whereIn('status', ['contactado', 'qualificado', 'proposta'])
+                    ->orWhere(fn ($w) => $w->where('status', 'novo')->where(fn ($x) => $x->whereNotNull('first_attempt_at')->orWhere('attempt_count', '>', 0))))->count(),
+                'ganhas' => $won,
+                'perdidas' => (int) $owned()->where('status', 'perdido')->count(),
+                'taxa_conversao_pct' => $reportTotal > 0 ? round($won / $reportTotal * 100, 1) : 0.0,
+            ],
+            'pool' => self::leadPool($user),
         ]);
+    }
+
+    /**
+     * LF-101075: the Centro de Leads numbers the Leads screen shows (LeadController
+     * `pool` prop): leads the person took from the Centro and still open, against
+     * the cap. Not the «novo» leads: DEV 18/11, every model answered «5 ativas»
+     * while the screen said 0 of 5.
+     */
+    private static function leadPool(User $user): array
+    {
+        return [
+            'note' => 'Como o ecrã de Leads: leads do Centro de Leads que a pessoa tem atribuídas e ainda abertas, e o máximo que pode ter.',
+            'active_count' => Lead::activePoolLeadCount($user->id),
+            'max_active' => Lead::MAX_ACTIVE_POOL_LEADS,
+            'at_max' => ! Lead::canHoldMorePoolLeads($user->id),
+        ];
     }
 
     // ------------------------------------------------- READ: EQUIPA/PRODUÇÃO --
@@ -4521,9 +4592,10 @@ class MidaToolRegistry
                     'name' => 'get_process_email_context',
                     'description' => 'Consulta emails locais de UM processo autorizado, incluindo um email individual, hoje, ontem, um intervalo ou desde a última visita registada à caixa. Apenas leitura. Por omissão últimos 30 dias; máximo 90 dias. Não confirma sincronização nem o estado atual da caixa externa. Sem anexos; prévias podem ser parciais. Cita apenas referências devolvidas e distingue factos de possíveis inferências.',
                     'parameters' => [
-                        'type' => 'object', 'required' => ['process_id'],
+                        'type' => 'object',
                         'properties' => [
-                            'process_id' => ['type' => 'integer', 'minimum' => 1],
+                            'process_number' => ['type' => 'string', 'description' => 'Número do processo tal como o utilizador o diz ou aparece na plataforma (ex.: 5011, GC 5011, LFS.09.011). Preferir este.'],
+                            'process_id' => ['type' => 'integer', 'minimum' => 1, 'description' => 'ID interno do processo, só quando vier de outra ferramenta.'],
                             'period' => ['type' => 'string', 'enum' => ['recent', 'today', 'yesterday', 'explicit', 'since_last_visit']],
                             'source_type' => ['type' => 'string', 'enum' => ['process_email', 'proposal_email_log']],
                             'source_id' => ['type' => 'integer', 'minimum' => 1, 'description' => 'ID de uma fonte local conhecida; nunca inventar IDs.'],
@@ -4586,8 +4658,8 @@ class MidaToolRegistry
                     'name' => \App\Services\Mida\Browser\MidaBrowser::SITE_TOOL,
                     'description' => \App\Services\Mida\Browser\MidaBrowser::webMode()
                         // LF-100716 — modo inteligente: a web inteira, para pedidos de trabalho.
-                        ? 'Abre um site no Chrome do utilizador (extensão da Mida) e, para QUALQUER tarefa de TRABALHO na L&F, lê páginas, segue ligações e descarrega documentos para o computador dele (ex.: documentos de um produto de uma seguradora, uma lei, faturas ou extratos da contabilidade da L&F num programa de faturação como o TOConline, o menu e o contacto de um restaurante para um almoço de trabalho). Só lê e descarrega: nunca escreve, reserva nem paga. Sites com sessão iniciada (bancos, correio, redes sociais) estão bloqueados, exceto os que a L&F autorizou para a função da pessoa (indicados nas instruções); o servidor verifica o acesso, por isso não recuse por falta de autorização: chame a ferramenta. Indique start_url (https; pode ser uma pesquisa, ex.: https://duckduckgo.com/html/?q=..., só com palavras que a pessoa escreveu). A pessoa vê o endereço e carrega em «Abrir» antes de o browser o abrir. Para os documentos da apólice de um cliente, use browser_fetch_policy_documents. Não pede palavras-passe.'
-                        : 'Abre no Chrome do utilizador (extensão da Mida) o site PÚBLICO de uma seguradora da lista aprovada pela L&F e descarrega para o computador dele os documentos públicos de um PRODUTO (Condições Gerais, Informações Pré-contratuais/IPID, Brochura, Ficha de produto). Use quando o utilizador pedir para ir buscar/descarregar os documentos de um produto a um site de seguradora (ex.: «Descarrega os documentos do Real Habitação da Real Vida»). Para os documentos da apólice de um cliente, use browser_fetch_policy_documents. Não precisa de apólice nem de sessão iniciada.',
+                        ? 'Abre um site no Chrome do utilizador (extensão da Mida) e, para QUALQUER tarefa de TRABALHO na L&F, lê páginas, segue ligações e descarrega documentos para o computador dele (ex.: documentos de um produto de uma seguradora, uma lei, faturas ou extratos da contabilidade da L&F num programa de faturação como o TOConline, o menu e o contacto de um restaurante para um almoço de trabalho). Lê, segue ligações e descarrega. '.\App\Services\Mida\Browser\MidaBrowser::CHAT_WRITE_RULE.' Se a pessoa pedir para escrever uma pesquisa e não submeter, chame a ferramenta com esse pedido (o termo vai no request). Sites com sessão iniciada (bancos, correio, redes sociais) estão bloqueados, exceto os que a L&F autorizou para a função da pessoa (indicados nas instruções); o servidor verifica o acesso, por isso não recuse por falta de autorização: chame a ferramenta. Indique start_url (https; pode ser uma pesquisa, ex.: https://duckduckgo.com/html/?q=..., só com palavras que a pessoa escreveu). A pessoa vê o endereço e carrega em «Abrir» antes de o browser o abrir. Para os documentos da apólice de um cliente, use browser_fetch_policy_documents. Não pede palavras-passe.'
+                        : 'Abre no Chrome do utilizador (extensão da Mida) o site PÚBLICO de uma seguradora da lista aprovada pela L&F e descarrega para o computador dele os documentos públicos de um PRODUTO (Condições Gerais, Informações Pré-contratuais/IPID, Brochura, Ficha de produto). Use quando o utilizador pedir para ir buscar/descarregar os documentos de um produto a um site de seguradora (ex.: «Descarrega os documentos do Real Habitação da Real Vida»). Para os documentos da apólice de um cliente, use browser_fetch_policy_documents. Não precisa de apólice nem de sessão iniciada. '.\App\Services\Mida\Browser\MidaBrowser::CHAT_WRITE_RULE,
                     'parameters' => [
                         'type' => 'object', 'required' => ['request'],
                         'properties' => [
@@ -4905,7 +4977,7 @@ class MidaToolRegistry
                 'roles' => self::FINE_VIEW_ROLES,
                 'def' => [
                     'name' => 'get_fine_summary',
-                    'description' => 'Resumo das FINE (Fichas de Informação Normalizada) extraídas de um processo de crédito: banco, cenários com montante, prazo, tipo de taxa, spread, TAN e prestação. Os valores são extraídos automaticamente e carecem de confirmação do gestor de crédito.',
+                    'description' => 'Resumo das FINE (Fichas de Informação Normalizada) extraídas de um processo de crédito: banco, cenários com montante, prazo, tipo de taxa, período e taxa fixa (taxa mista), indexante, spread, TAN e prestação. Os valores são extraídos automaticamente e carecem de confirmação do gestor de crédito.',
                     'parameters' => [
                         'type' => 'object',
                         'properties' => [
@@ -4919,12 +4991,13 @@ class MidaToolRegistry
                 'roles' => '*',
                 'def' => [
                     'name' => 'list_leads',
-                    'description' => 'Lista leads visíveis para o utilizador (as suas / da sua estrutura, mais as que estão no Centro de Leads por atribuir), com estado, interesse, origem, data de criação e último contacto. Cada lead traz `whose`: «sua» (do utilizador), «estrutura» (de alguém da sua estrutura), «centro_de_leads» (disponível no Centro de Leads para quem a apanhar) ou «por_atribuir». Diga «tem»/«as suas leads» só para whose=sua; as do Centro de Leads são «disponíveis no Centro de Leads», nunca do utilizador. Para períodos («esta semana», «este mês») use created_from/created_to em vez de filtrar as datas à mão.',
+                    'description' => 'Lista leads visíveis para o utilizador (as suas / da sua estrutura, mais as que estão no Centro de Leads por atribuir), com estado, interesse, origem, data de criação e último contacto. Cada lead traz `whose`: «sua» (do utilizador), «estrutura» (de alguém da sua estrutura), «centro_de_leads» (disponível no Centro de Leads para quem a apanhar) ou «por_atribuir». Diga «tem»/«as suas leads» só para whose=sua; as do Centro de Leads são «disponíveis no Centro de Leads», nunca do utilizador. Para períodos («esta semana», «este mês») use created_from/created_to em vez de filtrar as datas à mão. `pool` traz as leads do Centro que o utilizador tem ativas e o máximo (active_count/max_active), como o ecrã de Leads.',
                     'parameters' => [
                         'type' => 'object',
                         'properties' => [
                             'status' => ['type' => 'string', 'enum' => ['novo', 'contactado', 'qualificado', 'proposta', 'ganho', 'perdido']],
                             'interest' => ['type' => 'string', 'enum' => ['seguro', 'financiamento', 'imobiliario']],
+                            'source' => ['type' => 'string', 'enum' => ['pessoal', 'centro_lf', 'microsite', 'simulador_credito'], 'description' => 'Origem da lead, como o filtro do quadro de Leads.'],
                             'search' => ['type' => 'string', 'description' => 'Nome, email ou telefone.'],
                             'created_from' => ['type' => 'string', 'description' => 'Só leads criadas nesta data ou depois (AAAA-MM-DD, inclusive).'],
                             'created_to' => ['type' => 'string', 'description' => 'Só leads criadas até esta data (AAAA-MM-DD, inclusive).'],
@@ -4937,7 +5010,7 @@ class MidaToolRegistry
                 'roles' => '*',
                 'def' => [
                     'name' => 'get_leads_pipeline_counts',
-                    'description' => 'Contagem das leads visíveis por estado do funil (novo, contactado, qualificado, proposta, ganho, perdido).',
+                    'description' => 'Contagem das leads visíveis por estado do funil (total/by_status: inclui o Centro de Leads), por de quem são (by_whose) e os números do Relatório de Leads (report: só as suas e da estrutura — novas, em tratamento, ganhas, perdidas, taxa de conversão), e as leads do Centro de Leads que tem ativas face ao máximo (pool: active_count/max_active, como o ecrã de Leads; perguntas «quantas leads do centro tenho ativas / qual é o meu máximo» respondem-se com pool, nunca contando as «novo»). Para «as minhas leads» use report ou by_whose.sua, nunca o total.',
                     'parameters' => ['type' => 'object', 'properties' => (object) []],
                 ],
             ],
