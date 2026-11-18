@@ -110,10 +110,12 @@ test('allowlisted call: greeting, PIN, a platform turn read aloud as plain speec
         m.ws.send(JSON.stringify({ kind: 'AudioData', audioData: { data: Buffer.alloc(640).toString('base64') } }));
         await until(() => rec.pushed === 1);
 
-        // Before the PIN nothing reaches the platform.
+        // Before the PIN nothing reaches the platform; a phrase without digits re-asks, no try spent.
         rec.h.onFinal('quantos processos tenho');
-        await until(() => m.said().includes(LINES.pinRetry));
+        await until(() => m.said().includes(LINES.askPin));
         assert.equal(h.turns.length, 0);
+        rec.h.onFinal('123123'); // one real wrong try
+        await until(() => m.said().includes(LINES.pinRetry));
 
         rec.h.onFinal('quatro, oito, dois, um, nove, três');
         await until(() => m.said().includes(LINES.pinOk));
@@ -263,8 +265,9 @@ test('MED-1: a spoofer calling again and again is locked out after 3 wrong PINs;
             await until(() => [...h.app.calls.values()].every((c) => c.ended));
         }
         // Call 3: its FIRST wrong try is the 3rd of the day → the call ends and the number is locked.
+        const hangupsBefore = h.acsCalls.filter((x) => x.op === 'hangup').length;
         const m = await oneWrongTry(2, '123456');
-        await until(() => h.acsCalls.some((x) => x.op === 'hangup'));
+        await until(() => h.acsCalls.filter((x) => x.op === 'hangup').length > hangupsBefore);
         assert.ok(m.said().includes(LINES.pinFail));
         m.ws.close();
         await until(() => [...h.app.calls.values()].every((c) => c.ended));
@@ -323,4 +326,82 @@ test('LOW-1 voicelive: after the 2nd wrong PIN no 3rd code is checked and no pla
     assert.equal(turns.length, 0);
     assert.deepEqual(failures, ['+351912345678', '+351912345678'], 'each wrong PIN is counted on disk');
     call.close();
+});
+
+test('a2 MED-1: when the worker ends a call itself (media drop, no media, shutdown) the ACS leg is hung up', async () => {
+    const h = await harness();
+    try {
+        await post(`${h.base}/acs/incoming?token=${h.cfg.webhookToken}`, incoming('+351912345678'));
+        await until(() => h.acsCalls.some((c) => c.op === 'answer'));
+        const m = await connectMedia(h.acsCalls.find((c) => c.op === 'answer').transportUrl);
+        await until(() => h.recs.length === 1);
+        m.ws.terminate(); // the media socket drops mid-call
+        await until(() => h.acsCalls.some((c) => c.op === 'hangup' && c.id === 'cc-1'));
+        // No media ever: the answered call is hung up when the 60 s wait expires.
+        await until(() => [...h.app.calls.values()].every((c) => c.ended));
+        await post(`${h.base}/acs/incoming?token=${h.cfg.webhookToken}`, incoming('+351966000111'));
+        await until(() => h.acsCalls.filter((c) => c.op === 'answer').length === 2);
+        const before = h.acsCalls.filter((c) => c.op === 'hangup').length;
+        const [id] = [...h.app.calls.entries()].find(([, c]) => !c.ended);
+        h.app.endCall(id, 'no_media');
+        await until(() => h.acsCalls.filter((c) => c.op === 'hangup').length === before + 1);
+        // ACS said it is over: no second hang-up.
+        await post(`${h.base}/acs/incoming?token=${h.cfg.webhookToken}`, incoming('+351912345678'));
+        await until(() => h.acsCalls.filter((c) => c.op === 'answer').length === 3);
+        const [id3] = [...h.app.calls.entries()].find(([, c]) => !c.ended);
+        const n = h.acsCalls.filter((c) => c.op === 'hangup').length;
+        h.app.endCall(id3, 'disconnected');
+        await sleep(50);
+        assert.equal(h.acsCalls.filter((c) => c.op === 'hangup').length, n);
+    } finally { await h.close(); }
+});
+
+test('a2 MED-2: barge-in stops the WHOLE reply, not only the sentence playing; the next turn plays again', async () => {
+    const { CascadeCall } = await import('../lib/engines/cascade.js');
+    const cfg = loadConfig(baseEnv());
+    const played = [];
+    let speaking = false;
+    let release = null;
+    const player = {
+        get speaking() { return speaking; },
+        play: (pcm) => { played.push(pcm.toString()); speaking = true; return new Promise((r) => { release = () => { speaking = false; r(); }; }); },
+        stop: () => { const was = speaking; release?.(); return was; },
+    };
+    const call = new CascadeCall({
+        cfg, callId: 'b', number: '+351912345678', pin: '482193', guard: { pinFailed: () => false }, budgetSeconds: 120,
+        player, speech: { recognizer: () => ({ push() {}, close() {} }), synth: async (t) => Buffer.from(t) },
+        platform: { turn: async () => ({ reply: 'Primeira frase bem comprida aqui. Segunda frase bem comprida aqui. Terceira frase bem comprida aqui.' }) },
+        hangUp: () => {}, log: () => {}, metric: () => {}, setTimer: setTimeout, clearTimer: clearTimeout, now: Date.now,
+    });
+    call.state = 'open';
+    call.onFinal('conta-me');
+    await until(() => played.includes('Primeira frase bem comprida aqui.'));
+    call.onPartial('espera aí');
+    await sleep(50);
+    assert.deepEqual(played, ['Primeira frase bem comprida aqui.'], 'sentences 2 and 3 never play');
+    call.onFinal('e a agenda?');
+    await until(() => played.length === 2);
+    assert.equal(played[1], 'Primeira frase bem comprida aqui.', 'the next turn speaks again');
+    release();
+    call.close();
+});
+
+test('a2 LOW-5 voicelive: a silent line is hung up', async () => {
+    const handlers = {};
+    const cfg = loadConfig({ ...baseEnv(), CALLS_ENGINE: 'voicelive', VOICELIVE_ENDPOINT: 'https://vl.example.test', VOICELIVE_KEY: 'k', CALLS_SILENCE_HANGUP_SECONDS: '1' });
+    let t = 0;
+    const timers = [];
+    let hung = 0;
+    const call = new VoiceLiveCall({
+        cfg, callId: 's', number: '+351912345678', pin: '482193', guard: { pinFailed: () => false }, budgetSeconds: 120,
+        player: { speaking: false, play: async () => {}, stop: () => false },
+        platform: { turn: async () => ({ reply: 'x' }) },
+        openSocket: () => ({ send() {}, close() {}, on: (ev, fn) => { handlers[ev] = fn; } }),
+        hangUp: () => { hung++; }, log: () => {}, metric: () => {},
+        setTimer: (fn, ms) => { timers.push({ fn, at: t + ms }); return timers.length; }, clearTimer: () => {}, now: () => t,
+    });
+    call.start();
+    handlers.open();
+    for (let i = 0; i < 5 && !hung; i++) { t += 1000; const due = timers.splice(0).filter((x) => x.at <= t); for (const x of due) x.fn(); }
+    assert.equal(hung, 1);
 });

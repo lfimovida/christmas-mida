@@ -89,6 +89,21 @@ export class VoiceLiveCall {
         this.ws.on('close', () => { if (!this.ended) this.finishNow('voicelive_closed'); });
         const budget = this.ctx.budgetSeconds;
         this.timer(() => this.finishNow('limit'), budget * 1000);
+        this.lastActivity = this.ctx.now();
+        this.silenceCheck();
+    }
+
+    // t43 a2 LOW-5: a silent line ends like in the cascade (no speech either way for N seconds).
+    silenceCheck() {
+        const limitMs = this.ctx.cfg.silenceHangupSeconds * 1000;
+        this.timer(() => {
+            if (this.ended) return;
+            if (!this.ctx.player.speaking && this.ctx.now() - this.lastActivity >= limitMs) {
+                this.finishNow('silence');
+                return;
+            }
+            this.silenceCheck();
+        }, Math.min(5000, limitMs));
     }
 
     audio(pcm) {
@@ -105,6 +120,7 @@ export class VoiceLiveCall {
         try { ev = JSON.parse(String(data)); } catch { return; }
         switch (ev.type) {
             case 'input_audio_buffer.speech_started':
+                this.lastActivity = this.ctx.now();
                 // Barge-in: the caller talks over Mida.
                 if (this.ctx.player.speaking) {
                     this.ctx.player.stop();
@@ -114,9 +130,11 @@ export class VoiceLiveCall {
                 break;
             case 'input_audio_buffer.speech_stopped':
                 this.speechStoppedAt = this.ctx.now();
+                this.lastActivity = this.speechStoppedAt;
                 this.firstAudioSeen = false;
                 break;
             case 'response.audio.delta':
+                this.lastActivity = this.ctx.now();
                 if (typeof ev.delta === 'string' && !this.ended) {
                     const first = !this.firstAudioSeen && this.speechStoppedAt !== null;
                     this.firstAudioSeen = true;

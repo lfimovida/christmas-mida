@@ -355,6 +355,26 @@ final class MidaChannelDoorwayTest extends TestCase
         $this->assertSame($this->ceo->id, MidaChannelIdentity::userFor('phone', '+351912345678')?->id);
     }
 
+    public function test_the_link_command_stores_a_phone_number_in_the_e164_form_the_worker_sends(): void
+    {
+        $other = $this->staff('CEO', 'channel-phone-2@synthetic.test');
+        $third = $this->staff('CEO', 'channel-phone-3@synthetic.test');
+        $this->artisan('mida:channel-link', ['email' => $this->ceo->email, 'channel' => 'phone', 'external_id' => '912 345 678'])->assertSuccessful();
+        $this->artisan('mida:channel-link', ['email' => $other->email, 'channel' => 'phone', 'external_id' => '00351 966-000-111'])->assertSuccessful();
+        $this->artisan('mida:channel-link', ['email' => $third->email, 'channel' => 'phone', 'external_id' => '(+351) 21 000 0000'])->assertSuccessful();
+        $this->assertSame($this->ceo->id, MidaChannelIdentity::userFor('phone', '+351912345678')?->id);
+        $this->assertSame($other->id, MidaChannelIdentity::userFor('phone', '+351966000111')?->id);
+        $this->assertSame($third->id, MidaChannelIdentity::userFor('phone', '+351210000000')?->id);
+        $this->assertSame(0, MidaChannelIdentity::where('channel', 'phone')->where('external_id', 'not like', '+%')->count());
+
+        foreach (['12345', 'abc', '+35191234567890123'] as $bad) {
+            $this->artisan('mida:channel-link', ['email' => $this->ceo->email, 'channel' => 'phone', 'external_id' => $bad])->assertFailed();
+        }
+        // Discord ids are left exactly as typed.
+        $this->artisan('mida:channel-link', ['email' => $this->ceo->email, 'channel' => 'discord', 'external_id' => '912345678'])->assertSuccessful();
+        $this->assertSame($this->ceo->id, MidaChannelIdentity::userFor('discord', '912345678')?->id);
+    }
+
     public function test_a_channel_turn_offers_no_write_navigation_or_browser_tool(): void
     {
         $provider = $this->provider()->alwaysAnswers('Ok.');

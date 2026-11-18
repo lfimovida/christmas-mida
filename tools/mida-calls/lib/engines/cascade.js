@@ -1,7 +1,7 @@
 // LF-100390 — cascade engine: Azure STT pt-PT → Mida platform turn (doorway, read-only) → Azure TTS.
 // The call goes: greeting → spoken PIN → open conversation. Mida stops talking when the caller
 // talks over her (barge-in), and the call ends on «adeus», on silence, or at the time budget.
-import { toSpeech, pinMatches } from '../spoken.js';
+import { toSpeech, pinMatches, spokenDigits } from '../spoken.js';
 
 export const LINES = {
     askPin: 'Para continuar, diga o seu código de acesso.',
@@ -46,6 +46,7 @@ export class CascadeCall {
         this.lastHeard = ctx.now();
         this.rec = null;
         this.turnSeq = 0;
+        this.barged = false;
     }
 
     timer(fn, ms) {
@@ -90,7 +91,11 @@ export class CascadeCall {
         this.lastHeard = this.ctx.now();
         // Barge-in: a few real characters while Mida speaks = the caller wants the floor.
         if (text.replace(/\W/g, '').length >= 3 && this.ctx.player.speaking) {
-            if (this.ctx.player.stop()) this.ctx.metric({ kind: 'barge_in' });
+            if (this.ctx.player.stop()) {
+                // t43 a2 MED-2: the WHOLE reply stops, not only the sentence that was playing.
+                this.barged = true;
+                this.ctx.metric({ kind: 'barge_in' });
+            }
         }
     }
 
@@ -106,6 +111,13 @@ export class CascadeCall {
     }
 
     checkPin(text) {
+        // t43 a2 LOW-3: «Olá?» over the greeting has no digits: ask again, no try spent (3 at most).
+        if (spokenDigits(text) === '') {
+            this.noDigits = (this.noDigits ?? 0) + 1;
+            if (this.noDigits > 3) this.finish(LINES.pinFail, 'pin_no_digits');
+            else this.say(LINES.askPin);
+            return;
+        }
         if (pinMatches(text, this.ctx.pin)) {
             this.state = 'open';
             this.ctx.metric({ kind: 'pin', ok: true });
@@ -124,6 +136,7 @@ export class CascadeCall {
         this.busy = true;
         // Phrases said while the previous turn ran go together as one question.
         const batch = this.pending.splice(0);
+        this.barged = false; // a new turn: its reply may play
         const text = batch.map((b) => b.text).join(' ');
         const heardAt = batch[batch.length - 1].heardAt;
         const seq = ++this.turnSeq;
@@ -159,7 +172,7 @@ export class CascadeCall {
         let first = true;
         for (let i = 0; i < parts.length; i++) {
             const pcm = await next;
-            if (this.ended || this.pending.length) return; // the caller already moved on
+            if (this.ended || this.pending.length || this.barged) return; // the caller already moved on
             next = i + 1 < parts.length ? this.ctx.speech.synth(parts[i + 1]) : null;
             await this.ctx.player.play(pcm, { onFirstAudio: first ? onFirstAudio : null });
             first = false;

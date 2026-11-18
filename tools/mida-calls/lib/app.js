@@ -81,6 +81,11 @@ export function createApp(deps) {
         if (unrecorded > 0) guard.record(unrecorded);
         metric(callId, { kind: 'call', seconds: Math.round(seconds), why });
         log(`call ${callId} ended (${why}, ${Math.round(seconds)} s)`);
+        // t43 a2 MED-1: whenever WE end the call (media dropped, no media, shutdown, answer failed),
+        // the ACS leg is hung up too, or the line stays open, keeps billing and the one-call rule breaks.
+        if (why !== 'disconnected' && why !== 'hangup' && c.callConnectionId) {
+            Promise.resolve().then(() => acs.hangUp(c.callConnectionId)).catch((e) => log(`hangup ${callId} (${why}): ${e.message}`));
+        }
         setTimer(() => calls.delete(callId), 5000);
     }
 
