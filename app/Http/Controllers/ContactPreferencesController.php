@@ -3,7 +3,10 @@
 namespace App\Http\Controllers;
 
 use App\Models\ClientContactConsent;
+use App\Models\LeadDeletion;
 use App\Models\Policyholder;
+use App\Services\TeamWhatsApp\TeamWhatsApp;
+use App\Support\PhoneNumber;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -29,8 +32,10 @@ class ContactPreferencesController extends Controller
             'token' => $token,
             'firstName' => $this->firstName($holder),
             'insuranceName' => $insuranceName,
-            'email' => $holder->email,
-            'phone' => $holder->phone_number,
+            // Masked: the page is reached by link alone, so a forwarded or
+            // leaked link must not reveal the full address and number.
+            'email' => LeadDeletion::maskEmail($holder->email),
+            'phone' => $this->maskedPhone($holder->phone_number),
             'questions' => ClientContactConsent::CLIENT_QUESTIONS,
             'answers' => $current,
             // Who gave the answers shown: the client's own earlier choice reads
@@ -78,6 +83,15 @@ class ContactPreferencesController extends Controller
         return Policyholder::where('contact_preferences_token', $token)
             ->with('insuranceProposal.insuranceType')
             ->firstOrFail();
+    }
+
+    private function maskedPhone(?string $phone): ?string
+    {
+        if (trim((string) $phone) === '') {
+            return null;
+        }
+
+        return TeamWhatsApp::masked(PhoneNumber::toE164($phone) ?? $phone);
     }
 
     private function firstName(Policyholder $holder): ?string

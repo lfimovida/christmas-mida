@@ -149,7 +149,10 @@ class InsuranceContactConsentTest extends TestCase
             ->assertInertia(fn ($page) => $page
                 ->component('Public/ContactPreferences')
                 ->where('firstName', 'Tomador')
-                ->where('email', self::CLIENT_EMAIL)
+                // Masked: a forwarded link must not hand over the client's
+                // full address and number (the page needs no more to be recognised).
+                ->where('email', 't***3@example.invalid')
+                ->where('phone', '+351 9•• ••• 678')
                 ->where('answers.email', true)
                 ->where('answers.whatsapp', false)
                 ->where('answeredByClient', false)
