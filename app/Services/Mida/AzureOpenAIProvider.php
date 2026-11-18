@@ -913,7 +913,7 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
                 if (! empty($choice['finish_reason'])) {
                     $finishReason = $choice['finish_reason'];
                     $finished = true;
-                } elseif ((is_string($delta['content'] ?? null) && $delta['content'] !== '') || ! empty($delta['tool_calls'])) {
+                } elseif (self::contentParts($delta['content'] ?? null)['text'] !== '' || ! empty($delta['tool_calls'])) {
                     // More of the answer after a finish_reason (a tool call
                     // streamed after «stop»): only a later terminal frame closes it.
                     $finished = false;
@@ -921,15 +921,20 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
 
                 // DeepSeek on Fireworks streams its hidden reasoning as
                 // reasoning_content: only its size is noted, it is not used.
+                // LF-101073: Mistral Large streams `content` as a list of parts
+                // («thinking», then «text»); one frame can carry both, so the text
+                // part of that frame is the first word of the answer.
+                $parts = self::contentParts($delta['content'] ?? null);
                 $reasoning = $delta['reasoning_content'] ?? $delta['reasoning'] ?? null;
-                if (is_string($reasoning) && $reasoning !== '') {
+                $reasoning = (is_string($reasoning) ? $reasoning : '') . $parts['thinking'];
+                if ($reasoning !== '') {
                     $this->attempt['first_reasoning_at'] ??= microtime(true);
                     $this->attempt['reasoning_chars'] += mb_strlen($reasoning);
                     $this->phase = 'stream';
                 }
 
-                $text = $delta['content'] ?? null;
-                if (is_string($text) && $text !== '') {
+                $text = $parts['text'];
+                if ($text !== '') {
                     $this->attempt['first_content_at'] ??= microtime(true);
                     $this->attempt['content_chars'] += mb_strlen($text);
                     $this->phase = 'stream';
@@ -1017,12 +1022,47 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
         }
 
         return [
-            'content' => $message['content'] ?? null,
+            // LF-101073: a list of parts (Mistral Large) is its «text» parts; the reasoning is dropped.
+            'content' => is_array($message['content'] ?? null)
+                ? (($text = self::contentParts($message['content'])['text']) !== '' ? $text : null)
+                : ($message['content'] ?? null),
             'tool_calls' => $toolCalls,
             'finish_reason' => $choice['finish_reason'] ?? '',
             'prompt_tokens' => (int) ($usage['prompt_tokens'] ?? 0),
             'completion_tokens' => (int) ($usage['completion_tokens'] ?? 0),
             'total_tokens' => (int) ($usage['total_tokens'] ?? 0),
         ];
+    }
+
+    /**
+     * LF-101073 — `content` as the OpenAI dialect allows it: a string, or a list
+     * of parts. Parts of type «text» are the answer; «thinking» parts (Mistral
+     * Large, each with its own list of text parts) are reasoning, never shown.
+     * Anything else (images, unknown types) is ignored.
+     *
+     * @return array{text: string, thinking: string}
+     */
+    private static function contentParts(mixed $content): array
+    {
+        if (is_string($content)) {
+            return ['text' => $content, 'thinking' => ''];
+        }
+        $text = '';
+        $thinking = '';
+        foreach (is_array($content) ? $content : [] as $part) {
+            if (! is_array($part)) {
+                continue;
+            }
+            if (($part['type'] ?? null) === 'text' && is_string($part['text'] ?? null)) {
+                $text .= $part['text'];
+            } elseif (($part['type'] ?? null) === 'thinking') {
+                $inner = $part['thinking'] ?? null;
+                foreach (is_string($inner) ? [['text' => $inner]] : (is_array($inner) ? $inner : []) as $piece) {
+                    $thinking .= is_array($piece) && is_string($piece['text'] ?? null) ? $piece['text'] : '';
+                }
+            }
+        }
+
+        return ['text' => $text, 'thinking' => $thinking];
     }
 }
