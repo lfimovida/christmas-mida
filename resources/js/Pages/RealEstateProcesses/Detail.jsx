@@ -19,7 +19,7 @@ import SocialPostsCard from "@/Components/RealEstateProcesses/SocialPostsCard";
 import OffersCard from "@/Components/RealEstateProcesses/OffersCard";
 import CpcvCard from "@/Components/RealEstateProcesses/CpcvCard";
 import CreditAnalysisCard from "@/Components/RealEstateProcesses/CreditAnalysisCard";
-import { PRIORITY_META, PRIORITY_ORDER, formatPrice, formatArea, stageOptionState, hasReachedStage, formatPercent } from "@/lib/realEstateProcess";
+import { PRIORITY_META, PRIORITY_ORDER, formatAskingPrice, formatArea, stageOptionState, hasReachedStage, formatPercent } from "@/lib/realEstateProcess";
 import { Button } from "@/Components/ui/button";
 import TeamWhatsAppPanel from "@/Components/TeamWhatsApp/TeamWhatsAppPanel";
 
@@ -556,7 +556,7 @@ function HouseCard({ process, permissions }) {
                         <Input label="Morada" value={form.location} onChange={(v) => setForm({ ...form, location: v })} disabled={!editing} />
                         <Input label="Localidade" value={form.city} onChange={(v) => setForm({ ...form, city: v })} disabled={!editing} />
                         <Input label="Freguesia / Zona" value={form.district} onChange={(v) => setForm({ ...form, district: v })} disabled={!editing} />
-                        <Input label="Preço (€)" type={editing ? "number" : "text"} step="0.01" value={editing ? form.price : formatPrice(house.price)} onChange={(v) => setForm({ ...form, price: v })} disabled={!editing} />
+                        <Input label="Preço (€)" type={editing ? "number" : "text"} step="0.01" value={editing ? form.price : formatAskingPrice(house.price)} onChange={(v) => setForm({ ...form, price: v })} disabled={!editing} />
                         <div className="grid grid-cols-3 gap-3">
                             <Input label="Área Bruta" type={editing ? "number" : "text"} value={editing ? form.area : formatArea(house.area)} onChange={(v) => setForm({ ...form, area: v })} disabled={!editing} />
                             <Input label="Quartos" type="number" min="0" value={form.bedrooms} onChange={(v) => setForm({ ...form, bedrooms: v })} disabled={!editing} />
