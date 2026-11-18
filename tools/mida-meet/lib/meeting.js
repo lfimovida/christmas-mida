@@ -825,8 +825,15 @@ export class Meeting {
         if (this.meta.greeted || !this.avatars.size || !(this.recordingLive || IN_CALL.has(this.meta.status))) return;
         this.meta.greeted = true;
         this.save();
+        // LF-101083 (André 18/11): in a controlled meeting the chat join notice already says who she is
+        // and that the meeting is recorded (joinNotice), so she no longer speaks a greeting on entering.
+        // Legacy meetings have no chat notice: the spoken greeting stays their only recording notice.
+        if (this.captureControl) {
+            this.decision('greet', { reason: 'chat join notice only, no spoken greeting', spoken: false });
+            return;
+        }
         this.greetTimer = setTimeout(() => { this.greetTimer = null; this.enqueueSpeak(config.greeting); }, 2500);
-        this.decision('greet', { reason: 'avatar page connected and recording live' });
+        this.decision('greet', { reason: 'avatar page connected and recording live', spoken: true });
     }
 
     // ---------- proactive hints (chat only, never spoken) ----------
