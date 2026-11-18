@@ -72,7 +72,7 @@ final class MidaProvenance
             }
 
             $display = match ($tool) {
-                'get_process' => self::rowDisplay([$decoded['number'] ?? null, $decoded['stage'] ?? null, $decoded['priority'] ?? null]),
+                'get_process' => self::rowDisplay([$decoded['number'] ?? null, $decoded['stage'] ?? null, $decoded['priority_label'] ?? $decoded['priority'] ?? null]),
                 'get_current_user' => self::rowDisplay([$decoded['name'] ?? null]),
                 default => '',
             };
@@ -83,7 +83,7 @@ final class MidaProvenance
         $sources = [];
         if ($tool === 'list_processes') {
             $sources[] = ['proposal_id' => null, 'deterministic' => true,
-                'content' => 'Foram encontrados '.(int) ($decoded['total_matching'] ?? 0).' processos; apresentados '.count($decoded['processes'] ?? []).'.'];
+                'content' => self::processCountLine((int) ($decoded['total_matching'] ?? 0), count($decoded['processes'] ?? []))];
         }
         foreach ($decoded[$collection] ?? [] as $row) {
             $id = match ($tool) {
@@ -103,7 +103,7 @@ final class MidaProvenance
                     : ($tool === 'list_notifications' ? self::rowDisplay([$row['type'] ?? null, data_get($row, 'data.message')]) : ''),
                 'content' => $tool === 'list_processes'
                     ? '- '.implode(' — ', array_filter(array_map(static fn ($value) => str_replace(["\r", "\n"], ' ', (string) $value),
-                        [$row['number'] ?? $id, $row['stage'] ?? null, $row['priority'] ?? null, $row['assigned_to'] ?? null])))
+                        [$row['number'] ?? $id, $row['stage'] ?? null, $row['priority_label'] ?? $row['priority'] ?? null, $row['assigned_to'] ?? null])))
                     : json_encode([$collection => [$row]], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)];
         }
 
@@ -264,5 +264,19 @@ final class MidaProvenance
         }
 
         return $ids[0] ?? 0;
+    }
+
+    /** LF-101078: pt-PT count line for list_processes (singular/plural, no «1 processos»). */
+    public static function processCountLine(int $total, int $shown): string
+    {
+        if ($total <= 0) {
+            return 'Não foram encontrados processos.';
+        }
+        $line = $total === 1 ? 'Foi encontrado 1 processo' : 'Foram encontrados '.$total.' processos';
+        if ($shown < $total) {
+            $line .= $shown === 1 ? '; mostra-se 1' : '; mostram-se '.$shown;
+        }
+
+        return $line.'.';
     }
 }

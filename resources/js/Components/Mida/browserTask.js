@@ -43,6 +43,9 @@ export function observationFrom(response) {
         web: snap.web === true,
         links: Array.isArray(snap.links) ? snap.links.slice(0, 300).map((l) => ({ n: l.n, text: String(l.text ?? "").slice(0, 120), href: typeof l.href === "string" ? l.href.slice(0, 2048) : null, kind: l.kind === "postback" ? "postback" : "href", ...(l.kind === "postback" && typeof l.target === "string" ? { target: l.target.slice(0, 200) } : {}) })) : [],
     };
+    // LF-100715: the fields Mida may type into (label and kind, never a value) and whether the page asks for a login.
+    obs.fields = Array.isArray(snap.fields) ? snap.fields.slice(0, 30).map((f) => ({ f: f.f, label: String(f.label ?? "").slice(0, 80), type: String(f.type ?? "text").slice(0, 20) })) : [];
+    obs.login = snap.login === true;
     if (r.download && typeof r.download === "object") {
         obs.download = { filename: String(r.download.filename ?? "").slice(0, 200), size: Number(r.download.size) || 0, state: String(r.download.state ?? "") };
     }
@@ -98,6 +101,16 @@ export async function runBrowserTask(action, { post, send = sendToExtension, onS
         } else if (next.type === "fetch") {
             onStatus(`A descarregar «${next.label || "documento"}»…`);
             response = await send("fetch", { n: next.n, allowPostback: next.allow_postback === true, hosts: next.hosts, web: next.web === true, ...allow(next) }, { timeoutMs: 90000 });
+        } else if (next.type === "type") {
+            // LF-100715: one field of the last snapshot; the extension never presses Enter nor submits.
+            onStatus(`A escrever em «${next.label || "campo"}»…`);
+            response = await send("type", { f: next.f, text: String(next.text ?? ""), hosts: next.hosts, web: next.web === true, ...allow(next) });
+        } else if (next.type === "scroll") {
+            onStatus("A percorrer a página…");
+            response = await send("scroll", { direction: next.direction === "up" ? "up" : "down", hosts: next.hosts, web: next.web === true, ...allow(next) });
+        } else if (next.type === "back") {
+            onStatus("A voltar à página anterior…");
+            response = await send("back", { hosts: next.hosts, web: next.web === true, ...allow(next) });
         } else {
             response = await send("snapshot");
         }

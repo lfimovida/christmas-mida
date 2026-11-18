@@ -33,7 +33,8 @@ npx playwright show-report           # relatório HTML da última corrida
 | `E2E_MICROSITE_SLUG` | Slug do microsite do Consultor de escrita (na staging). |
 | `E2E_<PAPEL>_EMAIL` / `_PASSWORD` | Conta só-leitura por papel (DEV). Lista dos 21 papéis em `e2e/helpers/env.ts`. |
 | `E2E_WRITE_<PAPEL>_EMAIL` / `_PASSWORD` | Conta de escrita por papel (staging). |
-| `E2E_EXPECT_INSURER` | `0` aceita o painel de erro da seguradora nos simuladores de seguros (staging sem credenciais Real Vida). Por omissão exige resultados. |
+| `E2E_REAL_INSURER` | `1` (SÓ numa demonstração combinada) faz os 4 testes «formulário até aos resultados» dos simuladores de seguros submeterem uma cotação real (chama a Real Vida). Por omissão o POST é respondido no navegador com dados sintéticos e uma guarda prova que nada chega ao servidor. Desligado no nightly. |
+| `E2E_EXPECT_INSURER` | Só com `E2E_REAL_INSURER=1`: `0` aceita o painel de erro da seguradora (staging sem credenciais Real Vida). Por omissão exige resultados. |
 
 **Passwords entre aspas**: um `#` sem aspas começa um comentário no dotenv.
 Papel sem par email/password = os testes desse papel são **saltados** (com a
@@ -65,6 +66,19 @@ Decisão do André (28/09): **ler no DEV, gravar na staging.**
   LeadCaptureService junta leads do mesmo dono pelo telefone).
 - O aviso de cookies fica respondido com «rejeitar não essenciais» em todos
   os testes: Google Ads / Meta Pixel nunca carregam.
+
+## Links públicos do cliente (LF-100873)
+
+`write/publico/links-cliente.spec.ts` abre, sem sessão, `/publico/docs`,
+`/publico/escolha` e `/publico/cpcv-imobiliario` (aberto, fechado, usado,
+expirado). Os processos sintéticos vêm de `e2e/seed/seed-staging-client-links.php`
+(corrido pelo `seed-staging.sh`, que grava os tokens em
+`e2e/.auth/client-links.json`). **`E2E_CLIENT_LINKS_FILE` tem de apontar para
+esse JSON**: sem ele, ou com o ficheiro em falta, a spec FALHA (nunca salta).
+A spec consome dois processos (escolhe um banco, envia um CPCV): volta a correr
+o seed antes de repetir. O seed também corre num servidor local de teste
+(`APP_URL` 127.0.0.1/localhost, `APP_ENV=local`, base local): `php
+e2e/seed/seed-staging-client-links.php` lido do stdin, com `E2E_LINKS_OUT`.
 
 ## Contas de teste (`e2e/seed/`)
 
@@ -262,3 +276,31 @@ de ser recusadas. Só se abrem — nada é gravado.
 As leads são apagadas pela própria suite (Gestora de Crédito). Processos de
 crédito e simulações não têm apagamento na UI: ficam na staging com o nome
 «E2E …». Para os ver: Centro de Leads / Processos de Crédito → pesquisar «E2E».
+
+### Registos sintéticos das páginas de detalhe (LF-100898, parte B)
+
+`e2e/seed/seed-staging.sh` corre também `seed-staging-detail-pages.php`, que
+repõe (idempotente, achados por marcador, recusa se houver duplicados) um
+registo de cada página de detalhe com id ou token — imobiliário, ticket,
+notícia, manual, reunião e fonte da Mida, agendamento e tentativa da academia,
+RGPD de crédito e de imobiliário — e escreve ids e tokens em
+`e2e/.auth/detail-pages.json`. A spec `write/detalhes/detalhes-corrigidos.spec.ts`
+lê-o por `E2E_DETAIL_PAGES_FILE` (sem ele, falha). Os dois tokens públicos de
+RGPD são novos a cada corrida do seed. Tudo `@invalid.example`, sem email, sem
+chamadas ao Recall/Azure.
+
+Contas de que depende (o seed recusa se faltarem): o Formando, o Formador, a
+Gestora de Crédito (dona do processo RGPD de crédito) e o Consultor Imobiliário
+(dono do processo e do consentimento de imobiliário) — as de escrita do
+`.env.e2e` (`E2E_WRITE_TRAINEE/TRAINER/CREDIT_MANAGER/REAL_ESTATE_AGENT_EMAIL`),
+senão `e2e+trainee@`, `e2e+trainer@`, `e2e+creditmanager@`, `e2e+realestateagent@`.
+O seed também recusa se a integração ProjectsTasks estiver ligada na app. A autora sintética `e2e+detalhes@` não tem papéis de propósito:
+um segundo titular de CreditManager anularia a Super Gestora e mudaria a
+atribuição de processos nas specs seguintes.
+
+O que o seed muda em contas existentes: cria a ficha de formador
+(`academy_trainers`) do `e2e+trainer@` se não houver — é o que abre
+`/academia/formador/*` e os `formador/*/criar` da matriz de fumo (#1233) — e o
+registo de formando do `e2e+trainee@` só se faltar. A reunião da Mida só abre a
+um CEO e só enquanto a definição `mida_meeting_roles` da staging incluir CEO
+(dado do dump, não código).
