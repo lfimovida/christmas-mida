@@ -2332,7 +2332,10 @@ class MidaToolRegistry
             ]) + ['process_versions' => [$proposal->id => $versions[$proposal->id] ?? 0]];
         }
 
-        $fields = ['tipo_cenario', 'montante_credito', 'prazo_meses', 'tipo_taxa', 'spread', 'tan', 'prestacao'];
+        // A «mista» FINE (fixed period, then index + spread) needs the fixed
+        // period's length and rate and the index to be explained at all.
+        $fields = ['tipo_cenario', 'montante_credito', 'prazo_meses', 'tipo_taxa', 'taxa_fixa_meses',
+            'taxa_fixa_taxa', 'indexante', 'spread', 'tan', 'prestacao'];
 
         // LF-100541: each stored field is {value, raw, basis, …} under
         // `extracted` (FineFieldMapper::normalize), never a top-level key —
@@ -4960,7 +4963,7 @@ class MidaToolRegistry
                 'roles' => self::FINE_VIEW_ROLES,
                 'def' => [
                     'name' => 'get_fine_summary',
-                    'description' => 'Resumo das FINE (Fichas de Informação Normalizada) extraídas de um processo de crédito: banco, cenários com montante, prazo, tipo de taxa, spread, TAN e prestação. Os valores são extraídos automaticamente e carecem de confirmação do gestor de crédito.',
+                    'description' => 'Resumo das FINE (Fichas de Informação Normalizada) extraídas de um processo de crédito: banco, cenários com montante, prazo, tipo de taxa, período e taxa fixa (taxa mista), indexante, spread, TAN e prestação. Os valores são extraídos automaticamente e carecem de confirmação do gestor de crédito.',
                     'parameters' => [
                         'type' => 'object',
                         'properties' => [

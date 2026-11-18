@@ -126,6 +126,49 @@ class MidaRoundTwoChatTest extends TestCase
         $this->assertSame('Pode criar uma lead na plataforma.', $follow->fresh()->content);
     }
 
+    /**
+     * LF-100884 — DEV 15/11 (TeamDirector, NationalCoordinator): a process list
+     * with no match ended the turn with nothing to show, and the person read
+     * «Não consegui gerar uma resposta». With no row there is no server-owned
+     * presentation: the model gets the empty result and answers.
+     */
+    public function test_an_empty_process_list_lets_the_model_answer(): void
+    {
+        $user = $this->staff('CEO', 'empty-list@synthetic.test');
+        $chat = MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
+        $provider = new class implements MidaProvider
+        {
+            public int $calls = 0;
+
+            public array $inputs = [];
+
+            public function name(): string
+            {
+                return 'fake';
+            }
+
+            public function chat(array $messages, array $tools = []): array
+            {
+                $this->inputs[] = $messages;
+                if (++$this->calls === 1) {
+                    return ['content' => '', 'tool_calls' => [
+                        ['id' => 'list', 'name' => 'list_processes', 'arguments' => '{"stage":"Análise Bancária"}'],
+                    ], 'finish_reason' => 'tool_calls', 'total_tokens' => 1];
+                }
+
+                return ['content' => 'Não encontrei processos em análise no banco.', 'tool_calls' => [], 'finish_reason' => 'stop', 'total_tokens' => 1];
+            }
+        };
+        $this->app->instance(MidaProvider::class, $provider);
+
+        $answer = app(MidaChatService::class)->send($chat, $user, 'Que processos estão em análise no banco?');
+
+        $this->assertSame(2, $provider->calls);
+        $this->assertSame('Não encontrei processos em análise no banco.', $answer->content);
+        $this->assertStringContainsString('total_matching', json_encode($provider->inputs[1]));
+        $this->assertSame(0, DB::table('mida_message_proposals')->where('mida_message_id', $answer->id)->count());
+    }
+
     public function test_stream_stops_after_conversation_is_deleted_between_deltas(): void
     {
         $user = $this->staff('CEO', 'cancel@synthetic.test');
