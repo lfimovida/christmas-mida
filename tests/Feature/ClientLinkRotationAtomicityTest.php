@@ -479,4 +479,76 @@ class ClientLinkRotationAtomicityTest extends \Tests\TestCase
         $email = $kind === 'credit' ? $holder->fresh()->email : $process->fresh()->owner_email;
         $this->assertSame('corrected-during-request@invalid.example', $email);
     }
+
+    public static function withdrawalKinds(): array
+    {
+        return ['credit' => ['credit'], 'owner' => ['owner']];
+    }
+
+    /**
+     * The rotation keeps the consent row and the code is keyed by that row and the
+     * address, so the code the holder gets at the corrected address is the one a
+     * request loaded before the correction would check. That request must answer
+     * 404 before the check, or it spends the holder's code.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('withdrawalKinds')]
+    public function test_a_withdrawal_loaded_before_correction_cannot_spend_the_new_address_code(string $kind): void
+    {
+        \Illuminate\Support\Facades\Notification::fake();
+        $newEmail = 'corrected-during-request@invalid.example';
+        if ($kind === 'credit') {
+            $process = $this->makeCreditProcess();
+            (new \App\Models\ProposalStatus)->forceFill(['slug' => 'funding-rgpd-rejected', 'name' => 'Recusado RGPD', 'business_sector_id' => 2])->save();
+            $consent = $this->signedConsent($process, $this->holder($process, true));
+            $model = \App\Models\ProposalRgpdConsent::class;
+            $route = 'public.rgpd.reject';
+        } else {
+            $process = $this->ownerProcess();
+            $consent = $process->activeRgpdConsent();
+            $model = \App\Models\RealEstateRgpdConsent::class;
+            $route = 'public.real-estate-rgpd.withdraw';
+        }
+        $consent->update(['signed_at' => now(), 'client_nif' => '123456789']);
+        $oldToken = $consent->token;
+        // The holder's code for the corrected address (keyed by row + address only).
+        $this->assertNull(\App\Services\RgpdWithdrawalCode::send($consent, $newEmail, null, null, $kind === 'owner', ''));
+        $code = null;
+        \Illuminate\Support\Facades\Notification::assertSentOnDemand(\App\Notifications\RgpdWithdrawalCodeNotification::class, function ($n) use (&$code) {
+            $code = $n->logData()['code'];
+
+            return true;
+        });
+        $interleaved = false;
+        $model::retrieved(function ($loaded) use ($kind, $process, $consent, $newEmail, &$interleaved): void {
+            if ($interleaved || $loaded->id !== $consent->id) {
+                return;
+            }
+            $interleaved = true;
+            auth()->setUser($this->ceo);
+            try {
+                if ($kind === 'credit') {
+                    $holder = $this->holder($process, true);
+                    app(\App\Http\Controllers\ProcessManagementController::class)->updateAccountHolder(\Illuminate\Http\Request::create('/', 'PATCH',
+                        ['name' => $holder->name, 'email' => $newEmail, 'phone' => $holder->phone_number]), (string) $process->id, (string) $holder->id);
+                } else {
+                    app(\App\Http\Controllers\RealEstateProcessController::class)->updateOwner(\Illuminate\Http\Request::create('/', 'PATCH',
+                        ['owner_name' => $process->owner_name, 'owner_email' => $newEmail, 'owner_phone' => $process->owner_phone]), (string) $process->id);
+                }
+            } finally {
+                auth()->logout();
+            }
+        });
+
+        $this->post(route($route, ['token' => $oldToken]), ['code' => $code])->assertNotFound();
+        $this->assertTrue($interleaved);
+        $this->assertNull($consent->fresh()->rejected_at);
+        $this->assertSame(0, DB::table('rgpd_withdrawal_requests')->where('consent_id', $consent->id)->count());
+
+        $newToken = $consent->fresh()->token;
+        $this->assertNotSame($oldToken, $newToken);
+        $this->post(route($route, ['token' => $newToken]), ['code' => $code])->assertRedirect()->assertSessionHasNoErrors();
+        $kind === 'credit'
+            ? $this->assertNotNull($consent->fresh()->rejected_at)
+            : $this->assertSame(1, DB::table('rgpd_withdrawal_requests')->where('consent_id', $consent->id)->count());
+    }
 }

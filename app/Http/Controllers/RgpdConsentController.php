@@ -485,6 +485,10 @@ class RgpdConsentController extends Controller
                 || RgpdConsentWithdrawalService::isAnonymised($consent)
                 || RgpdConsentWithdrawalService::hasPendingErasure((int) $consent->proposal_id);
             $address = $this->withdrawalCodeAddress($consent);
+            // LF-100646: o token relido antes da confirmação. A rotação mantém a
+            // linha, e o código vai pela linha e pelo endereço: um pedido lido antes
+            // da correção gastava o código que o titular recebeu no endereço novo.
+            abort_unless(hash_equals((string) ProposalRgpdConsent::whereKey($consent->id)->value('token'), $token), 404);
 
             // LF-100646: os dois caminhos levam o token do link, para a retirada
             // falhar (404) se uma correção de email o rodar a meio do pedido.
