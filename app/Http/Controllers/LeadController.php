@@ -553,6 +553,10 @@ class LeadController extends Controller
             'person',
             'simulations:id,lead_id,user_id,is_public,assigned_id,simulation_type,premium_total,capital,wants_contact,created_at',
         ]);
+        // LF-1806 — Simulation::viewableBy reads $simulation->lead; with two or
+        // more simulations that is a lazy load (LazyLoadingViolationException
+        // outside production, a query per row in it). It is this lead.
+        $lead->simulations->each(fn ($s) => $s->setRelation('lead', $lead));
 
         $scopeIds = $this->scopeIds($user);
         $marketingState = $lead->isFromCreditSimulator()

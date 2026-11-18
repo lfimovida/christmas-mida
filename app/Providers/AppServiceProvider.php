@@ -79,6 +79,13 @@ class AppServiceProvider extends ServiceProvider
             fn () => \App\Services\Mida\MidaProviderFactory::forFeature(\App\Services\Mida\MidaProviderFactory::AZURE_ONLY)
         );
 
+        // LF-1465 — a transcrição das notas de voz do WhatsApp (Azure Speech);
+        // os testes trocam-no por um falso.
+        $this->app->bind(
+            \App\Services\Speech\SpeechTranscriber::class,
+            \App\Services\Speech\AzureSpeechTranscriber::class
+        );
+
         // LF-1558 — o Estúdio de Marketing desenha pelo Azure OpenAI; os testes
         // ligam um falso a este contrato.
         $this->app->bind(
@@ -162,15 +169,15 @@ class AppServiceProvider extends ServiceProvider
         // Falhar só deixa o formulário a pedir o que falta.
         $this->app->when(\App\Services\Academy\CitizenCardReader::class)
             ->needs(\App\Services\Mida\Contracts\MidaProvider::class)
-            ->give(fn () => match (config('services.mida.provider', 'azure')) {
-                default => new \App\Services\Mida\AzureOpenAIProvider(
-                    maxTokens: 400,
-                    rateLimitMaxAttempts: 1,
-                    temperature: 0.0,
-                    responseFormat: ['type' => 'json_object'],
-                    requestTimeoutSeconds: \App\Services\Academy\CitizenCardReader::REQUEST_TIMEOUT_SECONDS,
-                ),
-            });
+            // LF-1846 (t40 a1 MED) — the same setting as the shared CC reader it
+            // extends: MIDA_VISION_CC_* moves both, never one without the other.
+            ->give(fn () => \App\Services\Mida\MidaProviderFactory::forFeature('vision_cc', [
+                'maxTokens' => 400,
+                'rateLimitMaxAttempts' => 1,
+                'temperature' => 0.0,
+                'responseFormat' => ['type' => 'json_object'],
+                'requestTimeoutSeconds' => \App\Services\Academy\CitizenCardReader::REQUEST_TIMEOUT_SECONDS,
+            ]));
 
         // LF-1556 — o leitor partilhado do CC na emissão de propostas: o mesmo
         // deployment, temperatura 0 e JSON mode, dados sensíveis (nada do pedido
@@ -179,29 +186,28 @@ class AppServiceProvider extends ServiceProvider
         // formulário por preencher à mão.
         $this->app->when(\App\Services\CitizenCard\CitizenCardReader::class)
             ->needs(\App\Services\Mida\Contracts\MidaProvider::class)
-            ->give(fn () => new \App\Services\Mida\AzureOpenAIProvider(
-                maxTokens: 500,
-                rateLimitBudgetSeconds: 0,
-                rateLimitMaxAttempts: 1,
-                temperature: 0.0,
-                responseFormat: ['type' => 'json_object'],
-                requestTimeoutSeconds: 30,
-                sensitiveData: true,
-            ));
+            // LF-1846 — Azure unless MIDA_VISION_CC_PROVIDER/MODEL say otherwise.
+            ->give(fn () => \App\Services\Mida\MidaProviderFactory::forFeature('vision_cc', [
+                'maxTokens' => 500,
+                'rateLimitBudgetSeconds' => 0,
+                'rateLimitMaxAttempts' => 1,
+                'temperature' => 0.0,
+                'responseFormat' => ['type' => 'json_object'],
+                'requestTimeoutSeconds' => 30,
+                'sensitiveData' => true,
+            ]));
 
         // LF-100211 (decisão André, 11/09) — o rascunho do relatório gasta a
         // mesma quota por minuto que a FINE (costuma ser gerado logo a seguir a
         // aplicá-la), por isso espera pelo 429 com a mesma política longa. O
         // limite de resposta e a temperatura continuam os da Mida.
-        // LF-100059 — também fica no Azure (dados da FINE, fora deste cartão).
+        // LF-100059 — Azure por omissão (dados da FINE); LF-1846: MIDA_FINE_REPORT_*.
         $this->app->when(\App\Services\Fine\FineReportWriter::class)
             ->needs(\App\Services\Mida\Contracts\MidaProvider::class)
-            ->give(fn () => match (config('services.mida.provider', 'azure')) {
-                default => new \App\Services\Mida\AzureOpenAIProvider(
-                    rateLimitBudgetSeconds: (int) config('services.fine.rate_limit_budget_seconds'),
-                    rateLimitMaxAttempts: (int) config('services.fine.rate_limit_max_attempts'),
-                ),
-            });
+            ->give(fn () => \App\Services\Mida\MidaProviderFactory::forFeature('fine_report', [
+                'rateLimitBudgetSeconds' => (int) config('services.fine.rate_limit_budget_seconds'),
+                'rateLimitMaxAttempts' => (int) config('services.fine.rate_limit_max_attempts'),
+            ]));
     }
 
     /**
@@ -233,6 +239,10 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('api', function (Request $request) {
             return Limit::perMinute(60)->by($request->user()?->id ?: $request->ip());
         });
+
+        // LF-1465 — «Transcrever» (cada chamada ao Azure custa dinheiro): 20/min por
+        // utilizador, contador só desta rota.
+        RateLimiter::for('whatsapp-transcribe', fn (Request $request) => Limit::perMinute(20)->by('whatsapp-transcribe:' . ($request->user()?->id ?? $request->ip())));
 
         // Public, unauthenticated form + simulator endpoints. These have no auth
         // and (for the simulators) no CSRF, so they are the widest-open door on
@@ -468,8 +478,15 @@ class AppServiceProvider extends ServiceProvider
                 throw new \Illuminate\Http\Exceptions\ThrottleRequestsException('Too Many Attempts.', null, $headers);
             }
 
-            return back()->withErrors([
-                'file' => 'Estás a enviar muitos ficheiros seguidos. Espera um minuto e carrega os restantes.',
+            // LF-1835 — no pedido de documentos, volta à página do pedido e não
+            // ao `back()`: sem Referer, o «anterior» pode ser o PDF aberto
+            // noutro separador, e o aviso perdia-se a caminho do ficheiro.
+            $to = str_starts_with((string) $request->route()?->getName(), 'public.docs.')
+                ? redirect()->route('public.docs.show', ['token' => $request->route('token')])
+                : back();
+
+            return $to->withErrors([
+                'file' => 'Está a enviar muitos ficheiros seguidos. Aguarde um minuto e carregue os restantes.',
             ]);
         };
         RateLimiter::for('public-token-upload', fn (Request $request) => [
@@ -529,6 +546,23 @@ class AppServiceProvider extends ServiceProvider
             Limit::perMinute(120)->by('mida-meet-token:'.hash('sha256', (string) $request->bearerToken())),
             Limit::perMinute(600)->by('mida-meet-ip:'.$request->ip()),
         ]);
+
+        // LF-1843 — a porta de canais da Mida: 20 turnos/10 min por conta externa
+        // (canal + id) e 200/dia por utilizador ligado — só para pedidos com a
+        // assinatura certa, para quem não tem a chave não gastar o balde de uma
+        // conta verdadeira — e um teto por IP para tudo o resto.
+        RateLimiter::for('mida-channel-inbound', function (Request $request) {
+            $limits = [Limit::perMinute(300)->by('mida-channel-ip:'.$request->ip())];
+            $who = \App\Http\Controllers\MidaChannelInboundController::signedAccount($request);
+            if ($who !== null) {
+                $limits[] = Limit::perMinutes(10, 20)->by('mida-channel:'.hash('sha256', $who['channel'].'|'.$who['account']));
+                if ($who['user_id'] !== null) {
+                    $limits[] = Limit::perDay(200)->by('mida-channel-user:'.$who['user_id']);
+                }
+            }
+
+            return $limits;
+        });
 
         // LF-100445 — o worker dos vídeos de formação devolve um resultado por
         // vídeo (poucos por minuto). Mesmo desenho do de cima: por token e por IP.
@@ -594,6 +628,10 @@ class AppServiceProvider extends ServiceProvider
             // LF-324 — gravar e importar os rascunhos da emissão na conta.
             'proposal-drafts-store' => 30,
             'proposal-drafts-import' => 60,
+            // LF-100389 — escrever na conversa WhatsApp das equipas (os 60/minuto do throttle:60,1).
+            'team-whatsapp' => 60,
+            // LF-1772 fatia 2 — o cliente dá / retira o consentimento de gravação (página pública).
+            'team-recording-consent' => 20,
         ] as $name => $perMinute) {
             RateLimiter::for($name, fn (Request $request) => Limit::perMinute($perMinute)
                 ->by($request->user()?->id ?: $request->ip()));
