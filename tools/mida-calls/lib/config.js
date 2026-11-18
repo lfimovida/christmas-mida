@@ -1,5 +1,5 @@
 // LF-100390 — every setting of the calls worker, read once from the environment.
-// The worker refuses to start with an unsafe or incomplete setup (no allowlist, no PIN,
+// The worker refuses to start with an unsafe or incomplete setup (no allowlist, no PIN per number,
 // no public URL, no doorway key): a prototype that answers phones must fail closed.
 
 export const ENGINES = ['cascade', 'voicelive'];
@@ -29,16 +29,26 @@ export function loadConfig(env = process.env) {
     const engine = (env.CALLS_ENGINE || 'cascade').trim();
     if (!ENGINES.includes(engine)) errors.push(`CALLS_ENGINE must be one of ${ENGINES.join('|')}`);
 
-    const allowed = (env.CALLS_ALLOWED_NUMBERS || '').split(',').map((s) => s.trim()).filter(Boolean);
-    const allowlist = allowed.map((n) => normalizePhone(n));
-    if (!allowlist.length) errors.push('CALLS_ALLOWED_NUMBERS is required (comma-separated internal test phones)');
-    if (allowlist.some((n) => n === null)) errors.push('CALLS_ALLOWED_NUMBERS has an entry that is not a phone number');
+    // «+351912345678=482193,+351966000111=771204»: each internal test phone with ITS OWN PIN.
+    // Caller ID can be spoofed, so the number alone never reads a user's data, and a PIN bound
+    // to one number means a tester who knows his PIN cannot be answered as another tester (t44 a1 MED-2).
+    const entries = (env.CALLS_ALLOWED_NUMBERS || '').split(',').map((s) => s.trim()).filter(Boolean);
+    const pins = new Map();
+    for (const entry of entries) {
+        const [rawNumber, rawPin = ''] = entry.split('=');
+        const number = normalizePhone(rawNumber);
+        const pin = rawPin.trim();
+        if (!number) errors.push('CALLS_ALLOWED_NUMBERS has an entry that is not a phone number');
+        else if (!/^\d{6,8}$/.test(pin)) errors.push('CALLS_ALLOWED_NUMBERS: every number needs its own PIN of 6-8 digits (+351…=123456)');
+        else if (pins.has(number)) errors.push('CALLS_ALLOWED_NUMBERS: a number is listed twice');
+        else pins.set(number, pin);
+    }
+    if (!entries.length) errors.push('CALLS_ALLOWED_NUMBERS is required (comma-separated +351…=PIN)');
+    if (new Set(pins.values()).size !== pins.size) errors.push('CALLS_ALLOWED_NUMBERS: two numbers share a PIN');
     // André 18/11: internal tests only. Two phones in the plan; a short list keeps it a prototype.
-    if (allowlist.length > 5) errors.push('CALLS_ALLOWED_NUMBERS: at most 5 numbers in the prototype');
-
-    // Caller ID can be spoofed: an allowlisted number alone is not enough to read a user's data.
-    const pin = (env.CALLS_PIN || '').trim();
-    if (!/^\d{4,8}$/.test(pin)) errors.push('CALLS_PIN must be 4-8 digits (spoken by the caller before any platform turn)');
+    if (entries.length > 5) errors.push('CALLS_ALLOWED_NUMBERS: at most 5 numbers in the prototype');
+    if (env.CALLS_PIN) errors.push('CALLS_PIN is gone: give each number its own PIN in CALLS_ALLOWED_NUMBERS');
+    const allowlist = [...pins.keys()];
 
     const publicUrl = (env.CALLS_PUBLIC_URL || '').trim().replace(/\/+$/, '');
     if (!/^https:\/\/[^/]+/.test(publicUrl) && env.CALLS_ALLOW_HTTP !== '1') errors.push('CALLS_PUBLIC_URL must be an https:// URL');
@@ -53,8 +63,12 @@ export function loadConfig(env = process.env) {
         webhookToken,
         engine,
         allowlist,
-        pin,
+        pins,
         pinTries: 2,
+        // Wrong PINs per number per Lisbon day, across calls, before that number is refused until
+        // the next day (t44 a1 MED-1: a spoofer could otherwise call again and again).
+        maxPinFailuresPerDay: 3,
+        usageFlushMs: 30_000,
         dailyMinutes: int(env.CALLS_DAILY_MINUTES, 30),
         maxCallSeconds: int(env.CALLS_MAX_CALL_SECONDS, 300),
         silenceHangupSeconds: int(env.CALLS_SILENCE_HANGUP_SECONDS, 45),

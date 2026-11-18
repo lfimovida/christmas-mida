@@ -106,7 +106,7 @@ export class CascadeCall {
     }
 
     checkPin(text) {
-        if (pinMatches(text, this.ctx.cfg.pin)) {
+        if (pinMatches(text, this.ctx.pin)) {
             this.state = 'open';
             this.ctx.metric({ kind: 'pin', ok: true });
             this.say(LINES.pinOk);
@@ -114,7 +114,8 @@ export class CascadeCall {
         }
         this.pinTries++;
         this.ctx.metric({ kind: 'pin', ok: false });
-        if (this.pinTries >= this.ctx.cfg.pinTries) this.finish(LINES.pinFail, 'pin');
+        const locked = this.ctx.guard.pinFailed(this.ctx.number);
+        if (locked || this.pinTries >= this.ctx.cfg.pinTries) this.finish(LINES.pinFail, 'pin');
         else this.say(LINES.pinRetry);
     }
 

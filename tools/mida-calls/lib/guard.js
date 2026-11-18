@@ -6,7 +6,8 @@ import path from 'node:path';
 import { normalizePhone } from './config.js';
 
 export class CallGuard {
-    constructor({ allowlist, dailyMinutes, maxCallSeconds, dataDir, now = () => new Date() }) {
+    constructor({ allowlist, dailyMinutes, maxCallSeconds, dataDir, maxPinFailuresPerDay = 3, now = () => new Date() }) {
+        this.maxPinFailures = maxPinFailuresPerDay;
         this.allow = new Set(allowlist);
         this.dailySeconds = dailyMinutes * 60;
         this.maxCallSeconds = maxCallSeconds;
@@ -24,14 +25,33 @@ export class CallGuard {
     read() {
         try {
             const s = JSON.parse(fs.readFileSync(this.file, 'utf8'));
-            if (typeof s.day === 'string' && Number.isFinite(s.seconds)) return s;
+            if (typeof s.day === 'string' && Number.isFinite(s.seconds)) return { pinFailures: {}, ...s };
         } catch { /* first run or unreadable: start at zero for today */ }
-        return { day: this.day(), seconds: 0 };
+        return { day: this.day(), seconds: 0, pinFailures: {} };
     }
 
     roll() {
         const d = this.day();
-        if (this.state.day !== d) this.state = { day: d, seconds: 0 };
+        if (this.state.day !== d) this.state = { day: d, seconds: 0, pinFailures: {} };
+    }
+
+    save() {
+        const tmp = `${this.file}.tmp`;
+        fs.writeFileSync(tmp, JSON.stringify(this.state));
+        fs.renameSync(tmp, this.file);
+    }
+
+    /** One wrong PIN for this number, kept on disk; true when the number is now locked for today. */
+    pinFailed(number) {
+        this.roll();
+        this.state.pinFailures[number] = (this.state.pinFailures[number] ?? 0) + 1;
+        this.save();
+        return this.pinLocked(number);
+    }
+
+    pinLocked(number) {
+        this.roll();
+        return (this.state.pinFailures[number] ?? 0) >= this.maxPinFailures;
     }
 
     /** → { ok:true, number } | { ok:false, reason } for an IncomingCall `from`. */
@@ -41,6 +61,7 @@ export class CallGuard {
         if (!number) return { ok: false, reason: 'no_caller_id' };
         if (!this.allow.has(number)) return { ok: false, reason: 'not_allowlisted' };
         this.roll();
+        if (this.pinLocked(number)) return { ok: false, reason: 'pin_locked' };
         if (this.remainingSeconds() < 30) return { ok: false, reason: 'daily_cap' };
         return { ok: true, number };
     }
@@ -58,9 +79,7 @@ export class CallGuard {
     record(seconds) {
         this.roll();
         this.state.seconds += Math.max(0, Math.ceil(seconds));
-        const tmp = `${this.file}.tmp`;
-        fs.writeFileSync(tmp, JSON.stringify(this.state));
-        fs.renameSync(tmp, this.file);
+        this.save();
     }
 }
 

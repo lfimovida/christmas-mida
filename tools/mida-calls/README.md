@@ -17,8 +17,9 @@ that the answer will be spoken.
 ## Safety (fail closed)
 - Numbers outside `CALLS_ALLOWED_NUMBERS` (≤ 5) are **rejected without answering**: none of their
   audio is processed. Any caller that isn't a phone number is rejected too.
-- Caller ID can be spoofed, so the caller must say the PIN (`CALLS_PIN`) before any platform turn;
-  2 wrong tries end the call.
+- Caller ID can be spoofed, so the caller must say the PIN of THAT number (6-8 digits, one per number,
+  never shared) before any platform turn; 2 wrong tries end the call, and 3 wrong PINs in a Lisbon day
+  (counted on disk, across calls and restarts) refuse that number until the next day.
 - One call at a time (a second caller gets busy). Daily cap `CALLS_DAILY_MINUTES` (default 30) is kept
   on disk; each call is capped at `CALLS_MAX_CALL_SECONDS` (default 300) and ends after
   `CALLS_SILENCE_HANGUP_SECONDS` (45) of silence. The Azure budget (50 €/month) only sends alerts; these caps stop calls.
@@ -29,7 +30,7 @@ that the answer will be spoken.
 
 ## Settings
 `ACS_ENDPOINT`, `ACS_KEY` (ACS access key), `CALLS_PUBLIC_URL` (https, reachable by ACS),
-`CALLS_WEBHOOK_TOKEN` (≥ 24 chars), `CALLS_ALLOWED_NUMBERS`, `CALLS_PIN` (4-8 digits),
+`CALLS_WEBHOOK_TOKEN` (≥ 24 chars), `CALLS_ALLOWED_NUMBERS` (`+351…=PIN,+351…=PIN`, ≤ 5),
 `MIDA_PLATFORM_URL`, `MIDA_CHANNEL_DOORWAY_KEY` (= the platform's `MIDA_CHANNEL_DOORWAY_KEY`, doorway enabled),
 `AZURE_SPEECH_KEY`, `AZURE_SPEECH_REGION`, `AZURE_SPEECH_VOICE` (pt-PT-RaquelNeural);
 for `voicelive`: `VOICELIVE_ENDPOINT`, `VOICELIVE_KEY`, `VOICELIVE_MODEL` (gpt-realtime).
@@ -42,4 +43,6 @@ ACS side: an Event Grid subscription on the ACS resource, event `IncomingCall`, 
 `npm test` runs everything with fakes (HTTP + WebSocket for real). `scripts/fake-call.mjs` plays ACS
 and the caller (an Azure pt-PT voice saying the `--say` lines) against a real local worker and saves
 Mida's audio as a WAV; `--stub-platform` answers without the platform. Usage at the top of the script.
-Say the PIN with pauses («quatro, oito, dois, um»): Azure writes it as 4821.
+Say the PIN with pauses («quatro, oito, dois, um, nove, três»): Azure writes it as digits.
+On disk (`usage.json`): today's seconds, written every 30 s during a call, and today's wrong PINs per number.
+Open (LOW-2 of the first review): the worker shares `MIDA_CHANNEL_DOORWAY_KEY` with the OpenClaw doorway; a key per door needs a platform config change (follow-up).

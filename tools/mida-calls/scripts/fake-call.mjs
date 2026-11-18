@@ -6,12 +6,12 @@
 //
 //   1. start the worker pointed at this script's fake ACS:
 //        ACS_ENDPOINT=http://127.0.0.1:47811 ACS_KEY=ZmFrZQ== CALLS_PUBLIC_URL=http://127.0.0.1:3000 \
-//        CALLS_ALLOW_HTTP=1 CALLS_ALLOWED_NUMBERS=+351900000001 CALLS_PIN=4821 CALLS_WEBHOOK_TOKEN=<24+ chars> \
+//        CALLS_ALLOW_HTTP=1 CALLS_ALLOWED_NUMBERS=+351900000001=482193 CALLS_WEBHOOK_TOKEN=<24+ chars> \
 //        AZURE_SPEECH_KEY=… MIDA_PLATFORM_URL=… MIDA_CHANNEL_DOORWAY_KEY=… node server.js
 //      (with --stub-platform: MIDA_PLATFORM_URL=http://127.0.0.1:47812 MIDA_CHANNEL_DOORWAY_KEY=stub-key)
-//   Say the PIN with pauses («O meu código é quatro, oito, dois, um.»): run together, Azure STT returns nothing.
+//   Say the PIN with pauses («O meu código é quatro, oito, dois, um, nove, três.»): run together, Azure STT returns nothing.
 //   2. AZURE_SPEECH_KEY=… CALLS_WEBHOOK_TOKEN=<same> node scripts/fake-call.mjs \
-//        --say "quatro oito dois um" --say "Quantos processos tenho em análise?" [--stub-platform]
+//        --say "O meu código é quatro, oito, dois, um, nove, três." --say "Quantos processos tenho em análise?" [--stub-platform]
 import http from 'node:http';
 import crypto from 'node:crypto';
 import fs from 'node:fs';

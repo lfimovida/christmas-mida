@@ -90,11 +90,16 @@ test('config fails closed', () => {
     assert.doesNotThrow(() => loadConfig(baseEnv()));
     const cfg = loadConfig(baseEnv());
     assert.deepEqual(cfg.allowlist, ['+351912345678', '+351966000111']);
+    assert.equal(cfg.pins.get('+351966000111'), '771204', 'each number has its own PIN');
     assert.equal(cfg.sampleRate, 16000);
     for (const [k, v, re] of [
         ['CALLS_ALLOWED_NUMBERS', '', /CALLS_ALLOWED_NUMBERS is required/],
         ['CALLS_ALLOWED_NUMBERS', 'abc', /not a phone number/],
-        ['CALLS_PIN', '12', /CALLS_PIN/],
+        ['CALLS_ALLOWED_NUMBERS', '+351912345678', /its own PIN of 6-8 digits/],
+        ['CALLS_ALLOWED_NUMBERS', '+351912345678=4821', /its own PIN of 6-8 digits/],
+        ['CALLS_ALLOWED_NUMBERS', '+351912345678=482193,+351966000111=482193', /share a PIN/],
+        ['CALLS_ALLOWED_NUMBERS', '+351912345678=482193,912345678=771204', /listed twice/],
+        ['CALLS_PIN', '482193', /CALLS_PIN is gone/],
         ['CALLS_PUBLIC_URL', 'http://x', /https/],
         ['CALLS_WEBHOOK_TOKEN', 'short', /at least 24/],
         ['CALLS_ENGINE', 'gpt', /CALLS_ENGINE/],
@@ -172,4 +177,18 @@ test('platform doorway: signed body, phone channel, refuses an unsigned answer',
     await assert.rejects(unsigned.turn({ account: '+1', text: 't', callId: 'c' }), /not signed/);
     const err = createPlatformClient({ url: 'https://lf', doorwayKey: key, fetchImpl: reply(503, { error: 'assistant_failed' }) });
     await assert.rejects(err.turn({ account: '+1', text: 't', callId: 'c' }), /assistant_failed/);
+});
+
+test('guard: wrong PINs are counted per number across calls and lock it until the next Lisbon day', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mida-calls-pin-'));
+    let now = new Date('2026-11-18T10:00:00Z');
+    const mk = () => new CallGuard({ allowlist: ['+351912345678', '+351966000111'], dailyMinutes: 30, maxCallSeconds: 300, dataDir: dir, now: () => now });
+    const g = mk();
+    assert.equal(g.pinFailed('+351912345678'), false);
+    assert.equal(g.pinFailed('+351912345678'), false);
+    assert.equal(mk().pinFailed('+351912345678'), true, 'third failure, counted from disk by a restarted worker');
+    assert.equal(mk().admit('+351912345678').reason, 'pin_locked');
+    assert.equal(mk().admit('+351966000111').ok, true, 'the other number is not locked');
+    now = new Date('2026-11-19T00:10:00Z');
+    assert.equal(mk().admit('+351912345678').ok, true, 'new day, unlocked');
 });

@@ -141,15 +141,21 @@ export class VoiceLiveCall {
         let args = {};
         try { args = JSON.parse(rawArgs || '{}'); } catch { /* empty args */ }
         let output;
+        // Once the call is ending (PIN refused, goodbye) no tool runs any more (t44 a1 LOW-1).
+        if (this.ending || this.ended) return;
         if (name === 'verificar_codigo') {
-            if (pinMatches(String(args.codigo ?? ''), this.ctx.cfg.pin)) {
+            if (this.verified) {
+                output = { ok: true };
+            } else if (pinMatches(String(args.codigo ?? ''), this.ctx.pin)) {
                 this.verified = true;
                 output = { ok: true };
                 this.ctx.metric({ kind: 'pin', ok: true });
             } else {
                 this.pinTries++;
                 this.ctx.metric({ kind: 'pin', ok: false });
-                if (this.pinTries >= this.ctx.cfg.pinTries) {
+                const locked = this.ctx.guard.pinFailed(this.ctx.number);
+                if (locked || this.pinTries >= this.ctx.cfg.pinTries) {
+                    this.ending = true;
                     output = { ok: false, instrucao: 'Diga que o código não está certo e que vai terminar a chamada.' };
                     this.timer(() => this.finishNow('pin'), 6000);
                 } else {
@@ -171,6 +177,7 @@ export class VoiceLiveCall {
                 }
             }
         } else if (name === 'terminar_chamada') {
+            this.ending = true;
             output = { ok: true, instrucao: 'Despeça-se numa frase curta.' };
             this.timer(() => this.finishNow('goodbye'), 4000);
         } else {

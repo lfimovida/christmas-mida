@@ -73,10 +73,12 @@ export function createApp(deps) {
         if (!c || c.ended) return;
         c.ended = true;
         clearTimer(c.expiry);
+        clearTimer(c.flushTimer);
         c.engine?.close();
         try { c.ws?.close(); } catch { /* already closed */ }
         const seconds = c.connectedAt ? (now() - c.connectedAt) / 1000 : 0;
-        if (seconds > 0) guard.record(seconds);
+        const unrecorded = seconds - (c.recordedMs ?? 0) / 1000;
+        if (unrecorded > 0) guard.record(unrecorded);
         metric(callId, { kind: 'call', seconds: Math.round(seconds), why });
         log(`call ${callId} ended (${why}, ${Math.round(seconds)} s)`);
         setTimer(() => calls.delete(callId), 5000);
@@ -123,7 +125,7 @@ export function createApp(deps) {
     function startEngine(callId, c, ws) {
         const player = new Player({ send: (frame) => { if (ws.readyState === 1) ws.send(frame); }, sampleRate: cfg.sampleRate, setTimer, clearTimer, now });
         const ctx = {
-            cfg, callId, number: c.number, player, speech, platform, openSocket,
+            cfg, callId, number: c.number, pin: cfg.pins.get(c.number), guard, player, speech, platform, openSocket,
             budgetSeconds: guard.budgetForCall(),
             hangUp: () => hangUp(callId),
             log: (m) => log(`call ${callId}: ${m}`),
@@ -132,6 +134,15 @@ export function createApp(deps) {
         };
         c.engine = cfg.engine === 'voicelive' ? new VoiceLiveCall(ctx) : new CascadeCall(ctx);
         c.connectedAt = c.connectedAt ?? now();
+        c.recordedMs = 0;
+        // Minutes go to disk while the call runs (t44 a1 LOW-3): a crash mid-call still counts them.
+        const flush = () => {
+            if (c.ended) return;
+            guard.record((now() - c.connectedAt - c.recordedMs) / 1000);
+            c.recordedMs = now() - c.connectedAt;
+            c.flushTimer = setTimer(flush, cfg.usageFlushMs);
+        };
+        c.flushTimer = setTimer(flush, cfg.usageFlushMs);
         c.engine.start();
     }
 

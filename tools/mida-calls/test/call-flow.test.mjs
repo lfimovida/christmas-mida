@@ -115,7 +115,7 @@ test('allowlisted call: greeting, PIN, a platform turn read aloud as plain speec
         await until(() => m.said().includes(LINES.pinRetry));
         assert.equal(h.turns.length, 0);
 
-        rec.h.onFinal('quatro oito dois um');
+        rec.h.onFinal('quatro, oito, dois, um, nove, três');
         await until(() => m.said().includes(LINES.pinOk));
 
         rec.h.onFinal('Quantos processos tenho em análise?');
@@ -147,8 +147,8 @@ test('two wrong PINs end the call; a second call while one is active hears busy'
 
         const m = await connectMedia(h.acsCalls.find((c) => c.op === 'answer').transportUrl);
         await until(() => h.recs.length === 1);
-        h.recs[0].h.onFinal('1111');
-        h.recs[0].h.onFinal('2222');
+        h.recs[0].h.onFinal('111111');
+        h.recs[0].h.onFinal('222222');
         await until(() => h.acsCalls.some((c) => c.op === 'hangup'));
         assert.ok(m.said().includes(LINES.pinFail));
         assert.equal(h.turns.length, 0);
@@ -166,7 +166,7 @@ test('barge-in: the caller talking over Mida sends StopAudio', async () => {
         const m = await connectMedia(h.acsCalls.find((c) => c.op === 'answer').transportUrl);
         await until(() => h.recs.length === 1);
         const rec = h.recs[0];
-        rec.h.onFinal('4821');
+        rec.h.onFinal('482193');
         rec.h.onFinal('conta-me tudo');
         await until(() => h.turns.length === 1);
         await sleep(200);
@@ -185,7 +185,7 @@ test('platform down: Mida says the fallback line, the call goes on', async () =>
         await until(() => h.acsCalls.some((c) => c.op === 'answer'));
         const m = await connectMedia(h.acsCalls.find((c) => c.op === 'answer').transportUrl);
         await until(() => h.recs.length === 1);
-        h.recs[0].h.onFinal('4821');
+        h.recs[0].h.onFinal('482193');
         h.recs[0].h.onFinal('e a agenda?');
         await until(() => m.said().includes(LINES.error));
         assert.equal(h.acsCalls.filter((c) => c.op === 'hangup').length, 0);
@@ -212,7 +212,7 @@ test('voicelive: platform tool refused until the PIN tool matched; tool output g
     const cfg = loadConfig({ ...baseEnv(), CALLS_ENGINE: 'voicelive', VOICELIVE_ENDPOINT: 'https://vl.example.test', VOICELIVE_KEY: 'k' });
     let hung = 0;
     const call = new VoiceLiveCall({
-        cfg, callId: 'c1', number: '+351912345678', budgetSeconds: 120,
+        cfg, callId: 'c1', number: '+351912345678', pin: '482193', budgetSeconds: 120, guard: { pinFailed: () => false },
         player: { speaking: false, play: async () => {}, stop: () => true },
         platform: { turn: async (t) => { turns.push(t); return { reply: '**Dois** processos.' }; } },
         openSocket: (url, headers) => { assert.match(url, /^wss:\/\/vl\.example\.test\/voice-live\/realtime\?api-version=2025-10-01&model=gpt-realtime$/); assert.equal(headers['api-key'], 'k'); return socket; },
@@ -228,11 +228,99 @@ test('voicelive: platform tool refused until the PIN tool matched; tool output g
     await call.onEvent(JSON.stringify({ type: 'response.function_call_arguments.done', call_id: 't1', name: 'perguntar_plataforma', arguments: '{"pergunta":"processos"}' }));
     assert.match(out().erro, /não foi verificado/);
     assert.equal(turns.length, 0);
-    await call.onEvent(JSON.stringify({ type: 'response.function_call_arguments.done', call_id: 't2', name: 'verificar_codigo', arguments: '{"codigo":"4 8 2 1"}' }));
+    await call.onEvent(JSON.stringify({ type: 'response.function_call_arguments.done', call_id: 't2', name: 'verificar_codigo', arguments: '{"codigo":"4 8 2 1 9 3"}' }));
     assert.equal(out().ok, true);
     await call.onEvent(JSON.stringify({ type: 'response.function_call_arguments.done', call_id: 't3', name: 'perguntar_plataforma', arguments: '{"pergunta":"processos"}' }));
     assert.equal(out().resposta, 'Dois processos.');
     assert.equal(turns[0].account, '+351912345678');
     call.close();
     assert.equal(hung, 0);
+});
+
+test('MED-1: a spoofer calling again and again is locked out after 3 wrong PINs; MED-2: another number\'s PIN does not open this one', async () => {
+    const h = await harness();
+    try {
+        const call = async () => {
+            const before = h.acsCalls.length;
+            await post(`${h.base}/acs/incoming?token=${h.cfg.webhookToken}`, incoming('+351912345678'));
+            await until(() => h.acsCalls.length > before);
+            return h.acsCalls.at(-1);
+        };
+        // Calls 1 and 2: one wrong try each (call 1 uses the OTHER tester's PIN, 771204), then hang up:
+        // the per-call limit of 2 is never reached, which is how a spoofer would go about it.
+        const oneWrongTry = async (i, code) => {
+            const a = await call();
+            assert.equal(a.op, 'answer', `call ${i + 1} answered`);
+            const m = await connectMedia(a.transportUrl);
+            await until(() => h.recs.length === i + 1);
+            h.recs[i].h.onFinal(code);
+            return m;
+        };
+        for (const [i, code] of ['771204', '000000'].entries()) {
+            const m = await oneWrongTry(i, code);
+            await until(() => m.said().includes(LINES.pinRetry));
+            m.ws.close();
+            await until(() => [...h.app.calls.values()].every((c) => c.ended));
+        }
+        // Call 3: its FIRST wrong try is the 3rd of the day → the call ends and the number is locked.
+        const m = await oneWrongTry(2, '123456');
+        await until(() => h.acsCalls.some((x) => x.op === 'hangup'));
+        assert.ok(m.said().includes(LINES.pinFail));
+        m.ws.close();
+        await until(() => [...h.app.calls.values()].every((c) => c.ended));
+        // Call 4: refused before answering, nothing processed.
+        const a = await call();
+        assert.equal(a.op, 'reject');
+        assert.equal(h.turns.length, 0);
+    } finally { await h.close(); }
+});
+
+test('LOW-3: minutes are written to disk while the call runs, the end adds only the rest', async () => {
+    const h = await harness();
+    h.cfg.usageFlushMs = 300;
+    try {
+        const usage = () => { try { return JSON.parse(fs.readFileSync(path.join(h.cfg.dataDir, 'usage.json'), 'utf8')).seconds; } catch { return 0; } };
+        await post(`${h.base}/acs/incoming?token=${h.cfg.webhookToken}`, incoming('+351912345678'));
+        await until(() => h.acsCalls.some((c) => c.op === 'answer'));
+        const m = await connectMedia(h.acsCalls.find((c) => c.op === 'answer').transportUrl);
+        await until(() => h.recs.length === 1);
+        const c = [...h.app.calls.values()][0];
+        c.connectedAt -= 40_000; // the call has been going for 40 s
+        await until(() => usage() >= 40, 2000);
+        const during = usage();
+        m.ws.close();
+        await until(() => c.ended);
+        assert.ok(usage() - during <= 2, `end of call adds only the unrecorded rest (${during} → ${usage()})`);
+    } finally { await h.close(); }
+});
+
+test('LOW-1 voicelive: after the 2nd wrong PIN no 3rd code is checked and no platform turn runs', async () => {
+    const sent = [];
+    const handlers = {};
+    const socket = { send: (s) => sent.push(JSON.parse(s)), close() {}, on: (ev, fn) => { handlers[ev] = fn; } };
+    const turns = [];
+    const cfg = loadConfig({ ...baseEnv(), CALLS_ENGINE: 'voicelive', VOICELIVE_ENDPOINT: 'https://vl.example.test', VOICELIVE_KEY: 'k' });
+    const failures = [];
+    const call = new VoiceLiveCall({
+        cfg, callId: 'c2', number: '+351912345678', pin: '482193', budgetSeconds: 120,
+        guard: { pinFailed: (n) => { failures.push(n); return false; } },
+        player: { speaking: false, play: async () => {}, stop: () => true },
+        platform: { turn: async (t) => { turns.push(t); return { reply: 'x' }; } },
+        openSocket: () => socket, hangUp: () => {}, log: () => {}, metric: () => {},
+        setTimer: setTimeout, clearTimer: clearTimeout, now: Date.now,
+    });
+    call.start();
+    handlers.open();
+    const tool = (id, name, a) => call.onEvent(JSON.stringify({ type: 'response.function_call_arguments.done', call_id: id, name, arguments: JSON.stringify(a) }));
+    await tool('a', 'verificar_codigo', { codigo: '111111' });
+    await tool('b', 'verificar_codigo', { codigo: '222222' });
+    const outputs = () => sent.filter((s) => s.type === 'conversation.item.create').length;
+    assert.equal(outputs(), 2);
+    await tool('c', 'verificar_codigo', { codigo: '482193' });
+    await tool('d', 'perguntar_plataforma', { pergunta: 'processos' });
+    assert.equal(outputs(), 2, 'tools ignored once the call is ending');
+    assert.equal(call.verified, false);
+    assert.equal(turns.length, 0);
+    assert.deepEqual(failures, ['+351912345678', '+351912345678'], 'each wrong PIN is counted on disk');
+    call.close();
 });
