@@ -711,11 +711,13 @@ class MidaChatService
         // A turn where only business tools ran (a filed document, a process
         // note) is not a memory turn: its «guardado/registei» is that tool's.
         // LF-101081: an EMPTY reply after remember/forget is rewritten too (F2).
-        if ($memoryToolRan && ($final['content'] ?? null) === null) {
+        // Only a memory-only turn: with a business tool too, an empty reply keeps
+        // the fallback rather than a memory line that hides the other result.
+        if ($memoryToolRan && ! $otherToolRan && ($final['content'] ?? null) === null) {
             $final['content'] = '';
         }
         if (! $emailMode && ! $this->meetingTurn && is_string($final['content'] ?? null)
-            && ($final['content'] !== '' || $memoryToolRan) && ($memoryToolRan || ! $otherToolRan)) {
+            && ($final['content'] !== '' || ($memoryToolRan && ! $otherToolRan)) && ($memoryToolRan || ! $otherToolRan)) {
             $rewritten = MidaMemoryClaims::rewrite(
                 $final['content'], $userText, $forgottenCount, $rememberedValues,
                 ($forgottenCount > 0 || MidaMemoryClaims::forgetRequest($userText)) && app(MidaMemoryService::class)->all($user)->isNotEmpty(),

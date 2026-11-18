@@ -255,6 +255,23 @@ class MidaForgetForRealTest extends TestCase
         $this->assertSame('Esqueci essa preferência. Não tenho nenhuma preferência guardada sobre o formato.', $reply->content);
     }
 
+    /** t40 a2 LOW 1 on #1527: remember + a business tool, empty reply → the fallback, not a memory line. */
+    public function test_an_empty_reply_on_a_mixed_turn_keeps_the_fallback(): void
+    {
+        $user = $this->staff('CEO', 'empty-mixed@synthetic.test');
+        $this->actingAs($user);
+        $chat = MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
+        $this->provider()
+            ->willCallTool('remember', ['key' => 'tratamento', 'value' => 'Tratar por tu.'])
+            ->willCallTool('get_current_user', [], 'call_2')
+            ->willAnswer('');
+
+        $reply = app(MidaChatService::class)->send($chat, $user, 'Lembra-te, para as próximas conversas: trata-me por tu. E quem sou eu?');
+
+        $this->assertSame('Tratar por tu.', MidaMemory::where('user_id', $user->id)->value('value'));
+        $this->assertSame('Não consegui gerar uma resposta. Tente reformular a pergunta.', $reply->content);
+    }
+
     private function fixture(string $tag): array
     {
         $user = $this->staff('CEO', $tag.'-forget-real@synthetic.test');
