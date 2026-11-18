@@ -21,6 +21,7 @@ import CpcvCard from "@/Components/RealEstateProcesses/CpcvCard";
 import CreditAnalysisCard from "@/Components/RealEstateProcesses/CreditAnalysisCard";
 import { PRIORITY_META, PRIORITY_ORDER, formatPrice, formatArea, stageOptionState, hasReachedStage, formatPercent } from "@/lib/realEstateProcess";
 import { Button } from "@/Components/ui/button";
+import TeamWhatsAppPanel from "@/Components/TeamWhatsApp/TeamWhatsAppPanel";
 
 const toastErrors = (errors, fallback) => handleToast({ message: Object.values(errors || {})[0] || fallback, type: "error" });
 
@@ -789,7 +790,7 @@ function StageHistoryCard({ history }) {
     );
 }
 
-export default function Detail({ auth, process, permissions = {}, sideMenu = {}, constants = {} }) {
+export default function Detail({ auth, process, permissions = {}, sideMenu = {}, constants = {}, teamWhatsApp = null }) {
     const [ask, askDialog] = useAskDialog();
     const { url } = usePage();
     const params = new URLSearchParams(url.split("?")[1] || "");
@@ -949,6 +950,8 @@ export default function Detail({ auth, process, permissions = {}, sideMenu = {},
                         <AutoAdvanceBand process={process} canManage={permissions.canManageAutoAdvance} />
 
                         <OwnerCard process={process} permissions={permissions} constants={constants} />
+                        {/* LF-100389 — conversa WhatsApp da equipa de Imobiliário (flag; fase 1 sem envio). */}
+                        <TeamWhatsAppPanel panel={teamWhatsApp} userId={auth?.user?.id} className="" />
                         {/* LF-1482 — documentos dos intervenientes (CC, Ficha BCFT). */}
                         <ClientDocumentsCard process={process} canManage={permissions.canManageClientDocuments} />
                         <HouseCard process={process} permissions={permissions} />
