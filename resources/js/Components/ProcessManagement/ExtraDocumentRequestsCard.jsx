@@ -162,7 +162,7 @@ export default function ExtraDocumentRequestsCard({ proposalId, requests = {} })
                             ) : (
                                 <>
                                     <Button size="sm" variant="secondary" disabled={!!busy} onClick={() => { setEditing(item.id); setEditTitle(item.title); }}>Mudar título</Button>
-                                    <label className={`inline-flex cursor-pointer items-center rounded-md border border-neutral-300 bg-white px-3 py-1.5 text-sm font-medium text-neutral-900 hover:bg-neutral-50 ${busy ? "pointer-events-none opacity-50" : ""}`}>
+                                    <label className={`inline-flex cursor-pointer items-center rounded-full border border-neutral-300 bg-white px-3 py-1.5 text-sm font-medium text-neutral-900 hover:bg-neutral-50 ${busy ? "pointer-events-none opacity-50" : ""}`}>
                                         {busy === `template-${item.id}` ? "A enviar…" : (item.template_url ? "Substituir formulário" : "Anexar formulário")}
                                         <input
                                             type="file"
