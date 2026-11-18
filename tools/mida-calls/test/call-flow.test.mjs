@@ -1,0 +1,233 @@
+// End-to-end over real HTTP + WebSocket, with ACS, Azure Speech and the platform faked:
+// this is the «test path without a number» (scripts/fake-call.mjs does the same with real Azure).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import WebSocket from 'ws';
+import { loadConfig } from '../lib/config.js';
+import { CallGuard } from '../lib/guard.js';
+import { createApp } from '../lib/app.js';
+import { LINES } from '../lib/engines/cascade.js';
+import { VoiceLiveCall } from '../lib/engines/voicelive.js';
+import { baseEnv } from './helpers.mjs';
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (fn, ms = 3000) => {
+    const end = Date.now() + ms;
+    while (Date.now() < end) { if (fn()) return; await sleep(10); }
+    throw new Error('timeout waiting for condition');
+};
+
+/** TTS fake: the PCM carries the text, so the test can read what Mida «said». 2 bytes per char. */
+const sayPcm = (text, bytes = 128) => Buffer.from(`${text}|`.padEnd(Math.max(bytes / 2, text.length + 1), ' '), 'utf16le');
+
+function harness(envOver = {}, { platformReply = async () => ({ reply: 'Tem **2** processos em análise.' }), pcmBytes = 128 } = {}) {
+    const env = { ...baseEnv(), CALLS_ALLOW_HTTP: '1', ...envOver };
+    const cfg = loadConfig(env);
+    const acsCalls = [];
+    const acs = {
+        async answer(a) { acsCalls.push({ op: 'answer', ...a }); return { callConnectionId: 'cc-1' }; },
+        async reject(a) { acsCalls.push({ op: 'reject', ...a }); },
+        async hangUp(id) { acsCalls.push({ op: 'hangup', id }); },
+    };
+    const recs = [];
+    const speech = {
+        recognizer(h) { const r = { h, pushed: 0, push() { r.pushed++; }, close() { r.closed = true; } }; recs.push(r); return r; },
+        async synth(text) { return sayPcm(text, pcmBytes); },
+    };
+    const turns = [];
+    const platform = { async turn(t) { turns.push(t); return platformReply(t); } };
+    const guard = new CallGuard({ ...cfg });
+    const app = createApp({ cfg, acs, platform, speech, guard, log: () => {} });
+    return new Promise((resolve) => app.server.listen(0, '127.0.0.1', () => {
+        const base = `http://127.0.0.1:${app.server.address().port}`;
+        cfg.publicUrl = base; // answer() builds the media URL from this
+        resolve({ cfg, app, base, acsCalls, recs, turns, guard, close: () => app.shutdown() });
+    }));
+}
+
+const incoming = (from) => [{ eventType: 'Microsoft.Communication.IncomingCall', data: { from: { kind: 'phoneNumber', rawId: `4:${from}`, phoneNumber: { value: from } }, to: { phoneNumber: { value: '+351210000000' } }, incomingCallContext: `ctx-${from}` } }];
+const post = (url, body) => fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+
+/** Connect as ACS would, collect what Mida says (decoded from the fake PCM). */
+async function connectMedia(transportUrl) {
+    const ws = new WebSocket(transportUrl);
+    const frames = [];
+    ws.on('message', (d) => frames.push(JSON.parse(String(d))));
+    await new Promise((res, rej) => { ws.on('open', res); ws.on('error', rej); });
+    ws.send(JSON.stringify({ kind: 'AudioMetadata', audioMetadata: { encoding: 'PCM', sampleRate: 16000, channels: 1, length: 640 } }));
+    const said = () => {
+        const text = Buffer.concat(frames.filter((f) => f.Kind === 'AudioData').map((f) => Buffer.from(f.AudioData.Data, 'base64'))).toString('utf16le');
+        return text.split('|').map((s) => s.trim()).filter(Boolean);
+    };
+    return { ws, frames, said };
+}
+
+test('webhook token and Event Grid handshake', async () => {
+    const h = await harness();
+    try {
+        assert.equal((await post(`${h.base}/acs/incoming?token=wrong`, [])).status, 401);
+        const v = await post(`${h.base}/acs/incoming?token=${h.cfg.webhookToken}`, [{ eventType: 'Microsoft.EventGrid.SubscriptionValidationEvent', data: { validationCode: 'abc' } }]);
+        assert.deepEqual(await v.json(), { validationResponse: 'abc' });
+        assert.equal((await fetch(`${h.base}/healthz`)).status, 200);
+    } finally { await h.close(); }
+});
+
+test('a number outside the allowlist is rejected, never answered', async () => {
+    const h = await harness();
+    try {
+        await post(`${h.base}/acs/incoming?token=${h.cfg.webhookToken}`, incoming('+351911111111'));
+        await until(() => h.acsCalls.length === 1);
+        assert.equal(h.acsCalls[0].op, 'reject');
+        assert.equal(h.acsCalls[0].reason, 'forbidden');
+        assert.equal(h.app.calls.size, 0);
+    } finally { await h.close(); }
+});
+
+test('allowlisted call: greeting, PIN, a platform turn read aloud as plain speech, goodbye + hang up', async () => {
+    const h = await harness();
+    try {
+        await post(`${h.base}/acs/incoming?token=${h.cfg.webhookToken}`, incoming('+351912345678'));
+        await until(() => h.acsCalls.some((c) => c.op === 'answer'));
+        const ans = h.acsCalls.find((c) => c.op === 'answer');
+        assert.match(ans.transportUrl, /^ws:\/\/127\.0\.0\.1:\d+\/media\/[\w-]+\?token=[\w-]{20,}$/);
+        assert.equal(ans.sampleRate, 16000);
+
+        // A wrong per-call token cannot attach to the media stream.
+        const bad = new WebSocket(ans.transportUrl.replace(/token=.*/, 'token=nope'));
+        await new Promise((r) => bad.on('error', r));
+
+        const m = await connectMedia(ans.transportUrl);
+        await until(() => m.said().length >= 1);
+        assert.equal(m.said()[0], `${h.cfg.greeting} ${LINES.askPin}`, 'first words: who she is, then the PIN');
+        const rec = h.recs[0];
+        m.ws.send(JSON.stringify({ kind: 'AudioData', audioData: { data: Buffer.alloc(640).toString('base64') } }));
+        await until(() => rec.pushed === 1);
+
+        // Before the PIN nothing reaches the platform.
+        rec.h.onFinal('quantos processos tenho');
+        await until(() => m.said().includes(LINES.pinRetry));
+        assert.equal(h.turns.length, 0);
+
+        rec.h.onFinal('quatro oito dois um');
+        await until(() => m.said().includes(LINES.pinOk));
+
+        rec.h.onFinal('Quantos processos tenho em análise?');
+        await until(() => m.said().includes('Tem 2 processos em análise.'));
+        assert.deepEqual(h.turns.map((t) => [t.account, t.text]), [['+351912345678', 'Quantos processos tenho em análise?']]);
+
+        rec.h.onFinal('Obrigado, adeus.');
+        await until(() => h.acsCalls.some((c) => c.op === 'hangup'));
+        assert.ok(m.said().includes(LINES.bye));
+        assert.equal(h.acsCalls.find((c) => c.op === 'hangup').id, 'cc-1');
+
+        const metrics = fs.readFileSync(path.join(h.cfg.dataDir, 'metrics.jsonl'), 'utf8');
+        assert.doesNotMatch(metrics, /912345678|processos/, 'metrics hold no number and no transcript');
+        const turn = metrics.split('\n').filter(Boolean).map((l) => JSON.parse(l)).find((r) => r.kind === 'turn');
+        assert.ok(Number.isFinite(turn.first_audio_ms) && Number.isFinite(turn.platform_ms));
+        m.ws.close();
+        await until(() => h.guard.state.seconds >= 0 && fs.existsSync(path.join(h.cfg.dataDir, 'usage.json')));
+    } finally { await h.close(); }
+});
+
+test('two wrong PINs end the call; a second call while one is active hears busy', async () => {
+    const h = await harness();
+    try {
+        await post(`${h.base}/acs/incoming?token=${h.cfg.webhookToken}`, incoming('+351912345678'));
+        await until(() => h.acsCalls.some((c) => c.op === 'answer'));
+        await post(`${h.base}/acs/incoming?token=${h.cfg.webhookToken}`, incoming('+351966000111'));
+        await until(() => h.acsCalls.some((c) => c.op === 'reject'));
+        assert.equal(h.acsCalls.find((c) => c.op === 'reject').reason, 'busy');
+
+        const m = await connectMedia(h.acsCalls.find((c) => c.op === 'answer').transportUrl);
+        await until(() => h.recs.length === 1);
+        h.recs[0].h.onFinal('1111');
+        h.recs[0].h.onFinal('2222');
+        await until(() => h.acsCalls.some((c) => c.op === 'hangup'));
+        assert.ok(m.said().includes(LINES.pinFail));
+        assert.equal(h.turns.length, 0);
+        m.ws.close();
+    } finally { await h.close(); }
+});
+
+test('barge-in: the caller talking over Mida sends StopAudio', async () => {
+    const long = 'Uma resposta comprida. '.repeat(80);
+    // 1 s of audio per utterance: Mida is still speaking when the caller cuts in.
+    const h = await harness({}, { platformReply: async () => ({ reply: long }), pcmBytes: 32000 });
+    try {
+        await post(`${h.base}/acs/incoming?token=${h.cfg.webhookToken}`, incoming('+351912345678'));
+        await until(() => h.acsCalls.some((c) => c.op === 'answer'));
+        const m = await connectMedia(h.acsCalls.find((c) => c.op === 'answer').transportUrl);
+        await until(() => h.recs.length === 1);
+        const rec = h.recs[0];
+        rec.h.onFinal('4821');
+        rec.h.onFinal('conta-me tudo');
+        await until(() => h.turns.length === 1);
+        await sleep(200);
+        rec.h.onPartial('ok'); // two letters: noise, not a barge-in
+        rec.h.onPartial('espera');
+        await until(() => m.frames.some((f) => f.Kind === 'StopAudio'));
+        assert.equal(m.frames.filter((f) => f.Kind === 'StopAudio').length, 1);
+        m.ws.close();
+    } finally { await h.close(); }
+});
+
+test('platform down: Mida says the fallback line, the call goes on', async () => {
+    const h = await harness({}, { platformReply: async () => { throw new Error('platform error assistant_failed'); } });
+    try {
+        await post(`${h.base}/acs/incoming?token=${h.cfg.webhookToken}`, incoming('+351912345678'));
+        await until(() => h.acsCalls.some((c) => c.op === 'answer'));
+        const m = await connectMedia(h.acsCalls.find((c) => c.op === 'answer').transportUrl);
+        await until(() => h.recs.length === 1);
+        h.recs[0].h.onFinal('4821');
+        h.recs[0].h.onFinal('e a agenda?');
+        await until(() => m.said().includes(LINES.error));
+        assert.equal(h.acsCalls.filter((c) => c.op === 'hangup').length, 0);
+        m.ws.close();
+    } finally { await h.close(); }
+});
+
+test('daily cap: under 30 s left today, the next call is rejected', async () => {
+    const h = await harness({ CALLS_DAILY_MINUTES: '1', CALLS_MAX_CALL_SECONDS: '30' });
+    try {
+        h.guard.record(58); // 58 s used of 60: 2 s left < 30 → refused
+        await post(`${h.base}/acs/incoming?token=${h.cfg.webhookToken}`, incoming('+351912345678'));
+        await until(() => h.acsCalls.length === 1);
+        assert.equal(h.acsCalls[0].op, 'reject');
+    } finally { await h.close(); }
+});
+
+test('voicelive: platform tool refused until the PIN tool matched; tool output goes back', async () => {
+    const sent = [];
+    const handlers = {};
+    const socket = { send: (s) => sent.push(JSON.parse(s)), close() {}, on: (ev, fn) => { handlers[ev] = fn; } };
+    const turns = [];
+    const metrics = [];
+    const cfg = loadConfig({ ...baseEnv(), CALLS_ENGINE: 'voicelive', VOICELIVE_ENDPOINT: 'https://vl.example.test', VOICELIVE_KEY: 'k' });
+    let hung = 0;
+    const call = new VoiceLiveCall({
+        cfg, callId: 'c1', number: '+351912345678', budgetSeconds: 120,
+        player: { speaking: false, play: async () => {}, stop: () => true },
+        platform: { turn: async (t) => { turns.push(t); return { reply: '**Dois** processos.' }; } },
+        openSocket: (url, headers) => { assert.match(url, /^wss:\/\/vl\.example\.test\/voice-live\/realtime\?api-version=2025-10-01&model=gpt-realtime$/); assert.equal(headers['api-key'], 'k'); return socket; },
+        hangUp: () => { hung++; }, log: () => {}, metric: (r) => metrics.push(r),
+        setTimer: setTimeout, clearTimer: clearTimeout, now: Date.now,
+    });
+    call.start();
+    handlers.open();
+    assert.equal(sent[0].type, 'session.update');
+    assert.match(sent[0].session.instructions, /assistente virtual da L&F/);
+    assert.deepEqual(sent[0].session.tools.map((t) => t.name), ['verificar_codigo', 'perguntar_plataforma', 'terminar_chamada']);
+    const out = () => JSON.parse(sent.filter((s) => s.type === 'conversation.item.create').at(-1).item.output);
+    await call.onEvent(JSON.stringify({ type: 'response.function_call_arguments.done', call_id: 't1', name: 'perguntar_plataforma', arguments: '{"pergunta":"processos"}' }));
+    assert.match(out().erro, /não foi verificado/);
+    assert.equal(turns.length, 0);
+    await call.onEvent(JSON.stringify({ type: 'response.function_call_arguments.done', call_id: 't2', name: 'verificar_codigo', arguments: '{"codigo":"4 8 2 1"}' }));
+    assert.equal(out().ok, true);
+    await call.onEvent(JSON.stringify({ type: 'response.function_call_arguments.done', call_id: 't3', name: 'perguntar_plataforma', arguments: '{"pergunta":"processos"}' }));
+    assert.equal(out().resposta, 'Dois processos.');
+    assert.equal(turns[0].account, '+351912345678');
+    call.close();
+    assert.equal(hung, 0);
+});

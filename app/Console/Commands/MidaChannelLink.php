@@ -12,9 +12,9 @@ use Illuminate\Console\Command;
  */
 class MidaChannelLink extends Command
 {
-    protected $signature = 'mida:channel-link {email} {channel : discord|whatsapp|telegram} {external_id} {--revoke : revoke the link instead}';
+    protected $signature = 'mida:channel-link {email} {channel : discord|whatsapp|telegram|phone} {external_id} {--revoke : revoke the link instead}';
 
-    protected $description = 'Link or revoke an external chat account (Discord/WhatsApp/Telegram) for a user of the Mida channel doorway';
+    protected $description = 'Link or revoke an external account (Discord/WhatsApp/Telegram, or a phone number in E.164 for the calls worker) for a user of the Mida channel doorway';
 
     public function handle(): int
     {

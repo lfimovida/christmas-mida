@@ -1,0 +1,68 @@
+// LF-100390 — who may call and for how long. Fails closed: unknown numbers are rejected
+// before answering (no audio of them is processed), and the daily minute cap is kept on disk
+// so a restart does not reset it. The Azure budget (50 €/month) only alerts; this stops.
+import fs from 'node:fs';
+import path from 'node:path';
+import { normalizePhone } from './config.js';
+
+export class CallGuard {
+    constructor({ allowlist, dailyMinutes, maxCallSeconds, dataDir, now = () => new Date() }) {
+        this.allow = new Set(allowlist);
+        this.dailySeconds = dailyMinutes * 60;
+        this.maxCallSeconds = maxCallSeconds;
+        this.file = path.join(dataDir, 'usage.json');
+        this.now = now;
+        fs.mkdirSync(dataDir, { recursive: true });
+        this.state = this.read();
+    }
+
+    day() {
+        // Lisbon calendar day: the cap resets at local midnight.
+        return new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Lisbon', year: 'numeric', month: '2-digit', day: '2-digit' }).format(this.now());
+    }
+
+    read() {
+        try {
+            const s = JSON.parse(fs.readFileSync(this.file, 'utf8'));
+            if (typeof s.day === 'string' && Number.isFinite(s.seconds)) return s;
+        } catch { /* first run or unreadable: start at zero for today */ }
+        return { day: this.day(), seconds: 0 };
+    }
+
+    roll() {
+        const d = this.day();
+        if (this.state.day !== d) this.state = { day: d, seconds: 0 };
+    }
+
+    /** → { ok:true, number } | { ok:false, reason } for an IncomingCall `from`. */
+    admit(from, fromKind = 'phoneNumber') {
+        if (fromKind && fromKind !== 'phoneNumber') return { ok: false, reason: 'not_a_phone' };
+        const number = normalizePhone(from ?? '');
+        if (!number) return { ok: false, reason: 'no_caller_id' };
+        if (!this.allow.has(number)) return { ok: false, reason: 'not_allowlisted' };
+        this.roll();
+        if (this.remainingSeconds() < 30) return { ok: false, reason: 'daily_cap' };
+        return { ok: true, number };
+    }
+
+    remainingSeconds() {
+        this.roll();
+        return Math.max(0, this.dailySeconds - this.state.seconds);
+    }
+
+    /** Seconds this call may still last: the shorter of the per-call max and today's remainder. */
+    budgetForCall() {
+        return Math.min(this.maxCallSeconds, this.remainingSeconds());
+    }
+
+    record(seconds) {
+        this.roll();
+        this.state.seconds += Math.max(0, Math.ceil(seconds));
+        const tmp = `${this.file}.tmp`;
+        fs.writeFileSync(tmp, JSON.stringify(this.state));
+        fs.renameSync(tmp, this.file);
+    }
+}
+
+/** Last 3 digits only, for logs: the full number is personal data. */
+export const maskNumber = (n) => (typeof n === 'string' && n.length > 4 ? `…${n.slice(-3)}` : '…');

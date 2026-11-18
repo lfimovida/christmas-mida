@@ -132,7 +132,7 @@ class MidaChannelInboundController extends Controller
     {
         // One open conversation per user and channel, in his Mida history.
         $conversation = MidaConversation::where('user_id', $user->id)->where('channel', $channel)->orderByDesc('id')->first()
-            ?? MidaConversation::create(['user_id' => $user->id, 'title' => ucfirst($channel), 'channel' => $channel]);
+            ?? MidaConversation::create(['user_id' => $user->id, 'title' => $channel === 'phone' ? 'Telefone' : ucfirst($channel), 'channel' => $channel]);
 
         // LF-100651 — the daily Mida limit is the user's, whatever door he uses.
         if (! MidaDailyLimit::consume($user)) {
