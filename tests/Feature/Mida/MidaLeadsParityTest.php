@@ -39,7 +39,7 @@ class MidaLeadsParityTest extends TestCase
             'phone' => '9120000'.str_pad((string) $n, 2, '0', STR_PAD_LEFT), 'interest' => 'seguro', 'status' => 'novo', 'source' => 'pessoal']);
     }
 
-    private function run(string $tool, array $args = []): array
+    private function callTool(string $tool, array $args = []): array
     {
         $r = app(MidaToolRegistry::class)->execute($tool, $args, $this->consultant);
         $this->assertTrue($r['ok'], (string) $r['content']);
@@ -63,7 +63,7 @@ class MidaLeadsParityTest extends TestCase
     {
         $this->fixtures();
         $page = $this->actingAs($this->consultant)->get(route('leads.report'))->assertOk()->viewData('page')['props']['summary'];
-        $mida = $this->run('get_leads_pipeline_counts');
+        $mida = $this->callTool('get_leads_pipeline_counts');
 
         $this->assertSame(5, $page['total'], 'âncora: o relatório conta só as 5 da pessoa');
         foreach (['total' => 'total', 'novas' => 'novas', 'em_tratamento' => 'tratamento', 'ganhas' => 'ganho', 'perdidas' => 'perdido'] as $m => $p) {
@@ -78,15 +78,15 @@ class MidaLeadsParityTest extends TestCase
     public function test_lead_rows_carry_the_board_fields_and_filter_by_origin(): void
     {
         $this->fixtures();
-        $rows = collect($this->run('list_leads', ['limit' => 40])['leads']);
+        $rows = collect($this->callTool('list_leads', ['limit' => 40])['leads']);
         $hot = $rows->firstWhere('status', 'contactado');
         $this->assertTrue($hot['priority']);
         $this->assertSame(4, $hot['rating']);
         $this->assertSame(1, $rows->where('attempts', 1)->count());
 
-        $centro = collect($this->run('list_leads', ['source' => 'centro_lf', 'limit' => 40])['leads']);
+        $centro = collect($this->callTool('list_leads', ['source' => 'centro_lf', 'limit' => 40])['leads']);
         $this->assertCount(3, $centro, 'centro_lf + o legado site_simulador + a do Centro de Leads');
         $this->assertSame(['centro_lf'], $centro->pluck('source')->unique()->values()->all());
-        $this->assertCount(4, $this->run('list_leads', ['source' => 'pessoal', 'limit' => 40])['leads']);
+        $this->assertCount(4, $this->callTool('list_leads', ['source' => 'pessoal', 'limit' => 40])['leads']);
     }
 }
