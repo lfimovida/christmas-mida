@@ -266,7 +266,7 @@ class RealEstateRgpdConsentController extends Controller
         // LF-100646: o token relido antes da confirmação. A rotação mantém a
         // linha, e o código vai pela linha e pelo endereço: um pedido lido antes
         // da correção gastava o código que o proprietário recebeu no endereço novo.
-        abort_unless(hash_equals((string) RealEstateRgpdConsent::whereKey($consent->id)->whereNull('superseded_at')->value('token'), $token), 404);
+        abort_unless(hash_equals((string) RealEstateRgpdConsent::whereKey($consent->id)->value('token'), $token), 404);
         if (RgpdWithdrawalCode::method($address) === RgpdWithdrawalCode::METHOD_CODE) {
             $validated = $request->validate(['code' => ['required', 'string']], ['code.required' => RgpdWithdrawalCode::CODE_REQUIRED_MESSAGE]);
 
