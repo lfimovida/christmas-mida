@@ -105,4 +105,17 @@ return [
         FILTER_VALIDATE_BOOLEAN
     ),
 
+    /*
+    | LF-1701 — Plataforma 2.0, D9: as páginas da «Rede» (Contratos dos
+    | consultores, Organograma, Rede comercial) no layout 2.0 (indicadores,
+    | tabela paginada, coluna lateral). Desligado por omissão; liga-se com
+    | NETWORK_V2_ENABLED=true. Desligado, as três páginas são as de hoje. Quem
+    | abre cada página e o que vê lá dentro não mudam com a flag. Lê-se
+    | App\Support\Features::networkV2().
+    */
+    'network_v2' => filter_var(
+        EnvDefault::get('NETWORK_V2_ENABLED', false),
+        FILTER_VALIDATE_BOOLEAN
+    ),
+
 ];

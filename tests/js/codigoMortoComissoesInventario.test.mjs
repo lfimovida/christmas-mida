@@ -181,9 +181,9 @@ const INALCANCAVEIS_PERMITIDOS = {
 // Só para um kit que chega antes dos ecrãs que o usam; cada peça é coberta
 // pelos seus próprios testes. A pasta sai daqui quando já nada nela estiver
 // por usar (o teste abaixo obriga).
-const PASTAS_INALCANCAVEIS_PERMITIDAS = {
-    "Components/ui/v2/": "kit da Plataforma 2.0 (LF-1680, fase A): os componentes entram antes dos ecrãs; cobertos pelos testes uiV2* e pelo designTokensGuard; os ecrãs ligam-nos a partir da fase B",
-};
+// LF-1700: o Components/ui/v2/ saiu daqui quando «As minhas comissões» 2.0
+// passou a usar o kit (Card, KpiTile, StatusPill, WithAside); já todo é alcançável.
+const PASTAS_INALCANCAVEIS_PERMITIDAS = {};
 
 export function permitidoPorPasta(r, pastas = PASTAS_INALCANCAVEIS_PERMITIDAS) {
     return Object.keys(pastas).some((p) => r.startsWith(p));
