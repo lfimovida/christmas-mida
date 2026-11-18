@@ -12,7 +12,7 @@ import { Button } from "@/Components/ui/button";
  */
 export default function InsuranceRgpdConsent({ state, token, clientName, data, insuranceType = null, entity = null, signedAt, rejectedAt }) {
     const [ask, askDialog] = useAskDialog();
-    const { data: form, setData, post, processing, errors } = useForm({ terms_accepted: false });
+    const { data: form, setData, post, processing, errors } = useForm({ terms_accepted: false, nif: "" });
     const [busy, setBusy] = useState(false);
 
     const formatDate = (iso) => {
@@ -39,7 +39,8 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
         post(route("public.insurance-rgpd.reject", { token }), { onFinish: () => setBusy(false) });
     };
 
-    const withdraw = async () => {
+    const withdraw = async (e) => {
+        e?.preventDefault();
         if (!(await ask({
             title: "Retirar o consentimento?",
             message: "A leitura automática do seu Cartão de Cidadão deixa de estar disponível nesta proposta.",
@@ -117,7 +118,23 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
                             <p className="mt-3 rounded-lg bg-emerald-100 px-3 py-2 text-sm text-emerald-900">Consentimento registado{signedAt ? ` a ${formatDate(signedAt)}` : ""}.</p>
                             <p className="mt-3 text-neutral-700">A sua consultora ou o seu consultor já pode avançar com a proposta de seguro.</p>
                             <p className="mt-3 text-sm text-neutral-700">Se mudar de ideias, pode retirar o consentimento aqui:</p>
-                            <Button className="mt-2 w-full" variant="secondary" size="lg" type="button" onClick={withdraw} disabled={processing || busy}>Retirar o consentimento</Button>
+                            <form onSubmit={withdraw} data-testid="insurance-rgpd-withdraw">
+                                <label htmlFor="withdraw_nif" className="mt-2 block text-sm font-semibold text-neutral-900">O seu NIF, para confirmar</label>
+                                <input
+                                    id="withdraw_nif"
+                                    name="nif"
+                                    inputMode="numeric"
+                                    autoComplete="off"
+                                    maxLength={20}
+                                    value={form.nif}
+                                    onChange={(e) => setData("nif", e.target.value)}
+                                    aria-invalid={errors.nif ? "true" : undefined}
+                                    aria-describedby={errors.nif ? "withdraw_nif_error" : undefined}
+                                    className="mt-1 block w-full rounded-full border border-neutral-500 px-4 py-2 text-base"
+                                />
+                                {errors.nif && <p id="withdraw_nif_error" className="mt-2 text-xs font-bold text-red-600">{errors.nif}</p>}
+                                <Button className="mt-2 w-full" variant="secondary" size="lg" type="submit" disabled={processing || busy || form.nif.trim() === ""}>Retirar o consentimento</Button>
+                            </form>
                         </div>
                     )}
 

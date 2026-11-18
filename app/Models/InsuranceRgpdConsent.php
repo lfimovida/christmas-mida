@@ -6,6 +6,7 @@ use App\Services\EmailNotificationService;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
@@ -268,34 +269,46 @@ class InsuranceRgpdConsent extends Model
     {
         $column = $person['type'] === self::PERSON_POLICYHOLDER ? 'policyholder_id' : 'insured_person_id';
 
-        $active = self::where('proposal_id', $proposal->id)
-            ->whereNull('superseded_at')
-            ->where($column, $person['id'])
-            ->latest('id')
-            ->first();
-
-        if ($active && ($active->signed_at !== null || $active->rejected_at !== null)) {
-            return $active;
-        }
-
         $email = trim((string) ($person['email'] ?? ''));
 
-        if ($active) {
-            $active->update([
-                'sent_at' => now(),
-                'client_email' => $email,
-                'client_name' => $person['name'],
-            ]);
-            $consent = $active->fresh();
-        } else {
-            $consent = self::create([
+        // Dois reenvios ao mesmo tempo não podem criar duas linhas ativas: a
+        // linha da proposta fica trancada enquanto se procura/cria a da pessoa
+        // (o lock vem antes de qualquer leitura: snapshot isolation do MariaDB).
+        [$consent, $final] = DB::transaction(function () use ($proposal, $person, $column, $email, $consultantId) {
+            Proposal::whereKey($proposal->id)->lockForUpdate()->first();
+
+            $active = self::where('proposal_id', $proposal->id)
+                ->whereNull('superseded_at')
+                ->where($column, $person['id'])
+                ->latest('id')
+                ->first();
+
+            if ($active && ($active->signed_at !== null || $active->rejected_at !== null)) {
+                return [$active, true];
+            }
+
+            if ($active) {
+                $active->update([
+                    'sent_at' => now(),
+                    'client_email' => $email,
+                    'client_name' => $person['name'],
+                ]);
+
+                return [$active->fresh(), false];
+            }
+
+            return [self::create([
                 'proposal_id' => $proposal->id,
                 $column => $person['id'],
                 'consultant_id' => $consultantId ?? $proposal->creator_id,
                 'client_email' => $email,
                 'client_name' => $person['name'],
                 'sent_at' => now(),
-            ]);
+            ]), false];
+        });
+
+        if ($final) {
+            return $consent;
         }
 
         if (! filter_var($email, FILTER_VALIDATE_EMAIL)) {

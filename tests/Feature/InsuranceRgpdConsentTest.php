@@ -12,6 +12,7 @@ use App\Notifications\InsuranceRgpdConsentRequestNotification;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Inertia\Testing\AssertableInertia;
 use Spatie\Permission\Models\Role;
@@ -250,7 +251,11 @@ class InsuranceRgpdConsentTest extends TestCase
         $this->assertNull($refuses->signed_at);
 
         $this->sign($withdraws);
-        $this->post(route('public.insurance-rgpd.withdraw', ['token' => $withdraws->token]))->assertRedirect();
+        // sem NIF, ou com o NIF de outra pessoa, não retira (como no crédito, LF-252)
+        $this->post(route('public.insurance-rgpd.withdraw', ['token' => $withdraws->token]))->assertSessionHasErrors('nif');
+        $this->post(route('public.insurance-rgpd.withdraw', ['token' => $withdraws->token]), ['nif' => '200000002'])->assertSessionHasErrors('nif');
+        $this->assertNull($withdraws->fresh()->rejected_at);
+        $this->post(route('public.insurance-rgpd.withdraw', ['token' => $withdraws->token]), ['nif' => '200 000 001'])->assertRedirect()->assertSessionHasNoErrors();
         $withdraws->refresh();
         $this->assertNotNull($withdraws->signed_at);
         $this->assertNotNull($withdraws->rejected_at);
@@ -468,10 +473,30 @@ class InsuranceRgpdConsentTest extends TestCase
         $ceo = User::factory()->create();
         $ceo->assignRole('CEO');
 
-        $this->actingAs($ceo)->delete(route('proposal.delete-insurance', ['id' => $proposal->id]));
+        // sem as FKs (o dev é MyISAM): só os deletes explícitos do controller limpam
+        Schema::disableForeignKeyConstraints();
+        try {
+            $this->actingAs($ceo)->delete(route('proposal.delete-insurance', ['id' => $proposal->id]));
+        } finally {
+            Schema::enableForeignKeyConstraints();
+        }
 
         $this->assertSame(0, InsuranceRgpdConsent::count());
         $this->assertSame(0, DB::table('insurance_person_edits')->count());
+    }
+
+    // revisão t44: «ao criador e ao responsável»
+    public function test_a_refusal_notifies_the_creator_and_the_assigned_responsible(): void
+    {
+        $proposal = $this->threePeople();
+        $assigned = User::factory()->create();
+        $assigned->assignRole('Consultant');
+        $proposal->forceFill(['assigned_id' => $assigned->id])->save();
+
+        $this->post(route('public.insurance-rgpd.reject', ['token' => $this->consentOf($proposal, 'Eduardo Segundo')->token]))->assertRedirect();
+
+        Notification::assertSentTo($this->consultant, InsuranceRgpdConsentRejectedNotification::class);
+        Notification::assertSentTo($assigned, InsuranceRgpdConsentRejectedNotification::class);
     }
 
     private function makePolicyFor(Proposal $proposal): void

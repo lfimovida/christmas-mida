@@ -24,7 +24,7 @@ return new class extends Migration
             'name' => 'Seguros — Consentimento RGPD Recusado ou Retirado (Notificação ao Consultor)',
             'description' => 'Avisa o criador e o responsável da proposta de seguro quando uma pessoa recusa (ou retira) o consentimento RGPD.',
             'category' => 'proposals',
-            'setting' => ['recipient_type' => 'user_related', 'user_related_field' => 'creator_id'],
+            'setting' => ['recipient_type' => 'user_related', 'user_related_field' => 'creator_id', 'include_assigned' => true],
         ],
     ];
 
@@ -52,6 +52,8 @@ return new class extends Migration
                 'recipient_roles' => null,
                 'recipient_emails' => json_encode([]),
                 'user_related_field' => $type['setting']['user_related_field'],
+                // «ao criador e ao responsável» (assigned_id da proposta)
+                'include_assigned' => $type['setting']['include_assigned'] ?? false,
                 'created_at' => now(),
                 'updated_at' => now(),
             ]);

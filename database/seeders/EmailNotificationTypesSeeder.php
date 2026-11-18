@@ -1758,6 +1758,8 @@ class EmailNotificationTypesSeeder extends Seeder
         // Keys whose default also notifies the assigned user (responsável atribuído).
         $assignedKeys = [
             'funding_rgpd_signed',
+            // LF-1113: recusa/retirada do consentimento do seguro → criador e responsável
+            'insurance_rgpd_consent_rejected',
         ];
 
         // LF-100473: keys whose default also notifies the Gestora de Crédito

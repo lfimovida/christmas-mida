@@ -125,6 +125,18 @@ class InsuranceRgpdConsentController extends Controller
         $consent = $this->consentForToken($token);
         abort_unless($consent->isSigned() || $consent->isWithdrawn(), 404);
 
+        // Como no crédito e no imobiliário (LF-252): só o token não chega para
+        // retirar; pede-se o NIF da pessoa deste consentimento.
+        $validated = $request->validate(
+            ['nif' => ['required', 'string', 'max:20']],
+            ['nif.required' => 'Indique o seu NIF para confirmar a retirada.']
+        );
+        $expected = preg_replace('/\D/', '', (string) $this->person($consent)?->taxpayer_number);
+        $supplied = preg_replace('/\D/', '', (string) $validated['nif']);
+        if ($expected === '' || ! hash_equals($expected, $supplied)) {
+            return back()->withErrors(['nif' => 'O NIF não confere com o da pessoa deste consentimento.']);
+        }
+
         $withdrawn = $this->recordRejection($consent, $request, withdrawal: true);
         if ($withdrawn) {
             $this->notifyInternally($consent->fresh(), withdrawn: true);
