@@ -103,7 +103,7 @@ class MidaLeadsParityTest extends TestCase
         $this->assertSame(2, $page['active_count'], 'âncora: o ecrã mostra 2 ativas');
 
         foreach (['get_leads_pipeline_counts', 'list_leads'] as $tool) {
-            $pool = $this->run($tool)['pool'];
+            $pool = $this->callTool($tool)['pool'];
             $this->assertSame($page['active_count'], $pool['active_count'], "{$tool}.pool.active_count = ecrã");
             $this->assertSame($page['max_active'], $pool['max_active'], "{$tool}.pool.max_active = ecrã");
             $this->assertSame($page['at_max'], $pool['at_max'], "{$tool}.pool.at_max = ecrã");
