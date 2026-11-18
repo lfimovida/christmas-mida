@@ -115,7 +115,10 @@ class MidaAiUsageRecorderTest extends TestCase
 
         $row = DB::table('mida_ai_usage')->sole();
         $this->assertSame(RealEstateListingTextWriter::class, $row->consumer);
-        $this->assertSame('azure_only', $row->feature);
+        // The feature is whatever the factory declares for that consumer (main moved
+        // this one from azure_only to real_estate_text, 18/11): assert the invariant.
+        $this->assertSame(\App\Services\Mida\MidaProviderFactory::CONSUMERS[RealEstateListingTextWriter::class], $row->feature);
+        $this->assertNotNull($row->feature);
     }
 
     public function test_a_failed_call_is_recorded_as_failed_and_still_throws(): void
