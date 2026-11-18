@@ -755,9 +755,6 @@ export default function ReviewInsuranceProposal({
                     <div className="w-full lg:w-1/2 lg:pr-8 rounded-lg space-y-4">
                         <DetailsProposal proposal={proposal} isCoordinator={isCoordinator} />
 
-                        {/* LF-1773 — autorização de contacto do cliente (email / WhatsApp). */}
-                        <ContactConsentSection consent={contactConsent} look="proposal" />
-
                         {/* CC Documents Section - Hide for Coordinator */}
                         {!isCoordinator && (
                             <div className="bg-white p-4 sm:p-6 lg:p-8 rounded-2xl">
@@ -867,7 +864,11 @@ export default function ReviewInsuranceProposal({
                         )}
                     </div>
 
-                    <div className="w-full lg:w-1/2 p-4 sm:p-6 lg:p-8 rounded-2xl bg-white flex flex-col">
+                    {/* LF-1773: the right column holds separate cards — the policy,
+                        the client's contact authorisation, then the status. */}
+                    <div className="w-full lg:w-1/2 flex flex-col gap-4">
+                    {policy && (
+                    <div className="p-4 sm:p-6 lg:p-8 rounded-2xl bg-white flex flex-col">
                         {/* Policy Information Section - Show on right side when policy exists */}
                         {policy && (
                             <div className="mb-6">
@@ -1009,6 +1010,13 @@ export default function ReviewInsuranceProposal({
                             </div>
                         )}
 
+                    </div>
+                    )}
+
+                    {/* LF-1773 — autorização de contacto do cliente (email / WhatsApp). */}
+                    <ContactConsentSection consent={contactConsent} look="proposal" />
+
+                    <div className="p-4 sm:p-6 lg:p-8 rounded-2xl bg-white flex flex-col">
                         <form onSubmit={submit}>
                             <div className="flex flex-col">
                                 <button
@@ -1227,6 +1235,7 @@ export default function ReviewInsuranceProposal({
                                     )}
                             </div>
                         </form>
+                    </div>
                     </div>
                 </div>
             </div>
