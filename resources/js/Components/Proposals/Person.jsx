@@ -1,4 +1,5 @@
 import { useForm, router } from "@inertiajs/react";
+import ContactConsentQuestions from "@/Components/ContactConsent/ContactConsentQuestions";
 import { useEffect, useRef, useState, forwardRef, useImperativeHandle } from "react";
 import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";
@@ -88,7 +89,15 @@ const Person = forwardRef(function Person({
             : null,
         // LF-1556 — «verifiquei os dados lidos do CC» (o servidor exige-o depois de uma leitura).
         cc_read_reviewed: false,
+        // LF-1773 — the client's answers on being contacted (policyholder's
+        // step only). Nothing pre-selected: null until the consultant answers.
+        contact_consent_email: typeof stepData?.contact_consent_email === "boolean" ? stepData.contact_consent_email : null,
+        contact_consent_whatsapp: typeof stepData?.contact_consent_whatsapp === "boolean" ? stepData.contact_consent_whatsapp : null,
     });
+
+    // LF-1773 — asked on the policyholder's own step: «Dados do tomador», or
+    // the first insured person's when the policyholder is that person.
+    const asksContactConsent = isPolicyHolder || (currentInsuredPerson === 1 && policyHolderIsAnInsuredPerson);
 
     const cc = useCitizenCardFirst({ ccFirst, data, setData, fields: CC_FIRST_FIELDS, startWithForm: !!ccFirst?.stored });
 
@@ -693,6 +702,10 @@ const Person = forwardRef(function Person({
                     </div>
                 )}
             </div>
+
+            {cc.showForm && asksContactConsent && (
+                <ContactConsentQuestions data={data} setData={setData} errors={errors} />
+            )}
 
             {cc.showForm && !isCompany && (
                 <CitizenCardReviewCheckbox

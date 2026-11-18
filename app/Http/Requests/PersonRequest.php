@@ -114,6 +114,16 @@ class PersonRequest extends FormRequest
         $isFirstInsuredAndTomador = $currentRoute === 'proposal.first-insured-person-post' && $tomadorIsFirstInsured;
         $policyHolderIsCompany = ($steps['proposal.policyholder']['entity_type'] ?? null) === 'company';
 
+        // LF-1773: the consultant records, on the policyholder's own step, the
+        // client's answer to being contacted by email and by WhatsApp. Both
+        // are required and nothing comes pre-selected. The policyholder's step
+        // is «Dados do tomador», or the first insured person's when the
+        // policyholder is that person.
+        if ($isPolicyHolderRoute || $isFirstInsuredAndTomador) {
+            $rules['contact_consent_email'] = ['required', 'boolean'];
+            $rules['contact_consent_whatsapp'] = ['required', 'boolean'];
+        }
+
         $requiresRelationship = $isHealthInsurance && $isInsuredPersonForm && !$isFirstInsuredAndTomador && !$policyHolderIsCompany;
 
         $rules['family_relationship_id'] = $requiresRelationship
@@ -191,6 +201,8 @@ class PersonRequest extends FormRequest
         };
 
         return [
+            'contact_consent_email.required' => 'Responde às duas perguntas para continuar.',
+            'contact_consent_whatsapp.required' => 'Responde às duas perguntas para continuar.',
             'name.required' => 'O nome é obrigatório.',
             'name.max' => 'O nome não pode ter mais de 255 caracteres.',
             'taxpayer_number.required' => 'O número de contribuinte é obrigatório.',

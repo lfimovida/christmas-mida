@@ -264,6 +264,34 @@ class InsuranceProposalEmissionController extends Controller
         $person->height = $isCompanyHolder ? null : ($data['height'] ?? '');
         $person->health_issues = $isCompanyHolder ? null : ($data['health_issues'] ?? '');
     }
+    /**
+     * LF-1773 — the two answers the consultant recorded on the policyholder's
+     * step, as the first history rows. A draft saved before LF-1773 has none:
+     * the proposal then reads «por perguntar» and its emails go out as before.
+     */
+    private function recordContactConsent(Policyholder $policyholder, array $data): void
+    {
+        $answers = [];
+        foreach (['email' => 'contact_consent_email', 'whatsapp' => 'contact_consent_whatsapp'] as $channel => $field) {
+            if (array_key_exists($field, $data) && $data[$field] !== null && $data[$field] !== '') {
+                $answers[$channel] = filter_var($data[$field], FILTER_VALIDATE_BOOLEAN);
+            }
+        }
+        if ($answers === []) {
+            return;
+        }
+
+        \App\Models\ClientContactConsent::record(
+            $policyholder,
+            $answers,
+            \App\Models\ClientContactConsent::SOURCE_CONSULTANT_DECLARED,
+            \App\Models\ClientContactConsent::CONSULTANT_QUESTIONS,
+            Auth::user(),
+            request()->ip(),
+            request()->userAgent(),
+        );
+    }
+
     private function createPolicyholderObject($data): Policyholder
     {
         $person = new Policyholder();
@@ -939,6 +967,7 @@ class InsuranceProposalEmissionController extends Controller
                 $data = $steps['proposal.policyholder'];
                 $policyholder = $this->createPolicyholderObject($data);
                 $insuranceProposal->policyHolder()->save($policyholder);
+                $this->recordContactConsent($policyholder, $data);
             }
 
             // The identity documents are linked to these rows by the step they
@@ -950,6 +979,7 @@ class InsuranceProposalEmissionController extends Controller
                     if ($key === 'proposal.first-insured-person' && $isPolicyholderFirstInsured) {
                         $policyholder = $this->createPolicyholderObject($data);
                         $insuranceProposal->policyHolder()->save($policyholder);
+                        $this->recordContactConsent($policyholder, $data);
                         $data['family_relationship_id'] = 1;
                     }
                     $person = $this->createInsuredPersonObject($data);

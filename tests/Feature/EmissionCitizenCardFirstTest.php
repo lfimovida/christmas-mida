@@ -178,6 +178,9 @@ class EmissionCitizenCardFirstTest extends TestCase
             'gender' => 2,
             'marital_status' => 'Solteira',
             'profession' => 'Teste',
+            // LF-1773: the holder's step asks for the contact authorisation.
+            'contact_consent_email' => true,
+            'contact_consent_whatsapp' => true,
         ];
     }
 
@@ -461,6 +464,8 @@ class EmissionCitizenCardFirstTest extends TestCase
             'address' => 'Rua das Empresas 1',
             'zip_code' => '1000-001',
             'resides_in_portugal' => true,
+            'contact_consent_email' => true,
+            'contact_consent_whatsapp' => true,
         ])->assertSessionHasNoErrors()->assertRedirect(route('proposal.first-insured-person'));
 
         $proposal = session('proposal');
