@@ -30,6 +30,9 @@ use Throwable;
  */
 class MidaChatService
 {
+    /** LF-101081: a mixed memory + business turn whose reply came back empty. */
+    public const REST_UNANSWERED = 'Não consegui responder ao resto do pedido. Tente reformular essa parte.';
+
     /**
      * Tools whose results carry no third-party text: the user's own memory
      * and the server's navigation. Any other tool result (documents, searches,
@@ -711,10 +714,14 @@ class MidaChatService
         // A turn where only business tools ran (a filed document, a process
         // note) is not a memory turn: its «guardado/registei» is that tool's.
         // LF-101081: an EMPTY reply after remember/forget is rewritten too (F2).
-        // Only a memory-only turn: with a business tool too, an empty reply keeps
-        // the fallback rather than a memory line that hides the other result.
+        // On a memory-only turn the server line is the whole answer. With a
+        // business tool too (t40/t44 on #1527), the memory line is kept for the
+        // end and the user is told the rest went unanswered, below.
+        $mixedMemoryLine = '';
         if ($memoryToolRan && ! $otherToolRan && ($final['content'] ?? null) === null) {
             $final['content'] = '';
+        } elseif ($memoryToolRan && $otherToolRan && ! $emailMode && ! $this->meetingTurn && (string) ($final['content'] ?? '') === '') {
+            $mixedMemoryLine = MidaMemoryClaims::rewrite('', $userText, $forgottenCount, $rememberedValues, false);
         }
         if (! $emailMode && ! $this->meetingTurn && is_string($final['content'] ?? null)
             && ($final['content'] !== '' || ($memoryToolRan && ! $otherToolRan)) && ($memoryToolRan || ! $otherToolRan)) {
@@ -871,6 +878,9 @@ class MidaChatService
         }
 
         $content = $final['content'] ?: ($writeActions === [] && $serverNotice === '' ? 'Não consegui gerar uma resposta. Tente reformular a pergunta.' : '');
+        if ($mixedMemoryLine !== '' && (string) ($final['content'] ?? '') === '') {
+            $content = $mixedMemoryLine.($writeActions === [] && $serverNotice === '' ? "\n\n".self::REST_UNANSWERED : '');
+        }
         if ($writeActions !== []) {
             // The user sees each action as the server describes it, whatever the model wrote.
             $content = ltrim($content."\n\n".implode("\n\n", $writeActions));

@@ -255,8 +255,8 @@ class MidaForgetForRealTest extends TestCase
         $this->assertSame('Esqueci essa preferência. Não tenho nenhuma preferência guardada sobre o formato.', $reply->content);
     }
 
-    /** t40 a2 LOW 1 on #1527: remember + a business tool, empty reply → the fallback, not a memory line. */
-    public function test_an_empty_reply_on_a_mixed_turn_keeps_the_fallback(): void
+    /** t40 a2 LOW 1 / t44 a1 on #1527: remember + a business tool, empty reply → the memory line AND «não consegui responder ao resto». */
+    public function test_an_empty_reply_on_a_mixed_turn_says_the_rest_went_unanswered(): void
     {
         $user = $this->staff('CEO', 'empty-mixed@synthetic.test');
         $this->actingAs($user);
@@ -269,7 +269,7 @@ class MidaForgetForRealTest extends TestCase
         $reply = app(MidaChatService::class)->send($chat, $user, 'Lembra-te, para as próximas conversas: trata-me por tu. E quem sou eu?');
 
         $this->assertSame('Tratar por tu.', MidaMemory::where('user_id', $user->id)->value('value'));
-        $this->assertSame('Não consegui gerar uma resposta. Tente reformular a pergunta.', $reply->content);
+        $this->assertSame('Fica memorizado: «Tratar por tu».'."\n\n".MidaChatService::REST_UNANSWERED, $reply->content);
     }
 
     private function fixture(string $tag): array
