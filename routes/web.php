@@ -343,6 +343,17 @@ Route::group(['prefix' => 'publico', 'middleware' => [\App\Http\Middleware\NoRef
         ->middleware('throttle:rgpd-withdrawal')
         ->name('public.real-estate-rgpd.withdraw');
 
+    // LF-1772 (fatia 2): o cliente autoriza (ou recusa / retira) que a Mida
+    // grave as reuniões do seu registo e faça a ata. Token de 64 caracteres,
+    // sem autenticação; pedido uma vez por registo.
+    Route::get('/gravacao/{token}', [\App\Http\Controllers\TeamRecordingConsentController::class, 'show'])->name('public.team-recording-consent.show');
+    Route::post('/gravacao/{token}/aceitar', [\App\Http\Controllers\TeamRecordingConsentController::class, 'accept'])
+        ->middleware('throttle:team-recording-consent')
+        ->name('public.team-recording-consent.accept');
+    Route::post('/gravacao/{token}/retirar', [\App\Http\Controllers\TeamRecordingConsentController::class, 'withdraw'])
+        ->middleware('throttle:team-recording-consent')
+        ->name('public.team-recording-consent.withdraw');
+
     // O proprietário revê as condições e envia-nos o contrato de angariação
     // assinado (LF-1166 / decisão do Ricardo 22/09). Mesma mecânica do RGPD
     // acima: token de 64 caracteres, sem autenticação, sem sessão.
@@ -929,6 +940,19 @@ Route::middleware('auth')->group(function () {
             ->middleware('throttle:process-whatsapp-save-document')
             ->name('process.whatsapp.media.save-document');
 
+        // LF-1465 — «Transcrever» uma nota de voz da conversa. A pedido e uma vez
+        // por mensagem (o 2.º clique devolve o texto guardado); cada chamada que
+        // chega ao Azure custa dinheiro, por isso o limite é curto (limitador próprio,
+        // por utilizador: não partilha o contador com as outras rotas).
+        Route::post('/{proposalId}/whatsapp/mensagens/{messageId}/transcrever', \App\Http\Controllers\WhatsAppTranscriptionController::class)
+            ->whereNumber('proposalId')
+            ->whereNumber('messageId')
+            ->middleware(['authz:authorizeAndStart', 'throttle:whatsapp-transcribe'])
+            ->name('process.whatsapp.transcribe');
+        Route::get('/{proposalId}/whatsapp/mensagens/{messageId}/transcrever', \App\Http\Controllers\WhatsAppTranscriptionController::class)
+            ->whereNumber('proposalId')->whereNumber('messageId')
+            ->name('process.whatsapp.transcription-status');
+
         // Throttled since LF-152: a note addressed to the client can now carry a
         // free-text WhatsApp, which is the one action on this page that puts a
         // message on a client's personal handset. Nothing else bounds free text
@@ -1359,6 +1383,18 @@ Route::middleware('auth')->group(function () {
         Route::delete('/{id}', [\App\Http\Controllers\WhatsAppUnmatchedController::class, 'destroy'])->whereNumber('id')->name('whatsapp-unmatched.destroy');
     });
 
+    // LF-100389 (fase 1) — conversa WhatsApp das equipas de Seguros e
+    // Imobiliário. NÃO ENVIA NADA (grava «Simulação — não enviado»). Flag
+    // WHATSAPP_TEAMS_ENABLED desligada = 404. O acesso é o da página do assunto
+    // (apólice / processo de imobiliário), verificado no controlador.
+    Route::group(['prefix' => 'whatsapp-equipas/{subject}/{id}', 'middleware' => ['throttle:team-whatsapp', 'authz:resolveWritable']], function () {
+        Route::post('/mensagens', [\App\Http\Controllers\TeamWhatsAppController::class, 'send'])->whereIn('subject', ['apolice', 'imobiliario'])->whereNumber('id')->name('team-whatsapp.send');
+        // Só fora de produção: uma mensagem «do cliente» para a demonstração.
+        Route::post('/simular-recebida', [\App\Http\Controllers\TeamWhatsAppController::class, 'simulateInbound'])->whereIn('subject', ['apolice', 'imobiliario'])->whereNumber('id')->name('team-whatsapp.simulate-inbound');
+        // LF-1772 (fatia 2): marcar uma reunião no registo e enviar o convite.
+        Route::post('/reunioes', [\App\Http\Controllers\TeamWhatsAppController::class, 'scheduleMeeting'])->whereIn('subject', ['apolice', 'imobiliario'])->whereNumber('id')->name('team-whatsapp.meeting');
+    });
+
     Route::group(['prefix' => 'analise-performance'], function () {
         // Main unified route for all performance analysis - redirects based on user role
         Route::get('/', [PerformanceAnalysisController::class, 'index'])->name('performance.analysis');
@@ -1633,6 +1669,8 @@ Route::middleware('auth')->group(function () {
         Route::get('/', [\App\Http\Controllers\Admin\EmailSettingsController::class, 'index'])->name('admin.email-settings.index');
         // Before PUT /{id}, or that route would take "whatsapp" as an id.
         Route::put('/whatsapp', [\App\Http\Controllers\Admin\EmailSettingsController::class, 'updateWhatsApp'])->name('admin.email-settings.whatsapp');
+        // LF-100389 — números de WhatsApp das equipas (flag WHATSAPP_TEAMS_ENABLED).
+        Route::put('/whatsapp-equipas', [\App\Http\Controllers\Admin\EmailSettingsController::class, 'updateWhatsAppTeams'])->name('admin.email-settings.whatsapp-teams');
         Route::put('/{id}', [\App\Http\Controllers\Admin\EmailSettingsController::class, 'update'])->name('admin.email-settings.update');
         Route::post('/bulk-update', [\App\Http\Controllers\Admin\EmailSettingsController::class, 'bulkUpdate'])->name('admin.email-settings.bulk-update');
         Route::post('/{id}/testar', [\App\Http\Controllers\Admin\EmailSettingsController::class, 'sendTest'])->name('admin.email-settings.test');

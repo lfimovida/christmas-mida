@@ -52,6 +52,22 @@ class ProfileController extends Controller
             'ip' => $request->ip(),
         ]);
         
+        // LF-1819 — cancelar um pedido de mudança de email (validação de 3/11:
+        // não havia forma; voltar a escrever o email antigo deixava o pedido
+        // pendente até o link expirar). Só limpa o pedido, nada mais do
+        // formulário muda. O link já enviado deixa de servir: o hash do
+        // EmailVerificationRequest passa a ser comparado com o email da conta.
+        if ($request->boolean('cancel_pending_email')) {
+            $user = $request->user();
+            if ($user->pending_email) {
+                $user->forceFill(['pending_email' => null])->save();
+
+                return Redirect::route('profile.edit')->with('status', 'pending-email-cancelled');
+            }
+
+            return Redirect::route('profile.edit');
+        }
+
         $request->user()->fill($validated);
 
         // LF-100154 — o endereço novo fica em `pending_email` até o link ser

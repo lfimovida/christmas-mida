@@ -166,7 +166,7 @@ class PublicTokenWriteThrottleTest extends TestCase
             ->withHeaders(['X-Inertia' => 'true', 'X-Requested-With' => 'XMLHttpRequest'])
             ->post($url)
             ->assertRedirect()
-            ->assertSessionHasErrors(['file' => 'Estás a enviar muitos ficheiros seguidos. Espera um minuto e carrega os restantes.']);
+            ->assertSessionHasErrors(['file' => 'Está a enviar muitos ficheiros seguidos. Aguarde um minuto e carregue os restantes.']);
     }
 
     /**

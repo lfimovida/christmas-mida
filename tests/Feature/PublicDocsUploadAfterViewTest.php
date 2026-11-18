@@ -187,6 +187,6 @@ class PublicDocsUploadAfterViewTest extends TestCase
         $this->withHeaders($this->inertiaHeaders())
             ->post(route('public.docs.upload', ['token' => $token]), [])
             ->assertRedirect($show)
-            ->assertSessionHasErrors(['file' => 'Estás a enviar muitos ficheiros seguidos. Espera um minuto e carrega os restantes.']);
+            ->assertSessionHasErrors(['file' => 'Está a enviar muitos ficheiros seguidos. Aguarde um minuto e carregue os restantes.']);
     }
 }
