@@ -111,6 +111,10 @@ return [
         // Local pilot: expose callbacks only, while the platform UI stays private.
         'callback_origin' => EnvDefault::get('MIDA_MEET_CALLBACK_ORIGIN', ''),
         'timeout' => (int) EnvDefault::get('MIDA_MEET_WORKER_TIMEOUT', 15),
+        // Pilot safety (Francisco 17/11): in a meeting Mida only reads unless
+        // this is on. Off = no write tool is offered or executed in a meeting
+        // turn, and a spoken «sim» confirms nothing (MeetingAssistant).
+        'voice_writes' => EnvDefault::get('MIDA_MEET_VOICE_WRITES', false),
         // O POST de criação: o worker responde 202 enquanto a Recall cria o bot
         // (até ~5 min) e a plataforma repete; corre fora do pedido do ecrã.
         // Desistir ao fim de `create_give_up_minutes` sem bot.
@@ -153,6 +157,13 @@ return [
     ],
 
     'mida' => [
+        // LF-1843 — a porta de canais (Discord, depois WhatsApp/Telegram): um OpenClaw
+        // sem modelo reencaminha cada mensagem para POST /mida/channel/inbound, assinada
+        // com esta chave. Desligada, ou sem chave, a rota responde 503.
+        'channel_doorway' => [
+            'enabled' => EnvDefault::get('MIDA_CHANNEL_DOORWAY_ENABLED', false),
+            'key' => EnvDefault::get('MIDA_CHANNEL_DOORWAY_KEY', ''),
+        ],
         'email_context_enabled' => EnvDefault::get('MIDA_EMAIL_CONTEXT_ENABLED', false),
         'enabled' => EnvDefault::get('MIDA_ENABLED', false),
         // LF-1559 — a Mida age na plataforma: contexto da página aberta (registo
@@ -183,6 +194,18 @@ return [
         // é o valor por omissão quando a definição não existe (hosts separados
         // por vírgulas). O portal das apólices (browser_hosts) não muda.
         'browser_sites' => EnvDefault::get('MIDA_BROWSER_SITES', 'www.realvidaseguros.pt'),
+        // LF-100716 — `list` (por omissão): só os sites da lista acima. `smart`
+        // («modo inteligente», André 12-13/11): qualquer site https fora da lista
+        // de bloqueio (MidaBrowser::DENIED_DOMAINS), depois de o modelo julgar que
+        // o pedido é útil para o trabalho na L&F. Só vale com a opção «Permitir a
+        // web inteira» também ligada na extensão; senão aplicam-se as regras da lista.
+        'browser_web_mode' => EnvDefault::get('MIDA_BROWSER_WEB_MODE', 'list'),
+        // LF-100716 (TOConline, André 13/11) — `host=Papel1|Papel2, …` (ex.:
+        // `app.toconline.pt=FinancialDirector|CEO`): no modo inteligente, para quem
+        // tem um desses papéis, o host passa mesmo que esteja nos sites com sessão ou
+        // no portal das apólices. Nunca a plataforma, o correio web, IPs nem nomes
+        // privados. Vazio por omissão.
+        'browser_web_allow' => EnvDefault::get('MIDA_BROWSER_WEB_ALLOW', ''),
         // LF-100059 — fornecedor de IA por funcionalidade de TEXTO: `azure` (por
         // omissão) ou `fireworks`. MIDA_PROVIDER é o nome antigo do do chat e
         // continua a valer quando MIDA_AI_PROVIDER não está definida. A OCR do
@@ -201,6 +224,66 @@ return [
         // Se o Fireworks falhar (429/5xx/sem ligação, depois das suas tentativas),
         // repetir no Azure — só com isto a true e o Azure configurado.
         'fallback_azure' => filter_var(EnvDefault::get('MIDA_AI_FALLBACK_AZURE', false), FILTER_VALIDATE_BOOLEAN),
+        // LF-1846 — fornecedor + modelo + alternativa POR funcionalidade, sem
+        // mexer em código (MidaProviderFactory). `*_provider`: azure (por
+        // omissão) | fireworks | mistral | openai_compatible. `*_model`: vazio =
+        // o modelo por omissão do fornecedor (no Azure, o deployment). `*_fallback`:
+        // `none` (por omissão) ou outro fornecedor, tentado só depois de uma falha
+        // do fornecedor. Os quatro interruptores mais antigos (chat, resumos de
+        // email, rascunhos de tickets, FINE) mantêm os nomes e os valores de sempre.
+        // embeddings e imagens: declarados, mas os clientes só falam Azure — outro
+        // valor não é aplicado enquanto não houver cliente.
+        'chat_model' => trim((string) EnvDefault::get('MIDA_CHAT_MODEL', '')),
+        'chat_fallback' => strtolower(trim((string) EnvDefault::get('MIDA_CHAT_FALLBACK', 'none'))),
+        'email_summary_model' => trim((string) EnvDefault::get('MIDA_EMAIL_SUMMARY_MODEL', '')),
+        'email_summary_fallback' => strtolower(trim((string) EnvDefault::get('MIDA_EMAIL_SUMMARY_FALLBACK', 'none'))),
+        'ticket_drafts_model' => trim((string) EnvDefault::get('MIDA_TICKET_DRAFTS_MODEL', '')),
+        'ticket_drafts_fallback' => strtolower(trim((string) EnvDefault::get('MIDA_TICKET_DRAFTS_FALLBACK', 'none'))),
+        'fine_model' => trim((string) EnvDefault::get('MIDA_FINE_MODEL', '')),
+        // A FINE sempre repetiu no Azure quando o outro fornecedor falha: mantém-se.
+        'fine_fallback' => strtolower(trim((string) EnvDefault::get('MIDA_FINE_FALLBACK', 'azure'))),
+        'triage_provider' => strtolower(trim((string) EnvDefault::get('MIDA_TRIAGE_PROVIDER', 'azure'))),
+        'triage_model' => trim((string) EnvDefault::get('MIDA_TRIAGE_MODEL', '')),
+        'triage_fallback' => strtolower(trim((string) EnvDefault::get('MIDA_TRIAGE_FALLBACK', 'none'))),
+        'real_estate_text_provider' => strtolower(trim((string) EnvDefault::get('MIDA_REAL_ESTATE_TEXT_PROVIDER', 'azure'))),
+        'real_estate_text_model' => trim((string) EnvDefault::get('MIDA_REAL_ESTATE_TEXT_MODEL', '')),
+        'real_estate_text_fallback' => strtolower(trim((string) EnvDefault::get('MIDA_REAL_ESTATE_TEXT_FALLBACK', 'none'))),
+        'fine_report_provider' => strtolower(trim((string) EnvDefault::get('MIDA_FINE_REPORT_PROVIDER', 'azure'))),
+        'fine_report_model' => trim((string) EnvDefault::get('MIDA_FINE_REPORT_MODEL', '')),
+        'fine_report_fallback' => strtolower(trim((string) EnvDefault::get('MIDA_FINE_REPORT_FALLBACK', 'none'))),
+        'browser_provider' => strtolower(trim((string) EnvDefault::get('MIDA_BROWSER_PROVIDER', 'azure'))),
+        'browser_model' => trim((string) EnvDefault::get('MIDA_BROWSER_MODEL', '')),
+        'browser_fallback' => strtolower(trim((string) EnvDefault::get('MIDA_BROWSER_FALLBACK', 'none'))),
+        'vision_cc_provider' => strtolower(trim((string) EnvDefault::get('MIDA_VISION_CC_PROVIDER', 'azure'))),
+        'vision_cc_model' => trim((string) EnvDefault::get('MIDA_VISION_CC_MODEL', '')),
+        'vision_cc_fallback' => strtolower(trim((string) EnvDefault::get('MIDA_VISION_CC_FALLBACK', 'none'))),
+        'vision_accounting_provider' => strtolower(trim((string) EnvDefault::get('MIDA_VISION_ACCOUNTING_PROVIDER', 'azure'))),
+        'vision_accounting_model' => trim((string) EnvDefault::get('MIDA_VISION_ACCOUNTING_MODEL', '')),
+        'vision_accounting_fallback' => strtolower(trim((string) EnvDefault::get('MIDA_VISION_ACCOUNTING_FALLBACK', 'none'))),
+        'embeddings_provider' => strtolower(trim((string) EnvDefault::get('MIDA_EMBEDDINGS_PROVIDER', 'azure'))),
+        'embeddings_model' => trim((string) EnvDefault::get('MIDA_EMBEDDINGS_MODEL', '')),
+        'embeddings_fallback' => strtolower(trim((string) EnvDefault::get('MIDA_EMBEDDINGS_FALLBACK', 'none'))),
+        'images_provider' => strtolower(trim((string) EnvDefault::get('MIDA_IMAGES_PROVIDER', 'azure'))),
+        'images_model' => trim((string) EnvDefault::get('MIDA_IMAGES_MODEL', '')),
+        'images_fallback' => strtolower(trim((string) EnvDefault::get('MIDA_IMAGES_FALLBACK', 'none'))),
+        // Mistral (API da UE) e um anfitrião OpenAI-compatível qualquer: o mesmo
+        // cliente do Fireworks (OpenAiCompatibleProvider), a chave só aqui (env).
+        'mistral' => [
+            'api_key' => env('MISTRAL_API_KEY'),
+            'base_url' => EnvDefault::get('MISTRAL_BASE_URL', 'https://api.mistral.ai/v1'),
+            'model' => EnvDefault::get('MISTRAL_MODEL', 'mistral-small-latest'),
+            'timeout' => (int) EnvDefault::get('MISTRAL_TIMEOUT', 60),
+            'stream_timeout' => (int) EnvDefault::get('MISTRAL_STREAM_TIMEOUT', 120),
+            'connect_timeout' => (int) EnvDefault::get('MISTRAL_CONNECT_TIMEOUT', 10),
+        ],
+        'openai_compatible' => [
+            'api_key' => env('MIDA_OPENAI_COMPATIBLE_API_KEY'),
+            'base_url' => EnvDefault::get('MIDA_OPENAI_COMPATIBLE_BASE_URL', ''),
+            'model' => EnvDefault::get('MIDA_OPENAI_COMPATIBLE_MODEL', ''),
+            'timeout' => (int) EnvDefault::get('MIDA_OPENAI_COMPATIBLE_TIMEOUT', 60),
+            'stream_timeout' => (int) EnvDefault::get('MIDA_OPENAI_COMPATIBLE_STREAM_TIMEOUT', 120),
+            'connect_timeout' => (int) EnvDefault::get('MIDA_OPENAI_COMPATIBLE_CONNECT_TIMEOUT', 10),
+        ],
         'fireworks' => [
             'api_key' => env('FIREWORKS_API_KEY'),
             'base_url' => EnvDefault::get('FIREWORKS_BASE_URL', 'https://api.fireworks.ai/inference/v1'),
@@ -243,6 +326,14 @@ return [
             // newer voice families do, the plain pt-PT neural voices do not, and sending a style
             // a voice does not know makes Azure fall back to neutral rather than fail.
             'style' => env('MIDA_SPEECH_STYLE') ?: null,
+
+            // LF-1465 — transcrição a pedido das notas de voz do WhatsApp. Usa a
+            // MESMA chave e região acima (um só recurso Azure Speech); só o
+            // idioma e os tempos são próprios. Nada disto é segredo.
+            'stt' => [
+                'locale' => EnvDefault::get('MIDA_SPEECH_STT_LOCALE', 'pt-PT'),
+                'timeout' => (int) EnvDefault::get('MIDA_SPEECH_STT_TIMEOUT', 60),
+            ],
 
             // Voices offered in Definições Gerais, keyed by option id — two options can share the
             // same Azure voice with different prosody, which is the only expressive control the
@@ -569,6 +660,11 @@ return [
         // enough that the table never becomes a quiet archive of other people's
         // messages. Raise it only with a reason.
         'unmatched_retention_days' => (int) env('WHATSAPP_UNMATCHED_RETENTION_DAYS', 90),
+        // LF-100656: durante quantos dias uma mensagem que enviámos a um número
+        // decide para que processo vai a resposta desse número. Sem envio nesta
+        // janela e com o número em vários processos abertos, a mensagem fica em
+        // «WhatsApp por associar» e a gestora escolhe o processo.
+        'reply_routing_days' => (int) EnvDefault::get('WHATSAPP_REPLY_ROUTING_DAYS', 30),
         // Maps our notification type keys → Meta-approved template names.
         //
         // Single source of truth: templateName() and the Email/Email+WhatsApp
@@ -815,4 +911,38 @@ return [
         'recover_quiet_seconds' => max(1, (int) EnvDefault::get('RVS_ALERT_RECOVER_QUIET_SECONDS', 600)),
     ],
 
+
+    // LF-1558 — Marketing → Estúdio: imagens geradas por IA (post, story, flyer).
+    // Desligado por omissão (MARKETING_STUDIO_ENABLED). Sem deployment de imagem
+    // configurado o Estúdio abre e diz «indisponível»: nada é pedido ao Azure.
+    // O endpoint e a chave caem nos da Mida quando não estão definidos (o
+    // gpt-image-1 só existe em algumas regiões; um recurso próprio é o normal).
+    'marketing_studio' => [
+        'enabled' => filter_var(EnvDefault::get('MARKETING_STUDIO_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
+        'image' => [
+            'endpoint' => EnvDefault::get('MARKETING_STUDIO_IMAGE_ENDPOINT', fn () => env('MIDA_AZURE_ENDPOINT')),
+            'api_key' => EnvDefault::get('MARKETING_STUDIO_IMAGE_API_KEY', fn () => env('MIDA_AZURE_API_KEY')),
+            // Vazio = Estúdio indisponível. Ex.: gpt-image-1.
+            'deployment' => EnvDefault::get('MARKETING_STUDIO_IMAGE_DEPLOYMENT', ''),
+            'api_version' => EnvDefault::get('MARKETING_STUDIO_IMAGE_API_VERSION', '2025-04-01-preview'),
+            // low | medium | high — o custo por imagem depende disto (ver cost_per_image_eur).
+            'quality' => EnvDefault::get('MARKETING_STUDIO_IMAGE_QUALITY', 'medium'),
+            'timeout' => (int) EnvDefault::get('MARKETING_STUDIO_IMAGE_TIMEOUT', 240),
+        ],
+        // Estimativa por imagem (EUR), por qualidade e formato do pedido
+        // (square = 1024x1024; portrait = 1024x1536). Arredondada para cima a
+        // partir do preço público do gpt-image-1 em USD; serve o teto global de
+        // custo, não a fatura.
+        'cost_per_image_eur' => [
+            'low' => ['square' => 0.011, 'portrait' => 0.016],
+            'medium' => ['square' => 0.042, 'portrait' => 0.063],
+            'high' => ['square' => 0.167, 'portrait' => 0.25],
+        ],
+        // Cada imagem de referência (fotografia da casa, retrato da Mida) entra
+        // como tokens de imagem: uma margem fixa por referência.
+        'cost_per_reference_eur' => 0.01,
+        // Retenção (inventário RGPD): o histórico e os ficheiros saem ao fim
+        // deste número de dias (marketing-studio:purge, diário).
+        'retention_days' => max(1, (int) EnvDefault::get('MARKETING_STUDIO_RETENTION_DAYS', 365)),
+    ],
 ];

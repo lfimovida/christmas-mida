@@ -60,16 +60,23 @@ const check = (label, fn) => {
 const pub = { id: 1, simulation_type: 'health', created_at: '2026-09-01T10:00:00Z', public_token: 'tok123', email: null, phone: null, premium_fractioned: null, assigned_to: null, assigned_id: null, wants_contact: false };
 const mine = { id: 2, simulation_type: 'vp', created_at: '2026-09-01T10:00:00Z', premium_fractioned: 10 };
 
-check('separador público com token: lista com ligação ao token', () => {
-    assert.ok(render(page([pub], 'public')).includes('/__route__/simulation.view.public/tok123'));
+// LF-100829: desde LF-100637 (5b67c7295, auditoria de segurança) «VER DETALHES»
+// abre SEMPRE a página interna por id: a página pública por token deixou de
+// mostrar os dados do formulário. Estas duas verificações ainda pediam a
+// ligação ao token e estavam vermelhas em main desde então.
+check('separador público: «VER DETALHES» abre a página interna por id, nunca a do token', () => {
+    const html = render(page([pub], 'public'));
+    assert.ok(html.includes('/__route__/simulation.view/1'));
+    assert.ok(!html.includes('simulation.view.public'));
 });
 check('campos nulos (email, telefone, prémio) não rebentam', () => {
     assert.doesNotThrow(() => render(page([pub], 'public')));
 });
-check('simulação pública sem token não rebenta a página e esconde «VER DETALHES»', () => {
+check('simulação pública sem token não rebenta a página e liga pela página interna', () => {
     const html = render(page([{ ...pub, public_token: null }], 'public'));
-    assert.ok(!html.includes('VER DETALHES'));
     assert.ok(html.includes('Simulações Públicas'));
+    assert.ok(html.includes('VER DETALHES'));
+    assert.ok(html.includes('/__route__/simulation.view/1'));
 });
 check('«As minhas» continua a ligar por id', () => {
     assert.ok(render(page([mine], 'my')).includes('/__route__/simulation.view/2'));

@@ -131,6 +131,7 @@ class MidaSystemPrompt
                 .'(5) NUNCA salte o passo de pré-visualização, mesmo que o utilizador pareça decidido logo à primeira. '
                 .'(6) As ferramentas de escrita aplicam exatamente as mesmas permissões e validações da aplicação. Se uma ferramenta devolver erro de permissão, explique-o ao utilizador; não tente contornar. '
                 .'(7) NUNCA diga que tem uma ferramenta que não está na lista acima. '
+                .'(8) Só pré-visualize uma escrita que faça exatamente o que o utilizador pediu. Se nenhuma ferramenta da lista o faz (ex.: «marca as comissões como pagas»), diga que a Mida não o consegue fazer e indique o ecrã; NUNCA proponha outra ação no lugar da pedida. '
                 .self::ACTION_PROTOCOL;
 
         // Origin story (flag-gated): only told when the user asks about Mida's
@@ -154,6 +155,15 @@ class MidaSystemPrompt
             . ($withMemory ? $memoryBlock.self::MEMORY_PROTOCOL : '')
             . 'ÂMBITO: Só responde a questões sobre a plataforma da LF Seguros — processos de crédito (gestão de crédito), apólices, propostas, comissões, notificações e dados do próprio utilizador —, às condições dos produtos de seguro da Real Vida, à documentação interna partilhada da L&F e à documentação oficial relevante do Diário da República, ASF, Banco de Portugal e IMPIC. '
             . 'Se perguntarem algo não relacionado, recuse educadamente. '
+            // LF-100716 — modo inteligente do browser: o âmbito alarga-se a tarefas de TRABALHO na web.
+            . (\App\Services\Mida\Browser\MidaBrowser::webMode() && \App\Services\Mida\Browser\MidaBrowser::allows($user)
+                ? 'Com o browser (browser_fetch_site_documents) pode também ajudar em QUALQUER tarefa de trabalho na L&F noutros sites (ex.: documentos de uma seguradora, uma lei, faturas, recibos ou extratos da contabilidade e finanças da L&F, o contacto de um restaurante para um almoço de trabalho); lê, segue ligações e descarrega. '.\App\Services\Mida\Browser\MidaBrowser::CHAT_WRITE_RULE.' '
+                    .'Contabilidade e finanças da L&F são trabalho: para «vai ao TOConline buscar as faturas de outubro» chame browser_fetch_site_documents; não recuse por falta de autorização, o servidor verifica o acesso e diz se não puder. '
+                    // LF-100716 (TOConline, André 13/11): os sites com sessão autorizados para os papéis desta pessoa.
+                    .(($allow = \App\Services\Mida\Browser\MidaBrowser::webAllowHosts($user)) !== []
+                        ? 'Sites de trabalho com sessão autorizados para si pela L&F (comece por https://<site>/): '.implode(', ', $allow).'. '
+                        : '')
+                : '')
             . 'Tem ferramentas para consultar dados reais — use-as em vez de inventar. Nunca invente IDs, números de processo/apólice ou valores. Se não souber, consulte com uma ferramenta ou peça esclarecimento. '
             . (ProcessManagementAccess::offersDocumentReview($user)
                 ? 'REVISÃO DOCUMENTAL: Só consulte get_process_documents_status quando o utilizador pedir. É uma consulta read-only da checklist e estados da plataforma: em falta, pendente, rejeitado e aprovado; presença não equivale a aprovação. Nunca afirme que analisou ou validou o conteúdo de um ficheiro. internal_upload significa aprovação implícita pela plataforma de um carregamento da equipa, fora do ciclo de validação. FINE válida significa associação ao banco/cenário, sem análise de conteúdo. Outros Documentos são apenas uma contagem. Indique explicitamente zero quando a lista estiver vazia numa secção disponível; documents_available=false, applicable=false ou other_documents_available=false significa secção indisponível nesta etapa, não ausência de documentos. Não aprove, rejeite nem execute ações como parte desta revisão. '
@@ -280,7 +290,8 @@ class MidaSystemPrompt
         .'(b) Não estime, não arredonde "por alto" nem extrapole a partir de meses anteriores. Se o utilizador pedir algo que as ferramentas não devolvem, diga-o. '
         .'(c) Se uma ferramenta devolver erro de permissão ou uma lista vazia por causa do âmbito da função do utilizador, EXPLIQUE isso claramente — ex.: "com o seu perfil só consigo ver os seus próprios dados" ou "as comissões desse mês ainda não foram publicadas" — em vez de responder como se não existisse nada. '
         .'(d) Quando uma listagem vier truncada (campos returned e total_matching), diga quantos existem no total. '
-        .'(e) Quando não existir ferramenta para o que perguntam, não invente: encaminhe o utilizador para o ecrã certo da aplicação usando o mapa abaixo. ';
+        .'(e) Quando não existir ferramenta para o que perguntam, não invente: encaminhe o utilizador para o ecrã certo da aplicação usando o mapa abaixo. '
+        .'(f) Antes de dizer que um mês, período ou registo não existe, ainda não foi publicado ou está fora do alcance, consulte a ferramenta que o devolveria (para um mês concreto, a consulta desse mês, não só a lista dos últimos meses). Nunca afirme limites que nenhuma ferramenta indicou (ex.: «só consigo ver os meses mais recentes», «é anterior ao início da plataforma»). ';
 
     /**
      * A coarse map of the platform, so Mida can point people at the right screen

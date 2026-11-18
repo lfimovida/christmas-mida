@@ -372,7 +372,8 @@ class FinancialDirectorDashboardTest extends TestCase
         // O vizinho que não pode contar: o mês seguinte.
         $this->commission(2026, 8, $this->pendingPayment, 999);
 
-        $this->fecho(['ano' => 2026, 'mes' => 7])
+        $response = $this->fecho(['ano' => 2026, 'mes' => 7]);
+        $response
             ->assertInertia(fn (Assert $page) => $page
                 ->where('resultados.close.commissions.generated', 3)
                 ->where('resultados.close.commissions.paid', 1)
@@ -384,8 +385,10 @@ class FinancialDirectorDashboardTest extends TestCase
                 ->where('resultados.close.commissions.unpaid_amount', $this->money(300))
                 ->etc());
 
-        // Pagas + Por pagar = Geradas, sempre.
-        $this->assertSame(3, 1 + 2);
+        // Pagas + Por pagar = Geradas, sempre: lido da página, não de literais
+        // (LF-100847: era `assertSame(3, 1 + 2)`, que nunca podia falhar).
+        $close = $response->viewData('page')['props']['resultados']['close']['commissions'];
+        $this->assertSame($close['generated'], $close['paid'] + $close['unpaid']);
     }
 
     public function test_deeds_of_the_month_go_by_deed_date(): void

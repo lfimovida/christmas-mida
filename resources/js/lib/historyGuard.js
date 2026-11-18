@@ -93,6 +93,21 @@ export function readInitialPage(doc = document, id = 'app') {
 }
 
 /**
+ * LF-1800 — muda o URL da barra (os simuladores públicos fazem-no para o
+ * Google Analytics: /simulacao-concluida-*) SEM deixar no histórico uma
+ * entrada que o Inertia não sabe desenhar. Um `pushState({}, …)` deixava um
+ * `{}` que o Voltar/Avançar entregava ao Inertia, e este pedia o componente
+ * `undefined` («Page not found: ./Pages/undefined.jsx»). A entrada nova leva
+ * a página Inertia actual tal como está, `url` incluído: o servidor não tem
+ * rota para /simulacao-concluida-*, por isso o que o Inertia restaurar (e
+ * qualquer recarga dele) volta ao URL verdadeiro do simulador.
+ */
+export function pushUrlKeepingPage(url, win = window) {
+    const state = win.history.state;
+    win.history.pushState(isInertiaPage(state) ? state : null, '', url);
+}
+
+/**
  * Corre ANTES do createInertiaApp. Num carregamento back_forward cujo
  * `history.state` é de outra pessoa (ou de ninguém que se saiba), apaga-o:
  * o Inertia deixa de o ver e desenha a página que o servidor mandou.
@@ -101,7 +116,14 @@ export function readInitialPage(doc = document, id = 'app') {
  */
 export function guardBackForwardLoad({ win = window, initialPage, navigationType = navigationTypeOf(win) }) {
     const state = win.history.state;
-    if (navigationType !== 'back_forward' || !isInertiaPage(state)) return 'none';
+    if (navigationType !== 'back_forward' || state == null) return 'none';
+    // LF-1800 — um estado que não é uma página Inertia (o `{}` que os
+    // simuladores públicos empurravam) faria o Inertia pedir o componente
+    // `undefined`. Apaga-se: desenha-se a página que o servidor mandou.
+    if (!isInertiaPage(state)) {
+        win.history.replaceState(null, '', win.location.href);
+        return 'fresh';
+    }
     if (isGuestPage(state) || sameUser(pageUserId(state), pageUserId(initialPage))) return 'restore';
 
     win.history.replaceState(null, '', win.location.href);
@@ -162,7 +184,14 @@ export function installHistoryGuard({
 
         const state = event.state;
         latest += 1;
-        if (!isInertiaPage(state)) return; // âncora (#) ou estado que não é do Inertia
+        if (state === null || state === undefined) return; // âncora (#): o Inertia trata
+        if (!isInertiaPage(state)) {
+            // LF-1800 — estado que não é do Inertia (o `{}` antigo dos
+            // simuladores): o Inertia pediria o componente `undefined`. Fica a
+            // página que está desenhada; só muda o URL.
+            event.stopImmediatePropagation();
+            return;
+        }
         if (isGuestPage(state)) {
             restoring = true;
             return;
