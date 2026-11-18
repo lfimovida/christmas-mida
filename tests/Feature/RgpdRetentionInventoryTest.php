@@ -69,8 +69,8 @@ class RgpdRetentionInventoryTest extends TestCase
         'account_holders' => 'AccountHolder::where',
         'bank_fines' => 'BankFine::where',
         'bank_send_drafts' => 'BankSendDraft::where',
-        // LF-1712: entradas de agenda ligadas ao processo (subject_type = processo).
-        'agenda_entries' => "AgendaEntry::where('subject_type', 'processo')",
+        // LF-1712: entradas de agenda ligadas ao processo e às leads que o originaram.
+        'agenda_entries' => "\$p->where('subject_type', 'processo')->where('subject_id', \$proposal->id)",
         'documents' => 'Document::where',
         // LF-1101: os pedidos «Outros documentos» de um processo (proposal_id).
         'funding_required_documents' => "FundingRequiredDocument::where('proposal_id', \$proposal->id)",
@@ -276,9 +276,9 @@ class RgpdRetentionInventoryTest extends TestCase
         'mida_message_fragments.content' => 'expurgada: MidaFragmentStore::purge e MidaEmailLifecycle::purgeFragment passam o conteúdo a NULL',
         'mida_message_fragments.state' => 'mantida: estado técnico active/purged, sem texto do titular; o expurgo marca purged',
         'bank_send_drafts.document_ids' => 'linha apagada (deleteBankSendDrafts)',
-        // LF-1712 — agenda de trabalho: nas entradas de um processo de crédito a linha é apagada na retirada.
-        'agenda_entries.title' => 'linha apagada (deleteAgendaEntries) nas entradas de um processo; título curto escrito pela equipa, sem campo de notas',
-        'agenda_entries.location' => 'linha apagada (deleteAgendaEntries) nas entradas de um processo; local do compromisso (ex.: cartório)',
+        // LF-1712 — agenda de trabalho: nas entradas de um processo de crédito (e das leads que o originaram) a linha é apagada na retirada.
+        'agenda_entries.title' => 'linha apagada (deleteAgendaEntries) nas entradas de um processo ou da lead que o originou; título curto escrito pela equipa, sem campo de notas',
+        'agenda_entries.location' => 'linha apagada (deleteAgendaEntries) nas entradas de um processo ou da lead que o originou; local do compromisso (ex.: cartório)',
         'agenda_entries.type' => 'mantida: tipo técnico (reuniao, chamada, …), sem dados do titular',
         'agenda_entries.subject_type' => 'mantida: chave técnica do registo ligado (lead, processo, imovel)',
         'agenda_entries.source' => 'mantida: origem técnica (manual, mida, sistema)',
