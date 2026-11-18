@@ -143,7 +143,7 @@ class MidaProcessRouteParityTest extends TestCase
             'email' => 'holder.'.uniqid().'@example.test', 'phone_number' => '912 000 000', 'nif' => '245678913', 'first_holder' => true])->save();
     }
 
-    private function run(string $tool, array $args, User $user): array
+    private function runTool(string $tool, array $args, User $user): array
     {
         $r = app(MidaToolRegistry::class)->execute($tool, $args, $user);
         $this->assertTrue($r['ok'], (string) $r['content']);
@@ -162,14 +162,14 @@ class MidaProcessRouteParityTest extends TestCase
         FundingProposal::where('proposal_id', $company->id)->update(['financing_type' => 'Crédito Empresarial', 'company_name' => 'Empresa Sintética Lda']);
         $this->holder($company, 'Sócio Sintético');
 
-        $rows = collect($this->run('list_processes', [], $this->manager)['processes'])->keyBy('id');
+        $rows = collect($this->runTool('list_processes', [], $this->manager)['processes'])->keyBy('id');
         $this->assertSame('Joana Sintética', $rows[$person->id]['client_name']);
         $this->assertEqualsWithDelta(150000, $rows[$person->id]['requested_capital'], 0.001);
         $this->assertSame('2026-10-05', $rows[$person->id]['deed_date']);
         $this->assertSame('Gestora Sintética', $rows[$person->id]['credit_manager']);
         $this->assertSame('Empresa Sintética Lda', $rows[$company->id]['client_name'], 'processo de empresa = a empresa (LF-1494)');
 
-        $one = $this->run('get_process', ['id' => $person->id], $this->manager);
+        $one = $this->runTool('get_process', ['id' => $person->id], $this->manager);
         $this->assertSame('Joana Sintética', $one['client_name']);
         $this->assertSame('Gestora Sintética', $one['credit_manager']);
     }
@@ -183,7 +183,7 @@ class MidaProcessRouteParityTest extends TestCase
         $this->assertContains('TeamDirector', ProcessManagementAccess::midaRoles());
         $this->assertNotContains('TeamDirector', \App\Http\Controllers\ProcessManagementController::CREDIT_MANAGER_GROUPING_ROLES);
 
-        $row = collect($this->run('list_processes', [], $director)['processes'])->firstWhere('id', $p->id);
+        $row = collect($this->runTool('list_processes', [], $director)['processes'])->firstWhere('id', $p->id);
         $this->assertNotNull($row);
         $this->assertArrayNotHasKey('credit_manager', $row);
     }
@@ -198,13 +198,13 @@ class MidaProcessRouteParityTest extends TestCase
         $this->holder($foreign, 'Marta Sintética Alheia');
         $this->process(['creator_id' => $director->id]);
 
-        $found = $this->run('list_processes', ['search' => 'Sintética'], $director);
+        $found = $this->runTool('list_processes', ['search' => 'Sintética'], $director);
         $this->assertSame([$mine->id], array_column($found['processes'], 'id'));
         $this->assertSame(1, $found['total_matching']);
-        $this->assertSame([], $this->run('list_processes', ['search' => 'Alheia'], $director)['processes']);
+        $this->assertSame([], $this->runTool('list_processes', ['search' => 'Alheia'], $director)['processes']);
         // o número continua a encontrar
         $mine->update(['number' => 'LFS.11.777']);
-        $this->assertSame([$mine->id], array_column($this->run('list_processes', ['search' => '11.777'], $director)['processes'], 'id'));
+        $this->assertSame([$mine->id], array_column($this->runTool('list_processes', ['search' => '11.777'], $director)['processes'], 'id'));
     }
 
     public function test_the_credit_team_manager_reads_her_pipeline_and_annotates_her_assigned_case(): void
