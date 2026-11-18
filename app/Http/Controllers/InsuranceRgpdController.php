@@ -205,7 +205,7 @@ class InsuranceRgpdController extends Controller
         if ($consent->sent_at === null) {
             return $this->reply($request, 'O pedido não saiu: confirme o email da pessoa e as Definições de Email.', 422);
         }
-        InsuranceRgpdConsent::logHistory($proposal, Auth::id(), 'Pedido de consentimento RGPD reenviado a '.($person['name'] ?? 'uma pessoa'));
+        InsuranceRgpdConsent::logHistory($proposal, Auth::id(), 'Pedido de consentimento RGPD reenviado: '.($person['role'] ?? 'uma pessoa'));
 
         return $this->reply($request, 'Pedido de consentimento reenviado.');
     }

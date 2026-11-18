@@ -1200,7 +1200,7 @@ class InsuranceProposalEmissionController extends Controller
             foreach ($people as $index => $person) {
                 $decision = $decisions[$index] ?? ['send' => true, 'reason' => null];
                 if (! $decision['send']) {
-                    InsuranceRgpdConsent::logHistory($proposal, Auth::id(), 'Pedido de consentimento RGPD não enviado a '.($person['name'] ?? 'uma pessoa').': '.$decision['reason']);
+                    InsuranceRgpdConsent::logHistory($proposal, Auth::id(), 'Pedido de consentimento RGPD não enviado ('.($person['role'] ?? 'uma pessoa').'): '.$decision['reason']);
 
                     continue;
                 }

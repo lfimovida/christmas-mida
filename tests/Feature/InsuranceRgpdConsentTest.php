@@ -42,14 +42,18 @@ class InsuranceRgpdConsentTest extends TestCase
         foreach (['Consultant', 'CEO', 'CreditManager', 'AdministrativeCoordinator', 'TeamDirector'] as $role) {
             Role::findOrCreate($role, 'web');
         }
-        $this->consultant = User::factory()->create();
+        $this->consultant = User::factory()->create(['can_access_insurance' => true]);
         $this->consultant->assignRole('Consultant');
 
-        DB::table('business_sectors')->insertOrIgnore(['id' => 1, 'name' => 'Seguros', 'slug' => 'seguros']);
+        DB::table('business_sectors')->insertOrIgnore(['id' => 1, 'name' => 'Seguros', 'slug' => 'insurances']);
         DB::table('proposal_statuses')->insert(['name' => 'Pendente de validação', 'slug' => 'insurance-pending-validation', 'business_sector_id' => 1]);
         DB::table('insurance_types')->insertOrIgnore(['id' => 4, 'business_sector_id' => 1, 'name' => 'Seguro de Vida Pleno', 'slug' => 'vida-pleno-lf1113', 'rv_code' => 'RV04']);
         DB::table('genders')->insertOrIgnore(['id' => 1, 'name' => 'Feminino']);
         DB::table('family_relationships')->insertOrIgnore(['id' => 1, 'name' => 'O próprio', 'rv_code' => 'P']);
+
+        // O envio exige os documentos de identificação quando o CC é obrigatório
+        // (2af0d6b47); estes testes são do consentimento, não do upload do CC.
+        \App\Models\GeneralSetting::setValue('cc_upload_mandatory', false);
 
         config([
             'services.insurance_rgpd.consent_enabled' => true,
@@ -161,7 +165,7 @@ class InsuranceRgpdConsentTest extends TestCase
     // T3
     public function test_with_the_flag_off_nothing_is_created_or_sent(): void
     {
-        config(['services.insurance_rgpd.consent_enabled' => false]);
+        config(['services.insurance_rgpd.consent_enabled' => false, 'services.insurance_rgpd.person_edit_enabled' => false]);
 
         $proposal = $this->threePeople();
 
@@ -300,7 +304,7 @@ class InsuranceRgpdConsentTest extends TestCase
     public function test_resend_by_a_consultant_of_another_team_is_refused(): void
     {
         $proposal = $this->threePeople();
-        $other = User::factory()->create();
+        $other = User::factory()->create(['can_access_insurance' => true]);
         $other->assignRole('Consultant');
         $holder = $this->consentOf($proposal, 'Tiago Tomador');
 
@@ -361,8 +365,8 @@ class InsuranceRgpdConsentTest extends TestCase
     // T10
     public function test_the_insurance_cc_route_does_not_open_a_credit_proposal(): void
     {
-        DB::table('business_sectors')->insertOrIgnore(['id' => 2, 'name' => 'Financiamentos', 'slug' => 'financiamentos']);
-        $credit = Proposal::create(['business_sector_id' => 2, 'creator_id' => $this->consultant->id, 'proposal_status_id' => 1]);
+        DB::table('business_sectors')->insertOrIgnore(['id' => 2, 'name' => 'Financiamentos', 'slug' => 'fundings']);
+        $credit = Proposal::create(['business_sector_id' => 2, 'creator_id' => $this->consultant->id, 'proposal_status_id' => (int) DB::table('proposal_statuses')->value('id')]);
 
         $this->actingAs($this->consultant)
             ->postJson(route('proposal.insurance-cc-ocr.extract', ['id' => $credit->id, 'type' => 'policyholder', 'personId' => 1, 'documentId' => 1]))
@@ -414,7 +418,7 @@ class InsuranceRgpdConsentTest extends TestCase
         $this->actingAs($this->consultant)->postJson($url, ['name' => 'Outro Nome'])->assertStatus(422);
 
         // Sem permissão (consultor de outra equipa): 403.
-        $other = User::factory()->create();
+        $other = User::factory()->create(['can_access_insurance' => true]);
         $other->assignRole('Consultant');
         $this->actingAs($other)->postJson($url, ['name' => 'Outro Nome', 'reason' => 'não devia'])->assertStatus(403);
         $this->assertSame('Tiago Tomador', Policyholder::firstOrFail()->name);
@@ -456,7 +460,7 @@ class InsuranceRgpdConsentTest extends TestCase
             ->where('insuranceRgpd.people.0.can_resend', true));
 
         Role::findOrCreate('Coordinator', 'web');
-        $coordinator = User::factory()->create();
+        $coordinator = User::factory()->create(['can_access_insurance' => true]);
         $coordinator->assignRole('Coordinator');
         $this->actingAs($coordinator)->get(route('proposal.review-insurance-specific', ['id' => $proposal->id]))
             ->assertOk()->assertInertia(fn (AssertableInertia $page) => $page
@@ -466,11 +470,41 @@ class InsuranceRgpdConsentTest extends TestCase
             ->where('insuranceRgpd.people.0.can_resend', false));
     }
 
+    // revisão #1451 (t40 a2, HIGH): o histórico chega ao Coordenador sem os nomes das pessoas
+    public function test_the_status_history_names_roles_never_people(): void
+    {
+        // «não enviado» na emissão (o motivo é da equipa) + assinou + recusou + reenviado
+        $proposal = $this->threePeople([0 => ['send' => false, 'reason' => 'assina na loja'], 1 => ['send' => true], 2 => ['send' => true]]);
+        $this->sign($this->consentOf($proposal, 'Diana Primeira'));
+        $this->post(route('public.insurance-rgpd.reject', ['token' => $this->consentOf($proposal, 'Eduardo Segundo')->token]))->assertRedirect();
+        $this->actingAs($this->consultant)->postJson(route('proposal.insurance-rgpd.resend', ['id' => $proposal->id, 'type' => 'policyholder', 'personId' => Policyholder::firstOrFail()->id]))->assertOk();
+
+        $lines = DB::table('proposal_status_histories')->where('proposal_id', $proposal->id)->pluck('description')->implode("\n");
+        $this->assertStringContainsString('Pedido de consentimento RGPD não enviado (Tomador): assina na loja', $lines);
+        $this->assertStringContainsString('1.ª pessoa segura assinou o consentimento RGPD', $lines);
+        $this->assertStringContainsString('2.ª pessoa segura recusou o consentimento RGPD', $lines);
+        $this->assertStringContainsString('Pedido de consentimento RGPD reenviado: Tomador', $lines);
+
+        Role::findOrCreate('Coordinator', 'web');
+        $coordinator = User::factory()->create(['can_access_insurance' => true]);
+        $coordinator->assignRole('Coordinator');
+        $history = null;
+        $this->actingAs($coordinator)->get(route('proposal.review-insurance-specific', ['id' => $proposal->id]))
+            ->assertOk()->assertInertia(function (AssertableInertia $page) use (&$history) {
+                $history = json_encode($page->toArray()['props']['statusHistory'] ?? null, JSON_UNESCAPED_UNICODE);
+            });
+        $this->assertStringContainsString('assinou o consentimento RGPD', $history, 'premissa: o histórico chega ao Coordenador');
+        foreach (['Tiago Tomador', 'Diana Primeira', 'Eduardo Segundo'] as $name) {
+            $this->assertStringNotContainsString($name, $lines, $name);
+            $this->assertStringNotContainsString($name, $history, $name);
+        }
+    }
+
     public function test_deleting_the_proposal_removes_its_consents_and_edits_without_relying_on_cascade(): void
     {
         $proposal = $this->threePeople();
         DB::table('insurance_person_edits')->insert(['proposal_id' => $proposal->id, 'person_type' => 'policyholder', 'person_id' => 1, 'field' => 'name', 'old_value' => 'a', 'new_value' => 'b', 'source' => 'manual', 'reason' => 'teste', 'created_at' => now()]);
-        $ceo = User::factory()->create();
+        $ceo = User::factory()->create(['can_access_insurance' => true]);
         $ceo->assignRole('CEO');
 
         // sem as FKs (o dev é MyISAM): só os deletes explícitos do controller limpam
@@ -489,7 +523,7 @@ class InsuranceRgpdConsentTest extends TestCase
     public function test_a_refusal_notifies_the_creator_and_the_assigned_responsible(): void
     {
         $proposal = $this->threePeople();
-        $assigned = User::factory()->create();
+        $assigned = User::factory()->create(['can_access_insurance' => true]);
         $assigned->assignRole('Consultant');
         $proposal->forceFill(['assigned_id' => $assigned->id])->save();
 
@@ -503,7 +537,12 @@ class InsuranceRgpdConsentTest extends TestCase
     {
         $proposal->loadProposalDetails();
         \App\Models\Policy::unguard();
-        \App\Models\Policy::create(['proposal_id' => $proposal->id, 'number' => 'LF1113-TEST', 'user_id' => $this->consultant->id]);
+        DB::table('policy_statuses')->insertOrIgnore(['id' => 1, 'name' => 'Ativa', 'slug' => 'active-lf1113']);
+        \App\Models\Policy::create([
+            'proposal_id' => $proposal->id, 'number' => 'LF1113-TEST', 'user_id' => $this->consultant->id,
+            'start_date' => now()->toDateString(), 'base_api' => 0, 'complementary_api' => 0,
+            'taxpayer_number' => '200000001', 'insurance_type_id' => 4, 'policy_status_id' => 1,
+        ]);
         \App\Models\Policy::reguard();
     }
 }

@@ -100,7 +100,7 @@ class InsuranceRgpdConsentController extends Controller
         if ($accepted) {
             $consent->refresh();
             if ($proposal = Proposal::find($consent->proposal_id)) {
-                InsuranceRgpdConsent::logHistory($proposal, null, ($consent->client_name ?? 'A pessoa').' assinou o consentimento RGPD');
+                InsuranceRgpdConsent::logHistory($proposal, null, InsuranceRgpdConsent::roleOf($proposal, $consent).' assinou o consentimento RGPD');
             }
         }
 
@@ -165,7 +165,7 @@ class InsuranceRgpdConsentController extends Controller
                 InsuranceRgpdConsent::logHistory(
                     $proposal,
                     null,
-                    ($fresh->client_name ?? 'A pessoa').($withdrawal ? ' retirou o consentimento RGPD' : ' recusou o consentimento RGPD')
+                    InsuranceRgpdConsent::roleOf($proposal, $fresh).($withdrawal ? ' retirou o consentimento RGPD' : ' recusou o consentimento RGPD')
                 );
             }
 

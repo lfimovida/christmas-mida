@@ -120,6 +120,21 @@ class InsuranceRgpdConsent extends Model
      * pessoais além do nome de quem agiu: valores antigos/novos ficam nas
      * tabelas de auditoria, não aqui.
      */
+    /**
+     * Revisão #1451 (t40 a2): o papel da pessoa desta linha de consentimento
+     * («Tomador», «2.ª pessoa segura»), para o histórico da proposta. O
+     * histórico chega a todas as funções que abrem a proposta (o Coordenador
+     * incluído, a quem os nomes das pessoas estão escondidos): nunca leva o nome.
+     */
+    public static function roleOf(Proposal $proposal, self $consent): string
+    {
+        $type = $consent->insured_person_id ? self::PERSON_INSURED : self::PERSON_POLICYHOLDER;
+        $id = (int) ($consent->insured_person_id ?: $consent->policyholder_id);
+        $person = self::peopleFor($proposal)->first(fn (array $p) => $p['type'] === $type && $p['id'] === $id);
+
+        return $person['role'] ?? 'Uma pessoa';
+    }
+
     public static function logHistory(Proposal $proposal, ?int $userId, string $description): void
     {
         ProposalStatusHistory::create([
