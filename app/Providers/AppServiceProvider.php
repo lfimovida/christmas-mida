@@ -169,15 +169,15 @@ class AppServiceProvider extends ServiceProvider
         // Falhar só deixa o formulário a pedir o que falta.
         $this->app->when(\App\Services\Academy\CitizenCardReader::class)
             ->needs(\App\Services\Mida\Contracts\MidaProvider::class)
-            ->give(fn () => match (config('services.mida.provider', 'azure')) {
-                default => new \App\Services\Mida\AzureOpenAIProvider(
-                    maxTokens: 400,
-                    rateLimitMaxAttempts: 1,
-                    temperature: 0.0,
-                    responseFormat: ['type' => 'json_object'],
-                    requestTimeoutSeconds: \App\Services\Academy\CitizenCardReader::REQUEST_TIMEOUT_SECONDS,
-                ),
-            });
+            // LF-1846 (t40 a1 MED) — the same setting as the shared CC reader it
+            // extends: MIDA_VISION_CC_* moves both, never one without the other.
+            ->give(fn () => \App\Services\Mida\MidaProviderFactory::forFeature('vision_cc', [
+                'maxTokens' => 400,
+                'rateLimitMaxAttempts' => 1,
+                'temperature' => 0.0,
+                'responseFormat' => ['type' => 'json_object'],
+                'requestTimeoutSeconds' => \App\Services\Academy\CitizenCardReader::REQUEST_TIMEOUT_SECONDS,
+            ]));
 
         // LF-1556 — o leitor partilhado do CC na emissão de propostas: o mesmo
         // deployment, temperatura 0 e JSON mode, dados sensíveis (nada do pedido

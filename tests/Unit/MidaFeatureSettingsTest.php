@@ -186,6 +186,33 @@ class MidaFeatureSettingsTest extends TestCase
         Http::assertSent(fn (Request $r) => str_contains($r->url(), '/deployments/gpt-test/chat/completions'));
     }
 
+    public function test_the_academy_cc_reader_follows_the_vision_cc_setting(): void
+    {
+        // t40 a1 MED: the Academy reader extends the shared one; both move with MIDA_VISION_CC_*.
+        $this->set('vision_cc', 'mistral', 'mistral-small-latest');
+        $reader = app(\App\Services\Academy\CitizenCardReader::class);
+        $provider = (new \ReflectionProperty(\App\Services\CitizenCard\CitizenCardReader::class, 'provider'))->getValue($reader);
+
+        $this->assertInstanceOf(OpenAiCompatibleProvider::class, $provider);
+        $this->assertSame('mistral', $provider->name());
+        $this->assertSame('mistral-small-latest', $provider->model());
+    }
+
+    public function test_email_summary_cache_key_and_stored_model_follow_the_feature_model(): void
+    {
+        // t40 a1 MED: a Mistral summary must never be keyed (and served) as the Azure deployment's.
+        $identity = fn () => (new \ReflectionMethod(\App\Services\ProcessEmail\EmailAiSummarizer::class, 'providerIdentity'))
+            ->invoke(app(\App\Services\ProcessEmail\EmailAiSummarizer::class));
+
+        $this->assertSame(['azure', 'https://example-openai.azure.com', 'gpt-test', '2024-10-21'], $identity(), 'Azure keeps the old key');
+
+        $this->set('email_summary', 'azure', 'gpt-mail');
+        $this->assertSame(['azure', 'https://example-openai.azure.com', 'gpt-mail', '2024-10-21'], $identity());
+
+        $this->set('email_summary', 'mistral', 'mistral-small-latest');
+        $this->assertSame(['mistral', null, 'mistral-small-latest', null], $identity());
+    }
+
     // ------------------------------------------------------------ mistral --
 
     public function test_mistral_is_the_openai_compatible_client_on_its_url_and_its_own_key(): void
