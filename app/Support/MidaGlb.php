@@ -434,7 +434,10 @@ class MidaGlb
                     }
                 }
                 if (! $sources) {
-                    $warnings[] = $missing($textureLabel);
+                    // KTX2 (KHR_texture_basisu) is not decoded by the viewer yet: say that, not «missing».
+                    $warnings[] = is_array($texture['extensions']['KHR_texture_basisu'] ?? null)
+                        ? "O material {$name} usa a {$textureLabel} ({$slotLabel}) só em KTX2, que a Mida ainda não lê: carrega com a cor do material. Exporte as texturas em PNG, JPEG ou WebP."
+                        : $missing($textureLabel);
 
                     continue;
                 }

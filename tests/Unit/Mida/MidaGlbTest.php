@@ -161,10 +161,6 @@ class MidaGlbTest extends TestCase
             'material texture index out of range' => ['textura 999999 (inexistente)', fn (&$json) => $json['materials'][0]['pbrMetallicRoughness']['baseColorTexture']['index'] = 999999],
             'image bufferView out of range' => ['textura «MidaCollarTex»', fn (&$json) => $json['images'][0]['bufferView'] = 999999],
             'image without data' => ['textura ', fn (&$json) => $json['images'][0] = ['mimeType' => 'image/webp']],
-            // KTX2 is not supported yet (no transcoder in the viewer): its source is not a fallback.
-            'KTX2-only texture (KHR_texture_basisu)' => ['textura ', function (&$json) use ($usedTexture) {
-                $json['textures'][$usedTexture($json)] = ['sampler' => 0, 'extensions' => ['KHR_texture_basisu' => ['source' => 0]]];
-            }],
         ];
 
         foreach ($cases as $label => [$texture, $mutation]) {
@@ -189,6 +185,21 @@ class MidaGlbTest extends TestCase
         $path = $this->mutate(fn (&$json) => $json['materials'][0]['extensions']['KHR_materials_clearcoat']['clearcoatTexture'] = ['index' => 999999]);
         try {
             self::assertSame(['O material «MidaCollar» não tem a imagem da textura 999999 (inexistente) (clearcoatTexture): a Mida carrega com a cor do material. Volte a exportar o GLB com as imagens incluídas.'], MidaGlb::validate($path, 'bust'));
+        } finally {
+            unlink($path);
+        }
+    }
+
+    /** KTX2 is not decoded by the viewer yet (no transcoder): the warning says KTX2, not «missing image». */
+    public function test_ktx2_only_texture_gets_its_own_warning(): void
+    {
+        $path = $this->mutate(function (&$json) {
+            $json['textures'][$json['materials'][0]['pbrMetallicRoughness']['baseColorTexture']['index']] = ['sampler' => 0, 'extensions' => ['KHR_texture_basisu' => ['source' => 0]]];
+        });
+        try {
+            $warnings = MidaGlb::validate($path, 'bust');
+            self::assertCount(1, $warnings);
+            self::assertMatchesRegularExpression('/^O material «MidaCollar» usa a textura \\d+ \\(cor base\\) só em KTX2, que a Mida ainda não lê: .+PNG, JPEG ou WebP\\.$/u', $warnings[0]);
         } finally {
             unlink($path);
         }

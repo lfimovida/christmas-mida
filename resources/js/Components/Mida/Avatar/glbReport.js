@@ -102,7 +102,11 @@ function missingImage(json, textureIndex) {
         const e = texture.extensions?.[ext];
         if (e && typeof e === "object") sources.push(e.source);
     });
-    if (!sources.length) return { reason: "sem imagem", imageName: null };
+    if (!sources.length) {
+        // KTX2 (KHR_texture_basisu) is not decoded by the viewer yet (no transcoder wired): not «missing».
+        const ktx2 = texture.extensions?.KHR_texture_basisu && typeof texture.extensions.KHR_texture_basisu === "object";
+        return { reason: ktx2 ? "ktx2" : "sem imagem", imageName: null };
+    }
     for (const source of sources) {
         if (!isIndex(source, images.length) || !images[source] || typeof images[source] !== "object") {
             return { reason: "imagem inexistente", imageName: null };
@@ -155,7 +159,7 @@ export function stripMissingTextures(json) {
                 texture: Number.isInteger(slot.index) ? slot.index : null,
                 image: problem.imageName,
                 reason: problem.reason,
-                label: `${materialName}: ${what} (${slotLabel}) em falta`,
+                label: `${materialName}: ${what} (${slotLabel}) ${problem.reason === "ktx2" ? "só em KTX2, ainda não suportado" : "em falta"}`,
             });
             if (slot.key === "baseColorTexture" && slot.owner === material.pbrMetallicRoughness && !Array.isArray(slot.owner.baseColorFactor)) {
                 slot.owner.baseColorFactor = [...NEUTRAL_GREY];

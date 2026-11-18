@@ -65,7 +65,6 @@ test('each missing-image shape is stripped from the material and named', () => {
         'material texture index out of range': (j) => { j.materials[0].pbrMetallicRoughness.baseColorTexture.index = 999999; },
         'image bufferView out of range': (j) => { j.images[0].bufferView = 999999; },
         'image without data': (j) => { j.images[0] = { mimeType: 'image/webp' }; },
-        'KTX2-only texture': (j) => { j.textures[usedTexture(j)] = { sampler: 0, extensions: { KHR_texture_basisu: { source: 0 } } }; },
     };
     for (const [label, change] of Object.entries(cases)) {
         const { data, report } = sanitizeGlb(mutate(change));
@@ -82,6 +81,13 @@ test('each missing-image shape is stripped from the material and named', () => {
         assert.ok(json.materials[2].pbrMetallicRoughness.baseColorTexture, `${label}: other materials untouched`);
         assert.equal(sanitizeGlb(data).report.missingTextures.length, 0, `${label}: idempotent`);
     }
+});
+
+test('a KTX2-only texture is stripped and named as KTX2, not as missing', () => {
+    const { report } = sanitizeGlb(mutate((j) => { j.textures[usedTexture(j)] = { sampler: 0, extensions: { KHR_texture_basisu: { source: 0 } } }; }));
+    assert.equal(report.missingTextures.length, 1);
+    assert.equal(report.missingTextures[0].reason, 'ktx2');
+    assert.match(report.missingTextures[0].label, /^MidaCollar: textura \d+ \(cor base\) só em KTX2, ainda não suportado$/);
 });
 
 test('the image name is used when the image entry survives without data', () => {
