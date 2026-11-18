@@ -405,7 +405,7 @@ function EmailDetail({ email, send: pageSend, onCompose, backHref }) {
 
             {!email.process && email.can_link && <SuggestedProcess email={email} />}
             {email.can_unlink && <UnlinkFromProcess email={email} />}
-            {email.live && !email.live_error && <p className="mt-2 text-[11px] text-neutral-400">Lido agora do teu servidor de email (não fica guardado na plataforma).</p>}
+            {email.live && !email.live_error && <p className="mt-2 text-[11px] text-neutral-500">Lido agora do teu servidor de email (não fica guardado na plataforma).</p>}
             {email.live_error && <p className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-xs font-semibold text-red-800" role="alert" data-testid="live-error">{email.live_error}</p>}
             {email.truncated && <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">Email grande de mais: guardado só com o cabeçalho. Abre-o no teu programa de email.</p>}
 
@@ -432,7 +432,7 @@ function EmailDetail({ email, send: pageSend, onCompose, backHref }) {
                             ) : (
                                 <span className="text-neutral-600 break-all">{a.name} <span className="text-xs text-neutral-500">— {a.refusal || "não guardado"}</span></span>
                             )}
-                            {a.size_label && <span className="text-xs text-neutral-400">{a.size_label}</span>}
+                            {a.size_label && <span className="text-xs text-neutral-500">{a.size_label}</span>}
                         </li>
                     ))}
                 </ul>
