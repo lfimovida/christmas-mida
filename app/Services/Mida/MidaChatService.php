@@ -59,6 +59,15 @@ class MidaChatService
     private const MEETING_EXCLUDED_TOOLS = ['navigate_platform', 'remember', 'forget', 'open_page',
         \App\Services\Mida\Browser\MidaBrowser::TOOL, \App\Services\Mida\Browser\MidaBrowser::SITE_TOOL];
 
+    /**
+     * LF-1843: a turn that came through a chat channel (Discord, later WhatsApp/Telegram) via the
+     * OpenClaw doorway. Read-only like a meeting, and no navigation/page/browser tools: nobody
+     * there is looking at the platform. Set from $client['channel'] only by the doorway controller.
+     */
+    private bool $channelTurn = false;
+
+    public const CHANNEL_READ_ONLY = 'Por este canal a Mida só consulta; faça a ação na plataforma.';
+
     public const MEETING_READ_ONLY = 'Nas reuniões a Mida só consulta; faça a ação na plataforma.';
 
     public const EMAIL_CONTEXT_NOTICE = 'Contexto limitado aos emails disponíveis; pode conter prévias ou texto truncado. Anexos não analisados. Pendências são possíveis inferências, não o estado oficial do processo. Consulta de fontes locais, sem confirmação da sincronização ou do estado atual da caixa externa.';
@@ -294,6 +303,7 @@ class MidaChatService
         }
 
         $this->meetingTurn = ! empty($client['meeting']);
+        $this->channelTurn = ! empty($client['channel']);
 
         // Keep the authorising identity independent of a caller/provider that
         // mutates its User instance while a turn is in flight.
@@ -349,7 +359,7 @@ class MidaChatService
         }
         // Clear navigation commands must execute, not rely on the model
         // choosing a tool instead of merely saying "A abrir…".
-        $command = $this->meetingTurn ? null : app(MidaNavigation::class)->explicitCommand($userText);
+        $command = ($this->meetingTurn || $this->channelTurn) ? null : app(MidaNavigation::class)->explicitCommand($userText);
         if ($command !== null) {
             $question = $carried === [] ? $conversation->messages()->create(['role' => 'user', 'content' => $userText, 'tool_calls' => ['memory_ids' => [], 'memory_versions' => []]])
                 : $store->question($conversation, $userText, $user, $carried, $snapshots);
@@ -384,12 +394,14 @@ class MidaChatService
         $nonEmailLookup = false;
 
         $toolDefs = $this->tools->definitionsForUser($user);
-        if ($this->meetingTurn) {
+        if ($this->meetingTurn || $this->channelTurn) {
             $toolDefs = array_values(array_filter($toolDefs, fn ($def) => ! in_array($def['function']['name'], self::MEETING_EXCLUDED_TOOLS, true)));
         }
         // Pilot safety: a meeting turn only reads unless MIDA_MEET_VOICE_WRITES is on.
         $meetingReadOnly = $this->meetingTurn && ! filter_var(config('services.mida_meet.voice_writes', false), FILTER_VALIDATE_BOOL);
-        if ($meetingReadOnly) {
+        // LF-1843: a channel turn only reads, with no switch.
+        $readOnly = $meetingReadOnly || $this->channelTurn;
+        if ($readOnly) {
             $toolDefs = array_values(array_filter($toolDefs, fn ($def) => ! $this->tools->isWriteTool($def['function']['name'])));
         }
         if ($emailMode) {
@@ -506,9 +518,9 @@ class MidaChatService
                 $args = $this->tools->effectiveArgs($tc['name'], is_array($args) ? $args : []);
                 // A meeting never offers remember/forget/navigate_platform: a forced call is refused
                 // whatever the switch (lf-security LOW on #1452: a participant could make Mida forget).
-                if (($this->meetingTurn && in_array($tc['name'], self::MEETING_EXCLUDED_TOOLS, true))
-                    || ($meetingReadOnly && $this->tools->isWriteTool($tc['name']))) {
-                    $messages[] = ['role' => 'tool', 'tool_call_id' => $tc['id'], 'content' => json_encode(['error' => self::MEETING_READ_ONLY], JSON_UNESCAPED_UNICODE)];
+                if ((($this->meetingTurn || $this->channelTurn) && in_array($tc['name'], self::MEETING_EXCLUDED_TOOLS, true))
+                    || ($readOnly && $this->tools->isWriteTool($tc['name']))) {
+                    $messages[] = ['role' => 'tool', 'tool_call_id' => $tc['id'], 'content' => json_encode(['error' => $this->channelTurn ? self::CHANNEL_READ_ONLY : self::MEETING_READ_ONLY], JSON_UNESCAPED_UNICODE)];
 
                     continue;
                 }
@@ -782,7 +794,7 @@ class MidaChatService
         // assim; uma afirmação vaga não tem nada de executável e continua a
         // depender da regra do prompt (MidaPromptInvariantsTest fixa-a).
         $navigator = app(MidaNavigation::class);
-        if ($navigation === null && ! $this->meetingTurn && is_string($final['content'] ?? null) && $final['content'] !== ''
+        if ($navigation === null && ! $this->meetingTurn && ! $this->channelTurn && is_string($final['content'] ?? null) && $final['content'] !== ''
             && $navigator->navigationRequest($userText)) {
             $requested = $navigator->requestedDestinations($userText);
             $claims = $navigator->claims($final['content']);
@@ -989,7 +1001,7 @@ class MidaChatService
         $system = MidaSystemPrompt::build(
             $user,
             // Pilot safety: a read-only meeting announces no write tool either.
-            $this->meetingTurn && ! filter_var(config('services.mida_meet.voice_writes', false), FILTER_VALIDATE_BOOL)
+            $this->channelTurn || ($this->meetingTurn && ! filter_var(config('services.mida_meet.voice_writes', false), FILTER_VALIDATE_BOOL))
                 ? [] : $this->tools->availableWriteTools($user),
             $memoryBlock,
             ! $this->meetingTurn,
@@ -1006,6 +1018,14 @@ class MidaChatService
                     .'Responda em no máximo 3 frases curtas, sem listas, sem markdown e sem URLs. '
                     .'Os pedidos chegam por transcrição automática de voz: se um nome ou dado parecer mal ouvido, pergunte. '
                     .'Para executar uma ação faça primeiro a pré-visualização (dry_run=true); quem pede a confirmação em voz alta é o servidor.',
+            ];
+        }
+        if ($this->channelTurn) {
+            $messages[] = [
+                'role' => 'system',
+                'content' => 'Esta conversa chega por um canal de mensagens (chat externo), não pela plataforma. '
+                    .'Só pode consultar: não há ações nem navegação. Se pedirem uma ação, diga que a têm de fazer na plataforma. '
+                    .'Responda em texto simples e curto, sem ligações internas.',
             ];
         }
         if ($omitted > 0) {
