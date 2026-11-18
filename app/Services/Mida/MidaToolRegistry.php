@@ -158,6 +158,7 @@ class MidaToolRegistry
         'get_house' => 'A consultar a casa…',
         'get_current_user' => 'A confirmar quem és…',
         'list_processes' => 'A consultar os processos de crédito…',
+        'list_escriturados' => 'A consultar os escriturados…',
         'get_process' => 'A abrir o processo…',
         'list_policies' => 'A consultar as apólices…',
         'get_policy' => 'A abrir a apólice…',
@@ -505,6 +506,8 @@ class MidaToolRegistry
             in_array($name, ['get_policy_risk_counts', 'list_at_risk_policies', 'search_policy_holder'], true) => MidaNavigation::offersAtRisk($user),
             in_array($name, ['get_commission_summary', 'list_commission_months', 'list_commission_policies', 'get_debt_and_retention'], true) => MidaNavigation::commissionsRoute($user) !== null,
             $name === 'get_wallet_status' => MidaNavigation::commissionsRoute($user) !== null,
+            // LF-1871 — the same roles as «Financeira › Escriturados» (the route's role list).
+            $name === 'list_escriturados' => $this->roleRouteAllowed($user, 'financial.escriturados'),
             in_array($name, ['list_leads', 'get_leads_pipeline_counts', 'create_lead', ...array_keys(self::LEAD_ARGUMENT)], true) => \App\Support\HomepageNavigationAccess::leadCentre($user),
             in_array($name, ['start_insurance_proposal', 'list_insurance_types'], true) => (bool) $user->can_access_insurance,
             $name === 'list_team_members' => $this->teamPageAllowed($user),
@@ -1082,6 +1085,7 @@ class MidaToolRegistry
                 'get_leads_pipeline_counts' => $this->getLeadsPipelineCounts($args, $user),
                 'list_team_members' => $this->listTeamMembers($args, $user),
                 'get_production_summary' => $this->getProductionSummary($args, $user),
+                'list_escriturados' => $this->listEscriturados($args, $user),
                 'get_academy_progress' => $this->getAcademyProgress($args, $user),
                 'list_my_trainees' => $this->listMyTrainees($args, $user),
                 'list_upcoming_trainings' => $this->listUpcomingTrainings($args, $user),
@@ -3416,6 +3420,88 @@ class MidaToolRegistry
      * in «Bancos Mutuantes». Read-only; `bank` narrows by name (case and
      * accents ignored, partial match). A bank with no number returns null.
      */
+    /**
+     * LF-1871 — «Financeira › Escriturados» as the screen shows it
+     * (EscrituradosListing, the controller's own queries): the credit
+     * processes at «Escriturado» still without a funding, and the deeded
+     * fundings by deed month. No client data: the screen shows none. A
+     * process with a pending RGPD withdrawal is left out (Mida's fence).
+     */
+    private function listEscriturados(array $args, User $user): array
+    {
+        if (! $this->roleRouteAllowed($user, 'financial.escriturados')) {
+            return $this->fail('Sem acesso aos Escriturados.');
+        }
+        $year = isset($args['year']) ? (int) $args['year'] : null;
+        $month = isset($args['month']) ? (int) $args['month'] : null;
+        if (($month !== null && ($month < 1 || $month > 12)) || ($year !== null && ($year < 2000 || $year > 2100))
+            || ($month !== null && $year === null)) {
+            return $this->fail('Mês ou ano inválido: o mês (1-12) precisa do ano.');
+        }
+        $withdrawn = app(MidaFragmentStore::class)->withdrawnProcessIds();
+
+        $pendingQuery = \App\Services\Financial\EscrituradosListing::pendingQuery();
+        if ($withdrawn !== []) {
+            $pendingQuery->whereNotIn('id', $withdrawn);
+        }
+        $pendingTotal = (clone $pendingQuery)->count();
+        $pending = $pendingQuery->with('creator:id,name')->limit(self::ESCRITURADOS_LIMIT)->get()
+            ->map(function (Proposal $proposal) {
+                $proposal->loadProposalDetails();
+                $producerId = \App\Services\ProcessAssignmentService::fundingProducerId($proposal);
+                $details = $proposal->proposalDetails;
+
+                return [
+                    'number' => $proposal->number,
+                    'stage' => $proposal->stage,
+                    'creator' => $proposal->creator?->name,
+                    'producer' => $producerId ? User::whereKey($producerId)->value('name') : null,
+                    'requested_capital' => $details?->requested_capital !== null ? (float) $details->requested_capital : null,
+                    'loan_capital' => $details?->loan_capital !== null ? (float) $details->loan_capital : null,
+                ];
+            })->values()->all();
+
+        $result = [
+            'por_escriturar' => ['total' => $pendingTotal, 'shown' => count($pending), 'items' => $pending],
+            'page' => '/financeira/escriturados',
+        ];
+        if (! empty($args['pending_only'])) {
+            return $this->ok($result);
+        }
+
+        $deeded = \App\Services\Financial\EscrituradosListing::deededQuery();
+        if ($withdrawn !== []) {
+            $deeded->where(fn ($q) => $q->whereNull('proposal_id')->orWhereNotIn('proposal_id', $withdrawn));
+        }
+        if ($year !== null) {
+            $deeded->whereYear('deed_date', $year);
+        } else {
+            $deeded->where('deed_date', '>=', now()->startOfMonth()->subMonths(11)->toDateString());
+        }
+        if ($month !== null) {
+            $deeded->whereMonth('deed_date', $month);
+        }
+        $fundings = $deeded->with('user:id,name')->get();
+        $result['escriturados_por_mes'] = $fundings
+            ->groupBy(fn ($f) => \Carbon\Carbon::parse($f->deed_date)->format('Y-m'))
+            ->map(fn ($group, $key) => ['month' => $key, 'count' => $group->count(), 'total' => round((float) $group->sum('deed_amount'), 2)])
+            ->values()->all();
+        $result['period'] = $month !== null ? sprintf('%04d-%02d', $year, $month) : ($year !== null ? (string) $year : 'últimos 12 meses');
+        if ($month !== null) {
+            $result['items'] = $fundings->take(self::ESCRITURADOS_LIMIT)->map(fn ($f) => [
+                'number' => $f->number,
+                'consultant' => $f->user?->name,
+                'deed_date' => \Carbon\Carbon::parse($f->deed_date)->format('Y-m-d'),
+                'deed_amount' => (float) $f->deed_amount,
+                'commission_month' => ($f->commission_month && $f->commission_year) ? sprintf('%04d-%02d', (int) $f->commission_year, (int) $f->commission_month) : null,
+            ])->values()->all();
+        }
+
+        return $this->ok($result);
+    }
+
+    private const ESCRITURADOS_LIMIT = 50;
+
     private function lenderBankNumbers(array $args): array
     {
         $needle = \Illuminate\Support\Str::lower(\Illuminate\Support\Str::ascii(trim((string) ($args['bank'] ?? ''))));
@@ -5288,6 +5374,22 @@ class MidaToolRegistry
                         'type' => 'object',
                         'properties' => [
                             'bank' => ['type' => 'string', 'description' => 'Nome (ou parte do nome) do banco; vazio = todos.'],
+                        ],
+                    ],
+                ],
+            ],
+            // LF-1871 — «Financeira › Escriturados» (CEO, Direção Financeira).
+            'list_escriturados' => [
+                'roles' => '*',
+                'def' => [
+                    'name' => 'list_escriturados',
+                    'description' => 'Lista o que está em «Financeira › Escriturados», como o ecrã mostra: os processos de crédito em «Escriturado» ainda por escriturar (número, criador, produtor, capital pedido e de empréstimo) e os financiamentos já escriturados por mês da escritura (contagem e valor total; com month+year também cada escritura: número, consultor, data, valor e mês de comissão). Sem year: os últimos 12 meses. Os valores são em euros; não inventes linhas que não vieram.',
+                    'parameters' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'year' => ['type' => 'integer', 'minimum' => 2000, 'maximum' => 2100, 'description' => 'Ano da escritura.'],
+                            'month' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 12, 'description' => 'Mês da escritura (precisa de year); devolve as escrituras desse mês.'],
+                            'pending_only' => ['type' => 'boolean', 'description' => 'true = só os processos por escriturar.'],
                         ],
                     ],
                 ],

@@ -18,6 +18,8 @@ final class MidaToolEvidence
         'get_wallet_status', 'get_debt_and_retention', 'get_policy_risk_counts',
         'list_at_risk_policies', 'search_policy_holder', 'get_process_pipeline_counts',
         'get_leads_pipeline_counts', 'list_team_members', 'get_production_summary',
+        // LF-1871
+        'list_escriturados',
         'get_academy_progress', 'list_upcoming_trainings',
         // LF-100886
         'list_my_trainees',
