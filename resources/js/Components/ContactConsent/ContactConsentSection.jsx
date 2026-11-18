@@ -31,7 +31,7 @@ function Pill({ label, value }) {
 // The host page's card and heading look, so the section matches its neighbours.
 const LOOKS = {
     policy: { card: "mb-6 rounded-2xl bg-white p-6 shadow-sm", title: "text-lg font-semibold text-accent-ink" },
-    // Its own card on the proposal page, under «Informações da Apólice».
+    // Its own card on the proposal page, under the notes and status.
     proposal: { card: "rounded-2xl bg-white p-4 sm:p-6 lg:p-8", title: "text-xl font-bold uppercase text-primary" },
 };
 

@@ -865,7 +865,7 @@ export default function ReviewInsuranceProposal({
                     </div>
 
                     {/* LF-1773: the right column holds separate cards — the policy,
-                        the client's contact authorisation, then the status. */}
+                        notes and status, then the client's contact authorisation. */}
                     <div className="w-full lg:w-1/2 flex flex-col gap-4">
                     {policy && (
                     <div className="p-4 sm:p-6 lg:p-8 rounded-2xl bg-white flex flex-col">
@@ -987,7 +987,7 @@ export default function ReviewInsuranceProposal({
 
                         {/* Cancel/Reactivate Policy Buttons - AdministrativeCoordinator and CEO only */}
                         {policy && canManagePolicy && (
-                            <div className="mt-6 p-4 bg-neutral-50 rounded-lg">
+                            <div className="mt-6 p-4 bg-white rounded-lg">
                                 <div className="flex flex-col sm:flex-row gap-3 justify-end">
                                     {!policy.cancel_date ? (
                                         <Button variant="danger"
@@ -1012,9 +1012,6 @@ export default function ReviewInsuranceProposal({
 
                     </div>
                     )}
-
-                    {/* LF-1773 — autorização de contacto do cliente (email / WhatsApp). */}
-                    <ContactConsentSection consent={contactConsent} look="proposal" />
 
                     <div className="p-4 sm:p-6 lg:p-8 rounded-2xl bg-white flex flex-col">
                         <form onSubmit={submit}>
@@ -1236,6 +1233,9 @@ export default function ReviewInsuranceProposal({
                             </div>
                         </form>
                     </div>
+
+                    {/* LF-1773 — autorização de contacto do cliente (email / WhatsApp), debaixo das notas. */}
+                    <ContactConsentSection consent={contactConsent} look="proposal" />
                     </div>
                 </div>
             </div>
