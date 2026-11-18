@@ -380,6 +380,7 @@ class MidaGlb
                 }
             }
         }
+
         return self::validateTextures($json, count($bufferViews));
     }
 
