@@ -111,6 +111,10 @@ return [
         // Local pilot: expose callbacks only, while the platform UI stays private.
         'callback_origin' => EnvDefault::get('MIDA_MEET_CALLBACK_ORIGIN', ''),
         'timeout' => (int) EnvDefault::get('MIDA_MEET_WORKER_TIMEOUT', 15),
+        // Pilot safety (Francisco 17/11): in a meeting Mida only reads unless
+        // this is on. Off = no write tool is offered or executed in a meeting
+        // turn, and a spoken «sim» confirms nothing (MeetingAssistant).
+        'voice_writes' => EnvDefault::get('MIDA_MEET_VOICE_WRITES', false),
         // O POST de criação: o worker responde 202 enquanto a Recall cria o bot
         // (até ~5 min) e a plataforma repete; corre fora do pedido do ecrã.
         // Desistir ao fim de `create_give_up_minutes` sem bot.
@@ -153,6 +157,13 @@ return [
     ],
 
     'mida' => [
+        // LF-1843 — a porta de canais (Discord, depois WhatsApp/Telegram): um OpenClaw
+        // sem modelo reencaminha cada mensagem para POST /mida/channel/inbound, assinada
+        // com esta chave. Desligada, ou sem chave, a rota responde 503.
+        'channel_doorway' => [
+            'enabled' => EnvDefault::get('MIDA_CHANNEL_DOORWAY_ENABLED', false),
+            'key' => EnvDefault::get('MIDA_CHANNEL_DOORWAY_KEY', ''),
+        ],
         'email_context_enabled' => EnvDefault::get('MIDA_EMAIL_CONTEXT_ENABLED', false),
         'enabled' => EnvDefault::get('MIDA_ENABLED', false),
         // LF-1559 — a Mida age na plataforma: contexto da página aberta (registo
@@ -255,6 +266,14 @@ return [
             // newer voice families do, the plain pt-PT neural voices do not, and sending a style
             // a voice does not know makes Azure fall back to neutral rather than fail.
             'style' => env('MIDA_SPEECH_STYLE') ?: null,
+
+            // LF-1465 — transcrição a pedido das notas de voz do WhatsApp. Usa a
+            // MESMA chave e região acima (um só recurso Azure Speech); só o
+            // idioma e os tempos são próprios. Nada disto é segredo.
+            'stt' => [
+                'locale' => EnvDefault::get('MIDA_SPEECH_STT_LOCALE', 'pt-PT'),
+                'timeout' => (int) EnvDefault::get('MIDA_SPEECH_STT_TIMEOUT', 60),
+            ],
 
             // Voices offered in Definições Gerais, keyed by option id — two options can share the
             // same Azure voice with different prosody, which is the only expressive control the
@@ -581,6 +600,11 @@ return [
         // enough that the table never becomes a quiet archive of other people's
         // messages. Raise it only with a reason.
         'unmatched_retention_days' => (int) env('WHATSAPP_UNMATCHED_RETENTION_DAYS', 90),
+        // LF-100656: durante quantos dias uma mensagem que enviámos a um número
+        // decide para que processo vai a resposta desse número. Sem envio nesta
+        // janela e com o número em vários processos abertos, a mensagem fica em
+        // «WhatsApp por associar» e a gestora escolhe o processo.
+        'reply_routing_days' => (int) EnvDefault::get('WHATSAPP_REPLY_ROUTING_DAYS', 30),
         // Maps our notification type keys → Meta-approved template names.
         //
         // Single source of truth: templateName() and the Email/Email+WhatsApp

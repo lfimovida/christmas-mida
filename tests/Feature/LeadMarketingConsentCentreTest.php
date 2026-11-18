@@ -547,6 +547,45 @@ class LeadMarketingConsentCentreTest extends TestCase
             ->assertInertia(fn (AssertableInertia $page) => $page->has('consents.data', 1));
     }
 
+    /**
+     * LF-100890 — the CSV export follows the list's rule. A CreditManager can
+     * export leads but does not read the register: a confirmed recruitment row
+     * with the same email must not turn the «Marketing» cell into «confirmado»
+     * (the screen says the lead has no row of its own). The CEO still reads it.
+     */
+    public function test_leads_export_marketing_column_follows_the_lists_rule(): void
+    {
+        $creditManager = $this->makeUser('CreditManager');
+        $ceo = $this->makeUser('CEO');
+        $lead = $this->lead('alvo@example.test', null, ['source' => Lead::SOURCE_CREDIT_SIMULATOR, 'interest' => 'financiamento']);
+        $this->consent('alvo@example.test', ['source' => MarketingConsent::SOURCE_RECRUITMENT, 'confirmed_at' => now()]);
+
+        $cell = function (User $user): string {
+            $response = $this->actingAs($user)->get(route('leads.export', ['origin' => 'simulador']));
+            $response->assertOk();
+            $lines = array_values(array_filter(explode("\n", ltrim($response->streamedContent(), "\xEF\xBB\xBF"))));
+            $header = str_getcsv($lines[0], ';');
+            $this->assertCount(2, $lines, 'one lead row');
+
+            return str_getcsv($lines[1], ';')[array_search('Marketing', $header, true)];
+        };
+
+        $screen = null;
+        $this->actingAs($creditManager)
+            ->get(route('leads.index'))
+            ->assertInertia(function (AssertableInertia $page) use (&$screen, $lead) {
+                $page->where('leads', function ($leads) use (&$screen, $lead) {
+                    $screen = collect($leads)->firstWhere('id', $lead->id)['marketing_state_label'] ?? null;
+
+                    return $screen !== null;
+                });
+            });
+
+        $this->assertNotSame('Sim (confirmado)', $cell($creditManager), 'recruitment row leaked through the CSV');
+        $this->assertSame($screen, $cell($creditManager), 'CSV = what the list shows the same user');
+        $this->assertSame('Sim (confirmado)', $cell($ceo), 'the register role still reads by email');
+    }
+
     public function test_company_wide_lead_role_without_the_register_gets_lead_rows_only(): void
     {
         $national = $this->makeUser('NationalCoordinator');

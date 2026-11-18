@@ -754,7 +754,10 @@ class MidaMeetingsTest extends TestCase
 
     public function test_a_silent_meeting_adopts_the_workers_state_after_thirty_minutes(): void
     {
-        [$meeting] = $this->liveMeetingWith(fn () => Http::response(['status' => 'ended', 'ended_at' => '2026-10-09T11:00:00Z', 'muted' => false, 'suggestions' => true]));
+        // LF-100831: ended_at relativo. Era '2026-10-09T11:00:00Z' fixo; a gravação só se copia
+        // durante 30 dias depois do fim (MeetingArtifacts::expired), por isso a partir de
+        // 08/11/2026 a cópia passou a ser recusada e o teste ficou vermelho em main.
+        [$meeting] = $this->liveMeetingWith(fn () => Http::response(['status' => 'ended', 'ended_at' => now()->subMinute()->utc()->format('Y-m-d\TH:i:s\Z'), 'muted' => false, 'suggestions' => true]));
 
         // Com notícias recentes não se pergunta.
         $this->travel(20)->minutes();
