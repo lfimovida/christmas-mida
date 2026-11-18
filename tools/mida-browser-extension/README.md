@@ -40,13 +40,38 @@ platform tab (the old bridge loses its connection when the extension reloads).
 - Limit every task to 10 minutes and 30 actions (start, open, click, fetch; reading a
   page is free), whatever the platform asks (`run_limit`). «Parar» in the conversation
   answers at once, even while a command waits on a pause.
-  An action already under way (a click or page open) may still finish after «Parar»;
-  the next command then fails with `stopped_by_user`. If the person's click opens
+  A click, download or typing still in its cursor animation when «Parar» is pressed
+  (banner or conversation) is cancelled: nothing is typed, no link followed. A page
+  load already sent may still finish; the next command fails with `stopped_by_user`.
+- Block POST navigations from the run tab for the WHOLE task, the policy portal
+  included (declarativeNetRequest session rule, installed on a blank tab BEFORE the
+  first URL loads). Only the extension's own `__doPostBack` on the policy portal
+  lifts it, for that one navigation, and puts it back. If Chrome refuses the rules the
+  site is not opened (`rules_failed`); if it refuses to put the block back, the task
+  stops. The person's own form posts are blocked too while the task runs: «Parar»
+  gives them the tab back.
+- Check a field again right before typing (after the cursor animation): if the page
+  turned it into a password/card field, disabled it, added a postback handler or
+  swapped it, nothing is typed. If the person's click opens
   another page in the Mida tab, the banner comes back on that page, still paused.
+
+- «Voltar» (`go_back`, #1176): Chrome skips a history entry the page left through a
+  script navigation without a user gesture (how Mida follows a link), so the tab's
+  own history has nothing to go back to. The run remembers the pages it left and
+  reopens the last one (same host rules as any navigation); only when it remembers
+  none does it use the tab's history.
 
 ## What it cannot do (by design)
 
-- Type into fields, focus inputs, submit forms, click `<button>`, `<input>`,
+- Type anything but a short search/filter term (`type_text`, LF-100715) into a
+  field the last snapshot listed. Never into a password, card, one-time-code,
+  login/user-name, e-mail or NIF field, nor a field whose inline handler posts
+  back or submits (WebForms AutoPostBack). Typing fires one `input` event only:
+  no `change` (it runs AutoPostBack), no key, no Enter. Outside the policy portal
+  the server refuses personal data (NIF, phone, e-mail, IBAN) and a name taken
+  from the request that the page does not show (a heuristic: common Portuguese
+  names, or two such words).
+- Focus inputs, submit forms, click `<button>`, `<input>`,
   `<select>`, `<textarea>`, `<label>` or anything other than an `<a href>`.
   An `<a>` inside the page's `<form>` is fine (WebForms wraps every page in one);
   an `<a>` nested inside a control is not.
@@ -120,8 +145,8 @@ function mida(type, payload = {}) {
 | `fetch` | `{n, hosts, allowPostback}` (a link from the last snapshot; a `url` field is `bad_request`) | `{download: {filename, size, state}, snapshot}` |
 | `stop` | – | `{stopped: true}`; same as «Parar» |
 
-`allowPostback` must be exactly `true` for a postback link to be clicked (the
-platform sends `true`; the flag stays in the protocol).
+`allowPostback` must be exactly `true` for a postback link to be clicked, on the
+command AND on the `start` of the task (a command never widens its task).
 
 Snapshot:
 
