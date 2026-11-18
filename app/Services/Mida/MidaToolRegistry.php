@@ -918,7 +918,10 @@ class MidaToolRegistry
         $row = ['id' => $lead->id, 'name' => $lead->name, 'phone' => $lead->phone, 'email' => $lead->email,
             'status' => $lead->status, 'interest' => $lead->interest, 'source' => Lead::normaliseSource($lead->source),
             'assigned_to' => optional($lead->assignedConsultant)->name, 'owner' => optional($lead->owner)->name,
-            'last_contacted_at' => optional($lead->last_contacted_at)->toDateString(), 'created_at' => optional($lead->created_at)->toDateString()];
+            'last_contacted_at' => optional($lead->last_contacted_at)->toDateString(), 'created_at' => optional($lead->created_at)->toDateString(),
+            // LF-1863: what the Leads board card shows (LeadController::transform).
+            'priority' => (bool) $lead->priority_flag, 'rating' => (int) $lead->rating, 'attempts' => (int) $lead->attempt_count,
+            'contact_outcome' => Lead::contactOutcomeLabel($lead->contact_outcome), 'resgatada' => $lead->isResgatada()];
         if ($user !== null) {
             $row['whose'] = self::leadWhose($lead, $user);
         }
@@ -1502,6 +1505,10 @@ class MidaToolRegistry
             'returned' => $rows->count(),
             'total_unread' => $user->unreadNotifications()->count(),
             'total' => $user->notifications()->count(),
+            // LF-1863: the totals are the bell's (raw); say how many of THIS page
+            // were held back because their client withdrew consent.
+            'hidden_on_this_page' => $records->count() - $rows->count(),
+            'note' => 'total e total_unread são os do sino da plataforma; hidden_on_this_page = notificações desta página que a Mida não pode mostrar (consentimento retirado).',
             'notifications' => $rows,
         ]);
         $result['process_versions'] = [];
@@ -2399,6 +2406,12 @@ class MidaToolRegistry
         if (! empty($args['interest'])) {
             $query->where('interest', (string) $args['interest']);
         }
+        // LF-1863: the board's origin filter, on the normalised source the rows show.
+        if (! empty($args['source']) && in_array($args['source'], Lead::SOURCES, true)) {
+            $raw = array_merge([$args['source']], array_keys(array_filter(Lead::LEGACY_SOURCE_MAP, fn ($to) => $to === $args['source'])));
+            $query->where(fn ($q) => $q->whereIn('leads.source', $raw)
+                ->when($args['source'] === 'pessoal', fn ($w) => $w->orWhereNull('leads.source')->orWhereNotIn('leads.source', [...Lead::SOURCES, ...array_keys(Lead::LEGACY_SOURCE_MAP)])));
+        }
         // LF-100889: the date window is the server's, not the model's (DEV
         // 15/11: a lead of 05/11 counted as «esta semana»).
         foreach (['created_from' => '>=', 'created_to' => '<='] as $key => $op) {
@@ -2474,9 +2487,34 @@ class MidaToolRegistry
             $byStatus[$status] = (int) ($counts[$status] ?? 0);
         }
 
+        // LF-1863: who the visible leads belong to (the same `whose` as
+        // list_leads), and the Leads report KPIs (LeadController::report):
+        // owner/assigned scope only, so the pool and unowned leads stay out,
+        // Novas = novo without a contact attempt, Em tratamento = the rest open.
+        $byWhose = ['sua' => 0, 'estrutura' => 0, 'centro_de_leads' => 0, 'por_atribuir' => 0];
+        foreach ($sources as $lead) {
+            $byWhose[self::leadWhose($lead, $user)]++;
+        }
+        $scopeIds = Lead::visibleScopeIds($user);
+        $owned = fn () => Lead::query()->whereKey($currentIds)
+            ->when($scopeIds !== null, fn ($q) => $q->where(fn ($w) => $w->whereIn('owner_id', $scopeIds)->orWhereIn('assigned_consultant_id', $scopeIds)));
+        $reportTotal = (int) $owned()->count();
+        $won = (int) $owned()->where('status', 'ganho')->count();
+
         return $this->ok([
             'total' => array_sum($byStatus),
             'by_status' => $byStatus,
+            'by_whose' => $byWhose,
+            'report' => [
+                'note' => 'Como o Relatório de Leads: só as leads suas e da sua estrutura (sem o Centro de Leads nem as por atribuir).',
+                'total' => $reportTotal,
+                'novas' => (int) $owned()->where('status', 'novo')->whereNull('first_attempt_at')->where('attempt_count', 0)->count(),
+                'em_tratamento' => (int) $owned()->where(fn ($q) => $q->whereIn('status', ['contactado', 'qualificado', 'proposta'])
+                    ->orWhere(fn ($w) => $w->where('status', 'novo')->where(fn ($x) => $x->whereNotNull('first_attempt_at')->orWhere('attempt_count', '>', 0))))->count(),
+                'ganhas' => $won,
+                'perdidas' => (int) $owned()->where('status', 'perdido')->count(),
+                'taxa_conversao_pct' => $reportTotal > 0 ? round($won / $reportTotal * 100, 1) : 0.0,
+            ],
         ]);
     }
 
@@ -4942,6 +4980,7 @@ class MidaToolRegistry
                         'properties' => [
                             'status' => ['type' => 'string', 'enum' => ['novo', 'contactado', 'qualificado', 'proposta', 'ganho', 'perdido']],
                             'interest' => ['type' => 'string', 'enum' => ['seguro', 'financiamento', 'imobiliario']],
+                            'source' => ['type' => 'string', 'enum' => ['pessoal', 'centro_lf', 'microsite', 'simulador_credito'], 'description' => 'Origem da lead, como o filtro do quadro de Leads.'],
                             'search' => ['type' => 'string', 'description' => 'Nome, email ou telefone.'],
                             'created_from' => ['type' => 'string', 'description' => 'Só leads criadas nesta data ou depois (AAAA-MM-DD, inclusive).'],
                             'created_to' => ['type' => 'string', 'description' => 'Só leads criadas até esta data (AAAA-MM-DD, inclusive).'],
@@ -4954,7 +4993,7 @@ class MidaToolRegistry
                 'roles' => '*',
                 'def' => [
                     'name' => 'get_leads_pipeline_counts',
-                    'description' => 'Contagem das leads visíveis por estado do funil (novo, contactado, qualificado, proposta, ganho, perdido).',
+                    'description' => 'Contagem das leads visíveis por estado do funil (total/by_status: inclui o Centro de Leads), por de quem são (by_whose) e os números do Relatório de Leads (report: só as suas e da estrutura — novas, em tratamento, ganhas, perdidas, taxa de conversão). Para «as minhas leads» use report ou by_whose.sua, nunca o total.',
                     'parameters' => ['type' => 'object', 'properties' => (object) []],
                 ],
             ],
