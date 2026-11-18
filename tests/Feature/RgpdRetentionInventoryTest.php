@@ -646,6 +646,11 @@ class RgpdRetentionInventoryTest extends TestCase
 
     /** Tabelas com texto livre que não guardam dados de um titular de crédito. */
     private const FREE_TEXT_ALLOWLIST = [
+        // LF-1784 (a) — uso de IA por chamada: user_id interno, classe do
+        // consumidor, fornecedor/modelo e contagens de tokens; nunca texto do
+        // pedido ou da resposta nem dados de um titular. Dado pessoal do
+        // colaborador: sai aos 90 dias (MidaAiUsageRecorder::prune) e com a conta.
+        'mida_ai_usage' => 'LF-1784: métricas técnicas de uso de IA por colaborador (ids, modelo, tokens), sem conteúdo nem dados de clientes; 90 dias + User::deleting',
         'marketing_studio_generations' => self::ESTUDIO_MARKETING,
         // LF-100521 — o travão de logins de email e o disjuntor (MailGuardStore).
         // Dados pessoais PSEUDONIMIZADOS: as chaves levam um sha256 sem sal do
