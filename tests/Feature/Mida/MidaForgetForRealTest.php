@@ -239,6 +239,22 @@ class MidaForgetForRealTest extends TestCase
         $this->assertSame('Esqueci essa preferência. Se quiser, diga-me como prefere.', $reply->content);
     }
 
+    /** t44 a1 on #1527: one key deleted, a wrong key missed; the true denial stays. */
+    public function test_a_partial_forget_keeps_the_denial_about_what_is_still_stored(): void
+    {
+        [$user, $chat] = $this->fixture('partial');
+        app(MidaMemoryService::class)->remember($user, 'formato', 'Prefere tabelas.');
+        $this->provider()
+            ->willCallTool('forget', ['key' => 'detalhe_resposta'])
+            ->willCallTool('forget', ['key' => 'formato_respostas'])
+            ->willAnswer('Esqueci a preferência das respostas curtas. Não tenho nenhuma preferência guardada sobre o formato.');
+
+        $reply = app(MidaChatService::class)->send($chat, $user, 'Esquece a minha preferência de respostas curtas e a do formato.');
+
+        $this->assertSame(['formato'], MidaMemory::where('user_id', $user->id)->pluck('key')->all());
+        $this->assertSame('Esqueci essa preferência. Não tenho nenhuma preferência guardada sobre o formato.', $reply->content);
+    }
+
     private function fixture(string $tag): array
     {
         $user = $this->staff('CEO', $tag.'-forget-real@synthetic.test');

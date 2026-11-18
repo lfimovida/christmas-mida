@@ -75,7 +75,8 @@ class MidaMemoryClaims
      *                          answers that showed it, and the confirmation must not
      *                          write it back into the history.
      * @param  list<string>  $remembered  values the remember tool stored this turn
-     * @param  bool  $hasMemories  the user still has stored preferences (for the forget-undone line)
+     * @param  bool  $hasMemories  the user still has stored preferences after the turn (forget-undone
+     *                            line; with any left, a «nada guardado» sentence may be true and stays)
      */
     public static function rewrite(string $content, string $userText, int $forgotten, array $remembered, bool $hasMemories): string
     {
@@ -97,8 +98,8 @@ class MidaMemoryClaims
 
         $placed = ['forget' => false, 'remember' => false];
         $lines = ['forget' => $forgetLine, 'remember' => $rememberLine];
-        $content = preg_replace_callback('/[^.!?…\n]+[.!?…]*/u', function (array $m) use (&$placed, $lines, $forgotten): string {
-            $kind = self::claimKind($m[0]) ?? ($forgotten > 0 && self::deniesForgetting($m[0]) ? 'forget' : null);
+        $content = preg_replace_callback('/[^.!?…\n]+[.!?…]*/u', function (array $m) use (&$placed, $lines, $forgotten, $hasMemories): string {
+            $kind = self::claimKind($m[0]) ?? ($forgotten > 0 && ! $hasMemories && self::deniesForgetting($m[0]) ? 'forget' : null);
             if ($kind === null || $lines[$kind] === null) {
                 return $m[0];
             }
@@ -120,7 +121,9 @@ class MidaMemoryClaims
         // LF-101081 F2: a model that ran remember/forget and then wrote nothing
         // (DEV deepseek 18/11: 6 remember calls, empty answer) would show «Não
         // consegui gerar uma resposta»; what the tool did is the answer.
-        $asked = $askedForget || $askedRemember || $content === '';
+        // A preference learned without being asked stays silent even then: only
+        // a forget (always asked for) confirms an empty reply on its own.
+        $asked = $askedForget || $askedRemember || ($content === '' && $forgotten > 0);
         $lead = [];
         if (! $placed['forget'] && $forgotten > 0 && $asked) {
             $lead[] = $forgetLine;
@@ -170,6 +173,8 @@ class MidaMemoryClaims
      * apagar nada», «a minha memória está vazia». Only consulted when forget
      * DID delete this turn (Azure and deepseek on DEV 18/11: several forget
      * calls, the later ones find nothing and the model reports the last one).
+     * Only when NO preference is left: forget is exact-key, so a denial about
+     * one still stored can be true (t44 a1 on #1527).
      */
     public static function deniesForgetting(string $sentence): bool
     {

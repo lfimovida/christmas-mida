@@ -718,7 +718,7 @@ class MidaChatService
             && ($final['content'] !== '' || $memoryToolRan) && ($memoryToolRan || ! $otherToolRan)) {
             $rewritten = MidaMemoryClaims::rewrite(
                 $final['content'], $userText, $forgottenCount, $rememberedValues,
-                $forgottenCount === 0 && MidaMemoryClaims::forgetRequest($userText) && app(MidaMemoryService::class)->all($user)->isNotEmpty(),
+                ($forgottenCount > 0 || MidaMemoryClaims::forgetRequest($userText)) && app(MidaMemoryService::class)->all($user)->isNotEmpty(),
             );
             if ($rewritten !== $final['content']) {
                 // The buffered deltas are the model's words: the stored message is sent instead.
