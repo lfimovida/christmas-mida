@@ -52,8 +52,6 @@ export function combinedBustOffset(scene) {
  * speaking, greet. Morph targets (any subset, possibly none): viseme_* ,
  * blink / eyeBlinkLeft / eyeBlinkRight, mouthSmile, ...
  */
-// The report is logged once per loaded model and view, not on every remount.
-const loggedReports = new WeakMap();
 
 const MidaModel = forwardRef(function MidaModel({ state = "idle", reducedMotion = false, lipSync = false, variant = "bust", assetUrls = null, sceneConfig = null, onReport = null }, ref) {
     const group = useRef(null);
@@ -70,16 +68,11 @@ const MidaModel = forwardRef(function MidaModel({ state = "idle", reducedMotion 
     const combined = !!assetUrls?.combined;
     const clipMap = CLIP_FOR_STATE[combined ? "full" : variant];
     const report = useMemo(() => reportForView(gltf.midaGlbReport, combined || variant === "full" ? EXPECTED_CLIPS.full : EXPECTED_CLIPS.bust), [gltf, combined, variant]);
+    // The report goes to the admin preview («O que o modelo tem»), never to the console:
+    // console.info/log become GlitchTip breadcrumbs (LF-100173, tests/js/noConsoleLog).
     useEffect(() => {
-        if (!report) return;
-        const views = loggedReports.get(gltf) ?? new Set();
-        if (!views.has(variant)) {
-            views.add(variant);
-            loggedReports.set(gltf, views);
-            console.info(`[Mida GLB] ${variant}: lip-sync ${report.lipSync}, piscar ${report.blink ?? "não"}`, report);
-        }
-        onReport?.(report);
-    }, [report, gltf, variant, onReport]);
+        if (report) onReport?.(report);
+    }, [report, onReport]);
     const bustOffset = useMemo(() => (combined && variant !== "full" ? combinedBustOffset(scene) : [0, 0, 0]), [scene, combined, variant]);
 
     // Every mesh in the scene that carries morph targets, so setMorph/setViseme

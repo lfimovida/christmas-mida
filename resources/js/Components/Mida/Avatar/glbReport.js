@@ -287,7 +287,9 @@ export function tolerantGlbLoader(loader) {
         } catch {
             result = { data, report: null }; // never worse than before: GLTFLoader gets the original bytes
         }
-        result.report?.missingTextures.forEach((t) => console.warn(`[Mida GLB] textura em falta: ${t.label}`));
+        // One warn per GLB, a string only (t42 LOW; noConsoleLog allows warn without objects).
+        const missing = result.report?.missingTextures ?? [];
+        if (missing.length > 0) console.warn(`[Mida GLB] texturas em falta (${missing.length}): ${missing.map((t) => t.label).join("; ")}`);
         return parse(result.data, path, (gltf) => {
             if (gltf && result.report) gltf.midaGlbReport = result.report;
             onLoad(gltf);

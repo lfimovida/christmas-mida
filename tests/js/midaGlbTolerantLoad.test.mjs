@@ -184,7 +184,8 @@ test('tolerantGlbLoader: parse gets the stripped bytes, the report rides on the 
         assert.equal(readGlbJson(seen[0]).json.materials[0].pbrMetallicRoughness.baseColorTexture, undefined);
         assert.equal(result.midaGlbReport.missingTextures.length, 1);
         assert.equal(warned.length, 1);
-        assert.match(warned[0], /^\[Mida GLB\] textura em falta: MidaCollar: /);
+        assert.match(warned[0], /^\[Mida GLB\] texturas em falta \(1\): MidaCollar: /);
+        assert.equal(typeof warned[0], 'string');
     } finally {
         console.warn = warn;
     }
@@ -195,4 +196,23 @@ test('tolerantGlbLoader: parse gets the stripped bytes, the report rides on the 
     loader.parse(evil, '', (g) => { got = g; }, () => {});
     assert.equal(seen.at(-1), evil);
     assert.equal(got.midaGlbReport, undefined);
+});
+
+test('tolerantGlbLoader: one string warn per GLB, however many textures are missing (t42 LOW)', () => {
+    const loader = { parse(data, path, onLoad) { onLoad({ scene: {} }); } };
+    tolerantGlbLoader(loader);
+    const warn = console.warn;
+    const warned = [];
+    console.warn = (...args) => warned.push(args);
+    try {
+        loader.parse(mutate((j) => {
+            for (const m of [0, 2, 6]) j.textures[j.materials[m].pbrMetallicRoughness.baseColorTexture.index] = { sampler: 0 };
+        }), '', () => {}, () => {});
+        loader.parse(original, '', () => {}, () => {});
+    } finally {
+        console.warn = warn;
+    }
+    assert.equal(warned.length, 1, 'the intact model warns nothing');
+    assert.equal(warned[0].length, 1, 'a single string argument, no objects');
+    assert.match(warned[0][0], /^\[Mida GLB\] texturas em falta \(3\): MidaCollar: .+; Mida\.body: .+; Mida\.mida_suit: /);
 });
