@@ -68,7 +68,7 @@ class ContactPreferencesController extends Controller
 
         return redirect()
             ->route('public.contact-preferences.show', ['token' => $token])
-            ->with('contact_preferences_saved_at', now()->timezone('Europe/Lisbon')->format('d-m-Y H:i'));
+            ->with('contact_preferences_saved_at', now()->timezone('Europe/Lisbon')->format('d/m/Y H:i'));
     }
 
     private function find(string $token): Policyholder
