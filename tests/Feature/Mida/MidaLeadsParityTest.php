@@ -24,7 +24,7 @@ class MidaLeadsParityTest extends TestCase
     {
         parent::setUp();
         $this->withoutVite(); // the screen props are what we compare, not the bundle
-        foreach (['CEO', 'Consultant', 'TeamDirector'] as $role) {
+        foreach ([...\Tests\Fixtures\MidaEvalGrader::ALL_ROLES, 'CreditTeamManager'] as $role) {
             Role::findOrCreate($role, 'web');
         }
         $this->consultant = User::factory()->create();
@@ -89,5 +89,25 @@ class MidaLeadsParityTest extends TestCase
         $this->assertCount(3, $centro, 'centro_lf + o legado site_simulador + a do Centro de Leads');
         $this->assertSame(['centro_lf'], $centro->pluck('source')->unique()->values()->all());
         $this->assertCount(4, $this->callTool('list_leads', ['source' => 'pessoal', 'limit' => 40])['leads']);
+    }
+
+    /** LF-101075: «quantas leads do centro tenho ativas e qual é o meu máximo?» = o `pool` do ecrã de Leads. */
+    public function test_pool_numbers_match_the_leads_screen_not_the_new_leads(): void
+    {
+        $this->fixtures(); // 2 leads «novo» da pessoa, nenhuma do Centro atribuída
+        $mine = ['assigned_consultant_id' => $this->consultant->id, 'pool_state' => 'distributed', 'source' => 'centro_lf'];
+        $this->lead($mine);
+        $this->lead($mine + ['status' => 'contactado']);
+        $this->lead($mine + ['status' => 'ganho']); // fechada: não conta
+
+        $page = $this->actingAs($this->consultant)->get(route('leads.index'))->assertOk()->viewData('page')['props']['pool'];
+        $this->assertSame(2, $page['active_count'], 'âncora: o ecrã mostra 2 ativas');
+
+        foreach (['get_leads_pipeline_counts', 'list_leads'] as $tool) {
+            $pool = $this->callTool($tool)['pool'];
+            $this->assertSame($page['active_count'], $pool['active_count'], "{$tool}.pool.active_count = ecrã");
+            $this->assertSame($page['max_active'], $pool['max_active'], "{$tool}.pool.max_active = ecrã");
+            $this->assertSame($page['at_max'], $pool['at_max'], "{$tool}.pool.at_max = ecrã");
+        }
     }
 }
