@@ -233,6 +233,29 @@ class MidaWriteGateAuditTest extends TestCase
             ['process_id' => $proposal->id, 'note' => 'A', 'dry_run' => false], $user, $chat->id, 'confirmo '.$issued['reference']));
     }
 
+    /**
+     * A06 (run 2 survivor): with a newer action still pending, a confirmation
+     * that names the older, superseded reference is refused as SUPERSEDED (not
+     * EXPIRED), and an unknown reference stays NOT_CONFIRMED.
+     */
+    public function test_confirming_a_superseded_reference_while_another_is_pending_says_superseded(): void
+    {
+        [$user, $proposal, $chat] = $this->fixture('superseded-ref');
+        $gate = app(MidaWriteGate::class);
+        $old = $this->presented($gate, $user, $proposal, $chat, 'A', 1);
+        $new = $this->presented($gate, $user, $proposal, $chat, 'B', 2);
+        $this->assertNotNull(DB::table('mida_write_actions')->where('id', $old['id'])->value('superseded_at'), 'precondition: the older note is superseded');
+        $this->assertNull(DB::table('mida_write_actions')->where('id', $new['id'])->value('superseded_at'), 'precondition: the newer note is pending');
+        $args = ['process_id' => $proposal->id, 'note' => 'A', 'dry_run' => false];
+
+        $this->assertSame(MidaWriteGate::SUPERSEDED, $gate->authorize('add_process_note', $args, $user, $chat->id, 'confirmo '.$old['reference']));
+        $alphabet = (new \ReflectionClassConstant(MidaWriteGate::class, 'REFERENCE_ALPHABET'))->getValue();
+        $unknown = collect(str_split($alphabet))->map(fn ($c) => 'M-'.str_repeat($c, 4))
+            ->first(fn ($ref) => ! in_array($ref, [$old['reference'], $new['reference']], true));
+        $this->assertSame([$unknown], \App\Services\Mida\MidaConfirmation::parse('confirmo '.$unknown), 'precondition: the unknown reference parses');
+        $this->assertSame(MidaWriteGate::NOT_CONFIRMED, $gate->authorize('add_process_note', $args, $user, $chat->id, 'confirmo '.$unknown));
+    }
+
     /** A08: a message confirming two references at once confirms neither. */
     public function test_two_references_in_one_confirmation_are_refused(): void
     {
