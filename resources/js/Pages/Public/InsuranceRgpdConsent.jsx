@@ -63,7 +63,7 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
         <div className="min-h-screen w-full bg-neutral-100 px-0 py-0 font-sans sm:flex sm:items-start sm:justify-center sm:px-4 sm:py-10">
             <SeoHead title="Consentimento RGPD — Seguros" noindex />
             {askDialog}
-            <div className="mx-auto w-full max-w-md overflow-hidden bg-white shadow-[0_12px_40px_rgba(0,0,0,0.08)] sm:rounded-3xl">
+            <div className="mx-auto w-full max-w-md overflow-hidden bg-white shadow-[0_12px_40px_rgba(0,0,0,0.08)] sm:rounded-2xl">
                 <div className="bg-neutral-900 px-5 py-4 font-black tracking-wide text-white">
                     L<span className="text-accent">&amp;</span>F Seguros
                 </div>
@@ -114,7 +114,7 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
                     {state === "accepted" && (
                         <div role="status">
                             <h1 className="text-2xl font-black text-black">Obrigado{clientName ? `, ${clientName.split(" ")[0]}` : ""}</h1>
-                            <p className="mt-3 rounded-xl bg-emerald-100 px-3 py-2 text-sm text-emerald-900">Consentimento registado{signedAt ? ` a ${formatDate(signedAt)}` : ""}.</p>
+                            <p className="mt-3 rounded-lg bg-emerald-100 px-3 py-2 text-sm text-emerald-900">Consentimento registado{signedAt ? ` a ${formatDate(signedAt)}` : ""}.</p>
                             <p className="mt-3 text-neutral-700">A sua consultora ou o seu consultor já pode avançar com a proposta de seguro.</p>
                             <p className="mt-3 text-sm text-neutral-700">Se mudar de ideias, pode retirar o consentimento aqui:</p>
                             <Button className="mt-2 w-full" variant="secondary" size="lg" type="button" onClick={withdraw} disabled={processing || busy}>Retirar o consentimento</Button>
@@ -124,7 +124,7 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
                     {(state === "rejected" || state === "withdrawn") && (
                         <div role="status">
                             <h1 className="text-2xl font-black text-black">Resposta registada</h1>
-                            <p className="mt-3 rounded-xl bg-red-100 px-3 py-2 text-sm text-red-900">
+                            <p className="mt-3 rounded-lg bg-red-100 px-3 py-2 text-sm text-red-900">
                                 {state === "withdrawn" ? "Retirou o consentimento" : "Não aceitou o tratamento dos seus dados"}{rejectedAt ? ` (${formatDate(rejectedAt)})` : ""}.
                             </p>
                             <p className="mt-3 text-neutral-700">Não faremos a leitura automática dos seus documentos. Se tiver dúvidas, peça esclarecimentos à sua consultora ou ao seu consultor.</p>
