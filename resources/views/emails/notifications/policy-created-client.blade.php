@@ -131,7 +131,7 @@
                 <tr>
                     <td align="center" style="padding: 22px 28px;">
                         <p style="margin: 0 0 8px; color: #000000; font-size: 15px; font-weight: bold;">Como preferes ser contactado?</p>
-                        <p style="margin: 0 0 16px; color: #000000; font-size: 14px; line-height: 1.6;">O teu consultor registou que te podemos contactar por email. Podes confirmar ou mudar esta escolha, também para o WhatsApp, a qualquer momento.</p>
+                        <p style="margin: 0 0 16px; color: #000000; font-size: 14px; line-height: 1.6;">Ficou registado que te podemos contactar por email. Podes confirmar ou mudar esta escolha, também para o WhatsApp, a qualquer momento.</p>
                         <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin: 0 auto; background-color: #E2A90C; border-radius: 30px;">
                             <tr>
                                 <td align="center" style="padding: 12px 24px;">

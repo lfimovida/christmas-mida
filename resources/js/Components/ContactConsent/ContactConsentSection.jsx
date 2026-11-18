@@ -90,7 +90,7 @@ export default function ContactConsentSection({ consent, look = "policy" }) {
                     : consent.origin}
             </p>
             {consent.email === false && (
-                <p className="mt-1 text-xs text-fg-secondary">Os emails automáticos a este cliente não são enviados (ficam registados nas Comunicações).</p>
+                <p className="mt-1 text-xs text-fg-secondary">Os emails automáticos a este cliente não são enviados.</p>
             )}
 
             {consent.history.length > 0 && (

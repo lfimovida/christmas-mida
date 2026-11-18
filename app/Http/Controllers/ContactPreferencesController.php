@@ -33,6 +33,9 @@ class ContactPreferencesController extends Controller
             'phone' => $holder->phone_number,
             'questions' => ClientContactConsent::CLIENT_QUESTIONS,
             'answers' => $current,
+            // Who gave the answers shown: the client's own earlier choice reads
+            // differently from what the consultant or the team recorded.
+            'answeredByClient' => ClientContactConsent::latestRowsFor($holder)[ClientContactConsent::CHANNEL_EMAIL]?->source === ClientContactConsent::SOURCE_CLIENT_PAGE,
             // Set right after a confirmation, so the page shows the done state.
             'savedAt' => session('contact_preferences_saved_at'),
         ]);

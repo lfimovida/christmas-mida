@@ -102,11 +102,17 @@ class ContactConsentController extends Controller
             && ! in_array($user->getRoleNames()->first(), ClientContactVisibility::NEVER_ROLES, true);
     }
 
-    /** Who may change it: the proposal's creator, the team heads, the admin coordinator and the CEO. */
+    /**
+     * Who may change it: the owner (the policy's once issued, as on the policy
+     * page; the proposal's creator before), the team heads, the admin
+     * coordinator and the CEO.
+     */
     public static function proposalWritableBy(User $user, Proposal $proposal): bool
     {
+        $ownerId = Policy::where('proposal_id', $proposal->id)->orderByDesc('id')->value('user_id') ?? $proposal->creator_id;
+
         return self::proposalShowsConsentTo($user, $proposal)
-            && ((int) $proposal->creator_id === (int) $user->id || $user->hasAnyRole(TeamWhatsApp::POLICY_WRITE_ROLES));
+            && ((int) $ownerId === (int) $user->id || $user->hasAnyRole(TeamWhatsApp::POLICY_WRITE_ROLES));
     }
 
     /** @return array{email: bool, whatsapp: bool, note: ?string} */

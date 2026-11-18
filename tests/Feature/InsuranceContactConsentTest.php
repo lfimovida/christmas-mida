@@ -152,7 +152,13 @@ class InsuranceContactConsentTest extends TestCase
                 ->where('email', self::CLIENT_EMAIL)
                 ->where('answers.email', true)
                 ->where('answers.whatsapp', false)
+                ->where('answeredByClient', false)
                 ->where('insuranceName', 'Vida Crédito Habitação'));
+
+        // Back through the same link after confirming: the page says they were the client's own answers.
+        ClientContactConsent::record($holder, ['email' => true, 'whatsapp' => true], ClientContactConsent::SOURCE_CLIENT_PAGE, ClientContactConsent::CLIENT_QUESTIONS);
+        $this->get(route('public.contact-preferences.show', ['token' => $token]))
+            ->assertInertia(fn ($page) => $page->where('answeredByClient', true)->where('answers.whatsapp', true));
     }
 
     public function test_an_unknown_or_malformed_token_is_a_404(): void

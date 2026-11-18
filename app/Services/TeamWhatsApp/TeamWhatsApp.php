@@ -163,7 +163,9 @@ final class TeamWhatsApp
         $contact = ClientContactResolver::for([$policy->taxpayer_number], [$policy->id])
             ->contact($policy->taxpayer_number, $policy->id, $policy->holder_name);
         $e164 = PhoneNumber::toE164($contact['phone'] ?? null);
-        // LF-1773: the client's WhatsApp answer (null = never asked).
+        // LF-1773: the client's WhatsApp answer (null = never asked, or no
+        // in-app policyholder to ask it on).
+        $hasInAppHolder = Policyholder::forPolicy($policy) !== null;
         $whatsapp = self::policyWhatsAppAnswer($policy);
 
         return self::panel(
@@ -181,7 +183,9 @@ final class TeamWhatsApp
             consent: match ($whatsapp) {
                 true => ['ok' => true, 'label' => 'O cliente autorizou o contacto por WhatsApp.'],
                 false => ['ok' => false, 'label' => 'Sem envio por WhatsApp: o cliente não autorizou este canal. Se mudar de ideias, usa «Alterar» na autorização de contacto.'],
-                default => ['ok' => false, 'label' => 'Autorização de WhatsApp por perguntar: pergunta ao cliente e usa «Alterar» na autorização de contacto.'],
+                default => ['ok' => false, 'label' => $hasInAppHolder
+                    ? 'Autorização de WhatsApp por perguntar: pergunta ao cliente e usa «Alterar» na autorização de contacto.'
+                    : 'Autorização de WhatsApp por registar: esta apólice não tem tomador emitido na plataforma, onde a pergunta é feita.'],
             },
             // LF-1773: «Não» closes the composer and the meeting invite (the
             // controller refuses them too); «not asked» stays as in phase 1.

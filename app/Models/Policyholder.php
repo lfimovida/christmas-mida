@@ -21,11 +21,18 @@ class Policyholder extends Model
         'resides_in_portugal' => 'boolean',
     ];
 
+    /**
+     * LF-1773: the client's contact-preferences link is their proof of
+     * identity on the public page. Staff pages serialise the policyholder
+     * whole (proposal page toArray()), so it must never be part of it.
+     */
+    protected $hidden = ['contact_preferences_token'];
+
     protected static function booted(): void
     {
         // LF-1773 — the contact answers and the email log go with the
-        // policyholder: the consents table is polymorphic (no FK) and the
-        // log's FK cascade is a no-op on MyISAM tables.
+        // policyholder (no FKs: the consents table is polymorphic and the
+        // log has none because of the MyISAM tables on dev/prod).
         static::deleted(function (Policyholder $holder) {
             $holder->contactConsents()->delete();
             InsuranceClientEmailLog::where('policyholder_id', $holder->id)->delete();

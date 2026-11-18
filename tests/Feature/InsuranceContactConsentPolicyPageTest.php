@@ -154,7 +154,11 @@ class InsuranceContactConsentPolicyPageTest extends TestCase
         $owner = $this->insuranceUser('Consultant');
         $policy = $this->policy($owner, null);
 
-        $this->assertNull($this->props($owner, $policy)['contactConsent']);
+        config(['features.whatsapp_teams' => true]);
+        $props = $this->props($owner, $policy);
+        $this->assertNull($props['contactConsent']);
+        // The panel does not send them to an «Alterar» this page does not have.
+        $this->assertStringContainsString('não tem tomador emitido na plataforma', $props['teamWhatsApp']['consent']['label']);
         $this->actingAs($owner)
             ->post(route('proposal.policy-contact-consent', ['id' => $policy->id]), ['email' => true, 'whatsapp' => true])
             ->assertNotFound();
@@ -280,6 +284,38 @@ class InsuranceContactConsentPolicyPageTest extends TestCase
         $this->actingAs($this->insuranceUser('Consultant'))->post($url, ['email' => false, 'whatsapp' => false])->assertNotFound();
 
         $this->assertSame(0, $holder->contactConsents()->count());
+    }
+
+    /** The client's link is their proof of identity: it never reaches a staff page. */
+    public function test_the_client_page_token_never_reaches_the_staff_pages(): void
+    {
+        $coordinator = $this->insuranceUser('Coordinator');
+        $owner = $this->insuranceUser('Consultant', $coordinator);
+        [$policy, $holder] = $this->policyWithHolder($owner);
+        $token = $holder->contactPreferencesToken();
+
+        foreach ([$owner, $coordinator, $this->insuranceUser('FinancialDirector'), $this->insuranceUser('CEO')] as $user) {
+            $html = $this->actingAs($user)->get(route('proposal.review-insurance-specific', ['id' => $policy->proposal_id]))->assertOk()->getContent();
+            $this->assertStringNotContainsString($token, $html, $user->getRoleNames()->first() . ' got the token on the proposal page');
+            $html = $this->actingAs($user)->get(route('proposal.review-policy', ['id' => $policy->id]))->getContent();
+            $this->assertStringNotContainsString($token, $html, $user->getRoleNames()->first() . ' got the token on the policy page');
+        }
+    }
+
+    /** After the policy is handed to another consultant, the new owner changes it on both pages; the creator on neither. */
+    public function test_the_policy_owner_not_the_original_creator_may_change_it_once_issued(): void
+    {
+        $creator = $this->insuranceUser('Consultant');
+        [$policy, $holder] = $this->policyWithHolder($creator);
+        $newOwner = $this->insuranceUser('Consultant');
+        $policy->forceFill(['user_id' => $newOwner->id])->save();
+        $body = ['email' => true, 'whatsapp' => true];
+
+        $this->actingAs($creator)->post(route('proposal.insurance-contact-consent', ['id' => $policy->proposal_id]), $body)->assertForbidden();
+        $this->actingAs($creator)->post(route('proposal.policy-contact-consent', ['id' => $policy->id]), $body)->assertNotFound();
+        $this->assertSame(0, $holder->contactConsents()->count());
+
+        $this->actingAs($newOwner)->post(route('proposal.policy-contact-consent', ['id' => $policy->id]), $body)->assertRedirect()->assertSessionHasNoErrors();
     }
 
     // ---- helpers -----------------------------------------------------------

@@ -15,7 +15,7 @@ class Policy extends Model
         static::deleted(function (Policy $policy) {
             \App\Services\TeamWhatsApp\TeamWhatsApp::forgetSubject(\App\Services\TeamWhatsApp\TeamWhatsApp::SUBJECT_POLICY, (int) $policy->id);
             // LF-1773 — the log of emails to the client goes with the policy
-            // (the FK cascade is a no-op on MyISAM tables).
+            // (no FK: policies is MyISAM on dev/prod).
             InsuranceClientEmailLog::where('policy_id', $policy->id)->delete();
         });
     }

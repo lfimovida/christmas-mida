@@ -12,7 +12,7 @@ const yesNo = (value) => (value === true ? "Sim" : value === false ? "Não" : "�
  * whether we may contact them by email and by WhatsApp. Same look and «tu»
  * register as the credit RGPD page; starts from the answer in force.
  */
-export default function ContactPreferences({ token, firstName, insuranceName, email, phone, questions, answers, savedAt }) {
+export default function ContactPreferences({ token, firstName, insuranceName, email, phone, questions, answers, answeredByClient = false, savedAt }) {
     const { errors: pageErrors } = usePage().props;
     const { data, setData, post, processing, errors, clearErrors } = useForm({
         email: answers?.email ?? null,
@@ -81,12 +81,12 @@ export default function ContactPreferences({ token, firstName, insuranceName, em
                             <p className="mt-4 leading-relaxed text-neutral-700">
                                 {insuranceName ? (
                                     <>
-                                        Na tua proposta de <span className="font-bold text-black">{insuranceName}</span>, o teu
-                                        consultor registou as respostas abaixo.
+                                        Na tua proposta de <span className="font-bold text-black">{insuranceName}</span>,{" "}
                                     </>
-                                ) : (
-                                    "O teu consultor registou as respostas abaixo."
-                                )}{" "}
+                                ) : null}
+                                {answeredByClient
+                                    ? (insuranceName ? "estas são as respostas que nos deste da última vez." : "Estas são as respostas que nos deste da última vez.")
+                                    : (insuranceName ? "ficaram registadas as respostas abaixo." : "Ficaram registadas as respostas abaixo.")}{" "}
                                 Confirma-as ou muda o que quiseres: vale sempre a tua última escolha.
                             </p>
 
@@ -137,7 +137,7 @@ export default function ContactPreferences({ token, firstName, insuranceName, em
                                 Preferências registadas
                             </h1>
                             <h2 className="mt-5 text-xl font-bold text-black sm:text-2xl">Obrigado{firstName ? `, ${firstName}` : ""}!</h2>
-                            <p className="mt-4 leading-relaxed text-neutral-700">Vamos contactar-te só pelos canais que autorizaste.</p>
+                            <p className="mt-4 leading-relaxed text-neutral-700">Nos avisos do teu seguro, vamos usar só os canais que autorizaste.</p>
                             <dl className="mx-auto mt-6 max-w-md rounded-2xl bg-neutral-100 px-5 py-4 text-left text-sm">
                                 <div className="flex justify-between py-1">
                                     <dt className="font-bold">Email</dt>

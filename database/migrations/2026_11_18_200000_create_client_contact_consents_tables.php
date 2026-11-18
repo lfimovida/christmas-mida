@@ -16,12 +16,19 @@ use Illuminate\Support\Facades\Schema;
  *  - insurance_client_email_logs: every automatic email to an insurance client,
  *    sent or held back for lack of authorisation, so the policy page can show
  *    it. Insurance client emails were not logged anywhere before.
+ *
+ * NO foreign keys, on purpose: dev/prod (a production dump) has MyISAM tables
+ * (policies among them) and a FOREIGN KEY to one fails the deploy at startup
+ * (see 2026_09_29_100000). The link columns are indexed; the rows go with
+ * their policyholder / policy in Policyholder::booted and Policy::booted.
  */
 return new class extends Migration
 {
     public function up(): void
     {
-        Schema::create('client_contact_consents', function (Blueprint $table) {
+        // Guarded: MySQL DDL is not transactional, so a retry after a failure
+        // half-way must not stop on «already exists».
+        if (! Schema::hasTable('client_contact_consents')) Schema::create('client_contact_consents', function (Blueprint $table) {
             $table->id();
             $table->morphs('consentable');
             $table->string('channel', 16);
@@ -30,7 +37,7 @@ return new class extends Migration
             // The exact question the person answered, as shown on screen.
             $table->text('consent_text');
             $table->text('note')->nullable();
-            $table->foreignId('recorded_by')->nullable()->constrained('users')->nullOnDelete();
+            $table->unsignedBigInteger('recorded_by')->nullable()->index();
             $table->string('ip', 45)->nullable();
             $table->string('user_agent', 512)->nullable();
             $table->timestamps();
@@ -38,14 +45,14 @@ return new class extends Migration
             $table->index(['consentable_type', 'consentable_id', 'channel', 'id'], 'client_contact_consents_current_idx');
         });
 
-        Schema::table('policyholders', function (Blueprint $table) {
+        if (! Schema::hasColumn('policyholders', 'contact_preferences_token')) Schema::table('policyholders', function (Blueprint $table) {
             $table->string('contact_preferences_token', 64)->nullable()->unique();
         });
 
-        Schema::create('insurance_client_email_logs', function (Blueprint $table) {
+        if (! Schema::hasTable('insurance_client_email_logs')) Schema::create('insurance_client_email_logs', function (Blueprint $table) {
             $table->id();
-            $table->foreignId('policy_id')->nullable()->constrained('policies')->cascadeOnDelete();
-            $table->foreignId('policyholder_id')->nullable()->constrained('policyholders')->cascadeOnDelete();
+            $table->unsignedBigInteger('policy_id')->nullable();
+            $table->unsignedBigInteger('policyholder_id')->nullable()->index();
             $table->string('email_type_key', 100);
             $table->string('recipient_email');
             $table->string('status', 16);
@@ -61,7 +68,7 @@ return new class extends Migration
     {
         Schema::dropIfExists('insurance_client_email_logs');
 
-        Schema::table('policyholders', function (Blueprint $table) {
+        if (Schema::hasColumn('policyholders', 'contact_preferences_token')) Schema::table('policyholders', function (Blueprint $table) {
             $table->dropUnique(['contact_preferences_token']);
             $table->dropColumn('contact_preferences_token');
         });
