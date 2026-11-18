@@ -3,6 +3,7 @@ import { useFrame } from "@react-three/fiber";
 import { useAnimations, useGLTF } from "@react-three/drei";
 import * as THREE from "three";
 import { useVisualAssetLease } from "./visualAssetCache";
+import { EXPECTED_CLIPS, reportForView, tolerantGlbLoader } from "./glbReport";
 
 // Bump MODEL_VERSION whenever public/mida/avatar/mida.glb changes so browsers
 // (and the CDN/proxy) do not keep serving the previous model.
@@ -51,10 +52,16 @@ export function combinedBustOffset(scene) {
  * speaking, greet. Morph targets (any subset, possibly none): viseme_* ,
  * blink / eyeBlinkLeft / eyeBlinkRight, mouthSmile, ...
  */
-const MidaModel = forwardRef(function MidaModel({ state = "idle", reducedMotion = false, lipSync = false, variant = "bust", assetUrls = null, sceneConfig = null }, ref) {
+// The report is logged once per loaded model and view, not on every remount.
+const loggedReports = new WeakMap();
+
+const MidaModel = forwardRef(function MidaModel({ state = "idle", reducedMotion = false, lipSync = false, variant = "bust", assetUrls = null, sceneConfig = null, onReport = null }, ref) {
     const group = useRef(null);
     const url = variant === "full" ? assetUrls?.full || MODEL_URL_FULL : assetUrls?.bust || MODEL_URL;
-    const { scene, animations } = useGLTF(url);
+    // LF-101082: tolerant load, a texture whose image is missing is dropped (warning) instead of
+    // turning the whole avatar into the 2D portrait.
+    const gltf = useGLTF(url, undefined, undefined, tolerantGlbLoader);
+    const { scene, animations } = gltf;
     const dynamicUrl = assetUrls?.[variant] || null;
     useVisualAssetLease(dynamicUrl, scene);
     const { actions, names } = useAnimations(animations, group);
@@ -62,6 +69,17 @@ const MidaModel = forwardRef(function MidaModel({ state = "idle", reducedMotion 
     // full-body clip map, and the bust view frames her head instead of loading a head-only file.
     const combined = !!assetUrls?.combined;
     const clipMap = CLIP_FOR_STATE[combined ? "full" : variant];
+    const report = useMemo(() => reportForView(gltf.midaGlbReport, combined || variant === "full" ? EXPECTED_CLIPS.full : EXPECTED_CLIPS.bust), [gltf, combined, variant]);
+    useEffect(() => {
+        if (!report) return;
+        const views = loggedReports.get(gltf) ?? new Set();
+        if (!views.has(variant)) {
+            views.add(variant);
+            loggedReports.set(gltf, views);
+            console.info(`[Mida GLB] ${variant}: lip-sync ${report.lipSync}, piscar ${report.blink ?? "não"}`, report);
+        }
+        onReport?.(report);
+    }, [report, gltf, variant, onReport]);
     const bustOffset = useMemo(() => (combined && variant !== "full" ? combinedBustOffset(scene) : [0, 0, 0]), [scene, combined, variant]);
 
     // Every mesh in the scene that carries morph targets, so setMorph/setViseme
@@ -298,6 +316,6 @@ const MidaModel = forwardRef(function MidaModel({ state = "idle", reducedMotion 
     );
 });
 
-useGLTF.preload(MODEL_URL);   // only the bust; the full body loads when full-screen mode opens
+useGLTF.preload(MODEL_URL, undefined, undefined, tolerantGlbLoader);   // only the bust; the full body loads when full-screen mode opens
 
 export default MidaModel;
