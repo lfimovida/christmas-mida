@@ -61,6 +61,7 @@ class MidaMemoryClaims
     {
         return (bool) preg_match(
             '/\b(lembra te|lembre se|(nao|nunca) (te|se) esquec\w*)( de)? que\b|\bmemoriz\w*'
+            .'|\b(lembra te|lembre se)\b.{0,30}\b(proximas conversas|a partir de agora|de agora em diante)\b'
             .'|\b(guarda|guarde|regista|registe|fica a saber|fique a saber)\b.{0,60}\b(memoria|preferencia|preferencias|a partir de agora|de agora em diante)\b/',
             self::ascii($userText),
         );
@@ -96,8 +97,8 @@ class MidaMemoryClaims
 
         $placed = ['forget' => false, 'remember' => false];
         $lines = ['forget' => $forgetLine, 'remember' => $rememberLine];
-        $content = preg_replace_callback('/[^.!?…\n]+[.!?…]*/u', function (array $m) use (&$placed, $lines): string {
-            $kind = self::claimKind($m[0]);
+        $content = preg_replace_callback('/[^.!?…\n]+[.!?…]*/u', function (array $m) use (&$placed, $lines, $forgotten): string {
+            $kind = self::claimKind($m[0]) ?? ($forgotten > 0 && self::deniesForgetting($m[0]) ? 'forget' : null);
             if ($kind === null || $lines[$kind] === null) {
                 return $m[0];
             }
@@ -116,7 +117,10 @@ class MidaMemoryClaims
         // asked stays silent (the prompt: «confirme apenas quando ele o pediu»),
         // and the «not done» lines only ever REPLACE a claim: a refusal or a
         // «qual quer que esqueça?» already says it.
-        $asked = $askedForget || $askedRemember;
+        // LF-101081 F2: a model that ran remember/forget and then wrote nothing
+        // (DEV deepseek 18/11: 6 remember calls, empty answer) would show «Não
+        // consegui gerar uma resposta»; what the tool did is the answer.
+        $asked = $askedForget || $askedRemember || $content === '';
         $lead = [];
         if (! $placed['forget'] && $forgotten > 0 && $asked) {
             $lead[] = $forgetLine;
@@ -125,7 +129,7 @@ class MidaMemoryClaims
             $lead[] = $rememberLine;
         }
 
-        return ltrim(implode(' ', $lead)."\n\n".$content);
+        return trim(implode(' ', $lead)."\n\n".$content);
     }
 
     /**
@@ -159,6 +163,24 @@ class MidaMemoryClaims
         }
 
         return null;
+    }
+
+    /**
+     * LF-101081 F1: «não tinha nenhuma preferência guardada, não foi preciso
+     * apagar nada», «a minha memória está vazia». Only consulted when forget
+     * DID delete this turn (Azure and deepseek on DEV 18/11: several forget
+     * calls, the later ones find nothing and the model reports the last one).
+     */
+    public static function deniesForgetting(string $sentence): bool
+    {
+        if (str_contains($sentence, '?')) {
+            return false;
+        }
+        $text = self::ascii($sentence);
+
+        return (bool) preg_match('/\b(nao|nenhum|nenhuma|nada)\b/', $text)
+            && (bool) preg_match('/\b(preferencia|preferencias|memoria|memorias)\b.{0,40}\b(guardad[oa]s?|vazia|registad[oa]s?)\b'
+                .'|\bnada (para|a) (esquecer|apagar|remover)\b|\b(necessario|preciso) (apagar|esquecer|remover)\b|\bmemoria (esta|estava) vazia\b/', $text);
     }
 
     /** @param  list<string>  $values */

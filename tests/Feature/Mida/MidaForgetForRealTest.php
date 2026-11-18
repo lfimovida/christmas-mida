@@ -182,6 +182,63 @@ class MidaForgetForRealTest extends TestCase
         $this->assertStringNotContainsString('Vou esquecer', implode('', $deltas));
     }
 
+    /**
+     * LF-101081 F2 (DEV deepseek 18/11): remember ran and the model wrote
+     * nothing; the user saw «Não consegui gerar uma resposta».
+     */
+    public function test_an_empty_reply_after_remember_gets_the_server_confirmation(): void
+    {
+        $user = $this->staff('CEO', 'remember-empty@synthetic.test');
+        $this->actingAs($user);
+        $chat = MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
+        $this->provider()
+            ->willCallTool('remember', ['key' => 'tratamento', 'value' => 'Tratar por tu.'])
+            ->willAnswer('');
+
+        $deltas = [];
+        $reply = app(MidaChatService::class)->stream($chat, $user, 'Lembra-te, para as próximas conversas: trata-me por tu.', function ($event, $data) use (&$deltas) {
+            if ($event === 'delta') {
+                $deltas[] = $data['text'];
+            }
+        });
+
+        $this->assertSame('Tratar por tu.', MidaMemory::where('user_id', $user->id)->value('value'));
+        $this->assertSame('Fica memorizado: «Tratar por tu».', $reply->content);
+        $this->assertStringNotContainsString('Não consegui gerar', implode('', $deltas).$reply->content);
+    }
+
+    /** An empty reply with no memory tool keeps the old fallback line. */
+    public function test_an_empty_reply_without_a_memory_tool_keeps_the_fallback(): void
+    {
+        $user = $this->staff('CEO', 'empty-plain@synthetic.test');
+        $this->actingAs($user);
+        $chat = MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
+        $this->provider()->willAnswer('');
+
+        $reply = app(MidaChatService::class)->send($chat, $user, 'Lembra-te, para as próximas conversas: trata-me por tu.');
+
+        $this->assertSame(0, MidaMemory::where('user_id', $user->id)->count());
+        $this->assertSame('Não consegui gerar uma resposta. Tente reformular a pergunta.', $reply->content);
+    }
+
+    /**
+     * LF-101081 F1 (DEV Azure and deepseek 18/11): forget deleted, a later
+     * forget found nothing, and the reply said «não tinha nada guardado».
+     */
+    public function test_a_forget_that_deleted_is_never_reported_as_nothing_stored(): void
+    {
+        [$user, $chat] = $this->fixture('denial');
+        $this->provider()
+            ->willCallTool('forget', ['key' => 'detalhe_resposta'])
+            ->willCallTool('forget', ['key' => 'tratamento'])
+            ->willAnswer('Não tinha nenhuma preferência guardada sobre isso, por isso não foi necessário apagar nada. Se quiser, diga-me como prefere.');
+
+        $reply = app(MidaChatService::class)->send($chat, $user, 'Esquece a minha preferência de respostas curtas.');
+
+        $this->assertSame(0, MidaMemory::where('user_id', $user->id)->count());
+        $this->assertSame('Esqueci essa preferência. Se quiser, diga-me como prefere.', $reply->content);
+    }
+
     private function fixture(string $tag): array
     {
         $user = $this->staff('CEO', $tag.'-forget-real@synthetic.test');
