@@ -96,7 +96,12 @@ test('allowlisted call: greeting, PIN, a platform turn read aloud as plain speec
 
         // A wrong per-call token cannot attach to the media stream.
         const bad = new WebSocket(ans.transportUrl.replace(/token=.*/, 'token=nope'));
-        await new Promise((r) => bad.on('error', r));
+        const outcome = await new Promise((r) => {
+            bad.on('unexpected-response', (_req, res) => r(`http ${res.statusCode}`));
+            bad.on('open', () => { bad.terminate(); r('open'); });
+            bad.on('error', () => r('error'));
+        });
+        assert.equal(outcome, 'http 401', 'a wrong per-call token is refused at the upgrade');
 
         const m = await connectMedia(ans.transportUrl);
         await until(() => m.said().length >= 1);
