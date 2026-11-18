@@ -497,6 +497,78 @@ class FineLongPdfReadAllTest extends TestCase
         $this->assertLessThanOrEqual(0.5, $result['scenarios'][1]['confidence']['prestacao']);
     }
 
+    /**
+     * LF-101074 — a fine-15 sintética (81 páginas, secções 6–8 depois de 80
+     * páginas de anexos), medida no DEV a 18/11: a parte 2 devolve um cenário
+     * sem tipo e sem taxa (prazo + prestação + multirriscos). Antes ficava uma
+     * 2.ª «oferta» e a oferta lida ficava sem prestação nem seguro.
+     */
+    public function test_the_untyped_rate_less_sections_6_to_8_of_a_long_fine_join_the_only_offer(): void
+    {
+        $service = $this->scripted([
+            ['fields' => ['mutuante_nome' => self::f('Crédito do Norte, S.A.'), 'cenarios' => [
+                ['tipo_cenario' => self::f('mista'), 'montante_credito' => self::f(339500), 'prazo_meses' => self::f(480),
+                    'tan' => self::f(2.9), 'taxa_fixa_taxa' => self::f(2.9), 'taxa_fixa_meses' => self::f(24), 'spread' => self::f(0.85)],
+            ]]],
+            ['fields' => ['mutuante_nome' => self::f('Crédito do Norte, S.A.'), 'cenarios' => [
+                ['tipo_cenario' => self::f(null), 'prazo_meses' => self::f(480), 'prestacao' => self::f(1195.87),
+                    'seguro_multirriscos' => ['value' => 26.1, 'confidence' => 0.9, 'basis' => 'mensal']],
+            ]]],
+            ['fields' => ['mutuante_nome' => self::f(null), 'cenarios' => []]],
+        ]);
+
+        $result = $service->extractFromPdf($this->threePages());
+
+        $this->assertCount(1, $result['scenarios'], 'uma oferta, não duas');
+        $offer = $result['scenarios'][0];
+        $this->assertSame(1195.87, (float) $offer['extracted']['prestacao']['value']);
+        $this->assertSame(26.1, (float) $offer['extracted']['seguro_multirriscos']['value']);
+        $this->assertSame(2.9, (float) $offer['extracted']['tan']['value']);
+        $this->assertLessThanOrEqual(0.5, $offer['confidence']['prestacao'], 'juntado entre partes: vai para «Rever»');
+        $this->assertSame(0.9, (float) $offer['confidence']['tan'], 'o que a oferta já tinha não perde confiança');
+        $this->assertSame(['1', '2'], $offer['pages']);
+    }
+
+    /** LF-101074 — o mesmo pedaço sem tipo e sem taxa, com duas ofertas candidatas: não vai para nenhuma. */
+    public function test_an_untyped_rate_less_part_with_two_candidate_offers_stays_apart(): void
+    {
+        $service = $this->scripted([
+            ['fields' => ['mutuante_nome' => self::f('Crédito do Norte, S.A.'), 'cenarios' => [
+                ['tipo_cenario' => self::f('fixa'), 'montante_credito' => self::f(200000), 'tan' => self::f(3.5)],
+                ['tipo_cenario' => self::f('mista'), 'montante_credito' => self::f(200000), 'tan' => self::f(2.9)],
+            ]]],
+            ['fields' => ['mutuante_nome' => self::f('Crédito do Norte, S.A.'), 'cenarios' => [
+                ['tipo_cenario' => self::f(null), 'prestacao' => self::f(950)],
+            ]]],
+            ['fields' => ['mutuante_nome' => self::f(null), 'cenarios' => []]],
+        ]);
+
+        $result = $service->extractFromPdf($this->threePages());
+
+        $this->assertCount(3, $result['scenarios']);
+        $this->assertNull($result['scenarios'][0]['extracted']['prestacao']['value'] ?? null);
+        $this->assertNull($result['scenarios'][1]['extracted']['prestacao']['value'] ?? null);
+    }
+
+    /** LF-101074 — sem tipo e sem taxa, mas com um prazo diferente do da oferta: é outra coisa, fica à parte. */
+    public function test_an_untyped_rate_less_part_that_contradicts_the_offer_stays_apart(): void
+    {
+        $service = $this->scripted([
+            ['fields' => ['mutuante_nome' => self::f('Crédito do Norte, S.A.'), 'cenarios' => [
+                ['tipo_cenario' => self::f('mista'), 'montante_credito' => self::f(339500), 'prazo_meses' => self::f(480), 'tan' => self::f(2.9)],
+            ]]],
+            ['fields' => ['mutuante_nome' => self::f('Crédito do Norte, S.A.'), 'cenarios' => [
+                ['tipo_cenario' => self::f(null), 'prazo_meses' => self::f(360), 'prestacao' => self::f(1400)],
+            ]]],
+            ['fields' => ['mutuante_nome' => self::f(null), 'cenarios' => []]],
+        ]);
+
+        $result = $service->extractFromPdf($this->threePages());
+
+        $this->assertCount(2, $result['scenarios']);
+        $this->assertNull($result['scenarios'][0]['extracted']['prestacao']['value'] ?? null);
+    }
+
     // --- o prazo de 240 s também dentro de cada pedido (revisão #762) --------
 
     /**
