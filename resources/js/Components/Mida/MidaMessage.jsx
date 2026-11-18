@@ -1,7 +1,7 @@
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { router } from "@inertiajs/react";
-import { midaImageSrc, opensInNewTab } from "@/lib/midaLinks";
+import { midaImageSrc, midaLinkHref, opensInNewTab } from "@/lib/midaLinks";
 import { tourLink } from "@/lib/guidedTour";
 import { getLivePageProps } from "@/lib/livePageProps";
 
@@ -28,7 +28,15 @@ const markdownComponents = {
 
         return alt ? <span>{alt}</span> : null;
     },
-    a: ({ node, ...props }) => {
+    a: ({ node, href, ...rest }) => {
+        // LF-100882 — a resposta leva texto de terceiros (documentos, notas, emails,
+        // páginas web): um link plantado para fora da lista (midaLinkHref) ficava a um
+        // clique de levar dados. Fica o texto, sem link.
+        const safe = midaLinkHref(href, typeof window !== "undefined" ? window.location.origin : null);
+        if (!safe) {
+            return <span>{rest.children}</span>;
+        }
+        const props = { ...rest, href: safe };
         // Only links that leave the app open isolated. Mida also emits internal links
         // (e.g. /processos/detalhe/123); sending those to a new tab would drop the user
         // out of Inertia into a full page load.

@@ -1,10 +1,11 @@
 import GenericResponsibilityLayout from "./GenericResponsibilityLayout";
 
-export default function ComissoesLayout({ auth, children, news = true }) {
+export default function ComissoesLayout({ auth, children, news = true, documentTitle }) {
     return (
         <GenericResponsibilityLayout
             auth={auth}
-            headerTitle="Comissões" 
+            headerTitle="Comissões"
+            documentTitle={documentTitle}
             news={news}
         >
             {children}
