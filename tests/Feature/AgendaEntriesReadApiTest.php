@@ -165,6 +165,33 @@ class AgendaEntriesReadApiTest extends TestCase
         $this->assertTrue($this->fetch($me)->assertOk()->json('entries.0.hidden'));
     }
 
+    /** §8 (André 17/11, LF-1412): uma reunião com colegas sem registo mostra-se a quem a marcou. */
+    public function test_a_meeting_without_a_record_shows_its_title_to_its_owner(): void
+    {
+        $me = $this->userWithRole('Consultant');
+        $entry = $this->entry($me, ['type' => 'reuniao', 'subject_type' => null, 'subject_id' => null, 'title' => 'Reunião de equipa']);
+
+        $row = $this->fetch($me)->assertOk()->json('entries.0');
+
+        $this->assertSame($entry->id, $row['id']);
+        $this->assertFalse($row['hidden']);
+        $this->assertSame('Reunião de equipa', $row['title']);
+        $this->assertNull($row['subject']);
+    }
+
+    /** Só a reunião pode não ter registo (Q1): outro tipo sem registo fica escondido, nunca aberto. */
+    public function test_any_other_type_without_a_record_stays_hidden(): void
+    {
+        $me = $this->userWithRole('Consultant');
+        $this->entry($me, ['type' => 'escritura', 'subject_type' => null, 'subject_id' => null, 'title' => 'Escritura sem registo']);
+
+        $row = $this->fetch($me)->assertOk()->json('entries.0');
+
+        $this->assertTrue($row['hidden']);
+        $this->assertNull($row['title']);
+        $this->assertNull($row['subject']);
+    }
+
     public function test_range_is_required_ordered_and_capped_at_62_calendar_days(): void
     {
         $me = $this->userWithRole('Consultant');

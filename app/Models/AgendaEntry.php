@@ -9,7 +9,9 @@ use Illuminate\Database\Eloquent\Model;
 /**
  * LF-1712 (Plataforma 2.0, AG3) — uma entrada da agenda de trabalho.
  *
- * Sempre ligada a um registo (subject_type/subject_id). subject_type é uma
+ * Ligada a um registo (subject_type/subject_id), exceto uma «reuniao» com
+ * colegas, que pode não ter nenhum (§8, André 17/11, LF-1412: RECORDLESS_TYPES;
+ * todos os outros tipos têm registo, Q1). subject_type é uma
  * chave curta de SUBJECTS, nunca um nome de classe vindo do pedido: não há
  * morph map no main, e um `Relation::enforceMorphMap` global mudaria as outras
  * colunas polimórficas. Cada chave diz com que regra JÁ EXISTENTE se decide se
@@ -23,6 +25,9 @@ use Illuminate\Database\Eloquent\Model;
 class AgendaEntry extends Model
 {
     public const TYPES = ['reuniao', 'chamada', 'visita', 'escritura', 'prazo'];
+
+    /** §8 (André 17/11): os tipos que podem existir sem registo. */
+    public const RECORDLESS_TYPES = ['reuniao'];
 
     public const SOURCES = ['manual', 'mida', 'sistema'];
 
@@ -48,6 +53,12 @@ class AgendaEntry extends Model
         'confirmed_at' => 'datetime',
         'done_at' => 'datetime',
     ];
+
+    /** Uma reunião sem registo (§8). Outro tipo sem registo é um dado inválido: fica escondido. */
+    public function isRecordlessMeeting(): bool
+    {
+        return $this->subject_type === null && in_array($this->type, self::RECORDLESS_TYPES, true);
+    }
 
     public function scopeOwnedBy(Builder $query, User $user): Builder
     {
@@ -89,6 +100,9 @@ class AgendaEntry extends Model
     {
         $wanted = [];
         foreach ($entries as $entry) {
+            if ($entry->subject_type === null) {
+                continue; // sem registo: decide isRecordlessMeeting()
+            }
             $wanted[$entry->subject_type][(int) $entry->subject_id] = true;
         }
 

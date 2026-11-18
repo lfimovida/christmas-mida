@@ -55,7 +55,8 @@ class AgendaEntryController extends Controller
 
         return response()->json([
             'entries' => $entries->map(function (AgendaEntry $e) use ($visible) {
-                $open = isset($visible[$e->subject_type][(int) $e->subject_id]);
+                // §8: a reunião sem registo é só de quem a marcou (S1 lê só a própria agenda).
+                $open = $e->isRecordlessMeeting() || isset($visible[$e->subject_type][(int) $e->subject_id]);
 
                 return [
                     'id' => $e->id,
@@ -69,7 +70,7 @@ class AgendaEntryController extends Controller
                     'hidden' => ! $open,
                     'title' => $open ? $e->title : null,
                     'location' => $open ? $e->location : null,
-                    'subject' => $open ? ['type' => $e->subject_type, 'id' => (int) $e->subject_id] : null,
+                    'subject' => $open && $e->subject_type !== null ? ['type' => $e->subject_type, 'id' => (int) $e->subject_id] : null,
                 ];
             })->values(),
         ]);

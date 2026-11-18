@@ -7,8 +7,8 @@ use Illuminate\Support\Facades\Schema;
 /**
  * LF-1712 (Plataforma 2.0, AG3) — S1: a agenda de trabalho de cada pessoa.
  *
- * Cada entrada pertence a uma pessoa (owner_user_id) e está sempre ligada a um
- * registo que ela consegue abrir (subject_type = chave curta de
+ * Cada entrada pertence a uma pessoa (owner_user_id) e está ligada a um
+ * registo que ela consegue abrir (exceto uma «reuniao» com colegas, §8; subject_type = chave curta de
  * AgendaEntry::SUBJECTS, nunca um nome de classe). Sem campo de notas: o
  * título é curto e o resto vive no registo ligado (RGPD).
  *
@@ -34,8 +34,10 @@ return new class extends Migration
             $table->dateTime('starts_at');
             $table->dateTime('ends_at')->nullable();
             $table->boolean('all_day')->default(false);
-            $table->string('subject_type', 20);
-            $table->unsignedBigInteger('subject_id');
+            // §8 (André 17/11, LF-1412): uma «reuniao» com colegas pode não ter
+            // registo; todos os outros tipos têm (Q1, validado no código).
+            $table->string('subject_type', 20)->nullable();
+            $table->unsignedBigInteger('subject_id')->nullable();
             $table->string('source', 20)->default('manual');
             $table->string('status', 20)->default('confirmada');
             $table->foreignId('created_by_user_id')->nullable()->constrained('users')->nullOnDelete();
