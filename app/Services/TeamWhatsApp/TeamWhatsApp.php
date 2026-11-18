@@ -182,7 +182,7 @@ final class TeamWhatsApp
             phoneUsable: $e164 !== null,
             consent: match ($whatsapp) {
                 true => ['ok' => true, 'label' => 'O cliente autorizou o contacto por WhatsApp.'],
-                false => ['ok' => false, 'label' => 'Sem envio por WhatsApp: o cliente não autorizou este canal. Se mudar de ideias, usa «Alterar» na autorização de contacto.'],
+                false => ['ok' => false, 'label' => 'Sem envio por WhatsApp: o cliente não autorizou este canal (as mensagens abaixo são anteriores). Se o cliente mudar de ideias, usa «Alterar» na autorização de contacto.'],
                 default => ['ok' => false, 'label' => $hasInAppHolder
                     ? 'Autorização de WhatsApp por perguntar: pergunta ao cliente e usa «Alterar» na autorização de contacto.'
                     : 'Autorização de WhatsApp por registar: esta apólice não tem tomador emitido na plataforma, onde a pergunta é feita.'],

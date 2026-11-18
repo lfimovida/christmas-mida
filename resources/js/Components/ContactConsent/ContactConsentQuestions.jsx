@@ -19,7 +19,7 @@ const QUESTIONS = [
                 O cliente autoriza ser contactado por <u>WhatsApp</u>?
             </>
         ),
-        hint: "No telemóvel indicado acima.",
+        hint: "No contacto telefónico indicado acima.",
     },
 ];
 

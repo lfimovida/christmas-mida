@@ -137,7 +137,7 @@ export default function ContactConsentSection({ consent, look = "policy" }) {
                         value={note}
                         maxLength={500}
                         onChange={(e) => setNote(e.target.value)}
-                        placeholder="Ex.: o cliente pediu por telefone a 16-11"
+                        placeholder="Ex.: o cliente pediu por telefone a 16/11"
                         className={cn(fieldClass({ multiline: true }), "mt-1 min-h-[72px] w-full")}
                     />
 
