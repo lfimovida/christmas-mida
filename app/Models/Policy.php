@@ -8,6 +8,15 @@ use Illuminate\Database\Eloquent\Model;
 
 class Policy extends Model
 {
+    protected static function booted(): void
+    {
+        // LF-100389 — a conversa WhatsApp da equipa de Seguros vai com a
+        // apólice (sem FK: a tabela é polimórfica e, no DEV, policies é MyISAM).
+        static::deleted(function (Policy $policy) {
+            \App\Services\TeamWhatsApp\TeamWhatsApp::forgetSubject(\App\Services\TeamWhatsApp\TeamWhatsApp::SUBJECT_POLICY, (int) $policy->id);
+        });
+    }
+
     use HasFactory;
 
     protected $guarded = [];

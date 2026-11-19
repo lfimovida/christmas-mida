@@ -176,7 +176,14 @@ export default function MarketingConsents({ auth, consents, filters, stats, conf
                                                     <td className="px-4 py-4 whitespace-nowrap text-sm font-medium text-neutral-900">{c.email}</td>
                                                     <td className="px-4 py-4 whitespace-nowrap text-sm text-neutral-600">{c.name || "—"}</td>
                                                     <td className="px-4 py-4 whitespace-nowrap text-sm text-neutral-600">{SOURCE_LABELS[c.source] || c.source}</td>
-                                                    <td className="px-4 py-4 whitespace-nowrap"><StatusBadge status={c.status} /></td>
+                                                    <td className="px-4 py-4 whitespace-nowrap">
+                                                        <StatusBadge status={c.status} />
+                                                        {/* LF-1819 — validação de 13/11: o servidor já mandava confirmed_earlier
+                                                            (LF-1648), mas o ecrã não o mostrava. */}
+                                                        {c.confirmed_earlier && (
+                                                            <div className="text-xs text-neutral-600 mt-1">Confirmado anteriormente</div>
+                                                        )}
+                                                    </td>
                                                     <td className="px-4 py-4 whitespace-nowrap text-sm text-neutral-600">{c.confirmed_at || "—"}</td>
                                                     <td className="px-4 py-4 whitespace-nowrap text-sm text-neutral-600">{c.created_at || "—"}</td>
                                                     <td className="px-4 py-4 whitespace-nowrap text-right text-sm">

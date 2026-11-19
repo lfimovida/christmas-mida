@@ -1,13 +1,12 @@
 import React, { useState } from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
+import { Head, Link, router, useForm } from '@inertiajs/react';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 import TextAreaInput from '@/Components/TextAreaInput';
 import { handleToast } from '@/Components/toast';
 
 export default function ShowSubmission({ auth, submission, questions, notes, isViewer }) {
-    const { flash } = usePage().props;
 
     const [noteText, setNoteText] = useState('');
 
@@ -42,7 +41,7 @@ export default function ShowSubmission({ auth, submission, questions, notes, isV
             preserveScroll: true,
             onSuccess: () => {
                 setNoteText('');
-                handleToast('success', 'Nota adicionada com sucesso.');
+                handleToast({ type: 'success', message: 'Nota adicionada com sucesso.' });
             },
         });
     };
@@ -52,20 +51,12 @@ export default function ShowSubmission({ auth, submission, questions, notes, isV
             router.post(route('post-training-followup.mark-reviewed', submission.id), {}, {
                 preserveScroll: true,
                 onSuccess: () => {
-                    handleToast('success', 'Submissão marcada como revisada.');
+                    handleToast({ type: 'success', message: 'Submissão marcada como revista.' });
                 },
             });
         }
     };
 
-    React.useEffect(() => {
-        if (flash?.success) {
-            handleToast('success', flash.success);
-        }
-        if (flash?.error) {
-            handleToast('error', flash.error);
-        }
-    }, [flash]);
 
     return (
         <AuthenticatedLayout user={auth.user}>

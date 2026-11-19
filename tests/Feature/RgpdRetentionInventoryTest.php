@@ -330,6 +330,10 @@ class RgpdRetentionInventoryTest extends TestCase
         'scheduled_bank_sends.note' => self::PURGED_TEXT.' (purgeDocuments)',
         'scheduled_bank_sends.recipients' => 'mantida: contactos profissionais dos bancos',
         'whatsapp_messages.body' => self::PURGED_TEXT.' (anonymiseWhatsAppMessages)',
+        'whatsapp_messages.transcription' => self::PURGED_TEXT.' (anonymiseWhatsAppMessages; LF-1465: o que o cliente disse numa nota de voz, transcrito a pedido; também em WhatsAppMediaService::PURGED_COLUMNS e SecondHolderService)',
+        'whatsapp_messages.transcription_status' => 'expurgada (anonymiseWhatsAppMessages/PURGED_COLUMNS/SecondHolderService): estado técnico da tentativa',
+        'whatsapp_messages.transcription_attempt' => 'expurgada (anonymiseWhatsAppMessages/PURGED_COLUMNS/SecondHolderService): UUID de fencing, sem conteúdo',
+        'whatsapp_messages.transcription_error' => 'expurgada (anonymiseWhatsAppMessages/PURGED_COLUMNS/SecondHolderService): código normalizado, nunca texto remoto',
         'whatsapp_messages.error' => self::PURGED_TEXT.' (anonymiseWhatsAppMessages: fica só o código do erro da Meta; o texto da resposta pode citar o número e os parâmetros do template)',
         'whatsapp_unmatched_messages.body' => self::PURGED_TEXT.' (anonymiseWhatsAppMessages, pelo telefone de um titular)',
 
@@ -438,6 +442,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'marketing_consents.token' => 'linha apagada (deleteMarketingConsents)',
         'marketing_consents.unsubscribe_token' => 'linha apagada (deleteMarketingConsents)',
         'marketing_consents.consentable_type' => 'linha apagada (deleteMarketingConsents)',
+        'mida_conversations.channel' => 'mantida: o canal por onde a conversa chegou (discord/whatsapp/telegram), sem texto livre; a conversa é expurgada como as outras',
         'mida_conversations.title' => 'expurgada (purgeMidaMessages) quando a conversa é deste processo',
         'mida_messages.role' => 'mantida: quem falou (utilizador/assistente)',
         'mida_messages.tool_call_id' => 'mantida: id técnico da chamada, sem conteúdo',
@@ -631,8 +636,22 @@ class RgpdRetentionInventoryTest extends TestCase
 
     private const MAIL_GUARD = 'travão de logins de email (LF-100521): dados pessoais pseudonimizados das contas de email da equipa (sha256 sem sal do endereço na chave; valores: horas, ids aleatórios, pool), nunca de um titular; expurgo por expiração (contagens 1 h, versões 400 dias) e pelo mail-guard:prune diário';
 
+    /**
+     * LF-1558 — o Estúdio de Marketing: pedidos de imagens de cada colaborador
+     * (prompt, parâmetros, caminhos dos PNG gerados). Não pertence a um
+     * processo; o prompt pode nomear uma casa ou uma pessoa, por isso tem
+     * retenção própria por tempo — ver ::MARKETING_STUDIO_RETENTION.
+     */
+    private const ESTUDIO_MARKETING = 'Estúdio de Marketing (LF-1558): pedidos de imagens por IA de cada colaborador, sem ligação a um processo; retenção própria pelo marketing-studio:purge diário (MARKETING_STUDIO_RETENTION_DAYS, 365 d) — linha e ficheiros saem juntos, e pastas sem linha (pessoa apagada) também; apagar no histórico tira os ficheiros, o prompt e a casa e deixa só as contagens da quota (soft delete) até ao purge';
+
     /** Tabelas com texto livre que não guardam dados de um titular de crédito. */
     private const FREE_TEXT_ALLOWLIST = [
+        // LF-1784 (a) — uso de IA por chamada: user_id interno, classe do
+        // consumidor, fornecedor/modelo e contagens de tokens; nunca texto do
+        // pedido ou da resposta nem dados de um titular. Dado pessoal do
+        // colaborador: sai aos 90 dias (MidaAiUsageRecorder::prune) e com a conta.
+        'mida_ai_usage' => 'LF-1784: métricas técnicas de uso de IA por colaborador (ids, modelo, tokens), sem conteúdo nem dados de clientes; 90 dias + User::deleting',
+        'marketing_studio_generations' => self::ESTUDIO_MARKETING,
         // LF-100521 — o travão de logins de email e o disjuntor (MailGuardStore).
         // Dados pessoais PSEUDONIMIZADOS: as chaves levam um sha256 sem sal do
         // endereço de cada conta (quem tem a lista de endereços reverte-o);
@@ -754,6 +773,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'insurance_risks' => 'tabela de referência: nomes de estados/tipos/planos, sem pessoas',
         'insurance_types' => 'tabela de referência: nomes de estados/tipos/planos, sem pessoas',
         'mida_documents' => self::SITE.' (documentos de produto RVS)',
+        'mida_channel_identities' => 'LF-1843: contas externas (Discord/WhatsApp/Telegram) ligadas a um colaborador da L&F, não a um titular; apagadas com o utilizador (User::deleting)',
         'model_has_permissions' => 'papéis e permissões (Spatie), sem pessoas',
         'model_has_roles' => 'papéis e permissões (Spatie), sem pessoas',
         'months' => 'tabela de referência: nomes de estados/tipos/planos, sem pessoas',
@@ -799,6 +819,9 @@ class RgpdRetentionInventoryTest extends TestCase
         'real_estate_social_posts' => self::IMOBILIARIO,
         'real_estate_listing_contract_requests' => self::IMOBILIARIO,
         'real_estate_process_notes' => self::IMOBILIARIO,
+        'team_meetings' => 'reuniões marcadas nas Comunicações de uma apólice ou de um processo de imobiliário (LF-1772 fatia 2): plataforma, ligação (encriptada), hora, email do convite; apagadas com o registo (TeamMeetings::forgetSubject, chamado por TeamWhatsApp::forgetSubject) — retenção dos seguros e do imobiliário = LF-100135',
+        'team_recording_consents' => 'consentimento do cliente para a Mida gravar as reuniões de um registo (LF-1772 fatia 2): token, datas, IP e user-agent da aceitação (a prova, art. 7.º, 1); apagado com o registo (TeamMeetings::forgetSubject) — retenção dos seguros e do imobiliário = LF-100135',
+        'team_whatsapp_messages' => 'WhatsApp das equipas de Seguros e Imobiliário (LF-100389): conversa de uma apólice ou de um processo de imobiliário, apagada com eles (TeamWhatsApp::forgetSubject); fase 1 só simulação, nada enviado; a retirada de consentimento é do processo de crédito — retenção dos seguros e do imobiliário = LF-100135',
         'real_estate_process_stage_histories' => self::IMOBILIARIO,
         'real_estate_processes' => self::IMOBILIARIO,
         'real_estate_property_docs_requests' => self::IMOBILIARIO,
@@ -1185,6 +1208,28 @@ class RgpdRetentionInventoryTest extends TestCase
         '$meeting->eraseAssistantConversation();' => 'app/Models/MidaMeeting.php',
         '->deleteConversation($conversation,purgeOwnerQuarantine:false);' => 'app/Models/MidaMeeting.php',
     ];
+
+    /** LF-1558 — a retenção do Estúdio de Marketing, passo a passo (marcador => ficheiro). */
+    private const MARKETING_STUDIO_RETENTION = [
+        "Schedule::command('marketing-studio:purge')->dailyAt(" => 'routes/console.php',
+        "config('services.marketing_studio.retention_days',365)" => 'app/Console/Commands/PurgeMarketingStudio.php',
+        'MarketingStudioGeneration::withTrashed()->where(\'created_at\',\'<\',$cutoff)' => 'app/Console/Commands/PurgeMarketingStudio.php',
+        '$row->forceDeleteWithFiles()' => 'app/Console/Commands/PurgeMarketingStudio.php',
+        '$this->sweepOrphans($dry)' => 'app/Console/Commands/PurgeMarketingStudio.php',
+        "'retention_days'=>max(1,(int)EnvDefault::get('MARKETING_STUDIO_RETENTION_DAYS',365))" => 'config/services.php',
+    ];
+
+    public function test_the_marketing_studio_has_its_own_retention_and_it_is_scheduled(): void
+    {
+        foreach (self::MARKETING_STUDIO_RETENTION as $marker => $file) {
+            $flat = preg_replace('/\s+/', '', file_get_contents(base_path($file)));
+            $this->assertStringContainsString(
+                preg_replace('/\s+/', '', $marker),
+                $flat,
+                "A retenção do Estúdio de Marketing (LF-1558) perdeu um passo em {$file}: {$marker}",
+            );
+        }
+    }
 
     /**
      * LF-324 — a retenção dos rascunhos da emissão, passo a passo. Marcador =>

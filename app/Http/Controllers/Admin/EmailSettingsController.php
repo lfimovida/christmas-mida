@@ -134,6 +134,10 @@ class EmailSettingsController extends Controller
             'userRelatedFields' => $userRelatedFields,
             'categories' => EmailNotificationType::distinct()->pluck('category')->sort()->values(),
             'whatsapp' => $this->whatsAppSwitchState(),
+            // LF-100389 — números de WhatsApp das equipas (null com a flag desligada).
+            'whatsappTeams' => \App\Support\Features::whatsappTeams() && \App\Services\TeamWhatsApp\TeamWhatsApp::canManageSettings(auth()->user())
+                ? \App\Services\TeamWhatsApp\TeamWhatsApp::settings()
+                : null,
         ]);
     }
 
@@ -153,6 +157,55 @@ class EmailSettingsController extends Controller
             'changed_by_name' => $changedByName,
             'changed_at' => $changedBy && $row?->updated_at ? $row->updated_at->format('d-m-Y H:i') : null,
         ];
+    }
+
+    /**
+     * LF-100389 — o número de WhatsApp de cada equipa (Seguros, Imobiliário).
+     * Fase 1: só o número apresentado e «ativo»; nada é enviado. O
+     * phone_number_id da Meta é da fase 2. Só CEO e SuperAdmin
+     * (TeamWhatsApp::canManageSettings), não todo o acesso desta página.
+     */
+    public function updateWhatsAppTeams(Request $request)
+    {
+        $this->checkAccess();
+        abort_unless(\App\Support\Features::whatsappTeams(), 404);
+        abort_unless(\App\Services\TeamWhatsApp\TeamWhatsApp::canManageSettings($request->user()), 403);
+
+        $rules = ['teams' => ['required', 'array']];
+        foreach (array_keys(\App\Services\TeamWhatsApp\TeamWhatsApp::TEAMS) as $team) {
+            $rules["teams.{$team}"] = ['sometimes', 'array'];
+            $rules["teams.{$team}.phone"] = ['nullable', 'string', 'max:20'];
+            $rules["teams.{$team}.active"] = ["required_with:teams.{$team}", 'boolean'];
+        }
+        $validated = $request->validate($rules);
+
+        $teams = [];
+        $errors = [];
+        foreach (array_keys(\App\Services\TeamWhatsApp\TeamWhatsApp::TEAMS) as $team) {
+            // Só as equipas conhecidas; uma chave inventada (ex.: «credito») é ignorada.
+            if (empty($validated['teams'][$team]) || ! is_array($validated['teams'][$team])) {
+                continue;
+            }
+            $row = $validated['teams'][$team];
+            $raw = trim((string) ($row['phone'] ?? ''));
+            $e164 = $raw === '' ? null : \App\Support\PhoneNumber::toE164($raw);
+            if ($raw !== '' && $e164 === null) {
+                $errors["teams.{$team}.phone"] = 'Número inválido.';
+            }
+            $active = (bool) ($row['active'] ?? false);
+            // Only an empty field is «missing»; a mistyped one keeps «Número inválido».
+            if ($active && $raw === '') {
+                $errors["teams.{$team}.phone"] = 'Indique o número antes de ativar.';
+            }
+            $teams[$team] = ['phone' => $e164, 'active' => $active];
+        }
+        if ($errors !== []) {
+            return back()->withErrors($errors);
+        }
+
+        DB::transaction(fn () => \App\Services\TeamWhatsApp\TeamWhatsApp::saveSettings($teams, auth()->id()));
+
+        return back()->with('success', 'Números de WhatsApp das equipas guardados.');
     }
 
     /**
@@ -632,6 +685,16 @@ class EmailSettingsController extends Controller
         // push switch saved here would never fire.
         if ($type->fixedPrimaryRecipient()) {
             $data['push_enabled'] = false;
+        }
+
+        // LF-1526: no relatório ao cliente o consultor é a opção
+        // include_assigned; o campo do utilizador relacionado não é lido nem
+        // mostrado, por isso não se grava.
+        if ($type->key === 'client_report_sent') {
+            $data['user_related_field'] = null;
+            if (($data['recipient_type'] ?? null) === 'user_related') {
+                $data['recipient_type'] = 'emails';
+            }
         }
 
         if ($type->allowsCopies()) {

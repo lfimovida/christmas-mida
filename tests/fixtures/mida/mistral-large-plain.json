@@ -1,0 +1,44 @@
+{
+ "id": "recorded-18-11",
+ "created": 1794967135,
+ "model": "mistral-large-latest",
+ "usage": {
+  "prompt_tokens": 42,
+  "total_tokens": 679,
+  "completion_tokens": 637,
+  "prompt_tokens_details": {
+   "cached_tokens": 0
+  },
+  "completion_tokens_details": {
+   "reasoning_tokens": 565
+  },
+  "service_tier": "standard"
+ },
+ "object": "chat.completion",
+ "choices": [
+  {
+   "index": 0,
+   "finish_reason": "stop",
+   "message": {
+    "role": "assistant",
+    "tool_calls": null,
+    "content": [
+     {
+      "type": "thinking",
+      "thinking": [
+       {
+        "type": "text",
+        "text": "O utilizador pede para resumir o que é uma FINE de crédito habitação em português de Portugal, numa frase.\n\nPrimeiro, preciso de saber o que é uma FINE. FINE significa \"Ficha de Informação Normalizada Europeia\". É um documento obrigatório que as instituições de crédito devem fornecer aos consumidores antes da celebração de um contrato de crédito à habitação. Contém informações padronizadas sobre as condições do empréstimo: TAEG, montante total, prestações, comissões, seguros, etc.\n\nO utilizador quer:\n1. Resposta em português de Portugal (não brasileiro)\n2. Apenas numa frase\n3. Um resumo do que é\n\nDevo construir uma frase clara e concisa que defina a FINE e o seu propósito.\n\nExemplo: \"A FINE (Ficha de Informação Normalizada Europeia) é um documento obrigatório que o banco lhe entrega antes de assinar o contrato de crédito à habitação, apresentando de forma padronizada e clara todas as condições do empréstimo, como a TAEG, o valor total a pagar e as prestações mensais, para que possa comparar propostas e tomar uma decisão informada.\"\n\nIsso está em português europeu (utiliza \"lhe\", \"banco\", \"crédito à habitação\") e é uma única frase.\n\nVerifico se está correto:\n- FINE = Ficha de Informação Normalizada Europeia (correto)\n- Documento obrigatório antes do contrato (correto, conforme Decreto-Lei n.º 133/2009 eregulamentação do Banco de Portugal)\n- Contém condições padronizadas (TAEG, custos, etc.) - correto\n- Objetivo: transparência e comparação - correto\n\nA frase está longa mas é apenas uma frase. Posso tornar mais curta se necessário, mas deve manter a essência.\n\nAlternativa mais curta: \"A FINE é a Ficha de Informação Normalizada Europeia, um documento obrigatório que o banco lhe entrega antes de contratar o crédito à habitação, onde constam de forma padronizada todas as condições do empréstimo, como a TAEG e o custo total, para lhe permitir comparar ofertas.\"\n\nIsso também funciona e é mais direto.\n\nVou optar por algo equilibrado: \"A FINE (Ficha de Informação Normalizada Europeia) é um documento obrigatório que a instituição de crédito lhe deve entregar antes da celebração do contrato de crédito à habitação, apresentando de forma clara e padronizada todas as condições do empréstimo — como a TAEG, o montante total devido e o valor das prestações — para que possa comparar diferentes propostas.\"\n\nIsto cobre tudo numa frase só, em português de Portugal (uso de \"lhe\", \"instituição de crédito\", \"crédito à habitação\").\n\nConfirmo que \"numa frase\" significa uma única frase, não várias. A minha proposta é uma frase (apesar de longa, tem apenas um ponto final).\n\nEstá bem."
+       }
+      ],
+      "closed": true
+     },
+     {
+      "type": "text",
+      "text": "A FINE (Ficha de Informação Normalizada Europeia) é um documento obrigatório que a instituição de crédito lhe deve entregar antes da celebração do contrato de crédito à habitação, apresentando de forma clara e padronizada todas as condições do empréstimo — como a TAEG, o montante total devido e o valor das prestações — para que possa comparar diferentes propostas."
+     }
+    ]
+   }
+  }
+ ]
+}

@@ -1,4 +1,4 @@
-import { Head, useForm, usePage } from "@inertiajs/react";
+import { Head, useForm } from "@inertiajs/react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import PrimaryButton from "@/Components/PrimaryButton";
 import TextInput from "@/Components/TextInput";
@@ -9,8 +9,6 @@ import { useEffect, useState } from "react";
 import { maybeCompressImage } from "@/lib/compressImage";
 
 export default function HomepageContent({ auth, settings }) {
-    const { flash } = usePage().props;
-
     const { data, setData, post, processing, errors } = useForm({
         // Welcome section
         homepage_welcome_tags: settings?.homepage_welcome_tags?.value ?? '',
@@ -57,19 +55,14 @@ export default function HomepageContent({ auth, settings }) {
 
     const [showPdfPreview, setShowPdfPreview] = useState(false);
     const [pdfObjectUrl, setPdfObjectUrl] = useState(null);
-
-    useEffect(() => {
-        if (flash?.success) {
-            handleToast({ message: flash.success, type: 'success' });
-        }
-        if (flash?.error) {
-            handleToast({ message: flash.error, type: 'error' });
-        }
-    }, [flash]);
+    // LF-1622 — images are compressed asynchronously; saving before that
+    // finished sent the form without the image and still said «sucesso».
+    const [preparingImages, setPreparingImages] = useState(0);
 
     const handleWelcomeImageChange = async (e) => {
         const file = e.target.files[0];
         if (file) {
+            setPreparingImages((n) => n + 1);
             try {
                 const compressed = await maybeCompressImage(file);
                 setData("homepage_welcome_image", compressed);
@@ -87,6 +80,8 @@ export default function HomepageContent({ auth, settings }) {
                     });
                     e.target.value = '';
                 }
+            } finally {
+                setPreparingImages((n) => n - 1);
             }
         }
     };
@@ -94,6 +89,7 @@ export default function HomepageContent({ auth, settings }) {
     const handleNewsImageChange = async (e) => {
         const file = e.target.files[0];
         if (file) {
+            setPreparingImages((n) => n + 1);
             try {
                 const compressed = await maybeCompressImage(file);
                 setData("homepage_news_image", compressed);
@@ -111,6 +107,8 @@ export default function HomepageContent({ auth, settings }) {
                     });
                     e.target.value = '';
                 }
+            } finally {
+                setPreparingImages((n) => n - 1);
             }
         }
     };
@@ -160,6 +158,7 @@ export default function HomepageContent({ auth, settings }) {
 
     const submit = (e) => {
         e.preventDefault();
+        if (preparingImages > 0) return;
 
         // Check if there are any files to upload
         const hasFiles = data.homepage_welcome_image || data.homepage_news_image || data.homepage_news_button_pdf;
@@ -196,7 +195,6 @@ export default function HomepageContent({ auth, settings }) {
                 forceFormData: true,
                 preserveScroll: true,
                 onSuccess: () => {
-                    handleToast({ message: 'Conteúdo da página inicial atualizado com sucesso!', type: 'success' });
                     setData("homepage_welcome_image", null);
                     setData("homepage_news_image", null);
                     setData("homepage_news_button_pdf", null);
@@ -224,9 +222,6 @@ export default function HomepageContent({ auth, settings }) {
                     _method: 'PUT'
                 },
                 preserveScroll: true,
-                onSuccess: () => {
-                    handleToast({ message: 'Conteúdo da página inicial atualizado com sucesso!', type: 'success' });
-                },
                 onError: () => {
                     handleToast({ message: 'Erro ao atualizar conteúdo. Verifique os campos com erro.', type: 'error' });
                 }
@@ -489,8 +484,8 @@ export default function HomepageContent({ auth, settings }) {
 
                                 {/* Submit Button */}
                                 <div className="flex justify-end">
-                                    <PrimaryButton disabled={processing}>
-                                        {processing ? 'A guardar...' : 'Guardar Alterações'}
+                                    <PrimaryButton disabled={processing || preparingImages > 0}>
+                                        {processing ? 'A guardar...' : preparingImages > 0 ? 'A preparar a imagem…' : 'Guardar Alterações'}
                                     </PrimaryButton>
                                 </div>
                             </form>

@@ -27,12 +27,12 @@ export default function RealEstateSettings({ auth, settings, statistics }) {
         if (!file) return true; // No file is valid (optional field)
 
         // Validate file type
-        const validTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/gif'];
+        const validTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
         if (!validTypes.includes(file.type)) {
             handleToast({
                 message: 'Tipo de ficheiro inválido',
                 type: 'error',
-                description: 'Os formatos permitidos são JPG, PNG e GIF.',
+                description: 'Os formatos permitidos são JPG, JPEG, PNG e WEBP.',
             });
             return false;
         }
@@ -51,6 +51,11 @@ export default function RealEstateSettings({ auth, settings, statistics }) {
 
     const handleSaveStatistic = () => {
         if (!editingStatistic) return;
+        // LF-1819 — sem texto o servidor recusa; diz-se logo o que falta.
+        if (!String(editingStatistic.text ?? '').trim()) {
+            handleToast({ message: 'Falta o texto da estatística', type: 'error', description: 'Escreva o texto antes de guardar.' });
+            return;
+        }
 
         const formData = new FormData();
         formData.append('text', editingStatistic.text);
@@ -72,7 +77,7 @@ export default function RealEstateSettings({ auth, settings, statistics }) {
                 },
                 onError: (errors) => {
                     console.error('Error updating statistic:', Object.keys(errors ?? {}).join(', '));
-                    const errorMessage = errors.image?.[0] || errors.message || 'Ocorreu um erro ao atualizar a estatística. Por favor, tente novamente.';
+                    const errorMessage = errors.text || errors.image || errors.order || errors.message || 'Ocorreu um erro ao atualizar a estatística. Por favor, tente novamente.';
                     handleToast({
                         message: 'Erro ao atualizar estatística',
                         type: 'error',
@@ -84,7 +89,7 @@ export default function RealEstateSettings({ auth, settings, statistics }) {
     };
 
     const handleDeleteStatistic = (id) => {
-        if (confirm("Tem certeza que deseja eliminar esta estatística?")) {
+        if (confirm("Tem a certeza de que pretende eliminar esta estatística?")) {
             router.delete(route("admin.real-estate.statistics.destroy", id), {
                 onSuccess: () => router.reload(),
             });
@@ -102,6 +107,11 @@ export default function RealEstateSettings({ auth, settings, statistics }) {
 
     const handleSaveNewStatistic = () => {
         if (!newStatistic) return;
+        // LF-1819 — sem texto o servidor recusa; diz-se logo o que falta.
+        if (!String(newStatistic.text ?? '').trim()) {
+            handleToast({ message: 'Falta o texto da estatística', type: 'error', description: 'Escreva o texto antes de guardar.' });
+            return;
+        }
 
         const formData = new FormData();
         formData.append('text', newStatistic.text);
@@ -122,7 +132,7 @@ export default function RealEstateSettings({ auth, settings, statistics }) {
                 },
                 onError: (errors) => {
                     console.error('Error creating statistic:', Object.keys(errors ?? {}).join(', '));
-                    const errorMessage = errors.image?.[0] || errors.message || 'Ocorreu um erro ao criar a estatística. Por favor, tente novamente.';
+                    const errorMessage = errors.text || errors.image || errors.order || errors.message || 'Ocorreu um erro ao criar a estatística. Por favor, tente novamente.';
                     handleToast({
                         message: 'Erro ao criar estatística',
                         type: 'error',
@@ -325,7 +335,7 @@ export default function RealEstateSettings({ auth, settings, statistics }) {
                                                 className="rounded-full mt-1 block w-full bg-primary-light text-black border-none focus:border-none focus:ring-0"
                                             />
                                             <p className="text-sm text-neutral-700 mt-1">
-                                                Formatos: JPG, PNG, GIF
+                                                Formatos: JPG, JPEG, PNG e WEBP
                                             </p>
                                         </div>
                                         <div className="flex gap-2">
@@ -418,7 +428,7 @@ export default function RealEstateSettings({ auth, settings, statistics }) {
                                                         className="rounded-full mt-1 block w-full bg-primary-light text-black border-none focus:border-none focus:ring-0"
                                                     />
                                                     <p className="text-sm text-neutral-700 mt-1">
-                                                        Formatos: JPG, PNG, GIF
+                                                        Formatos: JPG, JPEG, PNG e WEBP
                                                     </p>
                                                 </div>
                                                 <div className="flex flex-col">
