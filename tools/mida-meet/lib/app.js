@@ -236,6 +236,8 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
                 joining: statuses.filter((s) => s === 'joining').length,
                 total: statuses.length,
             },
+            // LF-1845: counts only (no bot ids / sids). failed > 0 = Recall media to delete by hand.
+            recall_purge: { queued: Object.keys(recallPurge.pending()).length, failed: Object.keys(recallPurge.failed()).length },
         });
     });
 

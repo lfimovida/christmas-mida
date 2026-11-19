@@ -43,6 +43,10 @@ test('queue: success removes the entry; a failure backs off; 404 counts as done;
     clock += 2000;
     await purge.runOnce();
     assert.deepEqual(purge.pending(), {}, 'gave up after maxAttempts (logged), queue empty');
+    const f = purge.failed().dead;
+    assert.deepEqual({ sid: f.sid, status: f.status, attempts: f.attempts }, { sid: 'sid', status: 500, attempts: 3 }, 'the give-up is kept in failed');
+    assert.ok(f.firstAt < f.lastAt);
+    assert.equal(purge.done().ok.sid, 'sid', 'done keeps the sid');
 
     // Survives a restart: a new instance on the same dir sees what is still queued.
     purge.enqueue('later', 'sid');
@@ -72,18 +76,63 @@ test('queue: an enqueue made while a pass waits on Recall is not lost (#1466 rev
     fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test('queue: a bot already purged is never asked again; 409 (deletion in progress) counts as done', async () => {
+test('queue: a bot already purged is never asked again', async () => {
     const dir = tmp();
     const calls = [];
-    const purge = createRecallPurge({ dir, deleteMedia: async (id) => { calls.push(id); if (id === 'busy') throw Object.assign(new Error('fake'), { status: 409 }); } });
-    purge.enqueue('x', 's'); purge.enqueue('busy', 's');
+    const purge = createRecallPurge({ dir, deleteMedia: async (id) => { calls.push(id); } });
+    purge.enqueue('x', 's');
     await purge.runOnce();
     assert.deepEqual(purge.pending(), {});
-    assert.ok(purge.done().x && purge.done().busy);
+    assert.ok(purge.done().x);
     assert.equal(purge.enqueue('x', 's'), false, 'the catch-up after an ACK purge does not re-queue');
-    assert.equal(purge.enqueue('busy', 's'), false);
     await purge.runOnce();
-    assert.deepEqual(calls, ['x', 'busy'], 'Recall asked once per bot');
+    assert.deepEqual(calls, ['x'], 'Recall asked once per bot');
+    fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('queue: 409 (maybe still in a call) stays queued and is retried until a 2xx (#1466 review)', async () => {
+    const dir = tmp();
+    let clock = 1_000_000;
+    const answers = [409, 409, null];
+    const purge = createRecallPurge({ dir, now: () => clock, baseMs: 1000, deleteMedia: async () => { const s = answers.shift(); if (s) throw Object.assign(new Error('fake'), { status: s }); } });
+    purge.enqueue('busy', 's');
+    await purge.runOnce();
+    assert.equal(purge.pending().busy.attempts, 1, '409 is not done');
+    assert.ok(!purge.done().busy);
+    clock += 1000; await purge.runOnce();
+    clock += 2000; await purge.runOnce();
+    assert.deepEqual(purge.pending(), {});
+    assert.equal(purge.done().busy.sid, 's');
+    assert.deepEqual(answers, []);
+    fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('queue: 401 is permanent: failed after permanentAttempts with its status; a later success clears it', async () => {
+    const dir = tmp();
+    let clock = 1_000_000, status = 401;
+    const purge = createRecallPurge({ dir, now: () => clock, baseMs: 1000, deleteMedia: async () => { if (status) throw Object.assign(new Error('fake'), { status }); } });
+    purge.enqueue('b', 's1');
+    for (let i = 0; i < 3; i++) { await purge.runOnce(); clock += 10_000; }
+    assert.deepEqual(purge.pending(), {});
+    assert.deepEqual({ ...purge.failed().b, firstAt: undefined, lastAt: undefined }, { sid: 's1', status: 401, attempts: 3, firstAt: undefined, lastAt: undefined });
+    // A later catch-up enqueue (worker DELETE) may retry it; success removes the failed trace.
+    status = null;
+    assert.equal(purge.enqueue('b', 's1'), true);
+    await purge.runOnce();
+    assert.deepEqual(purge.failed(), {});
+    assert.ok(purge.done().b);
+    fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('store: a corrupt recall-purge.json is kept aside, not wiped by the next save', async () => {
+    const dir = tmp();
+    fs.writeFileSync(path.join(dir, PURGE_FILE), '{"queue": {"x": tru');
+    const purge = createRecallPurge({ dir, deleteMedia: async () => {} });
+    assert.equal(purge.enqueue('y', 's'), true);
+    const kept = fs.readdirSync(dir).filter((n) => n.startsWith(`${PURGE_FILE}.corrupt-`));
+    assert.equal(kept.length, 1);
+    assert.equal(fs.readFileSync(path.join(dir, kept[0]), 'utf8'), '{"queue": {"x": tru');
+    assert.ok(purge.pending().y);
     fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -148,4 +197,6 @@ test('flag on: Recall failing never blocks the ACK or the DELETE; the bot stays 
     assert.equal(w.worker.recallPurge.pending()[m.meta.botId].attempts, 1);
     assert.equal((await w.api('DELETE', `/api/meetings/${uuid}`)).status, 204, 'the worker copy can still be released');
     assert.ok(w.worker.recallPurge.pending()[m.meta.botId], 'still queued after the meeting is gone');
+    const hz = await (await fetch(w.base + '/healthz')).json();
+    assert.deepEqual(hz.recall_purge, { queued: 1, failed: 0 }, '/healthz counts the purge queue (no ids)');
 });

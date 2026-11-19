@@ -42,7 +42,7 @@ A meeting is keyed by the platform's `uuid` (on disk it is the same hex without 
 | `GET /api/meetings/{uuid}/artifacts/{recording\|transcript\|minutes}` | | streamed body (`video/mp4`, `text/plain`, `text/markdown`) of the current session, or `404` until it exists |
 | `DELETE /api/meetings/{uuid}` | | `204`: every file of the meeting is deleted (call it once the platform copied the artifacts); `409` while joining/live |
 | `POST /api/kb/reload` | | `{ok, kb_chunks}` after re-reading `DATA_DIR/kb.json`; `500` if the file is broken (the previous base stays) |
-| `GET /healthz` (no auth) | | `{ok, kb_chunks, kb_empty, meetings: {live, joining, total}}` |
+| `GET /healthz` (no auth) | | `{ok, kb_chunks, kb_empty, meetings: {live, joining, total}, recall_purge: {queued, failed}}` |
 
 `status` is the platform's vocabulary: `joining` (created, scheduled, joining, waiting room), `live` (in the
 call), `ended` (call ended, done, cancelled), `failed` (Recall fatal, or the bot could not be created).
@@ -215,7 +215,7 @@ A blank numeric variable counts as unset and uses the default. So do non-numeric
 | `MIDA_MEET_CALLBACK_GIVE_UP_MS` | `21600000` (6 h) | A callback still failing (5xx/408/429/network) after this long is dropped |
 | `MIDA_MEET_CALLBACK_CLIENT_ERROR_ATTEMPTS` | `3` | Attempts before a callback the platform rejects (4xx) is dropped |
 | `MIDA_MEET_RETENTION_DAYS` | `30` | The daily sweep deletes `ended`/`failed` meetings older than this |
-| `MIDA_MEET_RECALL_DELETE_MEDIA` | off | `1` = once the platform ACKs a meeting's artifacts, ask Recall to delete that bot's media (`POST /bot/{id}/delete_media/`); retried with backoff from `DATA_DIR/recall-purge.json`, never blocks the minutes (LF-1845) |
+| `MIDA_MEET_RECALL_DELETE_MEDIA` | off | `1` = once the platform ACKs a meeting's artifacts, ask Recall to delete that bot's media (`POST /bot/{id}/delete_media/`); retried with backoff from `DATA_DIR/recall-purge.json`, never blocks the minutes (LF-1845). Only 2xx/404 count as done; 409 and other errors are retried; 400/401/403 give up after 3 attempts, anything else after 20 (~3 days). A give-up is kept in that file under `failed` (bot id, sid, last status, attempts, first/last attempt) until a later success or until removed by hand; `/healthz` counts it in `recall_purge.failed`. **Limit:** the deletion is triggered only by the worker's own ACK of the artifacts and its later DELETE of an ACKed meeting. Erasing the meeting on the platform (`MidaMeeting::deleting`, `PurgeMidaMeetings`) does not call the worker, so a meeting erased before its ACK, or never ACKed (e.g. a failed recording), gets no Recall deletion: its media stays at Recall until the 720 h retention ends |
 | `MIDA_MEET_MAX_MEETINGS` | `5` | Meetings joining or live at once; one more create gets `503` |
 | `MIDA_MEET_ALLOW_HTTP` | off | `1` = accept `http://` callback URLs for 127.0.0.1/localhost only (local dev, tests) |
 | `MIDA_MEET_LEGACY_ADMIN` | off | `1` = serve the prototype's admin panel on `/` (basic auth) |
