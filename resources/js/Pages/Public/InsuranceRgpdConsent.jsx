@@ -13,7 +13,7 @@ import RgpdPageContactSection from "@/Components/ContactConsent/RgpdPageContactS
  * withdrawn / rejected (resposta registada). LF-1773: no link do tomador, a
  * secção «Como prefere ser contactado?» em todos os estados (com a flag).
  */
-export default function InsuranceRgpdConsent({ state, token, clientName, data, insuranceType = null, entity = null, signedAt, rejectedAt, contact = null, proposalCancelled = false, ccRead = null, refusalErases = false, erased = false, healthData = false, ccReadingDeclined = false, ccReadContested = false }) {
+export default function InsuranceRgpdConsent({ state, token, clientName, data, insuranceType = null, entity = null, signedAt, rejectedAt, contact = null, proposalCancelled = false, ccRead = null, refusalErases = false, erased = false, healthData = false, ccReadingDeclined = false, ccReadContested = false, erasurePending = false }) {
     const [ask, askDialog] = useAskDialog();
     const { data: form, setData, post, processing, errors, setError } = useForm({ terms_accepted: false, cc_reading: false, cc_read_answer: "", nif: "" });
     const [busy, setBusy] = useState(false);
@@ -206,7 +206,7 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
                             <p className="mt-3 rounded-lg bg-red-100 px-3 py-2 text-sm text-red-900">
                                 {state === "withdrawn" ? "Retirou o consentimento" : "Não aceitou o tratamento dos seus dados"}{rejectedAt ? ` (${formatDate(rejectedAt)})` : ""}.
                             </p>
-                            <p className="mt-3 text-neutral-700">{erased ? "A proposta de seguro foi cancelada e os seus dados foram apagados." : noMoreReads} Se tiver dúvidas, peça esclarecimentos à sua consultora ou ao seu consultor.</p>
+                            <p className="mt-3 text-neutral-700">{erased ? "A proposta de seguro foi cancelada e os seus dados foram apagados." : erasurePending ? "A proposta de seguro foi cancelada e os seus dados vão ser apagados." : noMoreReads} Se tiver dúvidas, peça esclarecimentos à sua consultora ou ao seu consultor.</p>
                         </div>
                     )}
 

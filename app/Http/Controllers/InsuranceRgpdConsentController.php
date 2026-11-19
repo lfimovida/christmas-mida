@@ -54,8 +54,9 @@ class InsuranceRgpdConsentController extends Controller
 
         $proposal = Proposal::find($consent->proposal_id);
         $person = $this->person($consent);
-        // LF-1773 — this proposal's data was erased after a refusal or withdrawal.
+        // LF-1773 — this proposal's data was erased after a refusal or withdrawal, or is about to be.
         $erased = InsuranceRgpdErasure::erasedConsent($consent);
+        $erasurePending = $proposal !== null && ! $erased && InsuranceRgpdErasure::pending($proposal);
 
         // Os dados só viajam quando a página os mostra (pendente e recibo).
         $data = $state === 'rejected' || $erased ? null : [
@@ -88,9 +89,10 @@ class InsuranceRgpdConsentController extends Controller
             'contact' => $this->contactSection($consent),
             // LF-1773 — a cancelled proposal: nothing to answer (any person of it).
             // Who refused or withdrew reads the erasure in their own answer instead.
-            'proposalCancelled' => $this->proposalCancelled($consent) && ! ($erased && in_array($state, ['rejected', 'withdrawn'], true)),
+            'proposalCancelled' => $this->proposalCancelled($consent) && ! (($erased || $erasurePending) && in_array($state, ['rejected', 'withdrawn'], true)),
+            'erasurePending' => $erasurePending,
             // LF-1773 — refusing or withdrawing cancels the proposal and erases its data (no policy).
-            'refusalErases' => $proposal !== null && ! $erased && InsuranceRgpdErasure::applies($proposal),
+            'refusalErases' => $proposal !== null && ! $erased && ! $erasurePending && InsuranceRgpdErasure::applies($proposal),
             'erased' => $erased,
             // LF-1773 (B): every product's wizard asks each insured person for
             // weight, height and health questions (PersonRequest), never the
@@ -157,8 +159,9 @@ class InsuranceRgpdConsentController extends Controller
     /** The policyholder of this consent, when the contact section applies (flag on, holder's token). */
     private function contactHolder(InsuranceRgpdConsent $consent): ?Policyholder
     {
-        // An erased proposal has no contact answers left to show or record.
-        if (! ClientContactConsent::insuranceEnabled() || ! $consent->policyholder_id || InsuranceRgpdErasure::erasedConsent($consent)) {
+        // An erased (or about to be erased) proposal has no contact answers to show or record.
+        if (! ClientContactConsent::insuranceEnabled() || ! $consent->policyholder_id || InsuranceRgpdErasure::erasedConsent($consent)
+            || (($p = Proposal::find($consent->proposal_id)) && InsuranceRgpdErasure::pending($p))) {
             return null;
         }
 
@@ -204,8 +207,11 @@ class InsuranceRgpdConsentController extends Controller
      */
     private function proposalCancelled(InsuranceRgpdConsent $consent): bool
     {
-        // Cancelled and erased after an RGPD refusal (RGPD flag alone).
+        // Cancelled after an RGPD refusal, erased or about to be (RGPD flag alone).
         if (InsuranceRgpdErasure::erasedConsent($consent)) {
+            return true;
+        }
+        if (($p = Proposal::find($consent->proposal_id)) && InsuranceRgpdErasure::pending($p)) {
             return true;
         }
         if (! ClientContactConsent::insuranceEnabled()) {
@@ -351,31 +357,22 @@ class InsuranceRgpdConsentController extends Controller
 
     /**
      * LF-1773 — the same refusal or withdrawal again (a second click, a
-     * replay): nothing new is recorded or sent, but an erasure that applies
-     * runs again (idempotent), which also retries a file a disk refused.
+     * replay): nothing new is recorded or sent.
      */
     private function repeatedAnswer(InsuranceRgpdConsent $consent): bool
     {
         if (! $consent->isRejected()) {
             return false;
         }
-        $proposal = Proposal::find($consent->proposal_id);
-        if ($proposal !== null && InsuranceRgpdErasure::applies($proposal)) {
-            InsuranceRgpdErasure::erase($proposal);
-        }
-
         return true;
     }
 
-    /** Records the refusal or withdrawal, erases when it applies (after the commit, as credit), then tells the team. */
+    /** Records the refusal or withdrawal (the erasure waits for the team's confirmation on the card), then tells the team. */
     private function answer(InsuranceRgpdConsent $consent, Request $request, bool $withdrawal): void
     {
         $result = $this->recordRejection($consent, $request, $withdrawal);
         if ($result === null) {
             return;
-        }
-        if ($result['erase'] && ($proposal = Proposal::find($consent->proposal_id))) {
-            InsuranceRgpdErasure::erase($proposal);
         }
         $this->notifyInternally($consent->fresh(), $withdrawal, $result['role'], $result['erase'], $result['cancelled']);
     }
@@ -412,6 +409,10 @@ class InsuranceRgpdConsentController extends Controller
             $role = InsuranceRgpdConsent::roleOf($proposal, $fresh);
             $erase = InsuranceRgpdErasure::applies($proposal);
             $cancelled = $erase && ContactPreferences::cancelLocked($proposal, InsuranceRgpdErasure::cancelNote($role, $withdrawal));
+            if ($erase) {
+                // The team confirms on the card whether it was with Real Vida, then erases (A, 19/11).
+                InsuranceRgpdErasure::request($proposal);
+            }
             // The cancellation line already says who refused; otherwise today's line.
             if (! $cancelled) {
                 InsuranceRgpdConsent::logHistory($proposal, null, $role.($withdrawal ? ' retirou o consentimento RGPD' : ' recusou o consentimento RGPD'));

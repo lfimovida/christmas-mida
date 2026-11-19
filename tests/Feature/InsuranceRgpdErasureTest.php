@@ -103,6 +103,15 @@ class InsuranceRgpdErasureTest extends TestCase
         return Proposal::query()->latest('id')->firstOrFail();
     }
 
+    /** The team's confirmation on the card (A, 19/11): the erasure runs on this click. */
+    private function erase(Proposal $proposal, string $choice = 'not_sent', ?User $as = null)
+    {
+        $response = $this->actingAs($as ?? $this->consultant)->postJson(route('proposal.insurance-rgpd.erase', ['id' => $proposal->id]), ['choice' => $choice]);
+        auth()->logout();
+
+        return $response;
+    }
+
     private function consentOf(Proposal $proposal, string $name): InsuranceRgpdConsent
     {
         return InsuranceRgpdConsent::where('proposal_id', $proposal->id)->where('client_name', $name)->firstOrFail();
@@ -157,6 +166,19 @@ class InsuranceRgpdErasureTest extends TestCase
             ->assertInertia(fn (AssertableInertia $page) => $page->where('refusalErases', true)->where('erased', false));
 
         $this->post(route('public.insurance-rgpd.reject', ['token' => $holder->token]))->assertRedirect();
+
+        // A (19/11): cancelled at once, the data kept until the team confirms on the card.
+        $this->assertNotNull(DB::table('insurance_proposals')->where('proposal_id', $proposal->id)->value('rgpd_erasure_requested_at'));
+        $this->assertTrue(Storage::disk('private')->exists('documents/cc/front-tiago.jpg'));
+        $this->assertSame('Tiago Tomador', Policyholder::firstOrFail()->name);
+        $this->get(route('public.insurance-rgpd.show', ['token' => $holder->token]))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('state', 'rejected')->where('erasurePending', true)->where('erased', false)->where('refusalErases', false));
+        $this->actingAs($this->consultant)->get(route('proposal.review-insurance-specific', ['id' => $proposal->id]))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('insuranceRgpd.erasure', ['role' => 'Tomador', 'withdrawn' => false, 'date' => now()->timezone('Europe/Lisbon')->format('d/m/Y'), 'can_confirm' => true]));
+        auth()->logout();
+
+        $this->erase($proposal, 'insurer_withdrew')->assertOk()->assertJsonPath('message', 'Dados apagados.');
+        $this->assertDatabaseHas('proposal_status_histories', ['proposal_id' => $proposal->id, 'user_id' => $this->consultant->id, 'description' => 'Dados apagados (RGPD): A Real Vida retirou a proposta — confirmado por Consultant']);
 
         // Cancelled by the system actor, with the role (never the name).
         $this->assertSame($this->cancelledStatusId, (int) $proposal->fresh()->proposal_status_id);
@@ -225,12 +247,12 @@ class InsuranceRgpdErasureTest extends TestCase
             }
         }
 
-        // The team is told — by role, with the cancellation and the Real Vida warning.
+        // The team is told at the refusal — by role, with the cancellation and what to confirm on the card.
         Notification::assertSentTo($this->consultant, InsuranceRgpdConsentRejectedNotification::class, function ($notification) use ($proposal) {
             $this->assertSame('Seguros: Tomador recusou o consentimento RGPD — Proposta '.($proposal->number ?: 'Nº '.$proposal->id), $notification->logSubject());
             $html = view('emails.notifications.insurance-rgpd-consent-rejected', ['data' => $notification->logData(), 'relatedModel' => null, 'notifiable' => null])->render();
-            $this->assertStringContainsString('A proposta foi cancelada automaticamente e os dados e documentos das pessoas desta proposta foram apagados.', $html);
-            $this->assertStringContainsString('Se já foi enviada à Real Vida, avisem a seguradora.', $html);
+            $this->assertStringContainsString('A proposta foi cancelada automaticamente.', $html);
+            $this->assertStringContainsString('Os dados ficam guardados até confirmarem no cartão da proposta se já foi enviada à Real Vida. Se foi, peçam a anulação à seguradora antes de confirmar.', $html);
             $this->assertStringNotContainsString('nada foi apagado', $html);
 
             return true;
@@ -251,6 +273,10 @@ class InsuranceRgpdErasureTest extends TestCase
         $eduardo = $this->consentOf($proposal, 'Eduardo Segundo');
 
         $this->post(route('public.insurance-rgpd.reject', ['token' => $eduardo->token]))->assertRedirect();
+        // While the erasure waits, the other links already show the cancelled proposal.
+        $this->get(route('public.insurance-rgpd.show', ['token' => $holder->token]))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('state', 'pending')->where('proposalCancelled', true)->where('erased', false));
+        $this->erase($proposal)->assertOk();
 
         $this->assertSame($this->cancelledStatusId, (int) $proposal->fresh()->proposal_status_id);
         $this->assertDatabaseHas('proposal_status_histories', ['proposal_id' => $proposal->id, 'description' => 'Cancelada automaticamente: 2.ª pessoa segura recusou o consentimento RGPD']);
@@ -284,6 +310,10 @@ class InsuranceRgpdErasureTest extends TestCase
         $this->assertSame('withdrawn', $holder->fresh()->state());
         $this->assertSame($this->cancelledStatusId, (int) $proposal->fresh()->proposal_status_id);
         $this->assertDatabaseHas('proposal_status_histories', ['proposal_id' => $proposal->id, 'description' => 'Cancelada automaticamente: Tomador retirou o consentimento RGPD']);
+        $this->assertSame('Tiago Tomador', Policyholder::firstOrFail()->name, 'kept until the team confirms');
+        $this->get(route('public.insurance-rgpd.show', ['token' => $holder->token]))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('state', 'withdrawn')->where('erasurePending', true));
+        $this->erase($proposal)->assertOk();
         $this->assertSame('Removido', Policyholder::firstOrFail()->name);
         $sent = Notification::sent($this->consultant, InsuranceRgpdConsentRejectedNotification::class)->count();
 
@@ -295,22 +325,96 @@ class InsuranceRgpdErasureTest extends TestCase
             ->assertInertia(fn (AssertableInertia $page) => $page->where('state', 'withdrawn')->where('erased', true)->where('data', null));
     }
 
-    public function test_a_second_refusal_click_notifies_once_and_retries_the_erasure(): void
+    public function test_the_erasure_runs_once_on_a_double_click_or_while_another_user_holds_it(): void
     {
         $proposal = $this->threePeople();
         $holder = $this->consentOf($proposal, 'Tiago Tomador');
         $this->post(route('public.insurance-rgpd.reject', ['token' => $holder->token]))->assertRedirect();
         $count = Notification::sent($this->consultant, InsuranceRgpdConsentRejectedNotification::class)->count();
-        $this->assertGreaterThan(0, $count);
-
-        // A file a disk had refused to delete (left with its path, unpurged): the next click takes it.
-        $docId = $this->document($proposal, 'documents/cc/left-behind.jpg');
+        // A second refusal click: nothing new, nothing erased.
         $this->post(route('public.insurance-rgpd.reject', ['token' => $holder->token]))->assertRedirect();
-
-        $this->assertFalse(Storage::disk('private')->exists('documents/cc/left-behind.jpg'));
-        $this->assertNotNull(DB::table('documents')->find($docId)->purged_at);
         $this->assertSame($count, Notification::sent($this->consultant, InsuranceRgpdConsentRejectedNotification::class)->count());
+        $this->assertSame('Tiago Tomador', Policyholder::firstOrFail()->name);
+
+        // Another user is erasing right now (the lock is held): this click waits its turn and erases nothing.
+        $lock = \Illuminate\Support\Facades\Cache::lock('insurance-rgpd-erasure:'.$proposal->id, 300);
+        $this->assertTrue($lock->get());
+        $this->erase($proposal)->assertStatus(409);
+        $this->assertSame('Tiago Tomador', Policyholder::firstOrFail()->name);
+        $lock->release();
+
+        $this->erase($proposal)->assertOk()->assertJsonPath('message', 'Dados apagados.');
+        $this->erase($proposal, 'insurer_withdrew')->assertOk()->assertJsonPath('message', 'Os dados desta proposta já foram apagados.');
+        $this->assertSame(1, DB::table('proposal_status_histories')->where('proposal_id', $proposal->id)->where('description', 'like', 'Dados apagados (RGPD):%')->count());
         $this->assertSame(1, DB::table('proposal_status_histories')->where('proposal_id', $proposal->id)->where('description', 'like', 'Cancelada automaticamente:%')->count());
+    }
+
+    public function test_only_who_manages_the_proposal_can_confirm_the_erasure(): void
+    {
+        $proposal = $this->threePeople();
+        $this->post(route('public.insurance-rgpd.reject', ['token' => $this->consentOf($proposal, 'Tiago Tomador')->token]))->assertRedirect();
+
+        $other = User::factory()->create(['can_access_insurance' => true]);
+        $other->assignRole('Consultant');
+        Role::findOrCreate('Coordinator', 'web');
+        $coordinator = User::factory()->create(['can_access_insurance' => true]);
+        $coordinator->assignRole('Coordinator');
+        // Another consultant (not the creator) and the National Coordinator: 403.
+        $this->erase($proposal, 'not_sent', $other)->assertForbidden();
+        $this->erase($proposal, 'not_sent', $coordinator)->assertForbidden();
+        $this->assertSame('Tiago Tomador', Policyholder::firstOrFail()->name);
+        $this->erase($proposal, 'invalid')->assertStatus(422);
+
+        // The National Coordinator sees the block by role and no buttons.
+        $this->actingAs($coordinator)->get(route('proposal.review-insurance-specific', ['id' => $proposal->id]))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('insuranceRgpd.erasure.role', 'Tomador')->where('insuranceRgpd.erasure.can_confirm', false));
+        auth()->logout();
+
+        $ceo = User::factory()->create(['can_access_insurance' => true]);
+        $ceo->assignRole('CEO');
+        $this->erase($proposal, 'not_sent', $ceo)->assertOk();
+        $this->assertSame('Removido', Policyholder::firstOrFail()->name);
+    }
+
+    public function test_one_reminder_at_day_seven_only_once_and_never_after_the_erasure(): void
+    {
+        (new \Database\Seeders\EmailNotificationTypesSeeder)->run();
+        $assigned = User::factory()->create(['can_access_insurance' => true]);
+        $assigned->assignRole('Consultant');
+        $proposal = $this->threePeople();
+        $proposal->forceFill(['assigned_id' => $assigned->id])->save();
+        $this->post(route('public.insurance-rgpd.reject', ['token' => $this->consentOf($proposal, 'Tiago Tomador')->token]))->assertRedirect();
+        $reminder = \App\Notifications\InsuranceRgpdErasureReminderNotification::class;
+
+        $this->travel(6)->days();
+        $this->artisan('insurance:remind-rgpd-erasures')->assertSuccessful();
+        Notification::assertNotSentTo($this->consultant, $reminder);
+
+        $this->travel(1)->days();
+        $this->artisan('insurance:remind-rgpd-erasures')->assertSuccessful();
+        foreach ([$this->consultant, $assigned] as $user) {
+            Notification::assertSentTo($user, $reminder, function ($n) use ($proposal) {
+                $html = view('emails.notifications.insurance-rgpd-erasure-reminder', ['data' => $n->logData(), 'relatedModel' => null, 'notifiable' => null])->render();
+                $this->assertStringContainsString('O prazo do RGPD está a correr', $html);
+                $this->assertStringContainsString(route('proposal.review-insurance-specific', ['id' => $proposal->id]), $html);
+
+                return true;
+            });
+        }
+        $this->assertNotNull(DB::table('insurance_proposals')->where('proposal_id', $proposal->id)->value('rgpd_erasure_reminded_at'));
+
+        $this->travel(1)->days();
+        $this->artisan('insurance:remind-rgpd-erasures')->assertSuccessful();
+        $this->assertCount(1, Notification::sent($this->consultant, $reminder));
+
+        // A second proposal erased before day 7: no reminder at all.
+        Notification::fake();
+        $other = $this->threePeople();
+        $this->post(route('public.insurance-rgpd.reject', ['token' => InsuranceRgpdConsent::where('proposal_id', $other->id)->whereNotNull('policyholder_id')->firstOrFail()->token]))->assertRedirect();
+        $this->erase($other)->assertOk();
+        $this->travel(8)->days();
+        $this->artisan('insurance:remind-rgpd-erasures')->assertSuccessful();
+        Notification::assertSentTimes($reminder, 0);
     }
 
     public function test_with_a_policy_a_refusal_changes_nothing_but_records_and_notifies_as_today(): void
@@ -327,6 +431,7 @@ class InsuranceRgpdErasureTest extends TestCase
 
         $this->assertNotNull($holder->fresh()->rejected_at);
         $this->assertSame($status, $proposal->fresh()->proposal_status_id);
+        $this->assertNull(DB::table('insurance_proposals')->where('proposal_id', $proposal->id)->value('rgpd_erasure_requested_at'));
         $this->assertTrue(Storage::disk('private')->exists('documents/cc/front-policy.jpg'));
         $this->assertNull(DB::table('documents')->find($docId)->purged_at);
         $this->assertSame('Tiago Tomador', Policyholder::firstOrFail()->name);
@@ -348,6 +453,9 @@ class InsuranceRgpdErasureTest extends TestCase
         config(['services.insurance_rgpd.consent_enabled' => false]);
 
         $this->post(route('public.insurance-rgpd.reject', ['token' => $holder->token]))->assertNotFound();
+        $this->erase($proposal)->assertNotFound();
+        $this->artisan('insurance:remind-rgpd-erasures')->assertSuccessful();
+        Notification::assertSentTimes(\App\Notifications\InsuranceRgpdErasureReminderNotification::class, 0);
 
         $this->assertFalse(InsuranceRgpdErasure::applies($proposal));
         $this->assertNull($holder->fresh()->rejected_at);
@@ -361,6 +469,12 @@ class InsuranceRgpdErasureTest extends TestCase
         $this->post(route('public.insurance-rgpd.reject', ['token' => $this->consentOf($proposal, 'Eduardo Segundo')->token]))->assertRedirect();
         Notification::fake();
         $holder = Policyholder::firstOrFail();
+        // Waiting for the erasure: no resend either.
+        $this->actingAs($this->consultant)
+            ->postJson(route('proposal.insurance-rgpd.resend', ['id' => $proposal->id, 'type' => 'policyholder', 'personId' => $holder->id]))
+            ->assertStatus(422);
+        auth()->logout();
+        $this->erase($proposal)->assertOk();
 
         $this->actingAs($this->consultant)
             ->postJson(route('proposal.insurance-rgpd.resend', ['id' => $proposal->id, 'type' => 'policyholder', 'personId' => $holder->id]))
@@ -384,6 +498,8 @@ class InsuranceRgpdErasureTest extends TestCase
         $other = $chat->messages()->create(['role' => 'assistant', 'content' => 'Outra pessoa.', 'tool_calls' => ['tool_evidence' => [Crypt::encryptString(json_encode(['tool' => 'start_insurance_proposal', 'args' => ['name' => 'Joana Outra'], 'process_ids' => [], 'lead_ids' => []]))]]]);
 
         $this->post(route('public.insurance-rgpd.reject', ['token' => $this->consentOf($proposal, 'Tiago Tomador')->token]))->assertRedirect();
+        $this->assertSame('Proposta iniciada para Tiago Tomador.', DB::table('mida_messages')->where('id', $message->id)->value('content'), 'nothing before the click');
+        $this->erase($proposal)->assertOk();
 
         $this->assertSame('Removido', DB::table('mida_messages')->where('id', $message->id)->value('content'));
         $this->assertNull(DB::table('mida_messages')->where('id', $message->id)->value('tool_calls'));

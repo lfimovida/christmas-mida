@@ -29,8 +29,8 @@
                         <strong>{{ $data['client_name'] ?? '' }}</strong> {{ $withdrawn ? 'retirou' : 'recusou' }} o consentimento RGPD na proposta de seguro
                         @if(!empty($data['proposal_number']))<strong>{{ $data['proposal_number'] }}</strong>@endif.
                         @if(!empty($data['erased']))
-                            {{ !empty($data['cancelled']) ? 'A proposta foi cancelada automaticamente e os dados e documentos das pessoas desta proposta foram apagados.' : 'Os dados e documentos das pessoas desta proposta foram apagados.' }}
-                            Se já foi enviada à Real Vida, avisem a seguradora.
+                            {{ !empty($data['cancelled']) ? 'A proposta foi cancelada automaticamente.' : '' }}
+                            Os dados ficam guardados até confirmarem no cartão da proposta se já foi enviada à Real Vida. Se foi, peçam a anulação à seguradora antes de confirmar.
                         @else
                             A leitura automática do CC fica indisponível nesta proposta, para todas as pessoas. A proposta não muda de estado e nada foi apagado: a decisão sobre os dados desta pessoa é tomada à parte.
                         @endif

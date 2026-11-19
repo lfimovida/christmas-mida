@@ -42,6 +42,11 @@ Route::middleware(['auth'])->group(function () {
                 ->whereNumber(['id', 'personId'])
                 ->middleware(['authz:insuranceRgpdResendAccess', 'throttle:30,1'])
                 ->name('proposal.insurance-rgpd.resend');
+            // LF-1773 (A): the team confirms whether it was with Real Vida and the data is erased.
+            Route::post('/revisao/proposta/seguros/{id}/rgpd/apagar-dados', [\App\Http\Controllers\InsuranceRgpdController::class, 'confirmErasure'])
+                ->whereNumber('id')
+                ->middleware(['authz:insuranceRgpdErasureAccess', 'throttle:30,1'])
+                ->name('proposal.insurance-rgpd.erase');
             Route::post('/revisao/proposta/seguros/{id}/pessoas/{type}/{personId}/corrigir', [\App\Http\Controllers\InsuranceRgpdController::class, 'editPerson'])
                 ->whereNumber(['id', 'personId'])
                 ->middleware(['authz:insuranceRgpdManageAccess', 'throttle:30,1'])

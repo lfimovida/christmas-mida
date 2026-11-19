@@ -38,6 +38,8 @@ class InsuranceRgpdController extends Controller
     /** LF-1773 — the proposal was cancelled and its data erased after an RGPD refusal. */
     private const ERASED = 'Os dados desta proposta foram apagados porque uma pessoa recusou ou retirou o consentimento RGPD.';
 
+    private const ERASURE_PENDING = 'Esta proposta foi cancelada porque uma pessoa recusou ou retirou o consentimento RGPD: os dados estão por apagar.';
+
     /** O grupo que gere os CCs hoje (ProposalsController::reviewInsuranceProposal → canEditCC). */
     private const MANAGE_ROLES = ['CEO', 'CreditManager', 'AdministrativeCoordinator'];
 
@@ -88,8 +90,43 @@ class InsuranceRgpdController extends Controller
         abort_if(Policy::where('proposal_id', $proposal->id)->exists(), 403, 'A proposta já tem apólice: não é possível corrigir os dados.');
         // LF-1773 — nothing to correct or read once the RGPD refusal erased the data.
         abort_if(\App\Services\Insurance\InsuranceRgpdErasure::erased($proposal), 403, self::ERASED);
+        abort_if(\App\Services\Insurance\InsuranceRgpdErasure::pending($proposal), 403, self::ERASURE_PENDING);
 
         return $proposal;
+    }
+
+    /**
+     * LF-1773 (A) — who confirms the erasure on the card: the same people who
+     * manage the proposal's people (MANAGE_ROLES or the creator, the
+     * insuranceRgpdManageAccess rule), on a proposal without a policy.
+     */
+    protected function insuranceRgpdErasureAccess($id): Proposal
+    {
+        $proposal = $this->viewableProposal($id);
+        abort_unless(self::canConfirmErasure(Auth::user(), $proposal), 403, 'Não tem permissão para apagar os dados desta proposta.');
+
+        return $proposal;
+    }
+
+    private static function canConfirmErasure($user, Proposal $proposal): bool
+    {
+        return $user !== null
+            && (in_array($user->getRoleNames()->first(), self::MANAGE_ROLES, true) || (int) $proposal->creator_id === (int) $user->id)
+            && ! Policy::where('proposal_id', $proposal->id)->exists();
+    }
+
+    /** LF-1773 (A) — «Não foi enviada à Real Vida» / «A Real Vida retirou a proposta»: the erasure runs. */
+    public function confirmErasure(Request $request, $id)
+    {
+        abort_unless(InsuranceRgpdConsent::enabled(), 404);
+        $proposal = $this->insuranceRgpdErasureAccess($id);
+        $validated = $request->validate(['choice' => ['required', 'in:'.implode(',', array_keys(\App\Services\Insurance\InsuranceRgpdErasure::CHOICES))]]);
+
+        return match (\App\Services\Insurance\InsuranceRgpdErasure::confirm($proposal, Auth::user(), $validated['choice'])) {
+            'erased' => $this->reply($request, 'Dados apagados.'),
+            'already' => $this->reply($request, 'Os dados desta proposta já foram apagados.'),
+            'busy' => $this->reply($request, 'Não foi possível apagar todos os dados agora. Tente de novo dentro de momentos.', 409),
+        };
     }
 
     /** A pessoa canónica da proposta (o 404 de uma que não lhe pertence). @return array{key: string, type: string, id: int, name: ?string, email: ?string, role: string, covers_insured_id: ?int} */
@@ -198,8 +235,15 @@ class InsuranceRgpdController extends Controller
             $people[] = $row;
         }
 
+        // LF-1773 (A): the erasure waiting for the team's confirmation.
+        $erasure = $consentOn ? \App\Services\Insurance\InsuranceRgpdErasure::pendingSummary($proposal) : null;
+        if ($erasure !== null) {
+            $erasure['can_confirm'] = ! $anonymised && self::canConfirmErasure($user, $proposal);
+        }
+
         return [
             'consent_enabled' => $consentOn,
+            'erasure' => $erasure,
             'edit_enabled' => $editOn,
             'any_rejected' => collect($people)->contains(fn ($p) => in_array($p['state'], ['rejected', 'withdrawn'], true)),
             'people' => $people,
@@ -216,6 +260,9 @@ class InsuranceRgpdController extends Controller
         $person = $this->personOrAbort($proposal, $type, $personId);
         if (\App\Services\Insurance\InsuranceRgpdErasure::erased($proposal)) {
             return $this->reply($request, self::ERASED, 422);
+        }
+        if (\App\Services\Insurance\InsuranceRgpdErasure::pending($proposal)) {
+            return $this->reply($request, self::ERASURE_PENDING, 422);
         }
 
         $active = InsuranceRgpdConsent::activeFor($proposal, $person['type'], $person['id']);

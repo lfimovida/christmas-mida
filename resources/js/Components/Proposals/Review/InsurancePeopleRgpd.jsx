@@ -3,6 +3,7 @@ import axios from "axios";
 import { router } from "@inertiajs/react";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/Components/ui/dialog";
 import { Button } from "@/Components/ui/button";
+import { useAskDialog } from "@/Components/AskDialog";
 import { handleToast } from "@/Components/toast";
 import { citizenCardRefusalMessage } from "@/lib/citizenCardOcr";
 import { REASON_ERROR, changedPersonFields, consentBadge, displayDate, emissionCcReadLine, reasonIsValid, rejectedAlert } from "@/lib/insuranceRgpd";
@@ -30,6 +31,26 @@ const personUrl = (name, proposalId, person, extra = {}) =>
  */
 export default function InsurancePeopleRgpd({ proposalId, data }) {
     const [busy, setBusy] = useState(null);
+    const [ask, askDialog] = useAskDialog();
+    // LF-1773 (A) — the erasure waiting for the team: it may already be with Real Vida.
+    const erasure = data?.erasure ?? null;
+    const ERASE_ACTIONS = [
+        ["not_sent", "Não foi enviada à Real Vida — apagar os dados agora", "Confirma que esta proposta não foi enviada à Real Vida? Os dados e documentos das pessoas desta proposta são apagados e não é possível anular."],
+        ["insurer_withdrew", "A Real Vida retirou a proposta — apagar os dados", "Confirma que a Real Vida já retirou esta proposta? Os dados e documentos das pessoas desta proposta são apagados e não é possível anular."],
+    ];
+    const confirmErasure = async (choice, label, message) => {
+        if (!(await ask({ title: "Apagar os dados desta proposta?", message, confirmLabel: label, tone: "danger" }))) return;
+        setBusy(`erase-${choice}`);
+        try {
+            const { data: res } = await axios.post(route("proposal.insurance-rgpd.erase", { id: proposalId }), { choice });
+            handleToast({ message: res.message, type: "success" });
+            router.reload({ preserveScroll: true });
+        } catch (error) {
+            handleToast({ message: error?.response?.data?.message || "Não foi possível apagar os dados.", type: "error" });
+        } finally {
+            setBusy(null);
+        }
+    };
     const [editing, setEditing] = useState(null);
     const [draft, setDraft] = useState({ name: "", birth_date: "", reason: "" });
     const [editError, setEditError] = useState(null);
@@ -200,6 +221,21 @@ export default function InsurancePeopleRgpd({ proposalId, data }) {
                 })}
             </div>
 
+            {askDialog}
+            {consentOn && erasure && (
+                <div role="alert" className="mt-3 rounded-lg bg-red-100 px-3 py-3 text-sm text-red-900" data-testid="insurance-rgpd-erasure-pending">
+                    <strong>Dados por apagar — {erasure.role} {erasure.withdrawn ? "retirou" : "recusou"} o consentimento RGPD{erasure.date ? ` a ${erasure.date}` : ""}.</strong>
+                    {erasure.can_confirm && (
+                        <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+                            {ERASE_ACTIONS.map(([choice, label, message]) => (
+                                <Button key={choice} variant="secondary" size="sm" type="button" disabled={busy !== null} onClick={() => confirmErasure(choice, label, message)}>
+                                    {busy === `erase-${choice}` ? "A apagar…" : label}
+                                </Button>
+                            ))}
+                        </div>
+                    )}
+                </div>
+            )}
             {consentOn && anyRejected && (
                 <p role="alert" className="mt-3 rounded-lg bg-red-100 px-3 py-2 text-sm text-red-900">
                     <strong>{rejectedAlert(rejectedCount)}</strong> A leitura automática do CC fica indisponível nesta proposta, para todas as pessoas. Não é possível reenviar o pedido a quem recusou.

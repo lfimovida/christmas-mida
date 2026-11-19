@@ -135,6 +135,21 @@ class EmailNotificationTypesSeeder extends Seeder
                     'user_related_field' => 'emission_cc_read_declarer_id',
                 ],
             ],
+            // LF-1773 (A) — 7 days without the team's erasure. Also in migration 2026_11_19_220000.
+            [
+                'key' => 'insurance_rgpd_erasure_reminder',
+                'name' => 'Seguros — Dados por Apagar Há 7 Dias (Notificação ao Consultor)',
+                'description' => 'Lembra o criador e o responsável da proposta de seguro, uma vez, 7 dias depois de uma recusa ou retirada do consentimento RGPD sem a equipa ter confirmado no cartão da proposta se já foi enviada à Real Vida e apagado os dados.',
+                'category' => 'proposals',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'creator_id',
+                ],
+            ],
             [
                 'key' => 'new_funding_proposal',
                 'name' => 'Nova Proposta de Financiamento',
@@ -1810,6 +1825,8 @@ class EmailNotificationTypesSeeder extends Seeder
             'insurance_contact_refused_all',
             // LF-1773 (D): the declaring consultant and the assigned user
             'insurance_cc_read_contested',
+            // LF-1773 (A): the creator and the assigned user
+            'insurance_rgpd_erasure_reminder',
         ];
 
         // LF-100473: keys whose default also notifies the Gestora de Crédito

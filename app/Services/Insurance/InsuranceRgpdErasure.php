@@ -21,9 +21,11 @@ use Throwable;
 /**
  * LF-1773 addendum 2 (Ricardo, 19/11/2026) — a person of an insurance proposal
  * refused («Não aceito») or withdrew («Retirar») the insurance RGPD consent
- * while the proposal has no policy: the proposal is cancelled (in the refusal's
- * own transaction, ContactPreferences::cancelLocked) and, once that commits,
- * its personal data is erased here — the insurance mirror of credit's
+ * while the proposal has no policy: the proposal is cancelled at once (in the
+ * refusal's own transaction, ContactPreferences::cancelLocked) and the erasure
+ * is requested (`insurance_proposals.rgpd_erasure_requested_at`). The team
+ * runs it from the proposal card (confirm()) once it knows whether the
+ * proposal was with Real Vida (A, 19/11) — the insurance mirror of credit's
  * RgpdConsentWithdrawalService, reusing its generic steps.
  *
  * What stays (accountability): the proposal row and its statuses, the system
@@ -34,12 +36,20 @@ use Throwable;
  *
  * Behind INSURANCE_RGPD_CONSENT_ENABLED only; a proposal with a policy is
  * never erased (today's behaviour). Idempotent: every step writes the same
- * placeholders again, so a second click simply runs it again (and retries a
- * file a disk refused to delete). A failure is logged and leaves the proposal
- * cancelled.
+ * placeholders again. A failure is logged and leaves the proposal cancelled
+ * with the erasure still pending, so the card offers it again.
  */
 final class InsuranceRgpdErasure
 {
+    /** The team's two confirmations on the card (A, 19/11). */
+    public const CHOICES = [
+        'not_sent' => 'Não foi enviada à Real Vida',
+        'insurer_withdrew' => 'A Real Vida retirou a proposta',
+    ];
+
+    /** Days after the request before the one reminder to the creator and the assigned user. */
+    public const REMINDER_DAYS = 7;
+
     public const PLACEHOLDER = RgpdConsentWithdrawalService::PURGED_PLACEHOLDER;
 
     public const PURGED_EMAIL = 'removido@removido.local';
@@ -56,6 +66,7 @@ final class InsuranceRgpdErasure
         '/^Submetida para validação$/u',
         '/^Pedidos de consentimento RGPD enviados \(\d+\)$/u',
         '/^Pedido de consentimento RGPD reenviado: (Tomador( e 1\.ª pessoa segura)?|\d+\.ª pessoa segura|uma pessoa)$/u',
+        '/^Dados apagados \(RGPD\): /u',
     ];
 
     /** Insurance emails always addressed to the person (their recipient goes whatever the address). */
@@ -74,6 +85,74 @@ final class InsuranceRgpdErasure
         return 'Cancelada automaticamente: '.$role.($withdrawn ? ' retirou' : ' recusou').' o consentimento RGPD';
     }
 
+    /** In the refusal's transaction, under the proposal lock: the erasure waits for the team. */
+    public static function request(Proposal $proposal): void
+    {
+        DB::table('insurance_proposals')->where('proposal_id', $proposal->id)->whereNull('rgpd_erasure_requested_at')
+            ->update(['rgpd_erasure_requested_at' => now()]);
+    }
+
+    /** Requested and not yet done (flag on). */
+    public static function pending(Proposal $proposal): bool
+    {
+        return InsuranceRgpdConsent::enabled()
+            && DB::table('insurance_proposals')->where('proposal_id', $proposal->id)->whereNotNull('rgpd_erasure_requested_at')->exists()
+            && ! self::erased($proposal);
+    }
+
+    /**
+     * What the card's red block says: who (by role), refused or withdrew, when.
+     *
+     * @return array{role: string, withdrawn: bool, date: ?string}|null
+     */
+    public static function pendingSummary(Proposal $proposal): ?array
+    {
+        if (! self::pending($proposal)) {
+            return null;
+        }
+        $consent = InsuranceRgpdConsent::where('proposal_id', $proposal->id)->whereNotNull('rejected_at')->orderBy('rejected_at')->first();
+
+        return [
+            'role' => $consent ? InsuranceRgpdConsent::roleOf($proposal, $consent) : 'Uma pessoa',
+            'withdrawn' => (bool) $consent?->isWithdrawn(),
+            'date' => $consent?->rejected_at?->timezone('Europe/Lisbon')->format('d/m/Y'),
+        ];
+    }
+
+    /**
+     * The team confirms on the card and the erasure runs. One at a time per
+     * proposal (a cache lock: the erasure deletes files and talks to the Mida's
+     * own locks, so it is not run inside a row lock); a double click or a
+     * second user finds it done. The choice, who and when go in the history
+     * after the erasure, which would otherwise blank a line with a user.
+     *
+     * @return 'erased'|'already'|'busy'
+     */
+    public static function confirm(Proposal $proposal, \App\Models\User $user, string $choice): string
+    {
+        $lock = \Illuminate\Support\Facades\Cache::lock('insurance-rgpd-erasure:'.$proposal->id, 300);
+        if (! $lock->get()) {
+            return 'busy';
+        }
+        try {
+            if (! self::pending($proposal)) {
+                return 'already';
+            }
+            DB::table('insurance_proposals')->where('proposal_id', $proposal->id)->update(['rgpd_erasure_confirmed_at' => now()]);
+            self::erase($proposal);
+            if (! self::erased($proposal)) {
+                return 'busy';
+            }
+            $role = $user->roles()->first();
+            InsuranceRgpdConsent::logHistory($proposal->fresh(), $user->id, 'Dados apagados (RGPD): '.self::CHOICES[$choice]
+                .' — confirmado por '.($role?->display_name ?: $role?->name ?: 'utilizador'));
+
+            return 'erased';
+        } finally {
+            $lock->release();
+        }
+    }
+
     /** The erasure already ran on this consent's proposal (its consent rows are anonymised, as in credit). */
     public static function erasedConsent(InsuranceRgpdConsent $consent): bool
     {
@@ -90,7 +169,7 @@ final class InsuranceRgpdErasure
      * Erases the proposal's personal data. Never throws: a failure is logged
      * (the proposal stays cancelled) and the next click retries.
      */
-    public static function erase(Proposal $proposal): void
+    private static function erase(Proposal $proposal): void
     {
         if (! self::applies($proposal)) {
             return;

@@ -428,10 +428,10 @@ class InsuranceContactConsentWizardTest extends TestCase
         $this->get(route('public.insurance-rgpd.show', ['token' => $insuredToken]))->assertInertia(fn ($page) => $page->where('contact', null));
 
         // Refused RGPD without a policy (LF-1773 addendum 2): the proposal is
-        // cancelled and erased, its contact answers with it — no section left.
+        // cancelled and its data waits for the team's erasure — no section left.
         $this->post(route('public.insurance-rgpd.reject', ['token' => $holderToken]))->assertRedirect();
         $this->get(route('public.insurance-rgpd.show', ['token' => $holderToken]))->assertInertia(fn ($page) => $page
-            ->where('state', 'rejected')->where('erased', true)->where('contact', null));
+            ->where('state', 'rejected')->where('erasurePending', true)->where('contact', null));
 
         config(['services.insurance_contact_consent.enabled' => false]);
         $this->get(route('public.insurance-rgpd.show', ['token' => $holderToken]))->assertInertia(fn ($page) => $page->where('contact', null));
