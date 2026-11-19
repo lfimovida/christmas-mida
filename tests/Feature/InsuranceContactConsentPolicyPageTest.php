@@ -149,6 +149,21 @@ class InsuranceContactConsentPolicyPageTest extends TestCase
         $this->assertSame(0, $holder->contactConsents()->count());
     }
 
+    /** The client chose both «Não» (policy case): the team may save them unchanged with a note. */
+    public function test_alterar_keeps_the_clients_both_no_and_records_the_note(): void
+    {
+        $owner = $this->insuranceUser('Consultant');
+        [$policy, $holder] = $this->policyWithHolder($owner);
+        ClientContactConsent::record($holder, ['email' => false, 'whatsapp' => false], ClientContactConsent::SOURCE_CLIENT_PAGE, ClientContactConsent::CLIENT_QUESTIONS);
+
+        $this->actingAs($owner)
+            ->post(route('proposal.policy-contact-consent', ['id' => $policy->id]), ['email' => false, 'whatsapp' => false, 'note' => 'liguei ao cliente, mantém'])
+            ->assertRedirect()->assertSessionHasNoErrors();
+
+        $this->assertDatabaseHas('client_contact_consents', ['consentable_id' => $holder->id, 'source' => ClientContactConsent::SOURCE_CONSULTANT_CHANGED, 'note' => 'liguei ao cliente, mantém', 'granted' => false]);
+        $this->assertTrue(ClientContactConsent::refusedAll($holder));
+    }
+
     /** Flag off = main: no section, no «Alterar», the Comunicações panel of phase 1. */
     public function test_with_the_flag_off_the_policy_page_is_as_before(): void
     {

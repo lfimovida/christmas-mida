@@ -418,7 +418,9 @@ class InsuranceContactConsentWizardTest extends TestCase
 
         $this->get(route('public.insurance-rgpd.show', ['token' => $holderToken]))->assertOk()->assertInertia(fn ($page) => $page
             ->where('state', 'pending')
-            ->where('contact.proposalState', ['cancellable' => true, 'cancelled' => false])
+            ->where('contact.proposalState', ['cancellable' => true, 'cancelled' => false, 'policy_active' => false])
+            ->where('contact.clientAnsweredAt', null)
+            ->where('proposalCancelled', false)
             ->where('contact.answers.email', true)
             ->where('contact.answers.whatsapp', false)
             ->where('contact.questions.email', 'Aceita ser contactado(a) por email sobre o seu seguro?')
@@ -458,7 +460,7 @@ class InsuranceContactConsentWizardTest extends TestCase
 
         $this->postJson(route('public.insurance-rgpd.contact', ['token' => $consent->token]), ['email' => false, 'whatsapp' => false])
             ->assertStatus(422)
-            ->assertJsonPath('errors.contact.0', 'Tem de manter pelo menos uma forma de contacto. Sem email nem WhatsApp, a sua proposta de seguro será cancelada automaticamente.');
+            ->assertJsonPath('errors.contact.0', 'Tem de escolher pelo menos uma forma de contacto. Se não escolher nenhuma, a sua proposta de seguro será cancelada.');
         $this->assertFalse(ClientContactConsent::refusedAll($holder));
 
         $this->post(route('public.insurance-rgpd.contact', ['token' => $consent->token]), ['email' => false, 'whatsapp' => false, 'confirm_none' => true])
@@ -466,7 +468,66 @@ class InsuranceContactConsentWizardTest extends TestCase
         $this->assertSame('insurance-cancelled', \App\Models\Proposal::find($consent->proposal_id)->status->slug);
         $this->get(route('public.insurance-rgpd.show', ['token' => $consent->token]))->assertInertia(fn ($page) => $page->where('contact.proposalCancelled', true));
         $this->get(route('public.insurance-rgpd.show', ['token' => $consent->token]))
-            ->assertInertia(fn ($page) => $page->where('contact.proposalState', ['cancellable' => false, 'cancelled' => true]));
+            ->assertInertia(fn ($page) => $page->where('contact.proposalState', ['cancellable' => false, 'cancelled' => true, 'policy_active' => false])
+                ->where('proposalCancelled', true)
+                ->where('contact.clientAnsweredAt', fn ($at) => (bool) preg_match('#^\d{2}/\d{2}/\d{4} \d{2}:\d{2}$#', (string) $at)));
+    }
+
+    /** «Aceito» carries the changed contact answers: saved by the same rules, before the RGPD answer. */
+    public function test_aceito_also_saves_the_changed_contact_answers(): void
+    {
+        $this->rgpdOn();
+        $this->startWizard(firstInsured: true, upTo: 'proposal.insurance-cc-upload', holderConsent: ['contact_consent_whatsapp' => false]);
+        $this->post(route('proposal.insurance-submit'))->assertRedirect();
+        $consent = InsuranceRgpdConsent::sole();
+        $holder = Policyholder::sole();
+
+        // Both «Não» without the confirmation: refused, and nothing is submitted (no signature either).
+        $this->postJson(route('public.insurance-rgpd.accept', ['token' => $consent->token]), ['terms_accepted' => true, 'contact' => ['email' => false, 'whatsapp' => false]])
+            ->assertStatus(422)->assertJsonValidationErrors('contact');
+        $this->assertTrue($consent->fresh()->isPending());
+        $this->assertSame(1, ClientContactConsent::count());
+
+        $this->post(route('public.insurance-rgpd.accept', ['token' => $consent->token]), ['terms_accepted' => true, 'contact' => ['email' => true, 'whatsapp' => true]])
+            ->assertRedirect(route('public.insurance-rgpd.show', ['token' => $consent->token]));
+
+        $this->assertTrue($consent->fresh()->isSigned());
+        $this->assertSame(['email' => true, 'whatsapp' => true], ClientContactConsent::currentFor($holder));
+        $this->assertDatabaseHas('client_contact_consents', ['consentable_id' => $holder->id, 'channel' => 'whatsapp', 'granted' => true, 'source' => 'client_page', 'consent_text' => 'Aceita ser contactado(a) por WhatsApp?']);
+    }
+
+    public function test_nao_aceito_also_saves_the_changed_contact_answers(): void
+    {
+        $this->rgpdOn();
+        $this->startWizard(firstInsured: true, upTo: 'proposal.insurance-cc-upload', holderConsent: ['contact_consent_whatsapp' => true]);
+        $this->post(route('proposal.insurance-submit'))->assertRedirect();
+        $consent = InsuranceRgpdConsent::sole();
+
+        $this->post(route('public.insurance-rgpd.reject', ['token' => $consent->token]), ['contact' => ['email' => false, 'whatsapp' => true]])->assertRedirect();
+
+        $this->assertTrue($consent->fresh()->isRejected());
+        $this->assertSame(['email' => false, 'whatsapp' => true], ClientContactConsent::currentFor(Policyholder::sole()));
+    }
+
+    /** A cancelled proposal: no one needs to answer — holder and insured pages; «Aceito» does nothing. */
+    public function test_a_cancelled_proposal_asks_nobody_to_answer(): void
+    {
+        $this->rgpdOn();
+        $cancelled = \App\Models\ProposalStatus::forceCreate(['name' => 'Cancelada', 'slug' => 'insurance-cancelled', 'business_sector_id' => 1]);
+        $this->startWizard(firstInsured: false, upTo: 'proposal.insurance-cc-upload', holderConsent: ['contact_consent_whatsapp' => true]);
+        $this->post(route('proposal.insurance-submit'))->assertRedirect();
+        $holderConsent = InsuranceRgpdConsent::whereNotNull('policyholder_id')->sole();
+        $insuredConsent = InsuranceRgpdConsent::whereNotNull('insured_person_id')->sole();
+        \App\Models\Proposal::whereKey($holderConsent->proposal_id)->update(['proposal_status_id' => $cancelled->id]);
+
+        foreach ([$holderConsent, $insuredConsent] as $consent) {
+            $this->get(route('public.insurance-rgpd.show', ['token' => $consent->token]))->assertInertia(fn ($page) => $page->where('proposalCancelled', true));
+        }
+        $this->post(route('public.insurance-rgpd.accept', ['token' => $insuredConsent->token]), ['terms_accepted' => true])->assertRedirect();
+        $this->assertTrue($insuredConsent->fresh()->isPending());
+
+        config(['services.insurance_contact_consent.enabled' => false]);
+        $this->get(route('public.insurance-rgpd.show', ['token' => $insuredConsent->token]))->assertInertia(fn ($page) => $page->where('proposalCancelled', false));
     }
 
     public function test_the_combined_email_says_both_things_and_the_button_label(): void
