@@ -492,3 +492,42 @@ html.lf-cookie-notice-open [data-sonner-toaster][data-y-position='bottom'] {
         scroll-behavior: auto !important;
     }
 }
+
+/* LF-101088 — controlos do visualizador 360° (Pannellum 2.5.x).
+   Foco visível em qualquer visualizador: anel branco + escuro, legível sobre
+   qualquer panorama. */
+.pnlm-container .pnlm-control:focus-visible {
+    outline: 2px solid #fff;
+    outline-offset: 0;
+    box-shadow: 0 0 0 4px #111;
+    z-index: 3;
+}
+
+/* Só a página pública (`largeControls`): 44×44 px por controlo, incluindo cada
+   botão do grupo do zoom. O sprite do Pannellum é uma coluna de ícones de
+   26 px (26×208); escala-se para 44 px de largura e as posições passam a
+   múltiplos de 44 — o ícone cresce em vez de ficar cortado. Duas classes na
+   regra para ganhar ao pannellum.css, que é carregado depois desta folha. */
+.lf-pano-large-controls .pnlm-zoom-controls {
+    width: 44px;
+    height: 88px;
+}
+.lf-pano-large-controls .pnlm-zoom-in,
+.lf-pano-large-controls .pnlm-zoom-out,
+.lf-pano-large-controls .pnlm-fullscreen-toggle-button {
+    width: 44px;
+    height: 44px;
+    background-size: 44px 352px;
+}
+.lf-pano-large-controls .pnlm-zoom-in {
+    background-position: 0 0;
+}
+.lf-pano-large-controls .pnlm-zoom-out {
+    background-position: 0 -44px;
+}
+.lf-pano-large-controls .pnlm-fullscreen-toggle-button-inactive {
+    background-position: 0 -88px;
+}
+.lf-pano-large-controls .pnlm-fullscreen-toggle-button-active {
+    background-position: 0 -132px;
+}
