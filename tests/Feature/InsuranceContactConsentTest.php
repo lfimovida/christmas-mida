@@ -186,6 +186,8 @@ class InsuranceContactConsentTest extends TestCase
                 ->where('answers.whatsapp', false)
                 ->where('answeredByClient', false)
                 ->where('proposalCancelled', false)
+                // No policy, not final: both «Não» would cancel it.
+                ->where('proposalState', ['cancellable' => true, 'cancelled' => false])
                 ->where('insuranceName', 'Vida Crédito Habitação'));
 
         // Back through the same link after confirming: the page says they were the client's own answers.
@@ -274,6 +276,9 @@ class InsuranceContactConsentTest extends TestCase
             });
         }
         $this->get(route('public.contact-preferences.show', ['token' => $token]))->assertInertia(fn ($page) => $page->where('proposalCancelled', true));
+        // Reopening the link later: «já cancelada», and both «Não» would cancel nothing more.
+        $this->get(route('public.contact-preferences.show', ['token' => $token]))
+            ->assertInertia(fn ($page) => $page->where('proposalCancelled', false)->where('proposalState', ['cancellable' => false, 'cancelled' => true]));
 
         // Idempotent: confirming again cancels nothing more and tells nobody again.
         $this->post(route('public.contact-preferences.update', ['token' => $token]), ['email' => false, 'whatsapp' => false, 'confirm_none' => true])
@@ -289,10 +294,15 @@ class InsuranceContactConsentTest extends TestCase
         $this->seedCancelledStatus();
         $this->approve($proposal, $approved, '700010');
         $statusBefore = $proposal->fresh()->proposal_status_id;
+        // With a policy the page says nothing will be cancelled.
+        $this->get(route('public.contact-preferences.show', ['token' => $holder->contactPreferencesToken()]))
+            ->assertInertia(fn ($page) => $page->where('proposalState', ['cancellable' => false, 'cancelled' => false]));
 
         $this->post(route('public.contact-preferences.update', ['token' => $holder->contactPreferencesToken()]), ['email' => false, 'whatsapp' => false, 'confirm_none' => true])
             ->assertSessionHas('contact_preferences_cancelled', false);
 
+        // The rows are recorded; nothing is cancelled.
+        $this->assertTrue(ClientContactConsent::refusedAll($holder));
         $this->assertSame($statusBefore, $proposal->fresh()->proposal_status_id);
         $this->assertFalse(DB::table('proposal_status_histories')->where('description', 'like', 'Cancelada automaticamente%')->exists());
         Notification::assertSentTo($proposal->creator, \App\Notifications\InsuranceContactRefusedAllNotification::class, function ($n) {
@@ -340,6 +350,8 @@ class InsuranceContactConsentTest extends TestCase
             ->assertSessionHas('contact_preferences_cancelled', false);
 
         $this->assertSame('insurance-refused', $proposal->fresh()->status->slug);
+        $this->get(route('public.contact-preferences.show', ['token' => $holder->contactPreferencesToken()]))
+            ->assertInertia(fn ($page) => $page->where('proposalState', ['cancellable' => false, 'cancelled' => false]));
         $this->assertFalse(DB::table('proposal_status_histories')->where('description', 'like', 'Cancelada automaticamente%')->exists());
         Notification::assertNotSentTo($proposal->creator, \App\Notifications\InsuranceContactRefusedAllNotification::class);
     }

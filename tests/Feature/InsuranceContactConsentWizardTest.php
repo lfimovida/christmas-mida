@@ -418,6 +418,7 @@ class InsuranceContactConsentWizardTest extends TestCase
 
         $this->get(route('public.insurance-rgpd.show', ['token' => $holderToken]))->assertOk()->assertInertia(fn ($page) => $page
             ->where('state', 'pending')
+            ->where('contact.proposalState', ['cancellable' => true, 'cancelled' => false])
             ->where('contact.answers.email', true)
             ->where('contact.answers.whatsapp', false)
             ->where('contact.questions.email', 'Aceita ser contactado(a) por email sobre o seu seguro?')
@@ -464,6 +465,8 @@ class InsuranceContactConsentWizardTest extends TestCase
             ->assertSessionHas('insurance_rgpd_contact_cancelled', true);
         $this->assertSame('insurance-cancelled', \App\Models\Proposal::find($consent->proposal_id)->status->slug);
         $this->get(route('public.insurance-rgpd.show', ['token' => $consent->token]))->assertInertia(fn ($page) => $page->where('contact.proposalCancelled', true));
+        $this->get(route('public.insurance-rgpd.show', ['token' => $consent->token]))
+            ->assertInertia(fn ($page) => $page->where('contact.proposalState', ['cancellable' => false, 'cancelled' => true]));
     }
 
     public function test_the_combined_email_says_both_things_and_the_button_label(): void
