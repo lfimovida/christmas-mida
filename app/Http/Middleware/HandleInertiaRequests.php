@@ -8,7 +8,11 @@ use App\Support\MidaVisualAssets;
 use App\Support\RouteRoleGate;
 use App\Support\VisualDesignerAccess;
 use Illuminate\Http\Request;
+use Inertia\Inertia;
 use Inertia\Middleware;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class HandleInertiaRequests extends Middleware
 {
@@ -270,5 +274,23 @@ class HandleInertiaRequests extends Middleware
                 'platformV2Shell' => Features::platformV2Shell(),
             ],
         ];
+    }
+
+    /**
+     * LF-1835 — uma visita Inertia que acaba num ficheiro (PDF/imagem servido
+     * em stream ou como download) tem `getContent()` vazio, e o Inertia
+     * responde-lhe com `back()`. Quando o «anterior» da sessão é esse mesmo
+     * ficheiro (aberto noutro separador; o site não manda Referer), o 302
+     * aponta para si próprio e o browser desiste ao fim de 20 voltas com
+     * status 0 — o «Pedido sem resposta (Network Error)». Um ficheiro não é
+     * uma página Inertia: abre-se com uma visita normal do browser.
+     */
+    public function onEmptyResponse(Request $request, Response $response): Response
+    {
+        if ($response instanceof StreamedResponse || $response instanceof BinaryFileResponse) {
+            return Inertia::location($request->fullUrl());
+        }
+
+        return parent::onEmptyResponse($request, $response);
     }
 }

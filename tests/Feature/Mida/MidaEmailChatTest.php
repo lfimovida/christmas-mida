@@ -352,6 +352,41 @@ class MidaEmailChatTest extends TestCase
         $this->assertStringNotContainsString('PRIVATE', $reply->content);
     }
 
+    /** LF-101077: people say the NUMBER; the tool resolves it inside the same scope as get_process. */
+    public function test_email_context_resolves_the_process_number_people_say(): void
+    {
+        [$user, $process, $email] = $this->fixtures();
+        $registry = app(\App\Services\Mida\MidaToolRegistry::class);
+        $byNumber = $registry->execute('get_process_email_context', ['process_number' => 'MIDA-EMAIL-SYNTHETIC'], $user);
+        $this->assertTrue($byNumber['ok'], (string) $byNumber['content']);
+        $content = json_decode($byNumber['content'], true);
+        $this->assertSame($process->id, $content['process_id']);
+        $this->assertSame([$email->id], array_column($content['emails'], 'source_id'));
+        // the number wins over a stale id, as in get_process
+        $both = $registry->execute('get_process_email_context', ['process_number' => 'MIDA-EMAIL-SYNTHETIC', 'process_id' => 999999999], $user);
+        $this->assertTrue($both['ok']);
+        $schema = collect($registry->definitionsForUser($user))->firstWhere('function.name', 'get_process_email_context');
+        $this->assertArrayHasKey('process_number', $schema['function']['parameters']['properties']);
+    }
+
+    /** LF-101077: a number outside the person's scope, or unknown, keeps the one uniform refusal. */
+    public function test_email_context_by_number_keeps_the_uniform_refusal(): void
+    {
+        [$user] = $this->fixtures();
+        $user->syncRoles(['CreditTeamManager']);
+        $other = $this->staff('CreditTeamManager', 'refusal.number@example.test');
+        [$private] = $this->creditProcess($other, 'PRIVATE-NUMBER');
+        ProcessEmail::create(['proposal_id' => $private->id, 'user_id' => $other->id, 'direction' => 'in', 'message_id_hash' => sha1('private-number'), 'subject' => 'PRIVATE_SUBJECT', 'body_text' => 'PRIVATE_BODY', 'sent_at' => now()->subDay()]);
+        $registry = app(\App\Services\Mida\MidaToolRegistry::class);
+        $denied = $registry->execute('get_process_email_context', ['process_id' => $private->id], $user);
+        $byNumber = $registry->execute('get_process_email_context', ['process_number' => 'PRIVATE-NUMBER'], $user);
+        $unknown = $registry->execute('get_process_email_context', ['process_number' => 'NO-SUCH-NUMBER'], $user);
+        $this->assertFalse($denied['ok']);
+        $this->assertSame($denied, $byNumber);
+        $this->assertSame($denied, $unknown);
+        $this->assertStringNotContainsString('PRIVATE_', $byNumber['content']);
+    }
+
     public static function mutations(): array
     {
         return ['delete' => ['delete'], 'alter' => ['alter'], 'revoke' => ['revoke'], 'role' => ['role'], 'assignment' => ['assignment']];
