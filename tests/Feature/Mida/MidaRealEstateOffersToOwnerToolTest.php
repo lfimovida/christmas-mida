@@ -213,15 +213,15 @@ class MidaRealEstateOffersToOwnerToolTest extends TestCase
     }
 
     /**
-     * A flash left by the user's previous request (here an «error») is still in
-     * the session: only a flash this send changed may turn it into a failure,
-     * else the gate rolls back a list whose email already left.
+     * Flashes left by the user's previous request (an «error» and a «success»)
+     * are still in the session: the send clears them first, so only its own
+     * «error» fails it, else the gate rolls back a list whose email already left.
      */
     public function test_a_stale_session_error_does_not_turn_a_successful_send_into_a_failure(): void
     {
         $a = $this->makeRegisteredOffer($this->process, ['buyer_name' => 'Ana']);
         $this->actingAs($this->consultant);
-        session()->put('error', 'Erro de um pedido anterior.');
+        session()->put(['error' => 'Erro de um pedido anterior.', 'success' => 'Sucesso de um pedido anterior.']);
 
         [$ok, $data] = $this->tool($this->consultant, ['offer_ids' => [$a->id], 'dry_run' => false]);
 

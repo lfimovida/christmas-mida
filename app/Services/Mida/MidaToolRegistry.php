@@ -3686,25 +3686,20 @@ class MidaToolRegistry
         }
 
         // The controller flashes either «success» or «error». A flash left by the
-        // user's PREVIOUS request is still in the session, so only a flash this
-        // call changed counts: a stale «error» must not roll back an email that
-        // already left (its link would point to a rolled-back list).
-        $errorBefore = session()->get('error');
-        $successBefore = session()->get('success');
+        // user's PREVIOUS request is still in the session, so clear both first:
+        // any «error» after the call is this call's, and a stale one cannot roll
+        // back an email that already left (its link would point to a rolled-back
+        // list). Nothing is restored: the request flow does not need them.
+        session()->forget(['error', 'success']);
 
         return $this->invokeController(
             fn () => app(\App\Http\Controllers\RealEstateProcessController::class)
                 ->sendOfferChoice($this->makeRequest(['offer_ids' => $chosen->pluck('id')->all()], $user), $process->id),
             $user,
-            function () use ($errorBefore, $successBefore) {
-                $error = session()->get('error');
-                $success = session()->get('success');
-                if ($error !== null && ($error !== $errorBefore || $success === $successBefore)) {
-                    return $this->fail((string) $error);
-                }
-
-                return $this->ok(['success' => true, 'message' => $success]);
-            }
+            // Fail-safe: an «error» wins even if a «success» was flashed too.
+            fn () => session()->get('error') !== null
+                ? $this->fail((string) session()->get('error'))
+                : $this->ok(['success' => true, 'message' => session()->get('success')])
         );
     }
 
@@ -4326,9 +4321,10 @@ class MidaToolRegistry
         // confirmação tem de levar o mesmo id que a gravação exige (senão o gate
         // recusa os argumentos alterados). As verificações acima já correram.
         if ($this->isDryRun($args) && ! ctype_digit($offerRef)) {
-            return $this->ok([
+            return $this->ok(array_filter([
                 'status' => 'choose_offer',
-                'message' => 'Confirme com o utilizador que é esta proposta e volte a chamar com o id dela.',
+                'message' => 'Confirme com o utilizador que é esta proposta e volte a chamar com o id dela'
+                    .($reason !== '' ? ' e o mesmo motivo.' : '.'),
                 'offers' => [[
                     'id' => $offer->id,
                     'comprador' => $offer->buyer_name,
@@ -4336,7 +4332,8 @@ class MidaToolRegistry
                     'estado' => $offer->statusLabel(),
                     'recebida em' => $offer->received_at?->format('Y-m-d'),
                 ]],
-            ]);
+                'motivo' => $reason !== '' ? $reason : null,
+            ], fn ($v) => $v !== null));
         }
 
         if ($this->isDryRun($args)) {
