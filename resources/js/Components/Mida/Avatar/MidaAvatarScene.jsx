@@ -73,7 +73,7 @@ function CameraTarget({ variant, config }) {
  * want for a small chat-panel avatar. Lighting is a plain 3-light studio rig
  * instead.
  */
-const MidaAvatarScene = forwardRef(function MidaAvatarScene({ state = "idle", reducedMotion = false, lipSync = false, variant = "bust", assetUrls = null, sceneConfig = null }, ref) {
+const MidaAvatarScene = forwardRef(function MidaAvatarScene({ state = "idle", reducedMotion = false, lipSync = false, variant = "bust", assetUrls = null, sceneConfig = null, onReport = null }, ref) {
     const light = variant === "full" ? sceneConfig?.light_intensity ?? 1 : 1;
     const [failedOffice, setFailedOffice] = useState(null);
     const requestedOffice = variant === "full" ? assetUrls?.environment : null;
@@ -119,7 +119,7 @@ const MidaAvatarScene = forwardRef(function MidaAvatarScene({ state = "idle", re
                 </Suspense>
             </EnvironmentBoundary>}
             {requestedOffice && !office && <Html center><p role="alert" className="rounded-lg bg-white/90 p-2 text-xs text-red-700">Escritório 3D indisponível.</p></Html>}
-            <MidaModel ref={ref} state={state} reducedMotion={reducedMotion} lipSync={lipSync} variant={variant} assetUrls={assetUrls} sceneConfig={variant === "full" ? sceneConfig : null} />
+            <MidaModel ref={ref} state={state} reducedMotion={reducedMotion} lipSync={lipSync} variant={variant} assetUrls={assetUrls} sceneConfig={variant === "full" ? sceneConfig : null} onReport={onReport} />
             {/* Full body only: without a contact shadow she reads as pasted onto the gradient
                 rather than standing on anything. The bust has no feet, so it needs none. */}
             {variant === "full" && !office && (
