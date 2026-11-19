@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { consentBadge, changedPersonFields, reasonIsValid } from '../../resources/js/lib/insuranceRgpd.js';
+import { consentBadge, changedPersonFields, reasonIsValid, rgpdWillSend, rgpdRequestCount, rgpdMissingReasons, insuranceProposalLabel, rejectedAlert, displayDate } from '../../resources/js/lib/insuranceRgpd.js';
 
 test('consentBadge: um estado por pessoa, com a data certa', () => {
     assert.deepEqual(consentBadge({ state: 'signed', signed_at: '17-11-2026 11:05' }), { tone: 'ok', label: 'Assinado em 17-11-2026 11:05' });
@@ -24,4 +24,46 @@ test('reasonIsValid: o motivo é obrigatório', () => {
     assert.equal(reasonIsValid(''), false);
     assert.equal(reasonIsValid('  a '), false);
     assert.equal(reasonIsValid('erro de digitação'), true);
+});
+
+// validação #1451 (4): o Coordenador não recebe datas — nunca «em null»
+test('consentBadge: sem data, sem «em …»', () => {
+    assert.equal(consentBadge({ state: 'signed', signed_at: null }).label, 'Assinado');
+    assert.equal(consentBadge({ state: 'sent', sent_at: null }).label, 'Enviado');
+    assert.equal(consentBadge({ state: 'rejected', rejected_at: null }).label, 'Recusado RGPD');
+    assert.equal(consentBadge({ state: 'withdrawn' }).label, 'Retirado RGPD');
+    assert.equal(consentBadge({ state: 'signed', signed_at: '19/11/2026, 11:54' }).label, 'Assinado em 19/11/2026, 11:54');
+});
+
+// validação #1451 (2): email inválido
+test('consentBadge: email inválido tem o seu próprio estado', () => {
+    assert.deepEqual(consentBadge({ state: 'email_invalid' }), { tone: 'no', label: 'Email inválido — corrija o email da pessoa' });
+});
+
+test('assistente: quem não tem email válido não conta nem pede motivo', () => {
+    const people = [
+        { index: 0, email_valid: true },
+        { index: 1, email_valid: false },
+        { index: 2, email_valid: true },
+    ];
+    const entries = { 1: { send: true, reason: '' }, 2: { send: false, reason: '' } };
+    const entryOf = (i) => entries[i] ?? { send: true, reason: '' };
+    assert.equal(rgpdWillSend(people[1], entryOf(1)), false);
+    assert.equal(rgpdRequestCount(people, entryOf), 1);
+    assert.deepEqual(rgpdMissingReasons(people, entryOf).map((p) => p.index), [2]);
+    // validação #1451 (7): em modo de treino nada sai e nada é pedido
+    assert.equal(rgpdRequestCount(people, entryOf, true), 0);
+    assert.deepEqual(rgpdMissingReasons(people, entryOf, true), []);
+});
+
+// validação #1451 (10b, 11)
+test('textos: sem «seguro Seguro», alerta no plural, datas dd/mm/aaaa', () => {
+    assert.equal(insuranceProposalLabel('Seguro de Saúde'), 'proposta de Seguro de Saúde');
+    assert.equal(insuranceProposalLabel('Vida Pleno'), 'proposta de seguro Vida Pleno');
+    assert.equal(insuranceProposalLabel(null), 'proposta de seguro');
+    assert.equal(rejectedAlert(1), 'Uma pessoa recusou ou retirou o consentimento RGPD.');
+    assert.equal(rejectedAlert(2), '2 pessoas recusaram ou retiraram o consentimento RGPD.');
+    assert.equal(displayDate('1985-03-15'), '15/03/1985');
+    assert.equal(displayDate('1985-03-15 00:00:00'), '15/03/1985');
+    assert.equal(displayDate(null), '');
 });

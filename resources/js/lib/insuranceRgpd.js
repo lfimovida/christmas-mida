@@ -1,21 +1,69 @@
 // LF-1113 fase 1b — regras puras do cartão «Consentimento RGPD» de uma proposta de seguro.
 
+// «Assinado em 19/11/2026, 11:54» only when the date came (the coordinator gets none).
+const at = (label, date) => (date ? `${label} em ${date}` : label);
+
 /** Estado do consentimento de uma pessoa → texto + tom do crachá (o mesmo vocabulário da demo). */
 export function consentBadge(person) {
     switch (person?.state) {
         case 'signed':
-            return { tone: 'ok', label: `Assinado em ${person.signed_at}` };
+            return { tone: 'ok', label: at('Assinado', person.signed_at) };
         case 'sent':
-            return { tone: 'sent', label: `Enviado em ${person.sent_at}` };
+            return { tone: 'sent', label: at('Enviado', person.sent_at) };
         case 'rejected':
-            return { tone: 'no', label: `Recusado RGPD em ${person.rejected_at}` };
+            return { tone: 'no', label: at('Recusado RGPD', person.rejected_at) };
         case 'withdrawn':
-            return { tone: 'no', label: `Retirado RGPD em ${person.rejected_at}` };
+            return { tone: 'no', label: at('Retirado RGPD', person.rejected_at) };
+        case 'email_invalid':
+            return { tone: 'no', label: 'Email inválido — corrija o email da pessoa' };
         case 'pending':
             return { tone: 'pending', label: 'Por enviar' };
         default:
             return { tone: 'pending', label: 'Por enviar' };
     }
+}
+
+/**
+ * Wizard: whether the request goes out for this person on submit. A person
+ * without a valid email cannot be sent one, whatever the checkbox said.
+ */
+export function rgpdWillSend(person, entry) {
+    return person?.email_valid !== false && (entry?.send ?? true);
+}
+
+/** Wizard: how many requests go out on submit (never in training mode). */
+export function rgpdRequestCount(people, entryOf, mock = false) {
+    if (mock) return 0;
+    return (people ?? []).filter((person) => rgpdWillSend(person, entryOf(person.index))).length;
+}
+
+/** Wizard: the people whose request is off by choice and who still need a reason. */
+export function rgpdMissingReasons(people, entryOf, mock = false) {
+    if (mock) return [];
+    return (people ?? []).filter((person) => {
+        const entry = entryOf(person.index);
+        return person.email_valid !== false && entry?.send === false && !(entry?.reason ?? '').trim();
+    });
+}
+
+/** «proposta de seguro de Vida», never «proposta de seguro Seguro de Vida». */
+export function insuranceProposalLabel(insuranceType) {
+    const type = (insuranceType ?? '').trim();
+    if (type === '') return 'proposta de seguro';
+    return /^seguro\b/i.test(type) ? `proposta de ${type}` : `proposta de seguro ${type}`;
+}
+
+/** The card's red alert, singular or plural. */
+export function rejectedAlert(count) {
+    return count > 1
+        ? `${count} pessoas recusaram ou retiraram o consentimento RGPD.`
+        : 'Uma pessoa recusou ou retirou o consentimento RGPD.';
+}
+
+/** yyyy-mm-dd (what the date input and the server keep) → dd/mm/aaaa. */
+export function displayDate(value) {
+    const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value ?? ''));
+    return match ? `${match[3]}/${match[2]}/${match[1]}` : value || '';
 }
 
 /** O que o pedido de correção pode enviar: só o que mudou, nome e data de nascimento. */

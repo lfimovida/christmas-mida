@@ -9,6 +9,7 @@ import { router } from "@inertiajs/react";
 import { handleToast } from "@/Components/toast";
 import { saveDraftFromSession } from "@/Utils/draftStorage";
 import { queueVisit, isSkippedVisit, notifyDroppedAction, dismissDroppedAction } from "@/lib/emissionVisitQueue";
+import { rgpdMissingReasons, rgpdRequestCount, rgpdWillSend } from "@/lib/insuranceRgpd";
 
 export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadMandatory = true, importantDocument = null, discardedIdentityDocuments = [], discardedImportantDocument = false, rgpdConsent = null }) {
     const [uploadedFiles, setUploadedFiles] = useState({});
@@ -17,8 +18,11 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
     const rgpdPeople = rgpdConsent?.people ?? [];
     const rgpdEntry = (index) => rgpd[index] ?? { send: true, reason: '' };
     const setRgpdEntry = (index, patch) => setRgpd((prev) => ({ ...prev, [index]: { ...rgpdEntry(index), ...patch } }));
-    const rgpdMissingReason = rgpdPeople.some((person) => !rgpdEntry(person.index).send && !rgpdEntry(person.index).reason.trim());
-    const rgpdRequests = rgpdPeople.filter((person) => rgpdEntry(person.index).send).length;
+    // Training mode (Trainee) never sends anything: no choice, no reason, no count.
+    const rgpdMock = Boolean(rgpdConsent?.mock);
+    const rgpdRequests = rgpdRequestCount(rgpdPeople, rgpdEntry, rgpdMock);
+    // The «no reason» error is shown on the reason field of each person it concerns.
+    const [rgpdErrors, setRgpdErrors] = useState({});
     const [isSubmitting, setIsSubmitting] = useState(false);
     // LF-100561 — the «Ação interrompida» notice belongs to this page.
     useEffect(() => dismissDroppedAction, []);
@@ -81,8 +85,10 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
             // We can add a more sophisticated check here if needed
         }
         
-        if (rgpdMissingReason) {
-            handleToast({ message: 'Indique o motivo para não enviar o pedido de consentimento RGPD.', type: 'error' });
+        const missing = rgpdMissingReasons(rgpdPeople, rgpdEntry, rgpdMock);
+        if (missing.length > 0) {
+            setRgpdErrors(Object.fromEntries(missing.map((person) => [person.index, `Indique o motivo para não enviar o pedido de consentimento RGPD a ${person.name || 'esta pessoa'}.`])));
+            document.getElementById(`rgpd-reason-${missing[0].index}`)?.focus();
             return;
         }
 
@@ -93,7 +99,7 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
         // so the user does not lose the visual state of files they already
         // uploaded (the files themselves stay in the session either way).
         // LF-100561 — after the uploads still in the queue, never cancelling one.
-        queueVisit(() => new Promise((settled) => router.post(route("proposal.insurance-submit"), { is_draft: false, ...(rgpdConsent ? { rgpd: Object.fromEntries(rgpdPeople.map((person) => [person.index, { send: rgpdEntry(person.index).send, reason: rgpdEntry(person.index).reason }])) } : {}) }, {
+        queueVisit(() => new Promise((settled) => router.post(route("proposal.insurance-submit"), { is_draft: false, ...(rgpdConsent ? { rgpd: Object.fromEntries(rgpdPeople.map((person) => [person.index, { send: rgpdWillSend(person, rgpdEntry(person.index)), reason: rgpdEntry(person.index).reason }])) } : {}) }, {
             preserveState: true,
             preserveScroll: true,
             onSuccess: () => {
@@ -190,34 +196,73 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
                         <section className="rounded-2xl border border-neutral-200 bg-white p-5" aria-labelledby="rgpd-consent-heading">
                             <h2 id="rgpd-consent-heading" className="text-base font-bold text-black">Consentimento RGPD</h2>
                             <p className="mt-1 text-sm text-neutral-600">
-                                Cada pessoa recebe um pedido no seu email quando submeter a proposta. Sem o consentimento assinado, a leitura automática do CC fica indisponível depois de submetida.
+                                {rgpdMock
+                                    ? "Em modo de treino nenhum pedido é enviado. Numa proposta real, cada pessoa recebe um pedido no seu email quando a proposta é submetida."
+                                    : "Cada pessoa recebe um pedido no seu email quando submeter a proposta. Sem o consentimento assinado, a leitura automática do CC fica indisponível depois de submetida."}
                             </p>
                             <div className="mt-3 divide-y divide-neutral-200">
                                 {rgpdPeople.map((person) => {
                                     const entry = rgpdEntry(person.index);
                                     const inputId = `rgpd-send-${person.index}`;
+                                    const reasonId = `rgpd-reason-${person.index}`;
+                                    const emailNoteId = `rgpd-email-note-${person.index}`;
+                                    const label = person.name || 'esta pessoa';
+                                    const canSend = person.email_valid !== false;
+                                    const reasonError = rgpdErrors[person.index];
                                     return (
                                         <div key={person.index} className="py-3">
-                                            <div className="flex flex-wrap items-start justify-between gap-3">
-                                                <div className="min-w-0">
+                                            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                                                <div className="min-w-0 sm:flex-1">
                                                     <div className="font-bold text-black">{person.name || 'Pessoa sem nome'}</div>
                                                     <div className="text-xs text-neutral-600">{person.role}{person.role.startsWith('Tomador e') ? ' · um só pedido' : ''}</div>
                                                     <div className="break-all text-sm text-neutral-600">{person.email || 'Sem email'}</div>
-                                                    {!person.email_valid && (
-                                                        <div role="alert" className="mt-1 text-xs font-bold text-warning">Corrija o email no passo da pessoa.</div>
+                                                    {!canSend && (
+                                                        <div id={emailNoteId} role="alert" className="mt-1 text-xs font-bold text-warning">
+                                                            {person.email
+                                                                ? 'Email inválido: o pedido não sai. Corrija o email no passo da pessoa.'
+                                                                : 'Sem email: o pedido não sai. Indique o email no passo da pessoa.'}
+                                                        </div>
                                                     )}
                                                 </div>
-                                                <label htmlFor={inputId} className="flex cursor-pointer items-start gap-2 text-sm text-black">
-                                                    <input id={inputId} type="checkbox" checked={entry.send} onChange={(e) => setRgpdEntry(person.index, { send: e.target.checked })} className="mt-0.5 h-4 w-4 accent-accent" />
-                                                    Enviar o pedido ao submeter
-                                                </label>
-                                            </div>
-                                            {!entry.send && (
-                                                <div className="mt-2">
-                                                    <label htmlFor={`rgpd-reason-${person.index}`} className="text-xs font-bold text-neutral-600">
-                                                        Motivo para não enviar a {person.name || 'esta pessoa'} (fica no histórico)
+                                                {!rgpdMock && (
+                                                    <label htmlFor={inputId} className={`flex shrink-0 items-start gap-2 text-sm ${canSend ? 'cursor-pointer text-black' : 'cursor-not-allowed text-neutral-500'}`}>
+                                                        <input
+                                                            id={inputId}
+                                                            type="checkbox"
+                                                            checked={canSend && entry.send}
+                                                            disabled={!canSend}
+                                                            aria-describedby={canSend ? undefined : emailNoteId}
+                                                            onChange={(e) => {
+                                                                setRgpdEntry(person.index, { send: e.target.checked });
+                                                                if (e.target.checked) setRgpdErrors((prev) => ({ ...prev, [person.index]: undefined }));
+                                                            }}
+                                                            className="mt-0.5 h-4 w-4 accent-accent"
+                                                        />
+                                                        {/* The visible text stays the start of the name (WCAG 2.5.3); the person tells the checkboxes apart. */}
+                                                        <span>Enviar o pedido ao submeter<span className="sr-only"> — {label}</span></span>
                                                     </label>
-                                                    <input id={`rgpd-reason-${person.index}`} type="text" maxLength={255} value={entry.reason} onChange={(e) => setRgpdEntry(person.index, { reason: e.target.value })} placeholder="Ex.: o cliente assina na loja na próxima visita" className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm" />
+                                                )}
+                                            </div>
+                                            {!rgpdMock && canSend && !entry.send && (
+                                                <div className="mt-2">
+                                                    <label htmlFor={reasonId} className="text-xs font-bold text-neutral-600">
+                                                        Motivo para não enviar o pedido a {label} (fica no histórico)
+                                                    </label>
+                                                    <input
+                                                        id={reasonId}
+                                                        type="text"
+                                                        maxLength={255}
+                                                        value={entry.reason}
+                                                        onChange={(e) => {
+                                                            setRgpdEntry(person.index, { reason: e.target.value });
+                                                            if (e.target.value.trim()) setRgpdErrors((prev) => ({ ...prev, [person.index]: undefined }));
+                                                        }}
+                                                        aria-invalid={reasonError ? 'true' : undefined}
+                                                        aria-describedby={reasonError ? `${reasonId}-error` : undefined}
+                                                        placeholder="Ex.: o cliente assina na loja na próxima visita"
+                                                        className={`mt-1 w-full rounded-lg border px-3 py-2 text-sm ${reasonError ? 'border-red-600' : 'border-neutral-300'}`}
+                                                    />
+                                                    {reasonError && <p id={`${reasonId}-error`} className="mt-1 text-xs font-bold text-red-600">{reasonError}</p>}
                                                 </div>
                                             )}
                                         </div>
@@ -225,7 +270,9 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
                                 })}
                             </div>
                             <p className="mt-3 rounded-lg bg-neutral-100 px-3 py-2 text-xs text-neutral-700">
-                                {rgpdRequests} {rgpdRequests === 1 ? 'pedido sai' : 'pedidos saem'} ao submeter, pelo modelo «Pedido de consentimento RGPD (seguro)» das Definições de Email.
+                                {rgpdMock
+                                    ? 'Modo de treino: nenhum pedido sai ao submeter.'
+                                    : `${rgpdRequests} ${rgpdRequests === 1 ? 'pedido sai' : 'pedidos saem'} ao submeter, pelo modelo «Pedido de consentimento RGPD (seguro)» das Configurações de Email.`}
                             </p>
                         </section>
                     )}
