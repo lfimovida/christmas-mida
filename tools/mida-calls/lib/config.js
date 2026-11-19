@@ -69,6 +69,12 @@ export function loadConfig(env = process.env) {
         // the next day (t44 a1 MED-1: a spoofer could otherwise call again and again).
         maxPinFailuresPerDay: 3,
         usageFlushMs: 30_000,
+        // LF-101089: several calls at once (each has its own session, token and engine); the
+        // daily minute cap stays one shared counter on disk.
+        maxConcurrent: int(env.CALLS_MAX_CONCURRENT, 3),
+        // LF-101089: numbers outside the staff allowlist are answered as possible clients
+        // (platform /mida/phone/*: lookup, NIF check, a card-only Mida). Off by default.
+        clientsEnabled: env.CALLS_CLIENTS_ENABLED === '1',
         dailyMinutes: int(env.CALLS_DAILY_MINUTES, 30),
         maxCallSeconds: int(env.CALLS_MAX_CALL_SECONDS, 300),
         silenceHangupSeconds: int(env.CALLS_SILENCE_HANGUP_SECONDS, 45),
@@ -99,6 +105,9 @@ export function loadConfig(env = process.env) {
     };
     // Voice Live speaks 24 kHz PCM; the cascade uses 16 kHz (Azure STT/TTS native).
     cfg.sampleRate = engine === 'voicelive' ? 24000 : 16000;
+    if (cfg.maxConcurrent < 1 || cfg.maxConcurrent > 10) errors.push('CALLS_MAX_CONCURRENT must be 1-10');
+    // The client flow (NIF check, card-only turns) is built on the cascade engine only.
+    if (cfg.clientsEnabled && engine !== 'cascade') errors.push('CALLS_CLIENTS_ENABLED=1 needs CALLS_ENGINE=cascade');
     if (cfg.dailyMinutes < 1 || cfg.dailyMinutes > 600) errors.push('CALLS_DAILY_MINUTES must be 1-600');
     if (cfg.maxCallSeconds < 30 || cfg.maxCallSeconds > 1800) errors.push('CALLS_MAX_CALL_SECONDS must be 30-1800');
 

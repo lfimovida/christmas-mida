@@ -46,3 +46,10 @@ Mida's audio as a WAV; `--stub-platform` answers without the platform. Usage at 
 Say the PIN with pauses («quatro, oito, dois, um, nove, três»): Azure writes it as digits.
 On disk (`usage.json`): today's seconds, written every 30 s during a call, and today's wrong PINs per number.
 Open (LOW-2 of the first review): the worker shares `MIDA_CHANNEL_DOORWAY_KEY` with the OpenClaw doorway; a key per door needs a platform config change (follow-up).
+
+## Clients and several calls (LF-101089)
+- `CALLS_MAX_CONCURRENT` (default 3, 1-10): calls answered at once; the next caller hears busy. The daily minute cap stays one shared counter.
+- `CALLS_CLIENTS_ENABLED=1` (cascade engine only): a number outside `CALLS_ALLOWED_NUMBERS` is a possible client. Before answering, the worker asks the platform (`POST /mida/phone/lookup`); if the platform is off (`MIDA_PHONE_CLIENTS_ENABLED`) or unreachable, the call is not answered. Then: greeting, «últimos quatro algarismos do NIF» (checked by the platform, `/mida/phone/verify`), turns through `/mida/phone/turn`, `/mida/phone/end` on hang-up.
+- Every client caller hears the same steps, known number or not. The worker never receives a name or a process.
+- Platform side: `MIDA_PHONE_CLIENTS_ENABLED`, `MIDA_PHONE_CLIENT_PROCESS_IDS` (empty = none, ids = only those, `*` = all), `MIDA_PHONE_CLIENT_DAILY_TURNS` (60 per number per day), `MIDA_PHONE_OFFICE_CONTACT`, `MIDA_PHONE_CALL_RETENTION_DAYS` (90).
+- Not built yet: the call-back to the number on the process (decision 1 on LF-101089).

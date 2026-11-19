@@ -22,6 +22,7 @@ use Throwable;
  * sent_at ± 300 s, resposta assinada sobre «<nonce>.<corpo>»):
  *
  *  - POST /mida/phone/lookup  {account}                → {match: none|ambiguous|one, call_ref, can_verify}
+ *    (`match` is for the worker's logs only: every caller hears the same steps, known or not)
  *  - POST /mida/phone/verify  {account, call_ref, digits} (últimos 4 do NIF) → {verified, tries_left, locked}
  *  - POST /mida/phone/turn    {account, call_ref, text} → {reply}
  *  - POST /mida/phone/end     {account, call_ref}       → {ok}
@@ -69,7 +70,8 @@ class MidaPhoneController extends Controller
         return $this->signed($key, $nonce, [
             'match' => $found['match'],
             'call_ref' => $call->call_ref,
-            'can_verify' => $found['match'] === MidaPhoneCall::MATCH_ONE && ! self::lockedToday($hash),
+            // Every number is asked for the check (unless locked today), known or not.
+            'can_verify' => ! self::lockedToday($hash),
         ], 200);
     }
 
@@ -88,10 +90,8 @@ class MidaPhoneController extends Controller
         if ($call->verified()) {
             return $this->signed($key, $nonce, ['verified' => true, 'tries_left' => 0, 'locked' => false], 200);
         }
-        if ($call->match !== MidaPhoneCall::MATCH_ONE || $call->proposal_id === null) {
-            // Never says why: an unknown number and a wrong answer look the same.
-            return $this->signed($key, $nonce, ['verified' => false, 'tries_left' => 0, 'locked' => false], 200);
-        }
+        // An unknown or ambiguous number goes through the very same steps below (the same tries,
+        // the same lock): what the caller hears never tells whether the number is on file.
         if (self::lockedToday($hash) || $call->verify_failures >= self::TRIES_PER_CALL) {
             return $this->signed($key, $nonce, ['verified' => false, 'tries_left' => 0, 'locked' => self::lockedToday($hash)], 200);
         }
@@ -104,7 +104,8 @@ class MidaPhoneController extends Controller
 
         // The candidates again, from the number that is calling now, on the call's process only.
         $found = MidaPhoneHolderMatcher::match($e164);
-        $holders = $found['match'] === MidaPhoneCall::MATCH_ONE && (int) $found['proposal']->id === (int) $call->proposal_id
+        $holders = $call->match === MidaPhoneCall::MATCH_ONE && $call->proposal_id !== null
+            && $found['match'] === MidaPhoneCall::MATCH_ONE && (int) $found['proposal']->id === (int) $call->proposal_id
             ? $found['holders'] : [];
         $winner = null;
         foreach ($holders as $holder) {

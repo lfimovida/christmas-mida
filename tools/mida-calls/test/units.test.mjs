@@ -118,7 +118,8 @@ test('guard: allowlist, kind, daily cap on disk, Lisbon day rollover', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mida-calls-guard-'));
     let now = new Date('2026-11-18T22:00:00Z');
     const g = new CallGuard({ allowlist: ['+351912345678'], dailyMinutes: 2, maxCallSeconds: 300, dataDir: dir, now: () => now });
-    assert.deepEqual(g.admit('+351912345678'), { ok: true, number: '+351912345678' });
+    assert.deepEqual(g.admit('+351912345678'), { ok: true, number: '+351912345678', kind: 'staff' });
+    assert.deepEqual(g.admit('+351911111111', 'phoneNumber', { clients: true }), { ok: true, number: '+351911111111', kind: 'client' });
     assert.equal(g.admit('+351911111111').reason, 'not_allowlisted');
     assert.equal(g.admit('8:acs:x', 'communicationUser').reason, 'not_a_phone');
     assert.equal(g.admit(null).reason, 'no_caller_id');
@@ -150,6 +151,43 @@ test('PIN match ignores words around the digits but not extra digits', () => {
 
 test('sentences: short pieces ride with the next', () => {
     assert.deepEqual(sentences('Sim. Tem dois processos em análise. O 5103 está parado.'), ['Sim. Tem dois processos em análise.', 'O 5103 está parado.']);
+});
+
+test('LF-101089 config: CALLS_MAX_CONCURRENT 1-10, default 3; clients need the cascade engine', () => {
+    assert.equal(loadConfig(baseEnv()).maxConcurrent, 3);
+    assert.equal(loadConfig(baseEnv()).clientsEnabled, false);
+    assert.throws(() => loadConfig({ ...baseEnv(), CALLS_MAX_CONCURRENT: '0' }), /CALLS_MAX_CONCURRENT/);
+    assert.throws(() => loadConfig({ ...baseEnv(), CALLS_MAX_CONCURRENT: '11' }), /CALLS_MAX_CONCURRENT/);
+    assert.throws(() => loadConfig({ ...baseEnv(), CALLS_CLIENTS_ENABLED: '1', CALLS_ENGINE: 'voicelive', VOICELIVE_ENDPOINT: 'https://v', VOICELIVE_KEY: 'k' }), /needs CALLS_ENGINE=cascade/);
+});
+
+test('LF-101089 platform client path: lookup/verify/turn/end are signed, carry the call ref, never trust an unsigned answer', async () => {
+    const key = 'doorway-key';
+    const sent = [];
+    const fetchImpl = async (url, init) => {
+        sent.push({ url, body: JSON.parse(init.body), sig: init.headers[SIGNATURE_HEADER], raw: init.body });
+        const path = new URL(url).pathname;
+        const payload = { '/mida/phone/lookup': { match: 'none', call_ref: 'R'.repeat(40), can_verify: true },
+            '/mida/phone/verify': { verified: false, tries_left: 1, locked: false },
+            '/mida/phone/turn': { reply: 'Em termos gerais…' }, '/mida/phone/end': { ok: true } }[path];
+        const raw = JSON.stringify(payload);
+        const nonce = JSON.parse(init.body).nonce;
+        return new Response(raw, { status: 200, headers: { [SIGNATURE_HEADER]: crypto.createHmac('sha256', key).update(`${nonce}.${raw}`).digest('hex') } });
+    };
+    const p = createPlatformClient({ url: 'https://lf', doorwayKey: key, fetchImpl });
+    assert.equal((await p.lookup({ account: '+351939999999' })).call_ref, 'R'.repeat(40));
+    assert.equal((await p.verify({ account: '+351939999999', callRef: 'R'.repeat(40), digits: '1234' })).tries_left, 1);
+    assert.deepEqual(await p.clientTurn({ account: '+351939999999', callRef: 'R'.repeat(40), text: 'olá' }), { reply: 'Em termos gerais…' });
+    await p.end({ account: '+351939999999', callRef: 'R'.repeat(40) });
+    assert.deepEqual(sent.map((x) => new URL(x.url).pathname), ['/mida/phone/lookup', '/mida/phone/verify', '/mida/phone/turn', '/mida/phone/end']);
+    for (const x of sent) {
+        assert.equal(x.body.channel, 'phone');
+        assert.equal(x.sig, crypto.createHmac('sha256', key).update(x.raw).digest('hex'));
+    }
+    assert.equal(sent[1].body.call_ref, 'R'.repeat(40));
+    assert.equal(sent[1].body.digits, '1234');
+    const unsigned = createPlatformClient({ url: 'https://lf', doorwayKey: key, fetchImpl: async () => new Response('{"verified":true}', { status: 200 }) });
+    await assert.rejects(unsigned.verify({ account: '+1', callRef: 'x', digits: '1' }), /not signed/);
 });
 
 test('platform doorway: signed body, phone channel, refuses an unsigned answer', async () => {

@@ -130,7 +130,7 @@ final class MidaPhoneClientTest extends TestCase
         $this->secondProcess('LFS.11.903', '+351 912 345 678');
         [$ambiguous] = $this->phone('lookup');
         $this->assertSame('ambiguous', $ambiguous->json('match'));
-        $this->assertFalse($ambiguous->json('can_verify'));
+        $this->assertTrue($ambiguous->json('can_verify'), 'every number is asked the same, known or not');
 
         $this->assertSame(0, $this->provider->turns());
         $this->assertSame(0, MidaConversation::count());
@@ -208,6 +208,19 @@ final class MidaPhoneClientTest extends TestCase
         // Out of tries on this call: even the right answer is refused now.
         $this->verify($ref, '8913')->assertJson(['verified' => false, 'tries_left' => 0]);
         $this->assertFalse(MidaPhoneCall::where('call_ref', $ref)->first()->verified());
+    }
+
+    public function test_an_unknown_number_hears_exactly_what_a_known_one_with_a_wrong_nif_hears(): void
+    {
+        $known = $this->lookup();
+        $unknown = $this->lookup('+351939999999');
+        foreach (['nove', '0000', '1111', '2222'] as $digits) {
+            $a = $this->verify($known, $digits)->json();
+            $b = $this->verify($unknown, $digits, '+351939999999')->json();
+            $this->assertSame($a, $b, "same answer for «{$digits}»");
+        }
+        [$lookup] = $this->phone('lookup', ['account' => '+351939999999']);
+        $this->assertTrue($lookup->json('can_verify'));
     }
 
     public function test_three_wrong_answers_in_a_day_lock_the_number_across_calls(): void
