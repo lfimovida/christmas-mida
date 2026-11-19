@@ -58,6 +58,9 @@ class InsuranceRgpdConsentTest extends TestCase
         config([
             'services.insurance_rgpd.consent_enabled' => true,
             'services.insurance_rgpd.person_edit_enabled' => true,
+            // LF-1113 alone: with LF-1773 on, the holder's request becomes the
+            // «proposta recebida» message (InsuranceProposalReceivedTest).
+            'services.insurance_contact_consent.enabled' => false,
         ]);
     }
 
@@ -190,31 +193,27 @@ class InsuranceRgpdConsentTest extends TestCase
             ->withSession(['proposal' => ['steps' => $steps, 'current_route' => 'proposal.full-life-insurance-step-1']])
             ->get(route('proposal.insurance-cc-upload'));
 
-        $visit()->assertInertia(fn (AssertableInertia $page) => $page->has('rgpdConsent.people', 1)->where('rgpdConsent.people.0.role', 'Tomador e 1.ª pessoa segura'));
+        $visit()->assertInertia(fn (AssertableInertia $page) => $page->has('rgpdConsent.people', 1)->where('rgpdConsent.people.0.role', 'Tomador e 1.ª pessoa segura')
+            ->where('rgpdConsent.contact', false)->where('contactPreferencesNotice', false));
 
         config(['services.insurance_rgpd.consent_enabled' => false]);
         $visit()->assertInertia(fn (AssertableInertia $page) => $page->where('rgpdConsent', null));
     }
 
-    // Visto desligado exige motivo
-    public function test_turning_a_request_off_needs_a_reason_and_is_logged(): void
+    // LF-1773 (19/11): the request always goes out — a «não enviar» in the payload is ignored.
+    public function test_a_request_turned_off_in_the_payload_is_sent_anyway(): void
     {
         $steps = [
             'proposal.policyholder-question' => ['is_first_insured' => false],
             'proposal.policyholder' => $this->person('Tiago Tomador', '200000001') + ['entity_type' => 'singular'],
             'proposal.first-insured-person' => $this->person('Diana Primeira', '200000002'),
         ];
-        $before = Proposal::count();
-        try {
-            $this->submit($steps, [0 => ['send' => false, 'reason' => ''], 1 => ['send' => true]]);
-        } catch (\Throwable) {
-            // sem proposta nova: o submit recusou
-        }
-        $this->assertSame($before, Proposal::count());
 
-        $proposal = $this->submit($steps, [0 => ['send' => false, 'reason' => 'assina na loja'], 1 => ['send' => true]]);
-        $this->assertSame(1, InsuranceRgpdConsent::where('proposal_id', $proposal->id)->count());
-        $this->assertTrue(DB::table('proposal_status_histories')->where('proposal_id', $proposal->id)->where('description', 'like', '%assina na loja%')->exists());
+        $proposal = $this->submit($steps, [0 => ['send' => false, 'reason' => ''], 1 => ['send' => false, 'reason' => 'assina na loja']]);
+
+        $this->assertSame(2, InsuranceRgpdConsent::where('proposal_id', $proposal->id)->whereNotNull('sent_at')->count());
+        Notification::assertSentOnDemandTimes(InsuranceRgpdConsentRequestNotification::class, 2);
+        $this->assertFalse(DB::table('proposal_status_histories')->where('proposal_id', $proposal->id)->where('description', 'like', '%não enviado%')->exists());
     }
 
     // T4
@@ -473,14 +472,14 @@ class InsuranceRgpdConsentTest extends TestCase
     // revisão #1451 (t40 a2, HIGH): o histórico chega ao Coordenador sem os nomes das pessoas
     public function test_the_status_history_names_roles_never_people(): void
     {
-        // «não enviado» na emissão (o motivo é da equipa) + assinou + recusou + reenviado
-        $proposal = $this->threePeople([0 => ['send' => false, 'reason' => 'assina na loja'], 1 => ['send' => true], 2 => ['send' => true]]);
+        // enviados na emissão (sempre, LF-1773) + assinou + recusou + reenviado
+        $proposal = $this->threePeople();
         $this->sign($this->consentOf($proposal, 'Diana Primeira'));
         $this->post(route('public.insurance-rgpd.reject', ['token' => $this->consentOf($proposal, 'Eduardo Segundo')->token]))->assertRedirect();
         $this->actingAs($this->consultant)->postJson(route('proposal.insurance-rgpd.resend', ['id' => $proposal->id, 'type' => 'policyholder', 'personId' => Policyholder::firstOrFail()->id]))->assertOk();
 
         $lines = DB::table('proposal_status_histories')->where('proposal_id', $proposal->id)->pluck('description')->implode("\n");
-        $this->assertStringContainsString('Pedido de consentimento RGPD não enviado (Tomador): assina na loja', $lines);
+        $this->assertStringContainsString('Pedidos de consentimento RGPD enviados (3)', $lines);
         $this->assertStringContainsString('1.ª pessoa segura assinou o consentimento RGPD', $lines);
         $this->assertStringContainsString('2.ª pessoa segura recusou o consentimento RGPD', $lines);
         $this->assertStringContainsString('Pedido de consentimento RGPD reenviado: Tomador', $lines);
@@ -546,7 +545,7 @@ class InsuranceRgpdConsentTest extends TestCase
     }
 
     // validação #1451 (2): um email que o assistente deixa passar mas que não é válido
-    public function test_a_person_with_an_invalid_email_needs_no_reason_and_reads_email_invalid_on_the_detail(): void
+    public function test_a_person_with_an_invalid_email_reads_email_invalid_on_the_detail(): void
     {
         $steps = [
             'proposal.policyholder-question' => ['is_first_insured' => false],
@@ -554,8 +553,7 @@ class InsuranceRgpdConsentTest extends TestCase
             'proposal.first-insured-person' => ['email' => 'cliente@exemplo'] + $this->person('Diana Primeira', '200000002'),
         ];
 
-        // O visto dela está desligado no assistente: chega «não enviar» sem motivo.
-        $proposal = $this->submit($steps, [0 => ['send' => true], 1 => ['send' => false, 'reason' => '']]);
+        $proposal = $this->submit($steps);
 
         $consent = $this->consentOf($proposal, 'Diana Primeira');
         $this->assertNull($consent->sent_at);
@@ -665,11 +663,7 @@ class InsuranceRgpdConsentTest extends TestCase
         ]]);
 
         $this->get(route('proposal.policyholder'))->assertOk();
-        // LF-1773: the policyholder's step also requires the two contact answers.
-        $holder = $this->person('Tiago Tomador', '200000001') + [
-            'entity_type' => 'singular', 'resides_in_portugal' => 1,
-            'contact_consent_email' => 1, 'contact_consent_whatsapp' => 0,
-        ];
+        $holder = $this->person('Tiago Tomador', '200000001') + ['entity_type' => 'singular', 'resides_in_portugal' => 1];
         $this->post(route('proposal.policyholder-post'), ['email' => 'x@exemplo'] + $holder)
             ->assertSessionHasErrors(['email' => 'O email deve ser um endereço de email válido.']);
         $this->post(route('proposal.policyholder-post'), $holder)->assertSessionHasNoErrors();

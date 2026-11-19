@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { REASON_ERROR, consentBadge, changedPersonFields, reasonIsValid, rgpdWillSend, rgpdRequestCount, rgpdMissingReasons, insuranceProposalLabel, rejectedAlert, displayDate, displayDateTime } from '../../resources/js/lib/insuranceRgpd.js';
+import { REASON_ERROR, consentBadge, changedPersonFields, reasonIsValid, rgpdWillSend, rgpdRequestCount, isHolderLine, insuranceProposalLabel, rejectedAlert, displayDate, displayDateTime } from '../../resources/js/lib/insuranceRgpd.js';
 
 test('consentBadge: um estado por pessoa, com a data certa', () => {
     assert.deepEqual(consentBadge({ state: 'signed', signed_at: '17-11-2026 11:05' }), { tone: 'ok', label: 'Assinado em 17-11-2026 11:05' });
@@ -48,20 +48,23 @@ test('consentBadge: email inválido tem o seu próprio estado', () => {
     assert.deepEqual(consentBadge({ state: 'email_invalid' }), { tone: 'no', label: 'Email inválido — o pedido não saiu' });
 });
 
-test('assistente: quem não tem email válido não conta nem pede motivo', () => {
+test('assistente: o pedido sai sempre, menos a quem não tem email válido (LF-1773)', () => {
     const people = [
-        { index: 0, email_valid: true },
-        { index: 1, email_valid: false },
-        { index: 2, email_valid: true },
+        { index: 0, email_valid: true, role: 'Tomador' },
+        { index: 1, email_valid: false, role: '1.ª pessoa segura' },
+        { index: 2, email_valid: true, role: '2.ª pessoa segura' },
     ];
-    const entries = { 1: { send: true, reason: '' }, 2: { send: false, reason: '' } };
-    const entryOf = (i) => entries[i] ?? { send: true, reason: '' };
-    assert.equal(rgpdWillSend(people[1], entryOf(1)), false);
-    assert.equal(rgpdRequestCount(people, entryOf), 1);
-    assert.deepEqual(rgpdMissingReasons(people, entryOf).map((p) => p.index), [2]);
-    // validação #1451 (7): em modo de treino nada sai e nada é pedido
-    assert.equal(rgpdRequestCount(people, entryOf, true), 0);
-    assert.deepEqual(rgpdMissingReasons(people, entryOf, true), []);
+    assert.equal(rgpdWillSend(people[0]), true);
+    assert.equal(rgpdWillSend(people[1]), false);
+    assert.equal(rgpdRequestCount(people), 2);
+    // validação #1451 (7): em modo de treino nada sai
+    assert.equal(rgpdRequestCount(people, true), 0);
+});
+
+test('assistente: a linha do tomador (também «Tomador e 1.ª pessoa segura»)', () => {
+    assert.equal(isHolderLine({ role: 'Tomador' }), true);
+    assert.equal(isHolderLine({ role: 'Tomador e 1.ª pessoa segura' }), true);
+    assert.equal(isHolderLine({ role: '2.ª pessoa segura' }), false);
 });
 
 // validação #1451 (10b, 11)

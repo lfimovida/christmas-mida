@@ -3,18 +3,26 @@
 namespace Tests\Feature;
 
 use App\Models\ClientContactConsent;
+use App\Models\InsuranceRgpdConsent;
+use App\Models\WhatsAppMessage;
+use App\Notifications\InsuranceProposalReceivedClientNotification;
+use App\Notifications\InsuranceRgpdConsentRequestNotification;
+use App\Services\WhatsAppService;
 use App\Models\Policyholder;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
 /**
  * LF-1773 — the emission wizard asks the consultant, on the policyholder's own
- * step, whether the client authorises email and WhatsApp; both answers are
- * required and saved as the first history rows when the proposal is issued.
+ * step, whether the client accepts WhatsApp messages (required; email is not
+ * asked: it counts as authorised until the client answers, 19/11) and saves
+ * it as the first history row when the proposal is issued.
  */
 class InsuranceContactConsentWizardTest extends TestCase
 {
@@ -40,39 +48,44 @@ class InsuranceContactConsentWizardTest extends TestCase
         DB::table('family_relationships')->insertOrIgnore(['id' => 1, 'name' => 'O próprio', 'rv_code' => 'P']);
         // The identity documents are not what this card tests.
         \App\Models\GeneralSetting::setValue('cc_upload_mandatory', false);
+
+        // The wizard of LF-1773 alone: the RGPD request and the «proposta
+        // recebida» message are InsuranceProposalReceivedTest's.
+        config([
+            'services.insurance_contact_consent.enabled' => true,
+            'services.insurance_rgpd.consent_enabled' => false,
+        ]);
+        Notification::fake();
     }
 
-    // ---- the holder's step refuses without both answers --------------------
+    // ---- the holder's step: one WhatsApp question ---------------------------
 
-    public function test_the_holder_step_refuses_without_both_answers(): void
+    public function test_the_holder_step_refuses_without_the_whatsapp_answer_and_asks_nothing_about_email(): void
     {
         $this->startWizard(firstInsured: false, upTo: 'proposal.policyholder');
 
         $this->post(route('proposal.policyholder-post'), $this->person('Tiago Tomador', '300000001') + ['entity_type' => 'singular', 'resides_in_portugal' => 1])
-            ->assertSessionHasErrors([
-                'contact_consent_email' => 'Responde às duas perguntas para continuar.',
-                'contact_consent_whatsapp' => 'Responde às duas perguntas para continuar.',
-            ]);
-
-        $this->post(route('proposal.policyholder-post'), $this->person('Tiago Tomador', '300000001') + ['entity_type' => 'singular', 'resides_in_portugal' => 1, 'contact_consent_email' => true])
-            ->assertSessionHasErrors(['contact_consent_whatsapp'])
+            ->assertSessionHasErrors(['contact_consent_whatsapp' => 'Responde à pergunta do WhatsApp para continuar.'])
             ->assertSessionDoesntHaveErrors(['contact_consent_email']);
+
+        // An email answer sent anyway is not kept: email is not asked any more.
+        $this->post(route('proposal.policyholder-post'), $this->person('Tiago Tomador', '300000001') + [
+            'entity_type' => 'singular', 'resides_in_portugal' => 1, 'contact_consent_email' => false, 'contact_consent_whatsapp' => true,
+        ])->assertSessionHasNoErrors();
+        $this->assertArrayNotHasKey('contact_consent_email', session('proposal')['steps']['proposal.policyholder']);
     }
 
-    public function test_the_holder_step_keeps_the_answers_for_the_way_back(): void
+    public function test_the_holder_step_keeps_the_answer_for_the_way_back_and_says_it_asks(): void
     {
         $this->startWizard(firstInsured: false, upTo: 'proposal.policyholder');
+        $this->get(route('proposal.policyholder'))->assertInertia(fn ($page) => $page->where('asksContactConsent', true));
 
         $this->post(route('proposal.policyholder-post'), $this->person('Tiago Tomador', '300000001') + [
-            'entity_type' => 'singular', 'resides_in_portugal' => 1, 'contact_consent_email' => true, 'contact_consent_whatsapp' => false,
+            'entity_type' => 'singular', 'resides_in_portugal' => 1, 'contact_consent_whatsapp' => false,
         ])->assertRedirect(route('proposal.first-insured-person'))->assertSessionHasNoErrors();
 
-        $step = session('proposal')['steps']['proposal.policyholder'];
-        $this->assertTrue($step['contact_consent_email']);
-        $this->assertFalse($step['contact_consent_whatsapp']);
-
+        $this->assertFalse(session('proposal')['steps']['proposal.policyholder']['contact_consent_whatsapp']);
         $this->get(route('proposal.policyholder'))->assertOk()->assertInertia(fn ($page) => $page
-            ->where('stepData.contact_consent_email', true)
             ->where('stepData.contact_consent_whatsapp', false));
     }
 
@@ -84,62 +97,81 @@ class InsuranceContactConsentWizardTest extends TestCase
             'entity_type' => 'company', 'name' => 'Empresa Teste, Lda', 'taxpayer_number' => '500000000',
             'email' => 'empresa@example.invalid', 'phone_number' => '910000000', 'address' => 'Rua 1', 'zip_code' => '1000-001',
             'resides_in_portugal' => 1,
-        ])->assertSessionHasErrors(['contact_consent_email', 'contact_consent_whatsapp']);
+        ])->assertSessionHasErrors(['contact_consent_whatsapp' => 'Responde à pergunta do WhatsApp para continuar.']);
     }
 
     /** Holder = first insured: the «tomador» step is skipped, so the first insured person's step asks. */
     public function test_when_the_holder_is_the_first_insured_person_that_step_asks(): void
     {
         $this->startWizard(firstInsured: true, upTo: 'proposal.first-insured-person');
+        $this->get(route('proposal.first-insured-person'))->assertInertia(fn ($page) => $page->where('asksContactConsent', true));
 
         $this->post(route('proposal.first-insured-person-post'), $this->insuredForm('Diana Primeira', '300000002'))
-            ->assertSessionHasErrors(['contact_consent_email', 'contact_consent_whatsapp']);
+            ->assertSessionHasErrors(['contact_consent_whatsapp']);
     }
 
     /** A first insured person who is not the holder is not asked (the holder's step was). */
     public function test_an_insured_person_who_is_not_the_holder_is_not_asked(): void
     {
         $this->startWizard(firstInsured: false, upTo: 'proposal.first-insured-person');
+        $this->get(route('proposal.first-insured-person'))->assertInertia(fn ($page) => $page->where('asksContactConsent', false));
 
         $this->post(route('proposal.first-insured-person-post'), $this->insuredForm('Diana Primeira', '300000002'))
             ->assertSessionHasNoErrors();
-        $this->assertArrayNotHasKey('contact_consent_email', session('proposal')['steps']['proposal.first-insured-person']);
+        $this->assertArrayNotHasKey('contact_consent_whatsapp', session('proposal')['steps']['proposal.first-insured-person']);
     }
 
-    // ---- issuing the proposal records the answers --------------------------
-
-    public function test_issuing_records_the_consultants_answers_on_the_separate_holder(): void
+    /** Flag off = main: no question, no error, nothing recorded on issue. */
+    public function test_with_the_flag_off_nothing_is_asked_or_recorded(): void
     {
-        $this->startWizard(firstInsured: false, upTo: 'proposal.insurance-cc-upload', holderConsent: ['contact_consent_email' => true, 'contact_consent_whatsapp' => false]);
+        config(['services.insurance_contact_consent.enabled' => false]);
+        $this->startWizard(firstInsured: false, upTo: 'proposal.policyholder');
+        $this->get(route('proposal.policyholder'))->assertInertia(fn ($page) => $page->where('asksContactConsent', false));
+
+        $this->post(route('proposal.policyholder-post'), $this->person('Tiago Tomador', '300000001') + ['entity_type' => 'singular', 'resides_in_portugal' => 1])
+            ->assertSessionHasNoErrors();
+
+        $this->startWizard(firstInsured: false, upTo: 'proposal.insurance-cc-upload', holderConsent: ['contact_consent_whatsapp' => true]);
+        $this->post(route('proposal.insurance-submit'))->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertSame(0, ClientContactConsent::count());
+    }
+
+    // ---- issuing the proposal records the answer ---------------------------
+
+    public function test_issuing_records_only_the_whatsapp_answer_and_email_counts_as_authorised(): void
+    {
+        $this->startWizard(firstInsured: false, upTo: 'proposal.insurance-cc-upload', holderConsent: ['contact_consent_whatsapp' => false]);
 
         $this->post(route('proposal.insurance-submit'))->assertRedirect()->assertSessionHasNoErrors();
 
         $holder = Policyholder::sole();
         $this->assertSame('Tiago Tomador', $holder->name);
-        $this->assertSame(['email' => true, 'whatsapp' => false], ClientContactConsent::currentFor($holder));
+        $this->assertSame(['email' => null, 'whatsapp' => false], ClientContactConsent::currentFor($holder));
+        $this->assertSame(['email' => true, 'whatsapp' => false], ClientContactConsent::startingAnswersFor($holder));
+        $this->assertSame(1, ClientContactConsent::count(), 'one whatsapp row, no email row');
         $this->assertDatabaseHas('client_contact_consents', [
             'consentable_id' => $holder->id,
-            'channel' => 'email',
-            'granted' => true,
+            'channel' => 'whatsapp',
+            'granted' => false,
             'source' => ClientContactConsent::SOURCE_CONSULTANT_DECLARED,
-            'consent_text' => 'O cliente autoriza ser contactado por email sobre esta proposta?',
+            'consent_text' => 'O cliente aceita receber mensagens da L&F por WhatsApp?',
             'recorded_by' => $this->consultant->id,
         ]);
     }
 
-    public function test_issuing_records_the_answers_when_the_holder_is_the_first_insured_person(): void
+    public function test_issuing_records_the_answer_when_the_holder_is_the_first_insured_person(): void
     {
-        $this->startWizard(firstInsured: true, upTo: 'proposal.insurance-cc-upload', holderConsent: ['contact_consent_email' => false, 'contact_consent_whatsapp' => true]);
+        $this->startWizard(firstInsured: true, upTo: 'proposal.insurance-cc-upload', holderConsent: ['contact_consent_whatsapp' => true]);
 
         $this->post(route('proposal.insurance-submit'))->assertRedirect()->assertSessionHasNoErrors();
 
         $holder = Policyholder::sole();
         $this->assertSame('Diana Primeira', $holder->name);
-        $this->assertSame(['email' => false, 'whatsapp' => true], ClientContactConsent::currentFor($holder));
-        $this->assertSame(2, ClientContactConsent::count(), 'only the holder is recorded, not the other insured people');
+        $this->assertSame(['email' => null, 'whatsapp' => true], ClientContactConsent::currentFor($holder));
+        $this->assertSame(1, ClientContactConsent::count(), 'only the holder is recorded, not the other insured people');
     }
 
-    /** A draft saved before LF-1773 has no answers: issued as «por perguntar», nothing invented. */
+    /** A draft saved before LF-1773 has no answer: issued as «por perguntar», nothing invented. */
     public function test_an_old_draft_without_answers_is_issued_as_not_asked(): void
     {
         $this->startWizard(firstInsured: false, upTo: 'proposal.insurance-cc-upload');
@@ -148,6 +180,287 @@ class InsuranceContactConsentWizardTest extends TestCase
 
         $this->assertSame(['email' => null, 'whatsapp' => null], ClientContactConsent::currentFor(Policyholder::sole()));
         $this->assertSame(0, ClientContactConsent::count());
+    }
+
+    // ---- on submit: the holder's ONE message (§3) --------------------------
+
+    public function test_the_holder_gets_one_combined_message_and_the_insured_person_the_plain_request(): void
+    {
+        $this->rgpdOn();
+        $this->startWizard(firstInsured: false, upTo: 'proposal.insurance-cc-upload', holderConsent: ['contact_consent_whatsapp' => false]);
+
+        $this->post(route('proposal.insurance-submit'))->assertRedirect()->assertSessionHasNoErrors();
+
+        $holder = Policyholder::sole();
+        $holderConsent = InsuranceRgpdConsent::whereNotNull('policyholder_id')->sole();
+        $this->assertNotNull($holderConsent->sent_at, 'the holder card reads «Enviado em …»');
+        Notification::assertSentOnDemandTimes(InsuranceProposalReceivedClientNotification::class, 1);
+        Notification::assertSentOnDemand(InsuranceProposalReceivedClientNotification::class, function ($n, $channels, $notifiable) use ($holder, $holderConsent) {
+            $data = $n->logData();
+
+            return $notifiable->routes['mail'] === $holder->email
+                && $data['consent_url'] === route('public.insurance-rgpd.show', ['token' => $holderConsent->token])
+                && $data['with_rgpd'] === true
+                && $data['first_name'] === 'Tiago'
+                && $data['proposal_number'] === 'Nº ' . $holderConsent->proposal_id
+                && $n->toMail($notifiable)->subject === 'A tua proposta de seguro foi recebida — falta um passo';
+        });
+        // The insured person: the plain RGPD request, as before; the holder: never the plain one.
+        Notification::assertSentOnDemandTimes(InsuranceRgpdConsentRequestNotification::class, 1);
+        Notification::assertSentOnDemand(InsuranceRgpdConsentRequestNotification::class, fn ($n, $c, $notifiable) => $notifiable->routes['mail'] === 'titular.300000002@example.invalid');
+    }
+
+    public function test_a_holder_who_is_the_first_insured_person_gets_a_single_message(): void
+    {
+        $this->rgpdOn();
+        $this->startWizard(firstInsured: true, upTo: 'proposal.insurance-cc-upload', holderConsent: ['contact_consent_whatsapp' => true]);
+
+        $this->post(route('proposal.insurance-submit'))->assertRedirect()->assertSessionHasNoErrors();
+
+        Notification::assertSentOnDemandTimes(InsuranceProposalReceivedClientNotification::class, 1);
+        Notification::assertNotSentTo(new \Illuminate\Notifications\AnonymousNotifiable, InsuranceRgpdConsentRequestNotification::class);
+        $this->assertSame(1, InsuranceRgpdConsent::count());
+    }
+
+    public function test_a_company_holder_gets_the_contact_page_variant(): void
+    {
+        $this->rgpdOn();
+        $this->startWizard(firstInsured: false, upTo: 'proposal.insurance-cc-upload', holderConsent: ['entity_type' => 'company', 'name' => 'Empresa Teste, Lda', 'contact_consent_whatsapp' => false]);
+
+        $this->post(route('proposal.insurance-submit'))->assertRedirect()->assertSessionHasNoErrors();
+
+        $holder = Policyholder::sole();
+        $this->assertSame(64, strlen((string) $holder->contact_preferences_token));
+        Notification::assertSentOnDemand(InsuranceProposalReceivedClientNotification::class, function ($n, $channels, $notifiable) use ($holder) {
+            $data = $n->logData();
+            $html = view('emails.notifications.insurance-proposal-received-client', ['data' => $data, 'relatedModel' => null, 'notifiable' => null])->render();
+
+            return $notifiable->routes['mail'] === $holder->email
+                && $data['consent_url'] === route('public.contact-preferences.show', ['token' => $holder->contact_preferences_token])
+                && $data['with_rgpd'] === false
+                && str_contains($html, 'Escolher como prefiro ser contactado')
+                && str_contains($html, 'precisamos que nos digas como preferes ser contactado (email, WhatsApp ou os dois).')
+                && ! str_contains($html, 'autorizares o seu tratamento');
+        });
+        // The insured person still gets the plain request.
+        Notification::assertSentOnDemandTimes(InsuranceRgpdConsentRequestNotification::class, 1);
+    }
+
+    public function test_with_the_rgpd_flag_off_the_holder_gets_the_contact_page_variant(): void
+    {
+        $this->startWizard(firstInsured: true, upTo: 'proposal.insurance-cc-upload', holderConsent: ['contact_consent_whatsapp' => true]);
+
+        $this->post(route('proposal.insurance-submit'))->assertRedirect()->assertSessionHasNoErrors();
+
+        $this->assertSame(0, InsuranceRgpdConsent::count());
+        Notification::assertSentOnDemand(InsuranceProposalReceivedClientNotification::class, fn ($n) => $n->logData()['with_rgpd'] === false
+            && str_contains($n->logData()['consent_url'], '/publico/contacto/'));
+    }
+
+    /** Flag off = main: the holder gets the plain RGPD request, no new email, no WhatsApp. */
+    public function test_with_the_contact_flag_off_the_holder_gets_the_plain_rgpd_request(): void
+    {
+        $this->rgpdOn();
+        $this->whatsAppOn();
+        config(['services.insurance_contact_consent.enabled' => false]);
+        $this->startWizard(firstInsured: true, upTo: 'proposal.insurance-cc-upload', holderConsent: ['contact_consent_whatsapp' => true]);
+
+        $this->post(route('proposal.insurance-submit'))->assertRedirect()->assertSessionHasNoErrors();
+
+        Notification::assertSentOnDemandTimes(InsuranceRgpdConsentRequestNotification::class, 1);
+        Notification::assertNotSentTo(new \Illuminate\Notifications\AnonymousNotifiable, InsuranceProposalReceivedClientNotification::class);
+        Http::assertNothingSent();
+        $this->assertNull(Policyholder::sole()->contact_preferences_token);
+    }
+
+    public function test_the_whatsapp_goes_with_the_opt_in_from_the_insurance_sender_with_the_link_as_button(): void
+    {
+        $this->rgpdOn();
+        $this->whatsAppOn();
+        $this->startWizard(firstInsured: true, upTo: 'proposal.insurance-cc-upload', holderConsent: ['contact_consent_whatsapp' => true]);
+
+        $this->post(route('proposal.insurance-submit'))->assertRedirect()->assertSessionHasNoErrors();
+
+        $token = InsuranceRgpdConsent::sole()->token;
+        $proposalId = InsuranceRgpdConsent::sole()->proposal_id;
+        Http::assertSentCount(1);
+        Http::assertSent(function ($request) use ($token, $proposalId) {
+            $components = collect($request['template']['components']);
+
+            return str_contains($request->url(), '/insurance-sender-id/messages')
+                && $request['template']['name'] === 'lf_insurance_received'
+                && $components->firstWhere('type', 'body')['parameters'] === [
+                    ['type' => 'text', 'text' => 'Diana'],
+                    ['type' => 'text', 'text' => 'Seguro de Vida Pleno'],
+                    ['type' => 'text', 'text' => 'Nº ' . $proposalId],
+                    ['type' => 'text', 'text' => 'Consultora Teste'],
+                ]
+                && $components->firstWhere('type', 'button') === [
+                    'type' => 'button', 'sub_type' => 'url', 'index' => '0',
+                    'parameters' => [['type' => 'text', 'text' => 'rgpd-seguro/' . $token]],
+                ];
+        });
+        $this->assertSame('sent', WhatsAppMessage::sole()->status);
+        $this->assertSame('insurance_proposal_received_client', WhatsAppMessage::sole()->type_key);
+    }
+
+    public function test_without_the_whatsapp_opt_in_nothing_goes_to_meta(): void
+    {
+        $this->rgpdOn();
+        $this->whatsAppOn();
+        $this->startWizard(firstInsured: true, upTo: 'proposal.insurance-cc-upload', holderConsent: ['contact_consent_whatsapp' => false]);
+
+        $this->post(route('proposal.insurance-submit'))->assertRedirect()->assertSessionHasNoErrors();
+
+        Http::assertNothingSent();
+        $this->assertSame(0, WhatsAppMessage::count());
+        Notification::assertSentOnDemandTimes(InsuranceProposalReceivedClientNotification::class, 1);
+    }
+
+    /** Test environments: the same allow-list as credit (WhatsAppService::resolveRecipient). */
+    public function test_on_a_test_environment_a_number_off_the_allowed_list_is_not_delivered(): void
+    {
+        $this->rgpdOn();
+        $this->whatsAppOn();
+        config(['services.whatsapp.dev_guard' => true, 'services.whatsapp.dev_allowed_recipients' => '', 'services.whatsapp.dev_override_recipient' => null]);
+        $this->startWizard(firstInsured: true, upTo: 'proposal.insurance-cc-upload', holderConsent: ['contact_consent_whatsapp' => true]);
+
+        $this->post(route('proposal.insurance-submit'))->assertRedirect()->assertSessionHasNoErrors();
+
+        Http::assertNothingSent();
+        $row = WhatsAppMessage::sole();
+        $this->assertSame(WhatsAppService::STATUS_NOT_SENT_TEST, $row->status);
+        $this->assertSame('insurance_proposal_received_client', $row->type_key);
+    }
+
+    public function test_reenviar_pedido_on_the_holders_row_resends_the_combined_message(): void
+    {
+        $this->rgpdOn();
+        $this->whatsAppOn();
+        $this->startWizard(firstInsured: true, upTo: 'proposal.insurance-cc-upload', holderConsent: ['contact_consent_whatsapp' => true]);
+        $this->post(route('proposal.insurance-submit'))->assertRedirect();
+        $consent = InsuranceRgpdConsent::sole();
+        $this->consultant->forceFill(['can_access_insurance' => true])->save();
+
+        $this->actingAs($this->consultant)
+            ->postJson(route('proposal.insurance-rgpd.resend', ['id' => $consent->proposal_id, 'type' => 'policyholder', 'personId' => $consent->policyholder_id]))
+            ->assertOk();
+
+        Notification::assertSentOnDemandTimes(InsuranceProposalReceivedClientNotification::class, 2);
+        Notification::assertNotSentTo(new \Illuminate\Notifications\AnonymousNotifiable, InsuranceRgpdConsentRequestNotification::class);
+        Http::assertSentCount(2);
+    }
+
+    // ---- «Carregar CC» block (§2) -------------------------------------------
+
+    public function test_the_cc_upload_block_announces_the_holder_choice_or_the_contact_email(): void
+    {
+        $this->rgpdOn();
+        $this->startWizard(firstInsured: true, upTo: 'proposal.insurance-cc-upload');
+        $this->get(route('proposal.insurance-cc-upload'))->assertInertia(fn ($page) => $page
+            ->where('rgpdConsent.contact', true)->where('contactPreferencesNotice', false));
+
+        config(['services.insurance_rgpd.consent_enabled' => false]);
+        $this->get(route('proposal.insurance-cc-upload'))->assertInertia(fn ($page) => $page
+            ->where('rgpdConsent', null)->where('contactPreferencesNotice', true));
+
+        config(['services.insurance_contact_consent.enabled' => false]);
+        $this->get(route('proposal.insurance-cc-upload'))->assertInertia(fn ($page) => $page->where('contactPreferencesNotice', false));
+    }
+
+    // ---- the holder's RGPD page: «Como prefere ser contactado?» (§4) --------
+
+    public function test_the_holders_rgpd_page_carries_the_contact_section_in_every_state(): void
+    {
+        $this->rgpdOn();
+        $this->startWizard(firstInsured: false, upTo: 'proposal.insurance-cc-upload', holderConsent: ['contact_consent_whatsapp' => false]);
+        $this->post(route('proposal.insurance-submit'))->assertRedirect();
+        $holderToken = InsuranceRgpdConsent::whereNotNull('policyholder_id')->sole()->token;
+        $insuredToken = InsuranceRgpdConsent::whereNotNull('insured_person_id')->sole()->token;
+
+        $this->get(route('public.insurance-rgpd.show', ['token' => $holderToken]))->assertOk()->assertInertia(fn ($page) => $page
+            ->where('state', 'pending')
+            ->where('contact.answers.email', true)
+            ->where('contact.answers.whatsapp', false)
+            ->where('contact.questions.email', 'Aceita ser contactado(a) por email sobre o seu seguro?')
+            ->where('contact.email', fn ($masked) => str_contains((string) $masked, '***')));
+        $this->get(route('public.insurance-rgpd.show', ['token' => $insuredToken]))->assertInertia(fn ($page) => $page->where('contact', null));
+
+        // Refused RGPD: the section is still there, independent of that answer.
+        $this->post(route('public.insurance-rgpd.reject', ['token' => $holderToken]))->assertRedirect();
+        $this->get(route('public.insurance-rgpd.show', ['token' => $holderToken]))->assertInertia(fn ($page) => $page
+            ->where('state', 'rejected')->where('contact.answers.email', true));
+
+        config(['services.insurance_contact_consent.enabled' => false]);
+        $this->get(route('public.insurance-rgpd.show', ['token' => $holderToken]))->assertInertia(fn ($page) => $page->where('contact', null));
+        $this->post(route('public.insurance-rgpd.contact', ['token' => $holderToken]), ['email' => true, 'whatsapp' => true])->assertNotFound();
+    }
+
+    public function test_saving_on_the_rgpd_page_records_client_rows_and_both_no_needs_the_confirmation(): void
+    {
+        $this->rgpdOn();
+        \App\Models\ProposalStatus::forceCreate(['name' => 'Cancelada', 'slug' => 'insurance-cancelled', 'business_sector_id' => 1]);
+        $this->startWizard(firstInsured: true, upTo: 'proposal.insurance-cc-upload', holderConsent: ['contact_consent_whatsapp' => false]);
+        $this->post(route('proposal.insurance-submit'))->assertRedirect();
+        $consent = InsuranceRgpdConsent::sole();
+        $holder = Policyholder::sole();
+
+        $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.5'])
+            ->post(route('public.insurance-rgpd.contact', ['token' => $consent->token]), ['email' => false, 'whatsapp' => true])
+            ->assertRedirect(route('public.insurance-rgpd.show', ['token' => $consent->token]))
+            ->assertSessionHas('insurance_rgpd_contact_saved_at');
+        $this->assertSame(['email' => false, 'whatsapp' => true], ClientContactConsent::currentFor($holder));
+        $this->assertDatabaseHas('client_contact_consents', [
+            'consentable_id' => $holder->id, 'channel' => 'email', 'granted' => false, 'source' => 'client_page',
+            'consent_text' => 'Aceita ser contactado(a) por email sobre o seu seguro?', 'ip' => '203.0.113.5',
+        ]);
+        // The RGPD answer is untouched.
+        $this->assertTrue($consent->fresh()->isPending());
+
+        $this->postJson(route('public.insurance-rgpd.contact', ['token' => $consent->token]), ['email' => false, 'whatsapp' => false])
+            ->assertStatus(422)
+            ->assertJsonPath('errors.contact.0', 'Tem de manter pelo menos uma forma de contacto. Sem email nem WhatsApp, a sua proposta de seguro será cancelada automaticamente.');
+        $this->assertFalse(ClientContactConsent::refusedAll($holder));
+
+        $this->post(route('public.insurance-rgpd.contact', ['token' => $consent->token]), ['email' => false, 'whatsapp' => false, 'confirm_none' => true])
+            ->assertSessionHas('insurance_rgpd_contact_cancelled', true);
+        $this->assertSame('insurance-cancelled', \App\Models\Proposal::find($consent->proposal_id)->status->slug);
+        $this->get(route('public.insurance-rgpd.show', ['token' => $consent->token]))->assertInertia(fn ($page) => $page->where('contact.proposalCancelled', true));
+    }
+
+    public function test_the_combined_email_says_both_things_and_the_button_label(): void
+    {
+        $html = view('emails.notifications.insurance-proposal-received-client', ['data' => [
+            'first_name' => 'Ana', 'consultant_name' => 'Rui', 'insurance_type' => 'Seguro de Vida', 'proposal_number' => 'Nº 12',
+            'with_rgpd' => true, 'consent_url' => 'https://lf.test/publico/rgpd-seguro/abc',
+        ], 'relatedModel' => null, 'notifiable' => null])->render();
+
+        $this->assertStringContainsString('Olá, Ana.', $html);
+        $this->assertStringContainsString('O teu consultor Rui submeteu hoje a tua proposta de <strong>Seguro de Vida</strong> (Nº 12).', $html);
+        $this->assertStringContainsString('confirmares os teus dados e autorizares o seu tratamento, e dizeres-nos como preferes ser contactado (email, WhatsApp ou os dois).', $html);
+        $this->assertStringContainsString('Confirmar e autorizar', $html);
+        $this->assertStringContainsString('Quando a apólice estiver ativa, avisamos-te.', $html);
+        $this->assertStringContainsString('https://lf.test/publico/rgpd-seguro/abc', $html);
+    }
+
+    private function rgpdOn(): void
+    {
+        config(['services.insurance_rgpd.consent_enabled' => true]);
+    }
+
+    /** WhatsApp on, the type routed through it, Meta faked; the insurance sender is its own id. */
+    private function whatsAppOn(): void
+    {
+        \App\Models\GeneralSetting::updateOrCreate(['key' => 'whatsapp_enabled'], ['value' => 'true', 'type' => 'boolean']);
+        config([
+            'services.whatsapp.phone_number_id' => 'default-sender-id',
+            'services.whatsapp.insurance_phone_number_id' => 'insurance-sender-id',
+            'services.whatsapp.token' => 'EAAtest',
+            'services.whatsapp.templates.insurance_proposal_received_client' => 'lf_insurance_received',
+        ]);
+        \App\Models\EmailNotificationSetting::whereHas('notificationType', fn ($q) => $q->where('key', 'insurance_proposal_received_client'))
+            ->update(['channel' => 'both']);
+        Http::fake(['graph.facebook.com/*' => Http::response(['messages' => [['id' => 'wamid.X']]], 200)]);
     }
 
     // ---- helpers -----------------------------------------------------------
@@ -207,7 +520,7 @@ class InsuranceContactConsentWizardTest extends TestCase
             'insured_amount' => 50000,
             'selected_coverages' => [],
         ];
-        $all[$holderStep] += $holderConsent;
+        $all[$holderStep] = $holderConsent + $all[$holderStep];
 
         $order = array_keys($all);
         $cut = array_search($upTo, $order, true);

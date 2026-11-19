@@ -39,6 +39,7 @@ class InsuranceContactConsentTest extends TestCase
         Role::findOrCreate('CEO', 'web');
         BusinessSector::firstOrCreate(['id' => 1], ['name' => 'Seguros', 'slug' => 'seguros']);
         $this->seedClientEmailType();
+        config(['services.insurance_contact_consent.enabled' => true]);
     }
 
     // ---- the email rule, on the production call site ---------------------
@@ -87,13 +88,38 @@ class InsuranceContactConsentTest extends TestCase
         ]);
     }
 
-    /** Proposals created before LF-1773 have no answer: the email goes out as before, without the link. */
-    public function test_a_proposal_never_asked_sends_as_before_without_the_link(): void
+    /**
+     * 19/11: a client who never answered on email (old proposals, and new
+     * ones where only WhatsApp was declared) also gets the link — email is
+     * authorised by default, and the email is a second chance to choose.
+     */
+    public function test_a_client_who_never_answered_email_gets_the_email_with_the_link(): void
     {
         Notification::fake();
         [$proposal, $approved, $holder] = $this->insuranceProposalReadyForApproval();
+        ClientContactConsent::record($holder, ['whatsapp' => false], ClientContactConsent::SOURCE_CONSULTANT_DECLARED, ClientContactConsent::WIZARD_QUESTIONS);
 
         $this->approve($proposal, $approved, '700003');
+
+        $token = $holder->fresh()->contact_preferences_token;
+        $this->assertSame(64, strlen((string) $token));
+        Notification::assertSentOnDemand(
+            PolicyCreatedClientNotification::class,
+            fn ($notification, $channels, $notifiable) => $notifiable->routes['mail'] === self::CLIENT_EMAIL
+                && $notification->logData()['contact_preferences_url'] === route('public.contact-preferences.show', ['token' => $token])
+        );
+        $this->assertDatabaseHas('insurance_client_email_logs', ['policyholder_id' => $holder->id, 'status' => InsuranceClientEmailLog::STATUS_SENT]);
+    }
+
+    /** Flag off = main: the email goes out as before, no link, nothing held back, nothing logged. */
+    public function test_with_the_flag_off_the_policy_email_is_as_before(): void
+    {
+        config(['services.insurance_contact_consent.enabled' => false]);
+        Notification::fake();
+        [$proposal, $approved, $holder] = $this->insuranceProposalReadyForApproval();
+        $this->answer($holder, email: false, whatsapp: false);
+
+        $this->approve($proposal, $approved, '700009');
 
         Notification::assertSentOnDemand(
             PolicyCreatedClientNotification::class,
@@ -101,7 +127,8 @@ class InsuranceContactConsentTest extends TestCase
                 && ! array_key_exists('contact_preferences_url', $notification->logData())
         );
         $this->assertNull($holder->fresh()->contact_preferences_token);
-        $this->assertDatabaseHas('insurance_client_email_logs', ['policyholder_id' => $holder->id, 'status' => InsuranceClientEmailLog::STATUS_SENT]);
+        $this->assertSame(0, InsuranceClientEmailLog::count());
+        $this->get(route('public.contact-preferences.show', ['token' => $holder->contactPreferencesToken()]))->assertNotFound();
     }
 
     /** The newest answer wins: «Sim» from the consultant, then «Não» from the client. */
@@ -141,7 +168,8 @@ class InsuranceContactConsentTest extends TestCase
     public function test_the_client_page_starts_from_the_answer_in_force(): void
     {
         [, , $holder] = $this->insuranceProposalReadyForApproval();
-        $this->answer($holder, email: true, whatsapp: false);
+        // As the wizard leaves it: only the WhatsApp answer.
+        ClientContactConsent::record($holder, ['whatsapp' => false], ClientContactConsent::SOURCE_CONSULTANT_DECLARED, ClientContactConsent::WIZARD_QUESTIONS);
         $token = $holder->contactPreferencesToken();
 
         $this->get(route('public.contact-preferences.show', ['token' => $token]))
@@ -153,15 +181,17 @@ class InsuranceContactConsentTest extends TestCase
                 // full address and number (the page needs no more to be recognised).
                 ->where('email', 't***3@example.invalid')
                 ->where('phone', '+351 9•• ••• 678')
+                // Email «Sim» until the client answers; WhatsApp as declared.
                 ->where('answers.email', true)
                 ->where('answers.whatsapp', false)
                 ->where('answeredByClient', false)
+                ->where('proposalCancelled', false)
                 ->where('insuranceName', 'Vida Crédito Habitação'));
 
         // Back through the same link after confirming: the page says they were the client's own answers.
-        ClientContactConsent::record($holder, ['email' => true, 'whatsapp' => true], ClientContactConsent::SOURCE_CLIENT_PAGE, ClientContactConsent::CLIENT_QUESTIONS);
+        ClientContactConsent::record($holder, ['email' => false, 'whatsapp' => true], ClientContactConsent::SOURCE_CLIENT_PAGE, ClientContactConsent::CLIENT_QUESTIONS);
         $this->get(route('public.contact-preferences.show', ['token' => $token]))
-            ->assertInertia(fn ($page) => $page->where('answeredByClient', true)->where('answers.whatsapp', true));
+            ->assertInertia(fn ($page) => $page->where('answeredByClient', true)->where('answers.email', false)->where('answers.whatsapp', true));
     }
 
     public function test_an_unknown_or_malformed_token_is_a_404(): void
@@ -195,6 +225,94 @@ class InsuranceContactConsentTest extends TestCase
         ]);
         // Append-only: the consultant's two rows are still there.
         $this->assertSame(4, $holder->contactConsents()->count());
+    }
+
+    // ---- at least one channel; both «Não» cancels the proposal -----------
+
+    public function test_both_no_without_the_confirmation_is_refused_and_records_nothing(): void
+    {
+        [$proposal, , $holder] = $this->insuranceProposalReadyForApproval();
+        $token = $holder->contactPreferencesToken();
+
+        $this->postJson(route('public.contact-preferences.update', ['token' => $token]), ['email' => false, 'whatsapp' => false])
+            ->assertStatus(422)
+            ->assertJsonPath('errors.contact.0', 'Tens de manter pelo menos uma forma de contacto. Sem email nem WhatsApp, a tua proposta de seguro será cancelada automaticamente.');
+
+        $this->assertSame(0, $holder->contactConsents()->count());
+        $this->assertSame('insurance-pending-validation', $proposal->fresh()->status->slug);
+    }
+
+    public function test_both_no_confirmed_cancels_the_proposal_once_and_tells_the_creator_and_the_assigned_user(): void
+    {
+        Notification::fake();
+        [$proposal, , $holder] = $this->insuranceProposalReadyForApproval();
+        $this->seedCancelledStatus();
+        $assigned = User::factory()->create();
+        $proposal->forceFill(['assigned_id' => $assigned->id])->save();
+        $token = $holder->contactPreferencesToken();
+
+        $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.9'])
+            ->post(route('public.contact-preferences.update', ['token' => $token]), ['email' => false, 'whatsapp' => false, 'confirm_none' => true])
+            ->assertRedirect(route('public.contact-preferences.show', ['token' => $token]))
+            ->assertSessionHas('contact_preferences_cancelled', true);
+
+        $this->assertTrue(ClientContactConsent::refusedAll($holder));
+        $this->assertDatabaseHas('client_contact_consents', ['consentable_id' => $holder->id, 'channel' => 'email', 'granted' => false, 'source' => 'client_page', 'ip' => '203.0.113.9']);
+        $this->assertSame('insurance-cancelled', $proposal->fresh()->status->slug);
+        $this->assertDatabaseHas('proposal_status_histories', [
+            'proposal_id' => $proposal->id,
+            'proposal_status_id' => ProposalStatus::where('slug', 'insurance-cancelled')->value('id'),
+            'user_id' => null,
+            'description' => 'Cancelada automaticamente: o cliente recusou todas as formas de contacto',
+        ]);
+        foreach ([$proposal->creator, $assigned] as $user) {
+            Notification::assertSentTo($user, \App\Notifications\InsuranceContactRefusedAllNotification::class, function ($n) use ($proposal) {
+                $data = $n->logData();
+
+                return $data['cancelled'] === true && $data['proposal_number'] === 'Nº ' . $proposal->id
+                    && $n->toMail($n)->subject === 'Seguros: Tomador Teste recusou todas as formas de contacto — Proposta Nº ' . $proposal->id;
+            });
+        }
+        $this->get(route('public.contact-preferences.show', ['token' => $token]))->assertInertia(fn ($page) => $page->where('proposalCancelled', true));
+
+        // Idempotent: confirming again cancels nothing more and tells nobody again.
+        $this->post(route('public.contact-preferences.update', ['token' => $token]), ['email' => false, 'whatsapp' => false, 'confirm_none' => true])
+            ->assertSessionHas('contact_preferences_cancelled', false);
+        $this->assertSame(1, DB::table('proposal_status_histories')->where('proposal_id', $proposal->id)->where('description', 'like', 'Cancelada automaticamente%')->count());
+        Notification::assertSentToTimes($proposal->creator, \App\Notifications\InsuranceContactRefusedAllNotification::class, 1);
+    }
+
+    public function test_with_a_policy_nothing_is_cancelled_and_the_team_is_told_to_talk_to_the_client(): void
+    {
+        Notification::fake();
+        [$proposal, $approved, $holder] = $this->insuranceProposalReadyForApproval();
+        $this->seedCancelledStatus();
+        $this->approve($proposal, $approved, '700010');
+        $statusBefore = $proposal->fresh()->proposal_status_id;
+
+        $this->post(route('public.contact-preferences.update', ['token' => $holder->contactPreferencesToken()]), ['email' => false, 'whatsapp' => false, 'confirm_none' => true])
+            ->assertSessionHas('contact_preferences_cancelled', false);
+
+        $this->assertSame($statusBefore, $proposal->fresh()->proposal_status_id);
+        $this->assertFalse(DB::table('proposal_status_histories')->where('description', 'like', 'Cancelada automaticamente%')->exists());
+        Notification::assertSentTo($proposal->creator, \App\Notifications\InsuranceContactRefusedAllNotification::class, function ($n) {
+            $data = $n->logData();
+
+            return $data['cancelled'] === false && $data['policy_number'] === 'RV01/700010'
+                && str_contains(view('emails.notifications.insurance-contact-refused-all', ['data' => $data, 'relatedModel' => null, 'notifiable' => null])->render(), 'A apólice RV01/700010 mantém-se: falem com o cliente.');
+        });
+    }
+
+    public function test_the_refusal_notice_says_the_proposal_was_cancelled(): void
+    {
+        $html = view('emails.notifications.insurance-contact-refused-all', [
+            'data' => ['client_name' => 'Ana', 'proposal_number' => 'Nº 7', 'cancelled' => true],
+            'relatedModel' => null,
+            'notifiable' => null,
+        ])->render();
+
+        $this->assertStringContainsString('A proposta foi cancelada automaticamente. Se já foi enviada à Real Vida, avisem a seguradora.', $html);
+        $this->assertStringNotContainsString('mantém-se', $html);
     }
 
     public function test_the_page_refuses_a_missing_answer_and_records_nothing(): void
@@ -273,6 +391,13 @@ class InsuranceContactConsentTest extends TestCase
                 'include_assigned' => false,
             ]
         );
+    }
+
+    private function seedCancelledStatus(): void
+    {
+        if (! ProposalStatus::where('slug', 'insurance-cancelled')->exists()) {
+            (new ProposalStatus())->forceFill(['slug' => 'insurance-cancelled', 'name' => 'Cancelada', 'business_sector_id' => 1])->save();
+        }
     }
 
     private function flushMailTransport(): void

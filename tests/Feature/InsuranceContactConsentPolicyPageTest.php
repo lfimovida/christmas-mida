@@ -46,6 +46,7 @@ class InsuranceContactConsentPolicyPageTest extends TestCase
             ?? PolicyStatus::forceCreate(['name' => 'Ativa', 'slug' => 'active']);
 
         Http::fake();
+        config(['services.insurance_contact_consent.enabled' => true]);
     }
 
     public function test_the_owner_sees_the_answers_the_origin_and_may_change_them(): void
@@ -97,11 +98,82 @@ class InsuranceContactConsentPolicyPageTest extends TestCase
         $this->assertNull($consent['email']);
         $this->assertNull($consent['whatsapp']);
         $this->assertTrue($consent['never_asked']);
+        // «Por perguntar», not «autorizado (por omissão)»: the two stay apart.
+        $this->assertFalse($consent['email_by_default']);
 
         $this->actingAs($owner)
             ->post(route('proposal.policy-contact-consent', ['id' => $policy->id]), ['email' => true, 'whatsapp' => true])
             ->assertRedirect()->assertSessionHasNoErrors();
         $this->assertSame(['email' => true, 'whatsapp' => true], ClientContactConsent::currentFor($holder));
+    }
+
+    /** 19/11: a new proposal the client has not answered — email authorised by default, «Sem resposta do cliente». */
+    public function test_a_new_proposal_reads_email_by_default_until_the_client_answers(): void
+    {
+        $owner = $this->insuranceUser('Consultant');
+        [$policy, $holder] = $this->policyWithHolder($owner);
+        ClientContactConsent::record($holder, ['whatsapp' => true], ClientContactConsent::SOURCE_CONSULTANT_DECLARED, ClientContactConsent::WIZARD_QUESTIONS, $owner);
+
+        $consent = $this->props($owner, $policy)['contactConsent'];
+        $this->assertNull($consent['email']);
+        $this->assertTrue($consent['email_by_default']);
+        $this->assertTrue($consent['whatsapp']);
+        $this->assertFalse($consent['never_asked']);
+        $this->assertFalse($consent['client_answered']);
+        $this->assertFalse($consent['refused_all']);
+
+        ClientContactConsent::record($holder, ['email' => true, 'whatsapp' => true], ClientContactConsent::SOURCE_CLIENT_PAGE, ClientContactConsent::CLIENT_QUESTIONS);
+        $consent = $this->props($owner, $policy)['contactConsent'];
+        $this->assertFalse($consent['email_by_default']);
+        $this->assertTrue($consent['client_answered']);
+    }
+
+    public function test_both_no_in_force_raises_the_red_alert_flag(): void
+    {
+        $owner = $this->insuranceUser('Consultant');
+        [$policy, $holder] = $this->policyWithHolder($owner);
+        ClientContactConsent::record($holder, ['email' => false, 'whatsapp' => false], ClientContactConsent::SOURCE_CLIENT_PAGE, ClientContactConsent::CLIENT_QUESTIONS);
+
+        $this->assertTrue($this->props($owner, $policy)['contactConsent']['refused_all']);
+    }
+
+    public function test_alterar_refuses_both_no(): void
+    {
+        $owner = $this->insuranceUser('Consultant');
+        [$policy, $holder] = $this->policyWithHolder($owner);
+
+        $this->actingAs($owner)
+            ->postJson(route('proposal.policy-contact-consent', ['id' => $policy->id]), ['email' => false, 'whatsapp' => false])
+            ->assertStatus(422)
+            ->assertJsonPath('errors.contact.0', 'Mantém pelo menos uma forma de contacto. Se o cliente não quer nenhuma, cancela a proposta.');
+        $this->assertSame(0, $holder->contactConsents()->count());
+    }
+
+    /** Flag off = main: no section, no «Alterar», the Comunicações panel of phase 1. */
+    public function test_with_the_flag_off_the_policy_page_is_as_before(): void
+    {
+        config(['features.whatsapp_teams' => true, 'services.insurance_contact_consent.enabled' => false]);
+        $owner = $this->insuranceUser('Consultant');
+        [$policy, $holder] = $this->policyWithHolder($owner);
+        ClientContactConsent::record($holder, ['email' => false, 'whatsapp' => false], ClientContactConsent::SOURCE_CLIENT_PAGE, ClientContactConsent::CLIENT_QUESTIONS);
+        InsuranceClientEmailLog::create(['policy_id' => $policy->id, 'policyholder_id' => $holder->id, 'email_type_key' => 'policy_created_client', 'recipient_email' => 'c@example.invalid', 'status' => 'sent', 'sent_at' => now()]);
+
+        $props = $this->props($owner, $policy);
+        $this->assertNull($props['contactConsent']);
+        $this->assertSame('Consentimento WhatsApp por registar (os seguros ainda não o recolhem)', $props['teamWhatsApp']['consent']['label']);
+        $this->assertTrue($props['teamWhatsApp']['can_write']);
+        $this->assertSame([], array_values(array_filter($props['teamWhatsApp']['timeline'], fn ($i) => $i['channel'] === 'email')));
+        $this->assertNull($this->proposalProps($owner, $policy->proposal_id)['contactConsent']);
+
+        $this->actingAs($owner)
+            ->post(route('proposal.policy-contact-consent', ['id' => $policy->id]), ['email' => true, 'whatsapp' => true])
+            ->assertNotFound();
+        $this->actingAs($owner)
+            ->post(route('proposal.insurance-contact-consent', ['id' => $policy->proposal_id]), ['email' => true, 'whatsapp' => true])
+            ->assertNotFound();
+        $this->actingAs($owner)
+            ->post(route('team-whatsapp.send', ['subject' => 'apolice', 'id' => $policy->id]), ['template' => array_key_first(\App\Services\TeamWhatsApp\TeamWhatsAppTemplates::forTeam('seguros', 'Tomador', $owner->name)) ?? 'x'])
+            ->assertRedirect();
     }
 
     public function test_alterar_needs_both_answers(): void
