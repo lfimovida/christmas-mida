@@ -30,6 +30,9 @@ use Throwable;
  */
 class MidaChatService
 {
+    /** LF-101081: a mixed memory + business turn whose reply came back empty. */
+    public const REST_UNANSWERED = 'Não consegui responder ao resto do pedido. Tente reformular essa parte.';
+
     /**
      * Tools whose results carry no third-party text: the user's own memory
      * and the server's navigation. Any other tool result (documents, searches,
@@ -237,7 +240,8 @@ class MidaChatService
         $this->turnTelemetry = [];
         $error = null;
         try {
-            return $turn();
+            // LF-1784 (a) — the usage rows of this turn carry the conversation.
+            return MidaAiUsageRecorder::during(['conversation_id' => $conversationId], $turn);
         } catch (Throwable $e) {
             $error = $e;
             throw $e;
@@ -426,6 +430,17 @@ class MidaChatService
         $navigationWasEmitted = false;
         $bufferedDeltas = [];
         $liveDeltas = false;
+        // LF-100935 — what remember/forget really did this turn (from the tool
+        // results), for the server-owned memory confirmation below.
+        $forgottenCount = 0;
+        $rememberedValues = [];
+        $forgetAttempted = false;
+        $memoryToolRan = false;
+        $otherToolRan = false;
+        $memoryNudged = false;
+        // A memory turn's text may be rewritten at the end: never stream the
+        // model's own «esqueci…» live, the server's line is what the user sees.
+        $memoryTurn = MidaMemoryClaims::forgetRequest($userText) || MidaMemoryClaims::rememberRequest($userText);
         $validateContext = function () use (&$processIds, &$memoryVersions, &$snapshots, $carried, $store, $conversation, $user, &$toolEvidence): void {
             $versions = [];
             foreach (array_unique(array_merge($carried, array_keys($processIds))) as $id) {
@@ -440,7 +455,7 @@ class MidaChatService
             });
         };
         // Opaque history is excluded from prompts. Memory-only planning is buffered.
-        $buffer = $emit === null ? null : function (string $event, array $data) use (&$bufferedDeltas, &$processIds, &$memoryVersions, &$snapshots, &$emailMode, $carried, $emit, $conversation, $user, &$liveDeltas, $store, $deadline, &$toolEvidence): void {
+        $buffer = $emit === null ? null : function (string $event, array $data) use (&$bufferedDeltas, &$processIds, &$memoryVersions, &$snapshots, &$emailMode, $carried, $emit, $conversation, $user, &$liveDeltas, $store, $deadline, &$toolEvidence, $memoryTurn): void {
             if ($event === 'delta') {
                 $this->assertTurnActive($deadline);
                 if ($emailMode) {
@@ -448,7 +463,7 @@ class MidaChatService
                 }
                 // Memory-tool planning text remains buffered until the mutation
                 // has rebuilt the prompt; process-derived deltas use all sources.
-                if ($toolEvidence === [] && ($memoryVersions === [] || $processIds !== [] || $carried !== [])) {
+                if (! $memoryTurn && $toolEvidence === [] && ($memoryVersions === [] || $processIds !== [] || $carried !== [])) {
                     $versions = [];
                     foreach (array_unique(array_merge($carried, array_keys($processIds))) as $id) {
                         $versions[$id] = $snapshots[$id] ?? 0;
@@ -476,6 +491,22 @@ class MidaChatService
             $totalTokens += $response['total_tokens'];
 
             $isToolTurn = $response['finish_reason'] === 'tool_calls' && ! empty($response['tool_calls']);
+            if (! $isToolTurn && ! $memoryNudged && ! $forgetAttempted && ! $emailMode && ! $this->meetingTurn
+                && $i < $maxIterations - 1 && MidaMemoryClaims::forgetRequest($userText)
+                && ($keys = app(MidaMemoryService::class)->all($user)->pluck('key')->all()) !== []) {
+                // LF-100935 — asked to forget and answered without calling forget
+                // (DEV round 7: «Vou esquecer…», 0 tool calls, memory kept). One
+                // more round with the stored keys; the reply rewrite below
+                // covers a model that still does not call it.
+                $memoryNudged = true;
+                $bufferedDeltas = [];
+                $messages[] = ['role' => 'assistant', 'content' => (string) ($response['content'] ?? '')];
+                $messages[] = ['role' => 'system', 'content' => 'O utilizador pediu para esquecer uma preferência e a ferramenta forget não foi chamada: nada foi esquecido. '
+                    .'Preferências guardadas (chaves): '.implode(', ', $keys).'. Chame agora forget com a chave certa; se não for claro qual é, pergunte ao utilizador qual quer esquecer. Não diga que esqueceu sem chamar a ferramenta. '
+                    .'Se o pedido não for sobre uma destas preferências guardadas, ignore esta nota e responda ao pedido.'];
+
+                continue;
+            }
             if (! $isToolTurn) {
                 $final = $response;
                 break;
@@ -562,6 +593,12 @@ class MidaChatService
                 if (! in_array($tc['name'], self::TRUSTED_TOOLS, true)) {
                     $untrustedTool = true;
                 }
+                $forgetAttempted = $forgetAttempted || $tc['name'] === 'forget';
+                if (in_array($tc['name'], ['remember', 'forget'], true)) {
+                    $memoryToolRan = true;
+                } else {
+                    $otherToolRan = true;
+                }
                 $toolStartedAt = microtime(true);
                 $result = ($memoryVersions !== [] || $requiredVersions !== []) && in_array($tc['name'], ['remember', 'forget'], true)
                     ? $store->memoryTool($memoryVersions, $user, $runTool, $requiredVersions) : $runTool();
@@ -572,6 +609,14 @@ class MidaChatService
                         'result_bytes' => strlen((string) ($result['content'] ?? '')),
                         'ok' => (bool) ($result['ok'] ?? false),
                     ];
+                }
+                if (($result['ok'] ?? false) && in_array($tc['name'], ['remember', 'forget'], true)) {
+                    $memoryResult = json_decode((string) $result['content'], true);
+                    if ($tc['name'] === 'forget' && ($memoryResult['forgotten'] ?? false)) {
+                        $forgottenCount++;
+                    } elseif ($tc['name'] === 'remember' && ($memoryResult['saved'] ?? false) && isset($memoryResult['value'])) {
+                        $rememberedValues[] = (string) $memoryResult['value'];
+                    }
                 }
                 if (! empty($result['superseded_action_ids'])) {
                     // Our own confirmed write made these sibling previews stale;
@@ -637,7 +682,7 @@ class MidaChatService
                     $navigation = $result['navigation'];
                     $final = ['content' => 'A abrir '.$navigation['label'].'…'];
                     if ($emit) {
-                        if ($processIds === [] && $carried === [] && $memoryVersions === []) {
+                        if (! $memoryTurn && $processIds === [] && $carried === [] && $memoryVersions === []) {
                             foreach ($bufferedDeltas as $delta) {
                                 $emit('delta', $delta);
                             }
@@ -697,6 +742,33 @@ class MidaChatService
         // the user reads pt-PT words, whatever the model copied (DEV 29/10).
         if (is_string($final['content'] ?? null)) {
             $final['content'] = MidaInternalCodes::humanize($final['content']);
+        }
+        // LF-100935 — the model's memory sentences are never the confirmation:
+        // what remember/forget really did is written by the server, and a claim
+        // with nothing behind it becomes one honest line (MidaMemoryClaims).
+        // A turn where only business tools ran (a filed document, a process
+        // note) is not a memory turn: its «guardado/registei» is that tool's.
+        // LF-101081: an EMPTY reply after remember/forget is rewritten too (F2).
+        // On a memory-only turn the server line is the whole answer. With a
+        // business tool too (t40/t44 on #1527), the memory line is kept for the
+        // end and the user is told the rest went unanswered, below.
+        $mixedMemoryLine = '';
+        if ($memoryToolRan && ! $otherToolRan && ($final['content'] ?? null) === null) {
+            $final['content'] = '';
+        } elseif ($memoryToolRan && $otherToolRan && ! $emailMode && ! $this->meetingTurn && (string) ($final['content'] ?? '') === '') {
+            $mixedMemoryLine = MidaMemoryClaims::rewrite('', $userText, $forgottenCount, $rememberedValues, false);
+        }
+        if (! $emailMode && ! $this->meetingTurn && is_string($final['content'] ?? null)
+            && ($final['content'] !== '' || ($memoryToolRan && ! $otherToolRan)) && ($memoryToolRan || ! $otherToolRan)) {
+            $rewritten = MidaMemoryClaims::rewrite(
+                $final['content'], $userText, $forgottenCount, $rememberedValues,
+                ($forgottenCount > 0 || MidaMemoryClaims::forgetRequest($userText)) && app(MidaMemoryService::class)->all($user)->isNotEmpty(),
+            );
+            if ($rewritten !== $final['content']) {
+                // The buffered deltas are the model's words: the stored message is sent instead.
+                $bufferedDeltas = [];
+            }
+            $final['content'] = $rewritten;
         }
         if ($toolEvidence !== []) {
             $validateContext();
@@ -841,6 +913,9 @@ class MidaChatService
         }
 
         $content = $final['content'] ?: ($writeActions === [] && $serverNotice === '' ? 'Não consegui gerar uma resposta. Tente reformular a pergunta.' : '');
+        if ($mixedMemoryLine !== '' && (string) ($final['content'] ?? '') === '') {
+            $content = $mixedMemoryLine.($writeActions === [] && $serverNotice === '' ? "\n\n".self::REST_UNANSWERED : '');
+        }
         if ($writeActions !== []) {
             // The user sees each action as the server describes it, whatever the model wrote.
             $content = ltrim($content."\n\n".implode("\n\n", $writeActions));

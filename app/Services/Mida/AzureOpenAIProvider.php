@@ -263,11 +263,11 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
             $json = $response->json();
             $result = $this->parse($json);
             $this->noteUsage(is_array($json) ? $json : [], $result['finish_reason'], count($result['tool_calls']));
-            $this->logAttempt('ok');
+            $this->finishCall('ok');
 
             return $result;
         } catch (\Throwable $e) {
-            $this->logAttempt('failed', $e);
+            $this->finishCall('failed', $e);
             throw $e;
         }
     }
@@ -318,11 +318,11 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
                 // an emission, rather than leaving Azure generating an unused turn.
                 $body->close();
             }
-            $this->logAttempt('ok');
+            $this->finishCall('ok');
 
             return $result;
         } catch (\Throwable $e) {
-            $this->logAttempt('failed', $e);
+            $this->finishCall('failed', $e);
             throw $e;
         }
     }
@@ -440,6 +440,18 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
         $context = $this->attemptContext($outcome, $e);
         $this->lastCall = $context + ['attempts' => $this->callAttempts];
         Log::info('Mida provider call', ['provider' => $this->name(), 'model' => $this->model()] + $context);
+    }
+
+    /**
+     * The final log line of a chat()/chatStream() call, plus its ONE usage row
+     * (LF-1784 a; numbers only, never throws). The per-attempt lines from
+     * send() (rate_limited, format_rejected) stay log-only: recording them
+     * would turn one call that waited through 429s into several rows.
+     */
+    private function finishCall(string $outcome, ?\Throwable $e = null): void
+    {
+        $this->logAttempt($outcome, $e);
+        MidaAiUsageRecorder::recordChat($this->name(), $this->model(), $this->lastCall);
     }
 
     // ------------------------------------------------------------ internals --

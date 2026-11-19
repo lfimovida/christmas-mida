@@ -96,8 +96,9 @@ export class AvatarErrorBoundary extends Component {
  * GLB are never fetched — not "loaded and hidden", simply absent.
  *
  * `showLoadError` (admin preview only): when the scene fails, say so and why above the fallback.
+ * `onReport` (admin preview only): receives what the loaded GLB has and lacks (glbReport.js).
  */
-const MidaAvatar = forwardRef(function MidaAvatar({ state = "idle", className = "", height = 220, lipSync = false, variant = "bust", static: staticOnly = false, assetUrls = null, sceneConfig = null, showLoadError = false }, ref) {
+const MidaAvatar = forwardRef(function MidaAvatar({ state = "idle", className = "", height = 220, lipSync = false, variant = "bust", static: staticOnly = false, assetUrls = null, sceneConfig = null, showLoadError = false, onReport = null }, ref) {
     const [webglOk] = useState(supportsWebGL);
     const reducedMotion = useReducedMotion();
 
@@ -118,7 +119,7 @@ const MidaAvatar = forwardRef(function MidaAvatar({ state = "idle", className = 
             {webglOk && !staticOnly ? (
                 <AvatarErrorBoundary key={assetUrls?.[variant] ?? variant} fallback={fallback} showLoadError={showLoadError}>
                     <Suspense fallback={fallback}>
-                        <MidaAvatarScene ref={ref} state={state} reducedMotion={reducedMotion} lipSync={lipSync} variant={variant} assetUrls={assetUrls} sceneConfig={sceneConfig} />
+                        <MidaAvatarScene ref={ref} state={state} reducedMotion={reducedMotion} lipSync={lipSync} variant={variant} assetUrls={assetUrls} sceneConfig={sceneConfig} onReport={onReport} />
                     </Suspense>
                 </AvatarErrorBoundary>
             ) : (
