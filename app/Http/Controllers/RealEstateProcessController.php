@@ -172,6 +172,16 @@ class RealEstateProcessController extends Controller
     }
 
     /**
+     * LF-100389 — who may write in the process's team WhatsApp conversation:
+     * whoever may add a note to it (the same rule, so the two never diverge).
+     * The caller has already checked canOpen() and visibleTo().
+     */
+    public function canMessageClient(RealEstateProcess $process): bool
+    {
+        return $this->canEdit($process, 'add_note');
+    }
+
+    /**
      * Quem pode fazer o quê num processo. Mesma forma do crédito, com uma
      * diferença deliberada: aqui o consultor trabalha o processo sozinho (não
      * há Gestor(a) de Crédito a meio), por isso pode mudar etapa, prioridade e
@@ -981,6 +991,9 @@ class RealEstateProcessController extends Controller
         }
 
         return Inertia::render('RealEstateProcesses/Detail', [
+            // LF-100389 — conversa WhatsApp da equipa de Imobiliário (null com a
+            // flag desligada).
+            'teamWhatsApp' => \App\Services\TeamWhatsApp\TeamWhatsApp::panelForRealEstate(Auth::user(), $process, $this->canMessageClient($process)),
             'process' => [
                 'id' => $process->id,
                 'number' => $process->number,
@@ -4357,7 +4370,7 @@ class RealEstateProcessController extends Controller
             $choice->sent_at
                 ? 'Propostas enviadas ao proprietário (' . $offers->count() . ').'
                     . ($moved ? ' O processo avançou para «' . end($moved) . '».' : '')
-                : 'O pedido foi criado mas o email não saiu. Confirma o email do proprietário e tenta de novo.'
+                : 'O email não saiu, por isso nada mudou para o proprietário (a lista que ele já tinha continua válida). Confirma o email do proprietário e o tipo «Imobiliário — Escolha de Proposta pelo Proprietário» nas Definições de Email e tenta de novo.'
         );
     }
 

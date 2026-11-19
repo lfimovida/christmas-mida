@@ -573,6 +573,54 @@ class MidaBrowserWebModeTest extends TestCase
         $this->assertStringNotContainsString('TOConline', json_encode($defs[MidaBrowser::SITE_TOOL], JSON_UNESCAPED_UNICODE));
     }
 
+    /**
+     * LF-100715 (Vitor FAIL 16/11 @3174acfe3, Diário da República): the chat prompt and the
+     * tool text said «nunca escreve», so Mida refused to type «contrato de seguro» into a
+     * search field even when told not to submit. Every text the models read now allows a
+     * search-field fill and still forbids submit, passwords, personal data and payments.
+     */
+    public function test_every_browser_text_allows_a_search_field_fill_and_still_forbids_submit_and_other_writes(): void
+    {
+        $rule = MidaBrowser::CHAT_WRITE_RULE;
+        foreach (['termo de pesquisa', 'sem carregar em Enter nem submeter', 'nunca submete formulários', 'palavras-passe', 'dados pessoais', 'NIF', 'nunca reserva nem paga'] as $needle) {
+            $this->assertStringContainsString($needle, $rule);
+        }
+        $contradictions = ['nunca escreve, reserva', 'Só lê e descarrega', 'só lê e descarrega', 'nunca escreve nem paga', 'só lê, segue ligações e descarrega)'];
+
+        $this->tocConfig();
+        $fd = $this->person('FinancialDirector');
+        foreach (['smart', 'list'] as $mode) {
+            config(['services.mida.browser_web_mode' => $mode]);
+            $defs = collect(app(MidaToolRegistry::class)->definitionsForUser($fd))->keyBy(fn ($d) => $d['function']['name']);
+            $texts = ['tool' => $defs[MidaBrowser::SITE_TOOL]['function']['description']];
+            if ($mode === 'smart') {
+                $texts['chat prompt'] = \App\Services\Mida\MidaSystemPrompt::build($fd, []);
+                $texts['run prompt'] = (new \ReflectionMethod(MidaBrowser::class, 'webSystemPrompt'))->invoke(app(MidaBrowser::class), ['app.toconline.pt']);
+            }
+            foreach ($texts as $label => $text) {
+                if ($label !== 'run prompt') {
+                    $this->assertStringContainsString($rule, $text, "{$mode}/{$label}");
+                }
+                foreach ($contradictions as $bad) {
+                    $this->assertStringNotContainsString($bad, $text, "{$mode}/{$label}: «{$bad}» contradiz o campo de pesquisa");
+                }
+            }
+            if ($mode === 'smart') {
+                $this->assertStringContainsString('escreve termos de pesquisa, nunca submete', $texts['run prompt']);
+                $this->assertStringContainsString('Nunca submete formulários nem carrega em botões', $texts['run prompt']);
+            }
+        }
+
+        // O juízo também sabe que a Mida escreve pesquisas sem submeter.
+        config(['services.mida.browser_web_mode' => 'smart']);
+        $this->model->judge[] = '{"useful":"yes","reason":"Legislação."}';
+        $this->startAs($fd, ['request' => 'pesquisa contrato de seguro no Diário da República sem submeter', 'start_url' => 'https://diariodarepublica.pt/dr/home'], 'Escreve «contrato de seguro» na pesquisa do Diário da República e não submetas.');
+        $system = $this->model->judged[0][0]['content'];
+        $this->assertStringContainsString('escrever um termo de pesquisa num campo de pesquisa', $system);
+        $this->assertStringContainsString('nunca submete formulários', $system);
+        $this->assertStringNotContainsString('nunca escreve nem paga', $system);
+    }
+
     /** O juízo (modelo falso que só diz «sim» se o prompt aceitar contabilidade da L&F) aceita o pedido do TOConline. */
     public function test_the_judge_prompt_counts_lf_accounting_as_work(): void
     {

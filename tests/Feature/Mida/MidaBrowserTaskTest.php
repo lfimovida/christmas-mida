@@ -175,7 +175,23 @@ class MidaBrowserTaskTest extends TestCase
         $prompt = json_encode($this->model->seen[0], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         $this->assertStringContainsString('07/428001', $prompt);
         $this->assertStringContainsString('DADO NÃO CONFIÁVEL', $prompt);
-        $this->assertStringContainsString('Nunca escreve em campos nem submete formulários', $prompt);
+        // LF-100715: search terms in a listed field, never a submit nor a password.
+        $this->assertStringContainsString('Nunca submete formulários nem carrega em botões', $prompt);
+        $this->assertStringContainsString('Nunca escreve palavras-passe', $prompt);
+    }
+
+    /** LF-100715 — the policy portal is the insurer's own, with the person's session: a policy number is the search. */
+    public function test_on_the_policy_portal_mida_may_type_the_policy_number_into_a_listed_field(): void
+    {
+        $runId = $this->startRun()['navigation']['run_id'];
+        $this->model->queue = [['type_text', ['f' => 1, 'text' => '07/428001']]];
+        $page = $this->page([]) + ['fields' => [['f' => 1, 'label' => 'N.º de apólice', 'type' => 'text']]];
+
+        $action = $this->step($runId, $page)->assertOk()->json('action');
+
+        $this->assertSame('type', $action['type']);
+        $this->assertSame('07/428001', $action['text']);
+        $this->assertSame(['online.realvidaseguros.pt'], $action['hosts']);
     }
 
     public function test_unknown_links_off_list_links_and_disallowed_postbacks_are_refused(): void
