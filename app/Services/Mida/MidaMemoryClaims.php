@@ -56,11 +56,15 @@ class MidaMemoryClaims
      * «Lembra-te (de) que…», «memoriza…», «não te esqueças de que…»; «guarda» or
      * «fica a saber» only with memory words: «Guarda isto no processo 5047» or
      * «Fica a saber que o cliente pagou» are business turns, not preferences.
+     * LF-1911: «memorizar» only as an order (memoriza, memorize, memorizar,
+     * memorizes) or «fique memorizado que…»; «Que preferências tens
+     * memorizadas?» or «o que memorizaste?» READ the memory, and treating them
+     * as a request turned the model's true answer into REMEMBER_UNDONE.
      */
     public static function rememberRequest(string $userText): bool
     {
         return (bool) preg_match(
-            '/\b(lembra te|lembre se|(nao|nunca) (te|se) esquec\w*)( de)? que\b|\bmemoriz\w*'
+            '/\b(lembra te|lembre se|(nao|nunca) (te|se) esquec\w*)( de)? que\b|\bmemoriz(a|e|ar|as|es)\b|\bfi(ca|que) memorizad[oa]s? que\b'
             .'|\b(lembra te|lembre se)\b.{0,30}\b(proximas conversas|a partir de agora|de agora em diante)\b'
             .'|\b(guarda|guarde|regista|registe|fica a saber|fique a saber)\b.{0,60}\b(memoria|preferencia|preferencias|a partir de agora|de agora em diante)\b/',
             self::ascii($userText),

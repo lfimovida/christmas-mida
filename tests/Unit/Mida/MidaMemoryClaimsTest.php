@@ -52,6 +52,13 @@ class MidaMemoryClaimsTest extends TestCase
             'fica a saber (business)' => ['Fica a saber que o cliente já pagou a escritura.', false],
             'fica a saber (preference)' => ['Fica a saber que, a partir de agora, prefiro tópicos.', true],
             'lembra-te de enviar (a reminder)' => ['Lembra-te de enviar o email amanhã', false],
+            // LF-1911 (Francisco on DEV 19/11): listing questions read the memory.
+            'que preferências tens memorizadas?' => ['Que preferências minhas tens memorizadas?', false],
+            'listing without a question mark' => ['quais as preferências que tens memorizadas', false],
+            'o que memorizaste' => ['O que é que memorizaste sobre mim?', false],
+            'memorize (polite order)' => ['Memorize, por favor: prefiro respostas em tópicos.', true],
+            'podes memorizar (a request as a question)' => ['Podes memorizar que prefiro ser tratado por tu?', true],
+            'fique memorizado que' => ['Quero que fique memorizado que prefiro valores sem cêntimos.', true],
         ];
     }
 
@@ -215,6 +222,13 @@ class MidaMemoryClaimsTest extends TestCase
         $this->assertSame('', MidaMemoryClaims::rewrite('', 'Prefiro que me trates por tu.', 0, ['Tratar por tu.'], true));
         $this->assertSame('Esqueci essas preferências.', MidaMemoryClaims::rewrite('', 'ok', 2, [], false));
         $this->assertSame('', MidaMemoryClaims::rewrite('', 'Olá', 0, [], false));
+    }
+
+    public function test_a_listing_question_keeps_the_models_answer(): void
+    {
+        // LF-1911: the reply lists what is stored; nothing was asked to be stored.
+        $reply = 'Tenho memorizada esta preferência sua: ser tratado por tu.';
+        $this->assertSame($reply, MidaMemoryClaims::rewrite($reply, 'Que preferências minhas tens memorizadas?', 0, [], true));
     }
 
     public function test_remember_for_next_conversations_is_a_remember_request(): void
