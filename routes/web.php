@@ -332,6 +332,8 @@ Route::group(['prefix' => 'publico', 'middleware' => [\App\Http\Middleware\NoRef
     Route::post('/rgpd-seguro/{token}/aceitar', [\App\Http\Controllers\InsuranceRgpdConsentController::class, 'accept'])->middleware('throttle:public-token-action')->name('public.insurance-rgpd.accept');
     Route::post('/rgpd-seguro/{token}/recusar', [\App\Http\Controllers\InsuranceRgpdConsentController::class, 'reject'])->middleware('throttle:public-token-action')->name('public.insurance-rgpd.reject');
     Route::post('/rgpd-seguro/{token}/retirar', [\App\Http\Controllers\InsuranceRgpdConsentController::class, 'withdraw'])->middleware('throttle:rgpd-withdrawal')->name('public.insurance-rgpd.withdraw');
+    // LF-1773 — the holder's «Como prefere ser contactado?» on the same page.
+    Route::post('/rgpd-seguro/{token}/contacto', [\App\Http\Controllers\InsuranceRgpdConsentController::class, 'updateContact'])->middleware('throttle:public-token-action')->name('public.insurance-rgpd.contact');
 
     // RGPD do proprietário num processo de imobiliário (LF-1166) — o mesmo
     // mecanismo do crédito, noutra tabela e com o âmbito da mediação.

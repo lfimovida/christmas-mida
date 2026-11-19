@@ -13,7 +13,13 @@ use App\Models\Policyholder;
 final class ContactConsentSummary
 {
     /**
-     * @return array{email: ?bool, whatsapp: ?bool, origin: ?string, history: array, never_asked: bool, can_edit: bool, update_url: ?string, questions: array<string,string>}
+     * `never_asked`: no row at all — a proposal from before LF-1773 («Por
+     * perguntar»). `email_by_default`: a newer proposal whose email was never
+     * answered — authorised by default until the client answers (19/11).
+     * `client_answered`: the client answered on a public page at least once.
+     * `refused_all`: both «Não» in force.
+     *
+     * @return array{email: ?bool, whatsapp: ?bool, email_by_default: bool, client_answered: bool, refused_all: bool, origin: ?string, history: array, never_asked: bool, can_edit: bool, update_url: ?string, questions: array<string,string>}
      */
     public static function for(Policyholder $holder, bool $canEdit, ?string $updateUrl): array
     {
@@ -24,6 +30,9 @@ final class ContactConsentSummary
         return [
             'email' => $current[ClientContactConsent::CHANNEL_EMAIL],
             'whatsapp' => $current[ClientContactConsent::CHANNEL_WHATSAPP],
+            'email_by_default' => $latest !== null && $current[ClientContactConsent::CHANNEL_EMAIL] === null,
+            'client_answered' => ClientContactConsent::clientAnswered($holder),
+            'refused_all' => ClientContactConsent::refusedAll($holder),
             'origin' => $latest ? $latest['source_label'] . ' · ' . $latest['at_formatted'] : null,
             'history' => $history,
             'never_asked' => $latest === null,

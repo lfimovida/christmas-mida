@@ -73,6 +73,21 @@ class Policyholder extends Model
     }
 
     /**
+     * LF-1773: how the client messages greet this policyholder — the first
+     * name, or the company's name (a company has no «first name»).
+     */
+    public function greetingName(): ?string
+    {
+        if ($this->entity_type === 'company') {
+            return trim((string) $this->name) ?: null;
+        }
+
+        $first = strtok(trim((string) $this->name), ' ');
+
+        return $first !== false && $first !== '' ? $first : null;
+    }
+
+    /**
      * LF-1773: the token of the client's contact-preferences page, created on
      * first use. The same link keeps working, so the client can come back and
      * change the answers.

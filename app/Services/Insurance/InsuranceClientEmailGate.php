@@ -19,9 +19,11 @@ use Illuminate\Support\Facades\Log;
  * answer. «Não» holds the email back; «Sim» and «not asked» (proposals created
  * before LF-1773) send as before.
  *
- * Not listed on purpose: the insurance RGPD request (LF-1113). It asks for the
- * legal authorisation to process the data and must reach the client whatever
- * the contact preference (Ricardo, 18/11/2026).
+ * Not listed on purpose: the insurance RGPD request (LF-1113) and the
+ * «proposta recebida» message that replaces it for the holder (19/11). They
+ * ask for the legal authorisation to process the data and the contact choice
+ * itself, and must reach the client whatever the contact preference
+ * (Ricardo, 18/11/2026).
  */
 class InsuranceClientEmailGate
 {
@@ -31,9 +33,10 @@ class InsuranceClientEmailGate
         'policy_payment_overdue_client',
     ];
 
+    /** Off with INSURANCE_CONTACT_CONSENT_ENABLED: nothing held back, nothing logged (as before). */
     public static function covers(string $typeKey): bool
     {
-        return in_array($typeKey, self::CLIENT_TYPES, true);
+        return ClientContactConsent::insuranceEnabled() && in_array($typeKey, self::CLIENT_TYPES, true);
     }
 
     /** True when the client of this policy/proposal answered «Não» to email. */

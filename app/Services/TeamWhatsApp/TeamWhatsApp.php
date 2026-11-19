@@ -164,9 +164,11 @@ final class TeamWhatsApp
             ->contact($policy->taxpayer_number, $policy->id, $policy->holder_name);
         $e164 = PhoneNumber::toE164($contact['phone'] ?? null);
         // LF-1773: the client's WhatsApp answer (null = never asked, or no
-        // in-app policyholder to ask it on).
+        // in-app policyholder to ask it on). Off with
+        // INSURANCE_CONTACT_CONSENT_ENABLED: the panel of phase 1.
+        $consentOn = ClientContactConsent::insuranceEnabled();
         $hasInAppHolder = Policyholder::forPolicy($policy) !== null;
-        $whatsapp = self::policyWhatsAppAnswer($policy);
+        $whatsapp = $consentOn ? self::policyWhatsAppAnswer($policy) : null;
 
         return self::panel(
             team: 'seguros',
@@ -180,19 +182,21 @@ final class TeamWhatsApp
             // atalho que essa regra fecha.
             clientPhoneLabel: $e164 ? self::masked($e164) : null,
             phoneUsable: $e164 !== null,
-            consent: match ($whatsapp) {
-                true => ['ok' => true, 'label' => 'O cliente autorizou o contacto por WhatsApp.'],
-                false => ['ok' => false, 'label' => 'Sem envio por WhatsApp: o cliente não autorizou este canal (as mensagens abaixo são anteriores). Se o cliente mudar de ideias, usa «Alterar» na autorização de contacto.'],
-                default => ['ok' => false, 'label' => $hasInAppHolder
-                    ? 'Autorização de WhatsApp por perguntar: pergunta ao cliente e usa «Alterar» na autorização de contacto.'
-                    : 'Autorização de WhatsApp por registar: esta apólice não tem tomador emitido na plataforma, onde a pergunta é feita.'],
-            },
+            consent: ! $consentOn
+                ? ['ok' => false, 'label' => 'Consentimento WhatsApp por registar (os seguros ainda não o recolhem)']
+                : match ($whatsapp) {
+                    true => ['ok' => true, 'label' => 'O cliente autorizou o contacto por WhatsApp.'],
+                    false => ['ok' => false, 'label' => 'Sem envio por WhatsApp: o cliente não autorizou este canal (as mensagens abaixo são anteriores). Se o cliente mudar de ideias, usa «Alterar» na autorização de contacto.'],
+                    default => ['ok' => false, 'label' => $hasInAppHolder
+                        ? 'Autorização de WhatsApp por perguntar: pergunta ao cliente e usa «Alterar» na autorização de contacto.'
+                        : 'Autorização de WhatsApp por registar: esta apólice não tem tomador emitido na plataforma, onde a pergunta é feita.'],
+                },
             // LF-1773: «Não» closes the composer and the meeting invite (the
             // controller refuses them too); «not asked» stays as in phase 1.
             canWrite: self::policyWritableBy($user, $policy) && $whatsapp !== false,
             senderName: $user->name,
             // LF-1773: the automatic emails to the client, sent or held back.
-            emails: self::policyEmails($policy),
+            emails: $consentOn ? self::policyEmails($policy) : [],
             sendRoute: route('team-whatsapp.send', ['subject' => 'apolice', 'id' => $policy->id]),
             injectRoute: route('team-whatsapp.simulate-inbound', ['subject' => 'apolice', 'id' => $policy->id]),
             // LF-1772 fatia 2: as apólices não têm email do cliente.

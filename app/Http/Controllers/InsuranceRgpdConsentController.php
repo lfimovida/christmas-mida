@@ -2,11 +2,13 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\ClientContactConsent;
 use App\Models\InsuranceRgpdConsent;
 use App\Models\InsuredPerson;
 use App\Models\Policyholder;
 use App\Models\Proposal;
 use App\Services\EmailNotificationService;
+use App\Services\Insurance\ContactPreferences;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -74,7 +76,59 @@ class InsuranceRgpdConsentController extends Controller
             'entity' => config('credit_intermediary.insurance_agent_entity'),
             'signedAt' => $consent->signed_at?->toIso8601String(),
             'rejectedAt' => $consent->rejected_at?->toIso8601String(),
+            // LF-1773 — «Como prefere ser contactado?», on the holder's page
+            // only and in every state, independent of the RGPD answer.
+            'contact' => $this->contactSection($consent),
         ]);
+    }
+
+    /** @return array<string, mixed>|null */
+    private function contactSection(InsuranceRgpdConsent $consent): ?array
+    {
+        $holder = $this->contactHolder($consent);
+        if ($holder === null) {
+            return null;
+        }
+
+        return [
+            ...ContactPreferences::maskedContact($holder),
+            'questions' => ClientContactConsent::CLIENT_QUESTIONS_FORMAL,
+            // The answer in force; email counts as «Sim» until the client answers.
+            'answers' => ClientContactConsent::startingAnswersFor($holder),
+            'savedAt' => session('insurance_rgpd_contact_saved_at'),
+            'proposalCancelled' => (bool) session('insurance_rgpd_contact_cancelled', false),
+        ];
+    }
+
+    /** The policyholder of this consent, when the contact section applies (flag on, holder's token). */
+    private function contactHolder(InsuranceRgpdConsent $consent): ?Policyholder
+    {
+        if (! ClientContactConsent::insuranceEnabled() || ! $consent->policyholder_id) {
+            return null;
+        }
+
+        return Policyholder::find($consent->policyholder_id);
+    }
+
+    /** LF-1773 — the holder saves how they prefer to be contacted (own button, any RGPD state). */
+    public function updateContact(Request $request, string $token)
+    {
+        $consent = $this->consentForToken($token);
+        $holder = $this->contactHolder($consent);
+        abort_if($holder === null, 404);
+
+        $result = ContactPreferences::saveByClient(
+            $holder,
+            $request,
+            ClientContactConsent::CLIENT_QUESTIONS_FORMAL,
+            ContactPreferences::NONE_FORMAL,
+            'Responda às duas perguntas para guardar.',
+        );
+
+        return redirect()
+            ->route('public.insurance-rgpd.show', ['token' => $consent->token])
+            ->with('insurance_rgpd_contact_saved_at', now()->timezone('Europe/Lisbon')->format('d/m/Y H:i'))
+            ->with('insurance_rgpd_contact_cancelled', $result['cancelled']);
     }
 
     public function accept(Request $request, string $token)

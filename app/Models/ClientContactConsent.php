@@ -40,11 +40,35 @@ class ClientContactConsent extends Model
         self::CHANNEL_WHATSAPP => 'Podemos contactar-te por WhatsApp?',
     ];
 
+    /**
+     * LF-1773 (19/11) — the one question the emission wizard asks: email is
+     * authorised until the client answers, so only WhatsApp (which needs a
+     * prior opt-in) is asked of the consultant.
+     */
+    public const WIZARD_QUESTIONS = [
+        self::CHANNEL_WHATSAPP => 'O cliente aceita receber mensagens da L&F por WhatsApp?',
+    ];
+
+    /** The same two questions in the formal register of the RGPD page. */
+    public const CLIENT_QUESTIONS_FORMAL = [
+        self::CHANNEL_EMAIL => 'Aceita ser contactado(a) por email sobre o seu seguro?',
+        self::CHANNEL_WHATSAPP => 'Aceita ser contactado(a) por WhatsApp?',
+    ];
+
     protected $guarded = [];
 
     protected $casts = [
         'granted' => 'boolean',
     ];
+
+    /**
+     * Switch INSURANCE_CONTACT_CONSENT_ENABLED: off = the behaviour before
+     * LF-1773 (no question, no hold-back, no page, no new messages).
+     */
+    public static function insuranceEnabled(): bool
+    {
+        return filter_var(config('services.insurance_contact_consent.enabled', false), FILTER_VALIDATE_BOOLEAN);
+    }
 
     public function consentable(): MorphTo
     {
@@ -69,6 +93,41 @@ class ClientContactConsent extends Model
             self::CHANNEL_EMAIL => $rows[self::CHANNEL_EMAIL]?->granted,
             self::CHANNEL_WHATSAPP => $rows[self::CHANNEL_WHATSAPP]?->granted,
         ];
+    }
+
+    /**
+     * LF-1773 (19/11) — what the client pages start from and what the team
+     * sees as in force: email counts as authorised until the client answers;
+     * WhatsApp needs its own «Sim» (null = never asked).
+     *
+     * @return array{email: bool, whatsapp: ?bool}
+     */
+    public static function startingAnswersFor(Model $consentable): array
+    {
+        $current = self::currentFor($consentable);
+
+        return [
+            self::CHANNEL_EMAIL => $current[self::CHANNEL_EMAIL] ?? true,
+            self::CHANNEL_WHATSAPP => $current[self::CHANNEL_WHATSAPP],
+        ];
+    }
+
+    /** Both channels «Não» in force: the client refused every way of being contacted. */
+    public static function refusedAll(Model $consentable): bool
+    {
+        $current = self::currentFor($consentable);
+
+        return $current[self::CHANNEL_EMAIL] === false && $current[self::CHANNEL_WHATSAPP] === false;
+    }
+
+    /** Whether the client ever answered on one of the public pages. */
+    public static function clientAnswered(Model $consentable): bool
+    {
+        return self::query()
+            ->where('consentable_type', $consentable->getMorphClass())
+            ->where('consentable_id', $consentable->getKey())
+            ->where('source', self::SOURCE_CLIENT_PAGE)
+            ->exists();
     }
 
     /**

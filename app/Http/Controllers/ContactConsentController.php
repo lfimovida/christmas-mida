@@ -7,6 +7,7 @@ use App\Models\Policy;
 use App\Models\Policyholder;
 use App\Models\Proposal;
 use App\Models\User;
+use App\Services\Insurance\ContactPreferences;
 use App\Services\Reminders\ClientContactVisibility;
 use App\Support\InsuranceProposalViewAccess;
 use App\Services\TeamWhatsApp\TeamWhatsApp;
@@ -23,6 +24,7 @@ class ContactConsentController extends Controller
 {
     public function updateForPolicy(Request $request, int $id): RedirectResponse
     {
+        abort_unless(ClientContactConsent::insuranceEnabled(), 404);
         $user = Auth::user();
         $policy = Policy::findOrFail($id);
 
@@ -40,19 +42,8 @@ class ContactConsentController extends Controller
 
         $validated = $this->validated($request);
 
-        ClientContactConsent::record(
-            $holder,
-            [
-                ClientContactConsent::CHANNEL_EMAIL => (bool) $validated['email'],
-                ClientContactConsent::CHANNEL_WHATSAPP => (bool) $validated['whatsapp'],
-            ],
-            ClientContactConsent::SOURCE_CONSULTANT_CHANGED,
-            ClientContactConsent::CONSULTANT_QUESTIONS,
-            $user,
-            $request->ip(),
-            $request->userAgent(),
-            $validated['note'] ?? null,
-        );
+        // At least one channel (LF-1773, 19/11): the same rule as the client pages.
+        ContactPreferences::saveByTeam($holder, $request, $user, (bool) $validated['email'], (bool) $validated['whatsapp'], $validated['note'] ?? null);
 
         return back()->with('success', 'Autorização de contacto atualizada.');
     }
@@ -60,6 +51,7 @@ class ContactConsentController extends Controller
     /** «Alterar» on the insurance proposal page (where the review list opens an issued policy). */
     public function updateForProposal(Request $request, int $id): RedirectResponse
     {
+        abort_unless(ClientContactConsent::insuranceEnabled(), 404);
         $user = Auth::user();
         $proposal = Proposal::findOrFail($id);
 
@@ -75,19 +67,8 @@ class ContactConsentController extends Controller
 
         $validated = $this->validated($request);
 
-        ClientContactConsent::record(
-            $holder,
-            [
-                ClientContactConsent::CHANNEL_EMAIL => (bool) $validated['email'],
-                ClientContactConsent::CHANNEL_WHATSAPP => (bool) $validated['whatsapp'],
-            ],
-            ClientContactConsent::SOURCE_CONSULTANT_CHANGED,
-            ClientContactConsent::CONSULTANT_QUESTIONS,
-            $user,
-            $request->ip(),
-            $request->userAgent(),
-            $validated['note'] ?? null,
-        );
+        // At least one channel (LF-1773, 19/11): the same rule as the client pages.
+        ContactPreferences::saveByTeam($holder, $request, $user, (bool) $validated['email'], (bool) $validated['whatsapp'], $validated['note'] ?? null);
 
         return back()->with('success', 'Autorização de contacto atualizada.');
     }

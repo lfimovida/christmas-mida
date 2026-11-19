@@ -636,6 +636,10 @@ return [
     // `whatsapp_enabled`) AND the target client has opted in.
     'whatsapp' => [
         'phone_number_id' => env('WHATSAPP_PHONE_NUMBER_ID'),
+        // LF-1773: insurance messages leave from their own number on the same
+        // WABA. Empty = the number above (configured per environment, never
+        // in code).
+        'insurance_phone_number_id' => EnvDefault::get('WHATSAPP_INSURANCE_PHONE_NUMBER_ID'),
         'token' => env('WHATSAPP_TOKEN'),
         // LF-1473: outside production on lfimovida.pt (DEV, stagings) a message
         // only leaves to these numbers (comma list, E.164); anything else is
@@ -704,6 +708,13 @@ return [
             // no log), exatamente como os restantes desta lista.
             'funding_property_documents_request' => env('WHATSAPP_TEMPLATE_PROPERTY_DOCS_REQUEST', 'funding_property_documents_request'),
             'funding_property_documents_reminder' => env('WHATSAPP_TEMPLATE_PROPERTY_DOCS_REMINDER', 'funding_property_documents_reminder'),
+
+            // LF-1773 — the insurance holder's «proposta recebida» message (one
+            // link: confirm the data + RGPD, and the contact preferences). L&F
+            // creates and gets it approved on their Meta account
+            // (docs/features/whatsapp-meta-access.md); until then the type's
+            // channel stays «Email».
+            'insurance_proposal_received_client' => env('WHATSAPP_TEMPLATE_INSURANCE_PROPOSAL_RECEIVED', 'insurance_proposal_received_client'),
         ],
     ],
 
@@ -738,6 +749,14 @@ return [
         'consent_enabled' => EnvDefault::get('INSURANCE_RGPD_CONSENT_ENABLED', false),
         // Edição manual do nome / data de nascimento (a edição via CC exige as duas).
         'person_edit_enabled' => EnvDefault::get('INSURANCE_PERSON_EDIT_ENABLED', false),
+    ],
+
+    // LF-1773 — the insurance client's contact authorisation: the WhatsApp
+    // question in the wizard, the «proposta recebida» message on submit, the
+    // contact preferences on the public pages, the email hold-back and the
+    // Comunicações gate. Off by default: off = the behaviour before LF-1773.
+    'insurance_contact_consent' => [
+        'enabled' => EnvDefault::get('INSURANCE_CONTACT_CONSENT_ENABLED', false),
     ],
 
     // FINE (Ficha de Informação Normalizada Europeia) auto-analysis. Reuses the

@@ -60,6 +60,8 @@ class EmailNotificationType extends Model
         'funding_deed_scheduled_client', // LF-1112
         // Seguros — a pessoa (tomador / pessoa segura) que consente (LF-1113 fase 1b)
         'insurance_rgpd_consent_request',
+        // Seguros — o tomador, ao submeter: «proposta recebida — falta um passo» (LF-1773)
+        'insurance_proposal_received_client',
         // Apólices — o cliente da apólice
         'policy_created_client',
         // Público — quem preencheu o formulário

@@ -334,12 +334,27 @@ class InsuranceRgpdConsent extends Model
             return $consent;
         }
 
+        // LF-1773 (19/11): the policyholder gets ONE message — «a tua proposta
+        // foi recebida — falta um passo», whose link is this RGPD page (which
+        // also asks how they prefer to be contacted) — in place of the plain
+        // RGPD request; with WhatsApp «Sim», the template goes too. Insured
+        // persons keep the plain request.
+        $holder = $person['type'] === self::PERSON_POLICYHOLDER && ClientContactConsent::insuranceEnabled()
+            ? Policyholder::find($person['id'])
+            : null;
+        $typeKey = $holder ? \App\Services\Insurance\ProposalReceivedMessage::TYPE : 'insurance_rgpd_consent_request';
+        if ($holder) {
+            // Independent of the email: a holder whose email fails can still
+            // be reached on WhatsApp when they said «Sim».
+            \App\Services\Insurance\ProposalReceivedMessage::sendWhatsApp($proposal, $holder, $consent->publicUrl());
+        }
+
         if (! filter_var($email, FILTER_VALIDATE_EMAIL)) {
             $consent->update(['sent_at' => null]);
             Log::warning('RGPD seguro NÃO enviado — email inválido', ['proposal_id' => $proposal->id, 'consent_id' => $consent->id]);
             ProposalEmailLog::recordClientFailure(
                 $proposal,
-                'insurance_rgpd_consent_request',
+                $typeKey,
                 $email,
                 $person['name'],
                 ProposalEmailLog::invalidAddressReason($email)
@@ -352,19 +367,21 @@ class InsuranceRgpdConsent extends Model
         $details = self::details($proposal);
         $sent = false;
         try {
-            $sent = EmailNotificationService::send(
-                'insurance_rgpd_consent_request',
-                [
-                    'client_name' => $consent->client_name,
-                    'client_email' => $consent->client_email,
-                    'consultant_name' => $proposal->creator?->name,
-                    'insurance_type' => $details?->insuranceType?->name,
-                    'proposal_id' => $proposal->id,
-                    'signing_url' => $consent->publicUrl(),
-                ],
-                $proposal,
-                $consent->client_email
-            );
+            $sent = $holder
+                ? \App\Services\Insurance\ProposalReceivedMessage::sendEmail($proposal, $holder, $consent->publicUrl(), true, $consent->client_email)
+                : EmailNotificationService::send(
+                    'insurance_rgpd_consent_request',
+                    [
+                        'client_name' => $consent->client_name,
+                        'client_email' => $consent->client_email,
+                        'consultant_name' => $proposal->creator?->name,
+                        'insurance_type' => $details?->insuranceType?->name,
+                        'proposal_id' => $proposal->id,
+                        'signing_url' => $consent->publicUrl(),
+                    ],
+                    $proposal,
+                    $consent->client_email
+                );
         } catch (\Throwable $e) {
             Log::warning('RGPD seguro: falha ao enviar o pedido', ['consent_id' => $consent->id, 'error' => $e->getMessage()]);
         }
@@ -376,10 +393,12 @@ class InsuranceRgpdConsent extends Model
             // processo lê «o cliente foi avisado» se isto ficar em silêncio.
             ProposalEmailLog::recordClientFailure(
                 $proposal,
-                'insurance_rgpd_consent_request',
+                $typeKey,
                 $consent->client_email,
                 $consent->client_name,
-                'O pedido de consentimento RGPD não saiu: o tipo de email está desligado ou sem destinatário nas Configurações de Email.'
+                $holder
+                    ? \App\Services\Insurance\ProposalReceivedMessage::TYPE_OFF_REASON
+                    : 'O pedido de consentimento RGPD não saiu: o tipo de email está desligado ou sem destinatário nas Configurações de Email.'
             );
         }
 

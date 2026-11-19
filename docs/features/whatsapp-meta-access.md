@@ -318,6 +318,39 @@ exporting again.
 
 ---
 
+## Insurance: the «proposta recebida» template and sender (LF-1773)
+
+On submit, the insurance policyholder gets one message, by email and — when the consultant recorded
+«Sim» to WhatsApp — by this template. L&F creates it on **their** WABA (one per environment) and
+gets it approved before the type's channel on `/admin/definicoes-email` is switched from «Email» to
+«Email + WhatsApp»; until then only the email goes out.
+
+| Field | Value |
+|---|---|
+| Name | `insurance_proposal_received_client` (env `WHATSAPP_TEMPLATE_INSURANCE_PROPOSAL_RECEIVED` if approved under another name) |
+| Category | Utility |
+| Language | Portuguese (Portugal), `pt_PT` |
+| Body | `Olá {{1}}, a tua proposta de seguro {{2}} ({{3}}) foi submetida pelo teu consultor {{4}}. Para avançar, confirma os teus dados e diz-nos como preferes ser contactado.` |
+| Body samples | {{1}} `Ana`, {{2}} `Seguro de Vida`, {{3}} `Nº 1234`, {{4}} `Rui Consultor` |
+| Button | Call to action → *Visit website*, text `Confirmar e escolher`, **dynamic** URL `https://<env host>/publico/{{1}}` |
+| Button sample | `rgpd-seguro/exemplo` |
+
+The app fills {{1}} first name, {{2}} product, {{3}} «Nº {proposal id}», {{4}} consultant, and the
+button suffix with the rest of the link (`rgpd-seguro/<token>`, or `contacto/<token>` for a company
+holder or while the insurance RGPD flag is off). The URL's fixed start is per WABA: lfimovida.pt on
+production, the DEV host on the DEV WABA.
+
+**The insurance sender.** Insurance messages leave from their own number on the same WABA:
+`WHATSAPP_INSURANCE_PHONE_NUMBER_ID` (its Phone Number ID, set per environment in Coolify, never in
+code). Empty, they leave from `WHATSAPP_PHONE_NUMBER_ID`. The production number is added once L&F
+recover the account. Test environments apply `WHATSAPP_DEV_ALLOWED_RECIPIENTS` exactly as for credit
+(`WhatsAppService::resolveRecipient`): a number outside the list is recorded «não enviado (ambiente
+de testes)». While the WhatsApp Business number is in test mode, every number in
+`WHATSAPP_DEV_ALLOWED_RECIPIENTS` must also be added in Meta as a test recipient of the **insurance
+test number** — otherwise Meta refuses the send even though the app allows it.
+
+---
+
 ## The token, and the test that settles everything
 
 Generate it from **our** business, not the client's:

@@ -1370,7 +1370,7 @@ class ProposalsController extends Controller
             'importantDocuments' => $isCoordinator ? [] : $importantDocuments,
             // LF-1773 — the client's contact authorisation (null for who does
             // not see the client).
-            'contactConsent' => $insuranceProposal?->policyHolder && \App\Http\Controllers\ContactConsentController::proposalShowsConsentTo($user, $proposal)
+            'contactConsent' => \App\Models\ClientContactConsent::insuranceEnabled() && $insuranceProposal?->policyHolder && \App\Http\Controllers\ContactConsentController::proposalShowsConsentTo($user, $proposal)
                 ? \App\Support\ContactConsentSummary::for(
                     $insuranceProposal->policyHolder,
                     \App\Http\Controllers\ContactConsentController::proposalWritableBy($user, $proposal),
@@ -1620,10 +1620,13 @@ class ProposalsController extends Controller
                 $clientEmail = $policyholder?->email;
 
                 if ($clientEmail && filter_var($clientEmail, FILTER_VALIDATE_EMAIL)) {
-                    // LF-1773: with email authorised, the client gets the link
-                    // to confirm or change the answers. «Não» is held back by
-                    // EmailNotificationService; «not asked» sends without it.
-                    $emailAuthorised = \App\Models\ClientContactConsent::currentFor($policyholder)[\App\Models\ClientContactConsent::CHANNEL_EMAIL] === true;
+                    // LF-1773: unless the client said «Não» to email (held
+                    // back by EmailNotificationService), the email carries the
+                    // link to confirm or change the answers — also to clients
+                    // who never answered (19/11: a second chance). Off with
+                    // the flag.
+                    $emailAuthorised = \App\Models\ClientContactConsent::insuranceEnabled()
+                        && \App\Models\ClientContactConsent::currentFor($policyholder)[\App\Models\ClientContactConsent::CHANNEL_EMAIL] !== false;
                     \App\Services\EmailNotificationService::send('policy_created_client', array_filter([
                         'policy_number' => $policyNumber,
                         'client_name' => $policyholder->name ?? null,
@@ -2847,7 +2850,8 @@ class ProposalsController extends Controller
 
     private static function policyContactConsent(User $user, Policy $policy): ?array
     {
-        if (! \App\Services\TeamWhatsApp\TeamWhatsApp::policyVisibleTo($user, $policy)) {
+        if (! \App\Models\ClientContactConsent::insuranceEnabled()
+            || ! \App\Services\TeamWhatsApp\TeamWhatsApp::policyVisibleTo($user, $policy)) {
             return null;
         }
         $holder = \App\Models\Policyholder::forPolicy($policy);

@@ -199,6 +199,7 @@ class TeamWhatsAppController extends Controller
     private function refuseWithoutWhatsAppConsent(string $type, int $subjectId): void
     {
         if ($type === TeamWhatsApp::SUBJECT_POLICY
+            && \App\Models\ClientContactConsent::insuranceEnabled()
             && TeamWhatsApp::policyWhatsAppAnswer(Policy::findOrFail($subjectId)) === false) {
             abort(403, 'O cliente não autorizou o contacto por WhatsApp.');
         }
