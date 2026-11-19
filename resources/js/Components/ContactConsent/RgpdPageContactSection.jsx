@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useForm } from "@inertiajs/react";
+import { router, useForm } from "@inertiajs/react";
 import { Button } from "@/Components/ui/button";
 import YesNoToggle from "@/Components/ContactConsent/YesNoToggle";
 import RefuseAllWarning from "@/Components/ContactConsent/RefuseAllWarning";
@@ -15,24 +15,45 @@ const MISSING = "Responda às duas perguntas para guardar.";
  * answer in force (email «Sim» until the client answers).
  */
 export default function RgpdPageContactSection({ token, contact }) {
-    const { data, setData, post, transform, processing, errors, clearErrors } = useForm({
+    const { data, setData, post, processing, errors, setError, clearErrors } = useForm({
         email: contact.answers?.email ?? null,
         whatsapp: contact.answers?.whatsapp ?? null,
     });
     const [warnNone, setWarnNone] = useState(false);
     const [triedEmpty, setTriedEmpty] = useState(false);
+    const [confirming, setConfirming] = useState(false);
+    const busy = processing || confirming;
 
     const missing = data.email === null || data.whatsapp === null;
     const error = (triedEmpty && missing) || errors.email || errors.whatsapp ? MISSING : null;
     const showWarning = warnNone || !!errors.contact;
 
-    const save = (confirmNone) => {
-        transform((form) => ({ ...form, confirm_none: confirmNone }));
+    const save = () => {
         post(route("public.insurance-rgpd.contact", { token }), {
             preserveScroll: true,
             onSuccess: () => setWarnNone(false),
         });
     };
+
+    // Both «Não», confirmed: the confirmation travels in the request body
+    // itself (not through useForm's transform, which may not reach a post
+    // made in the same tick).
+    const confirmNone = () => {
+        router.post(
+            route("public.insurance-rgpd.contact", { token }),
+            { email: data.email, whatsapp: data.whatsapp, confirm_none: true },
+            {
+                preserveScroll: true,
+                onStart: () => setConfirming(true),
+                onSuccess: () => setWarnNone(false),
+                onError: (serverErrors) => setError(serverErrors),
+                onFinish: () => setConfirming(false),
+            },
+        );
+    };
+
+    // «Preferências registadas» only while the selection is what was saved.
+    const matchesSaved = data.email === (contact.answers?.email ?? null) && data.whatsapp === (contact.answers?.whatsapp ?? null);
 
     const submit = (event) => {
         event.preventDefault();
@@ -44,7 +65,7 @@ export default function RgpdPageContactSection({ token, contact }) {
             setWarnNone(true);
             return;
         }
-        save(false);
+        save();
     };
 
     const choose = (field, value) => {
@@ -86,7 +107,7 @@ export default function RgpdPageContactSection({ token, contact }) {
                                 labelledBy={`rgpd-contact-q-${field}`}
                                 invalid={!!error && data[field] === null}
                                 describedBy={error ? "rgpd-contact-error" : undefined}
-                                disabled={processing}
+                                disabled={busy}
                             />
                         </div>
                     ))}
@@ -103,20 +124,20 @@ export default function RgpdPageContactSection({ token, contact }) {
                         id="rgpd-contact-refuse-all"
                         message={REFUSE_ALL}
                         onBack={backToChoose}
-                        onConfirm={() => save(true)}
-                        busy={processing}
+                        onConfirm={confirmNone}
+                        busy={busy}
                     />
                 )}
 
-                {contact.savedAt && !showWarning && (
+                {contact.savedAt && !showWarning && matchesSaved && (
                     <div role="status" className="mt-3 rounded-lg bg-emerald-100 px-3 py-2 text-sm text-emerald-900">
                         <p className="font-bold">Preferências registadas</p>
                         {contact.proposalCancelled && <p className="mt-1">A sua proposta de seguro foi cancelada, como indicou.</p>}
                     </div>
                 )}
 
-                <Button className="mt-4 w-full" variant="secondary" size="lg" type="submit" disabled={processing}>
-                    {processing ? "A guardar…" : "Guardar preferências"}
+                <Button className="mt-4 w-full" variant="secondary" size="lg" type="submit" disabled={busy}>
+                    {busy ? "A guardar…" : "Guardar preferências"}
                 </Button>
             </form>
         </section>

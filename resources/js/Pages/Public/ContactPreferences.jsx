@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useForm, usePage } from "@inertiajs/react";
+import { router, useForm, usePage } from "@inertiajs/react";
 import SeoHead from "@/Components/SeoHead";
 import GuestFooter from "@/Components/Guest/GuestFooter";
 import { Button } from "@/Components/ui/button";
@@ -18,7 +18,7 @@ const yesNo = (value) => (value === true ? "Sim" : value === false ? "Não" : "�
  */
 export default function ContactPreferences({ token, firstName, insuranceName, email, phone, questions, answers, answeredByClient = false, savedAt, proposalCancelled = false }) {
     const { errors: pageErrors } = usePage().props;
-    const { data, setData, post, transform, processing, errors, clearErrors } = useForm({
+    const { data, setData, post, processing: posting, errors, setError, clearErrors } = useForm({
         email: answers?.email ?? null,
         whatsapp: answers?.whatsapp ?? null,
     });
@@ -48,12 +48,31 @@ export default function ContactPreferences({ token, firstName, insuranceName, em
     const [warnNone, setWarnNone] = useState(false);
     const showWarning = warnNone || !!errors.contact || !!pageErrors?.contact;
 
-    const save = (confirmNone) => {
-        transform((form) => ({ ...form, confirm_none: confirmNone }));
+    const [confirming, setConfirming] = useState(false);
+    const processing = posting || confirming;
+
+    const save = () => {
         post(route("public.contact-preferences.update", { token }), {
             preserveScroll: true,
             onSuccess: () => setWarnNone(false),
         });
+    };
+
+    // Both «Não», confirmed: the confirmation travels in the request body
+    // itself (not through useForm's transform, which may not reach a post
+    // made in the same tick).
+    const confirmNone = () => {
+        router.post(
+            route("public.contact-preferences.update", { token }),
+            { email: data.email, whatsapp: data.whatsapp, confirm_none: true },
+            {
+                preserveScroll: true,
+                onStart: () => setConfirming(true),
+                onSuccess: () => setWarnNone(false),
+                onError: (serverErrors) => setError(serverErrors),
+                onFinish: () => setConfirming(false),
+            },
+        );
     };
 
     const submit = (event) => {
@@ -66,7 +85,7 @@ export default function ContactPreferences({ token, firstName, insuranceName, em
             setWarnNone(true);
             return;
         }
-        save(false);
+        save();
     };
 
     const backToChoose = () => {
@@ -150,7 +169,7 @@ export default function ContactPreferences({ token, firstName, insuranceName, em
                                     id="contact-refuse-all"
                                     message={REFUSE_ALL}
                                     onBack={backToChoose}
-                                    onConfirm={() => save(true)}
+                                    onConfirm={confirmNone}
                                     busy={processing}
                                 />
                             )}
