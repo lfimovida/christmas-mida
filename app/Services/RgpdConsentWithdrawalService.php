@@ -1287,7 +1287,7 @@ class RgpdConsentWithdrawalService
      * @param  array<int, string>  $names
      * @param  \Illuminate\Support\Collection<int, int>  $scopedConversations
      */
-    private static function deleteMidaMemories(array $numbers, array $names, $scopedConversations): void
+    public static function deleteMidaMemories(array $numbers, array $names, $scopedConversations): void
     {
         $ids = self::midaMemoryIds($numbers, $names, $scopedConversations);
         if ($ids->isNotEmpty()) {
@@ -1401,7 +1401,7 @@ class RgpdConsentWithdrawalService
      * @param  \Illuminate\Support\Collection<int, int>|null  $conversationIds
      * @return \Illuminate\Support\Collection<int, int>
      */
-    private static function midaMessagesMatching(array $terms, $conversationIds = null)
+    public static function midaMessagesMatching(array $terms, $conversationIds = null)
     {
         if ($terms === [] || ($conversationIds !== null && $conversationIds->isEmpty())) {
             return collect();
@@ -1464,7 +1464,7 @@ class RgpdConsentWithdrawalService
      *
      * @param  array<int, string>  $needles
      */
-    private static function mentionsAny(string $text, array $needles): bool
+    public static function mentionsAny(string $text, array $needles): bool
     {
         $haystack = self::fold($text);
 
@@ -1669,8 +1669,9 @@ class RgpdConsentWithdrawalService
      *
      * @param  array<int, string>|null  $phones  The people's numbers for the
      *     unmatched sweep; null = this credit process's account holders.
+     * @param  bool  $withFiles  false: the caller deletes the media files itself, after its transaction.
      */
-    public static function anonymiseWhatsAppMessages(?Proposal $proposal, ?array $phones = null): void
+    public static function anonymiseWhatsAppMessages(?Proposal $proposal, ?array $phones = null, bool $withFiles = true): void
     {
         if (! $proposal) {
             return;
@@ -1701,7 +1702,10 @@ class RgpdConsentWithdrawalService
         // descarregar durante 30 dias. Fica o facto: que tipo de ficheiro, de
         // que tamanho, quando. A cópia guardada como documento do processo é
         // uma linha de `documents` e sai com purgeDocuments().
-        WhatsAppMediaService::purgeFilesFor((int) $proposal->id);
+        // The insurance erasure deletes the files after its transaction ($withFiles = false).
+        if ($withFiles) {
+            WhatsAppMediaService::purgeFilesFor((int) $proposal->id);
+        }
         DB::table('whatsapp_messages')
             ->where('proposal_id', $proposal->id)
             ->whereNotNull('media_type')

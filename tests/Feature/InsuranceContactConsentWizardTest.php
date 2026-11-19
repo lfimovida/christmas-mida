@@ -516,6 +516,22 @@ class InsuranceContactConsentWizardTest extends TestCase
         $this->assertSame(['email' => false, 'whatsapp' => true], ClientContactConsent::currentFor(Policyholder::sole()));
     }
 
+    /** Review F1: both «Não» sent with «Não aceito» cancel the proposal, and the refusal is still recorded with its erasure requested. */
+    public function test_a_refusal_whose_contact_answers_cancel_the_proposal_is_still_recorded(): void
+    {
+        $this->rgpdOn();
+        $cancelled = \App\Models\ProposalStatus::forceCreate(['name' => 'Cancelada', 'slug' => 'insurance-cancelled', 'business_sector_id' => 1]);
+        $this->startWizard(firstInsured: true, upTo: 'proposal.insurance-cc-upload', holderConsent: ['contact_consent_whatsapp' => true]);
+        $this->post(route('proposal.insurance-submit'))->assertRedirect();
+        $consent = InsuranceRgpdConsent::sole();
+
+        $this->post(route('public.insurance-rgpd.reject', ['token' => $consent->token]), ['contact' => ['email' => false, 'whatsapp' => false, 'confirm_none' => true]])->assertRedirect();
+
+        $this->assertSame($cancelled->id, \App\Models\Proposal::find($consent->proposal_id)->proposal_status_id);
+        $this->assertTrue($consent->fresh()->isRejected(), 'the refusal is recorded in the same request');
+        $this->assertNotNull(DB::table('insurance_proposals')->where('proposal_id', $consent->proposal_id)->value('rgpd_erasure_requested_at'));
+    }
+
     /** A cancelled proposal: no one needs to answer — holder and insured pages; «Aceito» does nothing. */
     public function test_a_cancelled_proposal_asks_nobody_to_answer(): void
     {

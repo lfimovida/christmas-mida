@@ -517,4 +517,102 @@ class InsuranceRgpdErasureTest extends TestCase
         ]);
         \App\Models\Policy::reguard();
     }
+
+    // ---- review round (F2, F4, F6–F9) ----
+
+    public function test_a_failed_step_leaves_the_erasure_pending_and_a_retry_completes_it(): void
+    {
+        $proposal = $this->threePeople();
+        // A path the disk cannot delete (a directory): the file delete returns false.
+        Storage::disk('private')->makeDirectory('documents/cc/stuck.jpg');
+        Storage::disk('private')->put('documents/cc/stuck.jpg/inside', 'x');
+        $docId = (int) DB::table('documents')->insertGetId(['name' => 'cc.jpg', 'path' => 'documents/cc/stuck.jpg', 'size' => 1, 'proposal_id' => $proposal->id, 'document_type' => 'cc', 'created_at' => now(), 'updated_at' => now()]);
+        $this->post(route('public.insurance-rgpd.reject', ['token' => $this->consentOf($proposal, 'Tiago Tomador')->token]))->assertRedirect();
+
+        $this->erase($proposal)->assertStatus(500)
+            ->assertJsonPath('message', 'Não foi possível apagar todos os dados. Tente de novo; se o erro continuar, contacte o suporte.');
+        $this->assertNull(DB::table('insurance_proposals')->where('proposal_id', $proposal->id)->value('rgpd_erasure_completed_at'));
+        $this->assertNotNull(DB::table('insurance_proposals')->where('proposal_id', $proposal->id)->value('rgpd_erasure_plan'));
+        $this->assertSame(0, DB::table('proposal_status_histories')->where('proposal_id', $proposal->id)->where('description', 'like', 'Dados apagados (RGPD):%')->count());
+        $this->assertTrue(InsuranceRgpdErasure::pending($proposal), 'the card still offers it');
+        $this->actingAs($this->consultant)->get(route('proposal.review-insurance-specific', ['id' => $proposal->id]))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('insuranceRgpd.erasure.can_confirm', true));
+        auth()->logout();
+
+        // The reminder still goes: the click did not complete anything.
+        (new \Database\Seeders\EmailNotificationTypesSeeder)->run();
+        $this->travel(8)->days();
+        $this->artisan('insurance:remind-rgpd-erasures')->assertSuccessful();
+        Notification::assertSentTo($this->consultant, \App\Notifications\InsuranceRgpdErasureReminderNotification::class);
+
+        // The disk lets go: the retry (people already anonymised) reaches everything from the kept plan.
+        Storage::disk('private')->deleteDirectory('documents/cc/stuck.jpg');
+        Storage::disk('private')->put('documents/cc/stuck.jpg', 'x');
+        DB::table('whatsapp_unmatched_messages')->insert(['phone' => '+351910000001', 'body' => 'sou o Tiago', 'wa_message_id' => 'wamid.lf1773', 'created_at' => now(), 'updated_at' => now()]);
+        $this->erase($proposal)->assertOk()->assertJsonPath('message', 'Dados apagados.');
+        $this->assertFalse(Storage::disk('private')->exists('documents/cc/stuck.jpg'));
+        $this->assertNotNull(DB::table('documents')->find($docId)->purged_at);
+        $this->assertSame('Removido', DB::table('whatsapp_unmatched_messages')->value('body'), 'the retry still knows the phones');
+        $this->assertNull(DB::table('insurance_proposals')->where('proposal_id', $proposal->id)->value('rgpd_erasure_plan'));
+        $this->assertSame(1, DB::table('proposal_status_histories')->where('proposal_id', $proposal->id)->where('description', 'like', 'Dados apagados (RGPD):%')->count());
+    }
+
+    public function test_the_assigned_consultant_who_gets_the_reminder_can_confirm(): void
+    {
+        $assigned = User::factory()->create(['can_access_insurance' => true]);
+        $assigned->assignRole('Consultant');
+        $proposal = $this->threePeople();
+        $proposal->forceFill(['assigned_id' => $assigned->id])->save();
+        $this->post(route('public.insurance-rgpd.reject', ['token' => $this->consentOf($proposal, 'Tiago Tomador')->token]))->assertRedirect();
+
+        $this->erase($proposal, 'not_sent', $assigned)->assertOk();
+        $this->assertTrue(InsuranceRgpdErasure::erased($proposal));
+    }
+
+    public function test_a_proposal_cancelled_by_an_rgpd_refusal_cannot_be_reactivated(): void
+    {
+        $proposal = $this->threePeople();
+        $this->post(route('public.insurance-rgpd.reject', ['token' => $this->consentOf($proposal, 'Eduardo Segundo')->token]))->assertRedirect();
+        $ceo = User::factory()->create(['can_access_insurance' => true]);
+        $ceo->assignRole('CEO');
+
+        $this->actingAs($ceo)->postJson(route('proposal.reactivate', ['id' => $proposal->id]))
+            ->assertStatus(422)->assertJsonPath('message', 'Não é possível reativar: 2.ª pessoa segura recusou o consentimento RGPD.');
+        $this->assertSame($this->cancelledStatusId, (int) $proposal->fresh()->proposal_status_id);
+        auth()->logout();
+
+        $this->erase($proposal)->assertOk();
+        $this->actingAs($ceo)->postJson(route('proposal.reactivate', ['id' => $proposal->id]))->assertStatus(422);
+    }
+
+    public function test_marketing_consents_mida_text_and_memories_and_the_mortgage_numbers_go_too(): void
+    {
+        $proposal = $this->threePeople();
+        $marketing = fn (array $row) => DB::table('marketing_consents')->insertGetId($row + ['source' => 'teste', 'consented' => true, 'consent_text' => 'Aceito',  'created_at' => now(), 'updated_at' => now()]);
+        $byEmail = $marketing(['email' => 'pessoa.200000002@example.invalid', 'name' => 'Diana Primeira']);
+        $other = $marketing(['email' => 'outra@example.invalid', 'name' => 'Outra Pessoa']);
+
+        $chat = MidaConversation::create(['user_id' => $this->consultant->id, 'title' => 'Proposta do Tiago Tomador']);
+        $chat->messages()->create(['role' => 'assistant', 'content' => 'Feito.', 'tool_calls' => ['tool_evidence' => [Crypt::encryptString(json_encode(['tool' => 'start_insurance_proposal', 'args' => ['name' => 'Tiago Tomador'], 'process_ids' => [], 'lead_ids' => []]))]]]);
+        $said = $chat->messages()->create(['role' => 'user', 'content' => 'O Tiago Tomador prefere manhãs.']);
+        $elsewhere = MidaConversation::create(['user_id' => $this->consultant->id, 'title' => 'Outra conversa'])
+            ->messages()->create(['role' => 'user', 'content' => 'Um Tiago Tomador homónimo noutro assunto.']);
+        $memory = DB::table('mida_memories')->insertGetId(['user_id' => $this->consultant->id, 'key' => 'k', 'value' => 'Tiago Tomador liga depois das 18h', 'source' => 'user', 'created_at' => now(), 'updated_at' => now()]);
+
+        $insuranceId = DB::table('insurance_proposals')->where('proposal_id', $proposal->id)->value('id');
+        DB::table('home_life_insurance_types')->insertOrIgnore(['id' => 1, 'name' => 'Habitação']);
+        $homeLife = DB::table('home_life_proposals')->insertGetId(['insurance_proposal_id' => $insuranceId, 'type_id' => 1, 'loan_deadline' => 30, 'credit_amount' => 100000, 'creditor_bank' => 'Banco X', 'credits_number' => 'CH-123', 'policies_number' => 'AP-9', 'created_at' => now(), 'updated_at' => now()]);
+
+        $this->post(route('public.insurance-rgpd.reject', ['token' => $this->consentOf($proposal, 'Tiago Tomador')->token]))->assertRedirect();
+        $this->erase($proposal)->assertOk();
+
+        $this->assertNull(DB::table('marketing_consents')->find($byEmail));
+        $this->assertNotNull(DB::table('marketing_consents')->find($other));
+        $this->assertSame('Removido', DB::table('mida_messages')->where('id', $said->id)->value('content'));
+        $this->assertSame('Removido', DB::table('mida_conversations')->where('id', $chat->id)->value('title'));
+        $this->assertSame('Um Tiago Tomador homónimo noutro assunto.', DB::table('mida_messages')->where('id', $elsewhere->id)->value('content'), 'outside the scoped conversations');
+        $this->assertNull(DB::table('mida_memories')->find($memory));
+        $row = DB::table('home_life_proposals')->find($homeLife);
+        $this->assertSame([null, null, 'Banco X'], [$row->credits_number, $row->policies_number, $row->creditor_bank]);
+    }
 }

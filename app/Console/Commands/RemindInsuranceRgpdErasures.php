@@ -21,7 +21,7 @@ class RemindInsuranceRgpdErasures extends Command
 {
     protected $signature = 'insurance:remind-rgpd-erasures';
 
-    protected $description = 'LF-1773: one reminder 7 days after an insurance RGPD refusal whose data the team has not yet erased';
+    protected $description = 'LF-1773: one reminder 7 days after an insurance RGPD refusal whose data the team has not yet erased; retries contested CC copies';
 
     public function handle(): int
     {
@@ -31,7 +31,7 @@ class RemindInsuranceRgpdErasures extends Command
 
         $due = DB::table('insurance_proposals')
             ->whereNotNull('rgpd_erasure_requested_at')
-            ->whereNull('rgpd_erasure_confirmed_at')
+            ->whereNull('rgpd_erasure_completed_at')
             ->whereNull('rgpd_erasure_reminded_at')
             ->where('rgpd_erasure_requested_at', '<=', now()->subDays(InsuranceRgpdErasure::REMINDER_DAYS))
             ->pluck('proposal_id');
@@ -58,6 +58,21 @@ class RemindInsuranceRgpdErasures extends Command
             }
         }
 
+        $this->retryContestedCopies();
+
         return self::SUCCESS;
+    }
+
+    /**
+     * LF-1773 (D, review F3): a CC copy a disk refused to delete after the
+     * person contested the emission reading is retried here, every day.
+     */
+    private function retryContestedCopies(): void
+    {
+        InsuranceRgpdConsent::whereNotNull('emission_cc_read_contested_at')->each(function (InsuranceRgpdConsent $consent) {
+            if ($consent->ccDocuments()->whereNotNull('path')->exists()) {
+                \App\Services\RgpdConsentWithdrawalService::purgeDocumentRows($consent->ccDocuments());
+            }
+        });
     }
 }

@@ -13,7 +13,7 @@ import RgpdPageContactSection from "@/Components/ContactConsent/RgpdPageContactS
  * withdrawn / rejected (resposta registada). LF-1773: no link do tomador, a
  * secção «Como prefere ser contactado?» em todos os estados (com a flag).
  */
-export default function InsuranceRgpdConsent({ state, token, clientName, data, insuranceType = null, entity = null, signedAt, rejectedAt, contact = null, proposalCancelled = false, ccRead = null, refusalErases = false, erased = false, healthData = false, ccReadingDeclined = false, ccReadContested = false, erasurePending = false }) {
+export default function InsuranceRgpdConsent({ state, token, clientName, data, insuranceType = null, entity = null, signedAt, rejectedAt, contact = null, proposalCancelled = false, ccRead = null, refusalErases = false, erased = false, healthData = false, ccReadingDeclined = false, ccReadContested = null, erasurePending = false }) {
     const [ask, askDialog] = useAskDialog();
     const { data: form, setData, post, processing, errors, setError } = useForm({ terms_accepted: false, cc_reading: false, cc_read_answer: "", nif: "" });
     const [busy, setBusy] = useState(false);
@@ -42,7 +42,8 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
         withContact((contactAnswers) => postRgpd("public.insurance-rgpd.accept", {
             terms_accepted: form.terms_accepted,
             // LF-1773 (D): after a wizard reading, the required confirm/contest answer replaces the optional box.
-            ...(ccRead ? { cc_read_answer: form.cc_read_answer } : { cc_reading: form.cc_reading }),
+            ...(ccRead ? { cc_read_answer: form.cc_read_answer } : {}),
+            cc_reading: ccRead && form.cc_read_answer !== "confirm" ? false : form.cc_reading,
             ...(contactAnswers ? { contact: contactAnswers } : {}),
         }));
     };
@@ -155,13 +156,14 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
                                     ))}
                                     {errors.cc_read_answer && <p id="cc_read_answer_error" role="alert" className="mt-2 text-xs font-bold text-red-600">{errors.cc_read_answer}</p>}
                                 </fieldset>
-                            ) : (<>
+                            ) : null}
+                            {(!ccRead || form.cc_read_answer === "confirm") && (<>
                             <h3 className="mt-5 text-sm font-bold text-black">Opcional</h3>
                             <label htmlFor="cc_reading" className="mt-2 flex cursor-pointer items-start gap-3 text-sm text-neutral-700" data-testid="insurance-rgpd-cc-reading">
                                 <input id="cc_reading" type="checkbox" checked={form.cc_reading} onChange={(e) => setData("cc_reading", e.target.checked)} className="mt-0.5 h-4 w-4 flex-shrink-0 rounded-none border-neutral-400 text-accent-ink focus:ring-2 focus:ring-neutral-800 focus:ring-offset-2" />
                                 <span>Ler automaticamente o seu Cartão de Cidadão para preencher o nome e a data de nascimento, sempre revistos por uma pessoa.</span>
                             </label>
-                            {!form.cc_reading && <p className="mt-1 pl-7 text-xs text-neutral-600">Não faremos a leitura automática dos seus documentos.</p>}
+                            {!form.cc_reading && <p className="mt-1 pl-7 text-xs text-neutral-600">{ccRead ? "Não faremos mais leituras automáticas dos seus documentos." : "Não faremos a leitura automática dos seus documentos."}</p>}
                             </>)}
 
                             <div className="mt-5 flex flex-col gap-2">
@@ -177,7 +179,10 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
                             <h1 className="text-2xl font-black text-black">Obrigado{clientName ? `, ${clientName.split(" ")[0]}` : ""}</h1>
                             <p role="status" className="mt-3 rounded-lg bg-emerald-100 px-3 py-2 text-sm text-emerald-900">Consentimento registado{signedAt ? ` a ${formatDate(signedAt)}` : ""}.</p>
                             {!proposalCancelled && <p className="mt-3 text-neutral-700">A sua consultora ou o seu consultor já pode avançar com a proposta de seguro.</p>}
-                            {ccReadContested && <p role="status" className="mt-3 rounded-lg bg-neutral-100 px-3 py-2 text-sm text-neutral-800" data-testid="insurance-rgpd-cc-read-contested">Registámos que não autorizou a leitura do seu Cartão de Cidadão. A cópia foi apagada e a sua consultora ou o seu consultor vai pedir-lhe de novo o documento de identificação.</p>}
+                            {ccReadContested && <p role="status" className="mt-3 rounded-lg bg-neutral-100 px-3 py-2 text-sm text-neutral-800" data-testid="insurance-rgpd-cc-read-contested">
+                                Registámos que não autorizou a leitura do seu Cartão de Cidadão.{" "}
+                                {{ deleted: "A cópia foi apagada e a sua consultora ou o seu consultor vai pedir-lhe de novo o documento de identificação.", pending: "A cópia vai ser apagada e a sua consultora ou o seu consultor vai pedir-lhe de novo o documento de identificação." }[ccReadContested] ?? "A sua consultora ou o seu consultor vai pedir-lhe de novo o documento de identificação."}
+                            </p>}
                             {ccReadingDeclined && !ccReadContested && <p className="mt-3 text-sm text-neutral-700" data-testid="insurance-rgpd-cc-reading-declined">Não autorizou a leitura automática do seu Cartão de Cidadão: {ccRead ? "não faremos mais leituras automáticas dos seus documentos" : "não faremos a leitura automática dos seus documentos"}.</p>}
                             <p className="mt-3 text-sm text-neutral-700">Se mudar de ideias, pode retirar o consentimento aqui:</p>
                             <form onSubmit={withdraw} data-testid="insurance-rgpd-withdraw">

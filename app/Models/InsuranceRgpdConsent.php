@@ -107,7 +107,7 @@ class InsuranceRgpdConsent extends Model
      *
      * @return \Illuminate\Database\Eloquent\Builder<Document>
      */
-    public function ccDocuments()
+    public function ccDocuments(bool $includePurged = false)
     {
         $twin = null;
         if ($this->policyholder_id && ($proposal = Proposal::find($this->proposal_id))) {
@@ -115,7 +115,7 @@ class InsuranceRgpdConsent extends Model
         }
 
         return Document::where('proposal_id', $this->proposal_id)
-            ->whereNull('purged_at')
+            ->when(! $includePurged, fn ($q) => $q->whereNull('purged_at'))
             ->where(fn ($q) => $q->where('identity_document_type', 'cc')->orWhere(fn ($q2) => $q2->where('document_type', 'cc')->whereNull('identity_document_type')))
             ->where(function ($q) use ($twin) {
                 if ($this->policyholder_id) {
@@ -169,10 +169,30 @@ class InsuranceRgpdConsent extends Model
      * person (the role for who sees no names), the declaring consultant and
      * the date of the reading.
      */
-    public static function contestAlert(string $person, ?string $consultant, ?string $date): string
+    public static function contestAlert(string $person, ?string $consultant, ?string $date, string $copy): string
     {
         return $person.' diz que não autorizou a leitura do Cartão de Cidadão declarada '.($consultant !== null ? 'por '.$consultant : 'pelo consultor')
-            .($date ? ' a '.$date : '').'. A cópia do CC foi apagada — peçam de novo o documento de identificação.';
+            .($date ? ' a '.$date : '').'. '.match ($copy) {
+                'deleted' => 'A cópia do CC foi apagada — peçam de novo o documento de identificação.',
+                'pending' => 'A cópia do CC vai ser apagada — peçam de novo o documento de identificação.',
+                default => 'Peçam de novo o documento de identificação.',
+            };
+    }
+
+    /**
+     * LF-1773 (D, review F3) — what happened to this person's CC copy after the
+     * contest, so no text claims more than is true: deleted, still to delete
+     * (a disk refused; the daily command retries), or there was none.
+     *
+     * @return 'deleted'|'pending'|'none'
+     */
+    public function contestCopyState(): string
+    {
+        if ($this->ccDocuments()->whereNotNull('path')->exists()) {
+            return 'pending';
+        }
+
+        return $this->ccDocuments(includePurged: true)->whereNotNull('purged_at')->exists() ? 'deleted' : 'none';
     }
 
     public function isRejected(): bool

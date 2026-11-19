@@ -59,7 +59,8 @@ class InsuranceRgpdConsentController extends Controller
         $erasurePending = $proposal !== null && ! $erased && InsuranceRgpdErasure::pending($proposal);
 
         // Os dados só viajam quando a página os mostra (pendente e recibo).
-        $data = $state === 'rejected' || $erased ? null : [
+        $hidden = $state === 'rejected' || $erased || InsuranceRgpdErasure::anonymisedConsent($consent);
+        $data = $hidden ? null : [
             'name' => $consent->client_name ?? $person?->name,
             // dd/mm/aaaa, as the rest of the platform shows a date to a person.
             'birth_date' => self::displayDate($person?->getRawOriginal('birth_date')),
@@ -72,7 +73,7 @@ class InsuranceRgpdConsentController extends Controller
         return Inertia::render('Public/InsuranceRgpdConsent', [
             'state' => $state,
             'token' => $consent->token,
-            'clientName' => $state === 'rejected' || $erased ? null : $consent->client_name,
+            'clientName' => $hidden ? null : $consent->client_name,
             'data' => $data,
             'insuranceType' => $state === 'rejected' ? null : $proposal?->proposalDetails?->insuranceType?->name,
             // Who processes the data on an insurance proposal: the insurance
@@ -99,7 +100,8 @@ class InsuranceRgpdConsentController extends Controller
             // holder who is not insured.
             'healthData' => $consent->insured_person_id !== null || $this->holderIsInsured($consent, $proposal),
             'ccReadingDeclined' => $consent->declinedCcReading(),
-            'ccReadContested' => $consent->emission_cc_read_contested_at !== null,
+            // LF-1773 (D): deleted | pending | none — what happened to the CC copy.
+            'ccReadContested' => $consent->emission_cc_read_contested_at !== null ? $consent->contestCopyState() : null,
         ]);
     }
 
@@ -255,7 +257,8 @@ class InsuranceRgpdConsentController extends Controller
             }
             $fresh->update([
                 'signed_at' => now(),
-                'cc_reading_accepted' => $hadRead ? ! $contest : $request->boolean('cc_reading'),
+                // F10: «Confirmo» still asks the optional box; contesting never reads again.
+                'cc_reading_accepted' => ! $contest && $request->boolean('cc_reading'),
                 'emission_cc_read_contested_at' => $contest ? now() : null,
                 'signed_ip' => $request->ip(),
                 'signed_user_agent' => substr((string) $request->userAgent(), 0, 255),
@@ -292,14 +295,14 @@ class InsuranceRgpdConsentController extends Controller
 
         \App\Services\RgpdConsentWithdrawalService::purgeDocumentRows($consent->ccDocuments());
         if ($consent->ccDocuments()->whereNotNull('path')->exists()) {
-            Log::error('Insurance CC read contested: a CC copy was kept on disk', ['consent_id' => $consent->id]);
+            Log::error('Insurance CC read contested: a CC copy was kept on disk; the daily command retries it', ['consent_id' => $consent->id]);
         }
 
         $read = $consent->emissionCcRead();
         try {
             EmailNotificationService::send('insurance_cc_read_contested', [
                 'person' => $consent->client_name,
-                'alert' => InsuranceRgpdConsent::contestAlert((string) ($consent->client_name ?: $role), $read['consultant'] ?? null, $read['date'] ?? null),
+                'alert' => InsuranceRgpdConsent::contestAlert((string) ($consent->client_name ?: $role), $read['consultant'] ?? null, $read['date'] ?? null, $consent->contestCopyState()),
                 'proposal_number' => $proposal->number ?: 'Nº '.$proposal->id,
                 'at_formatted' => $consent->emission_cc_read_contested_at?->timezone('Europe/Lisbon')->format('d-m-Y H:i'),
                 'detail_url' => route('proposal.review-insurance-specific', ['id' => $proposal->id]),
@@ -318,10 +321,9 @@ class InsuranceRgpdConsentController extends Controller
         if ($this->proposalCancelled($consent)) {
             return redirect()->route('public.insurance-rgpd.show', ['token' => $consent->token]);
         }
+        // Both «Não» in the contact answers may cancel the proposal right here:
+        // the refusal is still recorded (and the erasure requested) below.
         $this->saveContactAlongside($request, $consent);
-        if ($this->proposalCancelled($consent)) {
-            return redirect()->route('public.insurance-rgpd.show', ['token' => $consent->token]);
-        }
 
         $this->answer($consent, $request, withdrawal: false);
 
@@ -334,7 +336,7 @@ class InsuranceRgpdConsentController extends Controller
         $consent = $this->consentForToken($token);
         abort_unless($consent->isSigned() || $consent->isWithdrawn(), 404);
         // Before the NIF: an erased proposal no longer has it (as credit's ALREADY_WITHDRAWN).
-        if ($this->repeatedAnswer($consent) || InsuranceRgpdErasure::erasedConsent($consent)) {
+        if ($this->repeatedAnswer($consent) || InsuranceRgpdErasure::anonymisedConsent($consent)) {
             return redirect()->route('public.insurance-rgpd.show', ['token' => $consent->token]);
         }
 

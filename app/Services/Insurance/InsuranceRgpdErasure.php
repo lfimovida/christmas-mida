@@ -36,8 +36,9 @@ use Throwable;
  *
  * Behind INSURANCE_RGPD_CONSENT_ENABLED only; a proposal with a policy is
  * never erased (today's behaviour). Idempotent: every step writes the same
- * placeholders again. A failure is logged and leaves the proposal cancelled
- * with the erasure still pending, so the card offers it again.
+ * placeholders again. It is complete only when every step succeeded
+ * (`rgpd_erasure_completed_at`); until then the card keeps offering it and a
+ * retry works from the plan the first attempt kept (encrypted).
  */
 final class InsuranceRgpdErasure
 {
@@ -92,12 +93,12 @@ final class InsuranceRgpdErasure
             ->update(['rgpd_erasure_requested_at' => now()]);
     }
 
-    /** Requested and not yet done (flag on). */
+    /** Requested and not yet completed (flag on). */
     public static function pending(Proposal $proposal): bool
     {
         return InsuranceRgpdConsent::enabled()
-            && DB::table('insurance_proposals')->where('proposal_id', $proposal->id)->whereNotNull('rgpd_erasure_requested_at')->exists()
-            && ! self::erased($proposal);
+            && DB::table('insurance_proposals')->where('proposal_id', $proposal->id)
+                ->whereNotNull('rgpd_erasure_requested_at')->whereNull('rgpd_erasure_completed_at')->exists();
     }
 
     /**
@@ -126,7 +127,7 @@ final class InsuranceRgpdErasure
      * second user finds it done. The choice, who and when go in the history
      * after the erasure, which would otherwise blank a line with a user.
      *
-     * @return 'erased'|'already'|'busy'
+     * @return 'erased'|'already'|'busy'|'failed'
      */
     public static function confirm(Proposal $proposal, \App\Models\User $user, string $choice): string
     {
@@ -139,9 +140,8 @@ final class InsuranceRgpdErasure
                 return 'already';
             }
             DB::table('insurance_proposals')->where('proposal_id', $proposal->id)->update(['rgpd_erasure_confirmed_at' => now()]);
-            self::erase($proposal);
-            if (! self::erased($proposal)) {
-                return 'busy';
+            if (! self::erase($proposal)) {
+                return 'failed';
             }
             $role = $user->roles()->first();
             InsuranceRgpdConsent::logHistory($proposal->fresh(), $user->id, 'Dados apagados (RGPD): '.self::CHOICES[$choice]
@@ -153,58 +153,101 @@ final class InsuranceRgpdErasure
         }
     }
 
-    /** The erasure already ran on this consent's proposal (its consent rows are anonymised, as in credit). */
+    /** The erasure of this consent's proposal completed. */
     public static function erasedConsent(InsuranceRgpdConsent $consent): bool
     {
-        return InsuranceRgpdConsent::enabled() && $consent->client_name === self::PLACEHOLDER;
+        return InsuranceRgpdConsent::enabled()
+            && DB::table('insurance_proposals')->where('proposal_id', $consent->proposal_id)->whereNotNull('rgpd_erasure_completed_at')->exists();
     }
 
     public static function erased(Proposal $proposal): bool
     {
         return InsuranceRgpdConsent::enabled()
-            && InsuranceRgpdConsent::where('proposal_id', $proposal->id)->where('client_name', self::PLACEHOLDER)->exists();
+            && DB::table('insurance_proposals')->where('proposal_id', $proposal->id)->whereNotNull('rgpd_erasure_completed_at')->exists();
+    }
+
+    /** This consent row was already anonymised (a started erasure, complete or not): its data and NIF are gone. */
+    public static function anonymisedConsent(InsuranceRgpdConsent $consent): bool
+    {
+        return InsuranceRgpdConsent::enabled() && $consent->client_name === self::PLACEHOLDER;
     }
 
     /**
-     * Erases the proposal's personal data. Never throws: a failure is logged
-     * (the proposal stays cancelled) and the next click retries.
+     * Erases the proposal's personal data; true only when every step
+     * succeeded, which records `rgpd_erasure_completed_at`. Never throws.
      */
-    private static function erase(Proposal $proposal): void
+    private static function erase(Proposal $proposal): bool
     {
         if (! self::applies($proposal)) {
-            return;
+            return false;
         }
 
         try {
             [$holders, $insured] = self::people($proposal);
-            // Captured BEFORE the anonymisation: the email log, the WhatsApp
-            // sweep and the Mida search all need the real values.
-            $people = $holders->concat($insured);
-            $consentNames = InsuranceRgpdConsent::where('proposal_id', $proposal->id)->pluck('client_name');
-            $emails = $people->pluck('email')
-                ->merge(InsuranceRgpdConsent::where('proposal_id', $proposal->id)->pluck('client_email'))
-                ->map(fn ($e) => mb_strtolower(trim((string) $e)))
-                ->filter(fn ($e) => $e !== '' && $e !== mb_strtolower(self::PLACEHOLDER) && $e !== self::PURGED_EMAIL)
-                ->unique()->values()->all();
-            $phones = $people->pluck('phone_number')->filter(fn ($p) => $p !== self::PLACEHOLDER)->all();
-            $midaPlan = self::midaPlan($proposal, $people->pluck('name')->merge($consentNames));
+            $plan = self::plan($proposal, $holders->concat($insured));
 
-            DB::transaction(function () use ($proposal, $holders, $insured, $emails, $phones) {
+            DB::transaction(function () use ($proposal, $holders, $insured, $plan) {
                 Proposal::whereKey($proposal->id)->lockForUpdate()->first();
-                self::anonymiseRecords($proposal, $holders, $insured, $emails, $phones);
+                self::anonymiseRecords($proposal, $holders, $insured, $plan['emails'], $plan['phones']);
             }, 3);
 
             // Files after the commit: a rolled-back transaction must not leave
             // rows pointing at files that are already gone.
+            \App\Services\WhatsAppMediaService::purgeFilesFor((int) $proposal->id);
+            $mediaGone = \Illuminate\Support\Facades\Storage::disk(\App\Services\DocumentStorageService::DISK)
+                ->directoryMissing(\App\Services\WhatsAppMediaService::DIRECTORY.'/'.$proposal->id);
             RgpdConsentWithdrawalService::purgeDocumentRows(Document::ofProcess($proposal));
-            if (Document::ofProcess($proposal)->whereNull('purged_at')->whereNotNull('path')->exists()) {
-                Log::error('Insurance RGPD erasure: a document file was kept on disk; a later click retries it', ['proposal_id' => $proposal->id]);
-            }
+            $documentsGone = ! Document::ofProcess($proposal)->whereNull('purged_at')->whereNotNull('path')->exists();
 
-            self::applyMidaPlan($midaPlan);
+            self::applyMidaPlan($plan);
+
+            if (! $mediaGone || ! $documentsGone) {
+                Log::error('Insurance RGPD erasure incomplete: a file was kept on disk; the card offers it again', ['proposal_id' => $proposal->id]);
+
+                return false;
+            }
+            DB::table('insurance_proposals')->where('proposal_id', $proposal->id)
+                ->update(['rgpd_erasure_completed_at' => now(), 'rgpd_erasure_plan' => null]);
+
+            return true;
         } catch (Throwable $e) {
-            Log::error('Insurance RGPD erasure failed; the proposal stays cancelled', ['proposal_id' => $proposal->id, 'error_class' => $e::class]);
+            Log::error('Insurance RGPD erasure failed; the proposal stays cancelled and the erasure pending', ['proposal_id' => $proposal->id, 'error_class' => $e::class]);
+
+            return false;
         }
+    }
+
+    /**
+     * What the erasure needs from before the anonymisation — the people's
+     * emails, phones and full names, and the Mida ids — kept encrypted on the
+     * proposal by the first attempt, so a retry after a partial failure (the
+     * MyISAM tables of dev/prod do not roll back) still reaches everything.
+     *
+     * @return array{emails: array<int, string>, phones: array<int, string>, names: array<int, string>, mida: array<string, mixed>}
+     */
+    private static function plan(Proposal $proposal, $people): array
+    {
+        $stored = DB::table('insurance_proposals')->where('proposal_id', $proposal->id)->value('rgpd_erasure_plan');
+        if ($stored) {
+            return json_decode(\Illuminate\Support\Facades\Crypt::decryptString($stored), true, 512, JSON_THROW_ON_ERROR);
+        }
+
+        $consents = InsuranceRgpdConsent::where('proposal_id', $proposal->id)->get(['client_name', 'client_email']);
+        $emails = $people->pluck('email')->merge($consents->pluck('client_email'))
+            ->map(fn ($e) => mb_strtolower(trim((string) $e)))
+            ->filter(fn ($e) => $e !== '' && $e !== mb_strtolower(self::PLACEHOLDER) && $e !== self::PURGED_EMAIL)
+            ->unique()->values()->all();
+        $phones = $people->pluck('phone_number')->map(fn ($p) => (string) $p)->filter(fn ($p) => $p !== '' && $p !== self::PLACEHOLDER)->unique()->values()->all();
+        $names = $people->pluck('name')->merge($consents->pluck('client_name'))
+            ->map(fn ($n) => trim(preg_replace('/\s+/u', ' ', (string) $n)))
+            ->filter(fn ($n) => $n !== self::PLACEHOLDER && count(explode(' ', $n)) >= 2)
+            ->unique()->values()->all();
+        $plan = ['emails' => $emails, 'phones' => $phones, 'names' => $names, 'mida' => self::midaPlan($proposal, $names)];
+
+        DB::table('insurance_proposals')->where('proposal_id', $proposal->id)
+            ->update(['rgpd_erasure_plan' => \Illuminate\Support\Facades\Crypt::encryptString(json_encode($plan, JSON_THROW_ON_ERROR))]);
+
+        return $plan;
     }
 
     /** @return array{0: \Illuminate\Support\Collection<int, Policyholder>, 1: \Illuminate\Support\Collection<int, InsuredPerson>} */
@@ -233,7 +276,8 @@ final class InsuranceRgpdErasure
 
         // Before the people: they are what tells a client row from a staff row.
         RgpdConsentWithdrawalService::purgeEmailLogRows($proposal, $emails, RgpdConsentWithdrawalService::EMAIL_LOG_KEEP_CONTEXT_KEYS, self::CLIENT_TYPE_KEYS);
-        RgpdConsentWithdrawalService::anonymiseWhatsAppMessages($proposal, $phones);
+        RgpdConsentWithdrawalService::anonymiseWhatsAppMessages($proposal, $phones, withFiles: false);
+        self::deleteMarketingConsents($proposal, $emails);
 
         // Rows kept (structure: entity type, relationship, the proposal they
         // belong to); every identifying column blanked. Empty strings where
@@ -276,6 +320,10 @@ final class InsuranceRgpdErasure
         ]);
 
         DB::table('insurance_proposals')->where('proposal_id', $proposal->id)->update(['iban' => '', 'updated_at' => $now]);
+        // The person's mortgage contract (Vida Habitação); the bank stays.
+        DB::table('home_life_proposals')
+            ->whereIn('insurance_proposal_id', DB::table('insurance_proposals')->where('proposal_id', $proposal->id)->pluck('id'))
+            ->update(['credits_number' => null, 'policies_number' => null, 'updated_at' => $now]);
         DB::table('insurance_proposals')->where('proposal_id', $proposal->id)->whereNotNull('notes')
             ->update(['notes' => self::PLACEHOLDER]);
 
@@ -293,6 +341,27 @@ final class InsuranceRgpdErasure
         self::anonymiseStaffHistoryLines($proposal);
         RgpdConsentWithdrawalService::anonymiseOriginatingLeads($proposal);
         RgpdConsentWithdrawalService::deleteStaffNotifications($proposal);
+    }
+
+    /**
+     * As credit's deleteMarketingConsents: by the people's emails, and the rows
+     * registered against this proposal or the lead it came from. Deleted, not
+     * anonymised (nothing references them).
+     *
+     * @param  array<int, string>  $emails
+     */
+    private static function deleteMarketingConsents(Proposal $proposal, array $emails): void
+    {
+        $leadIds = DB::table('leads')->where('proposal_id', $proposal->id)->pluck('id');
+        \App\Models\MarketingConsent::query()->where(function ($q) use ($emails, $proposal, $leadIds) {
+            if ($emails !== []) {
+                $q->whereIn('email', $emails);
+            }
+            $q->orWhere(fn ($inner) => $inner->where('consentable_type', $proposal->getMorphClass())->where('consentable_id', $proposal->getKey()));
+            if ($leadIds->isNotEmpty()) {
+                $q->orWhere(fn ($inner) => $inner->where('consentable_type', (new \App\Models\Lead)->getMorphClass())->whereIn('consentable_id', $leadIds->all()));
+            }
+        })->delete();
     }
 
     /** System lines stay (the refusal, the cancellation, the requests); what the team typed goes. */
@@ -320,13 +389,8 @@ final class InsuranceRgpdErasure
      *
      * @return array{argument_message_ids: array<int, int>, argument_receipts: array<int, string>, lead_ids: array<int, int>, lead_message_ids: array<int, int>}
      */
-    private static function midaPlan(Proposal $proposal, $names): array
+    private static function midaPlan(Proposal $proposal, array $names): array
     {
-        $names = collect($names)
-            ->map(fn ($n) => trim(preg_replace('/\s+/u', ' ', (string) $n)))
-            ->filter(fn ($n) => $n !== self::PLACEHOLDER && count(explode(' ', $n)) >= 2)
-            ->unique()->values()->all();
-
         return MidaPrivateQueries::run(function () use ($proposal, $names): array {
             $leadIds = DB::table('leads')->where('proposal_id', $proposal->id)->pluck('id')->map(fn ($id) => (int) $id)->all();
             $leadMessageIds = $leadIds === [] ? [] : DB::table('mida_messages')->where(function ($query) use ($leadIds) {
@@ -335,18 +399,41 @@ final class InsuranceRgpdErasure
                 }
             })->pluck('id')->map(fn ($id) => (int) $id)->all();
 
-            return app(MidaToolEvidence::class)->argumentPurgePlan($names)
-                + ['lead_ids' => $leadIds, 'lead_message_ids' => $leadMessageIds];
+            $arguments = app(MidaToolEvidence::class)->argumentPurgePlan($names);
+            // The conversations proven to be about these people (a tool call
+            // named them, or touched their lead): where their names are
+            // searched in the text, as credit scopes names to the process's
+            // conversations (homonyms elsewhere are someone else's work).
+            $scoped = DB::table('mida_messages')->whereIn('id', array_merge($arguments['argument_message_ids'], $leadMessageIds))
+                ->distinct()->pluck('conversation_id')->map(fn ($id) => (int) $id)->all();
+
+            return $arguments + ['lead_ids' => $leadIds, 'lead_message_ids' => $leadMessageIds, 'conversation_ids' => $scoped];
         });
     }
 
     private static function applyMidaPlan(array $plan): void
     {
-        MidaPrivateQueries::run(function () use ($plan): void {
-            app(MidaToolEvidence::class)->purgeArguments($plan['argument_message_ids'], $plan['argument_receipts']);
-            if ($plan['lead_ids'] !== []) {
-                app(MidaFragmentStore::class)->purgeLeadEvidence($plan['lead_message_ids'], $plan['lead_ids']);
+        $mida = $plan['mida'];
+        $names = $plan['names'];
+        MidaPrivateQueries::run(function () use ($mida, $names): void {
+            app(MidaToolEvidence::class)->purgeArguments($mida['argument_message_ids'], $mida['argument_receipts']);
+            if ($mida['lead_ids'] !== []) {
+                app(MidaFragmentStore::class)->purgeLeadEvidence($mida['lead_message_ids'], $mida['lead_ids']);
             }
+
+            // As credit's purgeMidaContent / deleteMidaMemories, by full name
+            // within the scoped conversations: the text, the titles that name
+            // them, and the memories of those conversations' owners.
+            $scoped = collect($mida['conversation_ids'] ?? []);
+            $ids = RgpdConsentWithdrawalService::midaMessagesMatching($names, $scoped);
+            if ($ids->isNotEmpty()) {
+                DB::table('mida_messages')->whereIn('id', $ids)->where('content', '!=', self::PLACEHOLDER)
+                    ->update(['content' => self::PLACEHOLDER, 'tool_calls' => null]);
+            }
+            DB::table('mida_conversations')->whereIn('id', $scoped)->get(['id', 'title'])
+                ->filter(fn ($chat) => RgpdConsentWithdrawalService::mentionsAny((string) $chat->title, $names))
+                ->each(fn ($chat) => DB::table('mida_conversations')->where('id', $chat->id)->update(['title' => self::PLACEHOLDER]));
+            RgpdConsentWithdrawalService::deleteMidaMemories([], $names, $scoped);
         });
     }
 }

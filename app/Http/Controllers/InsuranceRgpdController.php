@@ -98,7 +98,8 @@ class InsuranceRgpdController extends Controller
     /**
      * LF-1773 (A) — who confirms the erasure on the card: the same people who
      * manage the proposal's people (MANAGE_ROLES or the creator, the
-     * insuranceRgpdManageAccess rule), on a proposal without a policy.
+     * insuranceRgpdManageAccess rule) and the assigned user (as the resend
+     * rule), on a proposal without a policy.
      */
     protected function insuranceRgpdErasureAccess($id): Proposal
     {
@@ -111,7 +112,10 @@ class InsuranceRgpdController extends Controller
     private static function canConfirmErasure($user, Proposal $proposal): bool
     {
         return $user !== null
-            && (in_array($user->getRoleNames()->first(), self::MANAGE_ROLES, true) || (int) $proposal->creator_id === (int) $user->id)
+            && (in_array($user->getRoleNames()->first(), self::MANAGE_ROLES, true)
+                || (int) $proposal->creator_id === (int) $user->id
+                // The assigned user too, as the resend rule (they get the 7-day reminder).
+                || (int) $proposal->assigned_id === (int) $user->id)
             && ! Policy::where('proposal_id', $proposal->id)->exists();
     }
 
@@ -125,7 +129,8 @@ class InsuranceRgpdController extends Controller
         return match (\App\Services\Insurance\InsuranceRgpdErasure::confirm($proposal, Auth::user(), $validated['choice'])) {
             'erased' => $this->reply($request, 'Dados apagados.'),
             'already' => $this->reply($request, 'Os dados desta proposta já foram apagados.'),
-            'busy' => $this->reply($request, 'Não foi possível apagar todos os dados agora. Tente de novo dentro de momentos.', 409),
+            'busy' => $this->reply($request, 'Os dados desta proposta estão a ser apagados. Tente de novo dentro de momentos.', 409),
+            'failed' => $this->reply($request, 'Não foi possível apagar todos os dados. Tente de novo; se o erro continuar, contacte o suporte.', 500),
         };
     }
 
@@ -205,6 +210,7 @@ class InsuranceRgpdController extends Controller
                         $anonymised ? $person['role'] : ($person['name'] ?: $person['role']),
                         $anonymised ? null : $consent->emissionCcRead()['consultant'] ?? null,
                         $anonymised ? null : $consent->emissionCcRead()['date'] ?? null,
+                        $consent->contestCopyState(),
                     ) : null,
                 'can_resend' => $consentOn && $canResendRole && ! $anonymised && in_array($state, ['none', 'pending', 'sent'], true),
                 'can_edit' => $editOn && $canManage,

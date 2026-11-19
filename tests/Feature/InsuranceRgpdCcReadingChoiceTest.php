@@ -255,7 +255,7 @@ class InsuranceRgpdCcReadingChoiceTest extends TestCase
 
         // The client's result; a second «Aceito» changes and sends nothing.
         $this->get(route('public.insurance-rgpd.show', ['token' => $diana->token]))
-            ->assertInertia(fn (AssertableInertia $page) => $page->where('state', 'accepted')->where('ccReadContested', true));
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('state', 'accepted')->where('ccReadContested', 'deleted'));
         $this->post(route('public.insurance-rgpd.accept', ['token' => $diana->token]), ['terms_accepted' => true, 'cc_read_answer' => 'contest'])->assertRedirect();
         $this->assertCount(1, Notification::sent($declarer, \App\Notifications\InsuranceCcReadContestedNotification::class));
         $this->assertSame(1, DB::table('proposal_status_histories')->where('proposal_id', $proposal->id)->where('description', 'like', '%não autorizou a leitura do CC%')->count());
@@ -269,7 +269,8 @@ class InsuranceRgpdCcReadingChoiceTest extends TestCase
         $this->markCcRead($diana, $declarer);
         $doc = $this->ccDocument($proposal, $diana);
 
-        $this->post(route('public.insurance-rgpd.accept', ['token' => $diana->token]), ['terms_accepted' => true, 'cc_read_answer' => 'confirm'])->assertRedirect()->assertSessionHasNoErrors();
+        // F10: «Confirmo» + the optional box ticked.
+        $this->post(route('public.insurance-rgpd.accept', ['token' => $diana->token]), ['terms_accepted' => true, 'cc_read_answer' => 'confirm', 'cc_reading' => true])->assertRedirect()->assertSessionHasNoErrors();
 
         $diana->refresh();
         $this->assertNull($diana->emission_cc_read_contested_at);
@@ -301,5 +302,74 @@ class InsuranceRgpdCcReadingChoiceTest extends TestCase
 
         $diana->forceFill(['emission_cc_read_contested_at' => null, 'cc_reading_accepted' => false])->save();
         $this->extract($proposal, $diana, $doc)->assertStatus(409)->assertJsonPath('reason', 'rgpd_consent');
+    }
+
+    // ---- F10: «Confirmo» keeps the optional box; contest hides and ignores it ----
+
+    public function test_confirming_without_the_box_blocks_further_reading_and_contest_ignores_the_box(): void
+    {
+        $declarer = User::factory()->create(['can_access_insurance' => true]);
+        $proposal = $this->proposal();
+        $diana = $this->consentOf($proposal, 'Diana Primeira');
+        $tiago = $this->consentOf($proposal, 'Tiago Tomador');
+        $this->markCcRead($diana, $declarer);
+        $this->markCcRead($tiago, $declarer);
+        $doc = $this->ccDocument($proposal, $diana);
+
+        $this->post(route('public.insurance-rgpd.accept', ['token' => $diana->token]), ['terms_accepted' => true, 'cc_read_answer' => 'confirm'])->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertFalse($diana->fresh()->cc_reading_accepted);
+        $this->assertNull($diana->fresh()->emission_cc_read_contested_at);
+        $this->extract($proposal, $diana->fresh(), $doc)->assertStatus(409)->assertJsonPath('reason', 'rgpd_consent');
+        $this->actingAs($this->consultant)->get(route('proposal.review-insurance-specific', ['id' => $proposal->id]))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('insuranceRgpd.people.1.cc_reading_declined', true));
+        auth()->logout();
+
+        // Contest with the box ticked anyway: never accepted.
+        $this->post(route('public.insurance-rgpd.accept', ['token' => $tiago->token]), ['terms_accepted' => true, 'cc_read_answer' => 'contest', 'cc_reading' => true])->assertRedirect();
+        $this->assertFalse($tiago->fresh()->cc_reading_accepted);
+        $this->assertNotNull($tiago->fresh()->emission_cc_read_contested_at);
+    }
+
+    // ---- F3: the contest texts say only what happened to the copy; a refused delete is retried ----
+
+    public function test_a_contest_without_a_copy_says_nothing_was_deleted(): void
+    {
+        $declarer = User::factory()->create(['can_access_insurance' => true, 'name' => 'Rui Declarante']);
+        $proposal = $this->proposal();
+        $diana = $this->consentOf($proposal, 'Diana Primeira');
+        $this->markCcRead($diana, $declarer);
+
+        $this->post(route('public.insurance-rgpd.accept', ['token' => $diana->token]), ['terms_accepted' => true, 'cc_read_answer' => 'contest'])->assertRedirect();
+
+        $this->get(route('public.insurance-rgpd.show', ['token' => $diana->token]))->assertInertia(fn (AssertableInertia $page) => $page->where('ccReadContested', 'none'));
+        $this->actingAs($this->consultant)->get(route('proposal.review-insurance-specific', ['id' => $proposal->id]))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('insuranceRgpd.people.1.cc_read_contested_alert',
+                'Diana Primeira diz que não autorizou a leitura do Cartão de Cidadão declarada por Rui Declarante a 19/11/2026. Peçam de novo o documento de identificação.'));
+    }
+
+    public function test_a_refused_copy_delete_says_it_will_be_deleted_and_the_daily_command_retries_it(): void
+    {
+        $declarer = User::factory()->create(['can_access_insurance' => true]);
+        $proposal = $this->proposal();
+        $diana = $this->consentOf($proposal, 'Diana Primeira');
+        $this->markCcRead($diana, $declarer);
+        // A path the disk cannot delete (a directory).
+        Storage::disk('private')->makeDirectory('cc/stuck.jpg');
+        Storage::disk('private')->put('cc/stuck.jpg/inside', 'x');
+        $doc = \App\Models\Document::create(['proposal_id' => $proposal->id, 'insured_person_id' => $diana->insured_person_id, 'name' => 'cc.jpg', 'path' => 'cc/stuck.jpg', 'size' => 1, 'document_type' => 'cc', 'identity_document_type' => 'cc', 'document_side' => 'front']);
+
+        $this->post(route('public.insurance-rgpd.accept', ['token' => $diana->token]), ['terms_accepted' => true, 'cc_read_answer' => 'contest'])->assertRedirect();
+
+        $this->assertNull($doc->fresh()->purged_at);
+        $this->assertSame('pending', $diana->fresh()->contestCopyState());
+        $this->get(route('public.insurance-rgpd.show', ['token' => $diana->token]))->assertInertia(fn (AssertableInertia $page) => $page->where('ccReadContested', 'pending'));
+
+        Storage::disk('private')->deleteDirectory('cc/stuck.jpg');
+        Storage::disk('private')->put('cc/stuck.jpg', 'x');
+        $this->artisan('insurance:remind-rgpd-erasures')->assertSuccessful();
+
+        $this->assertFalse(Storage::disk('private')->exists('cc/stuck.jpg'));
+        $this->assertNotNull($doc->fresh()->purged_at);
+        $this->assertSame('deleted', $diana->fresh()->contestCopyState());
     }
 }
