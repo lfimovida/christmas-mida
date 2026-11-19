@@ -187,7 +187,7 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
                             <p className="mt-1 text-sm text-neutral-600">
                                 {rgpdMock
                                     ? "Em modo de treino nenhum pedido é enviado. Numa proposta real, cada pessoa recebe um pedido no seu email quando a proposta é submetida."
-                                    : "Cada pessoa recebe um pedido no seu email quando a proposta for submetida. Sem o consentimento assinado, a leitura automática do CC fica indisponível depois de submetida."}
+                                    : "Depois de submeter, cada pessoa recebe por email um pedido de consentimento RGPD. Se o CC dessa pessoa já foi lido neste assistente, o pedido indica quando e por quem, e pede-lhe que confirme a autorização que deu. Se alguém recusar, a proposta é cancelada e os documentos e dados pessoais são apagados."}
                             </p>
                             <ul className="mt-3 divide-y divide-neutral-200">
                                 {rgpdPeople.map((person) => {
