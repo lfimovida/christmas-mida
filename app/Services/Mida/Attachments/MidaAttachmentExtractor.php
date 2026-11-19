@@ -63,7 +63,7 @@ class MidaAttachmentExtractor
         }
 
         [$text, $pages, $visionSaysCc, $visionType] = $mime === 'application/pdf'
-            ? [...$this->pdfText($bytes, $allowCitizenCard, $budget), null]
+            ? [...array_slice($this->pdfText($bytes, $allowCitizenCard, $budget), 0, 3), null]
             : $this->imageText($bytes, $mime, $allowCitizenCard, $budget);
 
         if ($text === null) {
@@ -95,7 +95,7 @@ class MidaAttachmentExtractor
      * (LF-1662 Q1 a): uma página que o texto não mostre como CC fica como não
      * CC, e o seu texto só chega ao modelo com o titular e o consentimento.
      *
-     * @return array{0: string, 1: ?int, 2: bool}
+     * @return array{0: string, 1: ?int, 2: bool, 3: list<string>}
      */
     private function pdfText(#[\SensitiveParameter] string $bytes, bool $allowCitizenCard, ?MidaExtractionBudget $budget): array
     {
@@ -104,11 +104,11 @@ class MidaAttachmentExtractor
         try {
             $dir = rtrim(FineOcr::tmpDir(), '/\\').'/mida_attach_'.bin2hex(random_bytes(12));
             if (! @mkdir($dir, 0700)) {
-                return ['', null, false];
+                return ['', null, false, []];
             }
             $file = $dir.'/input.pdf';
             if (file_put_contents($file, $bytes) !== strlen($bytes)) {
-                return ['', null, false];
+                return ['', null, false, []];
             }
             @chmod($file, 0600);
             $pages = FineOcr::pdfPages($file);
@@ -129,12 +129,12 @@ class MidaAttachmentExtractor
                 }
             }
 
-            return [$text, $pages > 0 ? $pages : (int) $result['page_count'], $cc];
+            return [$text, $pages > 0 ? $pages : (int) $result['page_count'], $cc, array_map('strval', $pageTexts)];
         } catch (Throwable $e) {
             // Cifrado com palavra-passe, corrompido, OCR indisponível: fica sem texto.
             Log::info('Mida: anexo PDF sem texto extraído', ['error_class' => $e::class]);
 
-            return ['', null, false];
+            return ['', null, false, []];
         } finally {
             config(['services.fine.vision_max_pages' => $cap]);
             if ($dir !== null) {
@@ -144,6 +144,20 @@ class MidaAttachmentExtractor
                 @rmdir($dir);
             }
         }
+    }
+
+    /**
+     * LF-1661 (M1) — o texto das páginas que parecem um CC, lido SÓ no servidor
+     * (pdftotext / OCR local / tesseract), para confirmar o titular antes de
+     * qualquer chamada ao Azure. Nada daqui vai a um modelo nem fica guardado.
+     *
+     * @return list<string>
+     */
+    public function citizenCardPages(#[\SensitiveParameter] string $bytes, string $mime): array
+    {
+        $texts = $mime === 'application/pdf' ? $this->pdfText($bytes, false, null)[3] : [$this->localOcr($bytes)];
+
+        return array_values(array_filter($texts, fn (string $text) => MidaAttachmentClassifier::looksLikeCitizenCard($text, 1)));
     }
 
     /** @return array{0: ?string, 1: int, 2: bool, 3: ?string} */

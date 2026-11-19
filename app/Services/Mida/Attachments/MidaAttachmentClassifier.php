@@ -108,6 +108,19 @@ final class MidaAttachmentClassifier
     }
 
     /**
+     * O início do MRZ (TD1) com as confusões do OCR («I<PRT», «IDPRT», «IKPRT»,
+     * «I«PRT»…), sobre o texto de compact(). Também conta os cartões em
+     * MidaAttachmentCitizenCard (LF-1661 M1, L-2): a mesma regra nos dois sítios.
+     */
+    public const MRZ_START = '/^I[<«KDC]?[<«K]?PRT[A-Z0-9<«]{8,}/mu';
+
+    /** O texto como o MRZ o lê: maiúsculas, sem espaços nem tabs. */
+    public static function compact(string $text): string
+    {
+        return preg_replace('/[ \t]+/', '', strtoupper($text)) ?? '';
+    }
+
+    /**
      * Parece um Cartão de Cidadão (decisão D5 b; na dúvida, sim). A visão (fotos
      * e 1.ª página de um digitalizado) é a segunda rede.
      *  - Em qualquer documento: a zona de leitura ótica (MRZ TD1) com as
@@ -123,8 +136,8 @@ final class MidaAttachmentClassifier
      */
     public static function looksLikeCitizenCard(string $text, ?int $pages = null): bool
     {
-        $compact = preg_replace('/[ \t]+/', '', strtoupper($text)) ?? '';
-        if (preg_match('/^I[<«KDC]?[<«K]?PRT[A-Z0-9<«]{8,}/mu', $compact)) {
+        $compact = self::compact($text);
+        if (preg_match(self::MRZ_START, $compact)) {
             return true;
         }
         $td1 = preg_match_all('/^(?=[A-Z0-9<«]*\d)(?=[A-Z0-9<«]*[A-Z])[A-Z0-9<«]{28,32}$/mu', $compact, $lines);
