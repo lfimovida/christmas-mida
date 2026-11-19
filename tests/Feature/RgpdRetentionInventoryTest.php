@@ -216,6 +216,9 @@ class RgpdRetentionInventoryTest extends TestCase
         'policies' => 'apólice = contrato concretizado (setor Seguros), retenção 10 anos',
         'reminder_logs' => 'ledger de lembretes chaveado por NIF de apólice, sem ligação a um processo de crédito — LF-100135',
         'real_estate_rgpd_consents' => 'consentimento de um processo IMOBILIÁRIO (outro setor); a retirada do crédito não o alcança — retenção do imobiliário é o LF-100135',
+        // LF-1113 fase 1b — consentimento por pessoa e auditoria das correções nas propostas de SEGURO.
+        'insurance_rgpd_consents' => 'seguro: a retirada do crédito não o alcança; retenção do seguro é decisão à parte (LF-1113 P3 / LF-100135)',
+        'insurance_person_edits' => 'seguro: a retirada do crédito não o alcança; guarda o valor antigo e o novo do nome / data de nascimento corrigidos, retenção do seguro é decisão à parte (LF-1113 P3 / LF-100135)',
         // --- outro registo, fora do processo ---
         'academy_candidates'      => 'candidato da academia, não titular de um processo — LF-100185 / LF-100129; o currículo (linha em `documents`) é apagado pelo `academy:purge-candidate-cvs` — LF-319',
 
@@ -282,6 +285,9 @@ class RgpdRetentionInventoryTest extends TestCase
         'funding_required_documents.subtitle' => self::PURGED_TEXT.' (purgeDocuments) nas linhas de um processo; nas da lista dos tipos é texto de referência',
         'funding_required_documents.financing_type' => 'mantida: o tipo de financiamento (ou o marcador #processo), sem dados do titular',
         'funding_required_documents.kind' => 'mantida: discriminador técnico (cc, imovel, extra), sem dados do titular',
+        // LF-1792 — o formulário que a gestora anexa a um pedido «Outros documentos» (pode vir preenchido com dados do cliente).
+        'funding_required_documents.template_path' => 'expurgada (purgeDocuments): o ficheiro é apagado do disco e o caminho anulado',
+        'funding_required_documents.template_name' => 'expurgada (purgeDocuments): o nome original do ficheiro, anulado',
         'fine_extractions.confidence' => self::PURGED_TEXT.' (purgeFines)',
         'fine_extractions.error_message' => self::PURGED_TEXT.' (purgeFines)',
         'fine_extractions.extracted' => self::PURGED_TEXT.' (purgeFines)',
@@ -646,6 +652,11 @@ class RgpdRetentionInventoryTest extends TestCase
 
     /** Tabelas com texto livre que não guardam dados de um titular de crédito. */
     private const FREE_TEXT_ALLOWLIST = [
+        // LF-1784 (a) — uso de IA por chamada: user_id interno, classe do
+        // consumidor, fornecedor/modelo e contagens de tokens; nunca texto do
+        // pedido ou da resposta nem dados de um titular. Dado pessoal do
+        // colaborador: sai aos 90 dias (MidaAiUsageRecorder::prune) e com a conta.
+        'mida_ai_usage' => 'LF-1784: métricas técnicas de uso de IA por colaborador (ids, modelo, tokens), sem conteúdo nem dados de clientes; 90 dias + User::deleting',
         'marketing_studio_generations' => self::ESTUDIO_MARKETING,
         // LF-100521 — o travão de logins de email e o disjuntor (MailGuardStore).
         // Dados pessoais PSEUDONIMIZADOS: as chaves levam um sha256 sem sal do

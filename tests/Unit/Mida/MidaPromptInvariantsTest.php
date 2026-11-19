@@ -51,6 +51,16 @@ class MidaPromptInvariantsTest extends TestCase
         $this->assertStringContainsString('Mida', $prompt);
     }
 
+    public function test_an_off_topic_regulation_is_not_presented_as_the_answer(): void
+    {
+        // LF-101012 (8/12 demo phrase): a DORA norm and a pension-fund norm were
+        // presented as «as principais regras» of insurance distribution.
+        $prompt = $this->promptFor('CEO');
+
+        $this->assertStringContainsString('confirme que trata do tema perguntado', $prompt);
+        $this->assertStringContainsString('não apresente os outros como «as principais regras»', $prompt);
+    }
+
     public function test_prompt_falls_back_to_a_neutral_role_label(): void
     {
         // A user mid-onboarding can have no role at all; the prompt must still

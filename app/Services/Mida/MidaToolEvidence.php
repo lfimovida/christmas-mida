@@ -23,6 +23,8 @@ final class MidaToolEvidence
         'list_my_trainees',
         // LF-1559
         'get_house',
+        // LF-101011
+        'get_day_digest',
     ];
 
     public function manualStamp(): string

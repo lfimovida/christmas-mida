@@ -58,7 +58,11 @@ class PersonRequest extends FormRequest
             'name' => 'required|string|max:255',
             'taxpayer_number_is_foreign' => ['nullable', 'boolean'],
             'taxpayer_number' => $taxpayerRules,
-            'email' => 'required|string|email|max:255',
+            // LF-1113 — `filter` as well: the RFC rule alone accepts «x@exemplo»,
+            // the RGPD consent request cannot go out to it and nothing edits the
+            // email once the proposal is submitted. Only the insurance wizard uses
+            // this request; the credit wizard keeps its own rules.
+            'email' => 'required|string|email:rfc,filter|max:255',
             'phone_number' => ['required', 'regex:/^[0-9+\s-]{7,20}$/'],
             'address' => 'required|string|max:500',
             'zip_code' => 'required|string|max:20',

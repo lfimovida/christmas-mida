@@ -502,7 +502,8 @@ const Person = forwardRef(function Person({
                     title="EMAIL"
                     placeholder={emailPlaceholder}
                     onChange={(e) => setData("email", e.target.value)}
-                    errorMessage={errors.email && "Insira o seu email"}
+                    // An email that was typed but refused gets the server's reason, not «Insira».
+                    errorMessage={errors.email && (String(data.email ?? "").trim() ? errors.email : "Insira o seu email")}
                 />
                 <PhoneNumberInput
                     id="phone_number"
