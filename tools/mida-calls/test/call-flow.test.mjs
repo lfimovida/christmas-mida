@@ -55,7 +55,7 @@ function harness(envOver = {}, {
     return new Promise((resolve) => app.server.listen(0, '127.0.0.1', () => {
         const base = `http://127.0.0.1:${app.server.address().port}`;
         cfg.publicUrl = base; // answer() builds the media URL from this
-        resolve({ cfg, app, base, acsCalls, recs, turns, client, guard, close: () => app.shutdown() });
+        resolve({ cfg, app, acs, base, acsCalls, recs, turns, client, guard, close: () => app.shutdown() });
     }));
 }
 
@@ -513,4 +513,44 @@ test('LF-101089 concurrency: CALLS_MAX_CONCURRENT calls are answered at once, th
         const tokens = new Set(h.acsCalls.filter((c) => c.op === 'answer').map((c) => new URL(c.transportUrl).searchParams.get('token')));
         assert.equal(tokens.size, 3, 'each call has its own media token');
     } finally { await h.close(); }
+});
+
+test('shutdown: live calls are hung up and awaited, new calls hear busy, /healthz is 503 meanwhile', async () => {
+    const h = await harness();
+    await post(`${h.base}/acs/incoming?token=${h.cfg.webhookToken}`, incoming('+351912345678'));
+    await until(() => h.acsCalls.some((c) => c.op === 'answer'));
+    const m = await connectMedia(h.acsCalls.find((c) => c.op === 'answer').transportUrl);
+    await until(() => h.recs.length === 1);
+    let release;
+    const hungUp = [];
+    h.acs.hangUp = (id) => new Promise((r) => { release = () => { hungUp.push(id); r(); }; });
+    let done = false;
+    const stopped = h.app.shutdown().then(() => { done = true; });
+    await until(() => release);
+    assert.equal((await fetch(`${h.base}/healthz`)).status, 503);
+    await post(`${h.base}/acs/incoming?token=${h.cfg.webhookToken}`, incoming('+351966000111'));
+    await until(() => h.acsCalls.some((c) => c.op === 'reject'));
+    assert.equal(h.acsCalls.find((c) => c.op === 'reject').reason, 'busy');
+    await sleep(50);
+    assert.equal(done, false, 'shutdown waits for the ACS hang-up');
+    release();
+    await stopped;
+    assert.deepEqual(hungUp, ['cc-1']);
+    m.ws.terminate();
+});
+
+test('shutdown: a call still being answered is hung up once answer() resolves', async () => {
+    const h = await harness();
+    let release;
+    h.acs.answer = (a) => new Promise((r) => { h.acsCalls.push({ op: 'answer', ...a }); release = () => r({ callConnectionId: 'cc-1' }); });
+    await post(`${h.base}/acs/incoming?token=${h.cfg.webhookToken}`, incoming('+351912345678'));
+    await until(() => release);
+    let done = false;
+    const stopped = h.app.shutdown().then(() => { done = true; });
+    await sleep(50);
+    assert.equal(done, false, 'shutdown waits for the in-flight answer');
+    assert.equal(h.acsCalls.some((c) => c.op === 'hangup'), false);
+    release();
+    await stopped;
+    assert.deepEqual(h.acsCalls.filter((c) => c.op === 'hangup').map((c) => c.id), ['cc-1']);
 });

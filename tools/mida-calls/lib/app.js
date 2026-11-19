@@ -67,10 +67,11 @@ export function createApp(deps) {
     };
 
     const active = () => [...calls.values()].filter((c) => !c.ended).length;
+    let stopping = false;
 
     function endCall(callId, why) {
         const c = calls.get(callId);
-        if (!c || c.ended) return;
+        if (!c || c.ended) return Promise.resolve();
         c.ended = true;
         clearTimer(c.expiry);
         clearTimer(c.flushTimer);
@@ -83,13 +84,15 @@ export function createApp(deps) {
         log(`call ${callId} ended (${why}, ${Math.round(seconds)} s)`);
         // t43 a2 MED-1: whenever WE end the call (media dropped, no media, shutdown, answer failed),
         // the ACS leg is hung up too, or the line stays open, keeps billing and the one-call rule breaks.
+        let hung = Promise.resolve();
         if (why !== 'disconnected' && why !== 'hangup' && c.callConnectionId) {
-            Promise.resolve().then(() => acs.hangUp(c.callConnectionId)).catch((e) => log(`hangup ${callId} (${why}): ${e.message}`));
+            hung = Promise.resolve().then(() => acs.hangUp(c.callConnectionId)).catch((e) => log(`hangup ${callId} (${why}): ${e.message}`));
         }
         if (c.client?.callRef) {
             Promise.resolve().then(() => platform.end({ account: c.number, callRef: c.client.callRef })).catch((e) => log(`end ${callId}: ${e.message}`));
         }
         setTimer(() => calls.delete(callId), 5000);
+        return hung;
     }
 
     async function hangUp(callId) {
@@ -103,7 +106,7 @@ export function createApp(deps) {
     async function onIncoming(ev) {
         const verdict = guard.admit(ev.from, ev.fromKind, { clients: cfg.clientsEnabled });
         // LF-101089: up to CALLS_MAX_CONCURRENT calls at once; the next one hears busy.
-        if (verdict.ok && active() >= cfg.maxConcurrent) Object.assign(verdict, { ok: false, reason: 'busy' });
+        if (verdict.ok && (stopping || active() >= cfg.maxConcurrent)) Object.assign(verdict, { ok: false, reason: 'busy' });
         if (verdict.ok && verdict.kind === 'client') {
             // Before answering: the platform opens the call (its own ref, bound to this number).
             // A platform that is off or unreachable means the call is not answered, as before.
@@ -115,7 +118,7 @@ export function createApp(deps) {
                 log(`lookup for ${maskNumber(ev.from)}: ${e.message}`);
             }
             // The lookup awaited: another call may have taken the last slot meanwhile.
-            if (verdict.ok && active() >= cfg.maxConcurrent) {
+            if (verdict.ok && (stopping || active() >= cfg.maxConcurrent)) {
                 Object.assign(verdict, { ok: false, reason: 'busy' });
                 platform.end({ account: verdict.number, callRef: verdict.client.callRef }).catch(() => {});
             }
@@ -131,19 +134,23 @@ export function createApp(deps) {
         const c = { number: verdict.number, kind: verdict.kind ?? 'staff', client: verdict.client ?? null, token, createdAt: now(), callConnectionId: null, connectedAt: null, engine: null, ws: null, ended: false };
         calls.set(callId, c);
         c.expiry = setTimer(() => { if (!c.ws) endCall(callId, 'no_media'); }, PENDING_TTL_MS);
-        try {
-            const out = await acs.answer({
-                incomingCallContext: ev.incomingCallContext,
-                callbackUri: `${base}/acs/callbacks/${callId}?token=${token}`,
-                transportUrl: `${base.replace(/^http/, 'ws')}/media/${callId}?token=${token}`,
-                sampleRate: cfg.sampleRate,
-            });
+        // shutdown awaits this too: a call ended while answer() is in flight had no leg for endCall to hang up.
+        c.answering = Promise.resolve().then(() => acs.answer({
+            incomingCallContext: ev.incomingCallContext,
+            callbackUri: `${base}/acs/callbacks/${callId}?token=${token}`,
+            transportUrl: `${base.replace(/^http/, 'ws')}/media/${callId}?token=${token}`,
+            sampleRate: cfg.sampleRate,
+        })).then(async (out) => {
             if (out?.callConnectionId) c.callConnectionId = out.callConnectionId;
             log(`call ${callId} answered for ${maskNumber(verdict.number)} as ${c.kind}${c.client ? ` (${c.client.match})` : ''} (budget ${guard.budgetForCall()} s)`);
-        } catch (e) {
+            if (c.ended && c.callConnectionId) {
+                await Promise.resolve().then(() => acs.hangUp(c.callConnectionId)).catch((e) => log(`hangup ${callId} (ended while answering): ${e.message}`));
+            }
+        }, (e) => {
             log(`answer ${callId}: ${e.message}`);
             endCall(callId, 'answer_failed');
-        }
+        });
+        await c.answering;
     }
 
     function startEngine(callId, c, ws) {
@@ -173,7 +180,7 @@ export function createApp(deps) {
     const server = http.createServer(async (req, res) => {
         const url = new URL(req.url, 'http://local');
         try {
-            if (req.method === 'GET' && url.pathname === '/healthz') return json(res, 200, { ok: true, engine: cfg.engine, active: active() });
+            if (req.method === 'GET' && url.pathname === '/healthz') return json(res, stopping ? 503 : 200, { ok: !stopping, engine: cfg.engine, active: active() });
             if (req.method === 'POST' && url.pathname === '/acs/incoming') {
                 if (!sameToken(url.searchParams.get('token'), cfg.webhookToken)) return json(res, 401, { error: 'unauthorized' });
                 const parsed = parseEventGrid(JSON.parse((await readBody(req)) || '[]'));
@@ -230,11 +237,15 @@ export function createApp(deps) {
         });
     });
 
-    /** Stop: end every call (closes its media socket) and the HTTP server. */
-    function shutdown() {
-        for (const id of [...calls.keys()]) endCall(id, 'shutdown');
+    /** Stop: refuse new calls, end every call (hangs up its ACS leg, closes its media socket), then the HTTP server. */
+    async function shutdown() {
+        stopping = true;
+        const hangUps = [...calls.entries()].flatMap(([id, c]) => [endCall(id, 'shutdown'), c.answering]);
         for (const ws of wss.clients) ws.terminate();
-        return new Promise((r) => { server.closeAllConnections?.(); server.close(() => r()); });
+        let cap;
+        await Promise.race([Promise.allSettled(hangUps), new Promise((r) => { cap = setTimeout(r, 5000); })]);
+        clearTimeout(cap);
+        await new Promise((r) => { server.closeAllConnections?.(); server.close(() => r()); });
     }
 
     return { server, calls, endCall, shutdown };
