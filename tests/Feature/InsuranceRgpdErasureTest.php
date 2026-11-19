@@ -647,4 +647,31 @@ class InsuranceRgpdErasureTest extends TestCase
             // W4: the contact answers were deleted, the card says so.
             ->where('contactConsent.erased', true)->where('contactConsent.can_edit', false));
     }
+
+    public function test_identity_uploads_are_refused_while_the_erasure_is_pending_and_once_it_is_done(): void
+    {
+        $proposal = $this->threePeople();
+        $holderId = Policyholder::firstOrFail()->id;
+        $upload = fn (string $name) => $this->actingAs($this->consultant)->postJson(route('proposals.cc-documents.upload', ['proposalId' => $proposal->id]), [
+            'file' => \Illuminate\Http\UploadedFile::fake()->create($name, 20, 'image/jpeg'),
+            'titular_type' => 'policyholder', 'titular_id' => $holderId, 'document_type' => 'cc', 'side' => 'front',
+        ]);
+        $count = fn () => DB::table('documents')->where('proposal_id', $proposal->id)->count();
+
+        // Active proposal: the upload goes through.
+        $upload('antes.jpg')->assertSuccessful();
+        $this->assertSame(1, $count());
+        auth()->logout();
+
+        $this->post(route('public.insurance-rgpd.reject', ['token' => $this->consentOf($proposal, 'Tiago Tomador')->token]))->assertRedirect();
+        $this->assertTrue(InsuranceRgpdErasure::pending($proposal));
+        $upload('pendente.jpg')->assertForbidden();
+        $this->assertSame(0, DB::table('documents')->where('proposal_id', $proposal->id)->where('name', 'pendente.jpg')->count());
+        auth()->logout();
+
+        $this->erase($proposal)->assertOk();
+        $upload('depois.jpg')->assertForbidden();
+        $this->assertSame(1, $count(), 'no new row after the erasure');
+        $this->assertNull(DB::table('documents')->where('proposal_id', $proposal->id)->value('path'), 'the purged row stays without a file');
+    }
 }
