@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { REASON_ERROR, consentBadge, changedPersonFields, reasonIsValid, rgpdWillSend, rgpdRequestCount, rgpdMissingReasons, insuranceProposalLabel, rejectedAlert, displayDate } from '../../resources/js/lib/insuranceRgpd.js';
+import { REASON_ERROR, consentBadge, changedPersonFields, reasonIsValid, rgpdWillSend, rgpdRequestCount, rgpdMissingReasons, insuranceProposalLabel, rejectedAlert, displayDate, displayDateTime } from '../../resources/js/lib/insuranceRgpd.js';
 
 test('consentBadge: um estado por pessoa, com a data certa', () => {
     assert.deepEqual(consentBadge({ state: 'signed', signed_at: '17-11-2026 11:05' }), { tone: 'ok', label: 'Assinado em 17-11-2026 11:05' });
@@ -74,4 +74,12 @@ test('textos: sem «seguro Seguro», alerta no plural, datas dd/mm/aaaa', () => 
     assert.equal(displayDate('1985-03-15'), '15/03/1985');
     assert.equal(displayDate('1985-03-15 00:00:00'), '15/03/1985');
     assert.equal(displayDate(null), '');
+});
+
+// validação #1451 (C1): a página pública mostra as datas como o detalhe, sem segundos
+test('displayDateTime: dd/mm/aaaa, HH:mm na hora de Lisboa', () => {
+    assert.equal(displayDateTime('2026-11-19T11:54:33+00:00'), '19/11/2026, 11:54');
+    assert.equal(displayDateTime('2026-07-01T23:30:05+00:00'), '02/07/2026, 00:30');
+    assert.equal(displayDateTime(null), '');
+    assert.equal(displayDateTime('não é data'), 'não é data');
 });

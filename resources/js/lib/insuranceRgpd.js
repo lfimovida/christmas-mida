@@ -66,6 +66,22 @@ export function displayDate(value) {
     return match ? `${match[3]}/${match[2]}/${match[1]}` : value || '';
 }
 
+/**
+ * An ISO timestamp → «19/11/2026, 11:54» in Lisbon time, the format of the
+ * detail card (no seconds). Anything unreadable comes back as it was.
+ */
+export function displayDateTime(iso) {
+    if (!iso) return '';
+    const date = new Date(iso);
+    if (Number.isNaN(date.getTime())) return String(iso);
+    const parts = Object.fromEntries(
+        new Intl.DateTimeFormat('pt-PT', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'Europe/Lisbon' })
+            .formatToParts(date)
+            .map((part) => [part.type, part.value]),
+    );
+    return `${parts.day}/${parts.month}/${parts.year}, ${parts.hour}:${parts.minute}`;
+}
+
 /** O que o pedido de correção pode enviar: só o que mudou, nome e data de nascimento. */
 export function changedPersonFields(person, draft) {
     const out = {};

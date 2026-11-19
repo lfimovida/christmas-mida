@@ -198,7 +198,7 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
                             <p className="mt-1 text-sm text-neutral-600">
                                 {rgpdMock
                                     ? "Em modo de treino nenhum pedido é enviado. Numa proposta real, cada pessoa recebe um pedido no seu email quando a proposta é submetida."
-                                    : "Cada pessoa recebe um pedido no seu email quando submeter a proposta. Sem o consentimento assinado, a leitura automática do CC fica indisponível depois de submetida."}
+                                    : "Cada pessoa recebe um pedido no seu email quando a proposta for submetida. Sem o consentimento assinado, a leitura automática do CC fica indisponível depois de submetida."}
                             </p>
                             <div className="mt-3 divide-y divide-neutral-200">
                                 {rgpdPeople.map((person) => {
@@ -245,7 +245,7 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
                                             </div>
                                             {!rgpdMock && canSend && !entry.send && (
                                                 <div className="mt-2">
-                                                    <label htmlFor={reasonId} className="text-xs font-bold text-neutral-600">
+                                                    <label htmlFor={reasonId} className="block text-xs font-bold leading-snug text-neutral-600">
                                                         Motivo para não enviar o pedido a {label} (fica no histórico)
                                                     </label>
                                                     <input
@@ -272,7 +272,9 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
                             <p className="mt-3 rounded-lg bg-neutral-100 px-3 py-2 text-xs text-neutral-700">
                                 {rgpdMock
                                     ? 'Modo de treino: nenhum pedido sai ao submeter.'
-                                    : `${rgpdRequests} ${rgpdRequests === 1 ? 'pedido sai' : 'pedidos saem'} ao submeter, pelo modelo «Pedido de consentimento RGPD (seguro)» das Configurações de Email.`}
+                                    : rgpdRequests === 0
+                                        ? 'Nenhum pedido sai ao submeter.'
+                                        : `${rgpdRequests} ${rgpdRequests === 1 ? 'pedido sai' : 'pedidos saem'} ao submeter, pelo modelo «Seguros — Pedido de Consentimento RGPD à Pessoa» das Configurações de Email.`}
                             </p>
                         </section>
                     )}

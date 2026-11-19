@@ -3,7 +3,7 @@ import { useForm } from "@inertiajs/react";
 import SeoHead from "@/Components/SeoHead";
 import { useAskDialog } from "@/Components/AskDialog";
 import { Button } from "@/Components/ui/button";
-import { insuranceProposalLabel } from "@/lib/insuranceRgpd";
+import { displayDateTime, insuranceProposalLabel } from "@/lib/insuranceRgpd";
 
 /**
  * Página pública do consentimento RGPD de uma pessoa (tomador ou pessoa segura)
@@ -16,13 +16,8 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
     const { data: form, setData, post, processing, errors } = useForm({ terms_accepted: false, nif: "" });
     const [busy, setBusy] = useState(false);
 
-    const formatDate = (iso) => {
-        try {
-            return iso ? new Date(iso).toLocaleString("pt-PT") : "";
-        } catch {
-            return iso;
-        }
-    };
+    // «19/11/2026, 11:54», as on the proposal detail (no seconds).
+    const formatDate = displayDateTime;
 
     const accept = (e) => {
         e.preventDefault();
@@ -76,7 +71,7 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
                             <p className="mt-3 text-neutral-700">{clientName ? `Exmo(a). Senhor(a) ${clientName},` : "Exmo(a). Senhor(a),"}</p>
                             <p className="mt-2 text-neutral-700">
                                 Para analisarmos e emitirmos a sua <strong>{insuranceProposalLabel(insuranceType)}</strong>
-                                {entity ? <>, a <strong>{entity}</strong></> : ""} precisa da sua autorização para tratar os seus dados pessoais.
+                                {entity ? <>, o <strong>{entity}</strong></> : ""} precisa da sua autorização para tratar os seus dados pessoais.
                             </p>
 
                             <h2 className="mt-5 text-base font-bold text-black">Confira os seus dados</h2>
@@ -97,7 +92,7 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
                             </ul>
 
                             <label htmlFor="terms_accepted" className="mt-5 flex cursor-pointer items-start gap-3 text-sm text-neutral-700">
-                                <input id="terms_accepted" type="checkbox" checked={form.terms_accepted} onChange={(e) => setData("terms_accepted", e.target.checked)} className="mt-0.5 h-4 w-4 flex-shrink-0 rounded-none border-neutral-400 text-accent-ink focus:ring-accent" />
+                                <input id="terms_accepted" type="checkbox" checked={form.terms_accepted} onChange={(e) => setData("terms_accepted", e.target.checked)} className="mt-0.5 h-4 w-4 flex-shrink-0 rounded-none border-neutral-400 text-accent-ink focus:ring-2 focus:ring-neutral-800 focus:ring-offset-2" />
                                 <span>
                                     Li e aceito o tratamento dos meus dados para estas finalidades, de acordo com a{" "}
                                     <a href={route("privacy-policy")} target="_blank" rel="noopener noreferrer" className="font-bold text-accent-ink underline">Política de Privacidade</a>.
@@ -114,9 +109,9 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
                     )}
 
                     {state === "accepted" && (
-                        <div role="status">
+                        <div>
                             <h1 className="text-2xl font-black text-black">Obrigado{clientName ? `, ${clientName.split(" ")[0]}` : ""}</h1>
-                            <p className="mt-3 rounded-lg bg-emerald-100 px-3 py-2 text-sm text-emerald-900">Consentimento registado{signedAt ? ` a ${formatDate(signedAt)}` : ""}.</p>
+                            <p role="status" className="mt-3 rounded-lg bg-emerald-100 px-3 py-2 text-sm text-emerald-900">Consentimento registado{signedAt ? ` a ${formatDate(signedAt)}` : ""}.</p>
                             <p className="mt-3 text-neutral-700">A sua consultora ou o seu consultor já pode avançar com a proposta de seguro.</p>
                             <p className="mt-3 text-sm text-neutral-700">Se mudar de ideias, pode retirar o consentimento aqui:</p>
                             <form onSubmit={withdraw} data-testid="insurance-rgpd-withdraw">
