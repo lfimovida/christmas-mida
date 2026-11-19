@@ -1726,7 +1726,12 @@ class MidaToolRegistry
         $fallbackNote = $fallbackFrom === null
             ? null
             : 'Esta pesquisa usou o DRE como canal oficial complementar para '.$originInstitution.'. '
-                .'Não representa uma consulta direta ao site de '.$fallbackFrom.'.';
+                .'Não representa uma consulta direta ao site de '.$fallbackFrom.'. '
+                // LF-101012: the fallback filters on the issuer, so the law that sets the
+                // regime (Lei n.º 7/2019, Assembleia da República) never comes back here.
+                .'Este fallback só devolve atos emitidos por '.$originInstitution.'; leis e decretos-lei do setor '
+                .'(ex.: Lei n.º 7/2019, regime jurídico da distribuição de seguros) são da Assembleia da República ou do Governo '
+                .'e não aparecem aqui: para o regime legal, chame também search_dre.';
 
         return $this->ok(array_filter([
             'status' => $passages === [] ? 'no_matches' : 'success',
