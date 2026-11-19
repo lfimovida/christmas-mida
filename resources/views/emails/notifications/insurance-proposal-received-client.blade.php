@@ -30,7 +30,7 @@
                     <td align="center" style="padding: 26px 28px;">
                         <p style="margin: 0 0 12px; color: #000000; font-size: 17px; font-weight: bold;">Olá{{ !empty($data['first_name']) ? ', ' . $data['first_name'] : '' }}.</p>
                         <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">
-                            O teu consultor{{ !empty($data['consultant_name']) ? ' ' . $data['consultant_name'] : '' }} submeteu hoje a tua proposta de <strong>{{ $product }}</strong>@if(!empty($data['proposal_number'])) ({{ $data['proposal_number'] }})@endif.
+                            O teu consultor{{ !empty($data['consultant_name']) ? ' ' . $data['consultant_name'] : '' }} submeteu a tua proposta de <strong>{{ $product }}</strong>@if(!empty($data['proposal_number'])) ({{ $data['proposal_number'] }})@endif.
                             @if($withRgpd)
                                 Para avançarmos, precisamos de duas coisas, no mesmo link: confirmares os teus dados e autorizares o seu tratamento, e dizeres-nos como preferes ser contactado (email, WhatsApp ou os dois).
                             @else

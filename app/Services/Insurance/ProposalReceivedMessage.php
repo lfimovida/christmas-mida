@@ -44,8 +44,12 @@ final class ProposalReceivedMessage
 
         $sent = false;
         if (filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            $before = self::failureMark($proposal, $email);
             $sent = self::sendEmail($proposal, $holder, $url, false, $email);
-            if (! $sent) {
+            // A relay failure is already on the proposal (EmailNotificationService
+            // records it with the relay's message): only a send that recorded
+            // nothing (type off, no recipient) gets this reason.
+            if (! $sent && self::failureMark($proposal, $email) === $before) {
                 ProposalEmailLog::recordClientFailure($proposal, self::TYPE, $email, $holder->name, self::TYPE_OFF_REASON);
             }
         } else {
@@ -55,6 +59,17 @@ final class ProposalReceivedMessage
         self::sendWhatsApp($proposal, $holder, $url);
 
         return $sent;
+    }
+
+    /** The pending failure row of this type for this address, as «id:attempts» (null = none). */
+    private static function failureMark(Proposal $proposal, string $email): ?string
+    {
+        $row = ProposalEmailLog::pendingFor($proposal)->first(
+            fn (ProposalEmailLog $r) => ($r->context['attempted_type_key'] ?? null) === self::TYPE
+                && mb_strtolower((string) $r->recipient_email) === mb_strtolower($email)
+        );
+
+        return $row ? $row->id . ':' . ($row->context['attempts'] ?? 1) : null;
     }
 
     public const TYPE_OFF_REASON = 'O email «proposta recebida» não saiu: o tipo de email está desligado ou sem destinatário nas Configurações de Email.';
@@ -136,7 +151,7 @@ final class ProposalReceivedMessage
     {
         [$name, $product, $number, $consultant] = array_pad(array_values($params), 4, '');
 
-        return "Olá {$name}, a tua proposta de seguro {$product} ({$number}) foi submetida pelo teu consultor {$consultant}. "
+        return "Olá {$name}, a tua proposta de {$product} ({$number}) foi submetida pelo teu consultor {$consultant}. "
             . 'Para avançar, confirma os teus dados e diz-nos como preferes ser contactado.';
     }
 
