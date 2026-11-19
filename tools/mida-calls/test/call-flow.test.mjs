@@ -43,7 +43,7 @@ function harness(envOver = {}, { platformReply = async () => ({ reply: 'Tem **2*
     return new Promise((resolve) => app.server.listen(0, '127.0.0.1', () => {
         const base = `http://127.0.0.1:${app.server.address().port}`;
         cfg.publicUrl = base; // answer() builds the media URL from this
-        resolve({ cfg, app, base, acsCalls, recs, turns, guard, close: () => app.shutdown() });
+        resolve({ cfg, app, acs, base, acsCalls, recs, turns, guard, close: () => app.shutdown() });
     }));
 }
 
@@ -404,4 +404,28 @@ test('a2 LOW-5 voicelive: a silent line is hung up', async () => {
     handlers.open();
     for (let i = 0; i < 5 && !hung; i++) { t += 1000; const due = timers.splice(0).filter((x) => x.at <= t); for (const x of due) x.fn(); }
     assert.equal(hung, 1);
+});
+
+test('shutdown: live calls are hung up and awaited, new calls hear busy, /healthz is 503 meanwhile', async () => {
+    const h = await harness();
+    await post(`${h.base}/acs/incoming?token=${h.cfg.webhookToken}`, incoming('+351912345678'));
+    await until(() => h.acsCalls.some((c) => c.op === 'answer'));
+    const m = await connectMedia(h.acsCalls.find((c) => c.op === 'answer').transportUrl);
+    await until(() => h.recs.length === 1);
+    let release;
+    const hungUp = [];
+    h.acs.hangUp = (id) => new Promise((r) => { release = () => { hungUp.push(id); r(); }; });
+    let done = false;
+    const stopped = h.app.shutdown().then(() => { done = true; });
+    await until(() => release);
+    assert.equal((await fetch(`${h.base}/healthz`)).status, 503);
+    await post(`${h.base}/acs/incoming?token=${h.cfg.webhookToken}`, incoming('+351966000111'));
+    await until(() => h.acsCalls.some((c) => c.op === 'reject'));
+    assert.equal(h.acsCalls.find((c) => c.op === 'reject').reason, 'busy');
+    await sleep(50);
+    assert.equal(done, false, 'shutdown waits for the ACS hang-up');
+    release();
+    await stopped;
+    assert.deepEqual(hungUp, ['cc-1']);
+    m.ws.terminate();
 });

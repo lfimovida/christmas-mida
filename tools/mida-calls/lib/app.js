@@ -67,10 +67,11 @@ export function createApp(deps) {
     };
 
     const active = () => [...calls.values()].filter((c) => !c.ended).length;
+    let stopping = false;
 
     function endCall(callId, why) {
         const c = calls.get(callId);
-        if (!c || c.ended) return;
+        if (!c || c.ended) return Promise.resolve();
         c.ended = true;
         clearTimer(c.expiry);
         clearTimer(c.flushTimer);
@@ -83,10 +84,12 @@ export function createApp(deps) {
         log(`call ${callId} ended (${why}, ${Math.round(seconds)} s)`);
         // t43 a2 MED-1: whenever WE end the call (media dropped, no media, shutdown, answer failed),
         // the ACS leg is hung up too, or the line stays open, keeps billing and the one-call rule breaks.
+        let hung = Promise.resolve();
         if (why !== 'disconnected' && why !== 'hangup' && c.callConnectionId) {
-            Promise.resolve().then(() => acs.hangUp(c.callConnectionId)).catch((e) => log(`hangup ${callId} (${why}): ${e.message}`));
+            hung = Promise.resolve().then(() => acs.hangUp(c.callConnectionId)).catch((e) => log(`hangup ${callId} (${why}): ${e.message}`));
         }
         setTimer(() => calls.delete(callId), 5000);
+        return hung;
     }
 
     async function hangUp(callId) {
@@ -100,7 +103,7 @@ export function createApp(deps) {
     async function onIncoming(ev) {
         const verdict = guard.admit(ev.from, ev.fromKind);
         // One call at a time in the prototype: one test phone talks to Mida, the next one hears busy.
-        if (verdict.ok && active() >= 1) Object.assign(verdict, { ok: false, reason: 'busy' });
+        if (verdict.ok && (stopping || active() >= 1)) Object.assign(verdict, { ok: false, reason: 'busy' });
         if (!verdict.ok) {
             log(`incoming from ${maskNumber(ev.from)} rejected: ${verdict.reason}`);
             try { await acs.reject({ incomingCallContext: ev.incomingCallContext, reason: verdict.reason === 'busy' ? 'busy' : 'forbidden' }); } catch (e) { log(`reject: ${e.message}`); }
@@ -154,7 +157,7 @@ export function createApp(deps) {
     const server = http.createServer(async (req, res) => {
         const url = new URL(req.url, 'http://local');
         try {
-            if (req.method === 'GET' && url.pathname === '/healthz') return json(res, 200, { ok: true, engine: cfg.engine, active: active() });
+            if (req.method === 'GET' && url.pathname === '/healthz') return json(res, stopping ? 503 : 200, { ok: !stopping, engine: cfg.engine, active: active() });
             if (req.method === 'POST' && url.pathname === '/acs/incoming') {
                 if (!sameToken(url.searchParams.get('token'), cfg.webhookToken)) return json(res, 401, { error: 'unauthorized' });
                 const parsed = parseEventGrid(JSON.parse((await readBody(req)) || '[]'));
@@ -211,11 +214,15 @@ export function createApp(deps) {
         });
     });
 
-    /** Stop: end every call (closes its media socket) and the HTTP server. */
-    function shutdown() {
-        for (const id of [...calls.keys()]) endCall(id, 'shutdown');
+    /** Stop: refuse new calls, end every call (hangs up its ACS leg, closes its media socket), then the HTTP server. */
+    async function shutdown() {
+        stopping = true;
+        const hangUps = [...calls.keys()].map((id) => endCall(id, 'shutdown'));
         for (const ws of wss.clients) ws.terminate();
-        return new Promise((r) => { server.closeAllConnections?.(); server.close(() => r()); });
+        let cap;
+        await Promise.race([Promise.allSettled(hangUps), new Promise((r) => { cap = setTimeout(r, 5000); })]);
+        clearTimeout(cap);
+        await new Promise((r) => { server.closeAllConnections?.(); server.close(() => r()); });
     }
 
     return { server, calls, endCall, shutdown };

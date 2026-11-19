@@ -18,7 +18,7 @@ const speech = cfg.engine === 'cascade'
     ? (await import('./lib/speech.js')).createAzureSpeech({ ...cfg.speech, sampleRate: cfg.sampleRate })
     : null;
 
-const { server } = createApp({
+const app = createApp({
     cfg,
     acs: createAcsClient(cfg.acs),
     platform: createPlatformClient(cfg.platform),
@@ -27,6 +27,17 @@ const { server } = createApp({
     openSocket: (url, headers) => new WebSocket(url, { headers }),
 });
 
-server.listen(cfg.port, () => {
+app.server.listen(cfg.port, () => {
     console.log(`[mida-calls] listening on :${cfg.port}, engine ${cfg.engine}, ${cfg.allowlist.length} allowed phone(s), ${cfg.dailyMinutes} min/day`);
 });
+
+// Docker sends SIGTERM on redeploy (Node is PID 1, so no default handler): hang up live calls and
+// record their minutes before exiting, or the ACS leg stays open and keeps billing.
+const stop = async (sig) => {
+    console.log(`[mida-calls] ${sig}: stopping, ${[...app.calls.values()].filter((c) => !c.ended).length} live call(s)`);
+    setTimeout(() => process.exit(1), 8000).unref();
+    await app.shutdown();
+    process.exit(0);
+};
+process.once('SIGTERM', stop);
+process.once('SIGINT', stop);
