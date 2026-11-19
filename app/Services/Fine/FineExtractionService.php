@@ -647,10 +647,15 @@ class FineExtractionService
         return true;
     }
 
-    /** LF-101074 — sem tipo de cenário e sem nenhuma taxa (TAN, taxa fixa, spread, meses de taxa fixa). */
+    /**
+     * LF-101074 — sem tipo de cenário e sem nenhuma taxa (TAN, taxa fixa, spread, meses de taxa fixa).
+     * «outros» conta como sem tipo: é o tipo de recurso do prompt, e o DeepSeek (DEV, 19/11) põe-no
+     * nas secções 6–8 da fine-15 onde o Azure deixava o tipo vazio. Uma oferta «outros» a sério traz taxa.
+     */
     private static function isUntypedWithoutRate(array $scenario): bool
     {
-        if (self::scalarValue($scenario['tipo_cenario'] ?? null) !== null) {
+        $type = self::scalarValue($scenario['tipo_cenario'] ?? null);
+        if ($type !== null && mb_strtolower(trim((string) $type)) !== 'outros') {
             return false;
         }
         foreach (['tan', 'taxa_fixa_taxa', 'spread', 'taxa_fixa_meses'] as $field) {
