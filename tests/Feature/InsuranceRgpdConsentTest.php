@@ -678,6 +678,69 @@ class InsuranceRgpdConsentTest extends TestCase
         $this->post(route('proposal.first-insured-person-post'), $insured)->assertSessionHasNoErrors();
     }
 
+    // ---- LF-1773 addendum: the emission wizard's CC reading on the page, card and email ----
+
+    private function markCcRead(InsuranceRgpdConsent $consent): void
+    {
+        $consent->forceFill(['emission_cc_read_at' => \Carbon\Carbon::create(2026, 11, 19, 10, 0, 0, 'Europe/Lisbon'), 'emission_cc_read_by' => $this->consultant->id])->save();
+    }
+
+    public function test_the_page_of_a_person_whose_cc_was_read_says_so_and_the_others_stay_as_before(): void
+    {
+        $this->consultant->forceFill(['name' => 'Rui Consultor'])->save();
+        $proposal = $this->threePeople();
+        $holder = $this->consentOf($proposal, 'Tiago Tomador');
+        $this->markCcRead($holder);
+
+        $this->get(route('public.insurance-rgpd.show', ['token' => $holder->token]))->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('ccRead', ['date' => '19/11/2026', 'consultant' => 'Rui Consultor']));
+        $this->get(route('public.insurance-rgpd.show', ['token' => $this->consentOf($proposal, 'Diana Primeira')->token]))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('ccRead', null));
+
+        // Refused: the page keeps the date (for «a leitura feita a …»), never the consultant.
+        $this->post(route('public.insurance-rgpd.reject', ['token' => $holder->token]))->assertRedirect();
+        $this->get(route('public.insurance-rgpd.show', ['token' => $holder->token]))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('state', 'rejected')->where('ccRead', ['date' => '19/11/2026', 'consultant' => null]));
+    }
+
+    public function test_the_refusal_email_adds_the_read_line_only_for_a_person_whose_cc_was_read(): void
+    {
+        $this->consultant->forceFill(['name' => 'Rui Consultor'])->save();
+        $proposal = $this->threePeople();
+        $holder = $this->consentOf($proposal, 'Tiago Tomador');
+        $this->markCcRead($holder);
+
+        $this->post(route('public.insurance-rgpd.reject', ['token' => $holder->token]))->assertRedirect();
+        $this->post(route('public.insurance-rgpd.reject', ['token' => $this->consentOf($proposal, 'Diana Primeira')->token]))->assertRedirect();
+
+        $sent = Notification::sent($this->consultant, InsuranceRgpdConsentRejectedNotification::class)->map(fn ($n) => $n->logData());
+        $render = fn (array $data) => view('emails.notifications.insurance-rgpd-consent-rejected', ['data' => $data, 'relatedModel' => null, 'notifiable' => null])->render();
+        $tiago = $sent->firstWhere('client_name', 'Tiago Tomador');
+        $diana = $sent->firstWhere('client_name', 'Diana Primeira');
+        $this->assertStringContainsString('O CC desta pessoa foi lido automaticamente na emissão a 19/11/2026 (autorização declarada por Rui Consultor).', $render($tiago));
+        $this->assertNull($diana['emission_cc_read']);
+        $this->assertStringNotContainsString('lido automaticamente na emissão', $render($diana));
+    }
+
+    public function test_the_staff_card_shows_the_read_and_the_coordinator_sees_no_names(): void
+    {
+        $this->consultant->forceFill(['name' => 'Rui Consultor'])->save();
+        $proposal = $this->threePeople();
+        $this->markCcRead($this->consentOf($proposal, 'Tiago Tomador'));
+
+        $this->actingAs($this->consultant)->get(route('proposal.review-insurance-specific', ['id' => $proposal->id]))
+            ->assertOk()->assertInertia(fn (AssertableInertia $page) => $page
+            ->where('insuranceRgpd.people.0.emission_cc_read', ['date' => '19/11/2026', 'consultant' => 'Rui Consultor'])
+            ->where('insuranceRgpd.people.1.emission_cc_read', null));
+
+        Role::findOrCreate('Coordinator', 'web');
+        $coordinator = User::factory()->create(['can_access_insurance' => true]);
+        $coordinator->assignRole('Coordinator');
+        $this->actingAs($coordinator)->get(route('proposal.review-insurance-specific', ['id' => $proposal->id]))
+            ->assertOk()->assertInertia(fn (AssertableInertia $page) => $page
+            ->where('insuranceRgpd.people.0.emission_cc_read', ['date' => null, 'consultant' => null]));
+    }
+
     private function makePolicyFor(Proposal $proposal): void
     {
         $proposal->loadProposalDetails();

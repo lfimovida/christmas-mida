@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { REASON_ERROR, consentBadge, changedPersonFields, reasonIsValid, rgpdWillSend, rgpdRequestCount, isHolderLine, insuranceProposalLabel, rejectedAlert, displayDate, displayDateTime } from '../../resources/js/lib/insuranceRgpd.js';
+import { REASON_ERROR, consentBadge, changedPersonFields, reasonIsValid, rgpdWillSend, rgpdRequestCount, isHolderLine, emissionCcReadLine, insuranceProposalLabel, rejectedAlert, displayDate, displayDateTime } from '../../resources/js/lib/insuranceRgpd.js';
 
 test('consentBadge: um estado por pessoa, com a data certa', () => {
     assert.deepEqual(consentBadge({ state: 'signed', signed_at: '17-11-2026 11:05' }), { tone: 'ok', label: 'Assinado em 17-11-2026 11:05' });
@@ -85,4 +85,11 @@ test('displayDateTime: dd/mm/aaaa, HH:mm na hora de Lisboa', () => {
     assert.equal(displayDateTime('2026-07-01T23:30:05+00:00'), '02/07/2026, 00:30');
     assert.equal(displayDateTime(null), '');
     assert.equal(displayDateTime('não é data'), 'não é data');
+});
+
+test('cartão: a leitura do CC na emissão (LF-1773)', () => {
+    assert.equal(emissionCcReadLine({ date: '19/11/2026', consultant: 'Rui Consultor' }), 'CC lido na emissão a 19/11/2026 · declarado por Rui Consultor');
+    // Coordinator (anonymised): neither date nor name.
+    assert.equal(emissionCcReadLine({ date: null, consultant: null }), 'CC lido na emissão');
+    assert.equal(emissionCcReadLine(null), null);
 });
