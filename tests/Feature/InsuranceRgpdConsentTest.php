@@ -701,14 +701,18 @@ class InsuranceRgpdConsentTest extends TestCase
         $this->markCcRead($holder);
 
         $this->get(route('public.insurance-rgpd.show', ['token' => $holder->token]))->assertOk()
-            ->assertInertia(fn (AssertableInertia $page) => $page->where('ccRead', ['date' => '19/11/2026', 'consultant' => 'Rui Consultor']));
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('ccRead', ['date' => '19/11/2026', 'consultant' => 'Rui Consultor', 'copyKept' => false]));
+        // A CC copy uploaded in the wizard for this person: the page says it stays with the proposal.
+        DB::table('documents')->insert(['name' => 'cc.jpg', 'path' => 'documents/cc/x.jpg', 'size' => 1, 'proposal_id' => $proposal->id, 'policyholder_id' => $holder->policyholder_id, 'document_type' => 'cc', 'created_at' => now(), 'updated_at' => now()]);
+        $this->get(route('public.insurance-rgpd.show', ['token' => $holder->token]))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('ccRead.copyKept', true));
         $this->get(route('public.insurance-rgpd.show', ['token' => $this->consentOf($proposal, 'Diana Primeira')->token]))
             ->assertInertia(fn (AssertableInertia $page) => $page->where('ccRead', null));
 
         // Refused: the page keeps the date (for «a leitura feita a …»), never the consultant.
         $this->post(route('public.insurance-rgpd.reject', ['token' => $holder->token]))->assertRedirect();
         $this->get(route('public.insurance-rgpd.show', ['token' => $holder->token]))
-            ->assertInertia(fn (AssertableInertia $page) => $page->where('state', 'rejected')->where('ccRead', ['date' => '19/11/2026', 'consultant' => null]));
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('state', 'rejected')->where('ccRead.date', '19/11/2026')->where('ccRead.consultant', null));
     }
 
     public function test_the_refusal_email_adds_the_read_line_only_for_a_person_whose_cc_was_read(): void

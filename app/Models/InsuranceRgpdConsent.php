@@ -97,6 +97,34 @@ class InsuranceRgpdConsent extends Model
         ];
     }
 
+    /**
+     * The CC copies of this consent's person still held (front/back, not
+     * purged); the holder who is the 1st insured also covers that twin row.
+     *
+     * @return \Illuminate\Database\Eloquent\Builder<Document>
+     */
+    public function ccDocuments()
+    {
+        $twin = null;
+        if ($this->policyholder_id && ($proposal = Proposal::find($this->proposal_id))) {
+            $twin = self::peopleFor($proposal)->first(fn (array $p) => $p['type'] === self::PERSON_POLICYHOLDER && $p['id'] === (int) $this->policyholder_id)['covers_insured_id'] ?? null;
+        }
+
+        return Document::where('proposal_id', $this->proposal_id)
+            ->whereNull('purged_at')
+            ->where(fn ($q) => $q->where('identity_document_type', 'cc')->orWhere(fn ($q2) => $q2->where('document_type', 'cc')->whereNull('identity_document_type')))
+            ->where(function ($q) use ($twin) {
+                if ($this->policyholder_id) {
+                    $q->where('policyholder_id', $this->policyholder_id);
+                    if ($twin) {
+                        $q->orWhere('insured_person_id', $twin);
+                    }
+                } else {
+                    $q->where('insured_person_id', $this->insured_person_id ?? 0);
+                }
+            });
+    }
+
     public function proposal(): BelongsTo
     {
         return $this->belongsTo(Proposal::class);

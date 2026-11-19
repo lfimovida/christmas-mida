@@ -124,7 +124,7 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
                             <p className="mt-2 text-xs text-neutral-600">Se algum dado estiver errado, peça a correção à sua consultora ou ao seu consultor antes de responder.</p>
                             {ccRead && (
                                 <p className="mt-3 rounded-lg bg-neutral-100 px-3 py-2 text-sm text-neutral-800" data-testid="insurance-rgpd-cc-read">
-                                    O seu Cartão de Cidadão foi lido automaticamente a {ccRead.date}, para preencher esta proposta, com a autorização que deu {ccRead.consultant ? `a ${ccRead.consultant}` : "à sua consultora ou ao seu consultor"}. A imagem e os dados lidos não foram guardados. Ao aceitar, confirma essa autorização.
+                                    O seu Cartão de Cidadão foi lido automaticamente a {ccRead.date}, para preencher esta proposta, com a autorização que deu {ccRead.consultant ? `a ${ccRead.consultant}` : "à sua consultora ou ao seu consultor"}. A imagem usada nessa leitura não foi guardada; o nome e a data de nascimento lidos ficaram na proposta.{ccRead.copyKept ? " A cópia do seu Cartão de Cidadão carregada pela sua consultora ou pelo seu consultor fica junto da proposta." : ""} Ao aceitar, confirma essa autorização.
                                 </p>
                             )}
 

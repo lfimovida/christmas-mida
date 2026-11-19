@@ -99,10 +99,15 @@ class InsuranceRgpdConsentController extends Controller
     private function ccReadFor(InsuranceRgpdConsent $consent, string $state): ?array
     {
         $read = $consent->emissionCcRead();
+        if ($read === null) {
+            return null;
+        }
         // A refused page shows no data: the date only.
-        if ($read !== null && $state === 'rejected') {
+        if ($state === 'rejected') {
             $read['consultant'] = null;
         }
+        // The CC copy uploaded in the wizard's CC step stays with the proposal (C, 19/11).
+        $read['copyKept'] = $consent->ccDocuments()->exists();
 
         return $read;
     }
