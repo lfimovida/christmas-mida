@@ -429,3 +429,19 @@ test('shutdown: live calls are hung up and awaited, new calls hear busy, /health
     assert.deepEqual(hungUp, ['cc-1']);
     m.ws.terminate();
 });
+
+test('shutdown: a call still being answered is hung up once answer() resolves', async () => {
+    const h = await harness();
+    let release;
+    h.acs.answer = (a) => new Promise((r) => { h.acsCalls.push({ op: 'answer', ...a }); release = () => r({ callConnectionId: 'cc-1' }); });
+    await post(`${h.base}/acs/incoming?token=${h.cfg.webhookToken}`, incoming('+351912345678'));
+    await until(() => release);
+    let done = false;
+    const stopped = h.app.shutdown().then(() => { done = true; });
+    await sleep(50);
+    assert.equal(done, false, 'shutdown waits for the in-flight answer');
+    assert.equal(h.acsCalls.some((c) => c.op === 'hangup'), false);
+    release();
+    await stopped;
+    assert.deepEqual(h.acsCalls.filter((c) => c.op === 'hangup').map((c) => c.id), ['cc-1']);
+});
