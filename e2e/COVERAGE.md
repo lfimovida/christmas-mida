@@ -53,6 +53,7 @@
 | CEO | Configurações Gerais e definições do simulador de crédito abrem | `direcao/admin-flows.spec.ts` |
 | SuperAdmin | formulário de registo de utilizadores; definições de email | `direcao/admin-flows.spec.ts` |
 | Diretor(a) de Marketing | notícias → «Criar Nova Notícia» | `direcao/admin-flows.spec.ts` |
+| CEO, SuperAdmin / Dir. Operações, Coord. Nacional, Dir. Marketing, Consultor, DE | LF-101038: `/dev/popups/ajuda` abre (200, JSON) só para CEO e SuperAdmin; os outros 404 (só estado e chaves no relatório; o corpo tem dados reais) | `direcao/dev-popups.spec.ts`, `rede/dev-popups.spec.ts` |
 | Coordenadores Norte/Sul/Nacional/Coordenador | processos oferecem «Criar Novo Processo»; candidatos da academia | `direcao/admin-flows.spec.ts` |
 | Coordenadora Administrativa | Consulta de Contratos: pesquisa o Consultor e abre a ficha | `escritorio/office-flows.spec.ts` |
 | Diretora Financeira | comissões: a pesquisa filtra; página RVS abre sem sincronizar | `escritorio/office-flows.spec.ts` |
