@@ -763,6 +763,20 @@ export default function DocumentsRequest({
                                             {req.subtitle && (
                                                 <p className="text-sm text-neutral-700 mt-1">{req.subtitle}</p>
                                             )}
+                                            {/* LF-1792 — o formulário que a gestora anexou: descarregar,
+                                                assinar e carregar aqui mesmo. */}
+                                            {req.template_url && (
+                                                <div className="mt-2 flex flex-wrap items-center gap-2">
+                                                    <a
+                                                        href={req.template_url}
+                                                        className="inline-flex items-center gap-1 rounded-full bg-neutral-900 px-4 py-2 text-xs font-semibold text-white hover:bg-neutral-800"
+                                                        title={req.template_name || undefined}
+                                                    >
+                                                        ⬇ Descarregar formulário
+                                                    </a>
+                                                    <span className="text-xs text-neutral-700">Assina-o e carrega-o aqui, neste pedido.</span>
+                                                </div>
+                                            )}
                                             {DOC_INSTRUCTIONS[req.title] && (
                                                 <details className="mt-2 group">
                                                     <summary className="cursor-pointer text-sm font-semibold text-accent-ink hover:underline list-none flex items-center gap-1 select-none">
