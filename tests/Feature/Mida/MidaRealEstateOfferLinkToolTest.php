@@ -78,6 +78,8 @@ class MidaRealEstateOfferLinkToolTest extends TestCase
         $this->assertNotNull($link);
         $this->assertSame($this->consultant->id, (int) $link->created_by);
         $this->assertSame($link->publicUrl(), $data['url']);
+        $this->assertSame('Link de propostas criado. Partilhe-o no anúncio.', $data['message']);
+        $this->assertArrayNotHasKey('note', $data);
     }
 
     public function test_an_open_link_is_returned_and_never_opened_twice(): void
@@ -158,6 +160,20 @@ class MidaRealEstateOfferLinkToolTest extends TestCase
             $this->assertSame($reason, $data['error'] ?? null);
         }
         $this->assertDatabaseCount('real_estate_offer_links', 0);
+    }
+
+    public function test_opening_when_the_property_is_no_longer_advertised_says_the_page_does_not_collect(): void
+    {
+        $this->process->forceFill(['stage' => 'CPCV'])->save();
+        $this->assertNull($this->process->fresh()->offersBlockReason(), 'precondition: offers stay open after the advert');
+        $this->assertFalse($this->process->fresh()->advertises(), 'precondition: no longer advertised');
+
+        [$ok, $data] = $this->tool($this->consultant, ['action' => 'abrir', 'dry_run' => false]);
+
+        $this->assertTrue($ok, json_encode($data));
+        $this->assertStringNotContainsString('Partilhe-o no anúncio', $data['message']);
+        $this->assertSame('O link existe mas NÃO está a recolher propostas: a página só abre enquanto o imóvel estiver anunciado no site.', $data['note'] ?? null);
+        $this->assertNotNull(RealEstateOfferLink::activeFor($this->process));
     }
 
     public function test_an_unknown_action_is_refused(): void

@@ -3756,9 +3756,15 @@ class MidaToolRegistry
                 function () use ($process) {
                     $link = \App\Models\RealEstateOfferLink::activeFor($process);
 
-                    return $link
-                        ? $this->ok(['success' => true, 'message' => 'Link de propostas criado. Partilhe-o no anúncio.', 'url' => $link->publicUrl()])
-                        : $this->fail('O link de propostas não foi criado.');
+                    if (! $link) {
+                        return $this->fail('O link de propostas não foi criado.');
+                    }
+
+                    // As the Propostas card: outside the advert the public page is closed.
+                    return $this->ok($process->advertises()
+                        ? ['success' => true, 'message' => 'Link de propostas criado. Partilhe-o no anúncio.', 'url' => $link->publicUrl()]
+                        : ['success' => true, 'message' => 'Link de propostas criado.', 'url' => $link->publicUrl(),
+                            'note' => 'O link existe mas NÃO está a recolher propostas: a página só abre enquanto o imóvel estiver anunciado no site.']);
                 }
             );
         }
