@@ -64,7 +64,7 @@ class MidaMemoryClaims
     public static function rememberRequest(string $userText): bool
     {
         return (bool) preg_match(
-            '/\b(lembra te|lembre se|(nao|nunca) (te|se) esquec\w*)( de)? que\b|\bmemoriz(a|e|ar|as|es)\b|\bfi(ca|que) memorizad[oa]s? que\b'
+            '/\b(lembra te|lembre se|(nao|nunca) (te|se) esquec\w*)( de)? que\b|\bmemoriz(a|e|ar|as|es|em)\b|\bfi(ca|que|quem) memorizad[oa]s? que\b|\btenhas? memorizad[oa]s? que\b'
             .'|\b(lembra te|lembre se)\b.{0,30}\b(proximas conversas|a partir de agora|de agora em diante)\b'
             .'|\b(guarda|guarde|regista|registe|fica a saber|fique a saber)\b.{0,60}\b(memoria|preferencia|preferencias|a partir de agora|de agora em diante)\b/',
             self::ascii($userText),

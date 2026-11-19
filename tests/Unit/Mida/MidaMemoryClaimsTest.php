@@ -59,6 +59,9 @@ class MidaMemoryClaimsTest extends TestCase
             'memorize (polite order)' => ['Memorize, por favor: prefiro respostas em tópicos.', true],
             'podes memorizar (a request as a question)' => ['Podes memorizar que prefiro ser tratado por tu?', true],
             'fique memorizado que' => ['Quero que fique memorizado que prefiro valores sem cêntimos.', true],
+            'memorizem (plural order, a1/a2 LOW)' => ['Memorizem que prefiro reuniões à tarde.', true],
+            'tenhas memorizado que (order, a1/a2 LOW)' => ['Quero que tenhas memorizado que prefiro valores sem cêntimos.', true],
+            'tens memorizado? (listing)' => ['O que tens memorizado sobre mim?', false],
         ];
     }
 
