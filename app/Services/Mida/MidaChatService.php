@@ -777,7 +777,7 @@ class MidaChatService
         // confirmed write did, or which shown previews this message cancelled.
         $serverNotice = implode("\n\n", array_filter([MidaWriteGate::executedNotice($this->tools->committedWrites()), $cancelled]));
         $toolMetadata = ['source_role' => MidaProvenance::roleFingerprint($user), 'tool_evidence' => $toolEvidence,
-            'tool_lead_ids' => app(MidaToolEvidence::class)->leadIds($toolEvidence)];
+            'tool_lead_ids' => app(MidaToolEvidence::class)->leadIds($toolEvidence), 'tool_real_estate_ids' => app(MidaToolEvidence::class)->realEstateIds($toolEvidence)];
         // Later turns must not learn memories from an untrusted answer. Always
         // written, so a row without it is from before the flag (untrusted).
         $toolMetadata['untrusted_content'] = $untrustedTool || $this->untrustedHistory;

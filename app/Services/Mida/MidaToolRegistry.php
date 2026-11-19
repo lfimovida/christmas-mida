@@ -2881,7 +2881,11 @@ class MidaToolRegistry
             'images' => $house->images()->count(),
             'documents' => $house->documents()->count(),
             'updated_at' => optional($house->updated_at)->toDateTimeString(),
-        ]);
+        ]) + [
+            // LF-1913: server metadata, never sent to the model. A withdrawal on
+            // any real-estate process of this house finds this answer.
+            'real_estate_process_ids' => \App\Models\RealEstateProcess::where('house_id', $house->id)->pluck('id')->map(fn ($id) => (int) $id)->all(),
+        ];
     }
 
     private function addLeadNote(array $args, User $user): array
