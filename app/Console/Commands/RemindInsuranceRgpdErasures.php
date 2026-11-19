@@ -69,9 +69,10 @@ class RemindInsuranceRgpdErasures extends Command
      */
     private function retryContestedCopies(): void
     {
-        InsuranceRgpdConsent::whereNotNull('emission_cc_read_contested_at')->each(function (InsuranceRgpdConsent $consent) {
-            if ($consent->ccDocuments()->whereNotNull('path')->exists()) {
-                \App\Services\RgpdConsentWithdrawalService::purgeDocumentRows($consent->ccDocuments());
+        // U1: only the copies recorded at the contest — never a later upload.
+        InsuranceRgpdConsent::whereNotNull('emission_cc_read_contested_at')->whereNotNull('contested_cc_copies')->each(function (InsuranceRgpdConsent $consent) {
+            if (($consent->contested_cc_copies['pending'] ?? []) !== []) {
+                $consent->purgeContestedCopies();
             }
         });
     }

@@ -416,4 +416,43 @@ class InsuranceRgpdCcReadingChoiceTest extends TestCase
                 ->where('titularsForCC.1.front.view_url', route('documents.cc.view', $live->id))
                 ->missing('titularsForCC.1.front.purged'));
     }
+
+    // ---- U1: the daily retry removes only the contested copy, never the team's new upload ----
+
+    public function test_the_retry_deletes_only_the_contested_copy_and_never_a_later_upload(): void
+    {
+        $declarer = User::factory()->create(['can_access_insurance' => true]);
+        $proposal = $this->proposal();
+        $diana = $this->consentOf($proposal, 'Diana Primeira');
+        $this->markCcRead($diana, $declarer);
+        Storage::disk('private')->makeDirectory('cc/contested.jpg');
+        Storage::disk('private')->put('cc/contested.jpg/inside', 'x');
+        $doc = \App\Models\Document::create(['proposal_id' => $proposal->id, 'insured_person_id' => $diana->insured_person_id, 'name' => 'cc.jpg', 'path' => 'cc/contested.jpg', 'size' => 1, 'document_type' => 'cc', 'identity_document_type' => 'cc', 'document_side' => 'front', 'cc_side' => 'front', 'is_sensitive' => true]);
+
+        $this->post(route('public.insurance-rgpd.accept', ['token' => $diana->token]), ['terms_accepted' => true, 'cc_read_answer' => 'contest'])->assertRedirect();
+        $this->assertSame('pending', $diana->fresh()->contestCopyState(), 'premise: the disk refused');
+
+        // The team uploads a new front: the uploader replaces that row.
+        $this->actingAs($this->consultant)->post(route('proposals.cc-documents.upload', ['proposalId' => $proposal->id]), [
+            'file' => \Illuminate\Http\UploadedFile::fake()->create('novo.jpg', 20, 'image/jpeg'),
+            'titular_type' => 'insured_person', 'titular_id' => $diana->insured_person_id, 'document_type' => 'cc', 'side' => 'front',
+        ])->assertSessionHasNoErrors();
+        $new = \App\Models\Document::findOrFail($doc->id);
+        $this->assertNotSame('cc/contested.jpg', $new->path);
+        $this->assertTrue(Storage::disk('private')->exists($new->path));
+
+        // The disk lets go of the old file; the daily run.
+        Storage::disk('private')->deleteDirectory('cc/contested.jpg');
+        Storage::disk('private')->put('cc/contested.jpg', 'old');
+        $this->artisan('insurance:remind-rgpd-erasures')->assertSuccessful();
+        $this->artisan('insurance:remind-rgpd-erasures')->assertSuccessful();
+
+        $this->assertFalse(Storage::disk('private')->exists('cc/contested.jpg'), 'the contested file is gone by its path');
+        $this->assertTrue(Storage::disk('private')->exists($new->path), 'the new upload survives');
+        $this->assertNull($new->fresh()->purged_at);
+        $this->assertSame($new->path, $new->fresh()->path);
+        $this->assertSame('deleted', $diana->fresh()->contestCopyState());
+        $this->get(route('proposal.review-insurance-specific', ['id' => $proposal->id]))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('titularsForCC.1.front.tag', 'Carregado depois da contestação'));
+    }
 }

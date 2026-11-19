@@ -464,6 +464,7 @@ export default function CCUploader({
                                             <span className="text-xs text-neutral-600">
                                                 {formatFileSize(frontFile.size)}
                                             </span>
+                                            {frontFile.tag && <span className="text-xs font-semibold text-neutral-800" data-testid="cc-file-tag">{frontFile.tag}</span>}
                                         </div>
                                     </div>
                                     {canDelete && frontFile.id && (
@@ -596,6 +597,7 @@ export default function CCUploader({
                                             <span className="text-xs text-neutral-600">
                                                 {formatFileSize(backFile.size)}
                                             </span>
+                                            {backFile.tag && <span className="text-xs font-semibold text-neutral-800" data-testid="cc-file-tag">{backFile.tag}</span>}
                                         </div>
                                     </div>
                                     {canDelete && backFile.id && (
@@ -730,6 +732,7 @@ export default function CCUploader({
                                         <span className="text-xs text-neutral-600">
                                             {formatFileSize(singleFile.size)}
                                         </span>
+                                            {singleFile.tag && <span className="text-xs font-semibold text-neutral-800" data-testid="cc-file-tag">{singleFile.tag}</span>}
                                     </div>
                                 </div>
                             </div>

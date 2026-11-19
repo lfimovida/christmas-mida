@@ -2982,7 +2982,27 @@ class ProposalsController extends Controller
             'size' => $doc->size,
             'view_url' => route('documents.cc.view', $doc->id),
             'download_url' => route('documents.cc.download', $doc->id),
+            // U1: the team's new copy after the person contested the emission reading.
+            'tag' => self::uploadedAfterContest($doc) ? 'Carregado depois da contestação' : null,
         ];
+    }
+
+    private static function uploadedAfterContest(\App\Models\Document $doc): bool
+    {
+        $consent = \App\Models\InsuranceRgpdConsent::where('proposal_id', $doc->proposal_id)->whereNotNull('emission_cc_read_contested_at')
+            ->where(fn ($q) => $doc->policyholder_id ? $q->where('policyholder_id', $doc->policyholder_id) : $q->where('insured_person_id', $doc->insured_person_id))
+            ->first();
+        if ($consent === null) {
+            return false;
+        }
+        // A contested copy a disk has not let go of yet is not a new upload.
+        foreach ($consent->contested_cc_copies['pending'] ?? [] as $copy) {
+            if ((int) $copy['id'] === (int) $doc->id && $copy['path'] === $doc->path) {
+                return false;
+            }
+        }
+
+        return \Carbon\Carbon::parse($doc->updated_at ?? $doc->created_at)->gte($consent->emission_cc_read_contested_at);
     }
 
     public function reactivateInsuranceProposal(Request $request, $id)

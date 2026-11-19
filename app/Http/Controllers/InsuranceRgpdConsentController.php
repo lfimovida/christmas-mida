@@ -293,10 +293,11 @@ class InsuranceRgpdConsentController extends Controller
         $role = InsuranceRgpdConsent::roleOf($proposal, $consent);
         InsuranceRgpdConsent::logHistory($proposal, null, $role.' diz que não autorizou a leitura do CC feita na emissão');
 
-        \App\Services\RgpdConsentWithdrawalService::purgeDocumentRows($consent->ccDocuments());
-        if ($consent->ccDocuments()->whereNotNull('path')->exists()) {
-            Log::error('Insurance CC read contested: a CC copy was kept on disk; the daily command retries it', ['consent_id' => $consent->id]);
-        }
+        // U1: record exactly what goes (ids and paths, no personal data), then remove it.
+        $copies = $consent->ccDocuments()->whereNotNull('path')->get(['id', 'path'])
+            ->map(fn ($doc) => ['id' => (int) $doc->id, 'path' => (string) $doc->path])->values()->all();
+        $consent->forceFill(['contested_cc_copies' => ['had' => $copies !== [], 'pending' => $copies]])->save();
+        $consent->purgeContestedCopies();
 
         $read = $consent->emissionCcRead();
         try {

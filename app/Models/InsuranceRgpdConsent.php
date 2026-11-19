@@ -46,6 +46,8 @@ class InsuranceRgpdConsent extends Model
         'emission_cc_read_at' => 'datetime',
         // LF-1773 (D): the person said they did not authorise that reading.
         'emission_cc_read_contested_at' => 'datetime',
+        // U1: {had: bool, pending: [{id, path}]} — the contested copies still to delete.
+        'contested_cc_copies' => 'array',
         'signed_at' => 'datetime',
         // LF-1773 (B): the optional automatic CC reading; null on rows signed before the split = accepted.
         'cc_reading_accepted' => 'boolean',
@@ -188,11 +190,42 @@ class InsuranceRgpdConsent extends Model
      */
     public function contestCopyState(): string
     {
-        if ($this->ccDocuments()->whereNotNull('path')->exists()) {
-            return 'pending';
+        // U1: from the record made at the contest, never from the live rows —
+        // a copy the team uploads afterwards is not the contested one.
+        $record = $this->contested_cc_copies ?? [];
+        if (! ($record['had'] ?? false)) {
+            return 'none';
         }
 
-        return $this->ccDocuments(includePurged: true)->whereNotNull('purged_at')->exists() ? 'deleted' : 'none';
+        return ($record['pending'] ?? []) !== [] ? 'pending' : 'deleted';
+    }
+
+    /**
+     * U1: removes exactly the recorded contested copies — the row when it still
+     * holds that same file (blanked with purged_at, as the erasure), else the
+     * file by its path (a replacement took the row) — and keeps in the record
+     * only the paths a disk refused. Idempotent.
+     */
+    public function purgeContestedCopies(): void
+    {
+        $record = $this->contested_cc_copies ?? [];
+        $left = [];
+        foreach ($record['pending'] ?? [] as $copy) {
+            $row = Document::whereKey($copy['id'])->where('path', $copy['path'])->whereNull('purged_at')->first();
+            if ($row !== null) {
+                \App\Services\RgpdConsentWithdrawalService::purgeDocumentRows(Document::whereKey($row->id));
+                $gone = Document::whereKey($row->id)->whereNotNull('purged_at')->exists();
+            } else {
+                $gone = \App\Services\DocumentStorageService::deleteFile($copy['path']);
+            }
+            if (! $gone) {
+                $left[] = $copy;
+            }
+        }
+        $this->forceFill(['contested_cc_copies' => ['had' => (bool) ($record['had'] ?? false), 'pending' => $left]])->save();
+        if ($left !== []) {
+            Log::error('Insurance CC read contested: a CC copy was kept on disk; the daily command retries it', ['consent_id' => $this->id]);
+        }
     }
 
     public function isRejected(): bool
