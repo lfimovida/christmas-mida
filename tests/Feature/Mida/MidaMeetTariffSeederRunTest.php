@@ -37,4 +37,21 @@ final class MidaMeetTariffSeederRunTest extends TestCase
         }
         $this->assertSame(1, MidaTariff::count(), 'nothing of the approved version is written next to the draft');
     }
+
+    public function test_it_refuses_any_other_undated_version_of_the_same_measurement_but_not_a_dated_one(): void
+    {
+        MeetingFinance::provision(new Tariff('recall', 'bot', 'web_4_core', 'hour', 'USD', '0.70', '2025-01-01', '2025-12-31', 'old dated', '2025-01', 6));
+        MeetingFinance::provision(new Tariff('azure_speech', 'stt', 'other-model', 'hour', 'USD', '9.00', null, null, 'other measurement', '2025-x', 6));
+        $this->seed(MidaMeetTariffSeeder::class);
+        $this->assertSame(count(MidaMeetTariffSeeder::tariffs()) + 2, MidaTariff::count(), 'dated or unrelated versions do not block');
+
+        MidaTariff::query()->where('version', MidaMeetTariffSeeder::VERSION)->delete();
+        MeetingFinance::provision(new Tariff('azure_speech', 'stt', 'streaming', 'hour', 'USD', '1.20', null, null, 'another undated', '2026-12-next', 6));
+        try {
+            $this->seed(MidaMeetTariffSeeder::class);
+            $this->fail('the seeder must refuse next to another undated version');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('2026-12-next', $e->getMessage());
+        }
+    }
 }

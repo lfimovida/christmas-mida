@@ -48,9 +48,17 @@ class MidaMeetTariffSeeder extends Seeder
         // Duas versões sem datas para a mesma medição dão "ambiguous_tariff" (QuoteEngine) e o custo volta a
         // "Desconhecido". O rascunho não é apagado aqui: o modelo proíbe apagar tarifas, e retirá-lo é uma
         // decisão de quem opera essa base de dados (no DEV foi retirado à mão, LF-100505).
-        if (MidaTariff::query()->where('version', self::DRAFT_VERSION)->exists()) {
-            throw new \RuntimeException('mida_tariffs ainda tem a versão de rascunho '.self::DRAFT_VERSION
-                .': retire-a antes de semear a versão aprovada '.self::VERSION.' (LF-100505).');
+        // Qualquer outra versão sem datas para uma destas medições (o rascunho foi o caso visto no DEV; revisão #1495).
+        $clash = null;
+        foreach (self::tariffs() as $t) {
+            $clash ??= MidaTariff::query()
+                ->where(['provider' => $t->provider, 'service' => $t->service, 'model' => $t->model, 'unit' => $t->unit, 'currency' => $t->currency])
+                ->where('version', '!=', self::VERSION)->whereNull('effective_from')->whereNull('effective_until')
+                ->value('version');
+        }
+        if ($clash !== null) {
+            throw new \RuntimeException('mida_tariffs ainda tem a versão sem datas '.$clash
+                .': retire-a (ou date-a) antes de semear a versão aprovada '.self::VERSION.' (LF-100505).');
         }
         DB::transaction(function (): void {
             foreach (self::tariffs() as $tariff) {
