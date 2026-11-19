@@ -143,14 +143,29 @@ final class InsuranceRgpdErasure
             if (! self::erase($proposal)) {
                 return 'failed';
             }
-            $role = $user->roles()->first();
             InsuranceRgpdConsent::logHistory($proposal->fresh(), $user->id, 'Dados apagados (RGPD): '.self::CHOICES[$choice]
-                .' — confirmado por '.($role?->display_name ?: $role?->name ?: 'utilizador'));
+                .' — confirmado por '.self::roleLabel($user));
 
             return 'erased';
         } finally {
             $lock->release();
         }
+    }
+
+    /**
+     * The confirming user's role in pt-PT (W1): the label the process timeline
+     * uses (ProcessManagementController::roleDisplayLabel); for a role it does
+     * not name, the role's seeded display_name (RolesSeeder).
+     */
+    private static function roleLabel(\App\Models\User $user): string
+    {
+        $label = \App\Http\Controllers\ProcessManagementController::roleDisplayLabel($user);
+        $role = $user->roles()->first();
+        if ($role !== null && $label === $role->name && $role->display_name) {
+            return $role->display_name;
+        }
+
+        return $label;
     }
 
     /** The erasure of this consent's proposal completed. */
