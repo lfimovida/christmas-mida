@@ -77,6 +77,8 @@ class RgpdRetentionInventoryTest extends TestCase
         'funding_simulation_maps' => "DB::table('funding_simulation_maps')->where('proposal_id', \$proposal->id)->delete();",
         // LF-1560 — auditoria do robô dos portais (ids, estados, hashes dos PDFs).
         'portal_robot_runs' => "DB::table('portal_robot_runs')->where('proposal_id', \$proposal->id)->delete();",
+        // LF-101089 — as chamadas da Mida ao telefone (conversa cifrada, titular verificado).
+        'mida_phone_calls' => "DB::table('mida_phone_calls')->where('proposal_id', \$proposal->id)->delete();",
         // LF-1560 fatia 2 — sessões de login transmitido (ids, portal, estados, códigos).
         'portal_robot_sessions' => "DB::table('portal_robot_sessions')->where('proposal_id', \$proposal->id)->delete();",
         'lead_activities' => "DB::table('lead_activities')",
@@ -161,6 +163,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'anonymiseStatusHistories',
         'deleteSimulationMaps',
         'deletePortalRobotRuns',
+        'deleteMidaPhoneCalls',
         'anonymiseSupportTickets',
         'deleteStaffNotifications',
         'anonymiseWhatsAppMessages',
@@ -385,6 +388,11 @@ class RgpdRetentionInventoryTest extends TestCase
         'documents.cc_side' => 'mantida: frente/verso do CC pedido',
         'documents.document_side' => 'mantida: frente/verso',
         'documents.origin' => 'mantida: código técnico da origem do ficheiro (portal = obtido pelo robô dos portais, LF-1560), sem dado do titular',
+        'mida_phone_calls.call_ref' => 'linha apagada (deleteMidaPhoneCalls)',
+        'mida_phone_calls.caller_hash' => 'linha apagada (deleteMidaPhoneCalls)',
+        'mida_phone_calls.match' => 'linha apagada (deleteMidaPhoneCalls)',
+        'mida_phone_calls.verify_method' => 'linha apagada (deleteMidaPhoneCalls)',
+        'mida_phone_calls.messages' => 'linha apagada (deleteMidaPhoneCalls); sem processo, pelo mida-phone:prune ao fim de 90 dias',
         'portal_robot_runs.source' => 'linha apagada (deletePortalRobotRuns)',
         'portal_robot_runs.status' => 'linha apagada (deletePortalRobotRuns)',
         'portal_robot_runs.refusal' => 'linha apagada (deletePortalRobotRuns)',

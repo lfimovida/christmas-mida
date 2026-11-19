@@ -92,6 +92,8 @@ final class MidaProviderFactory
      */
     public const CONSUMERS = [
         \App\Services\Mida\MidaChatService::class => 'chat',
+        // LF-101089 — a Mida ao telefone com clientes: o mesmo modelo do chat, sem ferramentas.
+        \App\Services\Mida\Phone\MidaPhoneClientAssistant::class => 'chat',
         \App\Services\ProcessEmail\EmailAiSummarizer::class => 'email_summary',
         \App\Services\ProcessEmail\ProcessEmailSummarizer::class => 'email_summary',
         \App\Services\Tickets\MidaTicketSuggestionService::class => 'ticket_drafts',
