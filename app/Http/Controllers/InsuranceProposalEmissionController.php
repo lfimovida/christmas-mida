@@ -950,6 +950,9 @@ class InsuranceProposalEmissionController extends Controller
     }
 
 
+    /** LF-1773 — the insured people the last store created, by wizard step (for the CC reads). */
+    private array $storedInsuredPeopleByStep = [];
+
     private function storeProposalInformationOnDatabase()
     {
         $proposal = session()->get('proposal');
@@ -989,6 +992,7 @@ class InsuranceProposalEmissionController extends Controller
                     $person = $this->createInsuredPersonObject($data);
                     $insuranceProposal->insuredPeople()->save($person);
                     $insuredPeopleByStep[$key] = $person;
+                    $this->storedInsuredPeopleByStep[$key] = $person;
                 }
             }
 
@@ -1236,6 +1240,36 @@ class InsuranceProposalEmissionController extends Controller
     }
 
     /**
+     * LF-1773 (addendum 19/11) — the wizard's CC readings (LF-1556) go onto
+     * the consent row of the person they were made for: when, and which
+     * consultant declared the authorisation. Holder = 1st insured: one row,
+     * the earliest read. Never blocks the submit.
+     */
+    private function recordEmissionCcReads(Proposal $proposal, array $session): void
+    {
+        try {
+            $holder = InsuranceProposal::where('proposal_id', $proposal->id)->first()?->policyHolder;
+            foreach (\App\Support\EmissionCitizenCard::boundReads($session) as $step => $read) {
+                $person = $step === 'proposal.policyholder'
+                    ? ($holder ? [InsuranceRgpdConsent::PERSON_POLICYHOLDER, (int) $holder->id] : null)
+                    : (isset($this->storedInsuredPeopleByStep[$step])
+                        ? InsuranceRgpdConsent::canonicalPerson($proposal, InsuranceRgpdConsent::PERSON_INSURED, (int) $this->storedInsuredPeopleByStep[$step]->id)
+                        : null);
+                $consent = $person ? InsuranceRgpdConsent::activeFor($proposal, $person[0], $person[1]) : null;
+                if ($consent === null) {
+                    continue;
+                }
+                $at = \Carbon\Carbon::parse($read['at']);
+                if ($consent->emission_cc_read_at === null || $at->lt($consent->emission_cc_read_at)) {
+                    $consent->forceFill(['emission_cc_read_at' => $at, 'emission_cc_read_by' => $read['by']])->save();
+                }
+            }
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('Seguro: leituras do CC da emissão não registadas (não bloqueia): '.$e::class);
+        }
+    }
+
+    /**
      * LF-1773 (19/11) — a holder without an RGPD request of their own (a
      * company, or any holder while the RGPD flag is off) still gets the one
      * message on submit, with the contact-preferences page as its link. A
@@ -1331,6 +1365,7 @@ class InsuranceProposalEmissionController extends Controller
             // LF-1113 fase 1b — com a flag desligada nada disto corre (0 linhas, 0 emails).
             if (InsuranceRgpdConsent::enabled()) {
                 $this->dispatchRgpdConsents($proposalDB);
+                $this->recordEmissionCcReads($proposalDB, $proposal);
             }
             // LF-1773 — the holder without an RGPD request (off with its flag).
             $this->dispatchContactPreferencesRequest($proposalDB);

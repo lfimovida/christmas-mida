@@ -42,6 +42,8 @@ class InsuranceRgpdConsent extends Model
 
     protected $casts = [
         'sent_at' => 'datetime',
+        // LF-1773: the emission wizard read this person's CC (when; who declared it in emission_cc_read_by).
+        'emission_cc_read_at' => 'datetime',
         'signed_at' => 'datetime',
         'rejected_at' => 'datetime',
         'superseded_at' => 'datetime',
@@ -69,6 +71,30 @@ class InsuranceRgpdConsent extends Model
     public static function enabled(): bool
     {
         return filter_var(config('services.insurance_rgpd.consent_enabled', false), FILTER_VALIDATE_BOOLEAN);
+    }
+
+    /** LF-1773 — the consultant who declared the person authorised the wizard's CC reading. */
+    public function emissionCcReader(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'emission_cc_read_by');
+    }
+
+    /**
+     * LF-1773 — the wizard's CC reading of this person, for the page, the card
+     * and the refusal email: the date (dd/mm/aaaa) and the consultant, or null.
+     *
+     * @return array{date: string, consultant: ?string}|null
+     */
+    public function emissionCcRead(): ?array
+    {
+        if ($this->emission_cc_read_at === null) {
+            return null;
+        }
+
+        return [
+            'date' => $this->emission_cc_read_at->timezone('Europe/Lisbon')->format('d/m/Y'),
+            'consultant' => $this->emissionCcReader?->name,
+        ];
     }
 
     public function proposal(): BelongsTo
