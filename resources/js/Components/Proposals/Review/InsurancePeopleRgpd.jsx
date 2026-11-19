@@ -5,7 +5,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Button } from "@/Components/ui/button";
 import { handleToast } from "@/Components/toast";
 import { citizenCardRefusalMessage } from "@/lib/citizenCardOcr";
-import { changedPersonFields, consentBadge, displayDate, reasonIsValid, rejectedAlert } from "@/lib/insuranceRgpd";
+import { REASON_ERROR, changedPersonFields, consentBadge, displayDate, reasonIsValid, rejectedAlert } from "@/lib/insuranceRgpd";
 
 const TONES = {
     ok: "bg-emerald-100 text-emerald-900",
@@ -15,6 +15,9 @@ const TONES = {
 };
 
 const unavailable = "A leitura está indisponível. Pode corrigir os dados manualmente.";
+
+const EDIT_REASON_ID = "insurance-person-edit-reason";
+const READ_REASON_ID = "insurance-person-read-reason";
 
 const personUrl = (name, proposalId, person, extra = {}) =>
     route(name, { id: proposalId, type: person.type, personId: person.id, ...extra });
@@ -31,6 +34,9 @@ export default function InsurancePeopleRgpd({ proposalId, data }) {
     const [draft, setDraft] = useState({ name: "", birth_date: "", reason: "" });
     const [editError, setEditError] = useState(null);
     const [reading, setReading] = useState(null);
+    // The «no reason» error of each dialog sits under its reason field.
+    const [editReasonError, setEditReasonError] = useState(null);
+    const [readReasonError, setReadReasonError] = useState(null);
     // The button that opened a dialog gets the focus back when it closes (Escape, Cancelar, ×).
     const opener = useRef(null);
     const returnFocus = (event) => {
@@ -62,12 +68,17 @@ export default function InsurancePeopleRgpd({ proposalId, data }) {
         setEditing(person);
         setDraft({ name: person.name || "", birth_date: String(person.birth_date || "").slice(0, 10), reason: "" });
         setEditError(null);
+        setEditReasonError(null);
     };
 
     const saveEdit = async () => {
         const fields = changedPersonFields(editing, draft);
         if (Object.keys(fields).length === 0) return setEditError("Nada a corrigir: os valores são iguais aos atuais.");
-        if (!reasonIsValid(draft.reason)) return setEditError("Indique o motivo da correção.");
+        if (!reasonIsValid(draft.reason)) {
+            setEditReasonError(REASON_ERROR);
+            document.getElementById(EDIT_REASON_ID)?.focus();
+            return;
+        }
         setBusy("edit");
         try {
             const { data: res } = await axios.post(personUrl("proposal.insurance-person.edit", proposalId, editing), { ...fields, reason: draft.reason.trim() });
@@ -85,6 +96,7 @@ export default function InsurancePeopleRgpd({ proposalId, data }) {
     // --- leitura do CC (#691): sugere, a pessoa confirma ---
     const startRead = async (person, event) => {
         opener.current = event?.currentTarget ?? null;
+        setReadReasonError(null);
         setReading({ person, processing: true });
         try {
             const url = personUrl("proposal.insurance-cc-ocr.extract", proposalId, person, { documentId: person.cc_document_id });
@@ -104,7 +116,11 @@ export default function InsurancePeopleRgpd({ proposalId, data }) {
         const { person, result, suggested, selected, reason } = reading;
         const fields = Object.fromEntries(Object.keys(selected).filter((f) => selected[f] && suggested[f]).map((f) => [f, suggested[f].value]));
         if (Object.keys(fields).length === 0) return;
-        if (!reasonIsValid(reason)) return setReading({ ...reading, error: "Indique o motivo da correção." });
+        if (!reasonIsValid(reason)) {
+            setReadReasonError(REASON_ERROR);
+            document.getElementById(READ_REASON_ID)?.focus();
+            return;
+        }
         setReading({ ...reading, saving: true, error: null });
         try {
             const url = personUrl("proposal.insurance-cc-ocr.confirm", proposalId, person, { documentId: person.cc_document_id });
@@ -191,15 +207,30 @@ export default function InsurancePeopleRgpd({ proposalId, data }) {
                             <input type="date" value={draft.birth_date} onChange={(e) => setDraft({ ...draft, birth_date: e.target.value })} className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 font-normal" />
                             <span className="text-xs font-normal text-neutral-500">Atual: {shown("birth_date", editing?.birth_date)}</span>
                         </label>
-                        <label className="block font-bold text-neutral-700">Motivo (obrigatório)
-                            <textarea rows={2} value={draft.reason} maxLength={255} onChange={(e) => setDraft({ ...draft, reason: e.target.value })} placeholder="Ex.: data trocada no assistente, confirmada pelo cliente por telefone" className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 font-normal" />
-                        </label>
+                        <div>
+                            <label htmlFor={EDIT_REASON_ID} className="block font-bold text-neutral-700">Motivo (obrigatório)</label>
+                            <textarea
+                                id={EDIT_REASON_ID}
+                                rows={2}
+                                value={draft.reason}
+                                maxLength={255}
+                                onChange={(e) => {
+                                    setDraft({ ...draft, reason: e.target.value });
+                                    if (reasonIsValid(e.target.value)) setEditReasonError(null);
+                                }}
+                                aria-invalid={editReasonError ? "true" : undefined}
+                                aria-describedby={editReasonError ? `${EDIT_REASON_ID}-error` : undefined}
+                                placeholder="Ex.: data trocada no assistente, confirmada pelo cliente por telefone"
+                                className={`mt-1 w-full rounded-lg border px-3 py-2 font-normal ${editReasonError ? "border-red-600" : "border-neutral-300"}`}
+                            />
+                            {editReasonError && <p id={`${EDIT_REASON_ID}-error`} className="mt-1 text-xs font-bold text-red-600">{editReasonError}</p>}
+                        </div>
                         <p className="rounded-lg bg-orange-100 px-3 py-2 text-orange-900">Se a proposta já foi passada à seguradora, comunique a correção à Real Vida.</p>
                         {editError && <p role="alert" className="text-sm font-bold text-red-700">{editError}</p>}
                     </div>
                     <DialogFooter>
                         <Button variant="secondary" type="button" onClick={() => setEditing(null)} disabled={busy === "edit"}>Cancelar</Button>
-                        <Button variant="primary" type="button" onClick={saveEdit} disabled={busy === "edit" || !reasonIsValid(draft.reason)}>{busy === "edit" ? "A guardar…" : "Guardar correção"}</Button>
+                        <Button variant="primary" type="button" onClick={saveEdit} disabled={busy === "edit"}>{busy === "edit" ? "A guardar…" : "Guardar correção"}</Button>
                     </DialogFooter>
                 </DialogContent>
             </Dialog>
@@ -233,16 +264,30 @@ export default function InsurancePeopleRgpd({ proposalId, data }) {
                                     </label>
                                 );
                             })}
-                            <label className="block font-bold text-neutral-700">Motivo da correção
-                                <input type="text" maxLength={255} value={reading.reason} onChange={(e) => setReading({ ...reading, reason: e.target.value })} className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 font-normal" />
-                            </label>
+                            <div>
+                                <label htmlFor={READ_REASON_ID} className="block font-bold text-neutral-700">Motivo da correção</label>
+                                <input
+                                    id={READ_REASON_ID}
+                                    type="text"
+                                    maxLength={255}
+                                    value={reading.reason}
+                                    onChange={(e) => {
+                                        setReading({ ...reading, reason: e.target.value });
+                                        if (reasonIsValid(e.target.value)) setReadReasonError(null);
+                                    }}
+                                    aria-invalid={readReasonError ? "true" : undefined}
+                                    aria-describedby={readReasonError ? `${READ_REASON_ID}-error` : undefined}
+                                    className={`mt-1 w-full rounded-lg border px-3 py-2 font-normal ${readReasonError ? "border-red-600" : "border-neutral-300"}`}
+                                />
+                                {readReasonError && <p id={`${READ_REASON_ID}-error`} className="mt-1 text-xs font-bold text-red-600">{readReasonError}</p>}
+                            </div>
                             <p className="rounded-lg bg-amber-50 px-3 py-2 text-amber-900">A correção atualiza a pessoa (e a linha gémea, quando o tomador é a 1.ª pessoa segura) e fica no registo de correções.</p>
                         </div>
                     )}
                     <DialogFooter>
                         <Button variant="secondary" type="button" onClick={() => setReading(null)} disabled={reading?.saving}>Cancelar</Button>
                         {reading?.result && (
-                            <Button variant="primary" type="button" onClick={applyRead} disabled={reading.saving || !Object.values(reading.selected).some(Boolean) || !reasonIsValid(reading.reason)}>
+                            <Button variant="primary" type="button" onClick={applyRead} disabled={reading.saving || !Object.values(reading.selected).some(Boolean)}>
                                 {reading.saving ? "A guardar…" : "Confirmar e aplicar"}
                             </Button>
                         )}

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { consentBadge, changedPersonFields, reasonIsValid, rgpdWillSend, rgpdRequestCount, rgpdMissingReasons, insuranceProposalLabel, rejectedAlert, displayDate } from '../../resources/js/lib/insuranceRgpd.js';
+import { REASON_ERROR, consentBadge, changedPersonFields, reasonIsValid, rgpdWillSend, rgpdRequestCount, rgpdMissingReasons, insuranceProposalLabel, rejectedAlert, displayDate } from '../../resources/js/lib/insuranceRgpd.js';
 
 test('consentBadge: um estado por pessoa, com a data certa', () => {
     assert.deepEqual(consentBadge({ state: 'signed', signed_at: '17-11-2026 11:05' }), { tone: 'ok', label: 'Assinado em 17-11-2026 11:05' });
@@ -24,6 +24,14 @@ test('reasonIsValid: o motivo é obrigatório', () => {
     assert.equal(reasonIsValid(''), false);
     assert.equal(reasonIsValid('  a '), false);
     assert.equal(reasonIsValid('erro de digitação'), true);
+});
+
+// validação #1451 (B): «ok» não chega e a mensagem diz porquê
+test('reasonIsValid: menos de 3 caracteres não chega, e a mensagem di-lo', () => {
+    assert.equal(reasonIsValid('ok'), false);
+    assert.equal(reasonIsValid(' ok '), false);
+    assert.equal(reasonIsValid('sim'), true);
+    assert.equal(REASON_ERROR, 'Indique o motivo da correção (pelo menos 3 caracteres).');
 });
 
 // validação #1451 (4): o Coordenador não recebe datas — nunca «em null»

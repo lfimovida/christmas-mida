@@ -76,6 +76,9 @@ export function changedPersonFields(person, draft) {
     return out;
 }
 
+/** Shown under the reason field when a correction is saved without a valid reason. */
+export const REASON_ERROR = 'Indique o motivo da correção (pelo menos 3 caracteres).';
+
 /** O motivo é obrigatório e tem de ter pelo menos 3 caracteres (a regra do servidor). */
 export function reasonIsValid(reason) {
     return (reason ?? '').trim().length >= 3;
