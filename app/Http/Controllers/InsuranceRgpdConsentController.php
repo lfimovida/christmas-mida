@@ -74,6 +74,9 @@ class InsuranceRgpdConsentController extends Controller
             // agent (ASF), not the credit intermediary (BdP) — single source in
             // config/credit_intermediary.php.
             'entity' => config('credit_intermediary.insurance_agent_entity'),
+            // LF-1773 — the emission wizard already read this person's CC (date
+            // and the consultant who declared the authorisation), or null.
+            'ccRead' => $this->ccReadFor($consent, $state),
             'signedAt' => $consent->signed_at?->toIso8601String(),
             'rejectedAt' => $consent->rejected_at?->toIso8601String(),
             // LF-1773 — «Como prefere ser contactado?», on the holder's page
@@ -82,6 +85,18 @@ class InsuranceRgpdConsentController extends Controller
             // LF-1773 — a cancelled proposal: nothing to answer (any person of it).
             'proposalCancelled' => $this->proposalCancelled($consent),
         ]);
+    }
+
+    /** @return array{date: string, consultant: ?string}|null */
+    private function ccReadFor(InsuranceRgpdConsent $consent, string $state): ?array
+    {
+        $read = $consent->emissionCcRead();
+        // A refused page shows no data: the date only.
+        if ($read !== null && $state === 'rejected') {
+            $read['consultant'] = null;
+        }
+
+        return $read;
     }
 
     /** @return array<string, mixed>|null */
@@ -295,6 +310,8 @@ class InsuranceRgpdConsentController extends Controller
                 'proposal_number' => $proposal->number ?: 'Nº '.$proposal->id,
                 'withdrawn' => $withdrawn,
                 'at_formatted' => $consent->rejected_at?->format('d-m-Y H:i'),
+                // LF-1773: this person's CC was read in the emission wizard.
+                'emission_cc_read' => $consent->emissionCcRead(),
                 'detail_url' => route('proposal.review-insurance-specific', ['id' => $proposal->id]),
             ], $proposal);
         } catch (\Throwable $e) {

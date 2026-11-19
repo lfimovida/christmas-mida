@@ -150,6 +150,10 @@ class InsuranceRgpdController extends Controller
                 'name' => $anonymised ? null : $person['name'],
                 'email' => $anonymised ? null : $person['email'],
                 'birth_date' => null,
+                // LF-1773: the emission wizard read this person's CC; the
+                // coordinator (anonymised) sees only that it happened.
+                'emission_cc_read' => ($read = $consent?->emissionCcRead()) === null ? null
+                    : ($anonymised ? ['date' => null, 'consultant' => null] : $read),
                 'can_resend' => $consentOn && $canResendRole && ! $anonymised && in_array($state, ['none', 'pending', 'sent'], true),
                 'can_edit' => $editOn && $canManage,
                 'cc_document_id' => null,
