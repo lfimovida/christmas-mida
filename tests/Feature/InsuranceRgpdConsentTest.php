@@ -665,7 +665,11 @@ class InsuranceRgpdConsentTest extends TestCase
         ]]);
 
         $this->get(route('proposal.policyholder'))->assertOk();
-        $holder = $this->person('Tiago Tomador', '200000001') + ['entity_type' => 'singular', 'resides_in_portugal' => 1];
+        // LF-1773: the policyholder's step also requires the two contact answers.
+        $holder = $this->person('Tiago Tomador', '200000001') + [
+            'entity_type' => 'singular', 'resides_in_portugal' => 1,
+            'contact_consent_email' => 1, 'contact_consent_whatsapp' => 0,
+        ];
         $this->post(route('proposal.policyholder-post'), ['email' => 'x@exemplo'] + $holder)
             ->assertSessionHasErrors(['email' => 'O email deve ser um endereço de email válido.']);
         $this->post(route('proposal.policyholder-post'), $holder)->assertSessionHasNoErrors();
