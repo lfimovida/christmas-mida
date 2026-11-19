@@ -468,10 +468,9 @@ class InsuranceContactConsentWizardTest extends TestCase
             ->assertSessionHas('insurance_rgpd_contact_cancelled', true);
         $this->assertSame('insurance-cancelled', \App\Models\Proposal::find($consent->proposal_id)->status->slug);
         $this->get(route('public.insurance-rgpd.show', ['token' => $consent->token]))->assertInertia(fn ($page) => $page->where('contact.proposalCancelled', true));
+        // U8 (19/11): after that confirmation, a cancelled proposal has no contact section.
         $this->get(route('public.insurance-rgpd.show', ['token' => $consent->token]))
-            ->assertInertia(fn ($page) => $page->where('contact.proposalState', ['cancellable' => false, 'cancelled' => true, 'policy_active' => false])
-                ->where('proposalCancelled', true)
-                ->where('contact.clientAnsweredAt', fn ($at) => (bool) preg_match('#^\d{2}/\d{2}/\d{4} \d{2}:\d{2}$#', (string) $at)));
+            ->assertInertia(fn ($page) => $page->where('proposalCancelled', true)->where('contact', null));
     }
 
     /** «Aceito» carries the changed contact answers: saved by the same rules, before the RGPD answer. */
@@ -586,8 +585,10 @@ class InsuranceContactConsentWizardTest extends TestCase
     {
         [$holder] = $this->contactCancelledProposal();
         $this->cancelByContact($holder);
+        $this->get(route('public.insurance-rgpd.show', ['token' => $holder->token])); // the confirmation of the cancelling answer
         $this->get(route('public.insurance-rgpd.show', ['token' => $holder->token]))
-            ->assertInertia(fn ($page) => $page->where('state', 'pending')->where('proposalCancelled', true)->where('erased', false));
+            // U8: no contact preferences to set on a cancelled proposal.
+            ->assertInertia(fn ($page) => $page->where('state', 'pending')->where('proposalCancelled', true)->where('erased', false)->where('contact', null));
 
         $this->post(route('public.insurance-rgpd.reject', ['token' => $holder->token]))->assertRedirect();
 

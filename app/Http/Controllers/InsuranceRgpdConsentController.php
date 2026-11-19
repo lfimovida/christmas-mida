@@ -102,6 +102,8 @@ class InsuranceRgpdConsentController extends Controller
             'ccReadingDeclined' => $consent->declinedCcReading(),
             // LF-1773 (D): deleted | pending | none — what happened to the CC copy.
             'ccReadContested' => $consent->emission_cc_read_contested_at !== null ? $consent->contestCopyState() : null,
+            // U6: with a policy a refusal keeps it in force.
+            'hasPolicy' => $proposal !== null && \App\Models\Policy::where('proposal_id', $proposal->id)->exists(),
         ]);
     }
 
@@ -163,7 +165,10 @@ class InsuranceRgpdConsentController extends Controller
     {
         // An erased (or about to be erased) proposal has no contact answers to show or record.
         if (! ClientContactConsent::insuranceEnabled() || ! $consent->policyholder_id || InsuranceRgpdErasure::erasedConsent($consent)
-            || (($p = Proposal::find($consent->proposal_id)) && InsuranceRgpdErasure::pending($p))) {
+            || (($p = Proposal::find($consent->proposal_id)) && InsuranceRgpdErasure::pending($p))
+            // U8: a cancelled proposal has no contact preferences to set — except
+            // right after the answer that cancelled it, so its confirmation shows.
+            || ($p && ContactPreferences::isCancelled($p) && ! session()->has('insurance_rgpd_contact_saved_at'))) {
             return null;
         }
 
