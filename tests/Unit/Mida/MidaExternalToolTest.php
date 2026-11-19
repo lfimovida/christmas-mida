@@ -104,6 +104,9 @@ class MidaExternalToolTest extends TestCase
         $this->assertSame('Autoridade de Supervisão de Seguros e Fundos de Pensões', $content['passages'][0]['origin_institution']);
         $this->assertStringStartsWith('https://files.diariodarepublica.pt/', $content['passages'][0]['official_url']);
         $this->assertStringContainsString('Não representa uma consulta direta ao site de ASF', $content['note']);
+        // LF-101012: the issuer filter hides Lei n.º 7/2019 (Assembleia da República).
+        $this->assertStringContainsString('só devolve atos emitidos por Autoridade de Supervisão de Seguros e Fundos de Pensões', $content['note']);
+        $this->assertStringContainsString('chame também search_dre', $content['note']);
     }
 
     public function test_bdp_search_falls_back_to_dre_when_direct_corpus_is_unavailable(): void
