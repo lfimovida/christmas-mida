@@ -3001,6 +3001,17 @@ class ProposalsController extends Controller
             return response()->json(['success' => false, 'message' => 'Proposal already has a policy.'], 400);
         }
 
+        // LF-1773 (review F6): cancelled by an RGPD refusal — erased or about to be.
+        if (\App\Services\Insurance\InsuranceRgpdErasure::pending($proposal) || \App\Services\Insurance\InsuranceRgpdErasure::erased($proposal)) {
+            $refused = \App\Models\InsuranceRgpdConsent::where('proposal_id', $proposal->id)->whereNotNull('rejected_at')->orderBy('rejected_at')->first();
+            $message = 'Não é possível reativar: '.($refused ? \App\Models\InsuranceRgpdConsent::roleOf($proposal, $refused) : 'uma pessoa').' recusou o consentimento RGPD.';
+            if (request()->header('X-Inertia')) {
+                return redirect()->back()->withErrors(['error' => $message]);
+            }
+
+            return response()->json(['success' => false, 'message' => $message], 422);
+        }
+
         $cancelledStatus = ProposalStatus::where('slug', 'insurance-cancelled')->first();
         if (!$cancelledStatus) {
             if (request()->header('X-Inertia')) {
