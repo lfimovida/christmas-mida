@@ -150,7 +150,7 @@ class InsuranceRgpdController extends Controller
                 'name' => $anonymised ? null : $person['name'],
                 'email' => $anonymised ? null : $person['email'],
                 'birth_date' => null,
-                'can_resend' => $consentOn && $canResendRole && ! $anonymised && in_array($state, ['none', 'pending', 'sent', 'email_invalid'], true),
+                'can_resend' => $consentOn && $canResendRole && ! $anonymised && in_array($state, ['none', 'pending', 'sent'], true),
                 'can_edit' => $editOn && $canManage,
                 'cc_document_id' => null,
                 'can_read_cc' => false,

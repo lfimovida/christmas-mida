@@ -37,7 +37,7 @@ test('consentBadge: sem data, sem «em …»', () => {
 
 // validação #1451 (2): email inválido
 test('consentBadge: email inválido tem o seu próprio estado', () => {
-    assert.deepEqual(consentBadge({ state: 'email_invalid' }), { tone: 'no', label: 'Email inválido — corrija o email da pessoa' });
+    assert.deepEqual(consentBadge({ state: 'email_invalid' }), { tone: 'no', label: 'Email inválido — o pedido não saiu' });
 });
 
 test('assistente: quem não tem email válido não conta nem pede motivo', () => {

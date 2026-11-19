@@ -565,7 +565,7 @@ class InsuranceRgpdConsentTest extends TestCase
         $this->actingAs($this->consultant)->get(route('proposal.review-insurance-specific', ['id' => $proposal->id]))
             ->assertOk()->assertInertia(fn (AssertableInertia $page) => $page
             ->where('insuranceRgpd.people.1.state', 'email_invalid')
-            ->where('insuranceRgpd.people.1.can_resend', true)
+            ->where('insuranceRgpd.people.1.can_resend', false)
             ->where('insuranceRgpd.people.0.state', 'sent')
             ->where('insuranceRgpd.people.0.sent_at', fn ($at) => (bool) preg_match('#^\d{2}/\d{2}/\d{4}, \d{2}:\d{2}$#', (string) $at)));
 
@@ -648,6 +648,36 @@ class InsuranceRgpdConsentTest extends TestCase
 
         $visit($trainee)->assertOk()->assertInertia(fn (AssertableInertia $page) => $page->where('rgpdConsent.mock', true)->has('rgpdConsent.people', 1));
         $visit($this->consultant)->assertOk()->assertInertia(fn (AssertableInertia $page) => $page->where('rgpdConsent.mock', false));
+    }
+
+    // validação #1451 (A): sem ecrã para corrigir o email depois de submeter, o
+    // assistente de seguro recusa um email que o pedido não consegue usar.
+    public function test_the_insurance_person_steps_refuse_an_email_without_a_dot_in_the_domain(): void
+    {
+        $this->actingAs($this->consultant)->withSession(['proposal' => [
+            'steps' => [
+                'proposal.business-sector' => ['business_sector' => 1],
+                'proposal.insurance-type' => ['insurance' => 4],
+                'proposal.policyholder-question' => ['is_first_insured' => false],
+            ],
+            'current_route' => 'proposal.policyholder-question',
+            'previous_route' => 'proposal.insurance-type',
+        ]]);
+
+        $this->get(route('proposal.policyholder'))->assertOk();
+        $holder = $this->person('Tiago Tomador', '200000001') + ['entity_type' => 'singular', 'resides_in_portugal' => 1];
+        $this->post(route('proposal.policyholder-post'), ['email' => 'x@exemplo'] + $holder)
+            ->assertSessionHasErrors(['email' => 'O email deve ser um endereço de email válido.']);
+        $this->post(route('proposal.policyholder-post'), $holder)->assertSessionHasNoErrors();
+
+        $this->get(route('proposal.first-insured-person'))->assertOk();
+        $insured = $this->person('Diana Primeira', '200000002') + [
+            'resides_in_portugal' => 1, 'weight' => 70, 'height' => 170, 'health_issues' => 'Nenhum',
+            'family_relationship_id' => 1, 'add_new_insured_person' => 0,
+        ];
+        $this->post(route('proposal.first-insured-person-post'), ['email' => 'x@exemplo'] + $insured)
+            ->assertSessionHasErrors(['email' => 'O email deve ser um endereço de email válido.']);
+        $this->post(route('proposal.first-insured-person-post'), $insured)->assertSessionHasNoErrors();
     }
 
     private function makePolicyFor(Proposal $proposal): void

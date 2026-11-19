@@ -15,7 +15,7 @@ export function consentBadge(person) {
         case 'withdrawn':
             return { tone: 'no', label: at('Retirado RGPD', person.rejected_at) };
         case 'email_invalid':
-            return { tone: 'no', label: 'Email inválido — corrija o email da pessoa' };
+            return { tone: 'no', label: 'Email inválido — o pedido não saiu' };
         case 'pending':
             return { tone: 'pending', label: 'Por enviar' };
         default:
