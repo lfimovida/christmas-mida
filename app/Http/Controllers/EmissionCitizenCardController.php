@@ -92,7 +92,7 @@ class EmissionCitizenCardController extends Controller
                     unset($bytes);
                 }
             }
-            $read = app(CitizenCardReader::class)->readImages($images, ['user_id' => Auth::id(), 'step' => $step], EmissionCitizenCard::READ_FIELDS[EmissionCitizenCard::STEPS[$step]]);
+            $read = app(CitizenCardReader::class)->readImages($images, ['user_id' => Auth::id(), 'step' => $step], EmissionCitizenCard::readFields(EmissionCitizenCard::STEPS[$step]));
             unset($images);
             $suggestions = EmissionCitizenCard::suggestions($read, EmissionCitizenCard::STEPS[$step]);
         } catch (Throwable $e) {

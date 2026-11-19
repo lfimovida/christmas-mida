@@ -25,6 +25,7 @@ import { handleToast } from "@/Components/toast";
 import AssignmentCard from "@/Components/AssignmentCard";
 import PolicyPriceHistory from "@/Components/PolicyPriceHistory";
 import PolicyNumberHistory from "@/Components/PolicyNumberHistory";
+import InsurancePeopleRgpd from "@/Components/Proposals/Review/InsurancePeopleRgpd";
 
 export default function ReviewInsuranceProposal({
     auth,
@@ -39,6 +40,7 @@ export default function ReviewInsuranceProposal({
     ccDocuments = [],
     titularsForCC = [],
     importantDocuments = [],
+    insuranceRgpd = null,
     isCoordinator = false,
     isMock = false,
     flash,
@@ -752,6 +754,9 @@ export default function ReviewInsuranceProposal({
                     {/* Coluna Esquerda */}
                     <div className="w-full lg:w-1/2 lg:pr-8 rounded-lg space-y-4">
                         <DetailsProposal proposal={proposal} isCoordinator={isCoordinator} />
+
+                        {/* LF-1113 fase 1b — consentimento RGPD por pessoa + correção de nome / data (nada com as flags desligadas). */}
+                        {!isMock && <InsurancePeopleRgpd proposalId={proposal.id} data={insuranceRgpd} />}
 
                         {/* CC Documents Section - Hide for Coordinator */}
                         {!isCoordinator && (

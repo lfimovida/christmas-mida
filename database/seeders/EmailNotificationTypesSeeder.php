@@ -59,6 +59,36 @@ class EmailNotificationTypesSeeder extends Seeder
                     'user_related_field' => 'creator_id',
                 ],
             ],
+            // LF-1113 fase 1b — consentimento RGPD por pessoa nas propostas de seguro.
+            // A mesma lista vive na migração 2026_11_17_120100 (bases que só migram).
+            [
+                'key' => 'insurance_rgpd_consent_request',
+                'name' => 'Seguros — Pedido de Consentimento RGPD à Pessoa',
+                'description' => 'Email ao tomador / pessoa segura com o link público para dar (ou recusar) o consentimento RGPD de uma proposta de seguro.',
+                'category' => 'proposals',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email',
+                ],
+            ],
+            [
+                'key' => 'insurance_rgpd_consent_rejected',
+                'name' => 'Seguros — Consentimento RGPD Recusado ou Retirado (Notificação ao Consultor)',
+                'description' => 'Avisa o criador e o responsável da proposta de seguro quando uma pessoa recusa (ou retira) o consentimento RGPD.',
+                'category' => 'proposals',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'creator_id',
+                ],
+            ],
             [
                 'key' => 'new_funding_proposal',
                 'name' => 'Nova Proposta de Financiamento',
@@ -1728,6 +1758,8 @@ class EmailNotificationTypesSeeder extends Seeder
         // Keys whose default also notifies the assigned user (responsável atribuído).
         $assignedKeys = [
             'funding_rgpd_signed',
+            // LF-1113: recusa/retirada do consentimento do seguro → criador e responsável
+            'insurance_rgpd_consent_rejected',
         ];
 
         // LF-100473: keys whose default also notifies the Gestora de Crédito
