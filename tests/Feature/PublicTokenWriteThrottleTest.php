@@ -45,7 +45,7 @@ class PublicTokenWriteThrottleTest extends TestCase
             'public.real-estate-property-docs.delete', 'public.real-estate-listing-contract.upload'] as $name) {
             $this->assertContains('throttle:public-token-upload', $byName[$name]->gatherMiddleware(), $name);
         }
-        foreach (['public.rgpd.accept', 'public.real-estate-rgpd.accept', 'public.real-estate-rgpd.reject',
+        foreach (['public.rgpd.accept', 'public.real-estate-rgpd.accept', 'public.real-estate-rgpd.reject', 'public.insurance-rgpd.accept', 'public.insurance-rgpd.reject',
             'public.real-estate-property-docs.submit', 'public.docs.submit', 'public.docs.property-submit',
             'public.bank-choice.choose', 'public.real-estate-offer-choice.choose'] as $name) {
             $this->assertContains('throttle:public-token-action', $byName[$name]->gatherMiddleware(), $name);

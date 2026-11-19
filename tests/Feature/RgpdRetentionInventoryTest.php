@@ -216,6 +216,9 @@ class RgpdRetentionInventoryTest extends TestCase
         'policies' => 'apólice = contrato concretizado (setor Seguros), retenção 10 anos',
         'reminder_logs' => 'ledger de lembretes chaveado por NIF de apólice, sem ligação a um processo de crédito — LF-100135',
         'real_estate_rgpd_consents' => 'consentimento de um processo IMOBILIÁRIO (outro setor); a retirada do crédito não o alcança — retenção do imobiliário é o LF-100135',
+        // LF-1113 fase 1b — consentimento por pessoa e auditoria das correções nas propostas de SEGURO.
+        'insurance_rgpd_consents' => 'seguro: a retirada do crédito não o alcança; retenção do seguro é decisão à parte (LF-1113 P3 / LF-100135)',
+        'insurance_person_edits' => 'seguro: a retirada do crédito não o alcança; guarda o valor antigo e o novo do nome / data de nascimento corrigidos, retenção do seguro é decisão à parte (LF-1113 P3 / LF-100135)',
         // --- outro registo, fora do processo ---
         'academy_candidates'      => 'candidato da academia, não titular de um processo — LF-100185 / LF-100129; o currículo (linha em `documents`) é apagado pelo `academy:purge-candidate-cvs` — LF-319',
 

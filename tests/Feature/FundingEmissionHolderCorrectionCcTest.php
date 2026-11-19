@@ -113,6 +113,22 @@ class FundingEmissionHolderCorrectionCcTest extends TestCase
         }
     }
 
+    /**
+     * LF-1113 (#1451 A) — the insurance wizard now refuses an email without a dot
+     * in the domain; the credit wizard keeps the rule it had and accepts it.
+     */
+    public function test_the_credit_holder_steps_still_accept_an_email_without_a_dot_in_the_domain(): void
+    {
+        $this->startWizard(true);
+
+        $this->editFirstHolder($this->holder('Rita Titular', 'rita@exemplo'), true);
+        $this->editSecondHolder($this->holder('Bruno Segundo', 'bruno@exemplo', '1975-07-07', '920000002'));
+
+        $steps = session('proposal')['steps'];
+        $this->assertSame('rita@exemplo', $steps['proposal.first-holder']['email']);
+        $this->assertSame('bruno@exemplo', $steps['proposal.second-holder']['email']);
+    }
+
     private function editFirstHolder(array $data, bool $addNext = false): void
     {
         $this->get(route('proposal.first-holder'))->assertOk();

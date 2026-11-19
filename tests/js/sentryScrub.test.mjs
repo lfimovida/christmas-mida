@@ -13,6 +13,7 @@ const cases = [
     [`/publico/docs/${T}/ver/12`, "/publico/docs/:token/ver/12"],
     [`/publico/rgpd/${T}/aceitar`, "/publico/rgpd/:token/aceitar"],
     [`/publico/rgpd-imobiliario/${T}`, "/publico/rgpd-imobiliario/:token"],
+    [`/publico/rgpd-seguro/${T}/retirar`, "/publico/rgpd-seguro/:token/retirar"],
     [`/publico/escolha/${T}/fine/3`, "/publico/escolha/:token/fine/3"],
     [`/publico/simulacoes/${T}/atualizar-contacto`, "/publico/simulacoes/:token/atualizar-contacto"],
     [`/publico/cpcv-imobiliario/${T}`, "/publico/cpcv-imobiliario/:token"],
