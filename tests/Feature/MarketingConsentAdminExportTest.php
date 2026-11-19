@@ -88,7 +88,7 @@ class MarketingConsentAdminExportTest extends TestCase
         $this->assertStringContainsString('attachment', (string) $response->headers->get('Content-Disposition'));
 
         $rows = $this->rows($response);
-        $this->assertSame(['Nome', 'Email', 'Telefone', 'Origem', 'Data', 'Estado', 'Retirado em', 'Confirmado em (double opt-in)', 'IP da confirmação'], $rows[0]);
+        $this->assertSame(['Nome', 'Email', 'Telefone', 'Origem', 'Data', 'Estado', 'Retirado em', 'Confirmado em (double opt-in)', 'IP da confirmação', 'Nota'], $rows[0]); // LF-1819: + Nota
         $byEmail = $this->byEmail($rows);
         $this->assertCount(4, $byEmail);
 

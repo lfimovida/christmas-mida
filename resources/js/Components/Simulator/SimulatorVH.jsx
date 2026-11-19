@@ -23,6 +23,7 @@ import { useReactToPrint } from "react-to-print";
 import PrintableVHResult from "./PrintableVHResult";
 import { validateVhForm } from "@/lib/vhFormRules";
 import { simulatorFailureContact } from "@/lib/simulatorFailureContact";
+import { withHoneypot } from "@/lib/publicHoneypot";
 import { pushUrlKeepingPage } from "@/lib/historyGuard";
 
 export default function SimulatorVH({ paymentSplittings, coverages, isPublic = false, defaultEuribor = "2.217", consultor = null }) {
@@ -536,7 +537,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                             headers: {
                                                 "Content-Type": "application/json",
                                             },
-                                            body: JSON.stringify(submitData),
+                                            body: JSON.stringify(withHoneypot(submitData, isPublic)),
                                         },
                                         {
                                             onRetry: () => {
@@ -558,6 +559,11 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                     );
 
                                     const result = await response.json();
+
+                                    if (isPublic && response.ok && result.success === true && result.data === null) {
+                                        setLoading(false);
+                                        return;
+                                    }
 
                                     if (!response.ok || !result.success) {
                                         setLoading(false);
