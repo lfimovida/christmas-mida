@@ -1141,7 +1141,9 @@ class ProposalsController extends Controller
         // Prepare titulars data for CC upload
         // Always populate titularsForCC so frontend can decide whether to show upload or display interface
         // Allow CEO, CreditManager, AdministrativeCoordinator, and proposal creator to upload CC documents
-        $canEditCC = (in_array($user_role, ['CEO', 'CreditManager', 'AdministrativeCoordinator']) || $proposal->creator_id == $user->id) && !$policy;
+        $canEditCC = (in_array($user_role, ['CEO', 'CreditManager', 'AdministrativeCoordinator']) || $proposal->creator_id == $user->id) && !$policy
+            // LF-1773 (U4): no uploads while the RGPD erasure is pending or once done (the server refuses them).
+            && ! \App\Services\Insurance\InsuranceRgpdErasure::pending($proposal) && ! \App\Services\Insurance\InsuranceRgpdErasure::erased($proposal);
         $titularsForCC = [];
 
         if ($insuranceProposal) {

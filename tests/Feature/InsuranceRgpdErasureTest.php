@@ -426,7 +426,7 @@ class InsuranceRgpdErasureTest extends TestCase
         $status = $proposal->proposal_status_id;
 
         $this->get(route('public.insurance-rgpd.show', ['token' => $holder->token]))
-            ->assertInertia(fn (AssertableInertia $page) => $page->where('refusalErases', false));
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('refusalErases', false)->where('hasPolicy', true));
         $this->post(route('public.insurance-rgpd.reject', ['token' => $holder->token]))->assertRedirect();
 
         $this->assertNotNull($holder->fresh()->rejected_at);
@@ -632,7 +632,9 @@ class InsuranceRgpdErasureTest extends TestCase
         $page = fn () => $this->actingAs($this->consultant)->get(route('proposal.review-insurance-specific', ['id' => $proposal->id]));
         $page()->assertInertia(fn (AssertableInertia $p) => $p
             ->where('insuranceRgpd.people.0.can_resend', false)->where('insuranceRgpd.people.1.can_resend', false)
-            ->where('insuranceRgpd.people.0.can_edit', false)->where('ccPurgedLocked', true));
+            ->where('insuranceRgpd.people.0.can_edit', false)->where('ccPurgedLocked', true)
+            // U4: no uploads while pending.
+            ->where('canEditCC', false)->where('insuranceRgpd.erased_on', null));
         auth()->logout();
 
         $this->erase($proposal)->assertOk();
@@ -645,7 +647,9 @@ class InsuranceRgpdErasureTest extends TestCase
             ->where('ccPurgedLocked', true)
             ->where('insuranceRgpd.people.0.can_resend', false)
             // W4: the contact answers were deleted, the card says so.
-            ->where('contactConsent.erased', true)->where('contactConsent.can_edit', false));
+            ->where('contactConsent.erased', true)->where('contactConsent.can_edit', false)
+            // U4: one summary line on the RGPD card.
+            ->where('insuranceRgpd.erased_on', $today));
     }
 
     public function test_identity_uploads_are_refused_while_the_erasure_is_pending_and_once_it_is_done(): void

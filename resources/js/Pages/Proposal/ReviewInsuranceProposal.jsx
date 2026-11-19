@@ -706,7 +706,7 @@ export default function ReviewInsuranceProposal({
                     </h2>
                     {!isMock && (
                         <div className="flex items-center gap-2">
-                            {canEdit && !policy && (
+                            {canEdit && !policy && !(insuranceRgpd?.erasure || insuranceRgpd?.erased_on) && (
                                 !isCancelled ? (
                                     <Button variant="dark" className="flex"
                                         type="button"

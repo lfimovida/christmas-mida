@@ -162,7 +162,7 @@ class InsuranceRgpdConsent extends Model
         };
     }
 
-    public const CC_READING_DECLINED = 'Esta pessoa não autorizou a leitura automática do CC.';
+    public const CC_READING_DECLINED = 'Esta pessoa não autorizou novas leituras automáticas do CC.';
 
     public const CC_READ_CONTESTED = 'Esta pessoa contestou a leitura do CC feita na emissão.';
 

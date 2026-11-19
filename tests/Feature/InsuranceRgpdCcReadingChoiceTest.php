@@ -139,7 +139,7 @@ class InsuranceRgpdCcReadingChoiceTest extends TestCase
         $this->actingAs($this->consultant)->get(route('proposal.review-insurance-specific', ['id' => $proposal->id]))
             ->assertInertia(fn (AssertableInertia $page) => $page
                 ->where('insuranceRgpd.people.1.cc_reading_declined', true)
-                ->where('insuranceRgpd.people.1.cc_reading_block', 'Esta pessoa não autorizou a leitura automática do CC.')
+                ->where('insuranceRgpd.people.1.cc_reading_block', 'Esta pessoa não autorizou novas leituras automáticas do CC.')
                 ->where('insuranceRgpd.people.0.cc_reading_declined', false));
     }
 
@@ -321,13 +321,18 @@ class InsuranceRgpdCcReadingChoiceTest extends TestCase
         $this->assertNull($diana->fresh()->emission_cc_read_contested_at);
         $this->extract($proposal, $diana->fresh(), $doc)->assertStatus(409)->assertJsonPath('reason', 'rgpd_consent');
         $this->actingAs($this->consultant)->get(route('proposal.review-insurance-specific', ['id' => $proposal->id]))
-            ->assertInertia(fn (AssertableInertia $page) => $page->where('insuranceRgpd.people.1.cc_reading_declined', true));
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('insuranceRgpd.people.1.cc_reading_declined', true)
+                // U2: two facts.
+                ->where('insuranceRgpd.people.1.emission_read', 'confirmed')->where('insuranceRgpd.people.1.new_reads', 'not_authorised'));
         auth()->logout();
 
         // Contest with the box ticked anyway: never accepted.
         $this->post(route('public.insurance-rgpd.accept', ['token' => $tiago->token]), ['terms_accepted' => true, 'cc_read_answer' => 'contest', 'cc_reading' => true])->assertRedirect();
         $this->assertFalse($tiago->fresh()->cc_reading_accepted);
         $this->assertNotNull($tiago->fresh()->emission_cc_read_contested_at);
+        $this->actingAs($this->consultant)->get(route('proposal.review-insurance-specific', ['id' => $proposal->id]))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('insuranceRgpd.people.0.emission_read', 'contested')
+                ->where('insuranceRgpd.people.0.cc_reading_block', InsuranceRgpdConsent::CC_READ_CONTESTED));
     }
 
     // ---- F3: the contest texts say only what happened to the copy; a refused delete is retried ----

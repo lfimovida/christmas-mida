@@ -205,6 +205,11 @@ class InsuranceRgpdController extends Controller
                     : ($anonymised ? ['date' => null, 'consultant' => null] : $read),
                 // LF-1773 (B): accepted without the automatic CC reading.
                 'cc_reading_declined' => $consentOn && (bool) $consent?->declinedCcReading(),
+                // U2: two facts — the emission reading (confirmed / contested) and new readings.
+                'emission_read' => $consentOn && $consent?->isSigned() && $consent->emission_cc_read_at !== null
+                    ? ($consent->emission_cc_read_contested_at !== null ? 'contested' : 'confirmed') : null,
+                'new_reads' => $consentOn && $consent?->isSigned()
+                    ? ($consent->cc_reading_accepted === false ? 'not_authorised' : 'authorised') : null,
                 'cc_reading_block' => $consentOn ? $consent?->ownCcReadingRefusal() : null,
                 // LF-1773 (D): the red alert when the person contested the emission reading.
                 'cc_read_contested_alert' => $consentOn && $consent?->emission_cc_read_contested_at !== null
@@ -249,9 +254,15 @@ class InsuranceRgpdController extends Controller
             $erasure['can_confirm'] = ! $anonymised && self::canConfirmErasure($user, $proposal);
         }
 
+        // U4: once the erasure is done, one summary line instead of the people.
+        $erasedOn = $consentOn && \App\Services\Insurance\InsuranceRgpdErasure::erased($proposal)
+            ? \Carbon\Carbon::parse(\Illuminate\Support\Facades\DB::table('insurance_proposals')->where('proposal_id', $proposal->id)->value('rgpd_erasure_completed_at'))->timezone('Europe/Lisbon')->format('d/m/Y')
+            : null;
+
         return [
             'consent_enabled' => $consentOn,
             'erasure' => $erasure,
+            'erased_on' => $erasedOn,
             'edit_enabled' => $editOn,
             'any_rejected' => collect($people)->contains(fn ($p) => in_array($p['state'], ['rejected', 'withdrawn'], true)),
             'people' => $people,
