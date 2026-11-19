@@ -159,6 +159,9 @@ class InsuranceRgpdController extends Controller
                 // coordinator (anonymised) sees only that it happened.
                 'emission_cc_read' => ($read = $consent?->emissionCcRead()) === null ? null
                     : ($anonymised ? ['date' => null, 'consultant' => null] : $read),
+                // LF-1773 (B): accepted without the automatic CC reading.
+                'cc_reading_declined' => $consentOn && (bool) $consent?->declinedCcReading(),
+                'cc_reading_block' => $consentOn ? $consent?->ownCcReadingRefusal() : null,
                 'can_resend' => $consentOn && $canResendRole && ! $anonymised && in_array($state, ['none', 'pending', 'sent'], true),
                 'can_edit' => $editOn && $canManage,
                 'cc_document_id' => null,

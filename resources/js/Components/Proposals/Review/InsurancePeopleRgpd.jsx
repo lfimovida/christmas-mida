@@ -164,6 +164,13 @@ export default function InsurancePeopleRgpd({ proposalId, data }) {
                                         <span className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-bold ${TONES[badge.tone]}`}>{badge.label}</span>
                                     </div>
                                 )}
+                                {/* LF-1773 (B) — accepted the required purpose, not the optional CC reading. */}
+                                {consentOn && person.cc_reading_declined && (
+                                    <div className="mt-1 text-xs font-bold text-neutral-800" data-testid="insurance-rgpd-cc-reading-declined">Aceitou · sem leitura automática do CC</div>
+                                )}
+                                {consentOn && person.cc_reading_block && person.can_edit && (
+                                    <div className="mt-1 text-xs text-neutral-600">{person.cc_reading_block}</div>
+                                )}
                                 {/* LF-1773 — the wizard read this person's CC on the consultant's declaration. */}
                                 {consentOn && person.emission_cc_read && (
                                     <div className="mt-1 text-xs text-neutral-600" data-testid="insurance-rgpd-emission-cc-read">

@@ -92,7 +92,22 @@ class InsuranceRgpdConsentController extends Controller
             // LF-1773 — refusing or withdrawing cancels the proposal and erases its data (no policy).
             'refusalErases' => $proposal !== null && ! $erased && InsuranceRgpdErasure::applies($proposal),
             'erased' => $erased,
+            // LF-1773 (B): every product's wizard asks each insured person for
+            // weight, height and health questions (PersonRequest), never the
+            // holder who is not insured.
+            'healthData' => $consent->insured_person_id !== null || $this->holderIsInsured($consent, $proposal),
+            'ccReadingDeclined' => $consent->declinedCcReading(),
         ]);
+    }
+
+    private function holderIsInsured(InsuranceRgpdConsent $consent, ?Proposal $proposal): bool
+    {
+        if (! $consent->policyholder_id || ! $proposal) {
+            return false;
+        }
+
+        return (bool) (InsuranceRgpdConsent::peopleFor($proposal)
+            ->first(fn (array $p) => $p['type'] === InsuranceRgpdConsent::PERSON_POLICYHOLDER && $p['id'] === (int) $consent->policyholder_id)['covers_insured_id'] ?? false);
     }
 
     /** @return array{date: string, consultant: ?string}|null */
@@ -207,7 +222,11 @@ class InsuranceRgpdConsentController extends Controller
             return redirect()->route('public.insurance-rgpd.show', ['token' => $consent->token]);
         }
 
-        $request->validate(['terms_accepted' => ['accepted']], [
+        $request->validate([
+            'terms_accepted' => ['accepted'],
+            // LF-1773 (B): the optional automatic CC reading (unticked = no).
+            'cc_reading' => ['nullable', 'boolean'],
+        ], [
             'terms_accepted.accepted' => 'Tem de aceitar o tratamento dos seus dados para avançar.',
         ]);
         $this->saveContactAlongside($request, $consent);
@@ -223,6 +242,7 @@ class InsuranceRgpdConsentController extends Controller
             }
             $fresh->update([
                 'signed_at' => now(),
+                'cc_reading_accepted' => $request->boolean('cc_reading'),
                 'signed_ip' => $request->ip(),
                 'signed_user_agent' => substr((string) $request->userAgent(), 0, 255),
             ]);

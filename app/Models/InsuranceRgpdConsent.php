@@ -45,6 +45,8 @@ class InsuranceRgpdConsent extends Model
         // LF-1773: the emission wizard read this person's CC (when; who declared it in emission_cc_read_by).
         'emission_cc_read_at' => 'datetime',
         'signed_at' => 'datetime',
+        // LF-1773 (B): the optional automatic CC reading; null on rows signed before the split = accepted.
+        'cc_reading_accepted' => 'boolean',
         'rejected_at' => 'datetime',
         'superseded_at' => 'datetime',
     ];
@@ -139,6 +141,20 @@ class InsuranceRgpdConsent extends Model
     {
         return $this->signed_at !== null && $this->rejected_at === null;
     }
+
+    /** LF-1773 (B) — signed the required purpose but not the optional automatic CC reading. */
+    public function declinedCcReading(): bool
+    {
+        return $this->isSigned() && $this->cc_reading_accepted === false;
+    }
+
+    /** The reason this person's own answer blocks the automatic CC reading, or null. */
+    public function ownCcReadingRefusal(): ?string
+    {
+        return $this->declinedCcReading() ? self::CC_READING_DECLINED : null;
+    }
+
+    public const CC_READING_DECLINED = 'Esta pessoa não autorizou a leitura automática do CC.';
 
     public function isRejected(): bool
     {
@@ -329,7 +345,8 @@ class InsuranceRgpdConsent extends Model
             return 'Esta pessoa ainda não assinou o consentimento RGPD: a leitura automática do CC só fica disponível depois da assinatura.';
         }
 
-        return null;
+        // LF-1773 (B): accepted the required purpose only — no reading for this person.
+        return $consent->ownCcReadingRefusal();
     }
 
     /**
