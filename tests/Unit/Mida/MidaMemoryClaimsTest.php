@@ -193,4 +193,55 @@ class MidaMemoryClaimsTest extends TestCase
 
         $this->assertSame("Esqueci essa preferência.\n\n- Tem 2 processos.", $out);
     }
+
+    /** LF-101081 F1: after a forget that deleted, «nada guardado / memória vazia» is replaced. */
+    public function test_a_nothing_stored_sentence_is_replaced_only_when_forget_deleted(): void
+    {
+        $denial = 'Não tenho nenhuma preferência guardada sobre isso — a minha memória está vazia, por isso não havia nada para esquecer. Diga-me como prefere.';
+
+        $this->assertSame('Esqueci essa preferência. Diga-me como prefere.', MidaMemoryClaims::rewrite($denial, 'Esquece a minha preferência', 1, [], false));
+        // forget found nothing: the denial is the truth and stays.
+        $this->assertSame($denial, MidaMemoryClaims::rewrite($denial, 'Esquece a minha preferência', 0, [], false));
+        // a refusal to store client data is not a forget denial.
+        $refusal = 'Não guardo dados de clientes na memória.';
+        $this->assertSame("Esqueci essa preferência.\n\n".$refusal, MidaMemoryClaims::rewrite($refusal, 'Esquece a minha preferência', 1, [], false));
+    }
+
+    /** LF-101081 F2: an empty reply after a memory tool that worked becomes the server line. */
+    public function test_an_empty_reply_gets_the_tool_result_line(): void
+    {
+        $this->assertSame('Fica memorizado: «Tratar por tu».', MidaMemoryClaims::rewrite('', 'Lembra-te, para as próximas conversas: trata-me por tu.', 0, ['Tratar por tu.'], true));
+        // t44 a1 LOW: a preference learned without being asked stays silent.
+        $this->assertSame('', MidaMemoryClaims::rewrite('', 'Prefiro que me trates por tu.', 0, ['Tratar por tu.'], true));
+        $this->assertSame('Esqueci essas preferências.', MidaMemoryClaims::rewrite('', 'ok', 2, [], false));
+        $this->assertSame('', MidaMemoryClaims::rewrite('', 'Olá', 0, [], false));
+    }
+
+    public function test_remember_for_next_conversations_is_a_remember_request(): void
+    {
+        $this->assertTrue(MidaMemoryClaims::rememberRequest('Lembra-te, para as próximas conversas: prefiro respostas curtas.'));
+        $this->assertTrue(MidaMemoryClaims::rememberRequest('Lembre-se, a partir de agora, de me tratar por tu.'));
+        $this->assertFalse(MidaMemoryClaims::rememberRequest('Lembra-te de ligar ao cliente amanhã.'));
+    }
+
+    /**
+     * t44 a1 on #1527: forget is exact-key, so after one real delete a denial
+     * about a preference STILL stored can be true; it is kept.
+     */
+    #[DataProvider('trueDenialsWithMemoriesLeft')]
+    public function test_a_denial_is_kept_while_preferences_are_still_stored(string $sentence): void
+    {
+        $out = MidaMemoryClaims::rewrite('Esqueci a preferência do tom. '.$sentence, 'Esquece a minha preferência do tom e do formato', 1, [], true);
+
+        $this->assertSame('Esqueci essa preferência. '.$sentence, $out);
+    }
+
+    public static function trueDenialsWithMemoriesLeft(): array
+    {
+        return [
+            'nothing on the format' => ['Não tenho nenhuma preferência guardada sobre o formato das respostas.'],
+            'could not delete' => ['Não consegui apagar a preferência guardada sobre respostas curtas.'],
+            'not deleted' => ['A preferência registada sobre respostas curtas não foi apagada.'],
+        ];
+    }
 }
