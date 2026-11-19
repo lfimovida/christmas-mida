@@ -13,7 +13,7 @@ import RgpdPageContactSection from "@/Components/ContactConsent/RgpdPageContactS
  * withdrawn / rejected (resposta registada). LF-1773: no link do tomador, a
  * secção «Como prefere ser contactado?» em todos os estados (com a flag).
  */
-export default function InsuranceRgpdConsent({ state, token, clientName, data, insuranceType = null, entity = null, signedAt, rejectedAt, contact = null, proposalCancelled = false }) {
+export default function InsuranceRgpdConsent({ state, token, clientName, data, insuranceType = null, entity = null, signedAt, rejectedAt, contact = null, proposalCancelled = false, ccRead = null }) {
     const [ask, askDialog] = useAskDialog();
     const { data: form, setData, post, processing, errors, setError } = useForm({ terms_accepted: false, nif: "" });
     const [busy, setBusy] = useState(false);
@@ -29,6 +29,11 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
         onFinish: () => setBusy(false),
     });
 
+    // LF-1773 — the emission wizard already read the CC: say so, never «we will not read it».
+    const noMoreReads = ccRead
+        ? `Não faremos mais leituras automáticas dos seus documentos. A leitura feita a ${ccRead.date} serviu apenas para preencher a proposta.`
+        : "Não faremos a leitura automática dos seus documentos.";
+
     // «19/11/2026, 11:54», as on the proposal detail (no seconds).
     const formatDate = displayDateTime;
 
@@ -43,7 +48,7 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
     const reject = async () => {
         if (!(await ask({
             title: "Tem a certeza de que não aceita?",
-            message: "Não faremos a leitura automática dos seus documentos. Pode pedir esclarecimentos à sua consultora ou ao seu consultor antes de decidir.",
+            message: `${noMoreReads} Pode pedir esclarecimentos à sua consultora ou ao seu consultor antes de decidir.`,
             confirmLabel: "Não aceito",
             tone: "danger",
         }))) return;
@@ -114,6 +119,11 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
                                 ))}
                             </div>
                             <p className="mt-2 text-xs text-neutral-600">Se algum dado estiver errado, peça a correção à sua consultora ou ao seu consultor antes de responder.</p>
+                            {ccRead && (
+                                <p className="mt-3 rounded-lg bg-neutral-100 px-3 py-2 text-sm text-neutral-800" data-testid="insurance-rgpd-cc-read">
+                                    O seu Cartão de Cidadão foi lido automaticamente a {ccRead.date}, para preencher esta proposta, com a autorização que deu {ccRead.consultant ? `a ${ccRead.consultant}` : "à sua consultora ou ao seu consultor"}. A imagem e os dados lidos não foram guardados. Ao aceitar, confirma essa autorização.
+                                </p>
+                            )}
 
                             <h2 className="mt-5 text-base font-bold text-black">Para que usamos os seus dados</h2>
                             <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-neutral-700">
@@ -170,7 +180,7 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
                             <p className="mt-3 rounded-lg bg-red-100 px-3 py-2 text-sm text-red-900">
                                 {state === "withdrawn" ? "Retirou o consentimento" : "Não aceitou o tratamento dos seus dados"}{rejectedAt ? ` (${formatDate(rejectedAt)})` : ""}.
                             </p>
-                            <p className="mt-3 text-neutral-700">Não faremos a leitura automática dos seus documentos. Se tiver dúvidas, peça esclarecimentos à sua consultora ou ao seu consultor.</p>
+                            <p className="mt-3 text-neutral-700">{noMoreReads} Se tiver dúvidas, peça esclarecimentos à sua consultora ou ao seu consultor.</p>
                         </div>
                     )}
 

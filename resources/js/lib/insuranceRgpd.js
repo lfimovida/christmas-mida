@@ -50,6 +50,18 @@ export function insuranceProposalLabel(insuranceType) {
     return /^seguro\b/i.test(type) ? `proposta de ${type}` : `proposta de seguro ${type}`;
 }
 
+/**
+ * LF-1773 — the staff card's line for a person whose CC the emission wizard
+ * read: «CC lido na emissão a {data} · declarado por {consultor}». Without the
+ * date and name (the coordinator's anonymised view): only that it happened.
+ */
+export function emissionCcReadLine(read) {
+    if (!read) return null;
+    let line = read.date ? `CC lido na emissão a ${read.date}` : 'CC lido na emissão';
+    if (read.consultant) line += ` · declarado por ${read.consultant}`;
+    return line;
+}
+
 /** The card's red alert, singular or plural. */
 export function rejectedAlert(count) {
     return count > 1

@@ -29,6 +29,7 @@
                         <strong>{{ $data['client_name'] ?? '' }}</strong> {{ $withdrawn ? 'retirou' : 'recusou' }} o consentimento RGPD na proposta de seguro
                         @if(!empty($data['proposal_number']))<strong>{{ $data['proposal_number'] }}</strong>@endif.
                         A leitura automática do CC fica indisponível nesta proposta, para todas as pessoas. A proposta não muda de estado e nada foi apagado: a decisão sobre os dados desta pessoa é tomada à parte.
+                        @if(!empty($data['emission_cc_read']['date']))<br><br>O CC desta pessoa foi lido automaticamente na emissão a {{ $data['emission_cc_read']['date'] }} (autorização declarada por {{ $data['emission_cc_read']['consultant'] ?? 'o consultor' }}).@endif
                         @if(!empty($data['at_formatted']))<br><br><strong>Em:</strong> {{ $data['at_formatted'] }}@endif
                     </td>
                 </tr>

@@ -5,7 +5,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Button } from "@/Components/ui/button";
 import { handleToast } from "@/Components/toast";
 import { citizenCardRefusalMessage } from "@/lib/citizenCardOcr";
-import { REASON_ERROR, changedPersonFields, consentBadge, displayDate, reasonIsValid, rejectedAlert } from "@/lib/insuranceRgpd";
+import { REASON_ERROR, changedPersonFields, consentBadge, displayDate, emissionCcReadLine, reasonIsValid, rejectedAlert } from "@/lib/insuranceRgpd";
 
 const TONES = {
     ok: "bg-emerald-100 text-emerald-900",
@@ -162,6 +162,12 @@ export default function InsurancePeopleRgpd({ proposalId, data }) {
                                     <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-neutral-700">
                                         Consentimento RGPD:
                                         <span className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-bold ${TONES[badge.tone]}`}>{badge.label}</span>
+                                    </div>
+                                )}
+                                {/* LF-1773 — the wizard read this person's CC on the consultant's declaration. */}
+                                {consentOn && person.emission_cc_read && (
+                                    <div className="mt-1 text-xs text-neutral-600" data-testid="insurance-rgpd-emission-cc-read">
+                                        {emissionCcReadLine(person.emission_cc_read)}
                                     </div>
                                 )}
                             </div>
