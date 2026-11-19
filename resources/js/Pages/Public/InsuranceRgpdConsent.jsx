@@ -31,12 +31,12 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
 
     // LF-1773 — the emission wizard already read the CC: say so, never «we will not read it».
     const noMoreReads = hasPolicy
-        ? "A sua apólice mantém-se em vigor. Deixámos de fazer leituras automáticas dos seus documentos e a equipa foi avisada."
+        ? "A sua apólice mantém-se em vigor. Deixámos de fazer leituras automáticas dos seus documentos e a equipa foi avisada. Se quiser anular o seguro, fale com a sua consultora ou o seu consultor."
         : ccRead
         ? `Não faremos mais leituras automáticas dos seus documentos. A leitura feita a ${ccRead.date} serviu apenas para preencher a proposta.`
         : "Não faremos a leitura automática dos seus documentos.";
     // U6 — before the click, with a policy.
-    const policyKept = "A sua apólice mantém-se em vigor. Deixaremos de fazer leituras automáticas dos seus documentos e a equipa será avisada.";
+    const policyKept = "A sua apólice mantém-se em vigor. Deixaremos de fazer leituras automáticas dos seus documentos e a equipa será avisada. Se quiser anular o seguro, fale com a sua consultora ou o seu consultor.";
 
     // «19/11/2026, 11:54», as on the proposal detail (no seconds).
     const formatDate = displayDateTime;
