@@ -330,7 +330,7 @@ gets it approved before the type's channel on `/admin/definicoes-email` is switc
 | Name | `insurance_proposal_received_client` (env `WHATSAPP_TEMPLATE_INSURANCE_PROPOSAL_RECEIVED` if approved under another name) |
 | Category | Utility |
 | Language | Portuguese (Portugal), `pt_PT` |
-| Body | `Olá {{1}}, a tua proposta de seguro {{2}} ({{3}}) foi submetida pelo teu consultor {{4}}. Para avançar, confirma os teus dados e diz-nos como preferes ser contactado.` |
+| Body | `Olá {{1}}, a tua proposta de {{2}} ({{3}}) foi submetida pelo teu consultor {{4}}. Para avançar, confirma os teus dados e diz-nos como preferes ser contactado.` |
 | Body samples | {{1}} `Ana`, {{2}} `Seguro de Vida`, {{3}} `Nº 1234`, {{4}} `Rui Consultor` |
 | Button | Call to action → *Visit website*, text `Confirmar e escolher`, **dynamic** URL `https://<env host>/publico/{{1}}` |
 | Button sample | `rgpd-seguro/exemplo` |
