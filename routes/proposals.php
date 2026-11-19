@@ -21,6 +21,27 @@ Route::middleware(['auth'])->group(function () {
 
             Route::post('/revisao/proposta/seguros/{id}/cancelar', [ProposalsController::class, 'cancelInsuranceProposal'])->middleware('authz:getRoleNames')->name('proposal.cancel');
             Route::post('/revisao/proposta/seguros/{id}/reativar', [ProposalsController::class, 'reactivateInsuranceProposal'])->middleware('authz:getRoleNames')->name('proposal.reactivate');
+
+            // LF-1113 fase 1b — as pessoas de uma proposta de seguro: consentimento RGPD,
+            // correção do nome / data de nascimento e leitura do CC (#691). O acesso é
+            // decidido nos métodos do controlador (as mesmas regras do detalhe); cada
+            // flag desligada responde 404.
+            Route::post('/revisao/proposta/seguros/{id}/pessoas/{type}/{personId}/rgpd/reenviar', [\App\Http\Controllers\InsuranceRgpdController::class, 'resend'])
+                ->whereNumber(['id', 'personId'])
+                ->middleware(['authz:insuranceRgpdResendAccess', 'throttle:30,1'])
+                ->name('proposal.insurance-rgpd.resend');
+            Route::post('/revisao/proposta/seguros/{id}/pessoas/{type}/{personId}/corrigir', [\App\Http\Controllers\InsuranceRgpdController::class, 'editPerson'])
+                ->whereNumber(['id', 'personId'])
+                ->middleware(['authz:insuranceRgpdManageAccess', 'throttle:30,1'])
+                ->name('proposal.insurance-person.edit');
+            Route::post('/revisao/proposta/seguros/{id}/pessoas/{type}/{personId}/cc/{documentId}/extrair', [\App\Http\Controllers\InsuranceRgpdController::class, 'extractCitizenCard'])
+                ->whereNumber(['id', 'personId', 'documentId'])
+                ->middleware(['authz:insuranceCitizenCardContext', 'throttle:citizen-card-extract', \App\Http\Middleware\CitizenCardPrivacy::class])
+                ->name('proposal.insurance-cc-ocr.extract');
+            Route::post('/revisao/proposta/seguros/{id}/pessoas/{type}/{personId}/cc/{documentId}/confirmar', [\App\Http\Controllers\InsuranceRgpdController::class, 'confirmCitizenCard'])
+                ->whereNumber(['id', 'personId', 'documentId'])
+                ->middleware(['authz:insuranceCitizenCardContext', \App\Http\Middleware\CitizenCardPrivacy::class])
+                ->name('proposal.insurance-cc-ocr.confirm');
         });
 
         Route::patch('/propostas/{id}/atribuir', [ProposalsController::class, 'updateAssignment'])
