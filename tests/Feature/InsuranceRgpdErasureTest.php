@@ -178,7 +178,7 @@ class InsuranceRgpdErasureTest extends TestCase
         auth()->logout();
 
         $this->erase($proposal, 'insurer_withdrew')->assertOk()->assertJsonPath('message', 'Dados apagados.');
-        $this->assertDatabaseHas('proposal_status_histories', ['proposal_id' => $proposal->id, 'user_id' => $this->consultant->id, 'description' => 'Dados apagados (RGPD): A Real Vida retirou a proposta — confirmado por Consultant']);
+        $this->assertDatabaseHas('proposal_status_histories', ['proposal_id' => $proposal->id, 'user_id' => $this->consultant->id, 'description' => 'Dados apagados (RGPD): A Real Vida retirou a proposta — confirmado por Consultor']);
 
         // Cancelled by the system actor, with the role (never the name).
         $this->assertSame($this->cancelledStatusId, (int) $proposal->fresh()->proposal_status_id);
@@ -614,5 +614,37 @@ class InsuranceRgpdErasureTest extends TestCase
         $this->assertNull(DB::table('mida_memories')->find($memory));
         $row = DB::table('home_life_proposals')->find($homeLife);
         $this->assertSame([null, null, 'Banco X'], [$row->credits_number, $row->policies_number, $row->creditor_bank]);
+    }
+
+    // ---- browser walk (W1–W4) ----
+
+    public function test_after_the_erasure_the_card_shows_removed_files_no_actions_and_no_contact_answers(): void
+    {
+        $proposal = $this->threePeople();
+        $holderId = Policyholder::firstOrFail()->id;
+        $front = $this->document($proposal, 'documents/cc/front-w2.jpg');
+        DB::table('documents')->where('id', $front)->update(['cc_side' => 'front', 'identity_document_type' => 'cc']);
+        Storage::disk('private')->put('documents/important.pdf', 'x');
+        DB::table('documents')->insert(['name' => 'importante.pdf', 'path' => 'documents/important.pdf', 'size' => 5, 'proposal_id' => $proposal->id, 'document_type' => 'important', 'created_at' => now(), 'updated_at' => now()]);
+        $this->post(route('public.insurance-rgpd.reject', ['token' => $this->consentOf($proposal, 'Tiago Tomador')->token]))->assertRedirect();
+
+        // W3: while the erasure waits, no resend and no correction.
+        $page = fn () => $this->actingAs($this->consultant)->get(route('proposal.review-insurance-specific', ['id' => $proposal->id]));
+        $page()->assertInertia(fn (AssertableInertia $p) => $p
+            ->where('insuranceRgpd.people.0.can_resend', false)->where('insuranceRgpd.people.1.can_resend', false)
+            ->where('insuranceRgpd.people.0.can_edit', false)->where('ccPurgedLocked', true));
+        auth()->logout();
+
+        $this->erase($proposal)->assertOk();
+        config(['services.insurance_contact_consent.enabled' => true]);
+        $today = now()->timezone('Europe/Lisbon')->format('d/m/Y');
+        $page()->assertInertia(fn (AssertableInertia $p) => $p
+            // W2: removed, the date only — no name, size or links.
+            ->where('titularsForCC.0.front', ['id' => $front, 'purged' => $today])
+            ->where('importantDocuments.0.purged', $today)
+            ->where('ccPurgedLocked', true)
+            ->where('insuranceRgpd.people.0.can_resend', false)
+            // W4: the contact answers were deleted, the card says so.
+            ->where('contactConsent.erased', true)->where('contactConsent.can_edit', false));
     }
 }

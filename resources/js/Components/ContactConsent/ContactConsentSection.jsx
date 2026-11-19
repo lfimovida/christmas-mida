@@ -91,6 +91,10 @@ export default function ContactConsentSection({ consent, look = "policy" }) {
                 )}
             </div>
 
+            {/* LF-1773 (W4): the RGPD erasure deleted the answers — nothing else is true to show. */}
+            {consent.erased ? (
+                <p className="mt-2 text-sm text-fg-secondary" data-testid="contact-consent-erased">Dados apagados (RGPD).</p>
+            ) : (<>
             <div className="mt-3 flex flex-wrap gap-2">
                 <Pill label="Email" value={consent.email} byDefault={consent.email_by_default} />
                 <Pill label="WhatsApp" value={consent.whatsapp} />
@@ -110,6 +114,7 @@ export default function ContactConsentSection({ consent, look = "policy" }) {
             {!consent.never_asked && !consent.client_answered && (
                 <p className="mt-1 text-xs font-bold text-fg-secondary" data-testid="contact-consent-no-client-answer">Sem resposta do cliente</p>
             )}
+            </>)}
             {consent.email === false && (
                 <p className="mt-1 text-xs text-fg-secondary">Os emails automáticos a este cliente não são enviados.</p>
             )}

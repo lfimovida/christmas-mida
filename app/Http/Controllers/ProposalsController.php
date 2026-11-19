@@ -1029,8 +1029,9 @@ class ProposalsController extends Controller
         $importantDocuments = \App\Models\Document::where('proposal_id', $proposal->id)
             ->where('document_type', 'important')
             ->orderByDesc('created_at')
-            ->get(['id', 'name', 'size'])
-            ->map(fn ($d) => ['id' => $d->id, 'name' => $d->name, 'size' => $d->size])
+            ->get(['id', 'name', 'size', 'purged_at'])
+            // LF-1773 (W2): purged by the RGPD erasure — removed, no links.
+            ->map(fn ($d) => ['id' => $d->id, 'name' => $d->name, 'size' => $d->size, 'purged' => self::purgedOn($d->purged_at)])
             ->all();
 
         // Load CC documents
@@ -1057,13 +1058,16 @@ class ProposalsController extends Controller
                       });
                 })
                 ->where('is_sensitive', true)
-                ->get();
+                ->get()
+                        ->sortBy(fn ($doc) => $doc->purged_at !== null ? 1 : 0)->values();
 
             $policyholderCCs = $policyholderCCs->map(function ($doc) {
                     return [
                         'id' => $doc->id,
                         'name' => $doc->name,
                         'size' => $doc->size,
+                        // LF-1773 (W2): a purged file shows as removed, with no size or links.
+                        'purged' => self::purgedOn($doc->purged_at),
                         'cc_side' => $doc->document_side ?? $doc->cc_side,
                         'document_side' => $doc->document_side ?? $doc->cc_side,
                         'identity_document_type' => $doc->identity_document_type ?? 'cc',
@@ -1104,13 +1108,16 @@ class ProposalsController extends Controller
                               });
                         })
                         ->where('is_sensitive', true)
-                        ->get();
+                        ->get()
+                        ->sortBy(fn ($doc) => $doc->purged_at !== null ? 1 : 0)->values();
 
                     $insuredCCs = $insuredCCs->map(function ($doc) {
                             return [
                                 'id' => $doc->id,
                                 'name' => $doc->name,
                                 'size' => $doc->size,
+                        // LF-1773 (W2): a purged file shows as removed, with no size or links.
+                        'purged' => self::purgedOn($doc->purged_at),
                                 'cc_side' => $doc->document_side ?? $doc->cc_side,
                                 'document_side' => $doc->document_side ?? $doc->cc_side,
                                 'identity_document_type' => $doc->identity_document_type ?? 'cc',
@@ -1154,7 +1161,8 @@ class ProposalsController extends Controller
                               });
                         })
                         ->where('is_sensitive', true)
-                        ->get();
+                        ->get()
+                        ->sortBy(fn ($doc) => $doc->purged_at !== null ? 1 : 0)->values();
 
                 $frontDoc = $policyholderCCs->first(function($doc) {
                     return ($doc->cc_side === 'front' || $doc->document_side === 'front');
@@ -1174,26 +1182,8 @@ class ProposalsController extends Controller
                     'name' => $insuranceProposal->policyHolder->name,
                     'type' => 'policyholder',
                     'identity_document_type' => $docType,
-                    'front' => $frontDoc ? [
-                        'id' => $frontDoc->id,
-                        'name' => $frontDoc->name,
-                        'size' => $frontDoc->size,
-                        'view_url' => route('documents.cc.view', $frontDoc->id),
-                        'download_url' => route('documents.cc.download', $frontDoc->id),
-                    ] : ($singleDoc ? [
-                        'id' => $singleDoc->id,
-                        'name' => $singleDoc->name,
-                        'size' => $singleDoc->size,
-                        'view_url' => route('documents.cc.view', $singleDoc->id),
-                        'download_url' => route('documents.cc.download', $singleDoc->id),
-                    ] : null),
-                    'back' => $backDoc ? [
-                        'id' => $backDoc->id,
-                        'name' => $backDoc->name,
-                        'size' => $backDoc->size,
-                        'view_url' => route('documents.cc.view', $backDoc->id),
-                        'download_url' => route('documents.cc.download', $backDoc->id),
-                    ] : null,
+                    'front' => $frontDoc ? self::insuranceCcDocPayload($frontDoc) : ($singleDoc ? self::insuranceCcDocPayload($singleDoc) : null),
+                    'back' => $backDoc ? self::insuranceCcDocPayload($backDoc) : null,
                 ];
             }
 
@@ -1217,7 +1207,8 @@ class ProposalsController extends Controller
                               });
                         })
                         ->where('is_sensitive', true)
-                        ->get();
+                        ->get()
+                        ->sortBy(fn ($doc) => $doc->purged_at !== null ? 1 : 0)->values();
 
                     $frontDoc = $insuredCCs->first(function($doc) {
                         return ($doc->cc_side === 'front' || $doc->document_side === 'front');
@@ -1237,26 +1228,8 @@ class ProposalsController extends Controller
                         'name' => $insuredPerson->name,
                         'type' => 'insured_person',
                         'identity_document_type' => $docType,
-                        'front' => $frontDoc ? [
-                            'id' => $frontDoc->id,
-                            'name' => $frontDoc->name,
-                            'size' => $frontDoc->size,
-                            'view_url' => route('documents.cc.view', $frontDoc->id),
-                            'download_url' => route('documents.cc.download', $frontDoc->id),
-                        ] : ($singleDoc ? [
-                            'id' => $singleDoc->id,
-                            'name' => $singleDoc->name,
-                            'size' => $singleDoc->size,
-                            'view_url' => route('documents.cc.view', $singleDoc->id),
-                            'download_url' => route('documents.cc.download', $singleDoc->id),
-                        ] : null),
-                        'back' => $backDoc ? [
-                            'id' => $backDoc->id,
-                            'name' => $backDoc->name,
-                            'size' => $backDoc->size,
-                            'view_url' => route('documents.cc.view', $backDoc->id),
-                            'download_url' => route('documents.cc.download', $backDoc->id),
-                        ] : null,
+                        'front' => $frontDoc ? self::insuranceCcDocPayload($frontDoc) : ($singleDoc ? self::insuranceCcDocPayload($singleDoc) : null),
+                        'back' => $backDoc ? self::insuranceCcDocPayload($backDoc) : null,
                     ];
                 }
             }
@@ -1360,6 +1333,9 @@ class ProposalsController extends Controller
             'canEdit' => in_array($user_role, ['AdministrativeCoordinator', 'CEO']) && !$policy,
             'canEditCC' => $canEditCC,
             'ccDocuments' => $isCoordinator ? [] : $ccDocuments, // Hide CC documents for Coordinator
+            // LF-1773 (W2): cancelled, or its RGPD erasure pending/done — no file actions on a purged document.
+            'ccPurgedLocked' => ProposalStatus::whereKey($proposal->proposal_status_id)->value('slug') === 'insurance-cancelled'
+                || \App\Services\Insurance\InsuranceRgpdErasure::pending($proposal) || \App\Services\Insurance\InsuranceRgpdErasure::erased($proposal),
             'titularsForCC' => $isCoordinator ? [] : $titularsForCC, // Hide CC upload for Coordinator
             'isCoordinator' => $isCoordinator, // Pass flag to frontend
             'isMock' => false, // Real proposal
@@ -1371,11 +1347,12 @@ class ProposalsController extends Controller
             // LF-1773 — the client's contact authorisation (null for who does
             // not see the client).
             'contactConsent' => \App\Models\ClientContactConsent::insuranceEnabled() && $insuranceProposal?->policyHolder && \App\Http\Controllers\ContactConsentController::proposalShowsConsentTo($user, $proposal)
-                ? \App\Support\ContactConsentSummary::for(
+                ? array_merge(\App\Support\ContactConsentSummary::for(
                     $insuranceProposal->policyHolder,
                     \App\Http\Controllers\ContactConsentController::proposalWritableBy($user, $proposal),
                     route('proposal.insurance-contact-consent', ['id' => $proposal->id]),
-                )
+                // LF-1773 (W4): the RGPD erasure deleted the answers.
+                ), \App\Services\Insurance\InsuranceRgpdErasure::erased($proposal) ? ['erased' => true, 'can_edit' => false] : [])
                 : null,
             // LF-1113 fase 1b — consentimento RGPD por pessoa + correção de nome / data (null com as flags desligadas).
             'insuranceRgpd' => \App\Http\Controllers\InsuranceRgpdController::detailPayload($proposal, $user, $isCoordinator, (bool) $policy),
@@ -2979,6 +2956,35 @@ class ProposalsController extends Controller
      * Reactivate a previously cancelled insurance proposal.
      * Only AdministrativeCoordinator and CEO can reactivate.
      */
+    /**
+     * One identity document of the insurance review page. LF-1773 (W2): a
+     * document purged by the RGPD erasure or a contested CC reading has no
+     * file left — it travels as removed (date only), never with its size or
+     * view/download links.
+     *
+     * @return array<string, mixed>
+     */
+    /** dd/mm/aaaa of a purge (documents.purged_at has no cast), or null. */
+    private static function purgedOn($purgedAt): ?string
+    {
+        return $purgedAt === null ? null : \Carbon\Carbon::parse($purgedAt)->timezone('Europe/Lisbon')->format('d/m/Y');
+    }
+
+    private static function insuranceCcDocPayload(\App\Models\Document $doc): array
+    {
+        if ($doc->purged_at !== null) {
+            return ['id' => $doc->id, 'purged' => self::purgedOn($doc->purged_at)];
+        }
+
+        return [
+            'id' => $doc->id,
+            'name' => $doc->name,
+            'size' => $doc->size,
+            'view_url' => route('documents.cc.view', $doc->id),
+            'download_url' => route('documents.cc.download', $doc->id),
+        ];
+    }
+
     public function reactivateInsuranceProposal(Request $request, $id)
     {
         $user = Auth::user();

@@ -372,4 +372,21 @@ class InsuranceRgpdCcReadingChoiceTest extends TestCase
         $this->assertNotNull($doc->fresh()->purged_at);
         $this->assertSame('deleted', $diana->fresh()->contestCopyState());
     }
+
+    // ---- browser walk W2: a contested copy shows as removed; the proposal is active, so a new upload stays possible ----
+
+    public function test_a_contested_copy_shows_as_removed_on_an_active_proposal(): void
+    {
+        $declarer = User::factory()->create(['can_access_insurance' => true]);
+        $proposal = $this->proposal();
+        $diana = $this->consentOf($proposal, 'Diana Primeira');
+        $this->markCcRead($diana, $declarer);
+        $doc = $this->ccDocument($proposal, $diana);
+        $this->post(route('public.insurance-rgpd.accept', ['token' => $diana->token]), ['terms_accepted' => true, 'cc_read_answer' => 'contest'])->assertRedirect();
+
+        $this->actingAs($this->consultant)->get(route('proposal.review-insurance-specific', ['id' => $proposal->id]))
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('titularsForCC.1.front', ['id' => $doc->id, 'purged' => now()->timezone('Europe/Lisbon')->format('d/m/Y')])
+                ->where('ccPurgedLocked', false));
+    }
 }

@@ -175,7 +175,9 @@ class InsuranceRgpdController extends Controller
 
         $role = $user->getRoleNames()->first();
         $isCreator = (int) $proposal->creator_id === (int) $user->id;
-        $canManage = ! $hasPolicy && ! $anonymised
+        // LF-1773 (W3): nothing to resend or correct once the RGPD erasure is pending or done.
+        $erasureBlocks = $consentOn && (\App\Services\Insurance\InsuranceRgpdErasure::pending($proposal) || \App\Services\Insurance\InsuranceRgpdErasure::erased($proposal));
+        $canManage = ! $hasPolicy && ! $anonymised && ! $erasureBlocks
             && (in_array($role, self::MANAGE_ROLES, true) || $isCreator);
         $canResendRole = in_array($role, self::RESEND_ROLES, true) || $isCreator || (int) $proposal->assigned_id === (int) $user->id;
         $ocrReady = $consentOn && $editOn && $canManage && CitizenCardExtractionService::enabled();
@@ -212,7 +214,7 @@ class InsuranceRgpdController extends Controller
                         $anonymised ? null : $consent->emissionCcRead()['date'] ?? null,
                         $consent->contestCopyState(),
                     ) : null,
-                'can_resend' => $consentOn && $canResendRole && ! $anonymised && in_array($state, ['none', 'pending', 'sent'], true),
+                'can_resend' => $consentOn && $canResendRole && ! $anonymised && ! $erasureBlocks && in_array($state, ['none', 'pending', 'sent'], true),
                 'can_edit' => $editOn && $canManage,
                 'cc_document_id' => null,
                 'can_read_cc' => false,
