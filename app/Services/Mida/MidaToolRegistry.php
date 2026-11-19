@@ -2688,7 +2688,11 @@ class MidaToolRegistry
             'year' => $year,
             'month' => $month > 0 ? $month : null,
         ];
-        $sectors = $this->productionSectors($user);
+        // Both sectors, like /painel/producao (DashboardController::production
+        // builds insurance and funding for every role on its list, whatever
+        // can_access_insurance or the user's first role): Francisco/t40 LOW on #1489.
+        // productionSectors() stays the rule for the personal/team scopes (#1134).
+        $sectors = ['insurance', 'funding'];
         if (in_array('insurance', $sectors, true)) {
             $activeStatusId = PolicyStatus::where('slug', 'active')->value('id');
             $policies = \App\Support\ProductionScope::forViewer($user, Policy::where('policy_status_id', $activeStatusId ?? 0)

@@ -1562,6 +1562,16 @@ class DashboardController extends Controller
     private const SCOPE_GOVERNED_NETWORK_ROLES = ['OperationsDirector'];
 
     /**
+     * The company-number scope of this dashboard request: companyScopeIdsFor().
+     *
+     * @return int[]|null
+     */
+    private function structureScopeIds(User $user): ?array
+    {
+        return self::companyScopeIdsFor($user);
+    }
+
+    /**
      * LF-1380 — os ids a que os números «de empresa» deste utilizador ficam
      * limitados, ou null quando não há limite a aplicar AQUI.
      *
@@ -1574,16 +1584,8 @@ class DashboardController extends Controller
      * e com menos de 10 níveis, que é a conta de subtreeMembers() nos
      * separadores de estrutura e de scopeFor() nas Cobranças.
      *
-     * @return int[]|null
-     */
-    private function structureScopeIds(User $user): ?array
-    {
-        return self::companyScopeIdsFor($user);
-    }
-
-    /**
-     * LF-1861 — structureScopeIds() for callers outside a dashboard request
-     * (Mida's company production reads exactly the ids this screen reads).
+     * LF-1861 — public and static so Mida's company production reads exactly
+     * the ids this screen reads (structureScopeIds() calls it).
      *
      * @return int[]|null
      */
