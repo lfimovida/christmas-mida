@@ -3942,6 +3942,23 @@ class MidaToolRegistry
             return $this->fail('O motivo tem no máximo 500 caracteres.');
         }
 
+        // Uma proposta escolhida pelo nome nunca chega à pré-visualização: a
+        // confirmação tem de levar o mesmo id que a gravação exige (senão o gate
+        // recusa os argumentos alterados). As verificações acima já correram.
+        if ($this->isDryRun($args) && ! ctype_digit($offerRef)) {
+            return $this->ok([
+                'status' => 'choose_offer',
+                'message' => 'Confirme com o utilizador que é esta proposta e volte a chamar com o id dela.',
+                'offers' => [[
+                    'id' => $offer->id,
+                    'comprador' => $offer->buyer_name,
+                    'valor' => number_format((float) $offer->amount, 2, ',', ' ').' €',
+                    'estado' => $offer->statusLabel(),
+                    'recebida em' => $offer->received_at?->format('Y-m-d'),
+                ]],
+            ]);
+        }
+
         if ($this->isDryRun($args)) {
             $accepted = $offers->first(fn ($o) => $o->status() === 'aceite' && (int) $o->id !== (int) $offer->id);
             $chosen = $decision === 'aceitar' ? $process->ownerChosenOffer() : null;
